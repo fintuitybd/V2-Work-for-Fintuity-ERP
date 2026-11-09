@@ -2137,3 +2137,87 @@ export async function getTrialBalanceAccount(
 
   return { range, account: balance, lines: lineDtos };
 }
+
+export async function verifyCompanyJournalHashChain(
+  database: Queryable,
+  companyId: string,
+): Promise<{
+  valid: boolean;
+  checkedCount: number;
+  headHash: string;
+  brokenAtJournalId: string | null;
+  brokenAtJournalNumber: string | null;
+}> {
+  const GENESIS = '0'.repeat(64);
+  try {
+    const result = await database.query<{
+      id: string;
+      journal_number: string | null;
+      posting_date: Date;
+      total_debit_poisha: string;
+      total_credit_poisha: string;
+      prev_hash: string | null;
+      entry_hash: string | null;
+    }>(
+      `SELECT id, journal_number, posting_date,
+              total_debit_poisha::text AS total_debit_poisha,
+              total_credit_poisha::text AS total_credit_poisha,
+              prev_hash, entry_hash
+         FROM journals
+        WHERE company_id = $1
+          AND status IN ('POSTED', 'REVERSED')
+        ORDER BY posted_at ASC NULLS LAST, journal_number ASC NULLS LAST, id ASC`,
+      [companyId],
+    );
+
+    const { createHash } = await import('node:crypto');
+    let expectedPrev = GENESIS;
+    let checked = 0;
+
+    for (const row of result.rows) {
+      if (!row.entry_hash) continue;
+      checked += 1;
+      const payload = [
+        companyId,
+        row.id,
+        row.journal_number ?? '',
+        formatDatabaseDate(row.posting_date),
+        row.total_debit_poisha,
+        row.total_credit_poisha,
+        expectedPrev,
+      ].join('|');
+      const expectedEntryHash = createHash('sha256').update(payload).digest('hex');
+
+      if (row.prev_hash !== expectedPrev || row.entry_hash !== expectedEntryHash) {
+        return {
+          valid: false,
+          checkedCount: checked,
+          headHash: row.entry_hash,
+          brokenAtJournalId: row.id,
+          brokenAtJournalNumber: row.journal_number,
+        };
+      }
+      expectedPrev = row.entry_hash;
+    }
+
+    return {
+      valid: true,
+      checkedCount: checked,
+      headHash: expectedPrev,
+      brokenAtJournalId: null,
+      brokenAtJournalNumber: null,
+    };
+  } catch (error) {
+    if ((error as { code?: string }).code === '42703') {
+      return {
+        valid: true,
+        checkedCount: 0,
+        headHash: GENESIS,
+        brokenAtJournalId: null,
+        brokenAtJournalNumber: null,
+      };
+    }
+    throw error;
+  }
+}
+

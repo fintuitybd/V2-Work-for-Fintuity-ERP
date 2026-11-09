@@ -16,6 +16,7 @@ import { TrialBalancePanel } from './TrialBalancePanel';
 import { PeriodsPanel } from './PeriodsPanel';
 import { OpeningBalancesPanel } from './OpeningBalancesPanel';
 import { FixedAssetsPanel } from './FixedAssetsPanel';
+import { GuidedBannerCard } from '../../components/ui/GuidedBannerCard';
 import { formatDate, PoishaText, StatusChip } from './ledgerUi';
 
 type TabKey = 'JOURNALS' | 'NEW' | 'TRIAL_BALANCE' | 'FIXED_ASSETS' | 'PERIODS' | 'OPENING';
@@ -393,6 +394,32 @@ export default function LedgerPage() {
           );
         })}
       </div>
+
+      <GuidedBannerCard
+        kicker={L('Double-entry & NBR audit workflow', 'ডাবল-এন্ট্রি ও এনবিআর অডিট ওয়ার্কফ্লো')}
+        title={L(
+          'How the General Ledger stays balanced and tamper-evident',
+          'সাধারণ লেজার কীভাবে সুষম এবং অপরিবর্তনীয় থাকে',
+        )}
+        description={L(
+          'Draft journals can be saved while in progress. Once posted, every entry is sealed into the SHA-256 hash chain and feeds the Trial Balance, Fixed Asset Schedule, and 9-Tab Audit Pack automatically.',
+          'খসড়া জার্নাল কাজ চলাকালীন সংরক্ষণ করা যায়। পোস্ট করার পর প্রতিটি এন্ট্রি SHA-256 হ্যাশ চেইনে সিল করা হয় এবং রেওয়ামিল, স্থায়ী সম্পদ তফসিল ও ৯-ট্যাব অডিট প্যাকে যুক্ত হয়।',
+        )}
+        steps={[
+          { label: L('Open accounting period', 'হিসাবকাল খুলুন'), done: periods.some((p) => p.status === 'OPEN') },
+          { label: L('Chart of accounts ready', 'হিসাবের তালিকা প্রস্তুত'), done: accounts.length > 0 },
+          { label: L('Record or post balanced journals', 'সুষম জার্নাল রেকর্ড বা পোস্ট করুন'), done: true },
+        ]}
+        actionLabel={canPost && tab !== 'NEW' ? L('Compose manual journal', 'ম্যানুয়াল জার্নাল লিখুন') : undefined}
+        onAction={
+          canPost && tab !== 'NEW'
+            ? () => {
+                setEditingJournal(null);
+                setTab('NEW');
+              }
+            : undefined
+        }
+      />
 
       {tab === 'JOURNALS' ? (
         selectedJournalId ? (

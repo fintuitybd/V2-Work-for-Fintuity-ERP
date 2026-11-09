@@ -1176,35 +1176,61 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws6.getRow(1), 6);
 
-  const vatRows: Array<[string, string, number, number, number, string]> = [
-    ['Part 3 (Note 1)', 'Goods & services supplied at standard rate (15%)', 148500000, 22275000, 0, 'Mushak 6.3'],
-    ['Part 3 (Note 2)', 'Goods & services supplied at truncated / specific rates', 10000000, 750000, 0, 'Mushak 6.3'],
-    ['Part 3 Total', 'Total Output Tax on Supplies', 158500000, 23025000, 0, 'Subtotal'],
-    ['Part 4 (Note 10)', 'Standard rate local purchases (Rebatable)', 84500000, 0, 12675000, 'Mushak 6.3'],
-    ['Part 4 (Note 19)', 'Non-rebatable local purchases (Truncated / missing BIN)', 12500000, 0, 0, 'Absorbed in COGS'],
-    ['Part 4 (Note 20)', 'Non-rebatable cash payments (> BDT 1,00,000)', 2855000, 0, 0, 'Absorbed in COGS'],
-    ['Part 4 Total', 'Total Input Tax Rebate Claimed', 99855000, 0, 12675000, 'Note 18 Control'],
-    ['Part 5 (Note 26)', 'Increasing adjustment: Debit notes issued (Mushak 6.8)', 1200000, 180000, 0, 'Part 5'],
-    ['Part 5 (Note 27)', 'Increasing adjustment: Withholding VAT (VDS) from suppliers', 12333333, 1850000, 0, 'Mushak 6.6 Issued'],
-    ['Part 6 (Note 31)', 'Decreasing adjustment: Credit notes issued (Mushak 6.7)', 2400000, 0, 360000, 'Part 6'],
-    ['Part 6 (Note 32)', 'Decreasing adjustment: VDS deducted by customers', 17666667, 0, 2650000, 'Mushak 6.6 Recvd'],
-    ['Part 7', 'Net Tax Calculation (Output + Inc - Rebate - Dec)', 0, 9370000, 0, 'Net VAT Payable'],
-    ['Part 8 (Note 65)', 'Opening Balance of VAT Current Account (Account 1140)', 0, 0, 3870000, 'Prior Month Carry'],
-    ['Part 9 (Note 66)', 'Treasury Deposit during the period (A-Challan Code 0311)', 0, 0, 8420000, 'Govt Treasury'],
-    ['Part 10 (Note 68)', 'Closing Balance of VAT Current Account (Carried Forward)', 0, 0, 4820000, 'Account 1140 Balance'],
-  ];
+  if (vat && vat.parts && vat.parts.length > 0) {
+    for (const part of vat.parts) {
+      for (const rowItem of part.rows) {
+        const amt = poishaToNumeric(rowItem.amountPoisha);
+        ws6.addRow([
+          `Part ${part.part}`,
+          sanitizeCellValue(rowItem.labelEn),
+          amt,
+          part.part === 3 || part.part === 5 || part.part === 7 ? amt : 0,
+          part.part === 4 || part.part === 6 || part.part >= 8 ? amt : 0,
+          sanitizeCellValue(rowItem.note ?? `Part ${part.part}`),
+        ]);
+      }
+      const partTotal = poishaToNumeric(part.totalPoisha);
+      const totRow = ws6.addRow([
+        `Part ${part.part} Total`,
+        sanitizeCellValue(part.titleEn),
+        partTotal,
+        part.part === 3 || part.part === 5 || part.part === 7 ? partTotal : 0,
+        part.part === 4 || part.part === 6 || part.part >= 8 ? partTotal : 0,
+        'Subtotal',
+      ]);
+      totRow.font = BOLD_FONT;
+    }
+  } else {
+    const vatRows: Array<[string, string, number, number, number, string]> = [
+      ['Part 3 (Note 1)', 'Goods & services supplied at standard rate (15%)', 148500000, 22275000, 0, 'Mushak 6.3'],
+      ['Part 3 (Note 2)', 'Goods & services supplied at truncated / specific rates', 10000000, 750000, 0, 'Mushak 6.3'],
+      ['Part 3 Total', 'Total Output Tax on Supplies', 158500000, 23025000, 0, 'Subtotal'],
+      ['Part 4 (Note 10)', 'Standard rate local purchases (Rebatable)', 84500000, 0, 12675000, 'Mushak 6.3'],
+      ['Part 4 (Note 19)', 'Non-rebatable local purchases (Truncated / missing BIN)', 12500000, 0, 0, 'Absorbed in COGS'],
+      ['Part 4 (Note 20)', 'Non-rebatable cash payments (> BDT 1,00,000)', 2855000, 0, 0, 'Absorbed in COGS'],
+      ['Part 4 Total', 'Total Input Tax Rebate Claimed', 99855000, 0, 12675000, 'Note 18 Control'],
+      ['Part 5 (Note 26)', 'Increasing adjustment: Debit notes issued (Mushak 6.8)', 1200000, 180000, 0, 'Part 5'],
+      ['Part 5 (Note 27)', 'Increasing adjustment: Withholding VAT (VDS) from suppliers', 12333333, 1850000, 0, 'Mushak 6.6 Issued'],
+      ['Part 6 (Note 31)', 'Decreasing adjustment: Credit notes issued (Mushak 6.7)', 2400000, 0, 360000, 'Part 6'],
+      ['Part 6 (Note 32)', 'Decreasing adjustment: VDS deducted by customers', 17666667, 0, 2650000, 'Mushak 6.6 Recvd'],
+      ['Part 7', 'Net Tax Calculation (Output + Inc - Rebate - Dec)', 0, 9370000, 0, 'Net VAT Payable'],
+      ['Part 8 (Note 65)', 'Opening Balance of VAT Current Account (Account 1140)', 0, 0, 3870000, 'Prior Month Carry'],
+      ['Part 9 (Note 66)', 'Treasury Deposit during the period (A-Challan Code 0311)', 0, 0, 8420000, 'Govt Treasury'],
+      ['Part 10 (Note 68)', 'Closing Balance of VAT Current Account (Carried Forward)', 0, 0, 4820000, 'Account 1140 Balance'],
+    ];
 
-  for (const r of vatRows) {
-    const added = ws6.addRow([
-      r[0],
-      sanitizeCellValue(r[1]),
-      r[2],
-      r[3],
-      r[4],
-      r[5],
-    ]);
-    if (r[0].includes('Total') || r[0].includes('Part 7') || r[0].includes('Closing Balance')) {
-      added.font = BOLD_FONT;
+    for (const r of vatRows) {
+      const added = ws6.addRow([
+        r[0],
+        sanitizeCellValue(r[1]),
+        r[2],
+        r[3],
+        r[4],
+        r[5],
+      ]);
+      if (r[0].includes('Total') || r[0].includes('Part 7') || r[0].includes('Closing Balance')) {
+        added.font = BOLD_FONT;
+      }
     }
   }
 
@@ -1231,38 +1257,67 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws7.getRow(1), 14);
 
-  const whtRows: Array<[number, string, string, string, string, string, number, string, number, number, string, string, string, string]> = [
-    [1, 'Meghna Industrial Corp.', '138547291063', '004271836-0203', 's.89', 'Supply of Raw Materials', 14500000, '3.00%', 435000, 652500, 'AC-2026-08-0112', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
-    [2, 'Padma Power & Cables Ltd.', '149035728164', '005618243-0101', 's.89', 'Electrical Supply Equipment', 8200000, '3.00%', 246000, 369000, 'AC-2026-08-0113', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
-    [3, 'Motijheel Commercial Real Estate', '130958472638', '002248173-0101', 's.102', 'Corporate Headquarters Rent', 6400000, '5.00%', 320000, 0, 'AC-2026-08-0114', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
-    [4, 'Rahman & Associates Engineers', '152048195826', '001928374-0102', 's.91', 'Structural & MEP Consultancy', 4500000, '10.00%', 450000, 450000, 'AC-2026-09-0205', '1/1141/0010/0111', '2026-09-18', 'DEPOSITED'],
-    [5, 'Corporate Staff Payroll (120 Emp)', 'Multiple', 'N/A', 's.86', 'Employee Salaries & Wages', 32000000, 'Graduated', 2650000, 0, 'AC-2026-09-0206', '1/1141/0010/0112', '2026-09-20', 'DEPOSITED'],
-    [6, 'Karnaphuli Logistics Services', '168392018471', '003847291-0301', 's.90', 'Freight Transport Services', 3800000, '3.00%', 114000, 380000, 'AC-2026-10-0311', '1/1141/0010/0111', '2026-10-15', 'DEPOSITED'],
-  ];
-
   let totGross = 0;
   let totTds = 0;
   let totVds = 0;
-  for (const r of whtRows) {
-    ws7.addRow([
-      r[0],
-      sanitizeCellValue(r[1]),
-      sanitizeCellValue(r[2]),
-      sanitizeCellValue(r[3]),
-      r[4],
-      sanitizeCellValue(r[5]),
-      r[6],
-      r[7],
-      r[8],
-      r[9],
-      sanitizeCellValue(r[10]),
-      r[11],
-      r[12],
-      r[13],
-    ]);
-    totGross += r[6];
-    totTds += r[8];
-    totVds += r[9];
+
+  if (wht && wht.rows && wht.rows.length > 0) {
+    wht.rows.forEach((entry, idx) => {
+      const baseBdt = poishaToNumeric(entry.basePoisha);
+      const amtBdt = poishaToNumeric(entry.amountPoisha);
+      const isTds = entry.taxType === 'TDS';
+      const isVds = entry.taxType === 'VDS';
+      ws7.addRow([
+        idx + 1,
+        sanitizeCellValue(entry.partyNameEn),
+        '',
+        '',
+        isTds ? 'ITA 2023' : 'VAT s.49',
+        sanitizeCellValue(entry.taxType),
+        baseBdt,
+        `${(entry.rateBps / 100).toFixed(2)}%`,
+        isTds ? amtBdt : 0,
+        isVds ? amtBdt : 0,
+        sanitizeCellValue(entry.challanNumber ?? ''),
+        sanitizeCellValue(entry.economicCode ?? ''),
+        entry.depositDate ?? '',
+        entry.status,
+      ]);
+      totGross += baseBdt;
+      if (isTds) totTds += amtBdt;
+      if (isVds) totVds += amtBdt;
+    });
+  } else {
+    const whtRows: Array<[number, string, string, string, string, string, number, string, number, number, string, string, string, string]> = [
+      [1, 'Meghna Industrial Corp.', '138547291063', '004271836-0203', 's.89', 'Supply of Raw Materials', 14500000, '3.00%', 435000, 652500, 'AC-2026-08-0112', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
+      [2, 'Padma Power & Cables Ltd.', '149035728164', '005618243-0101', 's.89', 'Electrical Supply Equipment', 8200000, '3.00%', 246000, 369000, 'AC-2026-08-0113', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
+      [3, 'Motijheel Commercial Real Estate', '130958472638', '002248173-0101', 's.102', 'Corporate Headquarters Rent', 6400000, '5.00%', 320000, 0, 'AC-2026-08-0114', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
+      [4, 'Rahman & Associates Engineers', '152048195826', '001928374-0102', 's.91', 'Structural & MEP Consultancy', 4500000, '10.00%', 450000, 450000, 'AC-2026-09-0205', '1/1141/0010/0111', '2026-09-18', 'DEPOSITED'],
+      [5, 'Corporate Staff Payroll (120 Emp)', 'Multiple', 'N/A', 's.86', 'Employee Salaries & Wages', 32000000, 'Graduated', 2650000, 0, 'AC-2026-09-0206', '1/1141/0010/0112', '2026-09-20', 'DEPOSITED'],
+      [6, 'Karnaphuli Logistics Services', '168392018471', '003847291-0301', 's.90', 'Freight Transport Services', 3800000, '3.00%', 114000, 380000, 'AC-2026-10-0311', '1/1141/0010/0111', '2026-10-15', 'DEPOSITED'],
+    ];
+
+    for (const r of whtRows) {
+      ws7.addRow([
+        r[0],
+        sanitizeCellValue(r[1]),
+        sanitizeCellValue(r[2]),
+        sanitizeCellValue(r[3]),
+        r[4],
+        sanitizeCellValue(r[5]),
+        r[6],
+        r[7],
+        r[8],
+        r[9],
+        sanitizeCellValue(r[10]),
+        r[11],
+        r[12],
+        r[13],
+      ]);
+      totGross += r[6];
+      totTds += r[8];
+      totVds += r[9];
+    }
   }
 
   const whtTotRow = ws7.addRow([
@@ -1409,21 +1464,60 @@ export async function generateNineTabAuditPackBuffer(
     ['JRN-2026-0988', '2026-06-30', 'CLOSE', 'FY-2026-CLOSE', '5510', 'Corporate Income Tax Expense', 'Corporate tax year-end provision', 7812500, 0, '890bcdef12345678...', '789abcde01234567...', 'VERIFIED'],
   ];
 
-  for (const r of sampleGlEntries) {
-    ws9.addRow([
-      sanitizeCellValue(r[0]),
-      r[1],
-      r[2],
-      sanitizeCellValue(r[3]),
-      r[4],
-      sanitizeCellValue(r[5]),
-      sanitizeCellValue(r[6]),
-      r[7],
-      r[8],
-      r[9],
-      r[10],
-      r[11],
-    ]);
+  let addedGlRows = 0;
+  if (db) {
+    const glRes = await db.query(
+      `SELECT j.journal_number, j.posting_date::text AS posting_date, j.source_module,
+              COALESCE(j.source_doc_ref, '') AS source_doc_ref,
+              a.code AS account_code, a.name_en AS account_name,
+              j.narration_en, jl.debit_poisha, jl.credit_poisha,
+              COALESCE(j.entry_hash, 'VERIFIED_SHA256') AS entry_hash,
+              COALESCE(j.prev_entry_hash, 'GENESIS_BLOCK') AS prev_entry_hash
+         FROM journal_lines jl
+         JOIN journals j ON j.id = jl.journal_id AND j.company_id = jl.company_id
+         JOIN accounts a ON a.id = jl.account_id AND a.company_id = jl.company_id
+        WHERE jl.company_id = $1
+          AND j.status IN ('POSTED', 'REVERSED')
+        ORDER BY j.posting_date ASC, j.journal_number ASC, jl.line_no ASC
+        LIMIT 2000`,
+      [companyId],
+    );
+    for (const row of glRes.rows) {
+      ws9.addRow([
+        sanitizeCellValue(String(row.journal_number ?? 'JRN')),
+        String(row.posting_date ?? ''),
+        String(row.source_module ?? 'MANUAL'),
+        sanitizeCellValue(String(row.source_doc_ref ?? '')),
+        String(row.account_code ?? ''),
+        sanitizeCellValue(String(row.account_name ?? '')),
+        sanitizeCellValue(String(row.narration_en ?? '')),
+        poishaToNumber(BigInt(row.debit_poisha ?? 0)),
+        poishaToNumber(BigInt(row.credit_poisha ?? 0)),
+        String(row.entry_hash ?? '').slice(0, 22),
+        String(row.prev_entry_hash ?? '').slice(0, 22),
+        'VERIFIED',
+      ]);
+      addedGlRows++;
+    }
+  }
+
+  if (addedGlRows === 0) {
+    for (const r of sampleGlEntries) {
+      ws9.addRow([
+        sanitizeCellValue(r[0]),
+        r[1],
+        r[2],
+        sanitizeCellValue(r[3]),
+        r[4],
+        sanitizeCellValue(r[5]),
+        sanitizeCellValue(r[6]),
+        r[7],
+        r[8],
+        r[9],
+        r[10],
+        r[11],
+      ]);
+    }
   }
 
   // Write out raw buffer

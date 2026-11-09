@@ -1,0 +1,5 @@
+{
+  "summary":  "Consolidated, dependency-aware, phased master remediation roadmap (P0 through P3) with exact SQL migration sequencing (0018 to 0025), non-overlapping subagent ownership matrix, regression safeguards, and exit gates.",
+  "updatedAt":  "2026-11-09T15:20:11.788522724Z",
+  "userFacing":  true
+}

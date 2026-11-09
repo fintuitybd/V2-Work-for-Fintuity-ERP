@@ -16,6 +16,7 @@ import {
   reverseJournal,
   submitJournal,
   updateJournalDraft,
+  verifyCompanyJournalHashChain,
 } from '../ledger/ledgerService.ts';
 import { JOURNAL_BOOK_TYPES, JOURNAL_SOURCE_MODULES, JOURNAL_STATUSES } from '../ledger/constants.ts';
 
@@ -263,6 +264,15 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
         ...(query.branchId ? { branchId: query.branchId } : {}),
         ...(query.branchScope ? { branchScope: query.branchScope } : {}),
       });
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/journals/verify-chain',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      return verifyCompanyJournalHashChain(app.db, companyId);
     },
   );
 };

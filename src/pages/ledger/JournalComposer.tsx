@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Plus, Save, Send, Trash2, UploadCloud } from 'lucide-react';
+import { Plus, Save, Scale, Send, Trash2, UploadCloud } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod, SetupAccount } from '../../setup/api';
 import { ledgerApi, type JournalDetail, type JournalInput } from '../../ledger/api';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { dateToday, dateWithin, newIdempotencyKey, parseBdt, poishaToBdtString } from './ledgerUi';
 
@@ -129,6 +130,32 @@ export function JournalComposer({
   const addLine = (): void => setLines((current) => [...current, blankLine()]);
   const removeLine = (key: string): void => {
     setLines((current) => (current.length <= 2 ? current : current.filter((line) => line.key !== key)));
+  };
+
+  const autoBalanceLastLine = (): void => {
+    setLines((current) => {
+      if (current.length < 2) return current;
+      const lastIdx = current.length - 1;
+      let otherDebit = 0n;
+      let otherCredit = 0n;
+      for (let i = 0; i < lastIdx; i++) {
+        otherDebit += parseBdt(current[i]!.debit) ?? 0n;
+        otherCredit += parseBdt(current[i]!.credit) ?? 0n;
+      }
+      const diff = otherDebit - otherCredit;
+      if (diff === 0n) return current;
+      const next = [...current];
+      const target = { ...next[lastIdx]! };
+      if (diff > 0n) {
+        target.debit = '';
+        target.credit = poishaToBdtString(diff);
+      } else {
+        target.debit = poishaToBdtString(-diff);
+        target.credit = '';
+      }
+      next[lastIdx] = target;
+      return next;
+    });
   };
 
   const payload = (): JournalInput => ({
@@ -384,25 +411,19 @@ export function JournalComposer({
         {lines.map((line, index) => (
           <div key={line.key} className="rounded-xl border border-line/80 bg-surface-2/30 p-3">
             <div className="grid gap-2 md:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1fr)_2.5rem] md:items-start">
-              <label className="block">
+              <div className="block">
                 <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
                   {L('Account', 'হিসাব')} {index + 1}
                 </span>
-                <select
+                <AccountCombobox
+                  accounts={activeAccounts}
                   value={line.accountId}
-                  onChange={(event) => setLine(line.key, 'accountId', event.target.value)}
-                  className="ql-select min-h-11 w-full text-[14px]"
+                  onChange={(accountId) => setLine(line.key, 'accountId', accountId)}
+                  placeholder={L('Search code or account name…', 'কোড বা হিসাবের নাম খুঁজুন…')}
                   disabled={busy !== null}
-                  required
-                >
-                  <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
-                  {activeAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.code} — {account.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  ariaLabel={`${L('Account', 'হিসাব')} ${index + 1}`}
+                />
+              </div>
               <label className="block">
                 <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
                   {L('Debit', 'ডেবিট')} {index + 1}
@@ -502,7 +523,7 @@ export function JournalComposer({
         ))}
       </div>
 
-      <div className="mt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={addLine}
@@ -510,6 +531,15 @@ export function JournalComposer({
           className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
         >
           <Plus size={14} /> {L('Add line', 'লাইন যোগ করুন')}
+        </button>
+        <button
+          type="button"
+          onClick={autoBalanceLastLine}
+          disabled={busy !== null || lines.length < 2}
+          className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+          title={L('Auto-fill the final line to balance Debits and Credits', 'ডেবিট ও ক্রেডিট সমান করতে শেষ লাইনটি স্বয়ংক্রিয়ভাবে পূরণ করুন')}
+        >
+          <Scale size={14} /> {L('Auto-balance last line', 'শেষ লাইন স্বয়ংক্রিয় ব্যালেন্স')}
         </button>
       </div>
 

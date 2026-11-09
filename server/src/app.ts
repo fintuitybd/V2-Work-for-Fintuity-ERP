@@ -14,6 +14,7 @@ import { companySetupRoutes } from './routes/companySetup.ts';
 import { accountRoutes } from './routes/accounts.ts';
 import { openingBalanceRoutes } from './routes/openingBalances.ts';
 import { journalRoutes } from './routes/journals.ts';
+import { fixedAssetRoutes } from './routes/fixedAssets.ts';
 import { masterDataRoutes } from './routes/masters.ts';
 import { inventoryRoutes } from './routes/inventory.ts';
 import { salesRoutes } from './routes/sales.ts';
@@ -139,6 +140,7 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(accountRoutes, { prefix: '/api/v1' });
   await app.register(openingBalanceRoutes, { prefix: '/api/v1' });
   await app.register(journalRoutes, { prefix: '/api/v1' });
+  await app.register(fixedAssetRoutes, { prefix: '/api/v1' });
   await app.register(masterDataRoutes, { prefix: '/api/v1' });
   await app.register(inventoryRoutes, { prefix: '/api/v1' });
   await app.register(salesRoutes, { prefix: '/api/v1' });

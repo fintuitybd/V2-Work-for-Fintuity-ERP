@@ -71,6 +71,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     const csrf = readCookie('lv_csrf');
     if (csrf) headers['x-csrf-token'] = csrf;
   }
+  if (method === 'POST' && !headers['Idempotency-Key'] && !headers['idempotency-key']) {
+    const rand =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    headers['Idempotency-Key'] = `idem-${rand}`;
+  }
 
   const response = await fetch(`${API_BASE}${path}`, {
     method,

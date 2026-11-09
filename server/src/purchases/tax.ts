@@ -29,6 +29,7 @@ export interface PurchaseTaxFacts {
   supplierBin: string | null;
   supplierTin: string | null;
   supplierTinMissing: boolean;
+  supplierPsrMissing?: boolean;
   hasMushak63: boolean;
   paymentMethod: string;
   isWithholdingEntity: boolean;
@@ -210,8 +211,11 @@ export function calculatePurchaseTax(input: {
       'No supplier Mushak 6.3 serial/date is recorded. Input VAT cannot be claimed; the VAT is capitalised into cost.',
     );
   }
+  const psrMissing = Boolean(facts.supplierPsrMissing);
   if (!tinValid) {
     warnings.push('The supplier e-TIN is missing or invalid. The statutory TDS rate is upscaled by 50%.');
+  } else if (psrMissing) {
+    warnings.push('The supplier Proof of Submission of Return (PSR under ITA 2023 s.264) is missing. The statutory TDS rate is upscaled by 50%.');
   }
 
   const tdsConfig = tdsNature(facts.tdsNature);
@@ -220,7 +224,7 @@ export function calculatePurchaseTax(input: {
     if (!facts.isWithholdingEntity) {
       warnings.push('The company is not configured as a withholding entity, so no TDS is deducted.');
     } else {
-      tdsRateBps = tinValid
+      tdsRateBps = tinValid && !psrMissing
         ? tdsConfig.rateBps
         : Math.round((tdsConfig.rateBps * (10_000 + PURCHASE_TAX_PACK.tdsNoTinUpscaleBps)) / 10_000);
     }
