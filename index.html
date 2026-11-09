@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#002D60" />
+    <meta name="robots" content="index,follow" />
+    <meta
+      name="description"
+      content="Fintuity Accounting Suite gives Bangladeshi businesses one reliable place for their books, VAT and daily finance operations — built so the ledger, tax registers and management reports agree."
+    />
+    <title>Fintuity Accounting Suite — Accounting, VAT and finance operations for Bangladesh</title>
+
+    <link rel="canonical" href="__SITE_URL__/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Fintuity Accounting Suite" />
+    <meta property="og:title" content="Fintuity Accounting Suite — accounting that agrees with itself" />
+    <meta
+      property="og:description"
+      content="A calm, server-backed accounting and finance workspace for Bangladeshi trading, service and light-manufacturing teams. BDT, Bangla and English, VAT registers and an audit trail."
+    />
+    <meta property="og:url" content="__SITE_URL__/" />
+    <meta property="og:image" content="__SITE_URL__/marketing/og-cover.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Fintuity Accounting Suite — accounting, VAT and finance operations for Bangladesh" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Fintuity Accounting Suite — accounting that agrees with itself" />
+    <meta
+      name="twitter:description"
+      content="A calm, server-backed accounting and finance workspace for Bangladeshi trading, service and light-manufacturing teams."
+    />
+    <meta name="twitter:image" content="__SITE_URL__/marketing/og-cover.png" />
+
+    <link rel="icon" type="image/svg+xml" href="/brand/fintuity-favicon.svg" />
+    <link rel="apple-touch-icon" href="/brand/fintuity-favicon.svg" />
+    <link rel="preload" href="/brand/fintuity-logo.svg" as="image" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="/fonts/inter-latin-400-700.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "__SITE_URL__/#organization",
+            "name": "Fintuity Accounting Suite",
+            "url": "__SITE_URL__/",
+            "logo": "__SITE_URL__/brand/fintuity-favicon.svg"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "Fintuity Accounting Suite",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "description": "Server-backed accounting, VAT preparation, receivables, payables, treasury, banking reconciliation, management reports and controlled close for Bangladeshi businesses.",
+            "url": "__SITE_URL__/",
+            "featureList": [
+              "Double-entry general ledger with linked reversals",
+              "Sales invoices, credit notes, receipts and receivables ageing",
+              "Supplier bills, payments, payables and withholding records",
+              "Bank and MFS statement reconciliation",
+              "VAT register and return preparation",
+              "Management reports and controlled period close",
+              "Company-scoped roles, approvals and audit log"
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <script>
+      // Paint the saved theme before React mounts so a dark-room user never sees a light flash.
+      // Marketing stays on warm paper regardless of the authenticated app preference.
+      (function () {
+        try {
+          var path = window.location.pathname;
+          var appPath =
+            path.indexOf('/app') === 0 ||
+            path.indexOf('/login') === 0 ||
+            path.indexOf('/forgot-password') === 0 ||
+            path.indexOf('/reset-password') === 0 ||
+            path.indexOf('/accept-invitation') === 0 ||
+            path.indexOf('/verify-email') === 0 ||
+            path.indexOf('/session-expired') === 0 ||
+            path.indexOf('/design') === 0;
+          if (!appPath) return;
+          var requested = new URLSearchParams(window.location.search).get('theme');
+          var theme = requested ? requested.toUpperCase() : null;
+          if (!theme) {
+            var preferences = window.localStorage.getItem('ledgervault.v2.preferences');
+            if (preferences) {
+              var parsedPreferences = JSON.parse(preferences);
+              theme = parsedPreferences && parsedPreferences.theme;
+            }
+          }
+          if (!theme) {
+            var raw = window.localStorage.getItem('ledgervault.v2.vault');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              theme = parsed && parsed.state && parsed.state.theme;
+            }
+          }
+          if (theme === 'DARK') document.documentElement.classList.add('dark');
+          else if (theme === 'CONTRAST') document.documentElement.classList.add('hc');
+        } catch (error) {
+          /* Private mode or a malformed snapshot — the app will apply the preference on mount. */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <div style="max-width: 42rem; margin: 4rem auto; padding: 0 1.25rem; font-family: system-ui, sans-serif">
+        <h1 style="font-size: 1.75rem; color: #002d60">Fintuity Accounting Suite</h1>
+        <p style="line-height: 1.6; color: #3e5263">
+          Fintuity Accounting Suite is an accounting, VAT and finance operations workspace for
+          Bangladeshi businesses. Enable JavaScript to view the site and sign in. If you already have
+          an account, open <a href="/login" style="color: #007a70">the sign-in page</a>.
+        </p>
+      </div>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
