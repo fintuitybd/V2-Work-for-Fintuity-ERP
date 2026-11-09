@@ -245,52 +245,88 @@ export default function CompanySetupPage() {
   const canPost = auth.hasCompanyPermission('POST_TO_GL');
 
   return (
-    <div className="space-y-4">
-      <section className="ql-card overflow-hidden">
-        <div className="brand-gradient h-1.5 w-full" />
+    <div className="space-y-5">
+      <section className="overflow-hidden rounded-[18px] border border-ql-border bg-ql-surface shadow-[0_14px_36px_-22px_rgba(8,45,88,0.12)]">
+        <div className="h-[3px] w-full bg-gradient-to-r from-[#082d58] via-[#0b416d] to-[#00b9a8]" />
         <div className="p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <span className="brand-gradient grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-lift ring-1 ring-white/20">
+            <div className="flex items-start gap-3.5">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#082a4e] text-[#17d3c0] shadow-[0_10px_24px_-12px_rgba(8,42,78,0.65)] ring-4 ring-[#00b9a8]/15">
                 <Building2 size={22} />
               </span>
               <div>
-                <p className="ql-kicker flex items-center gap-1.5"><Sparkles size={12} /> {L('Server-backed onboarding', 'সার্ভার-ভিত্তিক অনবোর্ডিং')}</p>
-                <h1 className="mt-1 text-[26px] font-semibold tracking-[-0.04em] text-ink-900">{L('Company setup', 'কোম্পানি সেটআপ')}</h1>
-                <p className="mt-1 text-[14px] text-ink-500">
+                <p className="inline-flex items-center gap-2 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-[#128c84] dark:text-ql-accent">
+                  <Sparkles size={12} /> {L('Server-backed onboarding', 'সার্ভার-ভিত্তিক অনবোর্ডিং')}
+                </p>
+                <h1 className="mt-1 text-[28px] font-extrabold tracking-[-0.045em] text-ql-ink">
+                  {L('Company setup', 'কোম্পানি সেটআপ')}
+                </h1>
+                <p className="mt-1 text-[13.5px] font-medium text-ql-ink-muted">
                   {profile.legalName} · {profile.baseCurrency} · {profile.timezone}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {onboarding.completedAt ? (
-                <span className="ql-badge ql-badge-success text-[12px]"><CheckCircle2 size={12} /> {L('Setup complete', 'সেটআপ সম্পন্ন')}</span>
+                <span className="ql-badge ql-badge-success text-[12px]">
+                  <CheckCircle2 size={12} /> {L('Setup complete', 'সেটআপ সম্পন্ন')}
+                </span>
               ) : (
-                <span className="ql-badge ql-badge-warn text-[12px]"><Circle size={11} /> {L('In progress', 'চলমান')}</span>
+                <span className="ql-badge ql-badge-warn text-[12px]">
+                  <Circle size={11} /> {L('In progress', 'চলমান')}
+                </span>
               )}
-              <button type="button" onClick={() => navigate('/app')} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
+              <button
+                type="button"
+                onClick={() => navigate('/app')}
+                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+              >
                 <LogOut size={15} /> {L('Save and exit', 'সংরক্ষণ করে বেরুন')}
               </button>
             </div>
           </div>
 
           <div className="mt-5">
-            <div className="flex items-center justify-between gap-2 text-[12px] text-ink-500">
-              <span>{L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}</span>
-              <span className="font-semibold text-ink-700">{onboarding.percent}%</span>
+            <div className="flex items-center justify-between gap-2 text-[12px] font-bold text-ql-ink-muted">
+              <span className="uppercase tracking-[0.1em]">
+                {L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}
+              </span>
+              <span className="font-mono text-[13px] font-extrabold text-ql-ink">
+                {onboarding.percent}%
+              </span>
             </div>
-            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={onboarding.percent} aria-label={L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}>
-              <div className="brand-gradient h-full rounded-full transition-all" style={{ width: `${onboarding.percent}%` }} />
+            <div
+              className="mt-2 h-2 overflow-hidden rounded-full bg-ql-surface-muted"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={onboarding.percent}
+              aria-label={L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#082d58] to-[#00b9a8] transition-all duration-300"
+                style={{ width: `${onboarding.percent}%` }}
+              />
             </div>
           </div>
 
-          {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
+          {error ? (
+            <div className="mt-4">
+              <ErrorBanner message={error} />
+            </div>
+          ) : null}
         </div>
       </section>
 
-      <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
-        <nav aria-label={L('Setup steps', 'সেটআপ ধাপ')} className="ql-card h-fit p-2">
-          <ol className="space-y-1">
+      <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
+        <nav
+          aria-label={L('Setup steps', 'সেটআপ ধাপ')}
+          className="h-fit overflow-hidden rounded-[18px] border border-[#0f3966] bg-[#082a4e] p-3 text-[#9db4c7] shadow-[0_18px_42px_-24px_rgba(8,42,78,0.55)]"
+        >
+          <p className="px-3 pb-2 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#6f91aa]">
+            {L('Configuration architecture', 'কনফিগারেশন ধাপসমূহ')}
+          </p>
+          <ol className="space-y-1.5">
             {onboarding.steps.map((item, index) => {
               const active = item.key === step;
               return (
@@ -299,21 +335,41 @@ export default function CompanySetupPage() {
                     type="button"
                     onClick={() => chooseStep(item.key)}
                     aria-current={active ? 'step' : undefined}
-                    className={`flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition ${
+                    className={`relative flex w-full items-start gap-3 rounded-[12px] px-3 py-3 text-left transition-all ${
                       active
-                        ? 'bg-vault-50/80 ring-1 ring-inset ring-vault-100 dark:bg-vault-500/[0.08] dark:ring-vault-500/15'
-                        : 'hover:bg-ink-100/60 dark:hover:bg-white/[0.045]'
+                        ? 'bg-[#00b9a8]/[0.16] text-white shadow-[inset_0_0_0_1px_rgba(0,190,169,0.35)]'
+                        : 'hover:bg-white/[0.06] hover:text-white'
                     }`}
                   >
-                    <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-bold ${item.complete ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : active ? 'bg-vault-100 text-vault-700 dark:bg-vault-500/15 dark:text-vault-300' : 'bg-ink-100 text-ink-500 dark:bg-white/[0.06]'}`}>
-                      {item.complete ? <CheckCircle2 size={14} /> : index + 1}
+                    {active ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r bg-[#00bea9] shadow-[0_0_10px_#00bea9]"
+                      />
+                    ) : null}
+                    <span
+                      className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full font-mono text-[11px] font-extrabold transition-all ${
+                        item.complete
+                          ? 'bg-[#00b9a8] text-[#042421] shadow-[0_0_12px_rgba(0,185,168,0.45)]'
+                          : active
+                            ? 'bg-white text-[#082a4e] ring-4 ring-[#00b9a8]/30'
+                            : 'border border-white/15 bg-white/[0.05] text-[#88a8c0]'
+                      }`}
+                    >
+                      {item.complete ? <CheckCircle2 size={14} /> : `0${index + 1}`}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-900">
-                        {item.title}
-                        {active ? <ChevronRight size={12} className="text-brand-bright" /> : null}
+                      <span
+                        className={`flex items-center justify-between gap-1.5 text-[13px] font-extrabold tracking-[-0.015em] ${
+                          active ? 'text-white' : 'text-[#e2f1f8]'
+                        }`}
+                      >
+                        <span>{item.title}</span>
+                        {active ? <ChevronRight size={13} className="text-[#04c2b1]" /> : null}
                       </span>
-                      <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-500">{item.detail}</span>
+                      <span className="mt-0.5 block text-[11.5px] leading-relaxed text-[#88a8c0]">
+                        {item.detail}
+                      </span>
                     </span>
                   </button>
                 </li>

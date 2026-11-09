@@ -250,7 +250,7 @@ export default function SalesPage() {
         </div>
       ) : null}
 
-      <nav className="flex flex-wrap gap-1.5" aria-label={L('Sales sections', 'বিক্রয় বিভাগ')}>
+      <nav className="ql-tab-bar" aria-label={L('Sales sections', 'বিক্রয় বিভাগ')}>
         {visibleTabs.map((entry) => {
           const Icon = entry.icon;
           const active = tab === entry.key;
@@ -259,12 +259,11 @@ export default function SalesPage() {
               key={entry.key}
               type="button"
               aria-current={active ? 'page' : undefined}
+              data-active={active}
               onClick={() => selectTab(entry.key)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-ql-control border px-3 text-[13px] font-semibold transition-colors ${
-                active ? 'border-ql-brand bg-ql-brand text-ql-brand-ink' : 'border-ql-border bg-ql-surface text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted'
-              }`}
+              className="ql-tab-item"
             >
-              <Icon size={15} aria-hidden />
+              <Icon size={15} aria-hidden className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
               {L(entry.en, entry.bn)}
             </button>
           );
@@ -272,7 +271,7 @@ export default function SalesPage() {
       </nav>
 
       {error ? <ErrorBanner message={error} /> : null}
-      {loading && refs.parties.length === 0 ? <Notice message={L('Loading sales master data and tax policyâ€¦', 'বিক্রয় মাস্টার ডেটা ও কর নীতি লোড হচ্ছে…')} tone="info" /> : null}
+      {loading && refs.parties.length === 0 ? <Notice message={L('Loading sales master data and tax policy…', 'বিক্রয় মাস্টার ডেটা ও কর নীতি লোড হচ্ছে…')} tone="info" /> : null}
 
       {tab === 'INVOICES' ? (
         selectedDocument ? (

@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   CalendarClock,
   ChevronDown,
-  ChevronRight,
   CircleHelp,
   Languages,
   LogOut,
@@ -108,7 +107,10 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
       publishToast({
         tone: 'error',
         title: L('Sign-out failed', 'সাইন আউট ব্যর্থ'),
-        message: error instanceof Error ? error.message : L('Your session was not ended. Try again.', 'আপনার সেশন শেষ হয়নি। আবার চেষ্টা করুন।'),
+        message:
+          error instanceof Error
+            ? error.message
+            : L('Your session was not ended. Try again.', 'আপনার সেশন শেষ হয়নি। আবার চেষ্টা করুন।'),
       });
     } finally {
       setSigningOut(false);
@@ -116,58 +118,80 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-ql-border bg-ql-surface/95 backdrop-blur supports-[backdrop-filter]:bg-ql-surface/85">
-      <div className="flex min-h-16 items-center gap-2 px-3 sm:px-5 lg:px-8">
+    <header className="sticky top-0 z-40 border-b border-ql-border bg-ql-surface/95 backdrop-blur-md supports-[backdrop-filter]:bg-ql-surface/85">
+      <div className="flex min-h-[63px] items-center gap-2.5 px-3 sm:px-5 lg:px-8">
         <button
           type="button"
           onClick={onOpenMenu}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-ql-control text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink lg:hidden"
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-[9px] border border-ql-border text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink lg:hidden"
           aria-label={L('Open navigation', 'নেভিগেশন খুলুন')}
         >
-          <Menu size={21} aria-hidden />
+          <Menu size={20} aria-hidden />
         </button>
 
-        <div className="hidden min-w-0 flex-1 items-center gap-1.5 text-[13px] text-ql-ink-muted sm:flex">
-          <Link to="/app" className="rounded-ql-control px-2 py-1 font-medium transition-colors hover:bg-ql-surface-muted hover:text-ql-ink">
-            {L('Home', 'হোম')}
+        <div className="hidden min-w-0 flex-1 items-center gap-2 text-[12.5px] font-semibold text-ql-ink-muted sm:flex">
+          <Link
+            to="/app"
+            className="rounded-md px-1.5 py-1 text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink"
+          >
+            {L('Workspace', 'কার্যস্থান')}
           </Link>
           {group && section && section.key !== 'HOME' ? (
             <>
-              <ChevronRight size={13} aria-hidden className="shrink-0 text-ql-ink-subtle" />
-              <span className="font-medium text-ql-ink-muted">{L(group.labelEn, group.labelBn)}</span>
-              <ChevronRight size={13} aria-hidden className="shrink-0 text-ql-ink-subtle" />
-              <span className="truncate font-semibold text-ql-ink" aria-current="page">
+              <span className="text-ql-border-strong" aria-hidden="true">
+                /
+              </span>
+              <span className="text-ql-ink-subtle">{L(group.labelEn, group.labelBn)}</span>
+              <span className="text-ql-border-strong" aria-hidden="true">
+                /
+              </span>
+              <span
+                className="truncate font-extrabold tracking-[-0.02em] text-ql-ink"
+                aria-current="page"
+              >
                 {L(section.labelEn, section.labelBn)}
               </span>
             </>
-          ) : null}
+          ) : (
+            <>
+              <span className="text-ql-border-strong" aria-hidden="true">
+                /
+              </span>
+              <span
+                className="truncate font-extrabold tracking-[-0.02em] text-ql-ink"
+                aria-current="page"
+              >
+                {L('Executive Overview', 'নির্বাহী সারসংক্ষেপ')}
+              </span>
+            </>
+          )}
         </div>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-2">
           {nextDeadline ? (
             <Link
               to="/app/compliance"
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-all hover:opacity-90 ${
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-[9px] border px-2.5 py-1.5 text-[11.5px] font-bold tracking-[-0.01em] transition-all hover:opacity-90 ${
                 nextDeadline.daysRemaining > 7
-                  ? 'ql-badge-success border-emerald-300 dark:border-emerald-800'
+                  ? 'border-ql-accent/35 bg-ql-accent-soft/70 text-ql-ink'
                   : nextDeadline.daysRemaining >= 0
-                    ? 'ql-badge-warn border-amber-300 dark:border-amber-800 animate-pulse'
-                    : 'ql-badge-danger border-rose-300 dark:border-rose-800 animate-pulse'
+                    ? 'border-amber-300 bg-amber-50/90 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
+                    : 'border-rose-300 bg-rose-50/90 text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
               }`}
               title={L(
                 `Next statutory deadline: ${nextDeadline.titleEn} due on ${nextDeadline.adjustedDeadline}`,
                 `পরবর্তী সংবিধিবদ্ধ সময়সীমা: ${nextDeadline.titleBn} দাখিল ${nextDeadline.adjustedDeadline}`,
               )}
             >
-              <CalendarClock size={13} aria-hidden />
-              <span className="font-semibold">{shortObligationLabel(nextDeadline.category)}</span>
-              <span className="opacity-60">•</span>
-              <span>
+              <CalendarClock size={13} aria-hidden className="text-ql-accent" />
+              <span>{shortObligationLabel(nextDeadline.category)}</span>
+              <span className="opacity-45">·</span>
+              <span className="font-mono text-[11px]">
                 {nextDeadline.daysRemaining > 0
-                  ? L(`Due in ${nextDeadline.daysRemaining}d`, `${nextDeadline.daysRemaining} দিনে বাকি`)
+                  ? L(`${nextDeadline.daysRemaining}d`, `${nextDeadline.daysRemaining} দিন`)
                   : nextDeadline.daysRemaining === 0
-                    ? L('Due today', 'আজকে জমা দিতে হবে')
-                    : L(`Overdue by ${Math.abs(nextDeadline.daysRemaining)}d`, `${Math.abs(nextDeadline.daysRemaining)} দিন বিলম্বিত`)}
+                    ? L('Today', 'আজ')
+                    : L(`${Math.abs(nextDeadline.daysRemaining)}d late`, `${Math.abs(nextDeadline.daysRemaining)} দিন বিলম্বিত`)}
               </span>
             </Link>
           ) : null}
@@ -175,75 +199,84 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
           <button
             type="button"
             onClick={onOpenPalette}
-            className="flex h-10 items-center gap-2 rounded-ql-control border border-ql-border bg-ql-surface-muted/50 px-3 text-[13px] text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface hover:text-ql-ink"
+            className="flex h-9 items-center gap-2.5 rounded-[9px] border border-ql-border bg-ql-surface-muted/45 px-3 text-[12px] font-semibold text-ql-ink-muted transition-all hover:border-ql-border-strong hover:bg-ql-surface hover:text-ql-ink"
           >
-            <Search size={15} aria-hidden className="shrink-0 text-ql-accent" />
+            <Search size={14} aria-hidden className="shrink-0 text-ql-accent" />
             <span className="sr-only">{L('Search or jump to', 'খুঁজুন বা যান')}</span>
-            <span className="hidden sm:inline" aria-hidden>{L('Search anything…', 'অনুসন্ধান করুন…')}</span>
-            <kbd className="hidden rounded-md border border-ql-border bg-ql-surface px-1.5 py-0.5 font-mono text-[11px] text-ql-ink-subtle sm:inline">⌘ K</kbd>
+            <span className="hidden md:inline" aria-hidden>
+              {L('Search entries, parties, Mushak…', 'এন্ট্রি, পক্ষ, মূসক খুঁজুন…')}
+            </span>
+            <kbd className="hidden rounded border border-ql-border bg-ql-surface px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-ql-ink-subtle sm:inline">
+              ⌘K
+            </kbd>
           </button>
 
           <button
             type="button"
             onClick={() => setLocale(locale === 'bn-BD' ? 'en-BD' : 'bn-BD')}
-            className="flex h-10 items-center gap-1 rounded-ql-control px-2.5 text-[13px] font-medium text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink"
-            aria-label={locale === 'bn-BD' ? 'বাংলা — ইংরেজিতে পরিবর্তন করুন' : 'English — switch to Bangla'}
+            className="flex h-9 items-center gap-1.5 rounded-[9px] border border-ql-border bg-ql-surface px-2.5 text-[12px] font-bold text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink"
+            aria-label={
+              locale === 'bn-BD' ? 'বাংলা — ইংরেজিতে পরিবর্তন করুন' : 'English — switch to Bangla'
+            }
           >
-            <Languages size={16} aria-hidden />
-            <span className="hidden sm:inline">{locale === 'bn-BD' ? 'বাংলা' : 'English'}</span>
+            <Languages size={15} aria-hidden className="text-ql-accent" />
+            <span className="hidden sm:inline">{locale === 'bn-BD' ? 'বাংলা' : 'EN'}</span>
           </button>
 
           <button
             type="button"
             onClick={toggleTheme}
-            className="grid h-10 w-10 place-items-center rounded-ql-control text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink"
-            aria-label={theme === 'DARK' ? L('Use light theme', 'হালকা থিম ব্যবহার করুন') : L('Use dark theme', 'গাঢ় থিম ব্যবহার করুন')}
+            className="grid h-9 w-9 place-items-center rounded-[9px] border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink"
+            aria-label={
+              theme === 'DARK'
+                ? L('Use light theme', 'হালকা থিম ব্যবহার করুন')
+                : L('Use dark theme', 'গাঢ় থিম ব্যবহার করুন')
+            }
           >
-            {theme === 'DARK' ? <Sun size={17} aria-hidden /> : <Moon size={17} aria-hidden />}
+            {theme === 'DARK' ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
           </button>
 
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="grid h-10 w-10 place-items-center rounded-ql-control text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink"
+            className="grid h-9 w-9 place-items-center rounded-[9px] border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink"
             aria-label={L('Help and keyboard shortcuts', 'সহায়তা ও কীবোর্ড শর্টকাট')}
           >
-            <CircleHelp size={17} aria-hidden />
+            <CircleHelp size={15} aria-hidden />
           </button>
 
           <div className="relative" ref={menuRef}>
             <button
               type="button"
               onClick={() => setMenuOpen((open) => !open)}
-              className="flex h-10 items-center gap-2 rounded-ql-control px-2 text-left transition-colors hover:bg-ql-surface-muted"
+              className="flex h-9 items-center gap-2 rounded-[9px] border border-ql-border bg-ql-surface pl-1.5 pr-2.5 text-left transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
             >
-              <span className="grid h-8 w-8 place-items-center rounded-full bg-ql-brand text-[12px] font-bold text-white shadow-sm ring-2 ring-ql-brand/20">
+              <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-gradient-to-br from-[#082d58] to-[#00b9a8] text-[10.5px] font-extrabold text-white shadow-sm">
                 {initials(auth.user?.name ?? auth.user?.email ?? '?')}
               </span>
               <span className="hidden min-w-0 sm:block">
-                <span className="block max-w-[150px] truncate text-[13px] font-semibold leading-4 text-ql-ink">
+                <span className="block max-w-[136px] truncate text-[12px] font-extrabold leading-tight tracking-[-0.015em] text-ql-ink">
                   {auth.user?.name ?? L('Signed in', 'সাইন ইন করা')}
                 </span>
-                <span className="block max-w-[150px] truncate text-[11px] leading-4 text-ql-ink-muted">
-                  {role ? L(role.label_en, role.label_bn) : auth.activeMembership?.role ?? ''}
-                </span>
               </span>
-              <ChevronDown size={15} aria-hidden className="text-ql-ink-subtle" />
+              <ChevronDown size={13} aria-hidden className="text-ql-ink-subtle" />
             </button>
 
             {menuOpen ? (
               <div
                 role="menu"
                 aria-label={L('Account menu', 'অ্যাকাউন্ট মেনু')}
-                className="absolute right-0 mt-1 w-[260px] overflow-hidden rounded-ql border border-ql-border bg-ql-surface p-1.5 shadow-ql-popover"
+                className="absolute right-0 mt-1.5 w-[264px] overflow-hidden rounded-ql border border-ql-border bg-ql-surface p-1.5 shadow-ql-popover"
               >
-                <div className="border-b border-ql-border px-2.5 py-2">
-                  <p className="truncate text-[13px] font-semibold text-ql-ink">{auth.user?.name}</p>
-                  <p className="truncate text-[12px] text-ql-ink-muted">{auth.user?.email}</p>
+                <div className="border-b border-ql-border px-3 py-2.5">
+                  <p className="truncate text-[13px] font-extrabold tracking-[-0.015em] text-ql-ink">
+                    {auth.user?.name}
+                  </p>
+                  <p className="truncate text-[11.5px] text-ql-ink-muted">{auth.user?.email}</p>
                   {role ? (
-                    <p className="mt-1 flex items-center gap-1 text-[12px] text-ql-ink-muted">
+                    <p className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold text-ql-accent">
                       <ShieldCheck size={13} aria-hidden /> {L(role.label_en, role.label_bn)}
                     </p>
                   ) : null}
@@ -252,18 +285,20 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
                   to="/app/account"
                   role="menuitem"
                   onClick={() => setMenuOpen(false)}
-                  className="flex min-h-10 items-center gap-2 rounded-ql-control px-2.5 text-[13px] text-ql-ink hover:bg-ql-surface-muted"
+                  className="mt-1 flex min-h-9 items-center gap-2 rounded-ql-control px-2.5 text-[12.5px] font-semibold text-ql-ink hover:bg-ql-surface-muted"
                 >
-                  <UserRound size={16} aria-hidden /> {L('Account & sessions', 'অ্যাকাউন্ট ও সেশন')}
+                  <UserRound size={15} aria-hidden className="text-ql-ink-muted" />{' '}
+                  {L('Account & sessions', 'অ্যাকাউন্ট ও সেশন')}
                 </Link>
                 {auth.hasOrganisationPermission('MANAGE_USERS_AND_ORG') ? (
                   <Link
                     to="/app/team"
                     role="menuitem"
                     onClick={() => setMenuOpen(false)}
-                    className="flex min-h-10 items-center gap-2 rounded-ql-control px-2.5 text-[13px] text-ql-ink hover:bg-ql-surface-muted"
+                    className="flex min-h-9 items-center gap-2 rounded-ql-control px-2.5 text-[12.5px] font-semibold text-ql-ink hover:bg-ql-surface-muted"
                   >
-                    <Users size={16} aria-hidden /> {L('Team & access', 'টিম ও প্রবেশাধিকার')}
+                    <Users size={15} aria-hidden className="text-ql-ink-muted" />{' '}
+                    {L('Team & access', 'টিম ও প্রবেশাধিকার')}
                   </Link>
                 ) : null}
                 <button
@@ -271,9 +306,10 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
                   role="menuitem"
                   onClick={() => void signOut()}
                   disabled={signingOut}
-                  className="flex min-h-10 w-full items-center gap-2 rounded-ql-control px-2.5 text-left text-[13px] text-ql-danger hover:bg-ql-danger-soft disabled:opacity-60"
+                  className="flex min-h-9 w-full items-center gap-2 rounded-ql-control px-2.5 text-left text-[12.5px] font-semibold text-ql-danger hover:bg-ql-danger-soft disabled:opacity-60"
                 >
-                  <LogOut size={16} aria-hidden /> {signingOut ? L('Signing out…', 'সাইন আউট হচ্ছে…') : L('Sign out', 'সাইন আউট')}
+                  <LogOut size={15} aria-hidden />{' '}
+                  {signingOut ? L('Signing out…', 'সাইন আউট হচ্ছে…') : L('Sign out', 'সাইন আউট')}
                 </button>
               </div>
             ) : null}
@@ -293,14 +329,26 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
         <dl className="space-y-3 text-[13px] leading-6 text-ql-ink-muted">
           <div>
             <dt className="font-semibold text-ql-ink">Ctrl / ⌘ + K</dt>
-            <dd>{L('Search documents, parties, items and journals, or jump to a screen.', 'ডকুমেন্ট, পক্ষ, আইটেম ও জার্নাল খুঁজুন বা স্ক্রিনে যান।')}</dd>
+            <dd>
+              {L(
+                'Search documents, parties, items and journals, or jump to a screen.',
+                'ডকুমেন্ট, পক্ষ, আইটেম ও জার্নাল খুঁজুন বা স্ক্রিনে যান।',
+              )}
+            </dd>
           </div>
           <div>
             <dt className="font-semibold text-ql-ink">Ctrl / ⌘ + B</dt>
-            <dd>{L('Collapse or expand the navigation rail on desktop.', 'ডেস্কটপে নেভিগেশন রেল সংকুচিত বা প্রসারিত করুন।')}</dd>
+            <dd>
+              {L(
+                'Collapse or expand the navigation rail on desktop.',
+                'ডেস্কটপে নেভিগেশন রেল সংকুচিত বা প্রসারিত করুন।',
+              )}
+            </dd>
           </div>
           <div>
-            <dt className="font-semibold text-ql-ink">{L('Posting is irreversible', 'পোস্টিং অপরিবর্তনীয়')}</dt>
+            <dt className="font-semibold text-ql-ink">
+              {L('Posting is irreversible', 'পোস্টিং অপরিবর্তনীয়')}
+            </dt>
             <dd>
               {L(
                 'Review the tax and journal preview before posting. Posted records can only be corrected through a linked reversal with a reason and the required permission.',
@@ -309,7 +357,9 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
             </dd>
           </div>
           <div>
-            <dt className="font-semibold text-ql-ink">{L('Data and statutory limits', 'ডেটা ও সংবিধিবদ্ধ সীমা')}</dt>
+            <dt className="font-semibold text-ql-ink">
+              {L('Data and statutory limits', 'ডেটা ও সংবিধিবদ্ধ সীমা')}
+            </dt>
             <dd>
               {L(
                 'Screens show server-backed records from the selected company. Tax and statutory outputs remain drafts until a qualified professional reviews the applicable rules; this build does not file returns.',

@@ -23,10 +23,10 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="mb-6 border-b border-ql-border pb-5">
+    <header className="mb-7 border-b border-ql-border pb-6">
       {breadcrumbs && breadcrumbs.length > 0 ? (
-        <nav aria-label="Breadcrumb" className="mb-2">
-          <ol className="flex flex-wrap items-center gap-1 text-[13px] text-ql-ink-muted">
+        <nav aria-label="Breadcrumb" className="mb-2.5">
+          <ol className="flex flex-wrap items-center gap-1 text-[12.5px] font-semibold text-ql-ink-muted">
             {breadcrumbs.map((crumb, index) => {
               const last = index === breadcrumbs.length - 1;
               return (
@@ -35,39 +35,58 @@ export function PageHeader({
                     crumb.href.startsWith('/') ? (
                       <Link
                         to={crumb.href}
-                        className="rounded-ql-control px-1 py-0.5 hover:bg-ql-surface-muted hover:text-ql-ink"
+                        className="rounded-ql-control px-1.5 py-0.5 transition-colors hover:bg-ql-surface-muted hover:text-ql-ink"
                       >
                         {crumb.label}
                       </Link>
                     ) : (
-                      <a href={crumb.href} className="rounded-ql-control px-1 py-0.5 hover:bg-ql-surface-muted hover:text-ql-ink">
+                      <a
+                        href={crumb.href}
+                        className="rounded-ql-control px-1.5 py-0.5 transition-colors hover:bg-ql-surface-muted hover:text-ql-ink"
+                      >
                         {crumb.label}
                       </a>
                     )
                   ) : (
-                    <span className={last ? 'font-medium text-ql-ink' : undefined} aria-current={last ? 'page' : undefined}>
+                    <span
+                      className={last ? 'font-bold text-ql-ink' : undefined}
+                      aria-current={last ? 'page' : undefined}
+                    >
                       {crumb.label}
                     </span>
                   )}
-                  {last ? null : <ChevronRight size={14} aria-hidden className="text-ql-ink-subtle" />}
+                  {last ? null : (
+                    <ChevronRight size={13} aria-hidden className="text-ql-ink-subtle" />
+                  )}
                 </li>
               );
             })}
           </ol>
         </nav>
       ) : null}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          {eyebrow ? <p className="mb-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-ql-accent">{eyebrow}</p> : null}
-          <h1 className="text-balance text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-ql-ink sm:text-[30px]">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          {eyebrow ? (
+            <p className="mb-2 inline-flex items-center gap-2.5 text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#128c84] dark:text-ql-accent">
+              <span className="inline-block h-[1.5px] w-6 bg-ql-accent" aria-hidden="true" />
+              <span>{eyebrow}</span>
+            </p>
+          ) : null}
+          <h1 className="text-balance text-[28px] font-extrabold leading-[1.06] tracking-[-0.045em] text-ql-ink sm:text-[34px]">
             {title}
           </h1>
           {description ? (
-            <p className="mt-1.5 max-w-3xl text-[14px] leading-6 text-ql-ink-muted">{description}</p>
+            <p className="mt-2 max-w-3xl text-[14.5px] font-medium leading-[1.6] text-ql-ink-muted">
+              {description}
+            </p>
           ) : null}
-          {meta ? <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ql-ink-muted">{meta}</div> : null}
+          {meta ? (
+            <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-ql-ink-muted">
+              {meta}
+            </div>
+          ) : null}
         </div>
-        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? <div className="flex flex-wrap items-center gap-2.5">{actions}</div> : null}
       </div>
     </header>
   );

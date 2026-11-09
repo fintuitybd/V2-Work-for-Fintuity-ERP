@@ -329,7 +329,7 @@ export default function ClosePage() {
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-bold text-ql-ink-muted">
             {L('Accounting period', 'হিসাবকাল')}
             <select className={`${INPUT_CLASS} mt-1`} value={periodId} onChange={(event) => setPeriodId(event.target.value)}>
               {periods.map((period) => (
@@ -337,17 +337,17 @@ export default function ClosePage() {
               ))}
             </select>
           </label>
-          <div className="rounded-xl bg-ink-50/70 px-3 py-2.5">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
             <p className="ql-kicker">{L('Checks passed', 'উত্তীর্ণ নিয়ন্ত্রণ')}</p>
-            <p className="font-money mt-1 text-[14px] font-semibold text-ink-900">{passedCount} / {activeChecks.filter((check) => check.applicable).length}</p>
+            <p className="font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] text-ql-ink">{passedCount} / {activeChecks.filter((check) => check.applicable).length}</p>
           </div>
-          <div className="rounded-xl bg-ink-50/70 px-3 py-2.5">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
             <p className="ql-kicker">{L('Failed checks', 'ব্যর্থ নিয়ন্ত্রণ')}</p>
-            <p className={`font-money mt-1 text-[14px] font-semibold ${failedChecks.length ? 'text-rose-600' : 'text-vault-800'}`}>{failedChecks.length}</p>
+            <p className={`font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] ${failedChecks.length ? 'text-rose-600' : 'text-ql-success'}`}>{failedChecks.length}</p>
           </div>
-          <div className="rounded-xl bg-ink-50/70 px-3 py-2.5">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
             <p className="ql-kicker">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</p>
-            <p className={`font-money mt-1 text-[14px] font-semibold ${suspenseItems.length ? 'text-rose-600' : 'text-vault-800'}`}>{suspenseItems.length}</p>
+            <p className={`font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] ${suspenseItems.length ? 'text-rose-600' : 'text-ql-success'}`}>{suspenseItems.length}</p>
           </div>
         </div>
 

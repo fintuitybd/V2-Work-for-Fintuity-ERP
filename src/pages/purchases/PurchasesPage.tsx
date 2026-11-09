@@ -216,24 +216,22 @@ export default function PurchasesPage() {
         )}
       />
 
-      <nav className="flex flex-wrap gap-1.5" aria-label={L('Purchases sections', 'ক্রয় বিভাগসমূহ')}>
+      <nav className="ql-tab-bar" aria-label={L('Purchases sections', 'ক্রয় বিভাগসমূহ')}>
         {tabs
           .filter((entry) => entry.permission !== false)
           .map((entry) => {
             const Icon = entry.icon;
+            const active = tab === entry.key;
             return (
               <button
                 key={entry.key}
                 type="button"
                 onClick={() => selectTab(entry.key)}
-                aria-current={tab === entry.key ? 'page' : undefined}
-                className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition ${
-                  tab === entry.key
-                    ? 'border-brand/40 bg-brand/10 text-brand'
-                    : 'border-line bg-surface/70 text-ink-600 hover:border-brand/30 hover:text-ink-900'
-                }`}
+                aria-current={active ? 'page' : undefined}
+                data-active={active}
+                className="ql-tab-item"
               >
-                <Icon size={15} />
+                <Icon size={15} className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
                 {L(entry.en, entry.bn)}
               </button>
             );

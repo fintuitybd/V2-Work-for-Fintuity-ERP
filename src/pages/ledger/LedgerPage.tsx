@@ -169,14 +169,14 @@ function JournalListPanel({
               entries.map((journal) => (
                 <tr key={journal.id}>
                   <td>
-                    <button type="button" onClick={() => onOpen(journal.id)} className="font-mono font-semibold text-brand-bright hover:underline">
+                    <button type="button" onClick={() => onOpen(journal.id)} className="font-mono font-bold text-ql-accent hover:underline">
                       {journal.journalNumber ?? L('Draft', 'খসড়া')}
                     </button>
                     {journal.reversalJournalNumber ? <span className="ml-1 text-[12px] text-rose-600">→ {journal.reversalJournalNumber}</span> : null}
                   </td>
                   <td>{formatDate(journal.postingDate, locale)}</td>
                   <td className="max-w-[280px]">
-                    <button type="button" onClick={() => onOpen(journal.id)} className="truncate text-left text-ink-900 hover:text-brand-bright hover:underline">
+                    <button type="button" onClick={() => onOpen(journal.id)} className="truncate text-left font-medium text-ql-ink hover:text-ql-accent hover:underline">
                       {journal.narrationEn}
                     </button>
                     {journal.sourceDocRef ? <span className="ml-1 text-[12px] text-ink-400">{journal.sourceDocRef}</span> : null}
@@ -372,7 +372,7 @@ export default function LedgerPage() {
         />
       ) : null}
 
-      <div role="tablist" aria-label={L('Ledger sections', 'লেজার বিভাগ')} className="flex flex-wrap gap-1.5">
+      <div role="tablist" aria-label={L('Ledger sections', 'লেজার বিভাগ')} className="ql-tab-bar">
         {visibleTabs.map((meta) => {
           const Icon = meta.icon;
           const active = tab === meta.key;
@@ -382,14 +382,15 @@ export default function LedgerPage() {
               type="button"
               role="tab"
               aria-selected={active}
+              data-active={active}
               onClick={() => {
                 setTab(meta.key);
                 if (meta.key !== 'NEW') setEditingJournal(null);
                 if (meta.key === 'JOURNALS') setSelectedJournalId(null);
               }}
-              className={`ql-btn min-h-10 text-[13px] ${active ? 'ql-btn-primary' : 'ql-btn-secondary'}`}
+              className="ql-tab-item"
             >
-              <Icon size={14} /> {L(meta.en, meta.bn)}
+              <Icon size={15} className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} /> {L(meta.en, meta.bn)}
             </button>
           );
         })}

@@ -120,74 +120,84 @@ export default function TreasuryPage() {
       />
 
       {/* 3-Step Visual Statutory Pipeline */}
-      <div className="ql-card p-4">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div
-            onClick={() => setTab('PENDING')}
-            className={`flex-1 flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition ${
-              tab === 'PENDING'
-                ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/20'
-                : 'border-ql-border bg-surface-1 hover:bg-surface-2'
-            }`}
-          >
-            <div className={`flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold ${
-              tab === 'PENDING' ? 'bg-brand-500 text-white' : 'bg-surface-3 text-ink-600'
-            }`}>
-              1
-            </div>
-            <div>
-              <p className="text-[13px] font-bold text-ink-900">1. Unremitted VDS/TDS Queue</p>
-              <p className="text-[11px] text-ink-500">Matured from bills &amp; partial payments</p>
-            </div>
+      <div className="grid gap-3.5 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => setTab('PENDING')}
+          data-active={tab === 'PENDING'}
+          className="ql-workflow-step"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#082d58] font-mono text-[11px] font-extrabold text-[#17d3c0] ring-4 ring-[#00b9a8]/15">
+              01
+            </span>
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ql-accent">
+              STEP 01
+            </span>
           </div>
-
-          <span className="hidden sm:block text-ink-300 font-bold">→</span>
-
-          <div
-            onClick={() => setTab('PENDING')}
-            className={`flex-1 flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition ${
-              tab === 'PENDING'
-                ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/20'
-                : 'border-ql-border bg-surface-1 hover:bg-surface-2'
-            }`}
-          >
-            <div className={`flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold ${
-              tab === 'PENDING' ? 'bg-brand-500 text-white' : 'bg-surface-3 text-ink-600'
-            }`}>
-              2
-            </div>
-            <div>
-              <p className="text-[13px] font-bold text-ink-900">2. Batch A-Challan Assembly</p>
-              <p className="text-[11px] text-ink-500">Code 1/1141/0010/0311 deposit</p>
-            </div>
+          <div className="mt-3">
+            <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
+              {L('Unremitted VDS/TDS Queue', 'অজমাকৃত ভিডিএস/টিডিএস সারি')}
+            </p>
+            <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+              {L('Matured from bills & partial payments', 'বিল ও আংশিক পরিশোধ থেকে উদ্ভূত')}
+            </p>
           </div>
+        </button>
 
-          <span className="hidden sm:block text-ink-300 font-bold">→</span>
-
-          <div
-            onClick={() => setTab('CERTIFICATES')}
-            className={`flex-1 flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition ${
-              tab === 'CERTIFICATES' || tab === 'CHALLANS'
-                ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-950/20'
-                : 'border-ql-border bg-surface-1 hover:bg-surface-2'
-            }`}
-          >
-            <div className={`flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold ${
-              tab === 'CERTIFICATES' || tab === 'CHALLANS' ? 'bg-brand-500 text-white' : 'bg-surface-3 text-ink-600'
-            }`}>
-              3
-            </div>
-            <div>
-              <p className="text-[13px] font-bold text-ink-900">3. Issued Mushak 6.6 &amp; Register</p>
-              <p className="text-[11px] text-ink-500">Gapless sequence (6.6/2026-27/xxxxx)</p>
-            </div>
+        <button
+          type="button"
+          onClick={() => setTab('CHALLANS')}
+          data-active={tab === 'CHALLANS'}
+          className="ql-workflow-step"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#082d58] font-mono text-[11px] font-extrabold text-[#17d3c0] ring-4 ring-[#00b9a8]/15">
+              02
+            </span>
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ql-accent">
+              STEP 02
+            </span>
           </div>
-        </div>
+          <div className="mt-3">
+            <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
+              {L('Batch A-Challan Assembly', 'ব্যাচ এ-চালান জমা')}
+            </p>
+            <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+              {L('Code 1/1141/0010/0311 atomic deposit', 'কোড ১/১১৪১/০০১০/০৩১১ অ্যাটমিক জমা')}
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('CERTIFICATES')}
+          data-active={tab === 'CERTIFICATES'}
+          className="ql-workflow-step"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#082d58] font-mono text-[11px] font-extrabold text-[#17d3c0] ring-4 ring-[#00b9a8]/15">
+              03
+            </span>
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ql-accent">
+              STEP 03
+            </span>
+          </div>
+          <div className="mt-3">
+            <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
+              {L('Issued Mushak 6.6 & Register', 'ইস্যুকৃত মূসক ৬.৬ ও রেজিস্টার')}
+            </p>
+            <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+              {L('Gapless sequence (6.6/2026-27/xxxxx)', 'ধারাবাহিক ক্রমিক (6.6/2026-27/xxxxx)')}
+            </p>
+          </div>
+        </button>
       </div>
 
-      <nav className="flex flex-wrap gap-1.5" aria-label={L('Treasury sections', 'ট্রেজারি বিভাগসমূহ')}>
+      <nav className="ql-tab-bar" aria-label={L('Treasury sections', 'ট্রেজারি বিভাগসমূহ')}>
         {tabs.map((entry) => {
           const Icon = entry.icon;
+          const active = tab === entry.key;
           return (
             <button
               key={entry.key}
@@ -197,14 +207,11 @@ export default function TreasuryPage() {
                 setError(null);
                 setNotice(null);
               }}
-              aria-current={tab === entry.key ? 'page' : undefined}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition ${
-                tab === entry.key
-                  ? 'border-brand/40 bg-brand/10 text-brand'
-                  : 'border-line bg-surface/70 text-ink-600 hover:border-brand/30 hover:text-ink-900'
-              }`}
+              aria-current={active ? 'page' : undefined}
+              data-active={active}
+              className="ql-tab-item"
             >
-              <Icon size={15} />
+              <Icon size={15} className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
               {L(entry.en, entry.bn)}
             </button>
           );

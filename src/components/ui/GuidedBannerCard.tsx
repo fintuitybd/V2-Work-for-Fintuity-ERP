@@ -1,4 +1,4 @@
-import { Sparkles, CheckCircle2, ArrowRight } from 'lucide-react';
+import { CheckCircle2, ArrowRight } from 'lucide-react';
 
 export interface GuidedStep {
   label: string;
@@ -23,41 +23,52 @@ export function GuidedBannerCard({
   onAction,
 }: GuidedBannerCardProps) {
   return (
-    <div className="guided-only ql-card border border-line bg-surface-2/40 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="ql-kicker flex items-center gap-1.5">
-            <Sparkles size={13} /> {kicker}
+    <div className="guided-only relative overflow-hidden rounded-[16px] border border-ql-border bg-ql-surface p-5 shadow-[0_10px_28px_-18px_rgba(8,45,88,0.1)]">
+      <div
+        className="absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#082d58] via-[#0b416d] to-[#00b9a8]"
+        aria-hidden="true"
+      />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1.5">
+          <p className="inline-flex items-center gap-2 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-[#128c84] dark:text-ql-accent">
+            <span className="inline-block h-[1.5px] w-5 bg-ql-accent" aria-hidden="true" />
+            <span>{kicker}</span>
           </p>
-          <h3 className="text-[15px] font-semibold tracking-[-0.02em] text-ink-900">
-            {title}
-          </h3>
-          <p className="max-w-3xl text-[13px] leading-relaxed text-ink-500">
-            {description}
-          </p>
+          <h3 className="text-[16px] font-extrabold tracking-[-0.025em] text-ql-ink">{title}</h3>
+          <p className="max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">{description}</p>
         </div>
         {actionLabel && onAction ? (
           <button
             type="button"
             onClick={onAction}
-            className="ql-btn ql-btn-secondary min-h-9 text-[12px]"
+            className="ql-btn ql-btn-primary min-h-9 text-[12.5px]"
           >
             {actionLabel} <ArrowRight size={13} />
           </button>
         ) : null}
       </div>
       {steps.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2 pt-2 border-t border-line/60">
+        <div className="mt-4 grid gap-2.5 border-t border-ql-border pt-4 sm:grid-cols-3">
           {steps.map((step, index) => (
-            <span
+            <div
               key={step.label}
-              className={`ql-badge text-[11px] ${
-                step.done ? 'ql-badge-success' : 'ql-badge-neutral'
+              className={`flex items-center gap-2.5 rounded-[11px] border px-3 py-2.5 text-[12px] font-bold transition-colors ${
+                step.done
+                  ? 'border-ql-accent/35 bg-ql-accent-soft/45 text-ql-ink'
+                  : 'border-ql-border bg-ql-surface-muted/50 text-ql-ink-muted'
               }`}
             >
-              {step.done ? <CheckCircle2 size={11} /> : <span>{index + 1}.</span>}{' '}
-              {step.label}
-            </span>
+              <span
+                className={`grid h-6 w-6 shrink-0 place-items-center rounded-full font-mono text-[10.5px] font-extrabold ${
+                  step.done
+                    ? 'bg-[#082d58] text-[#17d3c0] ring-4 ring-[#00b9a8]/15'
+                    : 'bg-ql-surface text-ql-ink-muted ring-1 ring-ql-border'
+                }`}
+              >
+                {step.done ? <CheckCircle2 size={13} /> : `0${index + 1}`}
+              </span>
+              <span className="truncate">{step.label}</span>
+            </div>
           ))}
         </div>
       ) : null}
