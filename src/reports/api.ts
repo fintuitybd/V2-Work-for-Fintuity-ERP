@@ -179,6 +179,11 @@ export interface VatRegisterLine {
   partyBin: string | null;
   description: string;
   lineNo: number;
+  quantity?: string;
+  unit?: string;
+  unitPricePoisha?: string;
+  sdRateBps?: number;
+  sdPoisha?: string;
   taxCategory: string;
   rateBps: number;
   basePoisha: string;
@@ -195,6 +200,73 @@ export interface VatRegisterReport extends ReportEnvelope {
   summaryByCategory: Array<Record<string, string | number>>;
   page: number;
   pageSize: number;
+}
+
+export interface Mushak65Transfer {
+  id: string;
+  mushak65Serial: string;
+  transferDate: string;
+  sourceWarehouseId: string;
+  sourceWarehouseCode: string;
+  sourceWarehouseName: string;
+  destinationWarehouseId: string;
+  destinationWarehouseCode: string;
+  destinationWarehouseName: string;
+  vehicleNo: string | null;
+  notes: string | null;
+  totalValuePoisha: string;
+  createdAt: string;
+}
+
+export interface Mushak65Report extends ReportEnvelope {
+  rows: Mushak65Transfer[];
+  totalValuePoisha: string;
+  lineCount: number;
+}
+
+export interface Mushak68Line {
+  documentId: string;
+  documentNo: string | null;
+  debitNoteSerial: string;
+  returnDate: string;
+  originalInvoiceNo: string;
+  originalMushak63Serial: string | null;
+  partyId: string;
+  partyCode: string;
+  partyNameEn: string;
+  partyBin: string | null;
+  reason: string;
+  basePoisha: string;
+  vatPoisha: string;
+}
+
+export interface Mushak68Report extends ReportEnvelope {
+  rows: Mushak68Line[];
+  totalBasePoisha: string;
+  totalVatPoisha: string;
+  lineCount: number;
+}
+
+export interface Mushak610Line {
+  documentId: string;
+  direction: 'PURCHASE' | 'SALE';
+  documentNo: string | null;
+  challanSerial: string | null;
+  issueDate: string;
+  valuePoisha: string;
+  vatPoisha: string;
+  counterpartyName: string;
+  counterpartyAddress: string | null;
+  counterpartyBin: string | null;
+  unregisteredCounterpartyWarning: boolean;
+}
+
+export interface Mushak610Report extends ReportEnvelope {
+  purchasesOver200k: Mushak610Line[];
+  salesOver200k: Mushak610Line[];
+  totalPurchaseValuePoisha: string;
+  totalSalesValuePoisha: string;
+  unregisteredCount: number;
 }
 
 export interface VatReturnPartRow {
@@ -324,6 +396,9 @@ export type ReportKey =
   | 'VAT_SALES_REGISTER'
   | 'VAT_PURCHASE_REGISTER'
   | 'VAT_RETURN_DRAFT'
+  | 'MUSHAK_6_5'
+  | 'MUSHAK_6_8'
+  | 'MUSHAK_6_10'
   | 'WITHHOLDING_REGISTER'
   | 'JOURNAL_LISTING';
 
@@ -504,6 +579,9 @@ const PATHS: Record<ReportKey, string> = {
   VAT_SALES_REGISTER: 'vat-sales-register',
   VAT_PURCHASE_REGISTER: 'vat-purchase-register',
   VAT_RETURN_DRAFT: 'vat-return',
+  MUSHAK_6_5: 'mushak-6-5',
+  MUSHAK_6_8: 'mushak-6-8',
+  MUSHAK_6_10: 'mushak-6-10',
   WITHHOLDING_REGISTER: 'withholding-register',
   JOURNAL_LISTING: 'journal-listing',
 };
@@ -518,6 +596,23 @@ export const reportsApi = {
       : `/companies/${companyId}/reports/${PATHS[key]}${queryString(query)}`;
     return apiRequest<{ report: T }>(path);
   },
+
+  createMushak65Transfer: (
+    companyId: string,
+    input: {
+      mushak65Serial: string;
+      transferDate: string;
+      sourceWarehouseId: string;
+      destinationWarehouseId: string;
+      vehicleNo?: string | null;
+      notes?: string | null;
+      totalValuePoisha: string;
+    },
+  ) =>
+    apiRequest<{ transfer: Mushak65Transfer }>(`/companies/${companyId}/reports/mushak-6-5`, {
+      method: 'POST',
+      body: input,
+    }),
 
   exportCsv: async (companyId: string, key: ReportKey, query: ReportQuery): Promise<{ text: string; filename: string | null }> => {
     const response = await fetch(`${API_BASE}/companies/${companyId}/reports/export/${key}${queryString(query)}`, {

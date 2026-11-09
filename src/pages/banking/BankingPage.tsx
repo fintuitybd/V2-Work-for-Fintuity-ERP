@@ -14,9 +14,20 @@ import { ReconciliationPanel } from './ReconciliationPanel';
 import { FeeRulesPanel } from './FeeRulesPanel';
 import { TransfersPanel } from './TransfersPanel';
 import { MfsSettlementStudioPanel } from './MfsSettlementStudioPanel';
+import { PdcChequesPanel } from './PdcChequesPanel';
+import { PettyCashPanel } from './PettyCashPanel';
 import { formatDate, statusChip } from './bankingUi';
 
-type TabKey = 'QUEUE' | 'IMPORT' | 'RECONCILIATION' | 'FEES' | 'TRANSFERS' | 'ACCOUNTS' | 'MFS_STUDIO';
+type TabKey =
+  | 'QUEUE'
+  | 'IMPORT'
+  | 'RECONCILIATION'
+  | 'FEES'
+  | 'TRANSFERS'
+  | 'PDC_CHEQUES'
+  | 'PETTY_CASH'
+  | 'ACCOUNTS'
+  | 'MFS_STUDIO';
 
 function iconFor(kind: string) {
   if (kind === 'MFS') return <Smartphone size={15} />;
@@ -101,6 +112,8 @@ export default function BankingPage() {
       { key: 'QUEUE', en: 'Statement queue', bn: 'স্টেটমেন্ট সারি', icon: Landmark },
       { key: 'IMPORT', en: 'Import statement', bn: 'স্টেটমেন্ট আমদানি', icon: Banknote, visible: canPost },
       { key: 'RECONCILIATION', en: 'Reconciliation', bn: 'মিলকরণ', icon: ShieldCheck, visible: canViewReports },
+      { key: 'PDC_CHEQUES', en: 'PDC Cheques (BACPS)', bn: 'পিডিসি চেক (বিএসিপিএস)', icon: Landmark, visible: canViewReports },
+      { key: 'PETTY_CASH', en: 'Petty Cash (Imprest)', bn: 'পেটি ক্যাশ (ইমপ্রেস্ট)', icon: Banknote, visible: canViewReports },
       { key: 'FEES', en: 'Fee rules', bn: 'ফি নিয়ম', icon: Settings2, visible: canViewReports },
       { key: 'TRANSFERS', en: 'Transfers', bn: 'স্থানান্তর', icon: Banknote },
       { key: 'MFS_STUDIO', en: 'MFS & PGW Settlement Studio', bn: 'এমএফএস ও পিজিডব্লিউ নিষ্পত্তি স্টুডিও', icon: Smartphone },
@@ -248,6 +261,27 @@ export default function BankingPage() {
           canPrepare={canPost}
           canReview={canApprove}
           canExport={canExport}
+          refreshKey={refreshKey}
+          onChanged={refresh}
+        />
+      ) : tab === 'PDC_CHEQUES' ? (
+        <PdcChequesPanel
+          companyId={companyId}
+          banks={banks}
+          accounts={accounts}
+          parties={parties}
+          selectedBankId={selectedBank.id}
+          canPost={canPost}
+          refreshKey={refreshKey}
+          onChanged={refresh}
+        />
+      ) : tab === 'PETTY_CASH' ? (
+        <PettyCashPanel
+          companyId={companyId}
+          banks={banks}
+          accounts={accounts}
+          selectedBankId={selectedBank.id}
+          canPost={canPost}
           refreshKey={refreshKey}
           onChanged={refresh}
         />

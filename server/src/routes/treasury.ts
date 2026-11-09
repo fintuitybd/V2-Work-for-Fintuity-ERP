@@ -10,6 +10,7 @@ import {
   getTreasuryCertificate,
   getTreasuryChallan,
   getTreasuryProof,
+  issueSupplierMushak66Certificate,
   listTreasuryCertificates,
   listTreasuryChallans,
   listTreasuryLiabilities,
@@ -286,6 +287,32 @@ export const treasuryRoutes: FastifyPluginAsync = async (app) => {
         basePoisha: BigInt(body.basePoisha),
         taxPoisha: BigInt(body.taxPoisha),
         evidenceReference: body.evidenceReference,
+      });
+      reply.status(201);
+      return { certificate };
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/treasury/liabilities/:liabilityId/issue-certificate',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(liabilityParams, request.params);
+      const body = parseInput(
+        z.object({
+          certificateDate: z.string().min(10).max(10),
+          evidenceReference: z.string().trim().max(500).optional().nullable(),
+        }),
+        request.body,
+      );
+      const certificate = await issueSupplierMushak66Certificate(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        liabilityId: params.liabilityId,
+        certificateDate: body.certificateDate,
+        evidenceReference: body.evidenceReference ?? null,
       });
       reply.status(201);
       return { certificate };

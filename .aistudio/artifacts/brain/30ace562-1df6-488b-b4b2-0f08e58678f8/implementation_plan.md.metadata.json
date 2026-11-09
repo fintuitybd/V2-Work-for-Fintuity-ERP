@@ -1,0 +1,6 @@
+{
+  "summary":  "Independent Engineering Audit Report and Full Remediation Plan for Fintuity Accounting Suite. Documents verified P0 database migration crashes (0018, 0021), SQL/TypeScript runtime crashes (export.ts, openingBalanceService.ts), and unimplemented \"zombie migrations\" (0020-0025), followed by a 6-track remediation blueprint covering Ledger/Fixed Assets, Audit Export & Income Tax Act 2023, AR AIT/VDS & Mushak 6.6 Decoupling, 12-Part Mushak 9.1 & Statutory Registers (6.1/6.2/6.5/6.8/6.10), PDC Cheques & Imprest Petty Cash, and Enterprise UX/Keyboard Ergonomics.",
+  "updatedAt":  "2026-11-09T17:16:29.950128498Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

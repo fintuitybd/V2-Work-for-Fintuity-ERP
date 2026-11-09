@@ -1022,40 +1022,46 @@ export async function postOpeningBalanceBatch(
         ],
       );
       if (line.scheduleType === 'PARTY' && schedule.reference) {
-        const partyRes = await client.query(
-          `SELECT id, party_type FROM parties
+        const partyRes = await client.query<{ id: string; type: string }>(
+          `SELECT id, type FROM parties
             WHERE company_id = $1 AND (code = $2 OR name_en = $3)
             LIMIT 1`,
           [input.companyId, schedule.reference, schedule.name ?? ''],
         );
         const partyRow = partyRes.rows[0];
         if (partyRow) {
-          const openAmount = line.debitPoisha > 0n ? line.debitPoisha : line.creditPoisha;
-          const direction =
-            partyRow.party_type === 'CUSTOMER'
-              ? 'RECEIVABLE'
-              : partyRow.party_type === 'SUPPLIER'
-                ? 'PAYABLE'
-                : line.debitPoisha > 0n
-                  ? 'RECEIVABLE'
-                  : 'PAYABLE';
-          await client.query(
-            `INSERT INTO party_opening_items (
-               company_id, batch_id, party_id, direction, document_ref,
-               document_date, due_date, original_poisha, settled_poisha
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0)
-             ON CONFLICT DO NOTHING`,
-            [
-              input.companyId,
-              input.batchId,
-              partyRow.id,
-              direction,
-              schedule.reference,
-              isoDate(batch.batch_date),
-              schedule.dueDate ?? isoDate(batch.batch_date),
-              openAmount.toString(),
-            ],
-          );
+          const debitBig = BigInt(line.debitPoisha);
+          const creditBig = BigInt(line.creditPoisha);
+          const openAmount = debitBig > 0n ? debitBig : creditBig;
+          const documentType =
+            partyRow.type === 'CUSTOMER'
+              ? debitBig > 0n
+                ? 'SALES_INVOICE'
+                : 'CREDIT_NOTE'
+              : partyRow.type === 'SUPPLIER'
+                ? 'PURCHASE_BILL'
+                : debitBig > 0n
+                  ? 'SALES_INVOICE'
+                  : 'PURCHASE_BILL';
+          if (openAmount > 0n) {
+            await client.query(
+              `INSERT INTO party_opening_items (
+                 company_id, party_id, document_type, document_no,
+                 due_date, amount_poisha, base_poisha, memo, created_by, updated_by
+               ) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $8)
+               ON CONFLICT (company_id, document_type, document_no) DO NOTHING`,
+              [
+                input.companyId,
+                partyRow.id,
+                documentType,
+                schedule.reference,
+                schedule.dueDate ?? isoDate(batch.batch_date),
+                openAmount.toString(),
+                line.memo,
+                input.actorUserId,
+              ],
+            );
+          }
         }
       }
     }

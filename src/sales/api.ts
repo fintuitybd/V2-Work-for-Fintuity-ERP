@@ -196,6 +196,12 @@ export interface SalesReceipt {
   glAccountCode: string;
   amountPoisha: string;
   amountBdt: string;
+  tdsDeductedPoisha?: string;
+  tdsDeductedBdt?: string;
+  vdsDeductedPoisha?: string;
+  vdsDeductedBdt?: string;
+  aitCertificateNo?: string | null;
+  aitCertificateDate?: string | null;
   allocatedPoisha: string;
   allocatedBdt: string;
   writeOffPoisha: string;
@@ -228,6 +234,10 @@ export interface SalesReceiptSummary {
   bankAccountName: string;
   amountPoisha: string;
   amountBdt: string;
+  tdsDeductedPoisha?: string;
+  tdsDeductedBdt?: string;
+  vdsDeductedPoisha?: string;
+  vdsDeductedBdt?: string;
   allocatedPoisha: string;
   allocatedBdt: string;
   writeOffPoisha: string;
@@ -496,6 +506,10 @@ export const salesApi = {
       branchId?: string | null;
       bankAccountId: string;
       amount: string;
+      tdsDeducted?: string | null;
+      vdsDeducted?: string | null;
+      aitCertificateNo?: string | null;
+      aitCertificateDate?: string | null;
       writeOffAccountId?: string | null;
       reference?: string | null;
       attachmentReference?: string | null;

@@ -249,13 +249,13 @@ export async function createFixedAsset(
   if (!isValidIsoDate(input.acquisitionDate)) {
     throw new AppError(400, 'INVALID_ACQUISITION_DATE', 'Acquisition date must be a valid YYYY-MM-DD date.');
   }
-  const costPoisha = parseBdtToPoisha(input.originalCostBdt, 'originalCostBdt');
-  const salvagePoisha = input.salvageValueBdt ? parseBdtToPoisha(input.salvageValueBdt, 'salvageValueBdt') : 0n;
-  if (costPoisha <= 0n) {
+  const costPoisha = parseBdtToPoisha(input.originalCostBdt);
+  const salvagePoisha = input.salvageValueBdt ? parseBdtToPoisha(input.salvageValueBdt) : 0n;
+  if (costPoisha === null || costPoisha <= 0n) {
     throw new AppError(400, 'INVALID_ASSET_COST', 'Original cost must be greater than zero.');
   }
-  if (salvagePoisha >= costPoisha) {
-    throw new AppError(400, 'INVALID_SALVAGE_VALUE', 'Salvage value must be less than original cost.');
+  if (salvagePoisha === null || salvagePoisha < 0n || salvagePoisha >= costPoisha) {
+    throw new AppError(400, 'INVALID_SALVAGE_VALUE', 'Salvage value must be non-negative and less than original cost.');
   }
   const taxRateBps = input.taxWdvRateBps ?? DEFAULT_THIRD_SCHEDULE_BPS[input.assetCategory] ?? 1000;
 
@@ -373,8 +373,8 @@ export async function runFixedAssetDepreciation(
     let processed = 0;
     const journalLines: Array<{
       accountId: string;
-      debitPoisha: bigint;
-      creditPoisha: bigint;
+      debit: string;
+      credit: string;
       memo: string;
     }> = [];
 
@@ -408,14 +408,14 @@ export async function runFixedAssetDepreciation(
       journalLines.push(
         {
           accountId: asset.depr_expense_account_id,
-          debitPoisha: monthlyIfrs,
-          creditPoisha: 0n,
+          debit: formatPoishaAsBdt(monthlyIfrs),
+          credit: '0',
           memo: `IAS 16 depreciation — ${asset.asset_code} (${asset.name_en})`,
         },
         {
           accountId: asset.accumulated_depr_account_id,
-          debitPoisha: 0n,
-          creditPoisha: monthlyIfrs,
+          debit: '0',
+          credit: formatPoishaAsBdt(monthlyIfrs),
           memo: `Accumulated depreciation — ${asset.asset_code}`,
         },
       );
@@ -437,12 +437,11 @@ export async function runFixedAssetDepreciation(
       ip: input.ip,
       userAgent: input.userAgent,
       requestId: input.requestId,
-      documentDate: postingDate,
-      postingDate,
+      date: postingDate,
       sourceModule: 'FIXED_ASSETS',
       sourceDocId: null,
       sourceDocRef: `DEPR-${period.code}`,
-      narrationEn: `Monthly IAS 16 fixed asset depreciation run for period ${period.code}`,
+      narration: `Monthly IAS 16 fixed asset depreciation run for period ${period.code}`,
       narrationBn: null,
       lines: journalLines,
     });
@@ -511,7 +510,10 @@ export async function disposeFixedAsset(
   if (!isValidIsoDate(input.disposalDate)) {
     throw new AppError(400, 'INVALID_DISPOSAL_DATE', 'Disposal date must be YYYY-MM-DD.');
   }
-  const proceedsPoisha = parseBdtToPoisha(input.proceedsBdt, 'proceedsBdt');
+  const proceedsPoisha = parseBdtToPoisha(input.proceedsBdt);
+  if (proceedsPoisha === null || proceedsPoisha < 0n) {
+    throw new AppError(400, 'INVALID_DISPOSAL_PROCEEDS', 'Disposal proceeds must be a valid non-negative BDT amount.');
+  }
 
   return withTransaction(pool, async (client) => {
     const assetRes = await client.query<FixedAssetRow>(
@@ -543,42 +545,42 @@ export async function disposeFixedAsset(
     const balancingCharge = proceedsPoisha > taxWdv ? (proceedsPoisha > cost ? cost - taxWdv : proceedsPoisha - taxWdv) : 0n;
     const capitalGain = proceedsPoisha > cost ? proceedsPoisha - cost : 0n;
 
-    const lines: Array<{ accountId: string; debitPoisha: bigint; creditPoisha: bigint; memo: string }> = [];
+    const lines: Array<{ accountId: string; debit: string; credit: string; memo: string }> = [];
     if (proceedsPoisha > 0n) {
       lines.push({
         accountId: input.bankAccountId,
-        debitPoisha: proceedsPoisha,
-        creditPoisha: 0n,
+        debit: formatPoishaAsBdt(proceedsPoisha),
+        credit: '0',
         memo: `Disposal proceeds — ${asset.asset_code}`,
       });
     }
     if (accum > 0n) {
       lines.push({
         accountId: asset.accumulated_depr_account_id,
-        debitPoisha: accum,
-        creditPoisha: 0n,
+        debit: formatPoishaAsBdt(accum),
+        credit: '0',
         memo: `Derecognize accumulated depreciation — ${asset.asset_code}`,
       });
     }
     lines.push({
       accountId: asset.asset_account_id,
-      debitPoisha: 0n,
-      creditPoisha: cost,
+      debit: '0',
+      credit: formatPoishaAsBdt(cost),
       memo: `Derecognize original asset cost — ${asset.asset_code}`,
     });
 
     if (netDiff > 0n) {
       lines.push({
         accountId: input.gainAccountId ?? asset.depr_expense_account_id,
-        debitPoisha: 0n,
-        creditPoisha: netDiff,
+        debit: '0',
+        credit: formatPoishaAsBdt(netDiff),
         memo: `Gain on disposal — ${asset.asset_code}`,
       });
     } else if (netDiff < 0n) {
       lines.push({
         accountId: input.lossAccountId ?? asset.depr_expense_account_id,
-        debitPoisha: -netDiff,
-        creditPoisha: 0n,
+        debit: formatPoishaAsBdt(-netDiff),
+        credit: '0',
         memo: `Loss on disposal — ${asset.asset_code}`,
       });
     }
@@ -591,12 +593,11 @@ export async function disposeFixedAsset(
       ip: input.ip,
       userAgent: input.userAgent,
       requestId: input.requestId,
-      documentDate: input.disposalDate,
-      postingDate: input.disposalDate,
+      date: input.disposalDate,
       sourceModule: 'FIXED_ASSETS',
       sourceDocId: asset.id,
       sourceDocRef: asset.asset_code,
-      narrationEn: input.notes?.trim() || `Disposal of fixed asset ${asset.asset_code} (${asset.name_en})`,
+      narration: input.notes?.trim() || `Disposal of fixed asset ${asset.asset_code} (${asset.name_en})`,
       narrationBn: null,
       lines,
     });

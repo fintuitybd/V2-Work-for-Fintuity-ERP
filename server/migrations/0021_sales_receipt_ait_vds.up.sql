@@ -10,6 +10,10 @@ ALTER TABLE sales_receipts
   DROP CONSTRAINT IF EXISTS sales_receipts_allocated_match;
 
 ALTER TABLE sales_receipts
-  ADD CONSTRAINT sales_receipts_allocated_match CHECK (
-    allocated_poisha = amount_poisha + write_off_poisha + tds_deducted_poisha + vds_deducted_poisha
+  DROP CONSTRAINT IF EXISTS sales_receipts_amount_positive;
+
+ALTER TABLE sales_receipts
+  ADD CONSTRAINT sales_receipts_amount_positive CHECK (
+    amount_poisha >= 0 AND (amount_poisha + tds_deducted_poisha + vds_deducted_poisha > 0)
   );
+

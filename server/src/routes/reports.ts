@@ -10,8 +10,12 @@ import { getReportCatalog, reportReviewStatusFor } from '../reports/catalog.ts';
 import { exportReportCsv, generateNineTabAuditPackBuffer } from '../reports/export.ts';
 import { JOURNAL_SOURCE_MODULES, JOURNAL_STATUSES } from '../ledger/constants.ts';
 import {
+  createMushak65Transfer,
   getApAgeingReport,
   getArAgeingReport,
+  getMushak610Report,
+  getMushak65Report,
+  getMushak68Report,
   getPurchaseVatRegisterReport,
   getSalesVatRegisterReport,
   getStockValuationReport,
@@ -106,6 +110,16 @@ const drillDownQuery = z.object({
   to: z.string().min(10).max(10),
 });
 
+const mushak65CreateSchema = z.object({
+  mushak65Serial: z.string().trim().min(1).max(120),
+  transferDate: z.string().min(10).max(10),
+  sourceWarehouseId: z.string().uuid(),
+  destinationWarehouseId: z.string().uuid(),
+  vehicleNo: z.string().trim().max(120).optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable(),
+  totalValuePoisha: z.string().regex(/^[0-9]+$/),
+});
+
 type ScopeQuery = z.infer<typeof scopeQuery>;
 
 function auditBase(request: Parameters<typeof getAuth>[0]) {
@@ -180,6 +194,12 @@ async function runReport(
       });
     case 'VAT_RETURN_DRAFT':
       return getVatReturnDraft(app.db, companyId, input);
+    case 'MUSHAK_6_5':
+      return getMushak65Report(app.db, companyId, input);
+    case 'MUSHAK_6_8':
+      return getMushak68Report(app.db, companyId, input);
+    case 'MUSHAK_6_10':
+      return getMushak610Report(app.db, companyId, input);
     case 'WITHHOLDING_REGISTER':
       return getWithholdingRegisterReport(app.db, companyId, input);
     case 'JOURNAL_LISTING':
@@ -629,6 +649,49 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
           toDate: query.to,
         }),
       };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/mushak-6-5',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(scopeQuery, request.query);
+      return { report: await getMushak65Report(app.db, companyId, scopedInput(query)) };
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/reports/mushak-6-5',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request, reply) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(mushak65CreateSchema, request.body);
+      const auth = getAuth(request);
+      const transfer = await createMushak65Transfer(app.db, companyId, auth.user.id, body);
+      reply.status(201);
+      return { transfer };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/mushak-6-8',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(scopeQuery, request.query);
+      return { report: await getMushak68Report(app.db, companyId, scopedInput(query)) };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/mushak-6-10',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(scopeQuery, request.query);
+      return { report: await getMushak610Report(app.db, companyId, scopedInput(query)) };
     },
   );
 };

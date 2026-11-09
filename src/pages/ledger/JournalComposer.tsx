@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Plus, Save, Scale, Send, Trash2, UploadCloud } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -156,6 +156,62 @@ export function JournalComposer({
       next[lastIdx] = target;
       return next;
     });
+  };
+
+  const gridRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent): void => {
+      if (event.altKey && (event.key === 'b' || event.key === 'B')) {
+        event.preventDefault();
+        autoBalanceLastLine();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
+
+  const handleCellKeyDown = (
+    event: ReactKeyboardEvent<HTMLInputElement>,
+    rowIndex: number,
+    cellRole: 'debit' | 'credit',
+  ): void => {
+    const isLastRow = rowIndex === lines.length - 1;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (cellRole === 'debit') {
+        const creditInput = gridRef.current?.querySelector<HTMLInputElement>(
+          `input[data-grid-cell="credit-${rowIndex}"]`,
+        );
+        creditInput?.focus();
+        return;
+      }
+      if (cellRole === 'credit') {
+        if (isLastRow && lines.length < 2000) {
+          addLine();
+          setTimeout(() => {
+            const nextDebit = gridRef.current?.querySelector<HTMLInputElement>(
+              `input[data-grid-cell="debit-${rowIndex + 1}"]`,
+            );
+            nextDebit?.focus();
+          }, 0);
+        } else {
+          const nextDebit = gridRef.current?.querySelector<HTMLInputElement>(
+            `input[data-grid-cell="debit-${rowIndex + 1}"]`,
+          );
+          nextDebit?.focus();
+        }
+      }
+    } else if (event.key === 'Tab' && !event.shiftKey && cellRole === 'credit' && isLastRow) {
+      const currentLine = lines[rowIndex];
+      if (
+        currentLine &&
+        (currentLine.accountId || currentLine.debit.trim() || currentLine.credit.trim()) &&
+        lines.length < 2000
+      ) {
+        addLine();
+      }
+    }
   };
 
   const payload = (): JournalInput => ({
@@ -401,7 +457,7 @@ export function JournalComposer({
         </Field>
       </div>
 
-      <div className="mt-5 space-y-2">
+      <div ref={gridRef} className="mt-5 space-y-2">
         <div className="hidden gap-2 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-400 md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1fr)_2.5rem]">
           <span>{L('Account', 'হিসাব')}</span>
           <span>{L('Debit (BDT)', 'ডেবিট (টাকা)')}</span>
@@ -430,8 +486,10 @@ export function JournalComposer({
                 </span>
                 <input
                   inputMode="decimal"
+                  data-grid-cell={`debit-${index}`}
                   value={line.debit}
                   onChange={(event) => setLine(line.key, 'debit', event.target.value)}
+                  onKeyDown={(event) => handleCellKeyDown(event, index, 'debit')}
                   className={INPUT_CLASS}
                   placeholder="0.00"
                   disabled={busy !== null}
@@ -444,8 +502,10 @@ export function JournalComposer({
                 </span>
                 <input
                   inputMode="decimal"
+                  data-grid-cell={`credit-${index}`}
                   value={line.credit}
                   onChange={(event) => setLine(line.key, 'credit', event.target.value)}
+                  onKeyDown={(event) => handleCellKeyDown(event, index, 'credit')}
                   className={INPUT_CLASS}
                   placeholder="0.00"
                   disabled={busy !== null}
@@ -537,9 +597,12 @@ export function JournalComposer({
           onClick={autoBalanceLastLine}
           disabled={busy !== null || lines.length < 2}
           className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
-          title={L('Auto-fill the final line to balance Debits and Credits', 'ডেবিট ও ক্রেডিট সমান করতে শেষ লাইনটি স্বয়ংক্রিয়ভাবে পূরণ করুন')}
+          title={L('Auto-fill the final line to balance Debits and Credits (Alt+B)', 'ডেবিট ও ক্রেডিট সমান করতে শেষ লাইনটি স্বয়ংক্রিয়ভাবে পূরণ করুন (Alt+B)')}
         >
           <Scale size={14} /> {L('Auto-balance last line', 'শেষ লাইন স্বয়ংক্রিয় ব্যালেন্স')}
+          <kbd className="ml-1 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-500">
+            Alt+B
+          </kbd>
         </button>
       </div>
 

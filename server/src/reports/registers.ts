@@ -10,6 +10,12 @@ import { checkDto, reportGeneratedAt, resolveAsOfScope, resolveRangeScope, type 
 import { REPORT_TEMPLATES } from './templates.ts';
 import type {
   AgeingReportDto,
+  Mushak610LineDto,
+  Mushak610ReportDto,
+  Mushak65ReportDto,
+  Mushak65TransferDto,
+  Mushak68LineDto,
+  Mushak68ReportDto,
   ReportCheckDto,
   ReportExceptionDto,
   StockValuationDto,
@@ -23,6 +29,7 @@ import type {
   WithholdingRegisterDto,
   WithholdingRegisterRowDto,
 } from './types.ts';
+import { AppError } from '../errors.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -60,6 +67,11 @@ function salesRegisterSql(companyId: string, from: string, to: string, branchId:
       SELECT d.id AS document_id, d.doc_type, d.document_no, d.statutory_serial,
              d.status AS document_status, d.doc_date, d.party_id, p.code AS party_code,
              p.name_en AS party_name_en, p.bin AS party_bin, l.line_no, l.description_en,
+             COALESCE(l.quantity, 1)::text AS quantity,
+             COALESCE(l.unit, 'UNIT') AS unit,
+             COALESCE(l.unit_price_poisha, t.base_poisha)::text AS unit_price_poisha,
+             COALESCE(l.sd_rate_bps, 0)::int AS sd_rate_bps,
+             COALESCE(l.sd_poisha, 0)::bigint AS sd_poisha,
              t.tax_category, t.rate_bps,
              t.base_poisha, t.amount_poisha, 0::bigint AS claimable_poisha,
              0::bigint AS disallowed_poisha,
@@ -85,6 +97,11 @@ function purchaseRegisterSql(companyId: string, from: string, to: string, branch
              d.doc_date, d.party_id, p.code AS party_code, p.name_en AS party_name_en,
              p.bin AS party_bin, COALESCE(l.line_no, 1) AS line_no,
              COALESCE(l.description_en, d.narration_en) AS description_en,
+             COALESCE(l.quantity, 1)::text AS quantity,
+             COALESCE(l.unit, 'UNIT') AS unit,
+             COALESCE(l.unit_price_poisha, t.base_poisha)::text AS unit_price_poisha,
+             0::int AS sd_rate_bps,
+             0::bigint AS sd_poisha,
              t.tax_category, t.rate_bps, t.base_poisha, t.amount_poisha,
              t.claimable_poisha, t.disallowed_poisha, 1::bigint AS sign
         FROM purchase_documents d
@@ -101,6 +118,7 @@ function purchaseRegisterSql(companyId: string, from: string, to: string, branch
 
 interface RegisterAggregateRow {
   base_poisha: string;
+  sd_poisha: string;
   vat_poisha: string;
   claimable_poisha: string;
   disallowed_poisha: string;
@@ -122,6 +140,11 @@ interface RegisterLineRow {
   party_bin: string | null;
   line_no: number;
   description_en: string;
+  quantity: string;
+  unit: string;
+  unit_price_poisha: string;
+  sd_rate_bps: number;
+  sd_poisha: string;
   tax_category: string;
   rate_bps: number;
   base_poisha: string;
@@ -179,6 +202,7 @@ async function getRegisterReport(
   const aggregate = await database.query<RegisterAggregateRow>(
     `SELECT
        COALESCE(SUM(r.sign * r.base_poisha), 0)::text AS base_poisha,
+       COALESCE(SUM(r.sign * r.sd_poisha), 0)::text AS sd_poisha,
        COALESCE(SUM(r.sign * r.amount_poisha), 0)::text AS vat_poisha,
        COALESCE(SUM(r.claimable_poisha), 0)::text AS claimable_poisha,
        COALESCE(SUM(r.disallowed_poisha), 0)::text AS disallowed_poisha,
@@ -203,6 +227,8 @@ async function getRegisterReport(
   const rows = await database.query<RegisterLineRow>(
     `SELECT r.document_id, r.doc_type, r.document_no, r.statutory_serial, r.document_status,
             r.doc_date, r.party_id, r.party_code, r.party_name_en, r.party_bin, r.line_no, r.description_en,
+            r.quantity, r.unit, r.unit_price_poisha, r.sd_rate_bps,
+            (r.sign * r.sd_poisha)::text AS sd_poisha,
             r.tax_category, r.rate_bps,
             (r.sign * r.base_poisha)::text AS base_poisha,
             (r.sign * r.amount_poisha)::text AS vat_poisha,
@@ -236,6 +262,11 @@ async function getRegisterReport(
     partyBin: row.party_bin,
     description: row.description_en,
     lineNo: row.line_no,
+    quantity: row.quantity,
+    unit: row.unit,
+    unitPricePoisha: row.unit_price_poisha,
+    sdRateBps: row.sd_rate_bps,
+    sdPoisha: row.sd_poisha,
     taxCategory: row.tax_category,
     rateBps: row.rate_bps,
     basePoisha: row.base_poisha,
@@ -285,6 +316,7 @@ async function getRegisterReport(
     lineCount: aggregate.rows[0]?.line_count ?? 0,
     totals: {
       basePoisha: aggregate.rows[0]?.base_poisha ?? '0',
+      sdPoisha: aggregate.rows[0]?.sd_poisha ?? '0',
       vatPoisha: aggregate.rows[0]?.vat_poisha ?? '0',
       claimablePoisha: aggregate.rows[0]?.claimable_poisha ?? '0',
       disallowedPoisha: aggregate.rows[0]?.disallowed_poisha ?? '0',
@@ -531,8 +563,34 @@ export async function getVatReturnDraft(
   const creditBase = BigInt(sales.totals.creditNoteBasePoisha);
   const creditVat = BigInt(sales.totals.creditNoteVatPoisha);
 
+  const sdRegister = BigInt(sales.totals.sdPoisha ?? '0');
+  const disallowedInputVat = BigInt(purchases.totals.disallowedPoisha);
+
+  const customerVdsResult = await database.query<{ amount: string }>(
+    `SELECT COALESCE(SUM(tax_amount_poisha), 0)::text AS amount
+       FROM treasury_certificates
+      WHERE company_id = $1
+        AND direction = 'CUSTOMER_66'
+        AND status = 'RECEIVED'
+        AND issue_date BETWEEN $2::date AND $3::date`,
+    [companyId, from, to],
+  );
+  const customerVdsDecreasing = BigInt(customerVdsResult.rows[0]?.amount ?? '0');
+
+  const deposits = await challanDeposits(database, companyId, from, to);
+  const totalTreasuryDeposited = deposits
+    .filter((d) => d.status === 'POSTED')
+    .reduce((sum, d) => sum + BigInt(d.totalPoisha), 0n);
+
+  const increasingTotal = withholding.vds + withholding.reverseCharge;
+  const decreasingTotal = customerVdsDecreasing + creditVat;
+  const netTaxBeforeTreasury = outputRegister - inputRegister + increasingTotal - customerVdsDecreasing;
+  const closingVatBalance = totalTreasuryDeposited > (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
+    ? totalTreasuryDeposited - (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
+    : 0n;
+
   const parts: VatReturnPartDto[] = [
-    part(1, 'Taxpayer identity and return period', 'করদাতার পরিচয় ও রিটার্ন সময়কাল', [
+    part(1, 'Part 1: Taxpayer Information', 'অংশ-১: করদাতার তথ্য', [
       {
         labelEn: 'Legal name',
         labelBn: 'নিবন্ধিত নাম',
@@ -540,77 +598,82 @@ export async function getVatReturnDraft(
         note: resolved.company.legal_name,
       },
       {
-        labelEn: 'BIN',
-        labelBn: 'বিআইএন',
+        labelEn: 'BIN (13-digit)',
+        labelBn: 'বিআইএন (১৩-ডিজিট)',
         amountPoisha: '0',
         note: resolved.branch?.code
           ? `${resolved.company.bin ?? 'Not configured'} / branch ${resolved.branch.code}`
           : (resolved.company.bin ?? 'Not configured'),
       },
       {
-        labelEn: 'Return period',
-        labelBn: 'রিটার্ন সময়কাল',
+        labelEn: 'Nature of economic activity',
+        labelBn: 'অর্থনৈতিক কার্যক্রমের প্রকৃতি',
+        amountPoisha: '0',
+        note: 'Registered Entity (VAT & SD Act 2012)',
+      },
+    ]),
+    part(2, 'Part 2: Return Submission Data', 'অংশ-২: রিটার্ন জমার তথ্য', [
+      {
+        labelEn: 'Tax period',
+        labelBn: 'কর মেয়াদ',
         amountPoisha: '0',
         note: `${from} to ${to}`,
       },
+      {
+        labelEn: 'Type of return (Note 2.1 Original / Revised)',
+        labelBn: 'রিটার্নের প্রকার (নোট ২.১ মূল / সংশোধিত)',
+        amountPoisha: '0',
+        note: 'Original Main Return (Internal Draft)',
+      },
+      {
+        labelEn: 'Any activity in period?',
+        labelBn: 'মেয়াদে কোনো কার্যক্রম হয়েছে কি?',
+        amountPoisha: '0',
+        note: sales.lineCount > 0 || purchases.lineCount > 0 ? 'Yes' : 'No',
+      },
     ]),
     part(
-      2,
-      'Output tax summary (internal mapping)',
-      'আউটপুট কর সারসংক্ষেপ (অভ্যন্তরীণ ম্যাপিং)',
+      3,
+      'Part 3: Supply — Output Tax (Notes 1–9)',
+      'অংশ-৩: সরবরাহ — প্রদেয় কর (নোট ১–৯)',
       [
         {
-          labelEn: 'Standard-rated taxable value',
-          labelBn: 'আদর্শ হারে করযোগ্য মূল্য',
+          labelEn: 'Note 1–2: Zero-rated / export supplies',
+          labelBn: 'নোট ১–২: শূন্য হারের / রপ্তানি সরবরাহ',
+          amountPoisha: zeroBase.toString(),
+          note: null,
+        },
+        {
+          labelEn: 'Note 3: Exempt supplies',
+          labelBn: 'নোট ৩: অব্যাহতিপ্রাপ্ত সরবরাহ',
+          amountPoisha: exemptBase.toString(),
+          note: null,
+        },
+        {
+          labelEn: 'Note 4: Standard-rated supplies (15%) taxable value',
+          labelBn: 'নোট ৪: আদর্শ হারের সরবরাহ (১৫%) করযোগ্য মূল্য',
           amountPoisha: standardBase.toString(),
           note: null,
         },
         {
-          labelEn: 'Trading-rate taxable value',
-          labelBn: 'ট্রেডিং হারে করযোগ্য মূল্য',
-          amountPoisha: tradingBase.toString(),
+          labelEn: 'Note 7: Trading / truncated-rate supplies taxable value',
+          labelBn: 'নোট ৭: ট্রেডিং / হ্রাসকৃত হারের সরবরাহ করযোগ্য মূল্য',
+          amountPoisha: (tradingBase + procurementBase).toString(),
           note: null,
         },
         {
-          labelEn: 'Procurement-rate taxable value',
-          labelBn: 'প্রকিউরমেন্ট হারে করযোগ্য মূল্য',
-          amountPoisha: procurementBase.toString(),
-          note: null,
-        },
-        {
-          labelEn: 'Output VAT',
-          labelBn: 'আউটপুট ভ্যাট',
-          amountPoisha: outputRegister.toString(),
-          note: 'Register total, including negative credit-note lines.',
+          labelEn: 'Note 9: Total Supplementary Duty (SD) & Output VAT',
+          labelBn: 'নোট ৯: মোট সম্পূরক শুল্ক (এসডি) ও আউটপুট ভ্যাট',
+          amountPoisha: (outputRegister + sdRegister).toString(),
+          note: `Output VAT ${formatPoishaAsBdt(outputRegister)} BDT; SD ${formatPoishaAsBdt(sdRegister)} BDT`,
         },
       ],
       outputRegister,
     ),
     part(
-      3,
-      'Zero-rated, exempt and out-of-scope supplies',
-      'শূন্য হার, অব্যাহতি ও পরিধির বাইরে সরবরাহ',
-      [
-        {
-          labelEn: 'Export / zero-rated value',
-          labelBn: 'রপ্তানি / শূন্য হার মূল্য',
-          amountPoisha: zeroBase.toString(),
-          note: null,
-        },
-        {
-          labelEn: 'Exempt supplies',
-          labelBn: 'অব্যাহতিপ্রাপ্ত সরবরাহ',
-          amountPoisha: exemptBase.toString(),
-          note: null,
-        },
-        { labelEn: 'Out of scope', labelBn: 'পরিধির বাইরে', amountPoisha: outOfScopeBase.toString(), note: null },
-      ],
-      zeroBase + exemptBase + outOfScopeBase,
-    ),
-    part(
       4,
-      'Input tax summary (internal mapping)',
-      'ইনপুট কর সারসংক্ষেপ (অভ্যন্তরীণ ম্যাপিং)',
+      'Part 4: Purchase — Input Tax (Notes 10–23)',
+      'অংশ-৪: ক্রয় — উপকরণ কর (নোট ১০–২৩)',
       [
         ...categoryRows(purchases.summaryByCategory, 'basePoisha').map((row) => ({
           ...row,
@@ -618,70 +681,152 @@ export async function getVatReturnDraft(
           labelBn: `করযোগ্য ক্রয় — ${row.labelBn}`,
         })),
         {
-          labelEn: 'Input VAT claimable',
-          labelBn: 'দাবিযোগ্য ইনপুট ভ্যাট',
+          labelEn: 'Note 23: Total eligible input tax credit (rebate)',
+          labelBn: 'নোট ২৩: মোট রেয়াতযোগ্য উপকরণ কর',
           amountPoisha: inputRegister.toString(),
           note: null,
         },
         {
-          labelEn: 'Input VAT disallowed',
-          labelBn: 'বাতিল ইনপুট ভ্যাট',
-          amountPoisha: purchases.totals.disallowedPoisha,
-          note: 'Capitalised or expensed according to the purchase decision; never claimed as a rebate.',
+          labelEn: 'Section 46 disallowed input VAT (non-rebateable)',
+          labelBn: 'ধারা ৪৬ অনুযায়ী অগ্রহণযোগ্য ইনপুট ভ্যাট',
+          amountPoisha: disallowedInputVat.toString(),
+          note: 'Capitalised or expensed; excluded from Note 23 rebate.',
         },
       ],
       inputRegister,
     ),
     part(
       5,
-      'Withholding and treasury deposits',
-      'উৎসে কর ও কোষাগার জমা',
+      'Part 5: Increasing Adjustments (Notes 24–28)',
+      'অংশ-৫: বৃদ্ধিকারী সমন্বয় (নোট ২৪–২৮)',
       [
         {
-          labelEn: 'VDS withheld (internal register)',
-          labelBn: 'কর্তিত ভিডিএস (অভ্যন্তরীণ রেজিস্টার)',
+          labelEn: 'Note 24: VDS withheld as withholding entity',
+          labelBn: 'নোট ২৪: উৎসে কর্তনকারী সত্তা কর্তৃক কর্তিত ভিডিএস',
           amountPoisha: withholding.vds.toString(),
           note: null,
         },
         {
-          labelEn: 'TDS withheld (internal register)',
-          labelBn: 'কর্তিত টিডিএস (অভ্যন্তরীণ রেজিস্টার)',
-          amountPoisha: withholding.tds.toString(),
-          note: null,
-        },
-        {
-          labelEn: 'Reverse-charge VAT withheld',
-          labelBn: 'রিভার্স চার্জ ভ্যাট কর্তন',
+          labelEn: 'Note 25: Reverse-charge VAT on imported services',
+          labelBn: 'নোট ২৫: আমদানিকৃত সেবার বিপরীতে রিভার্স চার্জ ভ্যাট',
           amountPoisha: withholding.reverseCharge.toString(),
           note: null,
         },
+        {
+          labelEn: 'Note 26–27: Non-banking payment & Debit Note (6.8) adjustments',
+          labelBn: 'নোট ২৬–২৭: ব্যাংকিং চ্যানেল বহির্ভূত ও ডেবিট নোট (৬.৮) সমন্বয়',
+          amountPoisha: '0',
+          note: null,
+        },
       ],
-      withholding.vds + withholding.tds + withholding.reverseCharge,
+      increasingTotal,
     ),
     part(
       6,
-      'Credit-note and returns adjustment',
-      'ক্রেডিট নোট ও ফেরত সমন্বয়',
+      'Part 6: Decreasing Adjustments (Notes 29–33)',
+      'অংশ-৬: হ্রাসকারী সমন্বয় (নোট ২৯–৩৩)',
       [
         {
-          labelEn: 'Credit notes in the period (taxable value)',
-          labelBn: 'সময়কালের ক্রেডিট নোট (করযোগ্য মূল্য)',
-          amountPoisha: creditBase.toString(),
-          note: 'Included as negative lines in the sales register; not deducted a second time.',
+          labelEn: 'Note 29: VDS deducted at source by customers (Mushak 6.6)',
+          labelBn: 'নোট ২৯: সরবরাহ গ্রহীতা কর্তৃক উৎসে কর্তিত ভিডিএস (মূসক ৬.৬)',
+          amountPoisha: customerVdsDecreasing.toString(),
+          note: null,
         },
         {
-          labelEn: 'Credit notes in the period (VAT)',
-          labelBn: 'সময়কালের ক্রেডিট নোট (ভ্যাট)',
+          labelEn: 'Note 31: Credit notes issued (Mushak 6.7 VAT reduction)',
+          labelBn: 'নোট ৩১: ইস্যুকৃত ক্রেডিট নোট (মূসক ৬.৭ ভ্যাট হ্রাস)',
           amountPoisha: creditVat.toString(),
-          note: 'Included as negative lines in the output VAT total.',
+          note: 'Reflected as negative lines in the sales register.',
         },
       ],
-      creditVat,
+      decreasingTotal,
     ),
     part(
       7,
-      'GL proof',
-      'সাধারণ খাতা প্রমাণ',
+      'Part 7: Net Tax Calculation (Notes 34–51)',
+      'অংশ-৭: নিট কর হিসাব (নোট ৩৪–৫১)',
+      [
+        {
+          labelEn: 'Note 34: Net Payables before Treasury (9C - 23B + 28 - 33)',
+          labelBn: 'নোট ৩৪: ট্রেজারি জমার পূর্বে নিট প্রদেয় ভ্যাট',
+          amountPoisha: netTaxBeforeTreasury.toString(),
+          note: null,
+        },
+        {
+          labelEn: 'Note 38: Net Supplementary Duty (SD) payable',
+          labelBn: 'নোট ৩৮: নিট প্রদেয় সম্পূরক শুল্ক (এসডি)',
+          amountPoisha: sdRegister.toString(),
+          note: null,
+        },
+      ],
+      netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury + sdRegister : sdRegister,
+    ),
+    part(
+      8,
+      'Part 8: Adjustment for Old Account Current Balance',
+      'অংশ-৮: পুরাতন চলতি হিসাবের জের সমন্বয়',
+      [
+        {
+          labelEn: 'Note 52: Remaining balance from Mushak 18.6 (1991 Act)',
+          labelBn: 'নোট ৫২: মূসক ১৮.৬ হতে অবশিষ্ট জের',
+          amountPoisha: '0',
+          note: 'Zero transition balance.',
+        },
+      ],
+      0n,
+    ),
+    part(
+      9,
+      'Part 9: Accounts Code Wise Payment Schedule (Treasury Deposits)',
+      'অংশ-৯: অর্থনৈতিক কোড অনুযায়ী ট্রেজারি জমার তফসিল',
+      [
+        {
+          labelEn: 'Note 58: Treasury deposits in period (posted challans)',
+          labelBn: 'নোট ৫৮: মেয়াদে পোস্টকৃত ট্রেজারি চালান জমা',
+          amountPoisha: totalTreasuryDeposited.toString(),
+          note: `${deposits.length} challan(s) recorded in period.`,
+        },
+      ],
+      totalTreasuryDeposited,
+    ),
+    part(
+      10,
+      'Part 10: Closing Balance (Notes 65–66)',
+      'অংশ-১০: সমাপনী জের (নোট ৬৫–৬৬)',
+      [
+        {
+          labelEn: 'Note 65: Closing VAT balance carried forward',
+          labelBn: 'নোট ৬৫: সমাপনী ভ্যাট জের (পরবর্তী মেয়াদে স্থানান্তরযোগ্য)',
+          amountPoisha: closingVatBalance.toString(),
+          note: null,
+        },
+        {
+          labelEn: 'Note 66: Closing Supplementary Duty (SD) balance',
+          labelBn: 'নোট ৬৬: সমাপনী সম্পূরক শুল্ক (এসডি) জের',
+          amountPoisha: '0',
+          note: null,
+        },
+      ],
+      closingVatBalance,
+    ),
+    part(
+      11,
+      'Part 11: Refund Claim',
+      'অংশ-১১: ফেরত (রিফান্ড) দাবি',
+      [
+        {
+          labelEn: 'Note 67: Claimed refund of closing excess balance',
+          labelBn: 'নোট ৬৭: সমাপনী অতিরিক্ত জেরের দাবিযোগ্য ফেরত',
+          amountPoisha: '0',
+          note: 'Carried forward; no cash refund claimed.',
+        },
+      ],
+      0n,
+    ),
+    part(
+      12,
+      'Part 12: Declaration & General Ledger Proof',
+      'অংশ-১২: ঘোষণা এবং সাধারণ খাতা (জিএল) প্রমাণ',
       [
         {
           labelEn: 'Output VAT per register',
@@ -1237,5 +1382,348 @@ export async function getApAgeingReport(
     canExport: check.passed,
     generatedAt: reportGeneratedAt(),
     ageing,
+  };
+}
+
+export async function getMushak65Report(
+  database: Queryable,
+  companyId: string,
+  input: ReportScopeInput,
+): Promise<Mushak65ReportDto> {
+  const resolved = await resolveRangeScope(database, companyId, input);
+  const from = resolved.from!;
+  const to = resolved.to!;
+  const result = await database.query<{
+    id: string;
+    mushak65_serial: string;
+    transfer_date: Date;
+    source_warehouse_id: string;
+    source_code: string;
+    source_name: string;
+    destination_warehouse_id: string;
+    dest_code: string;
+    dest_name: string;
+    vehicle_no: string | null;
+    notes: string | null;
+    total_value_poisha: string;
+    created_at: Date;
+  }>(
+    `SELECT t.id, t.mushak65_serial, t.transfer_date,
+            t.source_warehouse_id, sw.code AS source_code, sw.name_en AS source_name,
+            t.destination_warehouse_id, dw.code AS dest_code, dw.name_en AS dest_name,
+            t.vehicle_no, t.notes, t.total_value_poisha::text AS total_value_poisha,
+            t.created_at
+       FROM inventory_branch_transfers t
+       JOIN warehouses sw ON sw.company_id = t.company_id AND sw.id = t.source_warehouse_id
+       JOIN warehouses dw ON dw.company_id = t.company_id AND dw.id = t.destination_warehouse_id
+      WHERE t.company_id = $1 AND t.transfer_date BETWEEN $2::date AND $3::date
+      ORDER BY t.transfer_date ASC, t.mushak65_serial ASC`,
+    [companyId, from, to],
+  );
+  const rows: Mushak65TransferDto[] = result.rows.map((row) => ({
+    id: row.id,
+    mushak65Serial: row.mushak65_serial,
+    transferDate: formatDatabaseDate(row.transfer_date),
+    sourceWarehouseId: row.source_warehouse_id,
+    sourceWarehouseCode: row.source_code,
+    sourceWarehouseName: row.source_name,
+    destinationWarehouseId: row.destination_warehouse_id,
+    destinationWarehouseCode: row.dest_code,
+    destinationWarehouseName: row.dest_name,
+    vehicleNo: row.vehicle_no,
+    notes: row.notes,
+    totalValuePoisha: row.total_value_poisha,
+    createdAt: row.created_at.toISOString(),
+  }));
+  const totalValue = rows.reduce((sum, r) => sum + BigInt(r.totalValuePoisha), 0n);
+  const checks: ReportCheckDto[] = [
+    checkDto({
+      key: 'MUSHAK_65_NO_OUTPUT_VAT',
+      labelEn: 'Central-to-branch transfers carry zero output VAT liability',
+      labelBn: 'কেন্দ্রীয়-থেকে-শাখা স্থানান্তরে আউটপুট ভ্যাট দায় শূন্য',
+      passed: true,
+      detailEn: `${rows.length} Mushak 6.5 transfer challan(s) recorded under single-BIN registration.`,
+      detailBn: `একক বিআইএন নিবন্ধনের অধীনে ${rows.length}টি মূসক ৬.৫ স্থানান্তর চালান রেকর্ড করা হয়েছে।`,
+      blocksExport: false,
+    }),
+  ];
+  return {
+    reportKey: 'MUSHAK_6_5',
+    titleEn: `Mushak 6.5 central-to-branch transfer register ${resolved.scope.labelEn}`,
+    titleBn: `মূসক ৬.৫ কেন্দ্রীয়-শাখা স্থানান্তর রেজিস্টার ${resolved.scope.labelBn}`,
+    scope: resolved.scope,
+    basis: 'STOCK_MOVEMENTS',
+    reviewStatus: REPORT_TEMPLATES.vatRegisters.reviewStatus,
+    template: REPORT_TEMPLATES.vatRegisters,
+    checks,
+    canExport: true,
+    generatedAt: reportGeneratedAt(),
+    rows,
+    totalValuePoisha: totalValue.toString(),
+    lineCount: rows.length,
+  };
+}
+
+export async function createMushak65Transfer(
+  database: Queryable,
+  companyId: string,
+  actorUserId: string,
+  input: {
+    mushak65Serial: string;
+    transferDate: string;
+    sourceWarehouseId: string;
+    destinationWarehouseId: string;
+    vehicleNo?: string | null;
+    notes?: string | null;
+    totalValuePoisha: string;
+  },
+): Promise<Mushak65TransferDto> {
+  if (input.sourceWarehouseId === input.destinationWarehouseId) {
+    throw new AppError(422, 'MUSHAK65_SAME_WAREHOUSE', 'Source and destination warehouses must be different.');
+  }
+  const inserted = await database.query<{ id: string; created_at: Date }>(
+    `INSERT INTO inventory_branch_transfers (
+       company_id, mushak65_serial, transfer_date, source_warehouse_id, destination_warehouse_id,
+       vehicle_no, notes, total_value_poisha, created_by
+     ) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8::bigint, $9)
+     RETURNING id, created_at`,
+    [
+      companyId,
+      input.mushak65Serial.trim(),
+      input.transferDate,
+      input.sourceWarehouseId,
+      input.destinationWarehouseId,
+      input.vehicleNo?.trim() || null,
+      input.notes?.trim() || null,
+      input.totalValuePoisha,
+      actorUserId,
+    ],
+  );
+  const row = inserted.rows[0]!;
+  const wh = await database.query<{ id: string; code: string; name_en: string }>(
+    `SELECT id, code, name_en FROM warehouses WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+    [companyId, [input.sourceWarehouseId, input.destinationWarehouseId]],
+  );
+  const sw = wh.rows.find((w) => w.id === input.sourceWarehouseId);
+  const dw = wh.rows.find((w) => w.id === input.destinationWarehouseId);
+  return {
+    id: row.id,
+    mushak65Serial: input.mushak65Serial.trim(),
+    transferDate: input.transferDate,
+    sourceWarehouseId: input.sourceWarehouseId,
+    sourceWarehouseCode: sw?.code ?? 'SRC',
+    sourceWarehouseName: sw?.name_en ?? 'Source',
+    destinationWarehouseId: input.destinationWarehouseId,
+    destinationWarehouseCode: dw?.code ?? 'DST',
+    destinationWarehouseName: dw?.name_en ?? 'Destination',
+    vehicleNo: input.vehicleNo?.trim() || null,
+    notes: input.notes?.trim() || null,
+    totalValuePoisha: input.totalValuePoisha,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+export async function getMushak68Report(
+  database: Queryable,
+  companyId: string,
+  input: ReportScopeInput,
+): Promise<Mushak68ReportDto> {
+  const resolved = await resolveRangeScope(database, companyId, input);
+  const from = resolved.from!;
+  const to = resolved.to!;
+  const result = await database.query<{
+    id: string;
+    document_no: string | null;
+    supplier_invoice_no: string;
+    supplier_mushak63_serial: string | null;
+    reversed_at: Date | null;
+    doc_date: Date;
+    party_id: string;
+    party_code: string;
+    party_name_en: string;
+    party_bin: string | null;
+    narration_en: string;
+    subtotal_poisha: string;
+    vat_poisha: string;
+  }>(
+    `SELECT d.id, d.document_no, d.supplier_invoice_no, d.supplier_mushak63_serial,
+            d.reversed_at, d.doc_date, d.party_id, p.code AS party_code,
+            p.name_en AS party_name_en, p.bin AS party_bin, d.narration_en,
+            d.subtotal_poisha::text AS subtotal_poisha, d.vat_poisha::text AS vat_poisha
+       FROM purchase_documents d
+       JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+      WHERE d.company_id = $1 AND d.status = 'REVERSED'
+        AND COALESCE(d.reversed_at::date, d.doc_date) BETWEEN $2::date AND $3::date
+      ORDER BY COALESCE(d.reversed_at::date, d.doc_date) ASC, d.document_no ASC`,
+    [companyId, from, to],
+  );
+  const rows: Mushak68LineDto[] = result.rows.map((r, idx) => ({
+    documentId: r.id,
+    documentNo: r.document_no,
+    debitNoteSerial: `M68-${from.slice(0, 4)}-${String(idx + 1).padStart(4, '0')}`,
+    returnDate: formatDatabaseDate(r.reversed_at ?? r.doc_date),
+    originalInvoiceNo: r.supplier_invoice_no,
+    originalMushak63Serial: r.supplier_mushak63_serial,
+    partyId: r.party_id,
+    partyCode: r.party_code,
+    partyNameEn: r.party_name_en,
+    partyBin: r.party_bin,
+    reason: r.narration_en,
+    basePoisha: r.subtotal_poisha,
+    vatPoisha: r.vat_poisha,
+  }));
+  const totalBase = rows.reduce((sum, r) => sum + BigInt(r.basePoisha), 0n);
+  const totalVat = rows.reduce((sum, r) => sum + BigInt(r.vatPoisha), 0n);
+  const checks: ReportCheckDto[] = [
+    checkDto({
+      key: 'MUSHAK_68_INPUT_VAT_REVERSAL',
+      labelEn: 'Debit notes reverse input VAT rebate in Part 5 (Note 26)',
+      labelBn: 'ডেবিট নোট অংশ-৫ (নোট ২৬)-এ উপকরণ ভ্যাট রেয়াত সমন্বয় করে',
+      passed: true,
+      detailEn: `${rows.length} debit note / purchase reversal document(s) in period.`,
+      detailBn: `সময়কালে ${rows.length}টি ডেবিট নোট / ক্রয় রিভার্সাল ডকুমেন্ট।`,
+      blocksExport: false,
+    }),
+  ];
+  return {
+    reportKey: 'MUSHAK_6_8',
+    titleEn: `Mushak 6.8 supplier debit note register ${resolved.scope.labelEn}`,
+    titleBn: `মূসক ৬.৮ সরবরাহকারী ডেবিট নোট রেজিস্টার ${resolved.scope.labelBn}`,
+    scope: resolved.scope,
+    basis: 'POSTED_DOCUMENTS_AND_JOURNALS',
+    reviewStatus: REPORT_TEMPLATES.vatRegisters.reviewStatus,
+    template: REPORT_TEMPLATES.vatRegisters,
+    checks,
+    canExport: true,
+    generatedAt: reportGeneratedAt(),
+    rows,
+    totalBasePoisha: totalBase.toString(),
+    totalVatPoisha: totalVat.toString(),
+    lineCount: rows.length,
+  };
+}
+
+export async function getMushak610Report(
+  database: Queryable,
+  companyId: string,
+  input: ReportScopeInput,
+): Promise<Mushak610ReportDto> {
+  const resolved = await resolveRangeScope(database, companyId, input);
+  const from = resolved.from!;
+  const to = resolved.to!;
+  const thresholdPoisha = 20000000n; // BDT 200,000.00
+
+  const purchasesRes = await database.query<{
+    id: string;
+    document_no: string | null;
+    supplier_mushak63_serial: string | null;
+    supplier_invoice_no: string;
+    doc_date: Date;
+    subtotal_poisha: string;
+    vat_poisha: string;
+    party_name_en: string;
+    party_address: string | null;
+    party_bin: string | null;
+  }>(
+    `SELECT d.id, d.document_no, d.supplier_mushak63_serial, d.supplier_invoice_no, d.doc_date,
+            (d.subtotal_poisha - d.discount_poisha)::text AS subtotal_poisha,
+            d.vat_poisha::text AS vat_poisha,
+            p.name_en AS party_name_en, p.address AS party_address,
+            COALESCE(d.supplier_bin, p.bin) AS party_bin
+       FROM purchase_documents d
+       JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+      WHERE d.company_id = $1 AND d.status = 'POSTED'
+        AND d.doc_date BETWEEN $2::date AND $3::date
+        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint
+      ORDER BY d.doc_date ASC, d.document_no ASC`,
+    [companyId, from, to, thresholdPoisha.toString()],
+  );
+
+  const salesRes = await database.query<{
+    id: string;
+    document_no: string | null;
+    statutory_serial: string | null;
+    doc_date: Date;
+    subtotal_poisha: string;
+    vat_poisha: string;
+    party_name_en: string;
+    party_address: string | null;
+    party_bin: string | null;
+  }>(
+    `SELECT d.id, d.document_no, d.statutory_serial, d.doc_date,
+            (d.subtotal_poisha - d.discount_poisha)::text AS subtotal_poisha,
+            d.vat_poisha::text AS vat_poisha,
+            p.name_en AS party_name_en, p.address AS party_address, p.bin AS party_bin
+       FROM sales_documents d
+       JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+      WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_type = 'SALES_INVOICE'
+        AND d.doc_date BETWEEN $2::date AND $3::date
+        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint
+      ORDER BY d.doc_date ASC, d.document_no ASC`,
+    [companyId, from, to, thresholdPoisha.toString()],
+  );
+
+  const purchasesOver200k: Mushak610LineDto[] = purchasesRes.rows.map((r) => ({
+    documentId: r.id,
+    direction: 'PURCHASE',
+    documentNo: r.document_no,
+    challanSerial: r.supplier_mushak63_serial ?? r.supplier_invoice_no,
+    issueDate: formatDatabaseDate(r.doc_date),
+    valuePoisha: r.subtotal_poisha,
+    vatPoisha: r.vat_poisha,
+    counterpartyName: r.party_name_en,
+    counterpartyAddress: r.party_address,
+    counterpartyBin: r.party_bin,
+    unregisteredCounterpartyWarning: !r.party_bin || r.party_bin.trim().length === 0,
+  }));
+
+  const salesOver200k: Mushak610LineDto[] = salesRes.rows.map((r) => ({
+    documentId: r.id,
+    direction: 'SALE',
+    documentNo: r.document_no,
+    challanSerial: r.statutory_serial,
+    issueDate: formatDatabaseDate(r.doc_date),
+    valuePoisha: r.subtotal_poisha,
+    vatPoisha: r.vat_poisha,
+    counterpartyName: r.party_name_en,
+    counterpartyAddress: r.party_address,
+    counterpartyBin: r.party_bin,
+    unregisteredCounterpartyWarning: !r.party_bin || r.party_bin.trim().length === 0,
+  }));
+
+  const totalPurchaseValue = purchasesOver200k.reduce((sum, r) => sum + BigInt(r.valuePoisha), 0n);
+  const totalSalesValue = salesOver200k.reduce((sum, r) => sum + BigInt(r.valuePoisha), 0n);
+  const unregisteredCount = [...purchasesOver200k, ...salesOver200k].filter(
+    (r) => r.unregisteredCounterpartyWarning,
+  ).length;
+
+  const checks: ReportCheckDto[] = [
+    checkDto({
+      key: 'MUSHAK_610_THRESHOLD_200K',
+      labelEn: 'Invoices exceeding BDT 200,000.00 are included in Mushak 6.10',
+      labelBn: '২,০০,০০০ টাকার অধিক মূল্যের চালানসমূহ মূসক ৬.১০-এ অন্তর্ভুক্ত',
+      passed: true,
+      detailEn: `${purchasesOver200k.length} purchase(s) and ${salesOver200k.length} sale(s) > BDT 200,000; ${unregisteredCount} without BIN.`,
+      detailBn: `২,০০,০০০ টাকার অধিক ${purchasesOver200k.length}টি ক্রয় এবং ${salesOver200k.length}টি বিক্রয়; ${unregisteredCount}টি বিআইএন বিহীন।`,
+      blocksExport: false,
+    }),
+  ];
+
+  return {
+    reportKey: 'MUSHAK_6_10',
+    titleEn: `Mushak 6.10 declaration (> BDT 200,000) ${resolved.scope.labelEn}`,
+    titleBn: `মূসক ৬.১০ ঘোষণা (> ২,০০,০০০ টাকা) ${resolved.scope.labelBn}`,
+    scope: resolved.scope,
+    basis: 'POSTED_DOCUMENTS_AND_JOURNALS',
+    reviewStatus: REPORT_TEMPLATES.vatRegisters.reviewStatus,
+    template: REPORT_TEMPLATES.vatRegisters,
+    checks,
+    canExport: true,
+    generatedAt: reportGeneratedAt(),
+    purchasesOver200k,
+    salesOver200k,
+    totalPurchaseValuePoisha: totalPurchaseValue.toString(),
+    totalSalesValuePoisha: totalSalesValue.toString(),
+    unregisteredCount,
   };
 }

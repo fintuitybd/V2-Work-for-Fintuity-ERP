@@ -23,7 +23,7 @@ export function GuidedBannerCard({
   onAction,
 }: GuidedBannerCardProps) {
   return (
-    <div className="ql-card border border-line bg-surface-2/40 p-4">
+    <div className="guided-only ql-card border border-line bg-surface-2/40 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <p className="ql-kicker flex items-center gap-1.5">

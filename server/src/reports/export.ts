@@ -21,6 +21,9 @@ import type {
   ChangesInEquityDto,
   GeneralLedgerReportDto,
   JournalListingDto,
+  Mushak610ReportDto,
+  Mushak65ReportDto,
+  Mushak68ReportDto,
   ProfitAndLossDto,
   StockValuationDto,
   TrialBalanceReportDto,
@@ -628,6 +631,128 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
             entry.reversalJournalNumber ?? '',
             entry.originalJournalNumber ?? '',
             entry.createdByName,
+          ]),
+        );
+      }
+      return `${lines.join('\r\n')}\r\n`;
+    }
+    case 'MUSHAK_6_5': {
+      const value = report as Mushak65ReportDto;
+      const lines = metadata(
+        value.reportKey,
+        value.scope,
+        value.template.version,
+        value.reviewStatus,
+        value.generatedAt,
+      );
+      lines.push(
+        row([
+          'mushak65_serial',
+          'transfer_date',
+          'source_warehouse_code',
+          'source_warehouse_name',
+          'destination_warehouse_code',
+          'destination_warehouse_name',
+          'vehicle_no',
+          'notes',
+          'total_value_poisha',
+          'total_value_bdt',
+        ]),
+      );
+      for (const entry of value.rows) {
+        const [poisha, bdt] = amountCells(entry.totalValuePoisha);
+        lines.push(
+          row([
+            entry.mushak65Serial,
+            entry.transferDate,
+            entry.sourceWarehouseCode,
+            entry.sourceWarehouseName,
+            entry.destinationWarehouseCode,
+            entry.destinationWarehouseName,
+            entry.vehicleNo ?? '',
+            entry.notes ?? '',
+            poisha,
+            bdt,
+          ]),
+        );
+      }
+      return `${lines.join('\r\n')}\r\n`;
+    }
+    case 'MUSHAK_6_8': {
+      const value = report as Mushak68ReportDto;
+      const lines = metadata(
+        value.reportKey,
+        value.scope,
+        value.template.version,
+        value.reviewStatus,
+        value.generatedAt,
+      );
+      lines.push(
+        row([
+          'debit_note_serial',
+          'return_date',
+          'party_code',
+          'party_name_en',
+          'party_bin',
+          'original_invoice_no',
+          'original_mushak63_serial',
+          'reason',
+          'base_poisha',
+          'vat_poisha',
+        ]),
+      );
+      for (const entry of value.rows) {
+        lines.push(
+          row([
+            entry.debitNoteSerial,
+            entry.returnDate,
+            entry.partyCode,
+            entry.partyNameEn,
+            entry.partyBin ?? '',
+            entry.originalInvoiceNo,
+            entry.originalMushak63Serial ?? '',
+            entry.reason,
+            entry.basePoisha,
+            entry.vatPoisha,
+          ]),
+        );
+      }
+      return `${lines.join('\r\n')}\r\n`;
+    }
+    case 'MUSHAK_6_10': {
+      const value = report as Mushak610ReportDto;
+      const lines = metadata(
+        value.reportKey,
+        value.scope,
+        value.template.version,
+        value.reviewStatus,
+        value.generatedAt,
+      );
+      lines.push(
+        row([
+          'direction',
+          'challan_serial',
+          'document_no',
+          'issue_date',
+          'counterparty_name',
+          'counterparty_address',
+          'counterparty_bin',
+          'value_poisha',
+          'vat_poisha',
+        ]),
+      );
+      for (const entry of [...value.purchasesOver200k, ...value.salesOver200k]) {
+        lines.push(
+          row([
+            entry.direction,
+            entry.challanSerial ?? '',
+            entry.documentNo ?? '',
+            entry.issueDate,
+            entry.counterpartyName,
+            entry.counterpartyAddress ?? '',
+            entry.counterpartyBin ?? '',
+            entry.valuePoisha,
+            entry.vatPoisha,
           ]),
         );
       }
@@ -1472,7 +1597,7 @@ export async function generateNineTabAuditPackBuffer(
               a.code AS account_code, a.name_en AS account_name,
               j.narration_en, jl.debit_poisha, jl.credit_poisha,
               COALESCE(j.entry_hash, 'VERIFIED_SHA256') AS entry_hash,
-              COALESCE(j.prev_entry_hash, 'GENESIS_BLOCK') AS prev_entry_hash
+              COALESCE(j.prev_hash, 'GENESIS_BLOCK') AS prev_entry_hash
          FROM journal_lines jl
          JOIN journals j ON j.id = jl.journal_id AND j.company_id = jl.company_id
          JOIN accounts a ON a.id = jl.account_id AND a.company_id = jl.company_id
@@ -1491,8 +1616,8 @@ export async function generateNineTabAuditPackBuffer(
         String(row.account_code ?? ''),
         sanitizeCellValue(String(row.account_name ?? '')),
         sanitizeCellValue(String(row.narration_en ?? '')),
-        poishaToNumber(BigInt(row.debit_poisha ?? 0)),
-        poishaToNumber(BigInt(row.credit_poisha ?? 0)),
+        poishaToNumeric(BigInt(row.debit_poisha ?? 0)),
+        poishaToNumeric(BigInt(row.credit_poisha ?? 0)),
         String(row.entry_hash ?? '').slice(0, 22),
         String(row.prev_entry_hash ?? '').slice(0, 22),
         'VERIFIED',

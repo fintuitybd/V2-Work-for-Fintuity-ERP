@@ -56,6 +56,10 @@ export function ReceiptsPanel({
   const [bankAccountId, setBankAccountId] = useState(bankAccounts[0]?.id ?? '');
   const [receiptDate, setReceiptDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
+  const [tdsDeducted, setTdsDeducted] = useState('');
+  const [vdsDeducted, setVdsDeducted] = useState('');
+  const [aitCertificateNo, setAitCertificateNo] = useState('');
+  const [aitCertificateDate, setAitCertificateDate] = useState('');
   const [reference, setReference] = useState('');
   const [attachmentReference, setAttachmentReference] = useState('');
   const [narration, setNarration] = useState('');
@@ -140,10 +144,13 @@ export function ReceiptsPanel({
   const totalCash = Object.values(allocations).reduce((sum, entry) => sum + moneyToNumber(entry.amount), 0);
   const totalWriteOff = Object.values(allocations).reduce((sum, entry) => sum + moneyToNumber(entry.writeOff), 0);
   const receiptAmount = moneyToNumber(amount);
-  const unapplied = Math.max(0, receiptAmount - totalCash);
+  const tdsAmount = moneyToNumber(tdsDeducted);
+  const vdsAmount = moneyToNumber(vdsDeducted);
+  const totalSettleable = receiptAmount + tdsAmount + vdsAmount;
+  const unapplied = Math.max(0, totalSettleable - totalCash);
 
   const autoAllocate = () => {
-    let remaining = receiptAmount;
+    let remaining = totalSettleable;
     setAllocations((current) => {
       const next = { ...current };
       for (const invoice of openInvoices) {
@@ -159,6 +166,10 @@ export function ReceiptsPanel({
 
   const resetForm = () => {
     setAmount('');
+    setTdsDeducted('');
+    setVdsDeducted('');
+    setAitCertificateNo('');
+    setAitCertificateDate('');
     setReference('');
     setAttachmentReference('');
     setNarration('');
@@ -179,8 +190,8 @@ export function ReceiptsPanel({
       setError(L('Choose a bank, cash or MFS account.', 'ব্যাংক, নগদ বা এমএফএস হিসাব নির্বাচন করুন।'));
       return;
     }
-    if (receiptAmount <= 0) {
-      setError(L('Enter a positive receipt amount.', 'ধনাত্মক রিসিট পরিমাণ লিখুন।'));
+    if (totalSettleable <= 0) {
+      setError(L('Enter a positive receipt or AIT/VDS deduction amount.', 'ধনাত্মক রিসিট বা এআইটি/ভিডিএস কর্তন পরিমাণ লিখুন।'));
       return;
     }
     if (totalWriteOff > 0 && !writeOffAccountId) {
@@ -198,7 +209,11 @@ export function ReceiptsPanel({
           receiptDate,
           partyId,
           bankAccountId,
-          amount,
+          amount: amount.trim() || '0.00',
+          tdsDeducted: tdsDeducted.trim() || '0.00',
+          vdsDeducted: vdsDeducted.trim() || '0.00',
+          aitCertificateNo: aitCertificateNo.trim() || null,
+          aitCertificateDate: aitCertificateDate.trim() || null,
           writeOffAccountId: totalWriteOff > 0 ? writeOffAccountId : null,
           reference: reference.trim() || null,
           attachmentReference: attachmentReference.trim() || null,
@@ -255,8 +270,8 @@ export function ReceiptsPanel({
           <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">{L('Customer receipts', 'গ্রাহক রিসিট')}</h2>
           <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'A receipt is a separate document. Cash, write-off and AR are posted once; allocations then determine which invoices are cleared. Partial and multiple allocations are supported.',
-              'রিসিট একটি আলাদা ডকুমেন্ট। নগদ, রাইট-অফ ও এআর একবার পোস্ট হয়; বরাদ্দ নির্ধারণ করে কোন চালান পরিশোধিত হবে। আংশিক ও একাধিক বরাদ্দ সমর্থিত।',
+              'A receipt is a separate document. Cash, customer AIT/VDS deductions, write-off and AR are posted once; allocations then determine which invoices are cleared.',
+              'রিসিট একটি আলাদা ডকুমেন্ট। নগদ, গ্রাহক এআইটি/ভিডিএস কর্তন, রাইট-অফ ও এআর একবার পোস্ট হয়; বরাদ্দ নির্ধারণ করে কোন চালান পরিশোধিত হবে।',
             )}
           </p>
         </div>
@@ -275,7 +290,7 @@ export function ReceiptsPanel({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-[17px] font-semibold text-ink-900">{L('Post a receipt', 'রিসিট পোস্ট করুন')}</h3>
-              <p className="mt-1 text-[12px] text-ink-500">{L('Cash is credited to AR in full. Unapplied cash remains a customer credit.', 'নগদ সম্পূর্ণভাবে এআর-এ ক্রেডিট হয়। অব্যবহৃত নগদ গ্রাহক ক্রেডিট হিসেবে থাকে।')}</p>
+              <p className="mt-1 text-[12px] text-ink-500">{L('Cash and statutory AIT/VDS deductions are credited to AR in full. Unapplied credit remains on the customer account.', 'নগদ এবং সংবিধিবদ্ধ এআইটি/ভিডিএস কর্তন সম্পূর্ণভাবে এআর-এ ক্রেডিট হয়। অব্যবহৃত ক্রেডিট গ্রাহক হিসাবে থাকে।')}</p>
             </div>
             <button type="button" onClick={() => setFormOpen(false)} className="rounded-lg p-1.5 text-ink-500 hover:bg-surface-2" aria-label={L('Close receipt form', 'রিসিট ফর্ম বন্ধ')}>
               <X size={16} />
@@ -301,8 +316,24 @@ export function ReceiptsPanel({
               <input type="date" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} className={`${SALES_INPUT} mt-1`} />
             </label>
             <label className="block text-[12px] font-semibold text-ink-600">
-              {L('Amount received', 'প্রাপ্ত পরিমাণ')} <span className="text-rose-500">*</span>
-              <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} mt-1`} placeholder="0.00" />
+              {L('Cash / bank received (BDT)', 'প্রাপ্ত নগদ / ব্যাংক (টাকা)')} <span className="text-rose-500">*</span>
+              <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} mt-1 font-mono tabular-nums`} placeholder="0.00" />
+            </label>
+            <label className="block text-[12px] font-semibold text-ink-600">
+              {L('Customer AIT / TDS deducted (s.163)', 'গ্রাহক কর্তিত এআইটি / টিডিএস')}
+              <input value={tdsDeducted} onChange={(event) => setTdsDeducted(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} mt-1 font-mono tabular-nums`} placeholder="0.00" />
+            </label>
+            <label className="block text-[12px] font-semibold text-ink-600">
+              {L('Customer VDS deducted (Mushak 6.6)', 'গ্রাহক কর্তিত ভিডিএস (মূসক ৬.৬)')}
+              <input value={vdsDeducted} onChange={(event) => setVdsDeducted(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} mt-1 font-mono tabular-nums`} placeholder="0.00" />
+            </label>
+            <label className="block text-[12px] font-semibold text-ink-600">
+              {L('AIT / VDS certificate no.', 'এআইটি / ভিডিএস সনদ নম্বর')}
+              <input value={aitCertificateNo} onChange={(event) => setAitCertificateNo(event.target.value)} maxLength={120} className={`${SALES_INPUT} mt-1 font-mono`} placeholder={L('e.g. AIT-2026-0091', 'যেমন AIT-2026-0091')} />
+            </label>
+            <label className="block text-[12px] font-semibold text-ink-600">
+              {L('Certificate date', 'সনদের তারিখ')}
+              <input type="date" value={aitCertificateDate} onChange={(event) => setAitCertificateDate(event.target.value)} className={`${SALES_INPUT} mt-1`} />
             </label>
             <label className="block text-[12px] font-semibold text-ink-600">
               {L('Bank reference', 'ব্যাংক রেফারেন্স')}
@@ -330,7 +361,7 @@ export function ReceiptsPanel({
           <div className="mt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-[15px] font-semibold text-ink-900">{L('Allocate to open invoices', 'খোলা চালানে বরাদ্দ')}</h4>
-              <button type="button" onClick={autoAllocate} disabled={!receiptAmount || openInvoices.length === 0} className="ql-btn ql-btn-secondary min-h-10 text-[12px]">
+              <button type="button" onClick={autoAllocate} disabled={!totalSettleable || openInvoices.length === 0} className="ql-btn ql-btn-secondary min-h-10 text-[12px]">
                 {L('Auto-allocate oldest first', 'প্রাচীনতম আগে স্বয়ংক্রিয় বরাদ্দ')}
               </button>
             </div>
@@ -349,7 +380,7 @@ export function ReceiptsPanel({
                       <th scope="col" className="text-left">{L('Invoice', 'চালান')}</th>
                       <th scope="col" className="text-left">{L('Due', 'পরিশোধ')}</th>
                       <th scope="col" className="text-right">{L('Open', 'খোলা')}</th>
-                      <th scope="col" className="text-right">{L('Cash allocation', 'নগদ বরাদ্দ')}</th>
+                      <th scope="col" className="text-right">{L('Settlement allocation', 'নিষ্পত্তি বরাদ্দ')}</th>
                       <th scope="col" className="text-right">{L('Write-off', 'রাইট-অফ')}</th>
                     </tr>
                   </thead>
@@ -388,18 +419,22 @@ export function ReceiptsPanel({
             )}
           </div>
 
-          <div className="mt-4 grid gap-2 text-[13px] sm:grid-cols-3">
+          <div className="mt-4 grid gap-2 text-[13px] sm:grid-cols-4">
             <div className="rounded-lg border border-line bg-surface px-3 py-2">
-              <p className="text-[12px] text-ink-400">{L('Receipt', 'রিসিট')}</p>
-              <p className="mt-0.5 font-money font-semibold text-ink-900">{receiptAmount.toFixed(2)}</p>
+              <p className="text-[12px] text-ink-400">{L('Cash received', 'প্রাপ্ত নগদ')}</p>
+              <p className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{receiptAmount.toFixed(2)}</p>
             </div>
             <div className="rounded-lg border border-line bg-surface px-3 py-2">
-              <p className="text-[12px] text-ink-400">{L('Allocated cash', 'বরাদ্দ নগদ')}</p>
-              <p className="mt-0.5 font-money font-semibold text-ink-900">{totalCash.toFixed(2)}</p>
+              <p className="text-[12px] text-ink-400">{L('AIT + VDS deducted', 'কর্তিত এআইটি + ভিডিএস')}</p>
+              <p className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{(tdsAmount + vdsAmount).toFixed(2)}</p>
             </div>
             <div className="rounded-lg border border-line bg-surface px-3 py-2">
-              <p className="text-[12px] text-ink-400">{L('Unapplied cash', 'অব্যবহৃত নগদ')}</p>
-              <p className="mt-0.5 font-money font-semibold text-ink-900">{unapplied.toFixed(2)}</p>
+              <p className="text-[12px] text-ink-400">{L('Allocated total', 'বরাদ্দ মোট')}</p>
+              <p className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{totalCash.toFixed(2)}</p>
+            </div>
+            <div className="rounded-lg border border-line bg-surface px-3 py-2">
+              <p className="text-[12px] text-ink-400">{L('Unapplied credit', 'অব্যবহৃত ক্রেডিট')}</p>
+              <p className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{unapplied.toFixed(2)}</p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap justify-end gap-2">
@@ -433,19 +468,21 @@ export function ReceiptsPanel({
               <X size={16} />
             </button>
           </div>
-          <dl className="mt-3 grid gap-2 text-[13px] sm:grid-cols-4">
-            <div><dt className="text-ink-400">{L('Amount', 'পরিমাণ')}</dt><dd className="mt-0.5 font-money font-semibold text-ink-900">{selectedReceipt.amountBdt}</dd></div>
-            <div><dt className="text-ink-400">{L('Allocated', 'বরাদ্দ')}</dt><dd className="mt-0.5 font-money font-semibold text-ink-900">{selectedReceipt.allocatedBdt}</dd></div>
-            <div><dt className="text-ink-400">{L('Write-off', 'রাইট-অফ')}</dt><dd className="mt-0.5 font-money font-semibold text-ink-900">{selectedReceipt.writeOffBdt}</dd></div>
-            <div><dt className="text-ink-400">{L('Unapplied', 'অব্যবহৃত')}</dt><dd className="mt-0.5 font-money font-semibold text-ink-900">{selectedReceipt.unappliedBdt}</dd></div>
+          <dl className="mt-3 grid gap-2 text-[13px] sm:grid-cols-3 xl:grid-cols-6">
+            <div><dt className="text-ink-400">{L('Cash received', 'প্রাপ্ত নগদ')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.amountBdt}</dd></div>
+            <div><dt className="text-ink-400">{L('AIT deducted', 'কর্তিত এআইটি')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.tdsDeductedBdt ?? '0.00'}</dd></div>
+            <div><dt className="text-ink-400">{L('VDS deducted', 'কর্তিত ভিডিএস')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.vdsDeductedBdt ?? '0.00'}</dd></div>
+            <div><dt className="text-ink-400">{L('Allocated', 'বরাদ্দ')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.allocatedBdt}</dd></div>
+            <div><dt className="text-ink-400">{L('Write-off', 'রাইট-অফ')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.writeOffBdt}</dd></div>
+            <div><dt className="text-ink-400">{L('Unapplied', 'অব্যবহৃত')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.unappliedBdt}</dd></div>
           </dl>
           <p className="mt-2 break-all text-[12px] text-ink-500">
-            {L('Attachment', 'সংযুক্তি')}: {selectedReceipt.attachmentReference ?? '—'}
+            {L('Certificate', 'সনদ')}: {selectedReceipt.aitCertificateNo ?? '—'} {selectedReceipt.aitCertificateDate ? `(${formatDate(selectedReceipt.aitCertificateDate)})` : ''} · {L('Attachment', 'সংযুক্তি')}: {selectedReceipt.attachmentReference ?? '—'}
           </p>
           <div className="mt-3 overflow-x-auto">
             <table className="ql-table w-full min-w-[620px] text-[13px]">
               <caption className="sr-only">{L('Receipt allocations', 'রিসিট বরাদ্দ')}</caption>
-              <thead><tr><th scope="col" className="text-left">{L('Invoice', 'চালান')}</th><th scope="col" className="text-left">{L('Due', 'পরিশোধ')}</th><th scope="col" className="text-right">{L('Cash', 'নগদ')}</th><th scope="col" className="text-right">{L('Write-off', 'রাইট-অফ')}</th></tr></thead>
+              <thead><tr><th scope="col" className="text-left">{L('Invoice', 'চালান')}</th><th scope="col" className="text-left">{L('Due', 'পরিশোধ')}</th><th scope="col" className="text-right">{L('Settled', 'নিষ্পত্তি')}</th><th scope="col" className="text-right">{L('Write-off', 'রাইট-অফ')}</th></tr></thead>
               <tbody>
                 {selectedReceipt.allocations.map((allocation) => (
                   <tr key={allocation.id}>
@@ -491,7 +528,8 @@ export function ReceiptsPanel({
                 <th scope="col" className="text-left">{L('Receipt', 'রিসিট')}</th>
                 <th scope="col" className="text-left">{L('Customer', 'গ্রাহক')}</th>
                 <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
-                <th scope="col" className="text-right">{L('Amount', 'পরিমাণ')}</th>
+                <th scope="col" className="text-right">{L('Cash', 'নগদ')}</th>
+                <th scope="col" className="text-right">{L('AIT / VDS', 'এআইটি / ভিডিএস')}</th>
                 <th scope="col" className="text-right">{L('Allocated', 'বরাদ্দ')}</th>
                 <th scope="col" className="text-right">{L('Unapplied', 'অব্যবহৃত')}</th>
                 <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
@@ -504,6 +542,9 @@ export function ReceiptsPanel({
                   <td>{receipt.partyNameEn}<p className="mt-0.5 text-[12px] text-ink-400">{receipt.bankAccountName}</p></td>
                   <td>{formatDate(receipt.receiptDate)}</td>
                   <td className="text-right font-money tabular-nums">{receipt.amountBdt}</td>
+                  <td className="text-right font-money tabular-nums">
+                    {(moneyToNumber(receipt.tdsDeductedBdt ?? '0') + moneyToNumber(receipt.vdsDeductedBdt ?? '0')).toFixed(2)}
+                  </td>
                   <td className="text-right font-money tabular-nums">{receipt.allocatedBdt}</td>
                   <td className="text-right font-money tabular-nums">{receipt.unappliedBdt}</td>
                   <td><StatusChip status={receipt.status === 'POSTED' ? 'POSTED_RECEIPT' : 'REVERSED_RECEIPT'} /></td>

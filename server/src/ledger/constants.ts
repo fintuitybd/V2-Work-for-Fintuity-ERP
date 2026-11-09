@@ -28,6 +28,8 @@ export const JOURNAL_SOURCE_MODULES = [
   'BANK_RECONCILIATION',
   'SUSPENSE',
   'FIXED_ASSETS',
+  'PDC',
+  'PETTY_CASH',
 ] as const;
 
 export const OPENING_BALANCE_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'POSTED', 'REVERSED'] as const;

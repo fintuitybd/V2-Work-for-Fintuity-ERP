@@ -75,7 +75,7 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
         actorUserId: auth.user.id,
         sessionId: auth.session.id,
         ip: request.ip,
-        userAgent: truncateUserAgent(request.headers['user-agent']),
+        userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
         ...body,
       });
@@ -96,7 +96,7 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
         actorUserId: auth.user.id,
         sessionId: auth.session.id,
         ip: request.ip,
-        userAgent: truncateUserAgent(request.headers['user-agent']),
+        userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
         ...body,
       });
@@ -117,7 +117,7 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
         actorUserId: auth.user.id,
         sessionId: auth.session.id,
         ip: request.ip,
-        userAgent: truncateUserAgent(request.headers['user-agent']),
+        userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
         ...body,
       });

@@ -622,7 +622,184 @@ export const bankingApi = {
       `/companies/${companyId}/mfs/webhooks/${provider}`,
       { method: 'POST', body: payload, headers },
     ),
+  pdcCheques: (
+    companyId: string,
+    query: { direction?: 'INBOUND' | 'OUTBOUND'; status?: PdcStatus; bankAccountId?: string } = {},
+  ) =>
+    apiRequest<{ cheques: PdcCheque[] }>(`/companies/${companyId}/pdc-cheques${queryString(query)}`),
+  registerPdcCheque: (
+    companyId: string,
+    input: {
+      direction: 'INBOUND' | 'OUTBOUND';
+      chequeNumber: string;
+      chequeDate: string;
+      issueOrReceiptDate: string;
+      bankAccountId: string;
+      clearingAccountId?: string | null;
+      partyId: string;
+      amount: string;
+      drawerBankName: string;
+      drawerBranchName?: string | null;
+      routingNumber?: string | null;
+    },
+  ) =>
+    apiRequest<{ cheque: PdcCheque }>(`/companies/${companyId}/pdc-cheques`, {
+      method: 'POST',
+      body: input,
+    }),
+  depositPdcCheque: (companyId: string, chequeId: string, bacpsBatchNo?: string | null) =>
+    apiRequest<{ cheque: PdcCheque }>(`/companies/${companyId}/pdc-cheques/${chequeId}/deposit`, {
+      method: 'POST',
+      body: { bacpsBatchNo },
+    }),
+  clearPdcCheque: (
+    companyId: string,
+    chequeId: string,
+    input: { clearingDate: string; bacpsBatchNo?: string | null },
+  ) =>
+    apiRequest<{ cheque: PdcCheque }>(`/companies/${companyId}/pdc-cheques/${chequeId}/clear`, {
+      method: 'POST',
+      body: input,
+    }),
+  bouncePdcCheque: (
+    companyId: string,
+    chequeId: string,
+    input: { bounceDate: string; reason: string },
+  ) =>
+    apiRequest<{ cheque: PdcCheque }>(`/companies/${companyId}/pdc-cheques/${chequeId}/bounce`, {
+      method: 'POST',
+      body: input,
+    }),
+  pettyCash: (companyId: string) =>
+    apiRequest<{ funds: PettyCashFund[]; vouchers: PettyCashVoucher[] }>(
+      `/companies/${companyId}/petty-cash`,
+    ),
+  createPettyCashFund: (
+    companyId: string,
+    input: {
+      nameEn: string;
+      branchId?: string | null;
+      glAccountId: string;
+      imprestLimit: string;
+      maxVoucherLimit?: string | null;
+      fundingBankAccountId?: string | null;
+      fundingDate?: string | null;
+    },
+  ) =>
+    apiRequest<{ fund: PettyCashFund }>(`/companies/${companyId}/petty-cash/funds`, {
+      method: 'POST',
+      body: input,
+    }),
+  postPettyCashVoucher: (
+    companyId: string,
+    fundId: string,
+    input: {
+      voucherDate: string;
+      expenseAccountId: string;
+      payeeName: string;
+      descriptionEn: string;
+      amount: string;
+    },
+  ) =>
+    apiRequest<{ voucher: PettyCashVoucher; fund: PettyCashFund }>(
+      `/companies/${companyId}/petty-cash/funds/${fundId}/vouchers`,
+      { method: 'POST', body: input },
+    ),
+  replenishPettyCashFund: (
+    companyId: string,
+    fundId: string,
+    input: {
+      bankAccountId: string;
+      replenishmentDate: string;
+      amount?: string | null;
+    },
+  ) =>
+    apiRequest<{ fund: PettyCashFund; journalId: string }>(
+      `/companies/${companyId}/petty-cash/funds/${fundId}/replenish`,
+      { method: 'POST', body: input },
+    ),
 };
+
+export type PdcStatus =
+  | 'IN_HAND'
+  | 'ISSUED_PENDING'
+  | 'DEPOSITED_IN_CLEARING'
+  | 'CLEARED'
+  | 'BOUNCED'
+  | 'CANCELLED';
+
+export interface PdcCheque {
+  id: string;
+  companyId: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  chequeNumber: string;
+  chequeDate: string;
+  issueOrReceiptDate: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  clearingAccountId: string;
+  clearingAccountCode: string;
+  clearingAccountName: string;
+  partyId: string;
+  partyName: string;
+  amountPoisha: string;
+  amountBdt: string;
+  drawerBankName: string;
+  drawerBranchName: string | null;
+  routingNumber: string | null;
+  bacpsBatchNo: string | null;
+  status: PdcStatus;
+  initialJournalId: string;
+  clearingJournalId: string | null;
+  bounceReversalJournalId: string | null;
+  bouncedAt: string | null;
+  bounceReason: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PettyCashFund {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  nameEn: string;
+  custodianUserId: string;
+  custodianName: string;
+  glAccountId: string;
+  glAccountCode: string;
+  glAccountName: string;
+  imprestLimitPoisha: string;
+  imprestLimitBdt: string;
+  maxVoucherPoisha: string;
+  maxVoucherBdt: string;
+  currentBalancePoisha: string;
+  currentBalanceBdt: string;
+  replenishmentNeededPoisha: string;
+  replenishmentNeededBdt: string;
+  createdAt: string;
+}
+
+export interface PettyCashVoucher {
+  id: string;
+  companyId: string;
+  fundId: string;
+  fundName: string;
+  voucherNo: string;
+  voucherDate: string;
+  expenseAccountId: string;
+  expenseAccountCode: string;
+  expenseAccountName: string;
+  payeeName: string;
+  descriptionEn: string;
+  amountPoisha: string;
+  amountBdt: string;
+  journalId: string;
+  journalNumber: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
 
 export interface MfsWebhookEvent {
   id: string;
@@ -660,4 +837,5 @@ export interface PgwBatchReconciliationResult {
   totalNetSettledBdt: string;
   events: MfsWebhookEvent[];
 }
+
 

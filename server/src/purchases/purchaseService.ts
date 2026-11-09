@@ -78,6 +78,7 @@ export interface PurchaseDraftInput {
   narrationBn?: string | null;
   paymentMethod: string;
   supplierTinMissing?: boolean | null;
+  supplierPsrMissing?: boolean | null;
   vdsApplicable?: boolean | null;
   tdsNature?: string | null;
   lines: PurchaseDraftLineInput[];
@@ -960,6 +961,7 @@ async function prepareDocument(
     supplierBin: party.bin,
     supplierTin: party.tin,
     supplierTinMissing,
+    supplierPsrMissing: input.supplierPsrMissing === true,
     hasMushak63: Boolean(supplierMushak63Serial && supplierMushak63Date),
     paymentMethod,
     isWithholdingEntity: withholdingEntity,

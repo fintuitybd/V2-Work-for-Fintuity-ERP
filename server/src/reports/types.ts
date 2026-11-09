@@ -260,6 +260,13 @@ export interface VatRegisterLineDto {
   partyBin: string | null;
   description: string;
   lineNo: number;
+  quantity?: string;
+  unit?: string;
+  unitPricePoisha?: string;
+  sdRateBps?: number;
+  sdPoisha?: string;
+  closingQty?: string;
+  closingValuePoisha?: string;
   taxCategory: string;
   rateBps: number;
   basePoisha: string;
@@ -284,6 +291,7 @@ export interface VatRegisterReportDto extends ReportEnvelope {
   lineCount: number;
   totals: {
     basePoisha: string;
+    sdPoisha?: string;
     vatPoisha: string;
     claimablePoisha: string;
     disallowedPoisha: string;
@@ -294,6 +302,73 @@ export interface VatRegisterReportDto extends ReportEnvelope {
   summaryByCategory: VatCategorySummaryDto[];
   page: number;
   pageSize: number;
+}
+
+export interface Mushak65TransferDto {
+  id: string;
+  mushak65Serial: string;
+  transferDate: string;
+  sourceWarehouseId: string;
+  sourceWarehouseCode: string;
+  sourceWarehouseName: string;
+  destinationWarehouseId: string;
+  destinationWarehouseCode: string;
+  destinationWarehouseName: string;
+  vehicleNo: string | null;
+  notes: string | null;
+  totalValuePoisha: string;
+  createdAt: string;
+}
+
+export interface Mushak65ReportDto extends ReportEnvelope {
+  rows: Mushak65TransferDto[];
+  totalValuePoisha: string;
+  lineCount: number;
+}
+
+export interface Mushak68LineDto {
+  documentId: string;
+  documentNo: string | null;
+  debitNoteSerial: string;
+  returnDate: string;
+  originalInvoiceNo: string;
+  originalMushak63Serial: string | null;
+  partyId: string;
+  partyCode: string;
+  partyNameEn: string;
+  partyBin: string | null;
+  reason: string;
+  basePoisha: string;
+  vatPoisha: string;
+}
+
+export interface Mushak68ReportDto extends ReportEnvelope {
+  rows: Mushak68LineDto[];
+  totalBasePoisha: string;
+  totalVatPoisha: string;
+  lineCount: number;
+}
+
+export interface Mushak610LineDto {
+  documentId: string;
+  direction: 'PURCHASE' | 'SALE';
+  documentNo: string | null;
+  challanSerial: string | null;
+  issueDate: string;
+  valuePoisha: string;
+  vatPoisha: string;
+  counterpartyName: string;
+  counterpartyAddress: string | null;
+  counterpartyBin: string | null;
+  unregisteredCounterpartyWarning: boolean;
+}
+
+export interface Mushak610ReportDto extends ReportEnvelope {
+  purchasesOver200k: Mushak610LineDto[];
+  salesOver200k: Mushak610LineDto[];
+  totalPurchaseValuePoisha: string;
+  totalSalesValuePoisha: string;
+  unregisteredCount: number;
 }
 
 export interface VatReturnPartRowDto {
@@ -371,6 +446,7 @@ export interface WithholdingRegisterRowDto {
   basePoisha: string;
   rateBps: number;
   amountPoisha: string;
+  economicCode?: string | null;
   status: string;
   challanId: string | null;
   challanNumber: string | null;

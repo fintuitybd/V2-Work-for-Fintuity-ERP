@@ -376,6 +376,26 @@ function PendingChallansPanel({
     }
   };
 
+  const preIssueMushak66 = async (entry: TreasuryLiability) => {
+    onError(null);
+    onNotice(null);
+    onBusy(true);
+    try {
+      const response = await treasuryApi.issueSupplierCertificate(companyId, entry.id, {
+        certificateDate: todayIso(),
+        evidenceReference: `Pre-challan Mushak 6.6 for ${entry.partyNameEn}`,
+      });
+      await load();
+      onNotice(
+        `Pre-issued supplier Mushak 6.6 certificate ${response.certificate.certificateNumber} for ${entry.partyNameEn}. It will automatically link when the treasury challan is deposited.`,
+      );
+    } catch (caught) {
+      onError(apiErrorMessage(caught));
+    } finally {
+      onBusy(false);
+    }
+  };
+
   if (!canView) {
     return <Notice message="You do not have permission to view the treasury liability register." tone="warning" />;
   }
@@ -437,6 +457,7 @@ function PendingChallansPanel({
                   <th className="px-2 py-2 text-right">Amount</th>
                   <th className="px-2 py-2">Economic code</th>
                   <th className="px-2 py-2">Status</th>
+                  <th className="px-2 py-2 text-right">Mushak 6.6</th>
                 </tr>
               </thead>
               <tbody>
@@ -479,6 +500,21 @@ function PendingChallansPanel({
                         />
                       </td>
                       <td className="px-2 py-2">{statusChip(entry.status)}</td>
+                      <td className="px-2 py-2 text-right">
+                        {entry.taxType === 'VDS' && entry.status === 'PENDING' && canPost ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void preIssueMushak66(entry)}
+                            className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[11px]"
+                            title="Issue supplier Mushak 6.6 before treasury challan deposit"
+                          >
+                            <FileCheck2 size={12} /> Pre-issue 6.6
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-ink-400">—</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}

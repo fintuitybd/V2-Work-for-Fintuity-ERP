@@ -30,6 +30,9 @@ import {
   type ChangesInEquityReport,
   type GeneralLedgerReport,
   type JournalListingReport,
+  type Mushak610Report,
+  type Mushak65Report,
+  type Mushak68Report,
   type ProfitAndLossReport,
   type ReportCatalog,
   type ReportEnvelope,
@@ -63,6 +66,9 @@ type TabKey =
   | 'VAT_SALES_REGISTER'
   | 'VAT_PURCHASE_REGISTER'
   | 'VAT_RETURN_DRAFT'
+  | 'MUSHAK_6_5'
+  | 'MUSHAK_6_8'
+  | 'MUSHAK_6_10'
   | 'WITHHOLDING_REGISTER'
   | 'SECTION_177_RETURN'
   | 'JOURNAL_LISTING';
@@ -79,9 +85,12 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; 
   { key: 'AR_AGEING', en: 'Receivables ageing', bn: 'প্রাপ্য এজিং', icon: CalendarRange, group: 'Registers' },
   { key: 'AP_AGEING', en: 'Payables ageing', bn: 'প্রদেয় এজিং', icon: CalendarRange, group: 'Registers' },
   { key: 'STOCK_VALUATION', en: 'Stock valuation', bn: 'স্টক মূল্যায়ন', icon: FileSpreadsheet, group: 'Registers' },
-  { key: 'VAT_SALES_REGISTER', en: 'VAT sales register', bn: 'ভ্যাট বিক্রয় রেজিস্টার', icon: FileText, group: 'Registers' },
-  { key: 'VAT_PURCHASE_REGISTER', en: 'VAT purchase register', bn: 'ভ্যাট ক্রয় রেজিস্টার', icon: FileText, group: 'Registers' },
-  { key: 'VAT_RETURN_DRAFT', en: 'VAT 9.1 draft', bn: 'ভ্যাট ৯.১ খসড়া', icon: ShieldCheck, group: 'Registers' },
+  { key: 'VAT_SALES_REGISTER', en: 'VAT sales (6.2)', bn: 'ভ্যাট বিক্রয় (৬.২)', icon: FileText, group: 'Registers' },
+  { key: 'VAT_PURCHASE_REGISTER', en: 'VAT purchase (6.1)', bn: 'ভ্যাট ক্রয় (৬.১)', icon: FileText, group: 'Registers' },
+  { key: 'VAT_RETURN_DRAFT', en: 'VAT 9.1 (12-part)', bn: 'ভ্যাট ৯.১ (১২-অংশ)', icon: ShieldCheck, group: 'Registers' },
+  { key: 'MUSHAK_6_5', en: 'Mushak 6.5 transfer', bn: 'মূসক ৬.৫ স্থানান্তর', icon: FileSpreadsheet, group: 'Registers' },
+  { key: 'MUSHAK_6_8', en: 'Mushak 6.8 debit notes', bn: 'মূসক ৬.৮ ডেবিট নোট', icon: FileText, group: 'Registers' },
+  { key: 'MUSHAK_6_10', en: 'Mushak 6.10 (>200k)', bn: 'মূসক ৬.১০ (>২ লাখ)', icon: ScrollText, group: 'Registers' },
   { key: 'WITHHOLDING_REGISTER', en: 'VDS/TDS register', bn: 'ভিডিএস/টিডিএস রেজিস্টার', icon: ScrollText, group: 'Registers' },
   { key: 'SECTION_177_RETURN', en: 'Sec 177 TDS Return', bn: 'সেকশন ১৭৭ রিটার্ন', icon: ShieldCheck, group: 'Registers' },
   { key: 'JOURNAL_LISTING', en: 'Journal listing', bn: 'জার্নাল তালিকা', icon: BookOpen, group: 'Audit' },
@@ -1075,6 +1084,9 @@ function ReportBody({
         <div className="flex flex-wrap gap-2">
           <span className="ql-badge ql-badge-neutral">{register.lineCount} {L('lines', 'লাইন')}</span>
           <span className="ql-badge ql-badge-warn">{L('Base', 'বেস')} {money(BigInt(register.totals.basePoisha ?? '0'))}</span>
+          {register.direction === 'SALES' ? (
+            <span className="ql-badge ql-badge-neutral">{L('SD', 'এসডি')} {money(BigInt(register.totals.sdPoisha ?? '0'))}</span>
+          ) : null}
           <span className="ql-badge ql-badge-warn">{L('VAT', 'ভ্যাট')} {money(BigInt(register.totals.vatPoisha ?? '0'))}</span>
           {register.direction === 'PURCHASES' ? (
             <>
@@ -1086,7 +1098,7 @@ function ReportBody({
           )}
         </div>
         <div className="hidden md:block overflow-x-auto">
-          <table className="ql-table w-full min-w-[1150px] text-[12px]">
+          <table className="ql-table w-full min-w-[1250px] text-[12px]">
             <caption className="sr-only">{L('VAT register lines', 'ভ্যাট রেজিস্টার লাইন')}</caption>
             <thead>
               <tr>
@@ -1095,15 +1107,17 @@ function ReportBody({
                 <th scope="col" className="text-left">{L('Mushak serial', 'মূসক সিরিয়াল')}</th>
                 <th scope="col" className="text-left">{L('Party', 'পক্ষ')}</th>
                 <th scope="col" className="text-left">{L('Description', 'বিবরণ')}</th>
+                <th scope="col" className="text-right">{L('Qty', 'পরিমাণ')}</th>
                 <th scope="col" className="text-left">{L('Category', 'শ্রেণি')}</th>
                 <th scope="col" className="text-right">{L('Rate', 'হার')}</th>
                 <th scope="col" className="text-right">{L('Base', 'বেস')}</th>
+                <th scope="col" className="text-right">{L('SD', 'এসডি')}</th>
                 <th scope="col" className="text-right">{L('VAT', 'ভ্যাট')}</th>
               </tr>
             </thead>
             <tbody>
               {register.rows.length === 0 ? (
-                <tr><td colSpan={9} className="text-center text-ink-500">{L('No posted register lines in this period.', 'এই সময়কালে কোনো পোস্টকৃত রেজিস্টার লাইন নেই।')}</td></tr>
+                <tr><td colSpan={11} className="text-center text-ink-500">{L('No posted register lines in this period.', 'এই সময়কালে কোনো পোস্টকৃত রেজিস্টার লাইন নেই।')}</td></tr>
               ) : register.rows.map((row) => (
                 <tr key={`${row.documentId}-${row.lineNo}`}>
                   <td>{formatDate(row.documentDate, locale)}</td>
@@ -1117,9 +1131,11 @@ function ReportBody({
                     <p className="font-mono text-[12px] text-ink-400">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p>
                   </td>
                   <td>{row.description}</td>
+                  <td className="text-right font-mono tabular-nums">{row.quantity ?? '1'} {row.unit ?? ''}</td>
                   <td>{row.taxCategory.replaceAll('_', ' ')}</td>
-                  <td className="text-right font-mono">{(row.rateBps / 100).toFixed(2)}%</td>
+                  <td className="text-right font-mono tabular-nums">{(row.rateBps / 100).toFixed(2)}%</td>
                   <td className="text-right"><ReportAmount value={row.basePoisha} money={money} /></td>
+                  <td className="text-right"><ReportAmount value={row.sdPoisha ?? '0'} money={money} /></td>
                   <td className="text-right"><ReportAmount value={row.vatPoisha} money={money} /></td>
                 </tr>
               ))}
@@ -1392,6 +1408,156 @@ function ReportBody({
             <button type="button" onClick={() => onPage(Math.max(1, page - 1))} disabled={page <= 1} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">{L('Previous', 'পূর্ববর্তী')}</button>
             <button type="button" onClick={() => onPage(page + 1)} disabled={listing.entries.length < listing.limit} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">{L('Next', 'পরবর্তী')}</button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'MUSHAK_6_5') {
+    const m65 = report as Mushak65Report;
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <span className="ql-badge ql-badge-neutral">{m65.lineCount} {L('transfer challan(s)', 'স্থানান্তর চালান')}</span>
+          <span className="ql-badge ql-badge-brand">{L('Total transfer value', 'মোট স্থানান্তর মূল্য')} {money(BigInt(m65.totalValuePoisha ?? '0'))}</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[900px] text-[12px]">
+            <caption className="sr-only">{L('Mushak 6.5 central-to-branch transfers', 'মূসক ৬.৫ কেন্দ্রীয়-শাখা স্থানান্তর')}</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="text-left">{L('Mushak 6.5 serial', 'মূসক ৬.৫ সিরিয়াল')}</th>
+                <th scope="col" className="text-left">{L('Transfer date', 'স্থানান্তর তারিখ')}</th>
+                <th scope="col" className="text-left">{L('Source warehouse', 'উৎস গুদাম')}</th>
+                <th scope="col" className="text-left">{L('Destination warehouse', 'গন্তব্য গুদাম')}</th>
+                <th scope="col" className="text-left">{L('Vehicle / transport', 'যানবাহন')}</th>
+                <th scope="col" className="text-left">{L('Notes', 'নোট')}</th>
+                <th scope="col" className="text-right">{L('Value (BDT)', 'মূল্য (টাকা)')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m65.rows.length === 0 ? (
+                <tr><td colSpan={7} className="text-center text-ink-500">{L('No Mushak 6.5 branch transfers in this period.', 'এই সময়কালে কোনো মূসক ৬.৫ শাখা স্থানান্তর নেই।')}</td></tr>
+              ) : m65.rows.map((row) => (
+                <tr key={row.id}>
+                  <td className="font-mono font-semibold text-ink-900">{row.mushak65Serial}</td>
+                  <td>{formatDate(row.transferDate, locale)}</td>
+                  <td>{row.sourceWarehouseCode} — {row.sourceWarehouseName}</td>
+                  <td>{row.destinationWarehouseCode} — {row.destinationWarehouseName}</td>
+                  <td className="font-mono">{row.vehicleNo ?? '—'}</td>
+                  <td>{row.notes ?? '—'}</td>
+                  <td className="text-right"><ReportAmount value={row.totalValuePoisha} money={money} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'MUSHAK_6_8') {
+    const m68 = report as Mushak68Report;
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <span className="ql-badge ql-badge-neutral">{m68.lineCount} {L('debit note(s)', 'ডেবিট নোট')}</span>
+          <span className="ql-badge ql-badge-warn">{L('Base', 'বেস')} {money(BigInt(m68.totalBasePoisha ?? '0'))}</span>
+          <span className="ql-badge ql-badge-danger">{L('Input VAT reversed', 'ইনপুট ভ্যাট সমন্বয়')} {money(BigInt(m68.totalVatPoisha ?? '0'))}</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[950px] text-[12px]">
+            <caption className="sr-only">{L('Mushak 6.8 supplier debit notes', 'মূসক ৬.৮ সরবরাহকারী ডেবিট নোট')}</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="text-left">{L('Mushak 6.8 serial', 'মূসক ৬.৮ সিরিয়াল')}</th>
+                <th scope="col" className="text-left">{L('Return date', 'ফেরত তারিখ')}</th>
+                <th scope="col" className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
+                <th scope="col" className="text-left">{L('Original invoice / 6.3', 'মূল চালান / ৬.৩')}</th>
+                <th scope="col" className="text-left">{L('Reason', 'কারণ')}</th>
+                <th scope="col" className="text-right">{L('Base value', 'ভিত্তিমূল্য')}</th>
+                <th scope="col" className="text-right">{L('VAT reversed', 'ভ্যাট হ্রাস')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m68.rows.length === 0 ? (
+                <tr><td colSpan={7} className="text-center text-ink-500">{L('No supplier debit notes (Mushak 6.8) in this period.', 'এই সময়কালে কোনো সরবরাহকারী ডেবিট নোট (মূসক ৬.৮) নেই।')}</td></tr>
+              ) : m68.rows.map((row) => (
+                <tr key={row.documentId}>
+                  <td className="font-mono font-semibold text-ink-900">{row.debitNoteSerial}</td>
+                  <td>{formatDate(row.returnDate, locale)}</td>
+                  <td>
+                    {row.partyNameEn}
+                    <p className="font-mono text-[11px] text-ink-400">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p>
+                  </td>
+                  <td className="font-mono">{row.originalInvoiceNo} {row.originalMushak63Serial ? `· ${row.originalMushak63Serial}` : ''}</td>
+                  <td>{row.reason}</td>
+                  <td className="text-right"><ReportAmount value={row.basePoisha} money={money} /></td>
+                  <td className="text-right"><ReportAmount value={row.vatPoisha} money={money} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'MUSHAK_6_10') {
+    const m610 = report as Mushak610Report;
+    const allRows = [...m610.purchasesOver200k, ...m610.salesOver200k];
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          <span className="ql-badge ql-badge-neutral">{m610.purchasesOver200k.length} {L('purchases > BDT 200k', 'ক্রয় > ২ লাখ টাকা')} ({money(BigInt(m610.totalPurchaseValuePoisha ?? '0'))})</span>
+          <span className="ql-badge ql-badge-neutral">{m610.salesOver200k.length} {L('sales > BDT 200k', 'বিক্রয় > ২ লাখ টাকা')} ({money(BigInt(m610.totalSalesValuePoisha ?? '0'))})</span>
+          {m610.unregisteredCount > 0 ? (
+            <span className="ql-badge ql-badge-warning">{m610.unregisteredCount} {L('without counterparty BIN', 'বিআইএন বিহীন পক্ষ')}</span>
+          ) : null}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[1000px] text-[12px]">
+            <caption className="sr-only">{L('Mushak 6.10 invoices exceeding BDT 200,000', 'মূসক ৬.১০ ২,০০,০০০ টাকার অধিক চালান')}</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="text-left">{L('Part', 'অংশ')}</th>
+                <th scope="col" className="text-left">{L('Challan / document', 'চালান / ডকুমেন্ট')}</th>
+                <th scope="col" className="text-left">{L('Issue date', 'ইস্যু তারিখ')}</th>
+                <th scope="col" className="text-left">{L('Counterparty', 'পক্ষ')}</th>
+                <th scope="col" className="text-left">{L('BIN', 'বিআইএন')}</th>
+                <th scope="col" className="text-right">{L('Value (BDT)', 'মূল্য (টাকা)')}</th>
+                <th scope="col" className="text-right">{L('VAT (BDT)', 'ভ্যাট (টাকা)')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {allRows.length === 0 ? (
+                <tr><td colSpan={7} className="text-center text-ink-500">{L('No purchase or sales challans exceeding BDT 200,000 in this period.', 'এই সময়কালে ২,০০,০০০ টাকার অধিক কোনো ক্রয় বা বিক্রয় চালান নেই।')}</td></tr>
+              ) : allRows.map((row) => (
+                <tr key={`${row.direction}-${row.documentId}`}>
+                  <td>
+                    <span className={`ql-badge ${row.direction === 'PURCHASE' ? 'ql-badge-neutral' : 'ql-badge-brand'}`}>
+                      {row.direction === 'PURCHASE' ? L('Part Ka (Purchase)', 'অংশ-ক (ক্রয়)') : L('Part Kha (Sale)', 'অংশ-খ (বিক্রয়)')}
+                    </span>
+                  </td>
+                  <td className="font-mono font-semibold text-ink-900">{row.challanSerial ?? row.documentNo ?? '—'}</td>
+                  <td>{formatDate(row.issueDate, locale)}</td>
+                  <td>
+                    {row.counterpartyName}
+                    {row.counterpartyAddress ? <p className="text-[11px] text-ink-400">{row.counterpartyAddress}</p> : null}
+                  </td>
+                  <td className="font-mono">
+                    {row.counterpartyBin ? (
+                      row.counterpartyBin
+                    ) : (
+                      <span className="ql-badge ql-badge-warning">{L('Unregistered / No BIN', 'অনিবন্ধিত / বিআইএন নেই')}</span>
+                    )}
+                  </td>
+                  <td className="text-right"><ReportAmount value={row.valuePoisha} money={money} /></td>
+                  <td className="text-right"><ReportAmount value={row.vatPoisha} money={money} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     );

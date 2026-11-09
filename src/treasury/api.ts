@@ -264,6 +264,15 @@ export const treasuryApi = {
       `/companies/${companyId}/treasury/certificates/customer`,
       { method: 'POST', body: input },
     ),
+  issueSupplierCertificate: (
+    companyId: string,
+    liabilityId: string,
+    input: { certificateDate: string; evidenceReference?: string | null },
+  ) =>
+    apiRequest<{ certificate: TreasuryCertificate }>(
+      `/companies/${companyId}/treasury/liabilities/${liabilityId}/issue-certificate`,
+      { method: 'POST', body: input },
+    ),
   proof: (companyId: string, asOf: string) =>
     apiRequest<{ proof: TreasuryProof }>(`/companies/${companyId}/treasury/proof${queryString({ asOf })}`),
 };

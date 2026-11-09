@@ -63,27 +63,60 @@ interface RequestOptions {
   authFailureEvent?: boolean;
 }
 
+const recentMutationKeys = new Map<string, { key: string; expiresAt: number }>();
+const IDEMPOTENCY_TTL_MS = 60_000;
+
+function computePayloadHash(input: string): string {
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+export function getDeterministicIdempotencyKey(method: string, path: string, serializedBody: string): string {
+  const now = Date.now();
+  for (const [k, v] of recentMutationKeys.entries()) {
+    if (v.expiresAt <= now) recentMutationKeys.delete(k);
+  }
+  const fingerprint = `${method}:${path}:${serializedBody}`;
+  const existing = recentMutationKeys.get(fingerprint);
+  if (existing && existing.expiresAt > now) {
+    return existing.key;
+  }
+  const bucket = Math.floor(now / IDEMPOTENCY_TTL_MS).toString(36);
+  const key = `idem-${computePayloadHash(fingerprint)}-${bucket}`;
+  recentMutationKeys.set(fingerprint, { key, expiresAt: now + IDEMPOTENCY_TTL_MS });
+  return key;
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { accept: 'application/json', ...options.headers };
+  const serializedBody = options.body === undefined ? '' : JSON.stringify(options.body);
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   if (method !== 'GET') {
     const csrf = readCookie('lv_csrf');
     if (csrf) headers['x-csrf-token'] = csrf;
   }
-  if (method === 'POST' && !headers['Idempotency-Key'] && !headers['idempotency-key']) {
-    const rand =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-    headers['Idempotency-Key'] = `idem-${rand}`;
+  const autoIdemFingerprint =
+    method === 'POST' && !headers['Idempotency-Key'] && !headers['idempotency-key']
+      ? `${method}:${path}:${serializedBody}`
+      : null;
+  if (autoIdemFingerprint) {
+    headers['Idempotency-Key'] = getDeterministicIdempotencyKey(method, path, serializedBody);
   }
 
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     credentials: 'include',
     headers,
-    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    ...(options.body === undefined ? {} : { body: serializedBody }),
   });
 
   if (response.status === 204) return undefined as T;
@@ -92,6 +125,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const payload = contentType.includes('application/json') ? await response.json().catch(() => null) : null;
 
   if (!response.ok) {
+    if (
+      autoIdemFingerprint &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      response.status !== 408 &&
+      response.status !== 409 &&
+      response.status !== 429
+    ) {
+      recentMutationKeys.delete(autoIdemFingerprint);
+    }
     const error = new ApiError(
       response.status,
       typeof payload?.code === 'string' ? payload.code : 'REQUEST_FAILED',

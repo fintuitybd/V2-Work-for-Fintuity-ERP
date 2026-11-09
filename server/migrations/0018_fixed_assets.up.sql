@@ -3,6 +3,15 @@
 ALTER TABLE journals
   DROP CONSTRAINT IF EXISTS journals_source_module_check;
 
+ALTER TABLE journals
+  ADD CONSTRAINT journals_source_module_check CHECK (
+    source_module IN (
+      'SALES', 'PURCHASES', 'BANK_MFS', 'PAYROLL_LITE', 'PAYROLL', 'MANUAL_JOURNAL', 'IFRS_ADJUSTMENT',
+      'MASS_IMPORT', 'REVERSAL', 'OPENING_BALANCE', 'INVENTORY', 'MANUFACTURING', 'TREASURY',
+      'BANK_RECONCILIATION', 'SUSPENSE', 'FIXED_ASSETS', 'PDC', 'PETTY_CASH'
+    )
+  );
+
 CREATE TABLE fixed_assets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

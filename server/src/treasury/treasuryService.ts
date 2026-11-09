@@ -1670,3 +1670,116 @@ export async function recordCustomerMushak66(
   return certificateById(database, input.companyId, certificateId);
 }
 
+export interface IssueSupplierMushak66Input extends PurchaseAuditContext {
+  companyId: string;
+  liabilityId: string;
+  certificateDate: string;
+  evidenceReference?: string | null;
+}
+
+export async function issueSupplierMushak66Certificate(
+  pool: Pool,
+  input: IssueSupplierMushak66Input,
+): Promise<TreasuryCertificateDto> {
+  if (!isValidIsoDate(input.certificateDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real certificate date in YYYY-MM-DD format.');
+  }
+  return withTransaction(pool, async (client) => {
+    const period = await resolvePeriod(client, input.companyId, input.certificateDate);
+    const liabRes = await client.query<{
+      id: string;
+      tax_type: string;
+      party_id: string;
+      bill_id: string | null;
+      payment_id: string | null;
+      challan_id: string | null;
+      base_poisha: string;
+      amount_poisha: string;
+      status: string;
+    }>(
+      `SELECT id, tax_type, party_id, bill_id, payment_id, challan_id,
+              base_poisha::text AS base_poisha, amount_poisha::text AS amount_poisha, status
+         FROM purchase_withholding_liabilities
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [input.companyId, input.liabilityId],
+    );
+    const liability = liabRes.rows[0];
+    if (!liability) {
+      throw new AppError(404, 'TREASURY_LIABILITY_NOT_FOUND', 'Withholding liability not found.');
+    }
+    if (liability.status === 'REVERSED') {
+      throw new AppError(409, 'TREASURY_LIABILITY_REVERSED', 'Cannot issue a certificate for a reversed liability.');
+    }
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM treasury_certificates
+        WHERE company_id = $1 AND liability_id = $2 AND status = 'DRAFT'
+        LIMIT 1`,
+      [input.companyId, input.liabilityId],
+    );
+    if (existing.rows[0]?.id) {
+      return certificateById(client, input.companyId, existing.rows[0].id);
+    }
+
+    const certificateId = randomUUID();
+    const certificateNumber =
+      liability.tax_type === 'VDS'
+        ? await allocateDocumentSequenceNumber(
+            client,
+            input.companyId,
+            period.fiscal_year_id,
+            period.fiscal_start,
+            'MUSHAK_6_6',
+            '6.6',
+          )
+        : await allocateTreasuryNumber(
+            client,
+            input.companyId,
+            period.fiscal_year_id,
+            period.fiscal_start,
+            'TREASURY_CERTIFICATE',
+          );
+
+    await client.query(
+      `INSERT INTO treasury_certificates (
+         id, company_id, certificate_type, certificate_number, direction, party_id,
+         original_document_id, payment_id, liability_id, challan_id, certificate_date,
+         base_poisha, tax_poisha, status, evidence_reference, created_by
+       ) VALUES ($1,$2,$3,$4,'ISSUED',$5,$6,$7,$8,$9,$10,$11,$12,'DRAFT',$13,$14)`,
+      [
+        certificateId,
+        input.companyId,
+        liability.tax_type === 'TDS' ? 'TDS' : 'VDS',
+        certificateNumber,
+        liability.party_id,
+        liability.bill_id,
+        liability.payment_id,
+        liability.id,
+        liability.challan_id,
+        input.certificateDate,
+        liability.base_poisha,
+        liability.amount_poisha,
+        input.evidenceReference?.trim() || null,
+        input.actorUserId,
+      ],
+    );
+
+    await writeAuditEvent(client, {
+      ...auditBase(input, input.companyId),
+      action: 'treasury.certificate_pre_issued',
+      entityType: 'treasury_certificate',
+      entityId: certificateId,
+      after: {
+        certificateNumber,
+        liabilityId: liability.id,
+        challanId: liability.challan_id,
+        taxPoisha: liability.amount_poisha,
+      },
+      reason: 'Supplier withholding certificate issued prior to or independent of treasury challan deposit.',
+    });
+
+    return certificateById(client, input.companyId, certificateId);
+  });
+}
+
+

@@ -53,6 +53,19 @@ import {
   processMfsWebhook,
   reconcilePgwBatch,
 } from '../banking/mfsWebhookService.ts';
+import {
+  bouncePdcCheque,
+  clearPdcCheque,
+  depositPdcCheque,
+  listPdcCheques,
+  registerPdcCheque,
+} from '../banking/pdcService.ts';
+import {
+  createPettyCashFund,
+  listPettyCashFunds,
+  postPettyCashVoucher,
+  replenishPettyCashFund,
+} from '../banking/pettyCashService.ts';
 
 const mfsWebhookParams = z.object({
   companyId: z.string().uuid(),
@@ -929,5 +942,223 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/mfs/settlements/reconcile',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     pgwBatchHandler,
+  );
+
+  // Post-Dated Cheques (PDC) & Cheques-in-Hand Clearing Subledger
+  app.get(
+    '/companies/:companyId/pdc-cheques',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(
+        z.object({
+          direction: z.enum(['INBOUND', 'OUTBOUND']).optional(),
+          status: z
+            .enum(['IN_HAND', 'ISSUED_PENDING', 'DEPOSITED_IN_CLEARING', 'CLEARED', 'BOUNCED', 'CANCELLED'])
+            .optional(),
+          bankAccountId: z.string().uuid().optional(),
+        }),
+        request.query,
+      );
+      return listPdcCheques(app.db, companyId, query);
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/pdc-cheques',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(
+        z.object({
+          direction: z.enum(['INBOUND', 'OUTBOUND']),
+          chequeNumber: z.string().trim().min(1).max(100),
+          chequeDate: z.string().min(10).max(10),
+          issueOrReceiptDate: z.string().min(10).max(10),
+          bankAccountId: z.string().uuid(),
+          clearingAccountId: z.string().uuid().optional().nullable(),
+          partyId: z.string().uuid(),
+          amount: z.string().trim().min(1).max(30),
+          drawerBankName: z.string().trim().min(1).max(200),
+          drawerBranchName: z.string().trim().max(200).optional().nullable(),
+          routingNumber: z.string().trim().max(50).optional().nullable(),
+        }),
+        request.body,
+      );
+      const result = await registerPdcCheque(app.db, {
+        ...ctx.audit,
+        companyId,
+        ...body,
+      });
+      reply.code(201);
+      return result;
+    },
+  );
+
+  const pdcParams = z.object({ companyId: z.string().uuid(), chequeId: z.string().uuid() });
+
+  app.post(
+    '/companies/:companyId/pdc-cheques/:chequeId/deposit',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(pdcParams, request.params);
+      const body = parseInput(
+        z.object({ bacpsBatchNo: z.string().trim().max(100).optional().nullable() }),
+        request.body ?? {},
+      );
+      return depositPdcCheque(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        chequeId: params.chequeId,
+        bacpsBatchNo: body.bacpsBatchNo ?? null,
+      });
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/pdc-cheques/:chequeId/clear',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(pdcParams, request.params);
+      const body = parseInput(
+        z.object({
+          clearingDate: z.string().min(10).max(10),
+          bacpsBatchNo: z.string().trim().max(100).optional().nullable(),
+        }),
+        request.body,
+      );
+      return clearPdcCheque(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        chequeId: params.chequeId,
+        clearingDate: body.clearingDate,
+        bacpsBatchNo: body.bacpsBatchNo ?? null,
+      });
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/pdc-cheques/:chequeId/bounce',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(pdcParams, request.params);
+      const body = parseInput(
+        z.object({
+          bounceDate: z.string().min(10).max(10),
+          reason: z.string().trim().min(3).max(500),
+        }),
+        request.body,
+      );
+      return bouncePdcCheque(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        chequeId: params.chequeId,
+        bounceDate: body.bounceDate,
+        reason: body.reason,
+      });
+    },
+  );
+
+  // Imprest Petty Cash Float & Vouchers
+  app.get(
+    '/companies/:companyId/petty-cash',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      return listPettyCashFunds(app.db, companyId);
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/petty-cash/funds',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(
+        z.object({
+          nameEn: z.string().trim().min(1).max(200),
+          branchId: z.string().uuid().optional().nullable(),
+          glAccountId: z.string().uuid(),
+          imprestLimit: z.string().trim().min(1).max(30),
+          maxVoucherLimit: z.string().trim().max(30).optional().nullable(),
+          fundingBankAccountId: z.string().uuid().optional().nullable(),
+          fundingDate: z.string().min(10).max(10).optional().nullable(),
+        }),
+        request.body,
+      );
+      const result = await createPettyCashFund(app.db, {
+        ...ctx.audit,
+        companyId,
+        ...body,
+      });
+      reply.code(201);
+      return result;
+    },
+  );
+
+  const pettyFundParams = z.object({ companyId: z.string().uuid(), fundId: z.string().uuid() });
+
+  app.post(
+    '/companies/:companyId/petty-cash/funds/:fundId/vouchers',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(pettyFundParams, request.params);
+      const body = parseInput(
+        z.object({
+          voucherDate: z.string().min(10).max(10),
+          expenseAccountId: z.string().uuid(),
+          payeeName: z.string().trim().min(1).max(200),
+          descriptionEn: z.string().trim().min(1).max(500),
+          amount: z.string().trim().min(1).max(30),
+        }),
+        request.body,
+      );
+      const result = await postPettyCashVoucher(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        fundId: params.fundId,
+        ...body,
+      });
+      reply.code(201);
+      return result;
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/petty-cash/funds/:fundId/replenish',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(pettyFundParams, request.params);
+      const body = parseInput(
+        z.object({
+          bankAccountId: z.string().uuid(),
+          replenishmentDate: z.string().min(10).max(10),
+          amount: z.string().trim().max(30).optional().nullable(),
+        }),
+        request.body,
+      );
+      return replenishPettyCashFund(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        fundId: params.fundId,
+        bankAccountId: body.bankAccountId,
+        replenishmentDate: body.replenishmentDate,
+        amount: body.amount ?? null,
+      });
+    },
   );
 };

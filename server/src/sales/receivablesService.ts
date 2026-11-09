@@ -33,6 +33,10 @@ export interface SalesReceiptInput {
   branchId?: string | null;
   bankAccountId: string;
   amount: string;
+  tdsDeducted?: string | null;
+  vdsDeducted?: string | null;
+  aitCertificateNo?: string | null;
+  aitCertificateDate?: string | null;
   writeOffAccountId?: string | null;
   reference?: string | null;
   attachmentReference?: string | null;
@@ -69,6 +73,12 @@ export interface SalesReceiptDto {
   glAccountCode: string;
   amountPoisha: string;
   amountBdt: string;
+  tdsDeductedPoisha?: string;
+  tdsDeductedBdt?: string;
+  vdsDeductedPoisha?: string;
+  vdsDeductedBdt?: string;
+  aitCertificateNo?: string | null;
+  aitCertificateDate?: string | null;
   allocatedPoisha: string;
   allocatedBdt: string;
   writeOffPoisha: string;
@@ -101,6 +111,12 @@ export interface SalesReceiptSummaryDto {
   bankAccountName: string;
   amountPoisha: string;
   amountBdt: string;
+  tdsDeductedPoisha?: string;
+  tdsDeductedBdt?: string;
+  vdsDeductedPoisha?: string;
+  vdsDeductedBdt?: string;
+  aitCertificateNo?: string | null;
+  aitCertificateDate?: string | null;
   allocatedPoisha: string;
   allocatedBdt: string;
   writeOffPoisha: string;
@@ -460,6 +476,31 @@ async function loadOpenAmounts(
   return new Map(result.rows.map((row) => [row.document_id, BigInt(row.outstanding_poisha)]));
 }
 
+async function resolveWithholdingOffsetAccount(
+  database: Queryable,
+  companyId: string,
+  preferredCodes: readonly string[],
+  fallbackType: 'ASSET' | 'LIABILITY',
+): Promise<string> {
+  const byCode = await database.query<{ id: string }>(
+    `SELECT id FROM accounts
+      WHERE company_id = $1 AND code = ANY($2::text[]) AND is_active = true
+      ORDER BY array_position($2::text[], code) ASC
+      LIMIT 1`,
+    [companyId, [...preferredCodes]],
+  );
+  if (byCode.rows[0]?.id) return byCode.rows[0].id;
+  const fallback = await database.query<{ id: string }>(
+    `SELECT id FROM accounts
+      WHERE company_id = $1 AND account_type = $2 AND is_active = true AND control_subledger = 'NONE'
+      ORDER BY code ASC
+      LIMIT 1`,
+    [companyId, fallbackType],
+  );
+  if (fallback.rows[0]?.id) return fallback.rows[0].id;
+  throw new AppError(400, 'SALES_WITHHOLDING_ACCOUNT_MISSING', `Active ${fallbackType} account for customer tax withholding not found.`);
+}
+
 async function receiptById(database: Queryable, companyId: string, receiptId: string): Promise<SalesReceiptDto> {
   const result = await database.query<{
     id: string;
@@ -476,6 +517,10 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
     bank_kind: string;
     gl_code: string;
     amount_poisha: string;
+    tds_deducted_poisha: string;
+    vds_deducted_poisha: string;
+    ait_certificate_no: string | null;
+    ait_certificate_date: Date | null;
     write_off_poisha: string;
     reference: string | null;
     attachment_reference: string | null;
@@ -493,7 +538,12 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
     `SELECT r.id, r.company_id, r.branch_id, r.status, r.receipt_number, r.receipt_date,
             r.party_id, p.code AS party_code, p.name_en AS party_name_en,
             r.bank_account_id, ba.name AS bank_name, ba.kind AS bank_kind, a.code AS gl_code,
-            r.amount_poisha::text AS amount_poisha, r.write_off_poisha::text AS write_off_poisha,
+            r.amount_poisha::text AS amount_poisha,
+            COALESCE(r.tds_deducted_poisha, 0)::text AS tds_deducted_poisha,
+            COALESCE(r.vds_deducted_poisha, 0)::text AS vds_deducted_poisha,
+            r.ait_certificate_no,
+            r.ait_certificate_date,
+            r.write_off_poisha::text AS write_off_poisha,
             r.reference, r.attachment_reference, r.narration_en, r.narration_bn,
             r.journal_id, j.journal_number,
             r.reversal_journal_id, r.created_by, cu.name AS created_by_name, r.created_at,
@@ -530,6 +580,9 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
   const allocated = allocations.rows.reduce((sum, entry) => sum + BigInt(entry.amount_poisha), 0n);
   const writeOff = allocations.rows.reduce((sum, entry) => sum + BigInt(entry.write_off_poisha), 0n);
   const amount = BigInt(row.amount_poisha);
+  const tdsDeducted = BigInt(row.tds_deducted_poisha ?? '0');
+  const vdsDeducted = BigInt(row.vds_deducted_poisha ?? '0');
+  const totalSettlementPower = amount + tdsDeducted + vdsDeducted;
   return {
     id: row.id,
     companyId: row.company_id,
@@ -546,12 +599,18 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
     glAccountCode: row.gl_code,
     amountPoisha: amount.toString(),
     amountBdt: formatPoishaAsBdt(amount),
+    tdsDeductedPoisha: tdsDeducted.toString(),
+    tdsDeductedBdt: formatPoishaAsBdt(tdsDeducted),
+    vdsDeductedPoisha: vdsDeducted.toString(),
+    vdsDeductedBdt: formatPoishaAsBdt(vdsDeducted),
+    aitCertificateNo: row.ait_certificate_no ?? null,
+    aitCertificateDate: row.ait_certificate_date ? formatDatabaseDate(row.ait_certificate_date) : null,
     allocatedPoisha: allocated.toString(),
     allocatedBdt: formatPoishaAsBdt(allocated),
     writeOffPoisha: writeOff.toString(),
     writeOffBdt: formatPoishaAsBdt(writeOff),
-    unappliedPoisha: (amount - allocated).toString(),
-    unappliedBdt: formatPoishaAsBdt(amount - allocated),
+    unappliedPoisha: (totalSettlementPower - allocated).toString(),
+    unappliedBdt: formatPoishaAsBdt(totalSettlementPower - allocated),
     reference: row.reference,
     attachmentReference: row.attachment_reference,
     narrationEn: row.narration_en,
@@ -597,7 +656,17 @@ export async function postSalesReceipt(
   const receiptDate = input.receipt.receiptDate;
   if (!isValidIsoDate(receiptDate))
     throw new AppError(400, 'INVALID_DATE', 'Use a real receipt date in YYYY-MM-DD format.');
-  const amount = parsePositiveMoney(input.receipt.amount, 'Receipt amount');
+  const amount = parseNonNegativeMoney(input.receipt.amount, 'Receipt amount');
+  const tdsDeducted = parseNonNegativeMoney(input.receipt.tdsDeducted ?? '0', 'Customer AIT (TDS) deducted');
+  const vdsDeducted = parseNonNegativeMoney(input.receipt.vdsDeducted ?? '0', 'Customer VDS deducted');
+  const totalSettlementPower = amount + tdsDeducted + vdsDeducted;
+  if (totalSettlementPower <= 0n) {
+    throw new AppError(400, 'SALES_RECEIPT_AMOUNT_INVALID', 'Receipt amount plus any customer AIT/VDS deducted must be greater than zero.');
+  }
+  const aitCertificateDate = input.receipt.aitCertificateDate?.trim() || null;
+  if (aitCertificateDate && !isValidIsoDate(aitCertificateDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real AIT certificate date in YYYY-MM-DD format.');
+  }
   if (!Array.isArray(input.receipt.allocations) || input.receipt.allocations.length > 500) {
     throw new AppError(400, 'SALES_RECEIPT_ALLOCATIONS_INVALID', 'A receipt may allocate to at most 500 invoices.');
   }
@@ -631,8 +700,12 @@ export async function postSalesReceipt(
     const openAmounts = await loadOpenAmounts(client, input.companyId, documentIds);
     const cashAllocated = allocationInputs.reduce((sum, entry) => sum + entry.amount, 0n);
     const writeOff = allocationInputs.reduce((sum, entry) => sum + entry.writeOff, 0n);
-    if (cashAllocated > amount) {
-      throw new AppError(409, 'SALES_RECEIPT_OVER_ALLOCATED', 'Cash allocations cannot exceed the receipt amount.');
+    if (cashAllocated > totalSettlementPower) {
+      throw new AppError(
+        409,
+        'SALES_RECEIPT_OVER_ALLOCATED',
+        'Invoice allocations cannot exceed the combined cash receipt plus customer AIT/VDS withheld.',
+      );
     }
     if (writeOff > 0n && !input.canWriteOff) {
       throw new AppError(
@@ -671,16 +744,49 @@ export async function postSalesReceipt(
       'RECEIPT',
     );
     const receiptId = randomUUID();
-    const journalLines: JournalLineInput[] = [
-      {
+    const journalLines: JournalLineInput[] = [];
+    if (amount > 0n) {
+      journalLines.push({
         accountId: bank.gl_account_id,
         debit: formatPoishaAsBdt(amount),
         credit: '0',
         partyReference: party.code,
         partyName: party.name_en,
         memo: 'Customer receipt deposited',
-      },
-    ];
+      });
+    }
+    if (tdsDeducted > 0n) {
+      const aitAccountId = await resolveWithholdingOffsetAccount(
+        client,
+        input.companyId,
+        ['1150', '1145', '1160'],
+        'ASSET',
+      );
+      journalLines.push({
+        accountId: aitAccountId,
+        debit: formatPoishaAsBdt(tdsDeducted),
+        credit: '0',
+        partyReference: party.code,
+        partyName: party.name_en,
+        memo: `Customer AIT (TDS) deducted at source${input.receipt.aitCertificateNo ? ` (${input.receipt.aitCertificateNo.trim()})` : ''}`,
+      });
+    }
+    if (vdsDeducted > 0n) {
+      const vdsOffsetAccountId = await resolveWithholdingOffsetAccount(
+        client,
+        input.companyId,
+        ['2130', '1145', '2141'],
+        'LIABILITY',
+      );
+      journalLines.push({
+        accountId: vdsOffsetAccountId,
+        debit: formatPoishaAsBdt(vdsDeducted),
+        credit: '0',
+        partyReference: party.code,
+        partyName: party.name_en,
+        memo: 'Customer VDS deducted at source (Mushak 6.6)',
+      });
+    }
     if (writeOff > 0n && writeOffAccount) {
       journalLines.push({
         accountId: writeOffAccount.id,
@@ -694,7 +800,7 @@ export async function postSalesReceipt(
     journalLines.push({
       accountId: arAccount.id,
       debit: '0',
-      credit: formatPoishaAsBdt(amount + writeOff),
+      credit: formatPoishaAsBdt(totalSettlementPower + writeOff),
       partyReference: party.code,
       partyName: party.name_en,
       memo: 'Trade receivable cleared',
@@ -722,9 +828,10 @@ export async function postSalesReceipt(
       await client.query(
         `INSERT INTO sales_receipts (
            id, company_id, branch_id, status, receipt_number, receipt_date, party_id,
-           bank_account_id, amount_poisha, write_off_poisha, reference, attachment_reference,
+           bank_account_id, amount_poisha, tds_deducted_poisha, vds_deducted_poisha,
+           ait_certificate_no, ait_certificate_date, write_off_poisha, reference, attachment_reference,
            narration_en, narration_bn, journal_id, idempotency_key, created_by
-         ) VALUES ($1,$2,$3,'POSTED',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+         ) VALUES ($1,$2,$3,'POSTED',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
         [
           receiptId,
           input.companyId,
@@ -734,6 +841,10 @@ export async function postSalesReceipt(
           party.id,
           bank.id,
           amount.toString(),
+          tdsDeducted.toString(),
+          vdsDeducted.toString(),
+          optionalText(input.receipt.aitCertificateNo, 100, 'AIT certificate number'),
+          aitCertificateDate,
           writeOff.toString(),
           optionalText(input.receipt.reference, 200, 'Receipt reference'),
           optionalText(input.receipt.attachmentReference, 500, 'Receipt attachment reference'),
@@ -774,9 +885,11 @@ export async function postSalesReceipt(
         receiptNumber,
         partyId: party.id,
         amountPoisha: amount.toString(),
+        tdsDeductedPoisha: tdsDeducted.toString(),
+        vdsDeductedPoisha: vdsDeducted.toString(),
         writeOffPoisha: writeOff.toString(),
         cashAllocatedPoisha: cashAllocated.toString(),
-        unappliedPoisha: (amount - cashAllocated).toString(),
+        unappliedPoisha: (totalSettlementPower - cashAllocated).toString(),
         journalId: journal.id,
         journalNumber: journal.journalNumber,
         allocations: allocationInputs.map((entry) => ({
@@ -808,8 +921,12 @@ export async function allocateSalesReceipt(
       status: string;
       party_id: string;
       amount_poisha: string;
+      tds_deducted_poisha: string;
+      vds_deducted_poisha: string;
     }>(
-      `SELECT id, status, party_id, amount_poisha::text AS amount_poisha
+      `SELECT id, status, party_id, amount_poisha::text AS amount_poisha,
+              COALESCE(tds_deducted_poisha, 0)::text AS tds_deducted_poisha,
+              COALESCE(vds_deducted_poisha, 0)::text AS vds_deducted_poisha
          FROM sales_receipts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [input.companyId, input.receiptId],
     );
@@ -823,7 +940,11 @@ export async function allocateSalesReceipt(
       [input.companyId, input.receiptId],
     );
     const alreadyAllocated = BigInt(existing.rows[0]?.amount_poisha ?? '0');
-    const unapplied = BigInt(receipt.amount_poisha) - alreadyAllocated;
+    const totalPower =
+      BigInt(receipt.amount_poisha) +
+      BigInt(receipt.tds_deducted_poisha ?? '0') +
+      BigInt(receipt.vds_deducted_poisha ?? '0');
+    const unapplied = totalPower - alreadyAllocated;
     const allocationInputs = input.allocations.map((allocation) => ({
       documentId: allocation.documentId,
       amount: parsePositiveMoney(allocation.amount, 'Allocation amount'),
@@ -841,7 +962,7 @@ export async function allocateSalesReceipt(
       throw new AppError(
         409,
         'SALES_RECEIPT_UNAPPLIED_EXCEEDED',
-        `The new allocation must be positive and cannot exceed the unapplied cash of ${formatPoishaAsBdt(unapplied)} BDT.`,
+        `The new allocation must be positive and cannot exceed the unapplied balance of ${formatPoishaAsBdt(unapplied)} BDT.`,
         { unappliedPoisha: unapplied.toString() },
       );
     }
@@ -1012,6 +1133,8 @@ export async function listSalesReceipts(
     party_name_en: string;
     bank_name: string;
     amount_poisha: string;
+    tds_deducted_poisha: string;
+    vds_deducted_poisha: string;
     reference: string | null;
     created_at: Date;
     allocated_poisha: string;
@@ -1019,7 +1142,10 @@ export async function listSalesReceipts(
   }>(
     `SELECT r.id, r.status, r.receipt_number, r.receipt_date, r.party_id,
             p.code AS party_code, p.name_en AS party_name_en, ba.name AS bank_name,
-            r.amount_poisha::text AS amount_poisha, r.reference, r.created_at,
+            r.amount_poisha::text AS amount_poisha,
+            COALESCE(r.tds_deducted_poisha, 0)::text AS tds_deducted_poisha,
+            COALESCE(r.vds_deducted_poisha, 0)::text AS vds_deducted_poisha,
+            r.reference, r.created_at,
             COALESCE(sum(al.amount_poisha), 0)::text AS allocated_poisha,
             COALESCE(sum(al.write_off_poisha), 0)::text AS write_off_poisha
        FROM sales_receipts r
@@ -1035,6 +1161,9 @@ export async function listSalesReceipts(
   return {
     entries: result.rows.map((row) => {
       const amount = BigInt(row.amount_poisha);
+      const tdsDeducted = BigInt(row.tds_deducted_poisha ?? '0');
+      const vdsDeducted = BigInt(row.vds_deducted_poisha ?? '0');
+      const totalPower = amount + tdsDeducted + vdsDeducted;
       const allocated = BigInt(row.allocated_poisha);
       return {
         id: row.id,
@@ -1047,19 +1176,23 @@ export async function listSalesReceipts(
         bankAccountName: row.bank_name,
         amountPoisha: amount.toString(),
         amountBdt: formatPoishaAsBdt(amount),
+        tdsDeductedPoisha: tdsDeducted.toString(),
+        tdsDeductedBdt: formatPoishaAsBdt(tdsDeducted),
+        vdsDeductedPoisha: vdsDeducted.toString(),
+        vdsDeductedBdt: formatPoishaAsBdt(vdsDeducted),
         allocatedPoisha: allocated.toString(),
         allocatedBdt: formatPoishaAsBdt(allocated),
         writeOffPoisha: row.write_off_poisha,
         writeOffBdt: formatPoishaAsBdt(row.write_off_poisha),
-        unappliedPoisha: (amount - allocated).toString(),
-        unappliedBdt: formatPoishaAsBdt(amount - allocated),
+        unappliedPoisha: (totalPower - allocated).toString(),
+        unappliedBdt: formatPoishaAsBdt(totalPower - allocated),
         reference: row.reference,
         createdAt: row.created_at.toISOString(),
       };
     }),
     total: Number(count.rows[0]?.total ?? 0),
-    limit,
-    offset,
+    limit: Number(limit),
+    offset: Number(offset),
   };
 }
 
