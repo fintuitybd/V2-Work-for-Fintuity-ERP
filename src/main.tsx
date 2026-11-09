@@ -7,6 +7,12 @@
 // on `/` never downloads the workspaces, providers, ledger engine or any financial screen; the
 // app entry is fetched only for `/app` and the authentication routes.
 import './core/money';
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/manrope';
+import '@fontsource-variable/jetbrains-mono';
+import '@fontsource/hind-siliguri/400.css';
+import '@fontsource/hind-siliguri/600.css';
+import '@fontsource/hind-siliguri/700.css';
 import './index.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

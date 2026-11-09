@@ -302,9 +302,22 @@
       radial-gradient(circle at 12% 0%, rgba(8, 45, 88, 0.04) 0, transparent 40%),
       linear-gradient(180deg, rgba(255, 255, 255, 0.8), transparent 320px);
     background-attachment: fixed;
-    font-family: 'Manrope', 'Hind Siliguri', 'Inter', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif;
-    font-feature-settings: 'ss01' 1, 'cv11' 1;
+    font-family:
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Manrope Variable',
+      'Manrope',
+      'Hind Siliguri',
+      'Inter',
+      'Noto Sans Bengali',
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      sans-serif;
+    font-feature-settings: 'cv02' 1, 'cv03' 1, 'cv04' 1, 'cv11' 1, 'ss01' 1;
+    font-optical-sizing: auto;
     font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.011em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -401,8 +414,20 @@
   h3,
   h4 {
     margin: 0;
-    font-weight: 600;
-    letter-spacing: -0.028em;
+    font-family:
+      'Manrope Variable',
+      'Manrope',
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Hind Siliguri',
+      'Inter',
+      'Noto Sans Bengali',
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      sans-serif;
+    font-weight: 700;
+    letter-spacing: -0.032em;
     color: rgb(var(--ql-ink));
   }
 
@@ -418,7 +443,7 @@
   }
 
   html[lang='bn-BD'] body {
-    font-family: 'Noto Sans Bengali', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family: 'Hind Siliguri', 'Noto Sans Bengali', 'Plus Jakarta Sans Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
     font-feature-settings: normal;
     letter-spacing: 0;
   }
@@ -432,14 +457,28 @@
     line-height: 1.55 !important;
   }
 
-  /* Money, rates, dates and code badges never jitter between renders. */
+  /* Money, rates, dates and code badges use geometric tabular figures — never dated Courier/Consolas. */
   time,
-  code,
-  kbd,
-  samp,
   .font-mono,
   .font-money,
   [data-money] {
+    font-family:
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Manrope Variable',
+      'Manrope',
+      'Inter',
+      system-ui,
+      sans-serif;
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1, 'ss01' 1;
+    letter-spacing: -0.018em;
+  }
+
+  code,
+  kbd,
+  samp {
+    font-family: 'JetBrains Mono Variable', 'Plus Jakarta Sans Variable', ui-monospace, monospace;
     font-variant-numeric: tabular-nums lining-nums;
     font-feature-settings: 'tnum' 1, 'lnum' 1;
   }
@@ -1867,7 +1906,7 @@
     border-bottom: 0;
   }
 
-  /* Right-aligned .ql-mono with font-variant-numeric: tabular-nums on monetary columns */
+  /* Right-aligned tabular geometric figures on monetary & numeric columns (no dated system monospace) */
   .ql-table .ql-mono,
   .ql-table td.ql-mono,
   .ql-table th.ql-mono,
@@ -1880,17 +1919,46 @@
   .ql-table td.text-right,
   .ql-table th.text-right {
     text-align: right;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family:
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Manrope Variable',
+      'Manrope',
+      'Inter',
+      system-ui,
+      sans-serif;
     font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1, 'ss01' 1;
+    letter-spacing: -0.018em;
   }
 
   .ql-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family:
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Manrope Variable',
+      'Manrope',
+      'Inter',
+      system-ui,
+      sans-serif;
     font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1, 'ss01' 1;
+    letter-spacing: -0.015em;
   }
 
   .ql-heading {
-    font-family: 'Manrope', 'Hind Siliguri', 'Inter', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family:
+      'Manrope Variable',
+      'Manrope',
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Hind Siliguri',
+      'Inter',
+      'Noto Sans Bengali',
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      sans-serif;
     font-weight: 800;
     letter-spacing: -0.035em;
     color: rgb(var(--ql-ink));
@@ -2115,3 +2183,26 @@
     box-shadow: var(--ql-shadow-card);
   }
 }
+
+/* ------------------------------------------------------------------------------------------
+ * 7. Modern Optical Typography Floor (Eliminate Legacy 7px-9.5px Micro-Text Blur)
+ * ---------------------------------------------------------------------------------------- */
+@layer utilities {
+  .text-\[7px\],
+  .text-\[7\.5px\],
+  .text-\[8px\],
+  .text-\[8\.5px\],
+  .text-\[9px\],
+  .text-\[9\.5px\] {
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+    letter-spacing: 0.04em !important;
+  }
+
+  .text-\[10px\],
+  .text-\[10\.5px\] {
+    font-size: 11.5px !important;
+    line-height: 1.4 !important;
+  }
+}
+

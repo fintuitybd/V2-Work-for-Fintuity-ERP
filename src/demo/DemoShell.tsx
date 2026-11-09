@@ -328,26 +328,26 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
                   )}
 
                   {!hasOwnMasthead && (
-                    <header className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-                      <div className="flex min-w-0 items-start gap-3.5">
-                        <span className="brand-gradient mt-0.5 hidden h-11 w-11 shrink-0 place-items-center rounded-[14px] text-white shadow-lift ring-1 ring-white/20 sm:grid">
-                          <WorkspaceIcon size={19} strokeWidth={1.9} />
+                    <header className="mb-5 flex flex-col gap-3 rounded-2xl border border-ql-border bg-ql-surface p-5 shadow-ql-card xl:flex-row xl:items-end xl:justify-between">
+                      <div className="flex min-w-0 items-start gap-4">
+                        <span className="mt-0.5 hidden h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#082d58] to-[#00b9a8] text-white shadow-sm ring-1 ring-white/20 sm:grid">
+                          <WorkspaceIcon size={20} strokeWidth={2} />
                         </span>
                         <div className="min-w-0">
-                          <nav className="inline-flex items-center gap-1.5 rounded-full border border-line/80 bg-surface/70 px-2.5 py-1 text-[8.5px] font-bold uppercase tracking-[0.13em] text-ink-400 shadow-sm">
-                            <span className="h-1.5 w-1.5 rounded-full bg-brand" />
+                          <nav className="inline-flex items-center gap-2 rounded-full border border-ql-border bg-ql-surface-muted px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#00bea9]" />
                             <span>{L(group?.label_en ?? '', group?.label_bn ?? '')}</span>
-                            <ChevronRight size={9} className="text-ink-300" />
-                            <span className="font-mono tracking-[0.06em] text-brand-bright">{current.code}</span>
+                            <ChevronRight size={11} className="text-ql-ink-subtle" />
+                            <span className="font-bold tracking-[0.06em] text-ql-brand dark:text-ql-accent">{current.code}</span>
                           </nav>
-                          <h1 className="mt-2.5 text-[27px] font-semibold leading-[1.08] tracking-[-0.035em] text-ink-900 text-balance sm:text-[32px]">
+                          <h1 className="mt-2 font-display text-[26px] font-extrabold leading-[1.1] tracking-[-0.035em] text-ql-ink text-balance sm:text-[30px]">
                             {L(current.label_en, current.label_bn)}
                           </h1>
-                          <p className="mt-2 max-w-3xl text-[12px] leading-relaxed text-ink-500">
+                          <p className="mt-1.5 max-w-3xl text-[13.5px] font-medium leading-relaxed text-ql-ink-muted">
                             {L(current.hint_en, current.hint_bn)}
-                            <span className="mx-1.5 text-ink-300">·</span>
+                            <span className="mx-1.5 text-ql-border-strong">·</span>
                             {monthYearLabel(vault.statements.period.start, vault.locale)}
-                            <span className="mx-1.5 text-ink-300">·</span>
+                            <span className="mx-1.5 text-ql-border-strong">·</span>
                             {L(bookLabel.en, bookLabel.bn)}
                           </p>
                         </div>
@@ -471,36 +471,29 @@ function GuidedBanner({
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: vault.motionTier === 'OFF' ? 0 : 0.32, ease: [0.16, 1, 0.3, 1] }}
-      className="relative mb-3 overflow-hidden rounded-2xl border border-line/80 bg-surface/80 shadow-sm backdrop-blur-sm"
+      className="relative mb-4 overflow-hidden rounded-2xl border border-ql-border bg-ql-surface shadow-sm"
     >
-      <span className="brand-gradient absolute inset-y-0 left-0 w-[3px]" />
-      <div className="pointer-events-none absolute -right-14 -top-16 h-44 w-44 rounded-full bg-gold-500/[0.06] blur-3xl" />
-      <div className="relative flex flex-wrap items-start gap-3 px-4 py-3">
-        <span className="brand-gradient grid h-9 w-9 shrink-0 place-items-center rounded-[11px] text-white shadow-lift ring-1 ring-white/20">
+      <span className="absolute inset-y-0 left-0 w-[3px] bg-gradient-to-b from-[#082d58] to-[#00b9a8]" />
+      <div className="relative flex flex-wrap items-start gap-3.5 px-5 py-3.5">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#082d58] to-[#00b9a8] text-white shadow-sm">
           <Sparkles size={15} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 text-[8.5px] font-bold uppercase tracking-[0.16em] text-brand-bright">
+          <p className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-ql-brand dark:text-ql-accent">
             {L('Guided mode · plain English', 'নির্দেশিত মোড · সহজ ভাষা')}
-            <span className="rounded-full bg-vault-50 px-1.5 py-0.5 font-mono text-[8px] font-semibold normal-case tracking-[0.02em] text-vault-600 dark:bg-vault-500/10 dark:text-vault-300">
+            <span className="rounded-full bg-ql-accent/15 px-2 py-0.5 text-[11px] font-bold normal-case tracking-[-0.01em] text-ql-brand dark:text-ql-accent">
               {L(labelEn, labelBn)}
             </span>
           </p>
-          <p className="mt-1 max-w-4xl text-[11.5px] font-medium leading-relaxed text-ink-800">{L(textEn, textBn)}</p>
-          <p className="mt-0.5 text-[9.5px] text-ink-500">
-            {L(
-              'Pro mode compacts tables, reveals account codes and removes the helper copy.',
-              'প্রো মোড টেবিল সংকুচিত করে, হিসাব কোড দেখায় এবং সহায়ক লেখা সরিয়ে দেয়।',
-            )}
-          </p>
+          <p className="mt-1 max-w-4xl text-[13px] font-medium leading-relaxed text-ql-ink">{L(textEn, textBn)}</p>
         </div>
         <button
           type="button"
           onClick={onSwitchPro}
-          className="group inline-flex shrink-0 items-center gap-1.5 rounded-[10px] border border-line/80 bg-surface px-2.5 py-1.5 text-[10px] font-semibold text-ink-700 shadow-sm transition hover:border-line-strong hover:text-ink-900"
+          className="group inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-1.5 text-[12px] font-bold text-ql-ink transition hover:border-ql-border-strong"
         >
           {L('Try Pro mode', 'প্রো মোড দেখুন')}
-          <ArrowRight size={11} className="transition group-hover:translate-x-0.5" />
+          <ArrowRight size={12} className="transition group-hover:translate-x-0.5" />
         </button>
       </div>
     </motion.div>

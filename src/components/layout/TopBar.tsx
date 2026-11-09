@@ -276,14 +276,14 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
   };
 
   return (
-    <div className="sticky top-0 z-40 px-3 pt-3 sm:px-4 lg:px-6">
-      <header className="glass-bar relative mx-auto flex max-w-[1600px] items-center gap-1 rounded-[18px] px-2 py-2 sm:gap-1.5 sm:px-2.5">
+    <div className="sticky top-0 z-40 border-b border-ql-border bg-ql-surface/90 backdrop-blur-md px-3 py-2 sm:px-5 lg:px-7">
+      <header className="relative mx-auto flex max-w-[1600px] items-center gap-2 sm:gap-3">
         {/* Navigation controls */}
         <button
           type="button"
           onClick={onOpenMenu}
           aria-label={L('Open navigation', 'নেভিগেশন খুলুন')}
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-ink-500 transition hover:bg-ink-100/70 hover:text-ink-900 lg:hidden"
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-ql-border bg-ql-surface text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink lg:hidden"
         >
           <Menu size={18} />
         </button>
@@ -292,7 +292,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
           onClick={onToggleRail}
           aria-label={rail ? L('Expand navigation', 'নেভিগেশন প্রসারিত করুন') : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')}
           title={rail ? L('Expand navigation', 'নেভিগেশন প্রসারিত করুন') : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')}
-          className="hidden h-9 w-9 shrink-0 place-items-center rounded-[10px] text-ink-400 transition hover:bg-ink-100/70 hover:text-ink-900 lg:grid"
+          className="hidden h-9 w-9 shrink-0 place-items-center rounded-xl border border-ql-border bg-ql-surface text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink lg:grid"
         >
           {rail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
@@ -304,30 +304,30 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
             onClick={() => toggleMenu('org')}
             aria-haspopup="dialog"
             aria-expanded={menu === 'org'}
-            className="group flex items-center gap-2 rounded-xl p-1 pr-1 transition hover:bg-ink-100/60 dark:hover:bg-white/[0.045]"
+            className="group flex items-center gap-2.5 rounded-xl border border-ql-border bg-ql-surface px-2.5 py-1.5 transition hover:border-ql-border-strong hover:bg-ql-surface-muted/50"
           >
-            <span className="relative grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-[10px] brand-gradient text-[9.5px] font-bold tracking-wide text-white shadow-sm ring-1 ring-white/25">
+            <span className="relative grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-gradient-to-br from-[#082d58] to-[#00b9a8] text-[11.5px] font-extrabold tracking-wide text-white shadow-sm">
               {tenantInitials}
-              <span className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-300 ring-[1.5px] ring-[#3f3ac9]" />
+              <span className="absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full bg-[#00bea9] ring-2 ring-[#082d58]" />
             </span>
-            <span className="hidden min-w-0 max-w-[170px] text-left sm:block">
+            <span className="hidden min-w-0 max-w-[210px] text-left sm:block">
               <span className="flex items-center gap-1.5">
-                <span className="truncate text-[11.5px] font-semibold leading-tight tracking-[-0.01em] text-ink-900">
+                <span className="truncate text-[13px] font-bold leading-tight tracking-[-0.015em] text-ql-ink">
                   {auth.demoMode ? L(companyName, companyNameBn) : companyName}
                 </span>
-                <span className="rounded-[4px] bg-vault-50 px-1 py-px font-mono text-[7px] font-bold uppercase tracking-[0.06em] text-vault-600 dark:bg-vault-500/10 dark:text-vault-300">
+                <span className="rounded-md bg-ql-accent/15 px-1.5 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ql-brand dark:text-ql-accent">
                   {auth.demoMode ? activePersona.key.slice(0, 4) : 'LIVE'}
                 </span>
               </span>
-              <span className="mt-0.5 flex items-center gap-1 font-mono text-[7.5px] leading-none text-ink-400">
-                <span className="uppercase tracking-[0.05em]">
+              <span className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium leading-none text-ql-ink-muted">
+                <span className="truncate">
                   {companyEntityType ? entityTypeLabel(companyEntityType as EntityType, isBn) : L('Not configured', 'নির্ধারিত নয়')}
                 </span>
-                <span className="text-ink-300">·</span>
-                <span className="truncate">BIN {companyBin}</span>
+                <span className="text-ql-border-strong">·</span>
+                <span className="truncate tabular-nums">BIN {companyBin}</span>
               </span>
             </span>
-            <ChevronsUpDown size={12} className="hidden shrink-0 text-ink-400 transition group-hover:text-ink-600 sm:block" />
+            <ChevronsUpDown size={13} className="hidden shrink-0 text-ql-ink-muted transition group-hover:text-ql-ink sm:block" />
           </button>
 
           <Popover open={menu === 'org'} align="left" width="w-[min(92vw,380px)]" label={L('Organization', 'প্রতিষ্ঠান')}>

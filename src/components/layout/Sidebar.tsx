@@ -1,9 +1,8 @@
-// Fintuity Accounting Suite — persistent workspace sidebar.
+// Fintuity Accounting Suite — Kimi Architectural Deep Navy Sidebar for Demo & Workspace Shell.
 //
-// The Lumen navigation rail: a porcelain column with a gradient identity tile, a deep-space tenant
-// card, four quiet module groups and live exception badges. On desktop it collapses to an 84px icon
-// rail (persisted by the shell); on mobile it becomes a full-height drawer. Every row keeps its
-// keyboard jump, bilingual label and live queue badge.
+// Deep corporate navy (#082a4e) architectural rail with vibrant teal (#00bea9) active indicators,
+// crisp Plus Jakarta Sans / Manrope typography, live exception badges, and seamless navigation
+// across both the 12 interactive workspaces and the core accounting suite routes.
 
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -50,17 +49,17 @@ interface SidebarBadge {
 }
 
 const BADGE_TONE: Record<SidebarBadge['tone'], string> = {
-  amber: 'bg-amber-500/12 text-amber-700 ring-amber-600/20 dark:text-amber-300 dark:ring-amber-400/25',
-  rose: 'bg-rose-500/12 text-rose-700 ring-rose-600/20 dark:text-rose-300 dark:ring-rose-400/25',
-  emerald: 'bg-emerald-500/12 text-emerald-700 ring-emerald-600/20 dark:text-emerald-300 dark:ring-emerald-400/25',
-  neutral: 'bg-ink-100 text-ink-600 ring-line dark:text-ink-300',
+  amber: 'bg-amber-400/15 text-amber-300 ring-amber-400/30',
+  rose: 'bg-rose-400/15 text-rose-300 ring-rose-400/30',
+  emerald: 'bg-[#00bea9]/20 text-[#22d3bf] ring-[#00bea9]/35',
+  neutral: 'bg-white/10 text-white/75 ring-white/15',
 };
 
 const RAIL_DOT: Record<SidebarBadge['tone'], string> = {
-  amber: 'bg-amber-500',
-  rose: 'bg-rose-500',
-  emerald: 'bg-emerald-500',
-  neutral: 'bg-ink-400',
+  amber: 'bg-amber-400',
+  rose: 'bg-rose-400',
+  emerald: 'bg-[#00bea9]',
+  neutral: 'bg-white/50',
 };
 
 function readCollapsed(): Partial<Record<WorkspaceGroupKey, boolean>> {
@@ -84,6 +83,17 @@ export interface SidebarProps {
   onOpenPalette: () => void;
   onNavigate: (key: WorkspaceKey) => void;
 }
+
+const CORE_MODULE_LINKS = [
+  { to: '/app/sales', icon: Receipt, en: 'Sales & receivables', bn: 'বিক্রয় ও প্রাপ্য' },
+  { to: '/app/purchases', icon: ShoppingCart, en: 'Purchases & payables', bn: 'ক্রয় ও প্রদেয়' },
+  { to: '/app/ledger', icon: BookOpen, en: 'General ledger', bn: 'সাধারণ লেজার' },
+  { to: '/app/treasury', icon: Landmark, en: 'Treasury & VAT', bn: 'ট্রেজারি ও ভ্যাট' },
+  { to: '/app/banking', icon: Landmark, en: 'Banking & cheques', bn: 'ব্যাংকিং ও চেক' },
+  { to: '/app/reports', icon: FileBarChart, en: 'Reports & statements', bn: 'রিপোর্ট ও বিবরণী' },
+  { to: '/app/close', icon: ClipboardCheck, en: 'Close & controls', bn: 'সমাপনী ও নিয়ন্ত্রণ' },
+  { to: '/app/setup', icon: Settings2, en: 'Company setup', bn: 'কোম্পানি সেটআপ' },
+] as const;
 
 export function Sidebar({
   active,
@@ -128,7 +138,6 @@ export function Sidebar({
     if (expiringLicences > 0) result.W11 = { count: expiringLicences, tone: 'amber', label: L('licences expiring', 'মেয়াদোত্তীর্ণ লাইসেন্স') };
     if (!vault.auditChain.valid) result.W12 = { count: 1, tone: 'rose', label: L('audit chain broken', 'অডিট চেইন ভাঙা') };
     return result;
-    // `vault` re-renders on every ledger action; the derived counts are intentionally cheap.
   }, [vault, L]);
 
   const toggleGroup = (key: WorkspaceGroupKey): void => {
@@ -137,7 +146,7 @@ export function Sidebar({
       try {
         window.localStorage.setItem(COLLAPSE_KEY, JSON.stringify(next));
       } catch {
-        // Private mode — the section simply re-opens on the next visit.
+        // Ignore private mode storage errors
       }
       return next;
     });
@@ -155,56 +164,49 @@ export function Sidebar({
   const pendingChallans = badges.W04?.count ?? 0;
   const navEase: [number, number, number, number] = [0.16, 1, 0.3, 1];
   const duration = motionTier === 'OFF' ? 0 : 0.22;
+  const isSubRouteActive = location.pathname !== '/app' && location.pathname !== '/app/';
 
   return (
     <aside
       aria-label={L('Workspace navigation', 'ওয়ার্কস্পেস নেভিগেশন')}
-      className={`fixed inset-y-0 left-0 z-50 flex w-[288px] flex-col border-r border-line/80 bg-[rgb(var(--ql-surface))] transition-[width,transform] duration-300 ease-out-expo lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 dark:border-white/[0.06] ${
-        rail ? 'lg:w-[84px]' : 'lg:w-[288px]'
+      className={`fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-white/[0.08] bg-[#082a4e] text-white shadow-[16px_0_48px_-20px_rgba(4,17,34,0.55)] transition-[width,transform] duration-300 ease-out-expo lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        rail ? 'lg:w-[82px]' : 'lg:w-[280px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      style={{
+        backgroundImage:
+          'radial-gradient(120% 80% at 0% 0%, rgba(0, 190, 169, 0.14) 0%, transparent 55%), linear-gradient(180deg, #082d58 0%, #062140 58%, #041830 100%)',
+      }}
     >
-      <div className="h-1 w-full shrink-0 ql-brand-gradient" aria-hidden="true" />
-      {/* A single soft aurora wash, not a pattern — keeps the rail calm. */}
+      {/* Top 2px Teal-to-Navy Architectural Accent Line */}
       <div
-        aria-hidden
-        className="pointer-events-none absolute -left-24 top-[-120px] h-[320px] w-[320px] rounded-full opacity-60 blur-3xl dark:opacity-40"
-        style={{ background: 'radial-gradient(circle, rgba(0,176,160,.18), transparent 68%)' }}
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -right-28 bottom-[-140px] h-[300px] w-[300px] rounded-full opacity-50 blur-3xl dark:opacity-30"
-        style={{ background: 'radial-gradient(circle, rgba(0,45,96,.16), transparent 68%)' }}
+        className="h-[2px] w-full shrink-0 bg-gradient-to-r from-[#00bea9] via-[#22d3bf] to-transparent"
+        aria-hidden="true"
       />
 
-      {/* Identity ------------------------------------------------------------------------- */}
+      {/* Brand Identity Header */}
       <div
-        className={`relative flex items-center gap-2.5 px-4 pb-3.5 pt-4 ${
+        className={`relative flex items-center gap-3 border-b border-white/[0.08] px-4 py-4 ${
           rail ? 'lg:flex-col lg:gap-2 lg:px-0' : ''
         }`}
       >
-        <BrandMark size={40} />
+        <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] ring-1 ring-white/[0.16] shadow-inner">
+          <BrandMark size={30} />
+        </div>
         <div className={`min-w-0 flex-1 ${rail ? 'lg:hidden' : ''}`}>
-          <p className="truncate text-[14px] font-semibold leading-tight tracking-[-0.03em] text-ink-900">
-            Fintuity Accounting Suite
+          <p className="truncate font-display text-[16.5px] font-extrabold leading-tight tracking-[-0.035em] text-white">
+            Fintuity<span className="text-[#00bea9]">.</span>
           </p>
-          <p className="mt-0.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-400">
-            {L('Finance & tax OS', 'ফিন্যান্স ও ট্যাক্স ওএস')}
+          <p className="mt-0.5 truncate text-[11px] font-bold uppercase tracking-[0.14em] text-[#22d3bf]/90">
+            {L('Accounting Suite', 'অ্যাকাউন্টিং স্যুট')}
           </p>
         </div>
-        <span
-          className={`rounded-full border border-line bg-surface-2/80 px-1.5 py-0.5 font-mono text-[12px] font-semibold text-ink-400 ${
-            rail ? 'lg:hidden' : ''
-          }`}
-        >
-          v2.6
-        </span>
         <button
           type="button"
           onClick={onToggleRail}
           aria-label={rail ? L('Expand navigation', 'নেভিগেশন প্রসারিত করুন') : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')}
           title={rail ? L('Expand navigation', 'নেভিগেশন প্রসারিত করুন') : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')}
           aria-pressed={rail}
-          className={`hidden h-8 w-8 shrink-0 place-items-center rounded-[10px] border border-transparent text-ink-400 transition hover:border-line hover:bg-surface hover:text-ink-800 lg:grid ${
+          className={`hidden h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-white/70 transition hover:bg-white/[0.1] hover:text-white lg:grid ${
             rail ? 'lg:mx-auto' : ''
           }`}
         >
@@ -214,252 +216,143 @@ export function Sidebar({
           type="button"
           onClick={onClose}
           aria-label={L('Close navigation', 'নেভিগেশন বন্ধ করুন')}
-          className="rounded-lg p-1.5 text-ink-500 transition hover:bg-ink-100 hover:text-ink-900 lg:hidden"
+          className="rounded-lg p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white lg:hidden"
         >
           <X size={17} />
         </button>
       </div>
 
-      {/* Tenant identity ------------------------------------------------------------------ */}
+      {/* Tenant Identity Card (Kimi Dark Glass Surface) */}
       <div
-        className={`relative mx-3 mb-3 overflow-hidden rounded-2xl border border-white/[0.08] p-3 text-white shadow-lift ${
+        className={`relative mx-3 mt-3 mb-2.5 overflow-hidden rounded-xl border border-white/[0.12] bg-white/[0.05] p-3 text-white backdrop-blur-md ${
           rail ? 'lg:hidden' : ''
         }`}
-        style={{
-          backgroundImage:
-            'radial-gradient(120% 140% at 0% 0%, rgba(99,102,241,.5), transparent 52%), radial-gradient(140% 120% at 100% 100%, rgba(168,85,247,.32), transparent 56%), linear-gradient(140deg, #0c0c18, #101024 58%, #0a0a15)',
-        }}
       >
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-[0.16]"
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, rgba(255,255,255,.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.35) 1px, transparent 1px)',
-            backgroundSize: '22px 22px',
-            maskImage: 'radial-gradient(circle at 90% 10%, black, transparent 75%)',
-            WebkitMaskImage: 'radial-gradient(circle at 90% 10%, black, transparent 75%)',
-          }}
-        />
         <div className="relative flex items-center gap-2.5">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-white/[0.09] text-[10px] font-bold tracking-wide text-white ring-1 ring-inset ring-white/[0.12]">
-            {initials || 'LV'}
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-[#00bea9] to-[#082d58] text-[11.5px] font-extrabold tracking-wide text-white ring-1 ring-inset ring-white/25">
+            {initials || 'FT'}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[11.5px] font-semibold leading-tight">{L(tenant.name_en, tenant.name_bn)}</p>
-            <p className="mt-0.5 truncate text-[8.5px] text-white/50">{entityTypeLabel(tenant.entity_type, isBn)}</p>
+            <p className="truncate text-[13px] font-bold leading-tight tracking-[-0.015em] text-white">
+              {L(tenant.name_en, tenant.name_bn)}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] font-medium text-white/65">
+              {entityTypeLabel(tenant.entity_type, isBn)}
+            </p>
           </div>
-          <span className="status-dot shrink-0" aria-hidden />
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[#00bea9] shadow-[0_0_0_3px_rgba(0,190,169,0.22)]" aria-hidden />
         </div>
-        <div className="relative mt-2.5 flex items-center gap-1.5">
-          <span className="truncate rounded-md bg-white/[0.06] px-1.5 py-1 font-mono text-[7.5px] uppercase tracking-[0.06em] text-white/55 ring-1 ring-inset ring-white/[0.06]">
+        <div className="relative mt-2.5 flex items-center justify-between gap-1.5 border-t border-white/[0.08] pt-2">
+          <span className="truncate rounded-md bg-white/[0.07] px-2 py-0.5 text-[11px] font-semibold tracking-[-0.01em] text-white/80">
             TIN {tenant.tin_number || '—'}
           </span>
-          <span className="rounded-md bg-emerald-400/[0.12] px-1.5 py-1 font-mono text-[7.5px] font-semibold uppercase tracking-[0.06em] text-emerald-300 ring-1 ring-inset ring-emerald-400/20">
-            {auth.demoMode ? 'DEMO' : 'SERVER'}
+          <span className="rounded-md bg-[#00bea9]/20 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#22d3bf] ring-1 ring-inset ring-[#00bea9]/30">
+            {auth.demoMode ? 'LIVE DEMO' : 'SERVER'}
           </span>
         </div>
       </div>
 
-      {/* Rail tenant chip ----------------------------------------------------------------- */}
+      {/* Rail tenant chip */}
       <button
         type="button"
         onClick={onOpenPalette}
         title={`${L(tenant.name_en, tenant.name_bn)} · ${entityTypeLabel(tenant.entity_type, isBn)}`}
-        className={`mx-auto mb-3 hidden h-9 w-9 place-items-center rounded-xl border border-line bg-surface text-[9px] font-bold text-ink-600 shadow-sm transition hover:border-line-strong hover:text-ink-900 ${
+        className={`mx-auto mt-3 mb-2.5 hidden h-9 w-9 place-items-center rounded-xl border border-white/15 bg-white/[0.06] text-[11px] font-extrabold text-white shadow-sm transition hover:bg-white/[0.12] ${
           rail ? 'lg:grid' : ''
         }`}
       >
-        {initials || 'LV'}
+        {initials || 'FT'}
       </button>
 
-      {/* Search --------------------------------------------------------------------------- */}
+      {/* Search / Command Trigger */}
       <button
         type="button"
         onClick={onOpenPalette}
-        className={`group relative mx-3 mb-3 flex items-center gap-2.5 rounded-xl border border-line/80 bg-surface/70 px-2.5 py-2 text-left shadow-sm transition hover:border-line-strong hover:bg-surface ${
+        className={`group relative mx-3 mb-3 flex items-center gap-2.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 py-2 text-left transition hover:border-[#00bea9]/50 hover:bg-white/[0.09] ${
           rail ? 'lg:mx-auto lg:h-9 lg:w-9 lg:justify-center lg:px-0' : ''
         }`}
         aria-label={L('Search or jump to', 'খুঁজুন বা যান')}
         title={L('Search or jump to (Ctrl+K)', 'খুঁজুন বা যান (Ctrl+K)')}
       >
-        <Search size={14} className="shrink-0 text-ink-400 transition group-hover:text-brand-bright" />
-        <span className={`min-w-0 flex-1 truncate text-[10.5px] font-medium text-ink-500 ${rail ? 'lg:hidden' : ''}`}>
+        <Search size={14} className="shrink-0 text-white/60 transition group-hover:text-[#22d3bf]" />
+        <span className={`min-w-0 flex-1 truncate text-[12.5px] font-medium text-white/70 group-hover:text-white ${rail ? 'lg:hidden' : ''}`}>
           {L('Search or jump to…', 'খুঁজুন বা যান…')}
         </span>
-        <kbd className={`ql-kbd shrink-0 !py-0.5 !text-[8.5px] ${rail ? 'lg:hidden' : ''}`}>⌘K</kbd>
+        <kbd className={`shrink-0 rounded-md border border-white/15 bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold text-white/80 ${rail ? 'lg:hidden' : ''}`}>
+          ⌘K
+        </kbd>
       </button>
 
-      {/* Navigation ----------------------------------------------------------------------- */}
+      {/* Navigation */}
       <nav className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-4 no-scrollbar">
         {!auth.demoMode ? (
           <section className="mb-2" aria-label={L('Server workspace', 'সার্ভার ওয়ার্কস্পেস')}>
-            <p className="px-2 pb-1.5 text-[12px] font-bold uppercase tracking-[0.18em] text-ink-400">
+            <p className="px-2.5 pb-1.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/50">
               {L('Accounting', 'হিসাবরক্ষণ')}
             </p>
             <div className="space-y-0.5">
-              <Link
-                to="/app/ledger"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/ledger') ? 'page' : undefined}
-                title={L('General ledger', 'সাধারণ লেজার')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/ledger')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <BookOpen size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('General ledger', 'সাধারণ লেজার')}</span>
-              </Link>
-              <Link
-                to="/app/reports"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/reports') ? 'page' : undefined}
-                title={L('Reports & statements', 'রিপোর্ট ও বিবরণী')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/reports')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <FileBarChart size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('Reports & statements', 'রিপোর্ট ও বিবরণী')}</span>
-              </Link>
-              {auth.hasCompanyPermission('VIEW_REPORTS') ? (
-                <Link
-                  to="/app/close"
-                  onClick={onClose}
-                  aria-current={location.pathname.startsWith('/app/close') ? 'page' : undefined}
-                  title={L('Close & controls', 'সমাপনী ও নিয়ন্ত্রণ')}
-                  className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                    rail ? 'lg:justify-center lg:px-0' : ''
-                  } ${
-                    location.pathname.startsWith('/app/close')
-                      ? 'bg-ink-900 text-white dark:bg-white/10'
-                      : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                    <ClipboardCheck size={14} />
-                  </span>
-                  <span className={rail ? 'lg:hidden' : ''}>{L('Close & controls', 'সমাপনী ও নিয়ন্ত্রণ')}</span>
-                </Link>
-              ) : null}
+              {CORE_MODULE_LINKS.map((item) => {
+                const Icon = item.icon;
+                const isRouteActive = location.pathname.startsWith(item.to);
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    onClick={onClose}
+                    aria-current={isRouteActive ? 'page' : undefined}
+                    title={L(item.en, item.bn)}
+                    className={`relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] transition ${
+                      rail ? 'lg:justify-center lg:px-0' : ''
+                    } ${
+                      isRouteActive
+                        ? 'bg-gradient-to-r from-[#00bea9]/22 via-[#00bea9]/10 to-transparent font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
+                        : 'font-medium text-white/75 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    {isRouteActive && (
+                      <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#00bea9] shadow-[0_0_10px_#00bea9]" />
+                    )}
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${isRouteActive ? 'bg-[#00bea9]/25 text-[#22d3bf]' : 'bg-white/[0.06] text-white/70'}`}>
+                      <Icon size={14} />
+                    </span>
+                    <span className={rail ? 'lg:hidden' : ''}>{L(item.en, item.bn)}</span>
+                  </Link>
+                );
+              })}
               {auth.hasCompanyPermission('VIEW_REPORTS') ? (
                 <Link
                   to="/app/audit"
                   onClick={onClose}
                   aria-current={location.pathname.startsWith('/app/audit') ? 'page' : undefined}
                   title={L('Audit log', 'অডিট লগ')}
-                  className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
+                  className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
                     rail ? 'lg:justify-center lg:px-0' : ''
                   } ${
                     location.pathname.startsWith('/app/audit')
-                      ? 'bg-ink-900 text-white dark:bg-white/10'
-                      : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
+                      ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
+                      : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
-                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
                     <ShieldCheck size={14} />
                   </span>
                   <span className={rail ? 'lg:hidden' : ''}>{L('Audit log', 'অডিট লগ')}</span>
                 </Link>
               ) : null}
               <Link
-                to="/app/sales"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/sales') ? 'page' : undefined}
-                title={L('Sales & receivables', 'বিক্রয় ও প্রাপ্য')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/sales')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <Receipt size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('Sales & receivables', 'বিক্রয় ও প্রাপ্য')}</span>
-              </Link>
-              <Link
-                to="/app/purchases"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/purchases') ? 'page' : undefined}
-                title={L('Purchases & payables', 'ক্রয় ও প্রদেয়')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/purchases')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <ShoppingCart size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('Purchases & payables', 'ক্রয় ও প্রদেয়')}</span>
-              </Link>
-              <Link
-                to="/app/treasury"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/treasury') ? 'page' : undefined}
-                title={L('Treasury & certificates', 'ট্রেজারি ও প্রত্যয়নপত্র')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/treasury')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <Landmark size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('Treasury & certificates', 'ট্রেজারি ও প্রত্যয়নপত্র')}</span>
-              </Link>
-              <Link
-                to="/app/banking"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/banking') ? 'page' : undefined}
-                title={L('Banking & reconciliation', 'ব্যাংকিং ও মিলকরণ')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/banking')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <Landmark size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('Banking & reconciliation', 'ব্যাংকিং ও মিলকরণ')}</span>
-              </Link>
-              <Link
                 to="/app/masters"
                 onClick={onClose}
                 aria-current={location.pathname.startsWith('/app/masters') ? 'page' : undefined}
                 title={L('Master data', 'মাস্টার ডেটা')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
+                className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
                   rail ? 'lg:justify-center lg:px-0' : ''
                 } ${
                   location.pathname.startsWith('/app/masters')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
+                    ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
+                    : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
                   <Database size={14} />
                 </span>
                 <span className={rail ? 'lg:hidden' : ''}>{L('Master data', 'মাস্টার ডেটা')}</span>
@@ -469,36 +362,18 @@ export function Sidebar({
                 onClick={onClose}
                 aria-current={location.pathname.startsWith('/app/inventory') ? 'page' : undefined}
                 title={L('Inventory', 'ইনভেন্টরি')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
+                className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
                   rail ? 'lg:justify-center lg:px-0' : ''
                 } ${
                   location.pathname.startsWith('/app/inventory')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
+                    ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
+                    : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
                   <Boxes size={14} />
                 </span>
                 <span className={rail ? 'lg:hidden' : ''}>{L('Inventory', 'ইনভেন্টরি')}</span>
-              </Link>
-              <Link
-                to="/app/setup"
-                onClick={onClose}
-                aria-current={location.pathname.startsWith('/app/setup') ? 'page' : undefined}
-                title={L('Company setup', 'কোম্পানি সেটআপ')}
-                className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
-                  rail ? 'lg:justify-center lg:px-0' : ''
-                } ${
-                  location.pathname.startsWith('/app/setup')
-                    ? 'bg-ink-900 text-white dark:bg-white/10'
-                    : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
-                  <Settings2 size={14} />
-                </span>
-                <span className={rail ? 'lg:hidden' : ''}>{L('Company setup', 'কোম্পানি সেটআপ')}</span>
               </Link>
               {auth.hasOrganisationPermission('MANAGE_USERS_AND_ORG') ? (
                 <Link
@@ -506,173 +381,210 @@ export function Sidebar({
                   onClick={onClose}
                   aria-current={location.pathname.startsWith('/app/team') ? 'page' : undefined}
                   title={L('Team & access', 'টিম ও প্রবেশাধিকার')}
-                  className={`flex items-center gap-2.5 rounded-xl px-2 py-[7px] text-[12px] font-semibold transition ${
+                  className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
                     rail ? 'lg:justify-center lg:px-0' : ''
                   } ${
                     location.pathname.startsWith('/app/team')
-                      ? 'bg-ink-900 text-white dark:bg-white/10'
-                      : 'text-ink-700 hover:bg-ink-100/60 dark:hover:bg-white/[0.04]'
+                      ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
+                      : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
-                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-ink-100/70 text-ink-500 dark:bg-white/[0.04]">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
                     <UserCog size={14} />
                   </span>
                   <span className={rail ? 'lg:hidden' : ''}>{L('Team & access', 'টিম ও প্রবেশাধিকার')}</span>
                 </Link>
               ) : null}
             </div>
-            <p className={`mt-3 px-2 text-[12px] leading-relaxed text-ink-400 ${rail ? 'lg:hidden' : ''}`}>
-              {L(
-                'Banking, payroll, VAT returns, close and the remaining reports stay in the clearly labelled demo until their server phases are complete.',
-                'ব্যাংকিং, পে-রোল, ভ্যাট রিটার্ন, ক্লোজ ও বাকি রিপোর্ট তাদের সার্ভার ধাপ শেষ না হওয়া পর্যন্ত স্পষ্টভাবে চিহ্নিত ডেমোতে থাকবে।',
-              )}
-            </p>
           </section>
         ) : (
-          WORKSPACE_GROUPS.map((group, groupIndex) => {
-          const items = workspacesInGroup(group.key);
-          if (items.length === 0) return null;
-          const isCollapsed = !rail && Boolean(collapsed[group.key]);
-          return (
-            <section key={group.key} className="mb-0.5" aria-label={L(group.label_en, group.label_bn)}>
-              <button
-                type="button"
-                onClick={() => toggleGroup(group.key)}
-                aria-expanded={!isCollapsed}
-                title={L(group.caption_en, group.caption_bn)}
-                className={`group flex w-full items-center gap-2 rounded-lg px-2 pb-1.5 pt-2.5 text-left transition hover:bg-ink-100/40 dark:hover:bg-white/[0.03] ${
-                  rail ? 'lg:hidden' : ''
-                }`}
-              >
-                <span className="flex-1 text-[8.5px] font-bold uppercase tracking-[0.18em] text-ink-400">
-                  {L(group.label_en, group.label_bn)}
-                </span>
-                <span className="font-mono text-[8px] tabular-nums text-ink-300">
-                  {String(items.length).padStart(2, '0')}
-                </span>
-                <motion.span
-                  animate={{ rotate: isCollapsed ? -90 : 0 }}
-                  transition={{ duration }}
-                  className="text-ink-300"
-                >
-                  <ChevronDown size={12} />
-                </motion.span>
-              </button>
-
-              {/* Rail: a hairline between groups instead of a label. */}
-              {rail ? (
-                <div
-                  className={`mx-auto my-2 hidden h-px w-7 bg-line/80 lg:block ${groupIndex === 0 ? 'lg:!mt-0' : ''}`}
-                  aria-hidden
-                />
-              ) : null}
-
-              <AnimatePresence initial={false}>
-                {!isCollapsed && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration, ease: navEase }}
-                    className="overflow-hidden"
+          <>
+            {WORKSPACE_GROUPS.map((group, groupIndex) => {
+              const items = workspacesInGroup(group.key);
+              if (items.length === 0) return null;
+              const isCollapsed = !rail && Boolean(collapsed[group.key]);
+              return (
+                <section key={group.key} className="mb-1.5" aria-label={L(group.label_en, group.label_bn)}>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    aria-expanded={!isCollapsed}
+                    title={L(group.caption_en, group.caption_bn)}
+                    className={`group flex w-full items-center gap-2 rounded-lg px-2.5 pb-1.5 pt-2.5 text-left transition hover:bg-white/[0.04] ${
+                      rail ? 'lg:hidden' : ''
+                    }`}
                   >
-                    <div className="space-y-0.5 pb-1 pt-0.5">
-                      {items.map((workspace) => {
-                        const isActive = workspace.key === active;
-                        const Icon = workspace.icon;
-                        const badge = badges[workspace.key];
-                        const label = L(workspace.short_en, workspace.short_bn);
-                        return (
-                          <button
-                            key={workspace.key}
-                            type="button"
-                            onClick={() => onNavigate(workspace.key)}
-                            aria-current={isActive ? 'page' : undefined}
-                            title={`${label} · ${workspace.shortcut}`}
-                            className={`ql-nav-item group relative flex w-full items-center gap-2.5 rounded-xl px-2 py-[7px] text-left ${
-                              isActive ? 'text-white' : 'text-ink-700'
-                            } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
-                          >
-                            {isActive && (
-                              <motion.span
-                                layoutId="activeNavPill"
-                                className="ql-nav-pill absolute inset-0 rounded-xl"
-                                transition={
-                                  motionTier === 'OFF'
-                                    ? { duration: 0 }
-                                    : { type: 'spring', stiffness: 520, damping: 42, mass: 0.7 }
-                                }
-                              />
-                            )}
-                            <span
-                              className={`relative z-10 grid h-6 w-6 shrink-0 place-items-center rounded-lg transition ${
-                                isActive
-                                  ? 'text-white'
-                                  : 'bg-ink-100/70 text-ink-500 group-hover:bg-vault-50 group-hover:text-brand-bright dark:bg-white/[0.04]'
-                              }`}
-                            >
-                              <Icon size={14} strokeWidth={isActive ? 2.1 : 1.85} />
-                              {badge ? (
-                                <span
-                                  aria-hidden
-                                  className={`absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-[rgb(var(--ql-surface))] ${
-                                    rail ? 'hidden lg:block' : 'hidden'
-                                  } ${RAIL_DOT[badge.tone]}`}
-                                />
-                              ) : null}
-                            </span>
-                            <span className={`relative z-10 min-w-0 flex-1 ${rail ? 'lg:hidden' : ''}`}>
-                              <span
-                                className={`block truncate text-[11.5px] font-semibold leading-tight tracking-[-0.01em] ${
-                                  isActive ? 'text-white' : 'text-ink-700'
-                                }`}
+                    <span className="flex-1 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/45 group-hover:text-white/70">
+                      {L(group.label_en, group.label_bn)}
+                    </span>
+                    <span className="text-[11px] font-semibold tabular-nums text-white/35">
+                      {String(items.length).padStart(2, '0')}
+                    </span>
+                    <motion.span
+                      animate={{ rotate: isCollapsed ? -90 : 0 }}
+                      transition={{ duration }}
+                      className="text-white/40"
+                    >
+                      <ChevronDown size={13} />
+                    </motion.span>
+                  </button>
+
+                  {rail ? (
+                    <div
+                      className={`mx-auto my-2 hidden h-px w-7 bg-white/10 lg:block ${groupIndex === 0 ? 'lg:!mt-0' : ''}`}
+                      aria-hidden
+                    />
+                  ) : null}
+
+                  <AnimatePresence initial={false}>
+                    {!isCollapsed && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration, ease: navEase }}
+                        className="overflow-hidden"
+                      >
+                        <div className="space-y-0.5 pb-1 pt-0.5">
+                          {items.map((workspace) => {
+                            const isActive = !isSubRouteActive && workspace.key === active;
+                            const Icon = workspace.icon;
+                            const badge = badges[workspace.key];
+                            const label = L(workspace.short_en, workspace.short_bn);
+                            return (
+                              <button
+                                key={workspace.key}
+                                type="button"
+                                onClick={() => onNavigate(workspace.key)}
+                                aria-current={isActive ? 'page' : undefined}
+                                title={`${label} · ${workspace.shortcut}`}
+                                className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-150 ${
+                                  isActive
+                                    ? 'bg-gradient-to-r from-[#00bea9]/22 via-[#00bea9]/10 to-transparent text-white ring-1 ring-inset ring-[#00bea9]/35'
+                                    : 'text-white/72 hover:bg-white/[0.06] hover:text-white'
+                                } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
                               >
-                                {label}
-                              </span>
-                            </span>
-                            <span className={`relative z-10 flex shrink-0 items-center gap-1 ${rail ? 'lg:hidden' : ''}`}>
-                              {badge ? (
+                                {isActive && (
+                                  <span
+                                    className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#00bea9] shadow-[0_0_10px_#00bea9]"
+                                    aria-hidden="true"
+                                  />
+                                )}
                                 <span
-                                  className={`inline-flex min-w-[16px] items-center justify-center rounded-full px-1 py-0.5 font-mono text-[8.5px] font-semibold tabular-nums ring-1 ring-inset ${
-                                    isActive ? 'bg-white/15 text-white ring-white/20' : BADGE_TONE[badge.tone]
+                                  className={`relative z-10 grid h-6 w-6 shrink-0 place-items-center rounded-lg transition ${
+                                    isActive
+                                      ? 'bg-[#00bea9]/25 text-[#22d3bf]'
+                                      : 'bg-white/[0.06] text-white/65 group-hover:bg-white/[0.1] group-hover:text-white'
                                   }`}
-                                  title={badge.label}
                                 >
-                                  {badge.count > 99 ? '99+' : badge.count}
+                                  <Icon size={14} strokeWidth={isActive ? 2.2 : 1.85} />
+                                  {badge ? (
+                                    <span
+                                      aria-hidden
+                                      className={`absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-[#082a4e] ${
+                                        rail ? 'hidden lg:block' : 'hidden'
+                                      } ${RAIL_DOT[badge.tone]}`}
+                                    />
+                                  ) : null}
                                 </span>
-                              ) : null}
-                              <kbd
-                                className={`hidden font-mono text-[8px] tabular-nums transition-opacity sm:inline ${
-                                  isActive ? 'text-white/60 opacity-100' : 'text-ink-300 opacity-0 group-hover:opacity-100'
-                                }`}
-                              >
-                                {workspace.shortcut}
-                              </kbd>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                                <span className={`relative z-10 min-w-0 flex-1 ${rail ? 'lg:hidden' : ''}`}>
+                                  <span
+                                    className={`block truncate text-[13px] leading-snug tracking-[-0.015em] ${
+                                      isActive ? 'font-bold text-white' : 'font-medium text-white/80 group-hover:text-white'
+                                    }`}
+                                  >
+                                    {label}
+                                  </span>
+                                </span>
+                                <span className={`relative z-10 flex shrink-0 items-center gap-1.5 ${rail ? 'lg:hidden' : ''}`}>
+                                  {badge ? (
+                                    <span
+                                      className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ring-1 ring-inset ${
+                                        isActive ? 'bg-[#00bea9]/30 text-white ring-[#00bea9]/50' : BADGE_TONE[badge.tone]
+                                      }`}
+                                      title={badge.label}
+                                    >
+                                      {badge.count > 99 ? '99+' : badge.count}
+                                    </span>
+                                  ) : null}
+                                  <kbd
+                                    className={`hidden text-[11px] font-semibold tabular-nums transition-opacity sm:inline ${
+                                      isActive ? 'text-[#22d3bf] opacity-100' : 'text-white/35 opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  >
+                                    {workspace.shortcut}
+                                  </kbd>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </section>
+              );
+            })}
+
+            {/* Direct links to Core Accounting Suite Pages */}
+            <section className="mt-3 border-t border-white/[0.08] pt-3" aria-label={L('Core accounting modules', 'মূল হিসাবরক্ষণ মডিউল')}>
+              <p className={`px-2.5 pb-1.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#22d3bf]/80 ${rail ? 'lg:hidden' : ''}`}>
+                {L('Core Modules', 'মূল মডিউল')}
+              </p>
+              <div className="space-y-0.5">
+                {CORE_MODULE_LINKS.map((item) => {
+                  const Icon = item.icon;
+                  const isRouteActive = location.pathname.startsWith(item.to);
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      onClick={onClose}
+                      aria-current={isRouteActive ? 'page' : undefined}
+                      title={L(item.en, item.bn)}
+                      className={`group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] transition-all duration-150 ${
+                        rail ? 'lg:justify-center lg:px-0' : ''
+                      } ${
+                        isRouteActive
+                          ? 'bg-gradient-to-r from-[#00bea9]/22 via-[#00bea9]/10 to-transparent font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
+                          : 'font-medium text-white/72 hover:bg-white/[0.06] hover:text-white'
+                      }`}
+                    >
+                      {isRouteActive && (
+                        <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#00bea9] shadow-[0_0_10px_#00bea9]" />
+                      )}
+                      <span
+                        className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg transition ${
+                          isRouteActive
+                            ? 'bg-[#00bea9]/25 text-[#22d3bf]'
+                            : 'bg-white/[0.06] text-white/65 group-hover:bg-white/[0.1] group-hover:text-white'
+                        }`}
+                      >
+                        <Icon size={14} />
+                      </span>
+                      <span className={`truncate tracking-[-0.015em] ${rail ? 'lg:hidden' : ''}`}>
+                        {L(item.en, item.bn)}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
             </section>
-          );
-          })
+          </>
         )}
       </nav>
 
-      {/* Footer -------------------------------------------------------------------------- */}
-      <div className={`relative border-t border-line/70 px-3.5 py-3.5 ${rail ? 'lg:hidden' : ''}`}>
+      {/* Footer */}
+      <div className={`relative border-t border-white/[0.08] bg-black/15 px-3.5 py-3 ${rail ? 'lg:hidden' : ''}`}>
         <div className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2 text-[9.5px] font-semibold text-ink-600">
+          <span className="flex items-center gap-2 text-[12px] font-semibold text-white/85">
             <span
-              className={`inline-flex h-1.5 w-1.5 rounded-full ${
+              className={`inline-flex h-2 w-2 rounded-full ${
                 auth.demoMode
                   ? vault.auditChain.valid
-                    ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,.12)]'
-                    : 'bg-rose-500 shadow-[0_0_0_3px_rgba(244,63,94,.12)]'
-                  : 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,.12)]'
+                    ? 'bg-[#00bea9] shadow-[0_0_0_3px_rgba(0,190,169,0.2)]'
+                    : 'bg-rose-400 shadow-[0_0_0_3px_rgba(244,63,94,0.2)]'
+                  : 'bg-[#00bea9] shadow-[0_0_0_3px_rgba(0,190,169,0.2)]'
               }`}
             />
             {auth.demoMode
@@ -681,16 +593,16 @@ export function Sidebar({
                 : L('Audit chain broken', 'অডিট চেইন ভাঙা')
               : L('Server identity active', 'সার্ভার পরিচয় সক্রিয়')}
           </span>
-          <span className="font-mono text-[8.5px] tabular-nums text-ink-400">
-            {auth.demoMode ? `${vault.auditChain.checkedCount} ${L('sealed', 'সিল')}` : L('Phase 9', 'ফেজ ৯')}
+          <span className="text-[11.5px] font-semibold tabular-nums text-white/55">
+            {auth.demoMode ? `${vault.auditChain.checkedCount} ${L('sealed', 'সিল')}` : L('Live', 'লাইভ')}
           </span>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="font-mono text-[8px] uppercase tracking-[0.1em] text-ink-400">
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-white/50">
             {auth.demoMode ? `Rule pack ${RULE_PACK_VERSION}` : L('Server session', 'সার্ভার সেশন')}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-line/80 bg-surface-2/70 px-1.5 py-0.5 text-[8px] font-semibold text-ink-500">
-            <Sparkles size={8} className="text-saffron" />
+          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-[#22d3bf]">
+            <Sparkles size={10} className="text-[#00bea9]" />
             {auth.demoMode
               ? pendingChallans > 0
                 ? L(`${pendingChallans} treasury`, `${pendingChallans} কোষাগার`)
@@ -700,8 +612,8 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Rail footer: a compact live status capsule. */}
-      <div className={`hidden border-t border-line/70 py-3 ${rail ? 'lg:flex lg:flex-col lg:items-center lg:gap-2' : ''}`}>
+      {/* Rail footer */}
+      <div className={`hidden border-t border-white/[0.08] py-3 ${rail ? 'lg:flex lg:flex-col lg:items-center lg:gap-2' : ''}`}>
         <span
           title={
             auth.demoMode
@@ -710,10 +622,13 @@ export function Sidebar({
                 : L('Audit chain broken', 'অডিট চেইন ভাঙা')
               : L('Server identity active', 'সার্ভার পরিচয় সক্রিয়')
           }
-          className={`inline-flex h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,.12)]`}
+          className="inline-flex h-2 w-2 rounded-full bg-[#00bea9] shadow-[0_0_0_3px_rgba(0,190,169,0.22)]"
         />
-        <span className="grid h-7 w-7 place-items-center rounded-lg border border-line bg-surface-2/60 text-ink-400" title={auth.demoMode ? `Rule pack ${RULE_PACK_VERSION}` : L('Server session', 'সার্ভার সেশন')}>
-          <ShieldCheck size={12} />
+        <span
+          className="grid h-7 w-7 place-items-center rounded-lg border border-white/10 bg-white/[0.06] text-white/70"
+          title={auth.demoMode ? `Rule pack ${RULE_PACK_VERSION}` : L('Server session', 'সার্ভার সেশন')}
+        >
+          <ShieldCheck size={13} />
         </span>
       </div>
     </aside>

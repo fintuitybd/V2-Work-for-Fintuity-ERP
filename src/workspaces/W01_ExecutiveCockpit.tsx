@@ -460,7 +460,7 @@ export default function W01_ExecutiveCockpit() {
       id: `stream-${index}`,
       label: L(stream.name_en, stream.name_bn),
       amount_poisha: stream.amount,
-      tone: ['#6366f1', '#8b5cf6', '#a855f7', '#d946ef'][index % 4],
+      tone: ['#082d58', '#0b4a82', '#008c7e', '#00bea9'][index % 4],
       hint: L(categoryHint(stream.category).en, categoryHint(stream.category).bn),
     }));
 
@@ -469,42 +469,42 @@ export default function W01_ExecutiveCockpit() {
       id: 'cogs',
       label: L('Cost of sales', 'বিক্রয় ব্যয়'),
       amount_poisha: flow.costSlices[0],
-      tone: '#312e81',
+      tone: '#082d58',
       hint: L('COGS, inventory and direct cost', 'সিওজিএস, মজুদ ও প্রত্যক্ষ ব্যয়'),
     },
     {
       id: 'opex',
       label: L('Operating expenses', 'পরিচালন ব্যয়'),
       amount_poisha: flow.costSlices[1],
-      tone: '#6366f1',
+      tone: '#0b4a82',
       hint: L('Payroll, rent and overheads', 'বেতন, ভাড়া ও ওভারহেড'),
     },
     {
       id: 'vat',
       label: L('VAT treasury outflow', 'ভ্যাট কোষাগার বহির্গমন'),
       amount_poisha: flow.treasurySlices[0],
-      tone: '#a855f7',
+      tone: '#008c7e',
       hint: L('Mushak 9.1 net payable', 'মূসক ৯.১ নিট প্রদেয়'),
     },
     {
       id: 'vds',
       label: L('VDS treasury outflow', 'ভিডিএস কোষাগার বহির্গমন'),
       amount_poisha: flow.treasurySlices[1],
-      tone: '#c084fc',
+      tone: '#00bea9',
       hint: L('Mushak 6.6 deposits', 'মূসক ৬.৬ জমা'),
     },
     {
       id: 'tds',
       label: L('TDS treasury outflow', 'টিডিএস কোষাগার বহির্গমন'),
       amount_poisha: flow.treasurySlices[2],
-      tone: '#f472b6',
+      tone: '#d97706',
       hint: L('Section 86A withholding', 'ধারা ৮৬এ কর্তন'),
     },
     {
       id: 'retained',
       label: L('Net cash retained', 'সঞ্চিত নিট নগদ'),
       amount_poisha: flow.retained,
-      tone: theme === 'DARK' ? '#34d399' : '#10b981',
+      tone: theme === 'DARK' ? '#22d3bf' : '#059669',
       hint: L('Residual after cost and treasury', 'ব্যয় ও কোষাগারের পর অবশিষ্ট'),
     },
   ].filter((sink) => sink.amount_poisha > 0n);
@@ -714,119 +714,114 @@ export default function W01_ExecutiveCockpit() {
 
   return (
     <div className="space-y-4">
-      {/* Masthead -------------------------------------------------------------------------- */}
+      {/* Masthead (Kimi Deep Architectural Navy + Teal) -------------------------------------- */}
       <section
-        className="relative overflow-hidden rounded-[24px] border border-white/[0.08] shadow-panel"
+        className="relative overflow-hidden rounded-[22px] border border-white/[0.1] shadow-[0_24px_60px_-20px_rgba(4,24,48,0.45)]"
         style={{
           backgroundImage:
-            'radial-gradient(900px 480px at 6% -10%, rgba(99,102,241,.52), transparent 60%), radial-gradient(720px 460px at 100% -6%, rgba(168,85,247,.38), transparent 56%), radial-gradient(680px 440px at 52% 128%, rgba(16,185,129,.17), transparent 60%), linear-gradient(135deg, #090913 0%, #101026 54%, #0a0a16 100%)',
+            'radial-gradient(900px 480px at 6% -10%, rgba(0,190,169,0.28), transparent 60%), radial-gradient(720px 460px at 100% -6%, rgba(11,65,109,0.55), transparent 58%), linear-gradient(135deg, #082d58 0%, #062140 56%, #041830 100%)',
         }}
       >
-        <div aria-hidden className="hero-grid absolute inset-0 opacity-70" />
         <div
           aria-hidden
-          className="pointer-events-none absolute -left-24 top-24 h-64 w-64 rounded-full bg-indigo-500/25 blur-[90px]"
-        />
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full bg-fuchsia-500/20 blur-[100px]"
+          className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full bg-[#00bea9]/20 blur-[95px]"
         />
 
-        <div className="relative grid gap-5 p-5 sm:p-6 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-center xl:gap-8">
+        <div className="relative grid gap-6 p-6 sm:p-7 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center xl:gap-8">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <BrandMark size={32} glow={false} className="!rounded-[10px] ring-white/25" />
+            <div className="flex flex-wrap items-center gap-3">
+              <BrandMark size={36} glow={false} className="!rounded-xl ring-white/25" />
               <div className="min-w-0">
-                <p className="flex flex-wrap items-center gap-2 text-[8.5px] font-bold uppercase tracking-[0.2em] text-white/45">
+                <p className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#22d3bf]">
                   {L('Workspace 01 · Executive cockpit', 'ওয়ার্কস্পেস ০১ · নির্বাহী ককপিট')}
-                  <span className="h-1 w-1 rounded-full bg-emerald-400/80" />
-                  <span className="font-mono normal-case tracking-[0.02em] text-white/35">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#00bea9]" />
+                  <span className="font-bold normal-case tracking-[-0.01em] text-white/75">
                     {tenant.fiscal_year_label}
                   </span>
                 </p>
-                <p className="mt-0.5 text-[9.5px] text-white/45">
+                <p className="mt-0.5 text-[12.5px] font-medium text-white/75">
                   {L(tenant.name_en, tenant.name_bn)}
-                  <span className="mx-1.5 text-white/20">·</span>
+                  <span className="mx-1.5 text-white/30">·</span>
                   {entityTypeLabel(tenant.entity_type, isBn)}
                 </p>
               </div>
             </div>
 
-            <h1 className="mt-4 text-[30px] font-semibold leading-[1.04] tracking-[-0.045em] text-white text-balance sm:text-[38px]">
+            <h1 className="mt-4 font-display text-[30px] font-extrabold leading-[1.06] tracking-[-0.04em] text-white text-balance sm:text-[36px]">
               {L(`Good morning, ${firstName}.`, `শুভ সকাল, ${firstName}।`)}
             </h1>
-            <p className="mt-2.5 max-w-2xl text-[11.5px] leading-relaxed text-white/55 sm:text-[12px]">
+            <p className="mt-2.5 max-w-2xl text-[13.5px] font-medium leading-relaxed text-white/75">
               {L(
                 `${statements.period.label_en} management accounts are live from the posted ledger. The VAT template and filing deadline are not verified; the return remains an internal draft.`,
                 `${statements.period.label_bn} ব্যবস্থাপনা হিসাব পোস্টকৃত খতিয়ান থেকে লাইভ। ভ্যাট টেমপ্লেট ও দাখিলের সময়সীমা যাচাইকৃত নয়; রিটার্ন অভ্যন্তরীণ খসড়া হিসেবে থাকছে।`,
               )}
             </p>
 
-            <div className="mt-4 flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.055] px-2.5 py-1 text-[9px] font-semibold text-white/60">
-                <CalendarClock size={10} className="text-white/40" />
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11.5px] font-semibold text-white/85">
+                <CalendarClock size={12} className="text-[#22d3bf]" />
                 {L(statements.period.label_en, statements.period.label_bn)}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-400/[0.08] px-2.5 py-1 text-[9px] font-semibold text-emerald-300">
-                <ShieldCheck size={10} />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00bea9]/35 bg-[#00bea9]/15 px-3 py-1 text-[11.5px] font-bold text-[#22d3bf]">
+                <ShieldCheck size={12} />
                 {auditChain.valid ? L('Audit chain intact', 'অডিট চেইন অটুট') : L('Audit chain review', 'অডিট চেইন পর্যালোচনা')}
               </span>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[9px] font-semibold ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-bold ${
                   statements.balance_sheet.balanced
-                    ? 'border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-300'
-                    : 'border-rose-400/25 bg-rose-400/[0.1] text-rose-300'
+                    ? 'border-[#00bea9]/35 bg-[#00bea9]/15 text-[#22d3bf]'
+                    : 'border-rose-400/35 bg-rose-400/15 text-rose-200'
                 }`}
               >
-                <Scale size={10} />
+                <Scale size={12} />
                 {statements.balance_sheet.balanced ? L('Books balanced', 'বই সুষম') : L('Books out', 'বই অসুষম')}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.055] px-2.5 py-1 text-[9px] font-semibold text-white/55">
-                <Building2 size={10} className="text-white/40" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11.5px] font-semibold text-white/80">
+                <Building2 size={12} className="text-white/60" />
                 {entityTypeLabel(tenant.entity_type, isBn)}
               </span>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center gap-2">
+            <div className="mt-5 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => navigate('W08')}
-                className="group inline-flex items-center gap-1.5 rounded-xl bg-[#ffffff] px-3 py-2 text-[10.5px] font-bold text-[#0b0b16] shadow-lift transition hover:-translate-y-px hover:bg-[#f1f1f7]"
+                className="group inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[12.5px] font-extrabold text-[#082d58] shadow-sm transition hover:-translate-y-px hover:bg-[#f0fdfa]"
               >
-                <ReceiptText size={12} />
+                <ReceiptText size={14} />
                 {L('Board pack', 'বোর্ড প্যাক')}
-                <ArrowUpRight size={11} className="opacity-50 transition group-hover:opacity-100" />
+                <ArrowUpRight size={13} className="opacity-60 transition group-hover:opacity-100" />
               </button>
               <button
                 type="button"
                 onClick={() => navigate('W09')}
-                className="group inline-flex items-center gap-1.5 rounded-xl bg-white/[0.08] px-3 py-2 text-[10.5px] font-semibold text-white ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.14]"
+                className="group inline-flex items-center gap-1.5 rounded-xl bg-white/[0.1] px-4 py-2 text-[12.5px] font-bold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
               >
-                <ShieldCheck size={12} className="text-emerald-300" />
+                <ShieldCheck size={14} className="text-[#22d3bf]" />
                 {L('Close checklist', 'সমাপনী চেকলিস্ট')}
-                <ArrowUpRight size={11} className="text-white/40 transition group-hover:text-white/80" />
+                <ArrowUpRight size={13} className="text-white/60 transition group-hover:text-white" />
               </button>
-              <span className="ml-1 hidden items-center gap-1.5 text-[8.5px] font-medium text-white/35 sm:inline-flex">
-                <span className="h-1 w-1 rounded-full bg-white/30" />
+              <span className="ml-1 hidden items-center gap-1.5 text-[11.5px] font-medium text-white/55 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#00bea9]" />
                 {L('Live from the immutable ledger', 'অপরিবর্তনীয় খতিয়ান থেকে লাইভ')}
               </span>
             </div>
           </div>
 
-          {/* VAT template review status. No unverified filing deadline is displayed. */}
-          <aside className="relative rounded-2xl border border-white/[0.09] bg-white/[0.055] p-4 backdrop-blur-md">
+          {/* VAT template review status */}
+          <aside className="relative rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[8px] font-bold uppercase tracking-[0.18em] text-white/40">
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#22d3bf]">
                 {L('VAT 9.1 · internal draft', 'ভ্যাট ৯.১ · অভ্যন্তরীণ খসড়া')}
               </p>
-              <span className="rounded-full bg-amber-400/[0.14] px-1.5 py-0.5 text-[7.5px] font-bold uppercase tracking-[0.08em] text-amber-200 ring-1 ring-inset ring-amber-400/25">
+              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-amber-200 ring-1 ring-inset ring-amber-400/35">
                 {L('Review', 'পর্যালোচনা')}
               </span>
             </div>
-            <p className="mt-3 text-[22px] font-semibold leading-none tracking-[-0.03em] text-white">
+            <p className="mt-3 font-display text-[21px] font-extrabold leading-none tracking-[-0.03em] text-white">
               {L('DRAFT — NOT FILED', 'খসড়া — দাখিল হয়নি')}
             </p>
-            <p className="mt-2 text-[9.5px] leading-relaxed text-white/45">
+            <p className="mt-2 text-[12px] leading-relaxed text-white/70">
               {L(
                 'The statutory template, line labels and filing deadline are not verified. Tax counsel must review the register mapping and GL proof before any external filing.',
                 'সংবিধিবদ্ধ টেমপ্লেট, লাইন লেবেল ও দাখিলের সময়সীমা যাচাইকৃত নয়। কোনো বাহ্যিক দাখিলের আগে কর পরামর্শককে রেজিস্টার ম্যাপিং ও জিএল প্রমাণ পর্যালোচনা করতে হবে।',
@@ -835,18 +830,18 @@ export default function W01_ExecutiveCockpit() {
             <button
               type="button"
               onClick={() => navigate('W05')}
-              className="group mt-3 flex w-full items-center justify-between gap-2 rounded-xl bg-white/[0.08] px-2.5 py-2 text-left ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.14]"
+              className="group mt-3.5 flex w-full items-center justify-between gap-2 rounded-xl bg-white/[0.1] px-3.5 py-2.5 text-left ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
             >
               <span className="min-w-0">
-                <span className="block text-[8px] font-semibold uppercase tracking-[0.1em] text-white/35">
+                <span className="block text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/60">
                   {L('Net tax payable', 'নিট কর প্রদেয়')}
                 </span>
-                <span className="font-money mt-0.5 block truncate text-[12px] font-semibold text-white">
+                <span className="font-money mt-0.5 block truncate text-[15px] font-extrabold text-white">
                   {money(taxPayable)}
                 </span>
               </span>
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/10 text-white/70 transition group-hover:bg-white/20 group-hover:text-white">
-                <ArrowUpRight size={12} />
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#00bea9]/25 text-[#22d3bf] transition group-hover:bg-[#00bea9]/40 group-hover:text-white">
+                <ArrowUpRight size={14} />
               </span>
             </button>
           </aside>
@@ -1367,23 +1362,23 @@ function KpiCard({
         </span>
         <span className={`ql-badge !py-1 ${palette.chip}`}>{chip}</span>
       </span>
-      <span className="relative mt-3.5 block text-[8.5px] font-bold uppercase tracking-[0.14em] text-ink-400">
+      <span className="relative mt-3.5 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
         {title}
       </span>
-      <span className="font-money relative mt-1.5 block text-[25px] font-semibold leading-none tracking-[-0.045em] text-ink-900 sm:text-[27px]">
+      <span className="font-money relative mt-1.5 block font-display text-[26px] font-extrabold leading-none tracking-[-0.035em] text-ql-ink sm:text-[28px]">
         {value}
       </span>
-      <span className="relative mt-2 block text-[9.5px] leading-relaxed text-ink-500">{caption}</span>
+      <span className="relative mt-2 block text-[12.5px] font-medium leading-relaxed text-ql-ink-muted">{caption}</span>
       <span className="relative mt-auto flex items-end justify-between gap-2 pt-3">
-        <span className="min-w-0 text-[8.5px] leading-snug text-ink-400">{detail}</span>
-        <span className="inline-flex shrink-0 items-center gap-1 text-[9px] font-semibold text-ink-500 transition group-hover:text-brand-bright">
+        <span className="min-w-0 text-[11.5px] leading-snug text-ql-ink-subtle">{detail}</span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-bold text-ql-brand dark:text-ql-accent transition group-hover:text-ql-accent">
           {cta}
-          <ArrowUpRight size={10} className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+          <ArrowUpRight size={12} className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
         </span>
       </span>
-      <span className="relative mt-2.5 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-[8px] text-ink-400">
+      <span className="relative mt-2.5 flex items-center justify-between gap-2 border-t border-ql-border pt-2 text-[11px] font-medium text-ql-ink-muted">
         <span className="truncate">{footer}</span>
-        <span className={`h-1 w-6 shrink-0 rounded-full ${palette.glow} opacity-60`} />
+        <span className={`h-1.5 w-6 shrink-0 rounded-full ${palette.glow} opacity-75`} />
       </span>
     </button>
   );
