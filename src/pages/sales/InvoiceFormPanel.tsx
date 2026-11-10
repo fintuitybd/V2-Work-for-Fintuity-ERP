@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -8,6 +8,15 @@ import { salesApi } from '../../sales/api';
 import { setupApi } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
+import {
+  BalanceBeamSvg,
+  CreditLimitBar,
+  TaxWaterfallBar,
+  formatPoishaBdt,
+  poishaToWords,
+  toBigIntSafe,
+} from '../../components/ui/WorkstationVisuals';
+import { EntityCombobox } from '../../components/ui/EntityCombobox';
 import { SALES_INPUT, SALES_SELECT, addDaysIso, newIdempotencyKey, todayIso } from './salesUi';
 import type { SalesRefs } from './salesRefs';
 
@@ -85,7 +94,13 @@ export function InvoiceFormPanel({
     () => refs.accounts.filter((account) => account.isActive && account.accountType === 'REVENUE'),
     [refs.accounts],
   );
-  const isCredit = docType === 'CREDIT_NOTE';
+  const [activeDocType, setActiveDocType] = useState<SalesDocumentType>(initialDocument?.docType ?? docType);
+  useEffect(() => {
+    if (!initialDocument) {
+      setActiveDocType(docType);
+    }
+  }, [docType, initialDocument]);
+  const isCredit = activeDocType === 'CREDIT_NOTE';
   const [partyId, setPartyId] = useState(initialDocument?.partyId ?? '');
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
@@ -97,6 +112,37 @@ export function InvoiceFormPanel({
   const [originalDocumentId, setOriginalDocumentId] = useState(initialDocument?.originalDocumentId ?? '');
   const [originalInvoices, setOriginalInvoices] = useState<Array<{ id: string; label: string }>>([]);
   const [lines, setLines] = useState<FormLine[]>(initialDocument ? fromDocument(initialDocument) : [blankLine()]);
+  const [creditLimitOverride, setCreditLimitOverride] = useState<boolean>(
+    Boolean(initialDocument?.creditLimitOverride),
+  );
+  const [creditLimitOverrideReason, setCreditLimitOverrideReason] = useState<string>(
+    initialDocument?.creditLimitOverrideReason ?? '',
+  );
+  const [customerExposurePoisha, setCustomerExposurePoisha] = useState<bigint>(0n);
+
+  useEffect(() => {
+    if (!partyId || !companyId) {
+      setCustomerExposurePoisha(0n);
+      return undefined;
+    }
+    let cancelled = false;
+    void salesApi
+      .openInvoices(companyId, { partyId })
+      .then((res) => {
+        if (cancelled) return;
+        const sum = res.invoices.reduce(
+          (acc, inv) => acc + toBigIntSafe(inv.outstandingPoisha),
+          0n,
+        );
+        setCustomerExposurePoisha(sum);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomerExposurePoisha(0n);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, partyId]);
 
   const addLine = () => {
     if (!isCredit) {
@@ -187,9 +233,70 @@ export function InvoiceFormPanel({
     });
   };
 
+  const selectedCustomer = useMemo(
+    () => customers.find((c) => c.id === partyId) ?? null,
+    [customers, partyId],
+  );
+
+  const customerComboboxOptions = useMemo(
+    () =>
+      customers.map((c) => ({
+        id: c.id,
+        code: c.code,
+        label: c.nameEn,
+        labelBn: c.nameBn,
+        bin: c.bin,
+        tin: c.tin,
+        badge: toBigIntSafe(c.creditLimitPoisha) > 0n ? `Cap: ৳${c.creditLimitBdt}` : 'Open Cap',
+      })),
+    [customers],
+  );
+
+  const liveCalculation = useMemo(() => {
+    let netPoisha = 0n;
+    const sdPoisha = 0n;
+    let vatPoisha = 0n;
+    for (const line of lines) {
+      const qty = Math.max(0, Number(line.quantity) || 0);
+      const price = Math.max(0, Number(line.unitPrice) || 0);
+      const disc = Math.max(0, Number(line.discount) || 0);
+      const baseBdt = Math.max(0, qty * price - disc);
+      const lineBaseP = BigInt(Math.round(baseBdt * 100));
+      netPoisha += lineBaseP;
+      let vatRateBps = 0n;
+      if (line.taxCategory === 'STANDARD_15') vatRateBps = 1500n;
+      else if (line.taxCategory === 'TRADING_5') vatRateBps = 500n;
+      else if (line.taxCategory === 'PROCUREMENT_7_5') vatRateBps = 750n;
+      const lineVatP = (lineBaseP * vatRateBps) / 10000n;
+      vatPoisha += lineVatP;
+    }
+    const grossPoisha = netPoisha + sdPoisha + vatPoisha;
+    const creditLimitPoisha = toBigIntSafe(selectedCustomer?.creditLimitPoisha ?? 0n);
+    const projectedExposurePoisha = isCredit
+      ? customerExposurePoisha > grossPoisha
+        ? customerExposurePoisha - grossPoisha
+        : 0n
+      : customerExposurePoisha + grossPoisha;
+    const isCreditLimitExceeded =
+      !isCredit &&
+      activeDocType === 'SALES_INVOICE' &&
+      creditLimitPoisha > 0n &&
+      projectedExposurePoisha > creditLimitPoisha;
+
+    return {
+      netPoisha,
+      sdPoisha,
+      vatPoisha,
+      grossPoisha,
+      creditLimitPoisha,
+      projectedExposurePoisha,
+      isCreditLimitExceeded,
+    };
+  }, [activeDocType, customerExposurePoisha, isCredit, lines, selectedCustomer]);
+
   const payload = useMemo<SalesDraftInput>(
     () => ({
-      docType,
+      docType: activeDocType,
       partyId,
       branchId: branchId || null,
       docDate,
@@ -199,6 +306,11 @@ export function InvoiceFormPanel({
       attachmentReference: attachmentReference.trim() || null,
       creditReason: isCredit ? creditReason.trim() : null,
       originalDocumentId: isCredit ? originalDocumentId : null,
+      creditLimitOverride: liveCalculation.isCreditLimitExceeded ? creditLimitOverride : undefined,
+      creditLimitOverrideReason:
+        liveCalculation.isCreditLimitExceeded && creditLimitOverride
+          ? creditLimitOverrideReason.trim() || null
+          : undefined,
       lines: lines.map((line) =>
         isCredit
           ? { originalLineId: line.originalLineId, quantity: line.quantity }
@@ -216,14 +328,17 @@ export function InvoiceFormPanel({
       ),
     }),
     [
+      activeDocType,
       attachmentReference,
       branchId,
+      creditLimitOverride,
+      creditLimitOverrideReason,
       creditReason,
       docDate,
-      docType,
       dueDate,
       isCredit,
       lines,
+      liveCalculation.isCreditLimitExceeded,
       narrationEn,
       originalDocumentId,
       partyId,
@@ -414,16 +529,37 @@ export function InvoiceFormPanel({
   };
 
   return (
-    <section className="ql-card p-4 sm:p-6">
+    <section
+      className="ql-card p-4 sm:p-6"
+      onKeyDown={(ev) => {
+        if (ev.altKey && ev.key === 'Enter' && !isCredit) {
+          ev.preventDefault();
+          addLine();
+        } else if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+          ev.preventDefault();
+          void save();
+        }
+      }}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{isCredit ? L('Mushak 6.7 concept', 'মূসক ৬.৭ ধারণা') : L('Order-to-cash', 'অর্ডার-টু-ক্যাশ')}</p>
+          <p className="ql-kicker">
+            {isCredit
+              ? L('Mushak 6.7 concept', 'মূসক ৬.৭ ধারণা')
+              : activeDocType === 'SALES_QUOTATION' || activeDocType === 'PROFORMA_INVOICE'
+                ? L('Quote-to-cash pipeline', 'কোট-টু-ক্যাশ পাইপলাইন')
+                : L('Order-to-cash · Mushak 6.3', 'অর্ডার-টু-ক্যাশ · মূসক ৬.৩')}
+          </p>
           <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
             {initialDocument
               ? L('Edit draft', 'খসড়া সম্পাদনা')
               : isCredit
                 ? L('New credit note', 'নতুন ক্রেডিট নোট')
-                : L('New sales invoice', 'নতুন বিক্রয় চালান')}
+                : activeDocType === 'SALES_QUOTATION'
+                  ? L('New sales quotation', 'নতুন বিক্রয় কোটেশন')
+                  : activeDocType === 'PROFORMA_INVOICE'
+                    ? L('New proforma invoice', 'নতুন প্রোফর্মা চালান')
+                    : L('New sales invoice', 'নতুন বিক্রয় চালান')}
           </h2>
           <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
             {isCredit
@@ -438,6 +574,13 @@ export function InvoiceFormPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
+          <div className="hidden items-center gap-1.5 text-[11.5px] text-ql-ink-muted sm:flex">
+            <span className="ql-kbd">Alt+Enter</span>
+            <span>{L('Add line', 'লাইন যোগ')}</span>
+            <span className="mx-1">·</span>
+            <span className="ql-kbd">Ctrl+Enter</span>
+            <span>{L('Save', 'সংরক্ষণ')}</span>
+          </div>
           <DraftSaveIndicator
             state={saveState}
             savedAt={savedAt}
@@ -446,7 +589,7 @@ export function InvoiceFormPanel({
             labels={{
               idle: L('No changes', 'কোনো পরিবর্তন নেই'),
               dirty: L('Unsaved changes', 'অসংরক্ষিত পরিবর্তন'),
-              saving: L('Saving draftâ€¦', 'খসড়া সংরক্ষণ হচ্ছে…'),
+              saving: L('Saving draft…', 'খসড়া সংরক্ষণ হচ্ছে…'),
               saved: L('Draft saved', 'খসড়া সংরক্ষিত'),
               error: L('Draft not saved', 'খসড়া সংরক্ষিত হয়নি'),
               incomplete: L('Complete the required fields to autosave', 'স্বয়ংক্রিয় সংরক্ষণের জন্য আবশ্যক ঘরগুলো পূরণ করুন'),
@@ -458,6 +601,41 @@ export function InvoiceFormPanel({
           </button>
         </div>
       </div>
+
+      {/* Document Type Segmented Selector */}
+      {!initialDocument ? (
+        <div
+          className="mt-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-1.5"
+          role="group"
+          aria-label={L('Sales document type', 'বিক্রয় ডকুমেন্টের ধরন')}
+        >
+          {(
+            [
+              ['SALES_INVOICE', L('Sales Invoice (Mushak 6.3)', 'বিক্রয় চালান (মূসক ৬.৩)')],
+              ['SALES_QUOTATION', L('Sales Quotation', 'বিক্রয় কোটেশন')],
+              ['PROFORMA_INVOICE', L('Proforma Invoice', 'প্রোফর্মা চালান')],
+              ['CREDIT_NOTE', L('Credit Note (Mushak 6.7)', 'ক্রেডিট নোট (মূসক ৬.৭)')],
+            ] as const
+          ).map(([typeKey, label]) => {
+            const active = activeDocType === typeKey;
+            return (
+              <button
+                key={typeKey}
+                type="button"
+                onClick={() => setActiveDocType(typeKey)}
+                data-active={active}
+                className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${
+                  active
+                    ? 'bg-ql-brand text-white shadow-xs'
+                    : 'text-ql-ink-soft hover:bg-ql-surface hover:text-ql-ink'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {isTaxPolicyError ? (
         <div
@@ -503,288 +681,458 @@ export function InvoiceFormPanel({
         />
       </div>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {isCredit ? (
-          <label className="block xl:col-span-2">
-            <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Original posted invoice', 'মূল পোস্টকৃত চালান')} <span className="text-rose-500">*</span></span>
-            <select
-              id="invoice-original"
-              value={originalDocumentId}
-              onChange={(event) => void loadOriginal(event.target.value)}
-              disabled={Boolean(initialDocument) || loadingOriginal}
-              className={SALES_SELECT}
-              aria-invalid={showErrors && fieldErrors.has('original') || undefined}
-              aria-describedby={showErrors && fieldErrors.has('original') ? 'invoice-original-error' : undefined}
-            >
-              <option value="">{L('Choose an invoice', 'চালান নির্বাচন করুন')}</option>
-              {initialDocument?.originalDocumentId ? (
-                <option value={initialDocument.originalDocumentId}>
-                  {initialDocument.originalDocumentNo ?? initialDocument.originalDocumentId}
-                </option>
+      {/* 2-Column Split-Pane Workbench */}
+      <div className="ql-workbench-split mt-5">
+        {/* Left Pane: Form & Line Items Grid */}
+        <div className="min-w-0 space-y-5">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {isCredit ? (
+              <label className="block xl:col-span-2">
+                <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Original posted invoice', 'মূল পোস্টকৃত চালান')} <span className="text-rose-500">*</span></span>
+                <select
+                  id="invoice-original"
+                  value={originalDocumentId}
+                  onChange={(event) => void loadOriginal(event.target.value)}
+                  disabled={Boolean(initialDocument) || loadingOriginal}
+                  className={SALES_SELECT}
+                  aria-invalid={showErrors && fieldErrors.has('original') || undefined}
+                  aria-describedby={showErrors && fieldErrors.has('original') ? 'invoice-original-error' : undefined}
+                >
+                  <option value="">{L('Choose an invoice', 'চালান নির্বাচন করুন')}</option>
+                  {initialDocument?.originalDocumentId ? (
+                    <option value={initialDocument.originalDocumentId}>
+                      {initialDocument.originalDocumentNo ?? initialDocument.originalDocumentId}
+                    </option>
+                  ) : null}
+                  {originalInvoices.map((entry) => (
+                    <option key={entry.id} value={entry.id}>{entry.label}</option>
+                  ))}
+                </select>
+                {showErrors && fieldErrors.has('original') ? (
+                  <span id="invoice-original-error" className="ql-field-error">{fieldErrors.get('original')}</span>
+                ) : null}
+              </label>
+            ) : null}
+            <div className="block xl:col-span-2">
+              <label htmlFor="invoice-party" className="mb-1.5 block text-[13px] font-semibold text-ink-700">
+                {L('Customer', 'গ্রাহক')} <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <select
+                  id="invoice-party"
+                  value={partyId}
+                  onChange={(event) => setPartyId(event.target.value)}
+                  disabled={isCredit}
+                  className={SALES_SELECT}
+                  aria-invalid={showErrors && fieldErrors.has('party') || undefined}
+                  aria-describedby={showErrors && fieldErrors.has('party') ? 'invoice-party-error' : undefined}
+                >
+                  <option value="">{L('Choose a customer', 'গ্রাহক নির্বাচন করুন')}</option>
+                  {customers.map((party) => (
+                    <option key={party.id} value={party.id}>{party.code} · {party.nameEn}</option>
+                  ))}
+                </select>
+                <EntityCombobox
+                  options={customerComboboxOptions}
+                  value={partyId}
+                  onChange={(nextId) => setPartyId(nextId)}
+                  disabled={isCredit}
+                  placeholder={L('Quick search BIN / code / name…', 'বিআইএন / কোড / নাম খুঁজুন…')}
+                  ariaLabel={L('Quick search customer', 'দ্রুত গ্রাহক অনুসন্ধান')}
+                />
+              </div>
+              {selectedCustomer ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                  <span className="ql-badge ql-badge-neutral font-mono">
+                    BIN: {selectedCustomer.bin ?? L('Unregistered', 'অনিবন্ধিত')}
+                  </span>
+                  {selectedCustomer.tin ? (
+                    <span className="ql-badge ql-badge-neutral font-mono">
+                      e-TIN: {selectedCustomer.tin}
+                    </span>
+                  ) : null}
+                  <span className="ql-badge ql-badge-brand font-mono">
+                    {L('Credit Limit:', 'ক্রেডিট সীমা:')}{' '}
+                    {toBigIntSafe(selectedCustomer.creditLimitPoisha) > 0n
+                      ? formatPoishaBdt(selectedCustomer.creditLimitPoisha, locale)
+                      : L('Open', 'উন্মুক্ত')}
+                  </span>
+                </div>
               ) : null}
-              {originalInvoices.map((entry) => (
-                <option key={entry.id} value={entry.id}>{entry.label}</option>
-              ))}
-            </select>
-            {showErrors && fieldErrors.has('original') ? (
-              <span id="invoice-original-error" className="ql-field-error">{fieldErrors.get('original')}</span>
-            ) : null}
-          </label>
-        ) : null}
-        <label className="block">
-          <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Customer', 'গ্রাহক')} <span className="text-rose-500">*</span></span>
-          <select
-            id="invoice-party"
-            value={partyId}
-            onChange={(event) => setPartyId(event.target.value)}
-            disabled={isCredit}
-            className={SALES_SELECT}
-            aria-invalid={showErrors && fieldErrors.has('party') || undefined}
-            aria-describedby={showErrors && fieldErrors.has('party') ? 'invoice-party-error' : undefined}
-          >
-            <option value="">{L('Choose a customer', 'গ্রাহক নির্বাচন করুন')}</option>
-            {customers.map((party) => (
-              <option key={party.id} value={party.id}>{party.code} · {party.nameEn}</option>
-            ))}
-          </select>
-          {showErrors && fieldErrors.has('party') ? (
-            <span id="invoice-party-error" className="ql-field-error">{fieldErrors.get('party')}</span>
-          ) : null}
-        </label>
-        <label className="block">
-          <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Branch', 'শাখা')}</span>
-          <select value={branchId} onChange={(event) => setBranchId(event.target.value)} className={SALES_SELECT}>
-            <option value="">{L('No branch', 'শাখা নেই')}</option>
-            {refs.branches.filter((branch) => branch.status === 'ACTIVE').map((branch) => (
-              <option key={branch.id} value={branch.id}>{branch.code} · {branch.nameEn}</option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Document date', 'ডকুমেন্ট তারিখ')} <span className="text-rose-500">*</span></span>
-          <input type="date" value={docDate} onChange={(event) => setDocDate(event.target.value)} className={SALES_INPUT} />
-        </label>
-        {!isCredit ? (
-          <>
+              {showErrors && fieldErrors.has('party') ? (
+                <span id="invoice-party-error" className="ql-field-error">{fieldErrors.get('party')}</span>
+              ) : null}
+            </div>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Due date', 'পরিশোধের তারিখ')}</span>
-              <input type="date" value={dueDate} min={docDate} onChange={(event) => setDueDate(event.target.value)} className={SALES_INPUT} />
+              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Branch', 'শাখা')}</span>
+              <select value={branchId} onChange={(event) => setBranchId(event.target.value)} className={SALES_SELECT}>
+                <option value="">{L('No branch', 'শাখা নেই')}</option>
+                {refs.branches.filter((branch) => branch.status === 'ACTIVE').map((branch) => (
+                  <option key={branch.id} value={branch.id}>{branch.code} · {branch.nameEn}</option>
+                ))}
+              </select>
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Payment terms (days)', 'পরিশোধের শর্ত (দিন)')}</span>
-              <input type="number" min={0} max={3650} value={paymentTermsDays} onChange={(event) => {
-                const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
-                setPaymentTermsDays(String(days));
-                setDueDate(addDaysIso(docDate, days));
-              }} className={SALES_INPUT} />
+              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Document date', 'ডকুমেন্ট তারিখ')} <span className="text-rose-500">*</span></span>
+              <input type="date" value={docDate} onChange={(event) => setDocDate(event.target.value)} className={SALES_INPUT} />
             </label>
-          </>
-        ) : (
-          <label className="block xl:col-span-2">
-            <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Credit reason', 'ক্রেডিটের কারণ')} <span className="text-rose-500">*</span></span>
-            <input
-              id="invoice-credit-reason"
-              value={creditReason}
-              onChange={(event) => setCreditReason(event.target.value)}
-              maxLength={500}
-              className={SALES_INPUT}
-              placeholder={L('Damaged goods, price adjustment, returnâ€¦', 'নষ্ট পণ্য, মূল্য সমন্বয়, ফেরত…')}
-              aria-invalid={showErrors && fieldErrors.has('creditReason') || undefined}
-              aria-describedby={showErrors && fieldErrors.has('creditReason') ? 'invoice-credit-reason-error' : undefined}
-            />
-            {showErrors && fieldErrors.has('creditReason') ? (
-              <span id="invoice-credit-reason-error" className="ql-field-error">{fieldErrors.get('creditReason')}</span>
-            ) : null}
-          </label>
-        )}
-        <label className="block xl:col-span-2">
-          <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Narration', 'বিবরণ')} <span className="text-rose-500">*</span></span>
-          <input
-            id="invoice-narration"
-            value={narrationEn}
-            onChange={(event) => setNarrationEn(event.target.value)}
-            maxLength={500}
-            className={SALES_INPUT}
-            aria-invalid={showErrors && fieldErrors.has('narration') || undefined}
-            aria-describedby={showErrors && fieldErrors.has('narration') ? 'invoice-narration-error' : undefined}
-          />
-          {showErrors && fieldErrors.has('narration') ? (
-            <span id="invoice-narration-error" className="ql-field-error">{fieldErrors.get('narration')}</span>
-          ) : null}
-        </label>
-        <label className="block xl:col-span-2">
-          <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}</span>
-          <input value={attachmentReference} onChange={(event) => setAttachmentReference(event.target.value)} maxLength={500} className={SALES_INPUT} placeholder={L('Delivery note, return slip or file reference', 'ডেলিভারি নোট, ফেরত স্লিপ বা ফাইলের রেফারেন্স')} />
-        </label>
-      </div>
+            {!isCredit ? (
+              <>
+                <label className="block">
+                  <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Due date', 'পরিশোধের তারিখ')}</span>
+                  <input type="date" value={dueDate} min={docDate} onChange={(event) => setDueDate(event.target.value)} className={SALES_INPUT} />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Payment terms (days)', 'পরিশোধের শর্ত (দিন)')}</span>
+                  <input type="number" min={0} max={3650} value={paymentTermsDays} onChange={(event) => {
+                    const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
+                    setPaymentTermsDays(String(days));
+                    setDueDate(addDaysIso(docDate, days));
+                  }} className={SALES_INPUT} />
+                </label>
+              </>
+            ) : (
+              <label className="block xl:col-span-2">
+                <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Credit reason', 'ক্রেডিটের কারণ')} <span className="text-rose-500">*</span></span>
+                <input
+                  id="invoice-credit-reason"
+                  value={creditReason}
+                  onChange={(event) => setCreditReason(event.target.value)}
+                  maxLength={500}
+                  className={SALES_INPUT}
+                  placeholder={L('Damaged goods, price adjustment, return…', 'নষ্ট পণ্য, মূল্য সমন্বয়, ফেরত…')}
+                  aria-invalid={showErrors && fieldErrors.has('creditReason') || undefined}
+                  aria-describedby={showErrors && fieldErrors.has('creditReason') ? 'invoice-credit-reason-error' : undefined}
+                />
+                {showErrors && fieldErrors.has('creditReason') ? (
+                  <span id="invoice-credit-reason-error" className="ql-field-error">{fieldErrors.get('creditReason')}</span>
+                ) : null}
+              </label>
+            )}
+            <label className="block xl:col-span-2">
+              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Narration', 'বিবরণ')} <span className="text-rose-500">*</span></span>
+              <input
+                id="invoice-narration"
+                value={narrationEn}
+                onChange={(event) => setNarrationEn(event.target.value)}
+                maxLength={500}
+                className={SALES_INPUT}
+                aria-invalid={showErrors && fieldErrors.has('narration') || undefined}
+                aria-describedby={showErrors && fieldErrors.has('narration') ? 'invoice-narration-error' : undefined}
+              />
+              {showErrors && fieldErrors.has('narration') ? (
+                <span id="invoice-narration-error" className="ql-field-error">{fieldErrors.get('narration')}</span>
+              ) : null}
+            </label>
+            <label className="block xl:col-span-2">
+              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}</span>
+              <input value={attachmentReference} onChange={(event) => setAttachmentReference(event.target.value)} maxLength={500} className={SALES_INPUT} placeholder={L('Delivery note, return slip or file reference', 'ডেলিভারি নোট, ফেরত স্লিপ বা ফাইলের রেফারেন্স')} />
+            </label>
+          </div>
 
-      <div className="mt-6 overflow-x-auto">
-        <table className="ql-table w-full min-w-[1100px] text-[13px]">
-          <caption className="sr-only">{L('Sales document lines', 'বিক্রয় ডকুমেন্ট লাইন')}</caption>
-          <thead>
-            <tr>
-              <th scope="col" className="text-left">{L('Item / description', 'আইটেম / বিবরণ')}</th>
-              <th scope="col" className="text-left">{L('Quantity', 'পরিমাণ')}</th>
-              <th scope="col" className="text-left">{L('Unit', 'একক')}</th>
-              <th scope="col" className="text-right">{L('Unit price', 'একক মূল্য')}</th>
-              <th scope="col" className="text-right">{L('Discount', 'ছাড়')}</th>
-              <th scope="col" className="text-left">{L('Tax', 'কর')}</th>
-              <th scope="col" className="text-left">{L('Revenue account', 'রাজস্ব হিসাব')}</th>
-              <th scope="col" className="text-left">{L('Warehouse', 'গুদাম')}</th>
-              <th scope="col" className="text-right">{L('Action', 'কার্য')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, index) => {
-              const item = refs.items.find((entry) => entry.id === line.itemId);
-              return (
-                <tr key={line.key}>
-                  <td className="min-w-[260px]">
-                    {isCredit ? (
-                      <div>
-                        <p className="font-semibold text-ink-900">{line.descriptionEn}</p>
-                        <p className="mt-0.5 text-[12px] text-ink-500">{line.originalLabel}</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <select id={`invoice-line-item-${index}`} value={line.itemId} onChange={(event) => chooseItem(index, event.target.value)} className={SALES_SELECT} aria-label={L('Item', 'আইটেম')}>
-                          <option value="">{L('No item / service line', 'আইটেম নেই / সার্ভিস লাইন')}</option>
-                          {refs.items.filter((entry) => entry.status === 'ACTIVE').map((entry) => (
-                            <option key={entry.id} value={entry.id}>{entry.sku} · {entry.nameEn}</option>
-                          ))}
-                        </select>
-                        <input value={line.descriptionEn} onChange={(event) => updateLine(index, { descriptionEn: event.target.value })} className={SALES_INPUT} placeholder={L('Line description', 'লাইনের বিবরণ')} maxLength={500} />
-                      </div>
+          {/* Credit Limit Override Guard */}
+          {liveCalculation.isCreditLimitExceeded ? (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-[13px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 font-bold text-rose-800 dark:text-rose-200">
+                  <input
+                    type="checkbox"
+                    checked={creditLimitOverride}
+                    onChange={(ev) => setCreditLimitOverride(ev.target.checked)}
+                  />
+                  {L(
+                    'Authorize Credit Limit Override for this customer',
+                    'এই গ্রাহকের জন্য ক্রেডিট সীমা ওভাররাইড অনুমোদন করুন',
+                  )}
+                </label>
+                <span className="ql-badge ql-badge-danger font-mono">
+                  {L('Excess:', 'অতিরিক্ত:')}{' '}
+                  {formatPoishaBdt(
+                    liveCalculation.projectedExposurePoisha - liveCalculation.creditLimitPoisha,
+                    locale,
+                  )}
+                </span>
+              </div>
+              {creditLimitOverride ? (
+                <label className="mt-2.5 block text-[12px] font-semibold text-ql-ink-soft">
+                  {L('Controller Override Reason (Audited)', 'কন্ট্রোলার ওভাররাইডের কারণ (নিরীক্ষিত)')}
+                  <input
+                    value={creditLimitOverrideReason}
+                    onChange={(ev) => setCreditLimitOverrideReason(ev.target.value)}
+                    placeholder={L(
+                      'e.g. Backed by irrevocable LC / MD executive approval',
+                      'যেমন: এলসি বা ব্যবস্থাপনা পরিচালকের বিশেষ অনুমোদন',
                     )}
-                  </td>
-                  <td className="w-[130px]">
-                    <input value={line.quantity} onChange={(event) => updateLine(index, { quantity: event.target.value })} inputMode="decimal" className={SALES_INPUT} aria-label={L('Quantity', 'পরিমাণ')} />
-                    {isCredit ? <p className="mt-1 text-[12px] text-ink-400">{L('Remaining is validated on save', 'বাকি পরিমাণ সংরক্ষণে যাচাই হবে')}</p> : null}
-                  </td>
-                  <td className="w-[100px]">
-                    {isCredit ? <span className="text-[13px] text-ink-700">{line.unit}</span> : <input value={line.unit} onChange={(event) => updateLine(index, { unit: event.target.value })} className={SALES_INPUT} maxLength={20} aria-label={L('Unit', 'একক')} />}
-                  </td>
-                  <td className="w-[140px]">
-                    {isCredit ? <span className="font-money text-[13px] text-ink-700">{line.unitPrice}</span> : <input value={line.unitPrice} onChange={(event) => updateLine(index, { unitPrice: event.target.value })} inputMode="decimal" className={SALES_INPUT} aria-label={L('Unit price', 'একক মূল্য')} />}
-                  </td>
-                  <td className="w-[120px]">
-                    {isCredit ? <span className="text-[13px] text-ink-400">—</span> : (
-                      <input
-                        value={line.discount}
-                        onChange={(event) => updateLine(index, { discount: event.target.value })}
-                        inputMode="decimal"
-                        className={SALES_INPUT}
-                        aria-label={L('Discount', 'ছাড়')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                            e.preventDefault();
-                            addLine();
-                            requestAnimationFrame(() => {
-                              document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
-                            });
-                          }
-                        }}
-                      />
-                    )}
-                  </td>
-                  <td className="w-[150px]">
-                    {isCredit ? <span className="text-[13px] text-ink-700">{line.taxCategory}</span> : (
-                      <select value={line.taxCategory} onChange={(event) => updateLine(index, { taxCategory: event.target.value })} className={SALES_SELECT} aria-label={L('Tax category', 'কর শ্রেণি')}>
-                        {['STANDARD_15', 'TRADING_5', 'PROCUREMENT_7_5', 'EXPORT_ZERO', 'EXEMPT', 'OUT_OF_SCOPE'].map((category) => (
-                          <option key={category} value={category}>{category.replaceAll('_', ' ')}</option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td className="min-w-[190px]">
-                    {isCredit ? <span className="text-[13px] text-ink-700">{line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}</span> : (
-                      <select
-                        value={line.revenueAccountId}
-                        onChange={(event) => updateLine(index, { revenueAccountId: event.target.value })}
-                        className={SALES_SELECT}
-                        aria-label={L('Revenue account', 'রাজস্ব হিসাব')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                            e.preventDefault();
-                            addLine();
-                            requestAnimationFrame(() => {
-                              document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
-                            });
-                          }
-                        }}
-                      >
-                        <option value="">{L('Choose revenue account', 'রাজস্ব হিসাব নির্বাচন করুন')}</option>
-                        {revenueAccounts.map((account) => (
-                          <option key={account.id} value={account.id}>{account.code} · {account.nameEn}</option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td className="min-w-[150px]">
-                    {item?.isStockItem && !isCredit ? (
-                      <select
-                        value={line.warehouseId}
-                        onChange={(event) => updateLine(index, { warehouseId: event.target.value })}
-                        className={SALES_SELECT}
-                        aria-label={L('Warehouse', 'গুদাম')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                            e.preventDefault();
-                            addLine();
-                            requestAnimationFrame(() => {
-                              document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
-                            });
-                          }
-                        }}
-                      >
-                        <option value="">{L('Choose warehouse', 'গুদাম নির্বাচন করুন')}</option>
-                        {refs.warehouses.filter((warehouse) => warehouse.status === 'ACTIVE').map((warehouse) => (
-                          <option key={warehouse.id} value={warehouse.id}>{warehouse.code} · {warehouse.nameEn}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-[13px] text-ink-400">{isCredit ? line.originalLabel ?? '—' : L('No stock movement', 'স্টক মুভমেন্ট নেই')}</span>
-                    )}
-                  </td>
-                  <td className="text-right">
-                    <button type="button" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} disabled={lines.length <= 1 || isCredit} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-line px-2 text-[12px] font-semibold text-ink-600 disabled:cursor-not-allowed disabled:opacity-40" aria-label={L('Remove line', 'লাইন সরান')}>
-                      <Trash2 size={13} /> {L('Remove', 'সরান')}
-                    </button>
-                  </td>
+                    className={`${SALES_INPUT} mt-1`}
+                  />
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="overflow-x-auto">
+            <table className="ql-table w-full min-w-[1000px] text-[13px]">
+              <caption className="sr-only">{L('Sales document lines', 'বিক্রয় ডকুমেন্ট লাইন')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="text-left">{L('Item / description', 'আইটেম / বিবরণ')}</th>
+                  <th scope="col" className="text-left">{L('Quantity', 'পরিমাণ')}</th>
+                  <th scope="col" className="text-left">{L('Unit', 'একক')}</th>
+                  <th scope="col" className="text-right">{L('Unit price', 'একক মূল্য')}</th>
+                  <th scope="col" className="text-right">{L('Discount', 'ছাড়')}</th>
+                  <th scope="col" className="text-left">{L('Tax', 'কর')}</th>
+                  <th scope="col" className="text-left">{L('Revenue account', 'রাজস্ব হিসাব')}</th>
+                  <th scope="col" className="text-left">{L('Warehouse', 'গুদাম')}</th>
+                  <th scope="col" className="text-right">{L('Action', 'কার্য')}</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+              </thead>
+              <tbody>
+                {lines.map((line, index) => {
+                  const item = refs.items.find((entry) => entry.id === line.itemId);
+                  return (
+                    <tr key={line.key}>
+                      <td className="min-w-[260px]">
+                        {isCredit ? (
+                          <div>
+                            <p className="font-semibold text-ink-900">{line.descriptionEn}</p>
+                            <p className="mt-0.5 text-[12px] text-ink-500">{line.originalLabel}</p>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <select id={`invoice-line-item-${index}`} value={line.itemId} onChange={(event) => chooseItem(index, event.target.value)} className={SALES_SELECT} aria-label={L('Item', 'আইটেম')}>
+                              <option value="">{L('No item / service line', 'আইটেম নেই / সার্ভিস লাইন')}</option>
+                              {refs.items.filter((entry) => entry.status === 'ACTIVE').map((entry) => (
+                                <option key={entry.id} value={entry.id}>{entry.sku} · {entry.nameEn}</option>
+                              ))}
+                            </select>
+                            <input value={line.descriptionEn} onChange={(event) => updateLine(index, { descriptionEn: event.target.value })} className={SALES_INPUT} placeholder={L('Line description', 'লাইনের বিবরণ')} maxLength={500} />
+                          </div>
+                        )}
+                      </td>
+                      <td className="w-[130px]">
+                        <input value={line.quantity} onChange={(event) => updateLine(index, { quantity: event.target.value })} inputMode="decimal" className={SALES_INPUT} aria-label={L('Quantity', 'পরিমাণ')} />
+                        {isCredit ? <p className="mt-1 text-[12px] text-ink-400">{L('Remaining is validated on save', 'বাকি পরিমাণ সংরক্ষণে যাচাই হবে')}</p> : null}
+                      </td>
+                      <td className="w-[100px]">
+                        {isCredit ? <span className="text-[13px] text-ink-700">{line.unit}</span> : <input value={line.unit} onChange={(event) => updateLine(index, { unit: event.target.value })} className={SALES_INPUT} maxLength={20} aria-label={L('Unit', 'একক')} />}
+                      </td>
+                      <td className="w-[140px]">
+                        {isCredit ? <span className="font-money text-[13px] text-ink-700">{line.unitPrice}</span> : <input value={line.unitPrice} onChange={(event) => updateLine(index, { unitPrice: event.target.value })} inputMode="decimal" className={SALES_INPUT} aria-label={L('Unit price', 'একক মূল্য')} />}
+                      </td>
+                      <td className="w-[120px]">
+                        {isCredit ? <span className="text-[13px] text-ink-400">—</span> : (
+                          <input
+                            value={line.discount}
+                            onChange={(event) => updateLine(index, { discount: event.target.value })}
+                            inputMode="decimal"
+                            className={SALES_INPUT}
+                            aria-label={L('Discount', 'ছাড়')}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
+                                e.preventDefault();
+                                addLine();
+                                requestAnimationFrame(() => {
+                                  document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
+                                });
+                              }
+                            }}
+                          />
+                        )}
+                      </td>
+                      <td className="w-[150px]">
+                        {isCredit ? <span className="text-[13px] text-ink-700">{line.taxCategory}</span> : (
+                          <select value={line.taxCategory} onChange={(event) => updateLine(index, { taxCategory: event.target.value })} className={SALES_SELECT} aria-label={L('Tax category', 'কর শ্রেণি')}>
+                            {['STANDARD_15', 'TRADING_5', 'PROCUREMENT_7_5', 'EXPORT_ZERO', 'EXEMPT', 'OUT_OF_SCOPE'].map((category) => (
+                              <option key={category} value={category}>{category.replaceAll('_', ' ')}</option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="min-w-[190px]">
+                        {isCredit ? <span className="text-[13px] text-ink-700">{line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}</span> : (
+                          <select
+                            value={line.revenueAccountId}
+                            onChange={(event) => updateLine(index, { revenueAccountId: event.target.value })}
+                            className={SALES_SELECT}
+                            aria-label={L('Revenue account', 'রাজস্ব হিসাব')}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
+                                e.preventDefault();
+                                addLine();
+                                requestAnimationFrame(() => {
+                                  document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">{L('Choose revenue account', 'রাজস্ব হিসাব নির্বাচন করুন')}</option>
+                            {revenueAccounts.map((account) => (
+                              <option key={account.id} value={account.id}>{account.code} · {account.nameEn}</option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="min-w-[150px]">
+                        {item?.isStockItem && !isCredit ? (
+                          <select
+                            value={line.warehouseId}
+                            onChange={(event) => updateLine(index, { warehouseId: event.target.value })}
+                            className={SALES_SELECT}
+                            aria-label={L('Warehouse', 'গুদাম')}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
+                                e.preventDefault();
+                                addLine();
+                                requestAnimationFrame(() => {
+                                  document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">{L('Choose warehouse', 'গুদাম নির্বাচন করুন')}</option>
+                            {refs.warehouses.filter((warehouse) => warehouse.status === 'ACTIVE').map((warehouse) => (
+                              <option key={warehouse.id} value={warehouse.id}>{warehouse.code} · {warehouse.nameEn}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-[13px] text-ink-400">{isCredit ? line.originalLabel ?? '—' : L('No stock movement', 'স্টক মুভমেন্ট নেই')}</span>
+                        )}
+                      </td>
+                      <td className="text-right">
+                        <button type="button" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} disabled={lines.length <= 1 || isCredit} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-line px-2 text-[12px] font-semibold text-ink-600 disabled:cursor-not-allowed disabled:opacity-40" aria-label={L('Remove line', 'লাইন সরান')}>
+                          <Trash2 size={13} /> {L('Remove', 'সরান')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-      {showErrors && fieldErrors.has('lines') ? (
-        <p role="alert" className="ql-field-error mt-3">
-          {fieldErrors.get('lines')}
-        </p>
-      ) : null}
+          {showErrors && fieldErrors.has('lines') ? (
+            <p role="alert" className="ql-field-error mt-3">
+              {fieldErrors.get('lines')}
+            </p>
+          ) : null}
 
-      <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
-        {!isCredit ? (
-          <button type="button" onClick={addLine} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-            <Plus size={15} /> {L('Add line', 'লাইন যোগ')}
-          </button>
-        ) : <span />}
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={onCancel} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-            {L('Cancel', 'বাতিল')}
-          </button>
-          <button type="button" onClick={() => void save()} disabled={loading || loadingOriginal} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
-            <Save size={15} /> {loading ? L('Savingâ€¦', 'সংরক্ষণ হচ্ছে…') : L('Save draft and review', 'খসড়া সংরক্ষণ ও পর্যালোচনা')}
-          </button>
+          <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 py-3 backdrop-blur">
+            {!isCredit ? (
+              <button type="button" onClick={addLine} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
+                <Plus size={15} /> {L('Add line', 'লাইন যোগ')}
+              </button>
+            ) : <span />}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={onCancel} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
+                {L('Cancel', 'বাতিল')}
+              </button>
+              <button type="button" onClick={() => void save()} disabled={loading || loadingOriginal} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
+                <Save size={15} /> {loading ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save draft and review', 'খসড়া সংরক্ষণ ও পর্যালোচনা')}
+              </button>
+            </div>
+          </div>
+          <p className="text-[12px] leading-relaxed text-ink-500">
+            {L(
+              'The draft autosaves to the server after required fields are complete. Tax and document totals are calculated by the server; the review screen shows the authoritative amounts before posting.',
+              'আবশ্যক ঘর পূরণ হলে খসড়া স্বয়ংক্রিয়ভাবে সার্ভারে সংরক্ষিত হয়। কর ও ডকুমেন্টের মোট সার্ভার গণনা করে; পোস্টের আগে পর্যালোচনা স্ক্রিনে চূড়ান্ত পরিমাণ দেখানো হয়।',
+            )}
+          </p>
         </div>
+
+        {/* Right Sticky Inspector Rail */}
+        <aside className="ql-workbench-rail" aria-label={L('Live financial inspector', 'লাইভ আর্থিক পরিদর্শক')}>
+          <CreditLimitBar
+            currentExposurePoisha={customerExposurePoisha}
+            documentPoisha={isCredit ? 0n : liveCalculation.grossPoisha}
+            creditLimitPoisha={liveCalculation.creditLimitPoisha}
+            partyName={selectedCustomer?.nameEn}
+            locale={locale}
+          />
+
+          <TaxWaterfallBar
+            netPoisha={liveCalculation.netPoisha}
+            sdPoisha={liveCalculation.sdPoisha}
+            vatPoisha={liveCalculation.vatPoisha}
+            locale={locale}
+          />
+
+          <BalanceBeamSvg
+            debitPoisha={liveCalculation.grossPoisha}
+            creditPoisha={liveCalculation.netPoisha + liveCalculation.sdPoisha + liveCalculation.vatPoisha}
+            locale={locale}
+          />
+
+          <div className="ql-surface-elevated p-3.5 text-[12px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+                <BookOpen size={13} className="text-ql-brand" />
+                {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
+              </span>
+              <span className="ql-badge ql-badge-neutral text-[10.5px]">
+                {activeDocType === 'CREDIT_NOTE'
+                  ? 'Mushak 6.7'
+                  : activeDocType === 'SALES_QUOTATION' || activeDocType === 'PROFORMA_INVOICE'
+                    ? L('Non-posting Quote', 'কোটেশন')
+                    : 'Mushak 6.3'}
+              </span>
+            </div>
+
+            <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 font-mono text-[11.5px]">
+              {isCredit ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ql-ink">Dr 4100 Sales Return</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(liveCalculation.netPoisha, locale)}
+                    </span>
+                  </div>
+                  {liveCalculation.vatPoisha > 0n ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-ql-ink">Dr 2140 Output VAT Adj.</span>
+                      <span className="font-bold text-ql-ink">
+                        {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                    <span>Cr 1210 Accounts Receivable</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ql-ink">Dr 1210 Accounts Receivable</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                    <span>Cr 4100 Sales Revenue</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(liveCalculation.netPoisha, locale)}
+                    </span>
+                  </div>
+                  {liveCalculation.vatPoisha > 0n ? (
+                    <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                      <span>Cr 2140 Output VAT Payable</span>
+                      <span className="font-bold text-ql-ink">
+                        {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+
+            <p className="mt-2.5 border-t border-ql-border pt-2 text-[11px] italic text-ql-ink-muted">
+              {poishaToWords(liveCalculation.grossPoisha, locale)}
+            </p>
+          </div>
+        </aside>
       </div>
-      <p className="mt-3 text-[12px] leading-relaxed text-ink-500">
-        {L(
-          'The draft autosaves to the server after required fields are complete. Tax and document totals are calculated by the server; the review screen shows the authoritative amounts before posting.',
-          'আবশ্যক ঘর পূরণ হলে খসড়া স্বয়ংক্রিয়ভাবে সার্ভারে সংরক্ষিত হয়। কর ও ডকুমেন্টের মোট সার্ভার গণনা করে; পোস্টের আগে পর্যালোচনা স্ক্রিনে চূড়ান্ত পরিমাণ দেখানো হয়।',
-        )}
-      </p>
     </section>
   );
 }

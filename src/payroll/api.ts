@@ -157,6 +157,31 @@ export interface ComputePayrollPayload {
   }>;
 }
 
+export interface WppfAllocation {
+  id: string;
+  companyId: string;
+  fiscalYearLabel: string;
+  allocationDate: string;
+  netProfitBeforeTaxPoisha: string;
+  totalWppf5PctPoisha: string;
+  participatoryFund80PctPoisha: string;
+  welfareFund10PctPoisha: string;
+  govtWorkersWelfareFoundation10PctPoisha: string;
+  gratuityProvisionPoisha?: string;
+  status: 'DRAFT' | 'POSTED';
+  journalId?: string | null;
+  journalNumber?: string | null;
+  createdAt: string;
+}
+
+export interface CreateWppfAllocationPayload {
+  fiscalYearLabel: string;
+  allocationDate: string;
+  netProfitBeforeTaxPoisha: string;
+  gratuityProvisionPoisha?: string;
+  postToGl?: boolean;
+}
+
 function queryString(query: Record<string, string | number | boolean | undefined | null>): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -232,4 +257,13 @@ export const payrollApi = {
 
   getMfsCsvUrl: (companyId: string, runId: string, provider: 'BKASH' | 'NAGAD' = 'BKASH') =>
     `/api/v1/companies/${companyId}/payroll/runs/${runId}/export/mfs-csv?provider=${provider}`,
+
+  listWppfAllocations: (companyId: string) =>
+    apiRequest<{ allocations: WppfAllocation[] }>(`/companies/${companyId}/payroll/wppf`),
+
+  createWppfAllocation: (companyId: string, payload: CreateWppfAllocationPayload) =>
+    apiRequest<{ allocation: WppfAllocation }>(`/companies/${companyId}/payroll/wppf`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

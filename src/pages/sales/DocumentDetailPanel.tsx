@@ -1,8 +1,13 @@
-import { useCallback, useState } from 'react';
-import { ArrowLeft, CheckCircle2, FileText, Receipt, RotateCcw, Send, ShieldCheck, XCircle } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+import { ArrowLeft, ArrowRightLeft, CheckCircle2, FileText, Printer, Receipt, RotateCcw, Send, ShieldCheck, XCircle } from 'lucide-react';
+import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { salesApi, type SalesDocument } from '../../sales/api';
+import {
+  InstitutionalVoucherModal,
+  type InstitutionalVoucherData,
+} from '../../components/print/InstitutionalVoucherModal';
 import { apiErrorDetails, apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { SALES_INPUT, StatusChip, TaxStateChip, formatDate, newIdempotencyKey, todayIso } from './salesUi';
 
@@ -68,6 +73,8 @@ export function DocumentDetailPanel({
   onNewReceipt: (document: SalesDocument) => void;
 }) {
   const { locale } = usePreferences();
+  const auth = useAuth();
+  const company = auth.activeCompany;
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const snapshot = snapshotOf(document);
   const [busy, setBusy] = useState(false);
@@ -77,6 +84,152 @@ export function DocumentDetailPanel({
   const [reason, setReason] = useState('');
   const [reversalDate, setReversalDate] = useState(todayIso());
   const [notice, setNotice] = useState<string | null>(null);
+  const [voucherOpen, setVoucherOpen] = useState(false);
+
+  const effectiveDocType = document.documentType ?? document.docType;
+  const isDraft = document.status === 'DRAFT';
+  const isApproved = document.status === 'APPROVED';
+  const isPosted = document.status === 'POSTED';
+  const isCredit = effectiveDocType === 'CREDIT_NOTE';
+  const isQuotationOrProforma =
+    effectiveDocType === 'SALES_QUOTATION' || effectiveDocType === 'PROFORMA_INVOICE';
+
+  const convertToInvoice = () =>
+    run(
+      async () => {
+        const res = await salesApi.convertQuotationToInvoice(
+          companyId,
+          document.id,
+          newIdempotencyKey('quote-convert'),
+        );
+        return { document: res.invoice ?? res.document };
+      },
+      L(
+        'Quotation / Proforma converted into a Sales Invoice draft.',
+        'কোটেশন / প্রোফর্মা বিক্রয় চালান খসড়ায় রূপান্তরিত হয়েছে।',
+      ),
+    );
+
+  const voucherData = useMemo<InstitutionalVoucherData>(() => {
+    const glLines = isCredit
+      ? [
+          {
+            accountCode: '4100',
+            accountName: 'Sales Returns & Allowances',
+            memo: document.narrationEn,
+            debitPoisha: document.subtotalPoisha,
+            creditPoisha: '0',
+          },
+          ...(BigInt(document.vatPoisha || '0') > 0n
+            ? [
+                {
+                  accountCode: '2140',
+                  accountName: 'Output VAT Decreasing Adjustment',
+                  memo: `Mushak 6.7 ${document.statutorySerial ?? ''}`.trim(),
+                  debitPoisha: document.vatPoisha,
+                  creditPoisha: '0',
+                },
+              ]
+            : []),
+          {
+            accountCode: '1210',
+            accountName: `Accounts Receivable — ${document.partyNameEn}`,
+            memo: document.creditReason ?? document.narrationEn,
+            debitPoisha: '0',
+            creditPoisha: document.grossPoisha,
+          },
+        ]
+      : [
+          {
+            accountCode: '1210',
+            accountName: `Accounts Receivable — ${document.partyNameEn}`,
+            memo: document.narrationEn,
+            debitPoisha: document.grossPoisha,
+            creditPoisha: '0',
+          },
+          {
+            accountCode: '4100',
+            accountName: 'Sales Revenue',
+            memo: document.narrationEn,
+            debitPoisha: '0',
+            creditPoisha: document.subtotalPoisha,
+          },
+          ...(BigInt(document.vatPoisha || '0') > 0n
+            ? [
+                {
+                  accountCode: '2140',
+                  accountName: 'Output VAT Payable (Mushak 6.3)',
+                  memo: document.statutorySerial ?? 'Mushak 6.3',
+                  debitPoisha: '0',
+                  creditPoisha: document.vatPoisha,
+                },
+              ]
+            : []),
+        ];
+
+    return {
+      kind: isCredit ? 'MUSHAK_6_7' : 'MUSHAK_6_3',
+      companyName: company?.legalName ?? 'Bangladesh Statutory Entity',
+      companyBin: company?.bin ?? null,
+      companyTin: company?.tin ?? null,
+      voucherNo: document.documentNo ?? 'DRAFT',
+      statutorySerial: document.statutorySerial ?? document.documentNo ?? 'DRAFT',
+      date: document.docDate,
+      status: document.status,
+      counterpartyName: document.partyNameEn,
+      counterpartyBin: document.partyBin,
+      counterpartyTin: document.partyTin,
+      narration: document.narrationEn,
+      metadata: [
+        ...(document.originalDocumentNo
+          ? [
+              {
+                labelEn: 'Original Challan No',
+                labelBn: 'মূল চালান নম্বর',
+                value: document.originalDocumentNo,
+              },
+            ]
+          : []),
+        ...(document.creditReason
+          ? [
+              {
+                labelEn: 'Reason for Adjustment',
+                labelBn: 'সমন্বয়ের কারণ',
+                value: document.creditReason,
+              },
+            ]
+          : []),
+        {
+          labelEn: 'Journal Voucher',
+          labelBn: 'জার্নাল ভাউচার',
+          value: document.journalNumber ?? '—',
+        },
+      ],
+      lines: document.lines.map((line) => ({
+        lineNo: line.lineNo,
+        code: line.itemSku,
+        description: line.descriptionEn,
+        unit: line.unit,
+        quantity: line.quantity,
+        unitPricePoisha: line.unitPricePoisha,
+        basePoisha: line.lineBasePoisha,
+        vatRateBps: line.taxRateBps,
+        vatPoisha: line.vatPoisha,
+        totalPoisha: line.grossPoisha,
+      })),
+      glLines,
+      totals: {
+        subtotalPoisha: document.subtotalPoisha,
+        sdPoisha: document.sdPoisha ?? '0',
+        vatPoisha: document.vatPoisha,
+        totalPoisha: document.grossPoisha,
+      },
+      totalPoisha: document.grossPoisha,
+      preparedBy: document.createdByName,
+      checkedBy: document.approvedByName ?? undefined,
+      approvedBy: document.postedByName ?? document.approvedByName ?? undefined,
+    };
+  }, [company, document, isCredit]);
 
   const run = async (action: () => Promise<{ document: SalesDocument }>, success: string) => {
     setBusy(true);
@@ -115,11 +268,6 @@ export function DocumentDetailPanel({
       L('Document approved by a different controller.', 'অন্য নিয়ন্ত্রক ডকুমেন্ট অনুমোদন করেছেন।'),
     );
 
-  const isDraft = document.status === 'DRAFT';
-  const isApproved = document.status === 'APPROVED';
-  const isPosted = document.status === 'POSTED';
-  const isCredit = document.docType === 'CREDIT_NOTE';
-
   return (
     <div className="space-y-4">
       <section className="ql-card p-4 sm:p-5">
@@ -140,6 +288,29 @@ export function DocumentDetailPanel({
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setVoucherOpen(true)}
+              className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+              data-testid="print-sales-voucher-btn"
+            >
+              <Printer size={15} />{' '}
+              {isCredit
+                ? L('Print Official Voucher (Mushak 6.7)', 'অফিসিয়াল ভাউচার প্রিন্ট (মূসক ৬.৭)')
+                : L('Print Official Voucher (Mushak 6.3)', 'অফিসিয়াল ভাউচার প্রিন্ট (মূসক ৬.৩)')}
+            </button>
+            {isQuotationOrProforma && canCreateDraft ? (
+              <button
+                type="button"
+                onClick={() => void convertToInvoice()}
+                disabled={busy}
+                className="ql-btn ql-btn-primary min-h-11 text-[13px]"
+                data-testid="convert-quotation-btn"
+              >
+                <ArrowRightLeft size={15} />{' '}
+                {L('Convert to Sales Invoice', 'বিক্রয় চালানে রূপান্তর করুন')}
+              </button>
+            ) : null}
             {isDraft && canCreateDraft ? (
               <button type="button" onClick={onEdit} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
                 <FileText size={15} /> {L('Edit draft', 'খসড়া সম্পাদনা')}
@@ -403,6 +574,13 @@ export function DocumentDetailPanel({
           </ol>
         )}
       </section>
+
+      <InstitutionalVoucherModal
+        open={voucherOpen}
+        onClose={() => setVoucherOpen(false)}
+        voucher={voucherData}
+        locale={locale}
+      />
     </div>
   );
 }

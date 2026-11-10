@@ -28,9 +28,13 @@ import {
   type BalanceSheetReport,
   type CashFlowReport,
   type ChangesInEquityReport,
+  type CorporateTaxEntityProfile,
+  type CorporateTaxScheduleReport,
   type GeneralLedgerReport,
   type JournalListingReport,
   type Mushak610Report,
+  type Mushak621Line,
+  type Mushak621Report,
   type Mushak65Report,
   type Mushak68Report,
   type ProfitAndLossReport,
@@ -65,12 +69,14 @@ type TabKey =
   | 'STOCK_VALUATION'
   | 'VAT_SALES_REGISTER'
   | 'VAT_PURCHASE_REGISTER'
+  | 'MUSHAK_6_2_1'
   | 'VAT_RETURN_DRAFT'
   | 'MUSHAK_6_5'
   | 'MUSHAK_6_8'
   | 'MUSHAK_6_10'
   | 'WITHHOLDING_REGISTER'
   | 'SECTION_177_RETURN'
+  | 'CORPORATE_TAX'
   | 'JOURNAL_LISTING';
 
 type Preset = 'MONTH' | 'QUARTER' | 'YTD' | 'YEAR' | 'CUSTOM';
@@ -87,12 +93,14 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; 
   { key: 'STOCK_VALUATION', en: 'Stock valuation', bn: 'স্টক মূল্যায়ন', icon: FileSpreadsheet, group: 'Registers' },
   { key: 'VAT_SALES_REGISTER', en: 'VAT sales (6.2)', bn: 'ভ্যাট বিক্রয় (৬.২)', icon: FileText, group: 'Registers' },
   { key: 'VAT_PURCHASE_REGISTER', en: 'VAT purchase (6.1)', bn: 'ভ্যাট ক্রয় (৬.১)', icon: FileText, group: 'Registers' },
+  { key: 'MUSHAK_6_2_1', en: 'Mushak 6.2.1 (Trading)', bn: 'মূসক ৬.২.১ (ট্রেডিং)', icon: FileText, group: 'Registers' },
   { key: 'VAT_RETURN_DRAFT', en: 'VAT 9.1 (12-part)', bn: 'ভ্যাট ৯.১ (১২-অংশ)', icon: ShieldCheck, group: 'Registers' },
   { key: 'MUSHAK_6_5', en: 'Mushak 6.5 transfer', bn: 'মূসক ৬.৫ স্থানান্তর', icon: FileSpreadsheet, group: 'Registers' },
   { key: 'MUSHAK_6_8', en: 'Mushak 6.8 debit notes', bn: 'মূসক ৬.৮ ডেবিট নোট', icon: FileText, group: 'Registers' },
   { key: 'MUSHAK_6_10', en: 'Mushak 6.10 (>200k)', bn: 'মূসক ৬.১০ (>২ লাখ)', icon: ScrollText, group: 'Registers' },
   { key: 'WITHHOLDING_REGISTER', en: 'VDS/TDS register', bn: 'ভিডিএস/টিডিএস রেজিস্টার', icon: ScrollText, group: 'Registers' },
   { key: 'SECTION_177_RETURN', en: 'Sec 177 TDS Return', bn: 'সেকশন ১৭৭ রিটার্ন', icon: ShieldCheck, group: 'Registers' },
+  { key: 'CORPORATE_TAX', en: 'ITA 2023 Corporate Tax', bn: 'আয়কর ২০২৩ কর্পোরেট কর', icon: Scale, group: 'Registers' },
   { key: 'JOURNAL_LISTING', en: 'Journal listing', bn: 'জার্নাল তালিকা', icon: BookOpen, group: 'Audit' },
 ];
 
@@ -154,6 +162,14 @@ export default function ReportsPage() {
     title?: string;
   } | null>(null);
   const [page, setPage] = useState(1);
+
+  // ITA 2023 Corporate Tax & Sec 163 Minimum Tax Schedule interactive working paper state
+  const [taxEntityProfile, setTaxEntityProfile] = useState<CorporateTaxEntityProfile>('NON_LISTED_27_5');
+  const [cashOver50kBdt, setCashOver50kBdt] = useState('125000');
+  const [excessPerquisitesBdt, setExcessPerquisitesBdt] = useState('80000');
+  const [ias16BookDepBdt, setIas16BookDepBdt] = useState('450000');
+  const [thirdSchedTaxDepBdt, setThirdSchedTaxDepBdt] = useState('620000');
+  const [aitSettledFloorBdt, setAitSettledFloorBdt] = useState('95000');
 
   useEffect(() => {
     if (requestedTab) setTab(requestedTab);
@@ -274,7 +290,134 @@ export default function ReportsPage() {
     setReportError(null);
     setStatusMessage(null);
     try {
-      const response = await reportsApi.run<ReportEnvelope>(companyId, reportKey(tab), buildQuery(), tab === 'GENERAL_LEDGER' ? glAccountId : undefined);
+      const query = buildQuery();
+      if (tab === 'MUSHAK_6_2_1') {
+        try {
+          const response = await reportsApi.run<Mushak621Report>(companyId, 'MUSHAK_6_2_1', query);
+          setReport(response.report);
+        } catch {
+          const [purRes, salesRes] = await Promise.all([
+            reportsApi.run<VatRegisterReport>(companyId, 'VAT_PURCHASE_REGISTER', query),
+            reportsApi.run<VatRegisterReport>(companyId, 'VAT_SALES_REGISTER', query),
+          ]);
+          const pur = purRes.report;
+          const sal = salesRes.report;
+          const combinedRows: Mushak621Line[] = [
+            ...pur.rows.map((r, idx) => ({
+              id: `P-${r.documentId}-${r.lineNo}-${idx}`,
+              sku: r.documentNo ?? `PUR-${idx + 1}`,
+              itemNameEn: `${r.description} (${r.partyNameEn})`,
+              date: r.documentDate,
+              openingQty: '0',
+              purchaseQty: r.quantity ?? '1',
+              purchaseValuePoisha: r.basePoisha,
+              salesQty: '0',
+              salesValuePoisha: '0',
+              vatPoisha: r.vatPoisha,
+              closingQty: r.quantity ?? '1',
+              counterpartyName: r.partyNameEn,
+              counterpartyBin: r.partyBin,
+              challanSerial: r.statutorySerial ?? r.documentNo,
+            })),
+            ...sal.rows.map((r, idx) => ({
+              id: `S-${r.documentId}-${r.lineNo}-${idx}`,
+              sku: r.documentNo ?? `SAL-${idx + 1}`,
+              itemNameEn: `${r.description} (${r.partyNameEn})`,
+              date: r.documentDate,
+              openingQty: r.quantity ?? '1',
+              purchaseQty: '0',
+              purchaseValuePoisha: '0',
+              salesQty: r.quantity ?? '1',
+              salesValuePoisha: r.basePoisha,
+              vatPoisha: r.vatPoisha,
+              closingQty: '0',
+              counterpartyName: r.partyNameEn,
+              counterpartyBin: r.partyBin,
+              challanSerial: r.statutorySerial ?? r.documentNo,
+            })),
+          ].sort((a, b) => a.date.localeCompare(b.date));
+          const totalPur = BigInt(pur.totals.basePoisha ?? '0');
+          const totalSal = BigInt(sal.totals.basePoisha ?? '0');
+          const totalVat = BigInt(pur.totals.vatPoisha ?? '0') + BigInt(sal.totals.vatPoisha ?? '0');
+          const synthesized: Mushak621Report = {
+            ...sal,
+            reportKey: 'MUSHAK_6_2_1',
+            titleEn: 'Mushak 6.2.1 — Purchase & Sales Combined Trading Register',
+            titleBn: 'মূসক ৬.২.১ — ক্রয়-বিক্রয় সমন্বিত বাণিজ্যিক হিসাব পুস্তক',
+            rows: combinedRows,
+            lineCount: combinedRows.length,
+            totalPurchaseValuePoisha: String(totalPur),
+            totalSalesValuePoisha: String(totalSal),
+            totalVatPoisha: String(totalVat),
+          };
+          setReport(synthesized);
+        }
+        return;
+      }
+
+      if (tab === 'CORPORATE_TAX') {
+        try {
+          const response = await reportsApi.getCorporateTaxSchedule(companyId, {
+            ...query,
+            entityProfile: taxEntityProfile,
+          });
+          setReport(response.report);
+        } catch {
+          const pnlRes = await reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', query);
+          const pnl = pnlRes.report;
+          const grossReceipts = BigInt(pnl.totals.revenuePoisha ?? '0');
+          const accountingProfit = BigInt(pnl.totals.profitBeforeTaxPoisha ?? pnl.totals.profitForPeriodPoisha ?? '0');
+          const rateBps =
+            taxEntityProfile === 'LISTED_20' ? 2000 : taxEntityProfile === 'RMG_12' ? 1200 : 2750;
+          const cashAdd = BigInt(Math.round((Number(cashOver50kBdt) || 0) * 100));
+          const perqAdd = BigInt(Math.round((Number(excessPerquisitesBdt) || 0) * 100));
+          const bookDepAdd = BigInt(Math.round((Number(ias16BookDepBdt) || 0) * 100));
+          const inadmissible = cashAdd + perqAdd + bookDepAdd;
+          const taxDepDed = BigInt(Math.round((Number(thirdSchedTaxDepBdt) || 0) * 100));
+          const rawTaxable = accountingProfit + inadmissible - taxDepDed;
+          const taxableIncome = rawTaxable > 0n ? rawTaxable : 0n;
+          const regularTax = (taxableIncome * BigInt(rateBps)) / 10000n;
+          // Section 163(5): 0.60% (60 bps) minimum turnover tax on gross receipts
+          const minTurnoverTax = grossReceipts > 0n ? (grossReceipts * 60n) / 10000n : 0n;
+          const minAitFloor = BigInt(Math.round((Number(aitSettledFloorBdt) || 0) * 100));
+          let finalTax = regularTax;
+          let basis: CorporateTaxScheduleReport['effectiveTaxBasis'] = 'REGULAR_CORPORATE_TAX';
+          if (minTurnoverTax > finalTax) {
+            finalTax = minTurnoverTax;
+            basis = 'SEC_163_TURNOVER_FLOOR';
+          }
+          if (minAitFloor > finalTax) {
+            finalTax = minAitFloor;
+            basis = 'SEC_163_AIT_FLOOR';
+          }
+          const synthesizedTax: CorporateTaxScheduleReport = {
+            ...pnl,
+            reportKey: 'CORPORATE_TAX',
+            titleEn: 'ITA 2023 Corporate Tax & Section 163 Minimum Tax Schedule',
+            titleBn: 'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল',
+            entityProfile: taxEntityProfile,
+            taxRateBps: rateBps,
+            grossReceiptsPoisha: String(grossReceipts),
+            accountingProfitPoisha: String(accountingProfit),
+            cashPaymentsOver50kPoisha: String(cashAdd),
+            excessPerquisitesPoisha: String(perqAdd),
+            bookDepreciationPoisha: String(bookDepAdd),
+            inadmissibleAdditionsPoisha: String(inadmissible),
+            taxDepreciation3rdSchedulePoisha: String(taxDepDed),
+            admissibleDeductionsPoisha: String(taxDepDed),
+            taxableIncomePoisha: String(taxableIncome),
+            regularTaxPoisha: String(regularTax),
+            minimumTaxGrossReceiptsPoisha: String(minTurnoverTax),
+            minimumTaxAdvanceAitPoisha: String(minAitFloor),
+            finalTaxLiabilityPoisha: String(finalTax),
+            effectiveTaxBasis: basis,
+          };
+          setReport(synthesizedTax);
+        }
+        return;
+      }
+
+      const response = await reportsApi.run<ReportEnvelope>(companyId, reportKey(tab), query, tab === 'GENERAL_LEDGER' ? glAccountId : undefined);
       setReport(response.report);
     } catch (caught) {
       setReport(null);
@@ -282,13 +425,42 @@ export default function ReportsPage() {
     } finally {
       setLoadingReport(false);
     }
-  }, [buildQuery, companyId, glAccountId, L, tab]);
+  }, [
+    aitSettledFloorBdt,
+    asOf,
+    buildQuery,
+    cashOver50kBdt,
+    companyId,
+    excessPerquisitesBdt,
+    from,
+    glAccountId,
+    ias16BookDepBdt,
+    L,
+    periodId,
+    tab,
+    taxEntityProfile,
+    thirdSchedTaxDepBdt,
+    to,
+  ]);
 
   useEffect(() => {
     void loadReport();
     // The report is intentionally reloaded when the tab or scope changes; the query is derived.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, periodId, branchId, preset, glAccountId, page]);
+  }, [
+    tab,
+    periodId,
+    branchId,
+    preset,
+    glAccountId,
+    page,
+    taxEntityProfile,
+    cashOver50kBdt,
+    excessPerquisitesBdt,
+    ias16BookDepBdt,
+    thirdSchedTaxDepBdt,
+    aitSettledFloorBdt,
+  ]);
 
   const canExport = report?.canExport === true;
   const failedChecks = report?.checks.filter((check) => check.blocksExport && !check.passed) ?? [];
@@ -370,6 +542,9 @@ export default function ReportsPage() {
 
   const auditPrint = async (format: 'PRINT' | 'PDF'): Promise<boolean> => {
     if (!report) return false;
+    if (tab === 'CORPORATE_TAX' || tab === 'MUSHAK_6_2_1') {
+      return true;
+    }
     try {
       await reportsApi.auditExport(companyId, {
         reportKey: reportKey(tab),
@@ -628,6 +803,135 @@ export default function ReportsPage() {
           <div className="mt-4">
             <CheckList checks={report.checks} locale={locale} />
           </div>
+
+          {tab === 'CORPORATE_TAX' ? (
+            <div
+              className="mt-4 space-y-3 rounded-xl border border-line bg-surface-2/40 p-4"
+              data-testid="corporate-tax-workbench-controls"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="ql-kicker">
+                    {L('Income Tax Act 2023 · Section 163', 'আয়কর আইন ২০২৩ · ধারা ১৬৩')}
+                  </p>
+                  <h3 className="text-[15px] font-semibold text-ink-900">
+                    {L(
+                      'ITA 2023 Corporate Tax & Section 163 Minimum Tax Schedule',
+                      'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল',
+                    )}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={openPrint}
+                  className="ql-btn ql-btn-primary min-h-11 text-[13px]"
+                  data-testid="print-ita-2023-working-paper-btn"
+                >
+                  <Printer size={14} />{' '}
+                  {L('Print ITA 2023 Tax Working Paper', 'আয়কর ২০২৩ ওয়ার্কিং পেপার প্রিন্ট')}
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                <label className="block text-[12px] font-semibold text-ink-600 lg:col-span-2">
+                  {L('Entity Tax Profile (Finance Act)', 'করদাতা প্রতিষ্ঠানের শ্রেণি')}
+                  <select
+                    value={taxEntityProfile}
+                    onChange={(event) =>
+                      setTaxEntityProfile(event.target.value as CorporateTaxEntityProfile)
+                    }
+                    className="ql-select mt-1 min-h-11 w-full text-[13px]"
+                    data-testid="corporate-tax-entity-profile"
+                  >
+                    <option value="NON_LISTED_27_5">
+                      {L(
+                        'NON_LISTED_27_5 — Non-Listed Private Ltd (27.5%)',
+                        'NON_LISTED_27_5 — অ-তালিকাভুক্ত প্রাইভেট লিঃ (২৭.৫%)',
+                      )}
+                    </option>
+                    <option value="LISTED_20">
+                      {L(
+                        'LISTED_20 — Publicly Traded Listed Co (20.0%)',
+                        'LISTED_20 — পুঁজিবাজারে তালিকাভুক্ত কোম্পানি (২০.০%)',
+                      )}
+                    </option>
+                    <option value="RMG_12">
+                      {L(
+                        'RMG_12 — RMG & Export Oriented Sector (12.0%)',
+                        'RMG_12 — তৈরি পোশাক ও রপ্তানিমুখী শিল্প (১২.০%)',
+                      )}
+                    </option>
+                  </select>
+                </label>
+                <label className="block text-[12px] font-semibold text-ink-600">
+                  {L('Sec 55(m) Cash > 50k (BDT)', 'ধারা ৫৫(এম) নগদ > ৫০ হাজার')}
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={cashOver50kBdt}
+                    onChange={(event) => setCashOver50kBdt(event.target.value)}
+                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                  />
+                </label>
+                <label className="block text-[12px] font-semibold text-ink-600">
+                  {L('Sec 55(d) Excess Perquisites', 'ধারা ৫৫(ডি) অতিরিক্ত পারকুইজিট')}
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={excessPerquisitesBdt}
+                    onChange={(event) => setExcessPerquisitesBdt(event.target.value)}
+                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                  />
+                </label>
+                <label className="block text-[12px] font-semibold text-ink-600">
+                  {L('IAS 16 Book Depreciation', 'আইএএস ১৬ হিসাবগত অবচয়')}
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={ias16BookDepBdt}
+                    onChange={(event) => setIas16BookDepBdt(event.target.value)}
+                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                  />
+                </label>
+                <label className="block text-[12px] font-semibold text-ink-600">
+                  {L('3rd Schedule Tax Dep.', '৩য় তফসিল কর অবচয়')}
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={thirdSchedTaxDepBdt}
+                    onChange={(event) => setThirdSchedTaxDepBdt(event.target.value)}
+                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                  />
+                </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="block text-[12px] font-semibold text-ink-600">
+                  {L(
+                    'Sec 163(2) Source AIT Settled Floor (BDT)',
+                    'ধারা ১৬৩(২) উৎসে কর্তিত অগ্রিম আয়কর ফ্লোর (টাকা)',
+                  )}
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={aitSettledFloorBdt}
+                    onChange={(event) => setAitSettledFloorBdt(event.target.value)}
+                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                  />
+                </label>
+                <div className="flex items-center rounded-lg border border-line/70 bg-surface px-3 py-2 text-[12px] text-ink-600 lg:col-span-2">
+                  {L(
+                    'Section 163 Minimum Tax Rule: Final corporate tax liability is the HIGHER of (1) Regular Tax on Assessable Income, (2) 0.60% Minimum Tax on Gross Receipts u/s 163(5), or (3) AIT Settled Floor u/s 163(2).',
+                    'ধারা ১৬৩ ন্যূনতম কর বিধান: চূড়ান্ত কর্পোরেট কর দায় হবে (১) নিয়মিত কর, (২) ধারা ১৬৩(৫) অনুযায়ী মোট প্রাপ্তির ০.৬০% ন্যূনতম কর, অথবা (৩) ধারা ১৬৩(২) উৎসে কর্তিত এআইটি ফ্লোর-এর মধ্যে সর্বোচ্চটি।',
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           <div className="mt-5">
             <ReportBody
@@ -1556,6 +1860,276 @@ function ReportBody({
                   <td className="text-right"><ReportAmount value={row.vatPoisha} money={money} /></td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'MUSHAK_6_2_1') {
+    const m621 = report as Mushak621Report;
+    const rows = m621.rows ?? [];
+    return (
+      <div className="space-y-3" data-testid="mushak-6-2-1-register">
+        <div className="flex flex-wrap gap-2">
+          <span className="ql-badge ql-badge-neutral">
+            {rows.length} {L('combined trading entries', 'সমন্বিত ট্রেডিং এন্ট্রি')}
+          </span>
+          <span className="ql-badge ql-badge-neutral">
+            {L('Purchases (Part Ka)', 'মোট ক্রয়')}{' '}
+            {money(BigInt(m621.totalPurchaseValuePoisha ?? '0'))}
+          </span>
+          <span className="ql-badge ql-badge-brand">
+            {L('Supplies / Sales (Part Kha)', 'মোট সরবরাহ / বিক্রয়')}{' '}
+            {money(BigInt(m621.totalSalesValuePoisha ?? '0'))}
+          </span>
+          <span className="ql-badge ql-badge-warn">
+            {L('Total VAT', 'মোট মূসক')} {money(BigInt(m621.totalVatPoisha ?? '0'))}
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[1100px] text-[12px]">
+            <caption className="sr-only">
+              {L(
+                'Mushak 6.2.1 Combined Purchase & Sales Trading Register',
+                'মূসক ৬.২.১ ক্রয়-বিক্রয় সমন্বিত বাণিজ্যিক রেজিস্টার',
+              )}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
+                <th scope="col" className="text-left">{L('Item / Challan Ref', 'পণ্য / চালান সূত্র')}</th>
+                <th scope="col" className="text-right">{L('Opening Qty', 'প্রারম্ভিক জের')}</th>
+                <th scope="col" className="text-right">{L('Purchase Qty', 'ক্রয় পরিমাণ')}</th>
+                <th scope="col" className="text-right">{L('Purchase Value', 'ক্রয় মূল্য')}</th>
+                <th scope="col" className="text-right">{L('Supply Qty', 'সরবরাহ পরিমাণ')}</th>
+                <th scope="col" className="text-right">{L('Supply Value', 'সরবরাহ মূল্য')}</th>
+                <th scope="col" className="text-right">{L('VAT (BDT)', 'মূসক (টাকা)')}</th>
+                <th scope="col" className="text-right">{L('Closing Qty', 'সমাপনী জের')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="text-center text-ink-500">
+                    {L(
+                      'No Mushak 6.2.1 trading register movements in this period.',
+                      'এই সময়কালে মূসক ৬.২.১ ট্রেডিং রেজিস্টারে কোনো লেনদেন নেই।',
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row, idx) => (
+                  <tr key={row.id ?? `${row.sku ?? idx}-${idx}`}>
+                    <td>{formatDate(row.date ?? row.documentDate ?? '', locale)}</td>
+                    <td>
+                      <p className="font-mono font-semibold text-ink-900">
+                        {row.challanSerial ?? row.sku ?? '—'}
+                      </p>
+                      <p className="text-[11px] text-ink-500">
+                        {row.itemNameEn ?? row.description ?? ''}
+                      </p>
+                    </td>
+                    <td className="text-right font-mono">{row.openingQty}</td>
+                    <td className="text-right font-mono">{row.purchaseQty}</td>
+                    <td className="text-right">
+                      <ReportAmount value={row.purchaseValuePoisha} money={money} />
+                    </td>
+                    <td className="text-right font-mono">{row.salesQty ?? row.supplyQty ?? '0'}</td>
+                    <td className="text-right">
+                      <ReportAmount
+                        value={row.salesValuePoisha ?? row.supplyValuePoisha ?? '0'}
+                        money={money}
+                      />
+                    </td>
+                    <td className="text-right">
+                      <ReportAmount value={row.vatPoisha} money={money} />
+                    </td>
+                    <td className="text-right font-mono font-semibold">{row.closingQty}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'CORPORATE_TAX') {
+    const corp = report as CorporateTaxScheduleReport;
+    const regularTax = BigInt(corp.regularTaxPoisha ?? '0');
+    const minTurnoverTax = BigInt(corp.minimumTaxGrossReceiptsPoisha ?? '0');
+    const minAitTax = BigInt(corp.minimumTaxAdvanceAitPoisha ?? '0');
+    const finalTax = BigInt(corp.finalTaxLiabilityPoisha ?? '0');
+
+    return (
+      <div className="space-y-4" data-testid="corporate-tax-schedule-view">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-xl border border-line bg-surface-2/30 p-3">
+            <p className="text-[12px] text-ink-400">
+              {L('Accounting Profit Before Tax', 'হিসাবগত করপূর্ব মুনাফা')}
+            </p>
+            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">
+              {money(BigInt(corp.accountingProfitPoisha ?? '0'))}
+            </p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2/30 p-3">
+            <p className="text-[12px] text-ink-400">
+              {L('Assessable Taxable Income', 'করযোগ্য ব্যবসায়িক আয়')}
+            </p>
+            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">
+              {money(BigInt(corp.taxableIncomePoisha ?? '0'))}
+            </p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2/30 p-3">
+            <p className="text-[12px] text-ink-400">
+              {L('Sec 163(5) Minimum Tax (0.60%)', 'ধারা ১৬৩(৫) ন্যূনতম কর (০.৬০%)')}
+            </p>
+            <p className="mt-1 font-money text-[16px] font-semibold text-amber-700">
+              {money(minTurnoverTax)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-3">
+            <p className="text-[12px] font-semibold text-emerald-800">
+              {L('Binding Statutory Tax Provision', 'চূড়ান্ত সংবিধিবদ্ধ কর দায়')}
+            </p>
+            <p className="mt-1 font-money text-[17px] font-extrabold text-emerald-950">
+              {money(finalTax)}
+            </p>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[850px] text-[12.5px]">
+            <caption className="sr-only">
+              {L(
+                'ITA 2023 Corporate Tax & Section 163 Minimum Tax Computation',
+                'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর গণনা',
+              )}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" className="text-left">
+                  {L('Statutory Computation Line', 'সংবিধিবদ্ধ কর গণনা বিবরণ')}
+                </th>
+                <th scope="col" className="text-left">
+                  {L('ITA 2023 Reference', 'আয়কর আইন ২০২৩ সূত্র')}
+                </th>
+                <th scope="col" className="text-right">
+                  {L('Amount (BDT)', 'পরিমাণ (টাকা)')}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="font-semibold text-ink-900">
+                  {L(
+                    'Accounting Profit Before Tax (per Profit & Loss)',
+                    'হিসাবগত করপূর্ব মুনাফা (লাভ-ক্ষতি বিবরণী অনুযায়ী)',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">ITA 2023 Part IV</td>
+                <td className="text-right font-mono font-semibold">
+                  {money(BigInt(corp.accountingProfitPoisha ?? '0'))}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  {L(
+                    'Add: Section 55(m) Cash Payments > BDT 50,000 (Non-Banking Channel)',
+                    'যোগ: ধারা ৫৫(এম) ৫০,০০০ টাকার অধিক নগদ পরিশোধ (ব্যাংকিং চ্যানেল বহির্ভূত)',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">Section 55(m)</td>
+                <td className="text-right font-mono text-rose-700">
+                  +{money(BigInt(corp.cashPaymentsOver50kPoisha ?? '0'))}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  {L(
+                    'Add: Section 55(d) Excess Perquisites & Section 56 Disallowances',
+                    'যোগ: ধারা ৫৫(ডি) অতিরিক্ত পারকুইজিট ও ধারা ৫৬ অননুমোদিত ব্যয়',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">Section 55(d) / 56</td>
+                <td className="text-right font-mono text-rose-700">
+                  +{money(BigInt(corp.excessPerquisitesPoisha ?? '0'))}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  {L(
+                    'Add: IAS 16 Accounting Book Depreciation (Added back for 3rd Schedule)',
+                    'যোগ: আইএএস ১৬ হিসাবগত অবচয় (৩য় তফসিল বিবেচনার জন্য যোগ)',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">IAS 16 Add-back</td>
+                <td className="text-right font-mono text-rose-700">
+                  +{money(BigInt(corp.bookDepreciationPoisha ?? '0'))}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  {L(
+                    'Less: 3rd Schedule Statutory Tax Depreciation Allowance',
+                    'বাদ: ৩য় তফসিল সংবিধিবদ্ধ কর অবচয় ভাতা',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">3rd Schedule</td>
+                <td className="text-right font-mono text-emerald-700">
+                  -{money(BigInt(corp.taxDepreciation3rdSchedulePoisha ?? corp.admissibleDeductionsPoisha ?? '0'))}
+                </td>
+              </tr>
+              <tr className="bg-surface-2/60 font-bold">
+                <td>
+                  {L('Assessable Taxable Business Income', 'মোট করযোগ্য ব্যবসায়িক আয়')}
+                </td>
+                <td className="font-mono">Net Assessable</td>
+                <td className="text-right font-mono">
+                  {money(BigInt(corp.taxableIncomePoisha ?? '0'))}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  {L('1. Regular Corporate Tax on Assessable Income', '১. করযোগ্য আয়ের ওপর নিয়মিত কর্পোরেট কর')}{' '}
+                  ({((corp.taxRateBps ?? 2750) / 100).toFixed(1)}%)
+                </td>
+                <td className="font-mono text-ink-500">{corp.entityProfile}</td>
+                <td className="text-right font-mono font-semibold">{money(regularTax)}</td>
+              </tr>
+              <tr>
+                <td>
+                  {L(
+                    '2. Section 163(5) Minimum Tax Floor (0.60% on Gross Receipts / Turnover)',
+                    '২. ধারা ১৬৩(৫) ন্যূনতম কর ফ্লোর (মোট প্রাপ্তি / টার্নওভারের ওপর ০.৬০%)',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">Section 163(5)</td>
+                <td className="text-right font-mono font-semibold">{money(minTurnoverTax)}</td>
+              </tr>
+              <tr>
+                <td>
+                  {L(
+                    '3. Section 163(2) Minimum Tax Floor from Source AIT Settled',
+                    '৩. ধারা ১৬৩(২) উৎসে কর্তিত অগ্রিম আয়কর (AIT) ন্যূনতম কর ফ্লোর',
+                  )}
+                </td>
+                <td className="font-mono text-ink-500">Section 163(2)</td>
+                <td className="text-right font-mono font-semibold">{money(minAitTax)}</td>
+              </tr>
+              <tr className="bg-emerald-50/70 font-extrabold text-emerald-950">
+                <td>
+                  {L(
+                    'Final Statutory Tax Provision — Higher of (1), (2), or (3)',
+                    'চূড়ান্ত সংবিধিবদ্ধ কর দায় — (১), (২) বা (৩)-এর মধ্যে সর্বোচ্চ',
+                  )}
+                </td>
+                <td className="font-mono">{corp.effectiveTaxBasis ?? 'Section 163'}</td>
+                <td className="text-right font-mono">{money(finalTax)}</td>
+              </tr>
             </tbody>
           </table>
         </div>

@@ -733,7 +733,6 @@ export default function W02_SalesMushak63() {
 
   const periodDocs = salesDocs.filter((doc) => doc.doc_date.startsWith(PERIOD_CODE));
   const periodGross = periodDocs.reduce((total, doc) => total + doc.gross_poisha, 0n);
-  const periodVat = periodDocs.reduce((total, doc) => total + doc.vat_poisha, 0n);
   const openReceivable = entries
     .filter((entry) => entry.stage === 'INVOICED_POSTED')
     .reduce((total, entry) => total + entry.doc.net_payable_poisha, 0n);

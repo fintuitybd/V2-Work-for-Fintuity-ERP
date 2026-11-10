@@ -46,7 +46,7 @@ export function WithholdingReturnPage() {
     try {
       const response = await reportsApi.getSection177(companyId, { period: taxPeriod });
       setReturnData(response.return);
-    } catch (caught: unknown) {
+    } catch {
       // 404 is normal if return hasn't been generated yet
       setReturnData(null);
     } finally {

@@ -165,7 +165,7 @@ export default function W07_MassImportExportStudio() {
 
   const simulation = useMemo<ImportSimulation | null>(
     () => (rawRows ? vault.simulateRows(rawRows, pipeline) : null),
-    [rawRows, pipeline, vault.simulateRows],
+    [rawRows, pipeline, vault],
   );
 
   const blockedRows = useMemo(
@@ -186,7 +186,7 @@ export default function W07_MassImportExportStudio() {
 
   const commitSimulation = useMemo<ImportSimulation | null>(
     () => (rawRows && commitRows.length > 0 ? vault.simulateRows(commitRows, pipeline) : null),
-    [rawRows, commitRows, pipeline, vault.simulateRows],
+    [rawRows, commitRows, pipeline, vault],
   );
 
   const resetBatch = (): void => {

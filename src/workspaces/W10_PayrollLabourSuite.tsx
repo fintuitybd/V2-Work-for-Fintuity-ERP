@@ -6,7 +6,7 @@
 // Every figure is BigInt poisha; the employer-cost bridge proves the accrual before it is posted as
 // one balanced journal, and the payment file leaves as BEFTN or bKash bulk `.xlsx`.
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Banknote,
@@ -95,7 +95,7 @@ export default function W10_PayrollLabourSuite() {
   const periodLabel = monthYearLabel(`${periodCode}-01`, locale);
   const postingOpen = !period || period.status === 'OPEN';
 
-  const hoursKey = (row: PayrollEmployeeRow): string => `${periodCode}:${row.employee_id}`;
+  const hoursKey = useCallback((row: PayrollEmployeeRow): string => `${periodCode}:${row.employee_id}`, [periodCode]);
 
   const computedRows = useMemo<PayrollEmployeeRow[]>(() => {
     return rows.map((row) => {
@@ -121,7 +121,7 @@ export default function W10_PayrollLabourSuite() {
         net_poisha: net,
       };
     });
-  }, [rows, otHours, includeFestival, periodCode]);
+  }, [rows, otHours, includeFestival, hoursKey]);
 
   const totals = useMemo(() => {
     const sum = (pick: (row: PayrollEmployeeRow) => bigint): bigint =>
@@ -158,7 +158,7 @@ export default function W10_PayrollLabourSuite() {
       net,
       overtimeHours,
     };
-  }, [computedRows, otHours, periodCode]);
+  }, [computedRows, otHours, hoursKey]);
 
   const profitBeforeTax = statements.profit_or_loss.profit_before_tax_poisha;
   const wppfAnnual = profitBeforeTax > 0n ? applyRateBps(profitBeforeTax, WPPF_RATE_BPS) : 0n;

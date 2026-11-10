@@ -62,7 +62,7 @@ const SECTION_TITLES = {
   financing: { en: 'Financing activities', bn: 'অর্থায়ন কার্যক্রম' },
 } as const;
 
-export function resolveNoteRef(accountCode?: string | null, accountType?: string, subCategory?: string): string {
+export function resolveNoteRef(accountCode?: string | null, _accountType?: string, _subCategory?: string): string {
   if (!accountCode) return '';
   const code = accountCode.trim();
   if (code.startsWith('153')) return 'Note 5';

@@ -23,7 +23,6 @@ import {
   ArrowLeft,
   Boxes,
   Building2,
-  CalendarDays,
   FileCheck2,
   Printer,
   ReceiptText,
@@ -150,7 +149,7 @@ export function StatutoryPrintModal({
   mushak43,
   periodCode,
   onModeChange,
-  className = '',
+  className: _className = '',
 }: StatutoryPrintModalProps) {
   const vault = useVault();
   const { money, locale, tenant, parties, items, periods, challans, commercialDocs } = vault;
@@ -1215,8 +1214,8 @@ function Mushak91Sheets({
   ctx,
   docs,
   period,
-  statements,
-  cashLimit,
+  statements: _statements,
+  cashLimit: _cashLimit,
   journals,
   certificates,
 }: {

@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -112,7 +112,7 @@ export function LedgerLensModal({
     setReason('');
     setFeedback(null);
     setReversing(false);
-  }, [journalId, initialTab]);
+  }, [journal, journalId, initialTab]);
 
   useEffect(() => {
     if (!isOpen) return undefined;

@@ -1927,6 +1927,125 @@ export async function applyPurchaseStockReceipt(
   return movementIds;
 }
 
+export async function planPurchaseDebitNoteStockReturn(
+  client: PoolClient,
+  companyId: string,
+  lines: readonly PurchaseStockReceiptLineInput[],
+): Promise<PurchaseStockReceiptPlan> {
+  if (lines.length === 0) return { lines: [], totalValuePoisha: 0n };
+  const itemCache = new Map<string, ItemRow>();
+  const warehouseCache = new Map<string, WarehouseRow>();
+  const accountCache = new Map<string, string>();
+  const balanceKeys = [...new Set(lines.map((line) => `${line.itemId}|${line.warehouseId}`))].sort();
+  const balances = new Map<string, BalanceState>();
+  for (const key of balanceKeys) {
+    const [itemId, warehouseId] = key.split('|');
+    balances.set(key, await lockBalance(client, companyId, itemId!, warehouseId!));
+  }
+
+  const planLines: PurchaseStockReceiptPlanLine[] = [];
+  let totalValuePoisha = 0n;
+  for (const line of lines) {
+    if (line.quantity <= 0n || line.valuePoisha < 0n) {
+      throw new AppError(
+        400,
+        'PURCHASE_STOCK_VALUE_INVALID',
+        'A purchase debit note stock line needs a positive quantity and non-negative value.',
+      );
+    }
+    let item = itemCache.get(line.itemId);
+    if (!item) {
+      item = await loadItem(client, companyId, line.itemId, false);
+      itemCache.set(item.id, item);
+    }
+    let warehouse = warehouseCache.get(line.warehouseId);
+    if (!warehouse) {
+      warehouse = await loadWarehouse(client, companyId, line.warehouseId, false);
+      warehouseCache.set(warehouse.id, warehouse);
+    }
+    let inventoryAccountId = accountCache.get(item.id);
+    if (!inventoryAccountId) {
+      const stockAccounts = await loadStockAccounts(client, companyId, item);
+      inventoryAccountId = stockAccounts.inventory.id;
+      accountCache.set(item.id, inventoryAccountId);
+    }
+    const key = `${item.id}|${warehouse.id}`;
+    const balance = balances.get(key)!;
+    if (line.quantity > balance.quantity) {
+      throw insufficientStockError(item, warehouse, balance, line.quantity);
+    }
+    const deductedValue = line.valuePoisha > balance.valuePoisha ? balance.valuePoisha : line.valuePoisha;
+    const after: BalanceState = {
+      quantity: balance.quantity - line.quantity,
+      valuePoisha: balance.valuePoisha - deductedValue,
+    };
+    balances.set(key, after);
+    totalValuePoisha += deductedValue;
+    planLines.push({
+      lineId: line.lineId,
+      itemId: item.id,
+      warehouseId: warehouse.id,
+      itemSku: item.sku,
+      itemName: item.name_en,
+      unit: item.unit,
+      inventoryAccountId,
+      quantity: line.quantity,
+      unitCostPoisha: impliedUnitCostPoisha(line.quantity, deductedValue),
+      valuePoisha: deductedValue,
+      balanceAfterQuantity: after.quantity,
+      balanceAfterValuePoisha: after.valuePoisha,
+    });
+  }
+  return { lines: planLines, totalValuePoisha };
+}
+
+export async function applyPurchaseDebitNoteStockReturn(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    documentId: string;
+    documentNo: string;
+    date: string;
+    journalId: string;
+    actorUserId: string;
+    plan: PurchaseStockReceiptPlan;
+  },
+): Promise<Map<string, string>> {
+  const movementIds = new Map<string, string>();
+  for (const [index, line] of input.plan.lines.entries()) {
+    const movementId = randomUUID();
+    await insertMovement(client, {
+      id: movementId,
+      companyId: input.companyId,
+      commandId: input.documentId,
+      movementNo: index + 1,
+      idempotencyKey: `DEBIT-NOTE:${input.documentId}`,
+      movementType: 'ADJUSTMENT_OUT',
+      movementDate: input.date,
+      itemId: line.itemId,
+      warehouseId: line.warehouseId,
+      quantity: line.quantity,
+      unitCostPoisha: line.unitCostPoisha,
+      valuePoisha: line.valuePoisha,
+      balanceAfterQuantity: line.balanceAfterQuantity,
+      balanceAfterValuePoisha: line.balanceAfterValuePoisha,
+      sourceType: 'ADJUSTMENT',
+      sourceRef: input.documentNo,
+      sourceDocId: input.documentId,
+      journalId: input.journalId,
+      negativeStockOverride: false,
+      overrideReason: null,
+      createdBy: input.actorUserId,
+    });
+    await updateBalance(client, input.companyId, line.itemId, line.warehouseId, {
+      quantity: line.balanceAfterQuantity,
+      valuePoisha: line.balanceAfterValuePoisha,
+    });
+    movementIds.set(line.lineId, movementId);
+  }
+  return movementIds;
+}
+
 export interface SalesStockReversalMovementInput {
   movementId: string;
   itemId: string;

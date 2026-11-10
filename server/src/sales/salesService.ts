@@ -33,9 +33,15 @@ import {
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
-export const SALES_DOCUMENT_TYPES = ['SALES_INVOICE', 'CREDIT_NOTE'] as const;
+export const SALES_DOCUMENT_TYPES = [
+  'SALES_INVOICE',
+  'CREDIT_NOTE',
+  'SALES_QUOTATION',
+  'PROFORMA_INVOICE',
+  'DEBIT_NOTE',
+] as const;
 export type SalesDocumentType = (typeof SALES_DOCUMENT_TYPES)[number];
-export const SALES_DOCUMENT_STATUSES = ['DRAFT', 'APPROVED', 'POSTED', 'REVERSED'] as const;
+export const SALES_DOCUMENT_STATUSES = ['DRAFT', 'APPROVED', 'POSTED', 'REVERSED', 'CONVERTED'] as const;
 export type SalesDocumentStatus = (typeof SALES_DOCUMENT_STATUSES)[number];
 
 export interface SalesDraftLineInput {
@@ -181,6 +187,9 @@ export interface SalesDocumentDto {
   events: SalesDocumentEventDto[];
   arOutstandingPoisha: string | null;
   arOutstandingBdt: string | null;
+  convertedToInvoiceId?: string | null;
+  creditLimitOverride?: boolean;
+  creditLimitOverrideReason?: string | null;
   approvalRequired: boolean;
   approvalThresholdPoisha: string;
   taxPreview: Record<string, unknown>;
@@ -209,6 +218,7 @@ export interface SalesDocumentSummaryDto {
   outstandingBdt: string | null;
   originalDocumentNo: string | null;
   creditReason: string | null;
+  convertedToInvoiceId?: string | null;
   createdAt: string;
 }
 
@@ -231,6 +241,9 @@ interface DocumentRow {
   party_tin: string | null;
   original_document_id: string | null;
   original_document_no: string | null;
+  converted_to_invoice_id: string | null;
+  credit_limit_override: boolean;
+  credit_limit_override_reason: string | null;
   doc_date: Date;
   due_date: Date;
   payment_terms_days: number;
@@ -332,6 +345,7 @@ const DOCUMENT_SELECT = `
          d.party_id, p.code AS party_code, p.name_en AS party_name_en, p.name_bn AS party_name_bn,
          p.bin AS party_bin, p.tin AS party_tin,
          d.original_document_id, od.document_no AS original_document_no,
+         d.converted_to_invoice_id, d.credit_limit_override, d.credit_limit_override_reason,
          d.doc_date, d.due_date, d.payment_terms_days, d.currency,
          d.narration_en, d.narration_bn, d.credit_reason, d.attachment_reference,
          d.subtotal_poisha::text AS subtotal_poisha, d.discount_poisha::text AS discount_poisha,
@@ -481,6 +495,7 @@ async function loadParty(
   tin: string | null;
   type: string;
   credit_days: number;
+  credit_limit_poisha: string;
   status: string;
 }> {
   const result = await database.query<{
@@ -492,9 +507,11 @@ async function loadParty(
     tin: string | null;
     type: string;
     credit_days: number;
+    credit_limit_poisha: string;
     status: string;
   }>(
-    `SELECT id, code, name_en, name_bn, bin, tin, type, credit_days, status
+    `SELECT id, code, name_en, name_bn, bin, tin, type, credit_days,
+            COALESCE(credit_limit_poisha, 0)::text AS credit_limit_poisha, status
        FROM parties WHERE company_id = $1 AND id = $2 FOR SHARE`,
     [companyId, partyId],
   );
@@ -1261,6 +1278,9 @@ export async function getSalesDocument(
     events,
     arOutstandingPoisha: arOutstanding,
     arOutstandingBdt: arOutstanding === null ? null : formatPoishaAsBdt(arOutstanding),
+    convertedToInvoiceId: row.converted_to_invoice_id,
+    creditLimitOverride: row.credit_limit_override,
+    creditLimitOverrideReason: row.credit_limit_override_reason,
     approvalRequired,
     approvalThresholdPoisha: threshold.toString(),
     taxPreview,
@@ -1327,6 +1347,7 @@ export async function listSalesDocuments(
     outstanding_poisha: string | null;
     original_document_no: string | null;
     credit_reason: string | null;
+    converted_to_invoice_id: string | null;
     created_at: Date;
   }>(
     `SELECT d.id, d.doc_type, d.status, d.document_no, d.statutory_serial, d.party_id,
@@ -1335,7 +1356,7 @@ export async function listSalesDocuments(
             d.subtotal_poisha::text AS subtotal_poisha, d.vat_poisha::text AS vat_poisha,
             d.gross_poisha::text AS gross_poisha,
             o.outstanding_poisha::text AS outstanding_poisha,
-            od.document_no AS original_document_no, d.credit_reason, d.created_at
+            od.document_no AS original_document_no, d.credit_reason, d.converted_to_invoice_id, d.created_at
        FROM sales_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
        LEFT JOIN sales_ar_open_items o ON o.company_id = d.company_id AND o.document_id = d.id
@@ -1369,6 +1390,7 @@ export async function listSalesDocuments(
       outstandingBdt: row.outstanding_poisha === null ? null : formatPoishaAsBdt(row.outstanding_poisha),
       originalDocumentNo: row.original_document_no,
       creditReason: row.credit_reason,
+      convertedToInvoiceId: row.converted_to_invoice_id,
       createdAt: row.created_at.toISOString(),
     })),
     total: Number(countResult.rows[0]?.total ?? 0),
@@ -1407,15 +1429,19 @@ async function prepareDocument(
 ): Promise<PreparedDocument> {
   if (!isValidIsoDate(input.docDate))
     throw new AppError(400, 'INVALID_DATE', 'Use a real document date in YYYY-MM-DD format.');
-  const party = await loadParty(database, companyId, input.partyId, input.docType === 'SALES_INVOICE');
+  const isInvoiceOrQuote =
+    input.docType === 'SALES_INVOICE' ||
+    input.docType === 'SALES_QUOTATION' ||
+    input.docType === 'PROFORMA_INVOICE';
+  const party = await loadParty(database, companyId, input.partyId, isInvoiceOrQuote);
   const branch = await loadBranch(database, companyId, input.branchId ?? null);
   let original: DocumentRow | null = null;
   let lines: PreparedLine[];
   let dueDate: string;
   let paymentTermsDays: number;
-  if (input.docType === 'SALES_INVOICE') {
+  if (isInvoiceOrQuote) {
     if (input.originalDocumentId)
-      throw new AppError(400, 'SALES_ORIGINAL_NOT_ALLOWED', 'A sales invoice cannot reference an original invoice.');
+      throw new AppError(400, 'SALES_ORIGINAL_NOT_ALLOWED', 'A sales invoice or quotation cannot reference an original invoice.');
     lines = await prepareInvoiceLines(database, companyId, input.lines);
     paymentTermsDays = input.paymentTermsDays ?? party.credit_days;
     if (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 3650) {
@@ -1930,12 +1956,152 @@ async function rereadStoredCreditLines(
   };
 }
 
+export function evaluateCustomerCreditLimit(input: {
+  creditLimitPoisha: bigint;
+  openArPoisha: bigint;
+  documentGrossPoisha: bigint;
+  creditLimitOverride?: boolean;
+  creditLimitOverrideReason?: string | null;
+}): {
+  exceeded: boolean;
+  projectedExposurePoisha: bigint;
+  excessPoisha: bigint;
+  overrideApplied: boolean;
+  overrideReason: string | null;
+} {
+  const projectedExposurePoisha = input.openArPoisha + input.documentGrossPoisha;
+  if (input.creditLimitPoisha <= 0n || projectedExposurePoisha <= input.creditLimitPoisha) {
+    return {
+      exceeded: false,
+      projectedExposurePoisha,
+      excessPoisha: 0n,
+      overrideApplied: false,
+      overrideReason: null,
+    };
+  }
+  const excessPoisha = projectedExposurePoisha - input.creditLimitPoisha;
+  if (!input.creditLimitOverride) {
+    throw new AppError(
+      422,
+      'CREDIT_LIMIT_EXCEEDED',
+      `Customer credit limit exceeded: open AR (${formatPoishaAsBdt(input.openArPoisha)} BDT) + invoice (${formatPoishaAsBdt(input.documentGrossPoisha)} BDT) = ${formatPoishaAsBdt(projectedExposurePoisha)} BDT exceeds limit of ${formatPoishaAsBdt(input.creditLimitPoisha)} BDT by ${formatPoishaAsBdt(excessPoisha)} BDT.`,
+      {
+        creditLimitPoisha: input.creditLimitPoisha.toString(),
+        openArPoisha: input.openArPoisha.toString(),
+        documentGrossPoisha: input.documentGrossPoisha.toString(),
+        projectedExposurePoisha: projectedExposurePoisha.toString(),
+        excessPoisha: excessPoisha.toString(),
+      },
+    );
+  }
+  const overrideReason = input.creditLimitOverrideReason?.trim() ?? '';
+  if (overrideReason.length < 3 || overrideReason.length > 500) {
+    throw new AppError(
+      400,
+      'CREDIT_LIMIT_OVERRIDE_REASON_REQUIRED',
+      'A credit limit override reason between 3 and 500 characters is required when overriding customer credit limits.',
+    );
+  }
+  return {
+    exceeded: true,
+    projectedExposurePoisha,
+    excessPoisha,
+    overrideApplied: true,
+    overrideReason,
+  };
+}
+
+export async function convertQuotationToInvoice(
+  pool: Pool,
+  input: SalesAuditContext & {
+    companyId: string;
+    documentId: string;
+    docDate?: string | null;
+    dueDate?: string | null;
+    idempotencyKey?: string | null;
+  },
+): Promise<{ quotation: SalesDocumentDto; invoice: SalesDocumentDto; replayed: boolean }> {
+  return withTransaction(pool, async (client) => {
+    const row = await loadDocumentRow(client, input.companyId, input.documentId, true);
+    if (row.doc_type !== 'SALES_QUOTATION' && row.doc_type !== 'PROFORMA_INVOICE') {
+      throw new AppError(
+        400,
+        'SALES_NOT_A_QUOTATION',
+        'Only a SALES_QUOTATION or PROFORMA_INVOICE can be converted to a sales invoice.',
+      );
+    }
+    if (row.converted_to_invoice_id) {
+      return {
+        quotation: await getSalesDocument(client, input.companyId, input.documentId),
+        invoice: await getSalesDocument(client, input.companyId, row.converted_to_invoice_id),
+        replayed: true,
+      };
+    }
+    const lineInputs = await rereadStoredInvoiceLines(client, input.companyId, input.documentId);
+    const invoiceDate = input.docDate && isValidIsoDate(input.docDate) ? input.docDate : formatDatabaseDate(row.doc_date);
+    const draftInput: SalesDraftInput = {
+      docType: 'SALES_INVOICE',
+      partyId: row.party_id,
+      branchId: row.branch_id,
+      docDate: invoiceDate,
+      dueDate: input.dueDate ?? undefined,
+      paymentTermsDays: row.payment_terms_days,
+      narrationEn: row.narration_en,
+      narrationBn: row.narration_bn,
+      attachmentReference: row.attachment_reference,
+      lines: lineInputs,
+    };
+    const prepared = await prepareDocument(client, input.companyId, draftInput);
+    const invoiceId = randomUUID();
+    await insertDocument(client, {
+      ...input,
+      documentId: invoiceId,
+      document: prepared,
+      draft: draftInput,
+      createIdempotencyKey: input.idempotencyKey ?? null,
+    });
+    await client.query(
+      `UPDATE sales_documents
+          SET status = 'CONVERTED', converted_to_invoice_id = $3, updated_by = $4, updated_at = now()
+        WHERE company_id = $1 AND id = $2`,
+      [input.companyId, input.documentId, invoiceId, input.actorUserId],
+    );
+    await insertEvent(
+      client,
+      input.companyId,
+      input.documentId,
+      'converted_to_invoice',
+      row.status,
+      'CONVERTED',
+      input.actorUserId,
+      `Converted to sales invoice draft ${invoiceId}`,
+      { convertedToInvoiceId: invoiceId },
+    );
+    await writeAuditEvent(client, {
+      ...auditBase(input, input.companyId),
+      action: 'sales.quotation_converted',
+      entityType: 'sales_document',
+      entityId: input.documentId,
+      before: { status: row.status, docType: row.doc_type },
+      after: { status: 'CONVERTED', convertedToInvoiceId: invoiceId },
+      reason: 'Sales quotation / proforma invoice converted to sales invoice draft.',
+    });
+    return {
+      quotation: await getSalesDocument(client, input.companyId, input.documentId),
+      invoice: await getSalesDocument(client, input.companyId, invoiceId),
+      replayed: false,
+    };
+  });
+}
+
 export async function postSalesDocument(
   pool: Pool,
   input: SalesAuditContext & {
     companyId: string;
     documentId: string;
     idempotencyKey: string;
+    creditLimitOverride?: boolean;
+    creditLimitOverrideReason?: string | null;
   },
 ): Promise<{ document: SalesDocumentDto; replayed: boolean }> {
   if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
@@ -1977,12 +2143,42 @@ export async function postSalesDocument(
     if (row.status !== 'DRAFT' && row.status !== 'APPROVED') {
       throw new AppError(409, 'SALES_DOCUMENT_NOT_POSTABLE', `A ${row.status} document cannot be posted.`);
     }
+    if (row.doc_type === 'SALES_QUOTATION' || row.doc_type === 'PROFORMA_INVOICE') {
+      throw new AppError(
+        409,
+        'SALES_QUOTATION_CONVERT_REQUIRED',
+        'Quotations and proforma invoices are non-posting documents. Convert to a sales invoice before posting.',
+      );
+    }
     const docDate = formatDatabaseDate(row.doc_date);
     const policy = await requireApprovedSalesTaxPolicy(client, input.companyId, docDate);
     const arAccount = await loadArControlAccount(client, input.companyId);
     const party = await loadParty(client, input.companyId, row.party_id, row.doc_type === 'SALES_INVOICE');
     const threshold = await getApprovalThreshold(client, input.companyId);
     const storedGross = BigInt(row.gross_poisha);
+    let creditOverrideApplied = row.credit_limit_override;
+    let creditOverrideReason = row.credit_limit_override_reason;
+    if (row.doc_type === 'SALES_INVOICE') {
+      const creditLimitPoisha = BigInt(party.credit_limit_poisha ?? '0');
+      if (creditLimitPoisha > 0n) {
+        const openArResult = await client.query<{ open_ar: string }>(
+          `SELECT COALESCE(sum(outstanding_poisha), 0)::text AS open_ar
+             FROM sales_ar_open_items
+            WHERE company_id = $1 AND party_id = $2`,
+          [input.companyId, party.id],
+        );
+        const openArPoisha = BigInt(openArResult.rows[0]?.open_ar ?? '0');
+        const creditCheck = evaluateCustomerCreditLimit({
+          creditLimitPoisha,
+          openArPoisha,
+          documentGrossPoisha: storedGross,
+          creditLimitOverride: input.creditLimitOverride ?? row.credit_limit_override,
+          creditLimitOverrideReason: input.creditLimitOverrideReason ?? row.credit_limit_override_reason,
+        });
+        creditOverrideApplied = creditCheck.overrideApplied;
+        creditOverrideReason = creditCheck.overrideReason;
+      }
+    }
     if (threshold > 0n && storedGross >= threshold) {
       if (row.status !== 'APPROVED' || !row.approved_by || row.approved_by === row.created_by) {
         throw new AppError(
@@ -2172,6 +2368,7 @@ export async function postSalesDocument(
                 subtotal_poisha = $6, discount_poisha = $7, vat_poisha = $8, gross_poisha = $9,
                 tax_pack_version = $10, tax_decision_state = $11, tax_snapshot_json = $12::jsonb,
                 posted_at = now(), posted_by = $13, posting_idempotency_key = $14,
+                credit_limit_override = $15, credit_limit_override_reason = $16,
                 updated_by = $13, updated_at = now()
           WHERE company_id = $1 AND id = $2 AND status IN ('DRAFT','APPROVED')`,
         [
@@ -2189,6 +2386,8 @@ export async function postSalesDocument(
           JSON.stringify(taxDecisionJson(decision)),
           input.actorUserId,
           input.idempotencyKey,
+          creditOverrideApplied,
+          creditOverrideReason,
         ],
       );
     } catch (error) {

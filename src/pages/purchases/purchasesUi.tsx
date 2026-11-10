@@ -42,7 +42,16 @@ export function formatDate(value: string | null): string {
 }
 
 export function docTypeLabel(type: PurchaseDocumentType): string {
-  return type === 'PURCHASE_BILL' ? 'Supplier bill' : 'Expense voucher';
+  switch (type) {
+    case 'PURCHASE_BILL':
+      return 'Supplier bill';
+    case 'EXPENSE_VOUCHER':
+      return 'Expense voucher';
+    case 'DEBIT_NOTE':
+      return 'Debit note (Mushak 6.8)';
+    case 'IMPORT_BOE':
+      return 'Import Bill of Entry (BoE)';
+  }
 }
 
 export function statusChip(status: PurchaseDocumentStatus): ReactNode {

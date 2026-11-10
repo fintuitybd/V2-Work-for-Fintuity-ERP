@@ -7,7 +7,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { Scale, ShieldCheck } from 'lucide-react';
+import { Keyboard, Scale, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { usePreferences } from '../preferences/AppPreferences';
 import { AppPreferencesProvider } from '../preferences/AppPreferences';
@@ -15,6 +15,7 @@ import { AppSidebar } from './AppSidebar';
 import { AppTopBar } from './AppTopBar';
 import { AppToastStack } from './AppToastStack';
 import { CommandPalette } from './CommandPalette';
+import { ShortcutLegendModal } from '../components/ui/WorkstationVisuals';
 import { BRAND_NAME } from '../components/brand/FintuityBrand';
 import { NotFoundPage, PermissionDeniedPage, RouteErrorBoundary, RouteLoading } from './RouteStates';
 import {
@@ -78,6 +79,7 @@ function ProductionShellContent() {
   const [navOpen, setNavOpen] = useState(false);
   const [rail, setRail] = useState<boolean>(readRail);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
 
   const resolved = resolveNavigationPath(location.pathname);
@@ -119,14 +121,26 @@ function ProductionShellContent() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        Boolean(target) &&
+        (target!.tagName === 'INPUT' ||
+          target!.tagName === 'TEXTAREA' ||
+          target!.tagName === 'SELECT' ||
+          target!.isContentEditable);
+
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setPaletteOpen((open) => !open);
       } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
         event.preventDefault();
         toggleRail();
+      } else if (!isEditable && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
       } else if (event.key === 'Escape') {
         setNavOpen(false);
+        setShortcutsOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -195,17 +209,31 @@ function ProductionShellContent() {
                 'সার্ভার-ভিত্তিক রেকর্ড · কোম্পানি-সীমাবদ্ধ প্রবেশ · পোস্টকৃত এন্ট্রি অপরিবর্তনীয়',
               )}
             </span>
-            <span className="flex items-center gap-2">
-              <Scale size={14} aria-hidden />
-              {L(
-                'Management accounts only · statutory outputs remain drafts until professional review',
-                'শুধুমাত্র ব্যবস্থাপনা হিসাব · পেশাদার পর্যালোচনা পর্যন্ত সংবিধিবদ্ধ আউটপুট খসড়া',
-              )}
+            <span className="flex items-center gap-3">
+              <span className="flex items-center gap-2">
+                <Scale size={14} aria-hidden />
+                {L(
+                  'Management accounts only · statutory outputs remain drafts until professional review',
+                  'শুধুমাত্র ব্যবস্থাপনা হিসাব · পেশাদার পর্যালোচনা পর্যন্ত সংবিধিবদ্ধ আউটপুট খসড়া',
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-ql-border bg-ql-surface px-2 py-1 text-[11.5px] font-semibold text-ql-ink-muted hover:border-ql-border-strong hover:text-ql-ink"
+                aria-label={L('Keyboard shortcuts', 'কীবোর্ড শর্টকাট')}
+                data-testid="open-shortcut-legend"
+              >
+                <Keyboard size={13} aria-hidden />
+                <span>{L('Shortcuts', 'শর্টকাট')}</span>
+                <kbd className="ql-kbd">?</kbd>
+              </button>
             </span>
           </footer>
         </div>
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <ShortcutLegendModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} locale={locale} />
       <AppToastStack />
     </div>
   );

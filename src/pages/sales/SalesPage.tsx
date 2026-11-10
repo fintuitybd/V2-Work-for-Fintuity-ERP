@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, FilePlus2, FileText, Receipt, ScrollText, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react';
+import { AlertTriangle, CalendarClock, FilePlus2, FileSpreadsheet, FileText, Receipt, ScrollText, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
 import { setupApi } from '../../setup/api';
 import { masterApi } from '../../masters/api';
-import { salesApi, type SalesDocument, type SalesTaxPolicy } from '../../sales/api';
+import { salesApi, type SalesDocument, type SalesDocumentSummary, type SalesDocumentType, type SalesReceiptSummary, type SalesTaxPolicy } from '../../sales/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
+import { StagePipelineBar, toBigIntSafe, type PipelineStageItem } from '../../components/ui/WorkstationVisuals';
 import type { SalesRefs } from './salesRefs';
 import { DocumentListPanel } from './DocumentListPanel';
 import { DocumentDetailPanel } from './DocumentDetailPanel';
@@ -18,20 +19,21 @@ import { AgeingPanel } from './AgeingPanel';
 import { VatRegisterPanel } from './VatRegisterPanel';
 import { TaxPolicyPanel } from './TaxPolicyPanel';
 
-type TabKey = 'INVOICES' | 'NEW' | 'CREDIT_NOTES' | 'RECEIPTS' | 'AGEING' | 'VAT' | 'TAX';
+type TabKey = 'QUOTATIONS' | 'INVOICES' | 'NEW' | 'CREDIT_NOTES' | 'RECEIPTS' | 'AGEING' | 'VAT' | 'TAX';
 
 const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; permission?: 'VIEW_REPORTS' | 'MANAGE_COMPANY_SETTINGS' }> = [
+  { key: 'QUOTATIONS', en: 'Quotations & Proforma', bn: 'কোটেশন ও প্রোফর্মা', icon: FileSpreadsheet },
   { key: 'INVOICES', en: 'Invoices & AR', bn: 'চালান ও এআর', icon: FileText },
   { key: 'NEW', en: 'New invoice', bn: 'নতুন চালান', icon: FilePlus2 },
   { key: 'CREDIT_NOTES', en: 'Credit notes', bn: 'ক্রেডিট নোট', icon: ScrollText },
-  { key: 'RECEIPTS', en: 'Receipts', bn: 'রিসিট', icon: Receipt },
+  { key: 'RECEIPTS', en: 'Receipts & Advances', bn: 'রিসিট ও অগ্রিম', icon: Receipt },
   { key: 'AGEING', en: 'Ageing & statement', bn: 'এজিং ও বিবরণী', icon: CalendarClock, permission: 'VIEW_REPORTS' },
   { key: 'VAT', en: 'VAT register', bn: 'ভ্যাট রেজিস্টার', icon: TrendingUp, permission: 'VIEW_REPORTS' },
   { key: 'TAX', en: 'Tax policy', bn: 'কর নীতি', icon: ShieldCheck },
 ];
 
 const EMPTY_REFS: SalesRefs = { parties: [], items: [], branches: [], warehouses: [], accounts: [], bankAccounts: [] };
-const TAB_KEYS: readonly TabKey[] = ['INVOICES', 'NEW', 'CREDIT_NOTES', 'RECEIPTS', 'AGEING', 'VAT', 'TAX'];
+const TAB_KEYS: readonly TabKey[] = ['QUOTATIONS', 'INVOICES', 'NEW', 'CREDIT_NOTES', 'RECEIPTS', 'AGEING', 'VAT', 'TAX'];
 
 function tabFromQuery(value: string | null): TabKey | null {
   return value && (TAB_KEYS as readonly string[]).includes(value) ? (value as TabKey) : null;
@@ -50,12 +52,79 @@ export default function SalesPage() {
   const [policy, setPolicy] = useState<SalesTaxPolicy | null>(null);
   const [selectedDocument, setSelectedDocument] = useState<SalesDocument | null>(null);
   const [editingDocument, setEditingDocument] = useState<SalesDocument | null>(null);
+  const [newDocType, setNewDocType] = useState<SalesDocumentType>('SALES_INVOICE');
   const [creditFormOpen, setCreditFormOpen] = useState(false);
   const [receiptSeed, setReceiptSeed] = useState<{ partyId: string; invoiceId: string; key: number } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pipelineDocs, setPipelineDocs] = useState<SalesDocumentSummary[]>([]);
+  const [pipelineReceipts, setPipelineReceipts] = useState<SalesReceiptSummary[]>([]);
   const selectedDocumentId = selectedDocument?.id ?? null;
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    void Promise.all([
+      salesApi.documents(companyId, { limit: 100 }).catch(() => ({ entries: [] as SalesDocumentSummary[] })),
+      salesApi.receipts(companyId, { limit: 100 }).catch(() => ({ entries: [] as SalesReceiptSummary[] })),
+    ]).then(([docsRes, recRes]) => {
+      if (cancelled) return;
+      setPipelineDocs(docsRes.entries);
+      setPipelineReceipts(recRes.entries);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, refreshKey]);
+
+  const pipelineStages = useMemo<PipelineStageItem[]>(() => {
+    const quotations = pipelineDocs.filter(
+      (d) => d.docType === 'SALES_QUOTATION' || d.docType === 'PROFORMA_INVOICE',
+    );
+    const invoices = pipelineDocs.filter((d) => d.docType === 'SALES_INVOICE' && d.status !== 'REVERSED');
+    const credits = pipelineDocs.filter((d) => d.docType === 'CREDIT_NOTE' && d.status !== 'REVERSED');
+    const activeReceipts = pipelineReceipts.filter((r) => r.status === 'POSTED');
+    const openAr = invoices.filter((d) => toBigIntSafe(d.outstandingPoisha) > 0n);
+
+    return [
+      {
+        key: 'QUOTATIONS',
+        labelEn: 'Quotations',
+        labelBn: 'কোটেশন',
+        count: quotations.length,
+        totalPoisha: quotations.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
+      },
+      {
+        key: 'INVOICES',
+        labelEn: 'Tax Invoices (6.3)',
+        labelBn: 'কর চালান (৬.৩)',
+        count: invoices.length,
+        totalPoisha: invoices.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
+      },
+      {
+        key: 'CREDIT_NOTES',
+        labelEn: 'Credit Notes (6.7)',
+        labelBn: 'ক্রেডিট নোট (৬.৭)',
+        count: credits.length,
+        totalPoisha: credits.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
+      },
+      {
+        key: 'RECEIPTS',
+        labelEn: 'Receipts & Advances',
+        labelBn: 'রিসিট ও অগ্রিম',
+        count: activeReceipts.length,
+        totalPoisha: activeReceipts.reduce((sum, r) => sum + toBigIntSafe(r.amountPoisha), 0n),
+      },
+      {
+        key: 'AGEING',
+        labelEn: 'Open AR Ageing',
+        labelBn: 'বকেয়া প্রাপ্য',
+        count: openAr.length,
+        totalPoisha: openAr.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n),
+      },
+    ];
+  }, [pipelineDocs, pipelineReceipts]);
 
   // Deep links: the palette and dashboard use `?document=...` and `?tab=...`. The tab is derived
   // from the URL only on arrival/query change; manual tab clicks stay in-page and clear stale params.
@@ -174,8 +243,9 @@ export default function SalesPage() {
       .catch(() => undefined);
   };
 
-  const openNewInvoice = () => {
+  const openNewInvoice = (docType: SalesDocumentType = 'SALES_INVOICE') => {
     setEditingDocument(null);
+    setNewDocType(docType);
     selectTab('NEW');
   };
 
@@ -228,11 +298,18 @@ export default function SalesPage() {
         }
         actions={
           canCreateDraft ? (
-            <button type="button" className="ql-btn ql-btn-primary" onClick={openNewInvoice}>
+            <button type="button" className="ql-btn ql-btn-primary" onClick={() => openNewInvoice('SALES_INVOICE')}>
               <FilePlus2 size={16} aria-hidden /> {L('New invoice', 'নতুন চালান')}
             </button>
           ) : null
         }
+      />
+
+      <StagePipelineBar
+        stages={pipelineStages}
+        activeStage={tab}
+        onSelectStage={(stageKey) => selectTab(stageKey as TabKey)}
+        locale={locale}
       />
 
       {policy && !policy.canPost ? (
@@ -273,6 +350,36 @@ export default function SalesPage() {
       {error ? <ErrorBanner message={error} /> : null}
       {loading && refs.parties.length === 0 ? <Notice message={L('Loading sales master data and tax policy…', 'বিক্রয় মাস্টার ডেটা ও কর নীতি লোড হচ্ছে…')} tone="info" /> : null}
 
+      {tab === 'QUOTATIONS' ? (
+        selectedDocument ? (
+          <DocumentDetailPanel
+            companyId={companyId}
+            document={selectedDocument}
+            canCreateDraft={canCreateDraft}
+            canPost={canPost}
+            canApprove={canApprove}
+            canReverse={canReverse}
+            onBack={closeDocument}
+            onEdit={() => {
+              setEditingDocument(selectedDocument);
+              setNewDocType(selectedDocument.docType);
+              setTab('NEW');
+            }}
+            onChanged={onDocumentChanged}
+            onNewReceipt={onRecordReceipt}
+          />
+        ) : (
+          <DocumentListPanel
+            companyId={companyId}
+            docType="SALES_QUOTATION"
+            canCreate={canCreateDraft}
+            onOpen={openDocument}
+            onNew={() => openNewInvoice('SALES_QUOTATION')}
+            refreshKey={refreshKey}
+          />
+        )
+      ) : null}
+
       {tab === 'INVOICES' ? (
         selectedDocument ? (
           <DocumentDetailPanel
@@ -285,6 +392,7 @@ export default function SalesPage() {
             onBack={closeDocument}
             onEdit={() => {
               setEditingDocument(selectedDocument);
+              setNewDocType(selectedDocument.docType);
               setTab('NEW');
             }}
             onChanged={onDocumentChanged}
@@ -296,7 +404,7 @@ export default function SalesPage() {
             docType="SALES_INVOICE"
             canCreate={canCreateDraft}
             onOpen={openDocument}
-            onNew={openNewInvoice}
+            onNew={() => openNewInvoice('SALES_INVOICE')}
             refreshKey={refreshKey}
           />
         )
@@ -304,14 +412,20 @@ export default function SalesPage() {
 
       {tab === 'NEW' ? (
         <InvoiceFormPanel
-          key={editingDocument?.id ?? 'new-invoice'}
+          key={editingDocument?.id ?? `new-${newDocType}`}
           companyId={companyId}
           refs={refs}
-          docType="SALES_INVOICE"
+          docType={editingDocument?.docType ?? newDocType}
           initialDocument={editingDocument}
           onSaved={(document) => {
             setSelectedDocument(document);
-            setTab('INVOICES');
+            setTab(
+              document.docType === 'CREDIT_NOTE'
+                ? 'CREDIT_NOTES'
+                : document.docType === 'SALES_QUOTATION' || document.docType === 'PROFORMA_INVOICE'
+                  ? 'QUOTATIONS'
+                  : 'INVOICES',
+            );
             setSearchParams({ document: document.id });
             setRefreshKey((value) => value + 1);
           }}

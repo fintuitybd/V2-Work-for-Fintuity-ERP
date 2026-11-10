@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Command, CornerDownLeft, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, Command, CornerDownLeft, Sparkles } from 'lucide-react';
 
 import { banglishCandidates, fuzzyScore, normalizeSearch } from '../../core/i18n';
 import {

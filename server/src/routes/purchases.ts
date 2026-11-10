@@ -8,9 +8,13 @@ import { readIdempotencyKey } from '../idempotency.ts';
 import { TAX_CATEGORIES } from '../company/constants.ts';
 import {
   approvePurchaseDocument,
+  createGoodsReceivedNote,
   createPurchaseDraft,
+  createPurchaseOrder,
   getPurchaseDocument,
+  listGoodsReceivedNotes,
   listPurchaseDocuments,
+  listPurchaseOrders,
   postPurchaseDocument,
   PURCHASE_DOCUMENT_STATUSES,
   PURCHASE_DOCUMENT_TYPES,
@@ -37,12 +41,18 @@ import {
   rejectPurchasePayment,
   reversePurchasePayment,
 } from '../purchases/payablesService.ts';
+import {
+  applySupplierAdvanceToBill,
+  createSupplierAdvance,
+  listSupplierAdvances,
+} from '../purchases/supplierAdvanceService.ts';
 import { approvePurchaseTaxPolicy, getPurchaseTaxPolicy } from '../purchases/tax.ts';
 import { PURCHASE_TAX_PACK } from '../purchases/taxPack.generated.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const documentParams = z.object({ companyId: z.string().uuid(), documentId: z.string().uuid() });
 const paymentParams = z.object({ companyId: z.string().uuid(), paymentId: z.string().uuid() });
+const advanceParams = z.object({ companyId: z.string().uuid(), advanceId: z.string().uuid() });
 const approvalParams = z.object({ companyId: z.string().uuid(), requestId: z.string().uuid() });
 
 const documentLineSchema = z.object({
@@ -77,6 +87,20 @@ const documentSchema = z.object({
   supplierTinMissing: z.boolean().optional().nullable(),
   vdsApplicable: z.boolean().optional().nullable(),
   tdsNature: z.enum(PURCHASE_TDS_NATURES).optional().nullable(),
+  originalDocumentId: z.string().uuid().optional().nullable(),
+  debitReason: z.string().trim().max(500).optional().nullable(),
+  poId: z.string().uuid().optional().nullable(),
+  grnId: z.string().uuid().optional().nullable(),
+  customHouseCode: z.string().trim().max(64).optional().nullable(),
+  boeNumber: z.string().trim().max(64).optional().nullable(),
+  boeDate: z.string().min(10).max(10).optional().nullable(),
+  assessableValue: z.string().trim().max(30).optional().nullable(),
+  cd: z.string().trim().max(30).optional().nullable(),
+  rd: z.string().trim().max(30).optional().nullable(),
+  sd: z.string().trim().max(30).optional().nullable(),
+  importVat: z.string().trim().max(30).optional().nullable(),
+  aitImport: z.string().trim().max(30).optional().nullable(),
+  atImport: z.string().trim().max(30).optional().nullable(),
   lines: z.array(documentLineSchema).min(1).max(200),
 });
 
@@ -253,6 +277,20 @@ function draftFromBody(body: z.infer<typeof documentSchema>) {
     supplierTinMissing: body.supplierTinMissing ?? false,
     vdsApplicable: body.vdsApplicable ?? null,
     tdsNature: body.tdsNature ?? 'NONE',
+    originalDocumentId: body.originalDocumentId ?? null,
+    debitReason: body.debitReason ?? null,
+    poId: body.poId ?? null,
+    grnId: body.grnId ?? null,
+    customHouseCode: body.customHouseCode ?? null,
+    boeNumber: body.boeNumber ?? null,
+    boeDate: body.boeDate ?? null,
+    assessableValue: body.assessableValue ?? null,
+    cd: body.cd ?? null,
+    rd: body.rd ?? null,
+    sd: body.sd ?? null,
+    importVat: body.importVat ?? null,
+    aitImport: body.aitImport ?? null,
+    atImport: body.atImport ?? null,
     lines: body.lines.map((line) => ({
       itemId: line.itemId ?? null,
       descriptionEn: line.descriptionEn ?? null,
@@ -644,4 +682,188 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
     version: PURCHASE_TAX_PACK.version,
     reviewerStatus: PURCHASE_TAX_PACK.reviewerStatus,
   }));
+
+  const advanceListQuery = z.object({
+    partyId: z.string().uuid().optional(),
+    status: z.enum(['OPEN', 'FULLY_APPLIED', 'REVERSED']).optional(),
+  });
+
+  const createAdvanceSchema = z.object({
+    advanceDate: z.string().min(10).max(10),
+    partyId: z.string().uuid(),
+    branchId: z.string().uuid().optional().nullable(),
+    bankAccountId: z.string().uuid(),
+    advanceAccountId: z.string().uuid().optional().nullable(),
+    grossAmountBdt: z.string().trim().min(1).max(30),
+    tdsBdt: z.string().trim().max(30).optional().nullable(),
+    tdsPayableAccountId: z.string().uuid().optional().nullable(),
+    tdsNature: z.string().trim().max(64).optional().nullable(),
+    reference: z.string().trim().max(200).optional().nullable(),
+    narrationEn: z.string().trim().min(1).max(500),
+    narrationBn: z.string().trim().max(500).optional().nullable(),
+  });
+
+  const applyAdvanceSchema = z.object({
+    documentId: z.string().uuid(),
+    allocationDate: z.string().min(10).max(10),
+    amountBdt: z.string().trim().min(1).max(30),
+  });
+
+  app.get('/companies/:companyId/purchases/advances', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(advanceListQuery, request.query);
+    return listSupplierAdvances(app.db, companyId, {
+      ...(query.partyId ? { partyId: query.partyId } : {}),
+      ...(query.status ? { status: query.status } : {}),
+    });
+  });
+
+  app.post(
+    '/companies/:companyId/purchases/advances',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createAdvanceSchema, request.body);
+      const idempotencyKey =
+        readIdempotencyKey(request.headers['idempotency-key']) ?? `SUPP-ADV-${companyId}-${Date.now()}`;
+      const result = await createSupplierAdvance(app.db, {
+        ...ctx.audit,
+        companyId,
+        idempotencyKey,
+        ...body,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/purchases/advances/:advanceId/apply',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(advanceParams, request.params);
+      const body = parseInput(applyAdvanceSchema, request.body);
+      const idempotencyKey =
+        readIdempotencyKey(request.headers['idempotency-key']) ?? `ADV-APPLY-${params.advanceId}-${Date.now()}`;
+      const result = await applySupplierAdvanceToBill(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        advanceId: params.advanceId,
+        documentId: body.documentId,
+        allocationDate: body.allocationDate,
+        amountBdt: body.amountBdt,
+        idempotencyKey,
+      });
+      reply.code(201);
+      return result;
+    },
+  );
+
+  const createPoSchema = z.object({
+    partyId: z.string().uuid(),
+    branchId: z.string().uuid().optional().nullable(),
+    poNumber: z.string().trim().max(64).optional().nullable(),
+    orderDate: z.string().min(10).max(10),
+    expectedDeliveryDate: z.string().min(10).max(10).optional().nullable(),
+    notes: z.string().trim().max(500).optional().nullable(),
+    lines: z
+      .array(
+        z.object({
+          itemId: z.string().uuid().optional().nullable(),
+          descriptionEn: z.string().trim().min(1).max(500),
+          quantityOrdered: z.string().trim().min(1).max(30),
+          unitPrice: z.string().trim().min(1).max(30),
+          vatRateBps: z.coerce.number().int().min(0).max(10000).optional().nullable(),
+        }),
+      )
+      .min(1)
+      .max(200),
+  });
+
+  app.get('/companies/:companyId/purchases/orders', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(z.object({ partyId: z.string().uuid().optional() }), request.query);
+    return {
+      entries: await listPurchaseOrders(app.db, companyId, {
+        ...(query.partyId ? { partyId: query.partyId } : {}),
+      }),
+    };
+  });
+
+  app.post(
+    '/companies/:companyId/purchases/orders',
+    { config: { auth: { mode: 'company', permission: 'EDIT_DRAFT' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createPoSchema, request.body);
+      const order = await createPurchaseOrder(app.db, {
+        ...ctx.audit,
+        companyId,
+        order: body,
+      });
+      reply.code(201);
+      return { order };
+    },
+  );
+
+  const createGrnSchema = z.object({
+    poId: z.string().uuid().optional().nullable(),
+    partyId: z.string().uuid(),
+    warehouseId: z.string().uuid(),
+    grnNumber: z.string().trim().max(64).optional().nullable(),
+    receivedDate: z.string().min(10).max(10),
+    supplierChallanNo: z.string().trim().max(64).optional().nullable(),
+    notes: z.string().trim().max(500).optional().nullable(),
+    lines: z
+      .array(
+        z.object({
+          poLineId: z.string().uuid().optional().nullable(),
+          itemId: z.string().uuid(),
+          quantityReceived: z.string().trim().min(1).max(30),
+          quantityAccepted: z.string().trim().max(30).optional().nullable(),
+          quantityRejected: z.string().trim().max(30).optional().nullable(),
+          unitCost: z.string().trim().min(1).max(30),
+        }),
+      )
+      .min(1)
+      .max(200),
+  });
+
+  app.get('/companies/:companyId/purchases/grns', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(
+      z.object({ poId: z.string().uuid().optional(), partyId: z.string().uuid().optional() }),
+      request.query,
+    );
+    return {
+      entries: await listGoodsReceivedNotes(app.db, companyId, {
+        ...(query.poId ? { poId: query.poId } : {}),
+        ...(query.partyId ? { partyId: query.partyId } : {}),
+      }),
+    };
+  });
+
+  app.post(
+    '/companies/:companyId/purchases/grns',
+    { config: { auth: { mode: 'company', permission: 'EDIT_DRAFT' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createGrnSchema, request.body);
+      const grn = await createGoodsReceivedNote(app.db, {
+        ...ctx.audit,
+        companyId,
+        grn: body,
+      });
+      reply.code(201);
+      return { grn };
+    },
+  );
 };

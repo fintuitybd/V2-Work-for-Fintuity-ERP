@@ -57,7 +57,6 @@ export default function W04_TreasuryChallans66() {
     vdsCertificates,
     parties,
     bankAccounts,
-    depositTreasuryChallan,
     depositChallanBatch,
     receiveVdsCertificate,
     publishToast,

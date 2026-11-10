@@ -8,6 +8,7 @@ import { readIdempotencyKey } from '../idempotency.ts';
 import { TAX_CATEGORIES } from '../company/constants.ts';
 import {
   approveSalesDocument,
+  convertQuotationToInvoice,
   createSalesDraft,
   getSalesDocument,
   getSalesTaxPolicyForCompany,
@@ -19,11 +20,14 @@ import {
   type SalesDocumentType,
 } from '../sales/salesService.ts';
 import {
+  allocateCustomerAdvanceToInvoice,
   allocateSalesReceipt,
+  createCustomerAdvance,
   getArAgeing,
   getCustomerStatement,
   getSalesReceipt,
   getVatRegister,
+  listCustomerAdvances,
   listOpenInvoices,
   listSalesReceipts,
   postSalesReceipt,
@@ -52,7 +56,7 @@ const documentLineSchema = z.object({
 
 const documentSchema = z
   .object({
-    docType: z.enum(['SALES_INVOICE', 'CREDIT_NOTE']),
+    docType: z.enum(['SALES_INVOICE', 'CREDIT_NOTE', 'SALES_QUOTATION', 'PROFORMA_INVOICE', 'DEBIT_NOTE']),
     partyId: z.string().uuid(),
     branchId: z.string().uuid().optional().nullable(),
     docDate: z.string().min(10).max(10),
@@ -110,14 +114,49 @@ const documentSchema = z
   });
 
 const listQuery = z.object({
-  type: z.enum(['SALES_INVOICE', 'CREDIT_NOTE']).optional(),
-  status: z.enum(['DRAFT', 'APPROVED', 'POSTED', 'REVERSED']).optional(),
+  type: z.enum(['SALES_INVOICE', 'CREDIT_NOTE', 'SALES_QUOTATION', 'PROFORMA_INVOICE', 'DEBIT_NOTE']).optional(),
+  status: z.enum(['DRAFT', 'APPROVED', 'POSTED', 'REVERSED', 'CONVERTED']).optional(),
   partyId: z.string().uuid().optional(),
   search: z.string().trim().max(100).optional(),
   from: z.string().min(10).max(10).optional(),
   to: z.string().min(10).max(10).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
+});
+
+const postDocumentBodySchema = z.object({
+  creditLimitOverride: z.boolean().optional(),
+  creditLimitOverrideReason: z.string().trim().max(500).optional().nullable(),
+});
+
+const convertQuotationParams = z.object({ companyId: z.string().uuid(), id: z.string().uuid() });
+const convertQuotationBodySchema = z.object({
+  docDate: z.string().min(10).max(10).optional().nullable(),
+  dueDate: z.string().min(10).max(10).optional().nullable(),
+});
+
+const advanceParams = z.object({ companyId: z.string().uuid(), advanceId: z.string().uuid() });
+const advanceListQuery = z.object({
+  partyId: z.string().uuid().optional(),
+  status: z.enum(['OPEN', 'FULLY_APPLIED', 'REVERSED']).optional(),
+});
+const createCustomerAdvanceSchema = z.object({
+  branchId: z.string().uuid().optional().nullable(),
+  advanceDate: z.string().min(10).max(10),
+  partyId: z.string().uuid(),
+  bankAccountId: z.string().uuid(),
+  advanceAccountId: z.string().uuid().optional().nullable(),
+  grossAmount: z.string().trim().max(30),
+  aitDeducted: z.string().trim().max(30).optional().nullable(),
+  vdsWithheld: z.string().trim().max(30).optional().nullable(),
+  reference: z.string().trim().max(200).optional().nullable(),
+  narrationEn: z.string().trim().min(1).max(500),
+  narrationBn: z.string().trim().max(500).optional().nullable(),
+});
+const allocateCustomerAdvanceSchema = z.object({
+  documentId: z.string().uuid(),
+  allocationDate: z.string().min(10).max(10),
+  amount: z.string().trim().max(30),
 });
 
 const reverseSchema = z.object({
@@ -355,13 +394,40 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(documentParams, request.params);
+      const body = parseInput(postDocumentBodySchema, request.body ?? {});
       const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
       return postSalesDocument(app.db, {
         ...ctx.audit,
         companyId: params.companyId,
         documentId: params.documentId,
         idempotencyKey,
+        ...(body.creditLimitOverride !== undefined ? { creditLimitOverride: body.creditLimitOverride } : {}),
+        ...(body.creditLimitOverrideReason !== undefined
+          ? { creditLimitOverrideReason: body.creditLimitOverrideReason }
+          : {}),
       });
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/sales/quotations/:id/convert',
+    { config: { auth: { mode: 'company', permission: 'CREATE_COMMERCIAL_DRAFT' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(convertQuotationParams, request.params);
+      const body = parseInput(convertQuotationBodySchema, request.body ?? {});
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
+      const result = await convertQuotationToInvoice(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        documentId: params.id,
+        docDate: body.docDate ?? null,
+        dueDate: body.dueDate ?? null,
+        idempotencyKey: idempotencyKey ?? null,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
     },
   );
 
@@ -568,4 +634,56 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     version: SALES_TAX_PACK.version,
     reviewerStatus: SALES_TAX_PACK.reviewerStatus,
   }));
+
+  app.get('/companies/:companyId/sales/advances', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(advanceListQuery, request.query);
+    return {
+      advances: await listCustomerAdvances(app.db, companyId, {
+        ...(query.partyId ? { partyId: query.partyId } : {}),
+        ...(query.status ? { status: query.status } : {}),
+      }),
+    };
+  });
+
+  app.post(
+    '/companies/:companyId/sales/advances',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createCustomerAdvanceSchema, request.body);
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
+      const result = await createCustomerAdvance(app.db, {
+        ...ctx.audit,
+        companyId,
+        advance: body,
+        idempotencyKey,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/sales/advances/:advanceId/allocate',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(advanceParams, request.params);
+      const body = parseInput(allocateCustomerAdvanceSchema, request.body);
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
+      const result = await allocateCustomerAdvanceToInvoice(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        advanceId: params.advanceId,
+        allocation: body,
+        idempotencyKey,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
+    },
+  );
 };

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Ban, Calculator, CreditCard, RefreshCw, RotateCcw } from 'lucide-react';
+import { Ban, Calculator, CreditCard, Printer, RefreshCw, RotateCcw } from 'lucide-react';
+import { useAuth } from '../../auth/AuthContext';
+import { usePreferences } from '../../preferences/AppPreferences';
 import type {
   OpenBill,
   PaymentPreview,
@@ -8,6 +10,11 @@ import type {
   PurchasePaymentSummary,
 } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
+import {
+  InstitutionalVoucherModal,
+  type InstitutionalVoucherData,
+} from '../../components/print/InstitutionalVoucherModal';
+import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import type { PurchaseRefs } from './purchasesRefs';
 import { EmptyState, SectionCard, formatDate, newKey } from './purchasesUi';
@@ -31,12 +38,16 @@ export function PaymentsPanel({
   canViewReports: boolean;
   onChanged: () => void;
 }) {
+  const { locale } = usePreferences();
+  const auth = useAuth();
+  const company = auth.activeCompany;
   const suppliers = useMemo(
     () => refs.suppliers.filter((party) => party.type === 'SUPPLIER' || party.type === 'BOTH'),
     [refs.suppliers],
   );
   const [entries, setEntries] = useState<PurchasePaymentSummary[]>([]);
   const [selected, setSelected] = useState<PurchasePayment | null>(null);
+  const [printingPayment, setPrintingPayment] = useState<PurchasePayment | null>(null);
   const [openBills, setOpenBills] = useState<OpenBill[]>([]);
   const [partyId, setPartyId] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
@@ -232,6 +243,120 @@ export function PaymentsPanel({
     }
   };
 
+  const printPaymentSummary = async (summary: PurchasePaymentSummary, ev: React.MouseEvent) => {
+    ev.stopPropagation();
+    setError(null);
+    try {
+      const response = await purchaseApi.payment(companyId, summary.id);
+      setSelected(response.payment);
+      setPrintingPayment(response.payment);
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    }
+  };
+
+  const paymentVoucherData = useMemo<InstitutionalVoucherData | null>(() => {
+    if (!printingPayment) return null;
+    const allocatedP = toBigIntSafe(printingPayment.allocatedPoisha);
+    const cashP = toBigIntSafe(printingPayment.amountPoisha);
+    const vdsP = toBigIntSafe(printingPayment.vdsPoisha);
+    const tdsP = toBigIntSafe(printingPayment.tdsPoisha);
+
+    return {
+      kind: 'PAYMENT_VOUCHER',
+      companyName: company?.legalName ?? 'Bangladesh Statutory Entity',
+      companyBin: company?.bin ?? null,
+      companyTin: company?.tin ?? null,
+      voucherNo: printingPayment.paymentNumber,
+      statutorySerial: printingPayment.reference ?? printingPayment.paymentNumber,
+      date: printingPayment.paymentDate,
+      status: printingPayment.status,
+      counterpartyName: printingPayment.partyNameEn,
+      paymentMethod: `${printingPayment.bankAccountName} (${printingPayment.bankKind})`,
+      bankReference: printingPayment.reference,
+      narration:
+        printingPayment.narrationEn ??
+        `Supplier payment ${printingPayment.paymentNumber} to ${printingPayment.partyNameEn}`,
+      metadata: [
+        {
+          labelEn: 'Journal Voucher',
+          labelBn: 'জার্নাল ভাউচার',
+          value: printingPayment.journalNumber ?? '—',
+        },
+        {
+          labelEn: 'Approved By',
+          labelBn: 'অনুমোদনকারী',
+          value: printingPayment.approvedByName ?? 'Direct Posting',
+        },
+        {
+          labelEn: 'Economic Code',
+          labelBn: 'অর্থনৈতিক কোড',
+          value: '1/1141/0010/0311',
+        },
+      ],
+      lines: printingPayment.allocations.map((alloc, idx) => ({
+        lineNo: idx + 1,
+        code: alloc.documentNo ?? alloc.supplierInvoiceNo,
+        description: `AP Bill ${alloc.documentNo ?? alloc.supplierInvoiceNo} (Due ${alloc.dueDate})`,
+        unit: 'BILL',
+        quantity: '1',
+        unitPricePoisha: alloc.amountPoisha,
+        basePoisha: alloc.basePoisha,
+        vatPoisha: alloc.vdsPoisha,
+        withholdingPoisha: toBigIntSafe(alloc.vdsPoisha) + toBigIntSafe(alloc.tdsPoisha),
+        totalPoisha: alloc.amountPoisha,
+      })),
+      glLines: [
+        {
+          accountCode: '2110',
+          accountName: `Accounts Payable — ${printingPayment.partyNameEn}`,
+          memo: `Payment ${printingPayment.paymentNumber}`,
+          debitPoisha: allocatedP,
+          creditPoisha: 0n,
+        },
+        {
+          accountCode: printingPayment.glAccountCode || '1120',
+          accountName: printingPayment.bankAccountName,
+          memo: printingPayment.reference ?? 'Net Cash Disbursement',
+          debitPoisha: 0n,
+          creditPoisha: cashP,
+        },
+        ...(vdsP > 0n
+          ? [
+              {
+                accountCode: '2145',
+                accountName: 'VDS Payable at Source (Mushak 6.6)',
+                memo: 'VAT Act 2012 Withholding',
+                debitPoisha: 0n,
+                creditPoisha: vdsP,
+              },
+            ]
+          : []),
+        ...(tdsP > 0n
+          ? [
+              {
+                accountCode: '2155',
+                accountName: 'TDS Payable at Source (ITA 2023)',
+                memo: 'Sec 88-92 Withholding',
+                debitPoisha: 0n,
+                creditPoisha: tdsP,
+              },
+            ]
+          : []),
+      ],
+      totals: {
+        subtotalPoisha: allocatedP,
+        vatPoisha: 0n,
+        withholdingPoisha: vdsP + tdsP,
+        netPayablePoisha: cashP,
+        totalPoisha: allocatedP,
+      },
+      totalPoisha: cashP,
+      preparedBy: printingPayment.createdByName,
+      approvedBy: printingPayment.approvedByName ?? printingPayment.createdByName,
+    };
+  }, [company, printingPayment]);
+
   const reverse = async () => {
     if (!selected) return;
     setBusy(true);
@@ -329,6 +454,7 @@ export function PaymentsPanel({
                   <th className="px-2 py-2 text-right">AP allocation</th>
                   <th className="px-2 py-2">Reference</th>
                   <th className="px-2 py-2">Status</th>
+                  <th className="px-2 py-2 text-right">Voucher</th>
                 </tr>
               </thead>
               <tbody>
@@ -345,6 +471,15 @@ export function PaymentsPanel({
                       <span className={`ql-badge ${entry.status === 'POSTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                         {entry.status === 'POSTED' ? 'Posted' : 'Reversed'}
                       </span>
+                    </td>
+                    <td className="px-2 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={(ev) => void printPaymentSummary(entry, ev)}
+                        className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[12px]"
+                      >
+                        <Printer size={13} /> Print Payment Voucher
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -369,7 +504,15 @@ export function PaymentsPanel({
               <div><dt className="text-ink-400">Attachment</dt><dd className="mt-1 break-all text-ink-800">{selected.attachmentReference ?? '—'}</dd></div>
               <div><dt className="text-ink-400">Status</dt><dd className="mt-1"><span className={`ql-badge ${selected.status === 'POSTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{selected.status}</span></dd></div>
             </dl>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+                onClick={() => setPrintingPayment(selected)}
+                data-testid="print-payment-voucher-btn"
+              >
+                <Printer size={15} /> Print Payment Voucher
+              </button>
               <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px]" onClick={() => setSelected(null)}>
                 Close detail
               </button>
@@ -675,6 +818,13 @@ export function PaymentsPanel({
           </div>
         ) : null}
       </SectionCard>
+
+      <InstitutionalVoucherModal
+        open={Boolean(printingPayment && paymentVoucherData)}
+        onClose={() => setPrintingPayment(null)}
+        voucher={paymentVoucherData}
+        locale={locale}
+      />
     </div>
   );
 }

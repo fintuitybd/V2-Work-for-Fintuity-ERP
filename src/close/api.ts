@@ -129,6 +129,30 @@ export interface SuspenseOverview {
   requests: SuspenseResolution[];
 }
 
+export interface FiscalYearCloseResult {
+  fiscalYearId: string;
+  status: string;
+  journalId?: string | null;
+  journalNumber?: string | null;
+  netIncomePoisha?: string;
+  retainedEarningsAccountCode?: string;
+  closedAt?: string;
+}
+
+export function closeFiscalYear(
+  companyId: string,
+  fiscalYearId: string,
+  reason?: string,
+): Promise<FiscalYearCloseResult> {
+  return apiRequest<FiscalYearCloseResult>(
+    `/companies/${companyId}/close/fiscal-years/${fiscalYearId}/close`,
+    {
+      method: 'POST',
+      body: { reason: reason ?? 'Year-End Retained Earnings Closing Entry' },
+    },
+  );
+}
+
 async function downloadCsv(path: string): Promise<{ text: string; filename: string | null }> {
   const response = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
@@ -202,4 +226,5 @@ export const closeApi = {
       `/companies/${companyId}/suspense/resolutions/${resolutionId}/decide`,
       { method: 'POST', body: { decision, reason } },
     ),
+  closeFiscalYear,
 };

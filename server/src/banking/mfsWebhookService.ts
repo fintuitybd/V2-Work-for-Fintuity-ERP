@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
-import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
+import { isValidIsoDate } from '../company/dates.ts';
 import { allocateSalesNumber, resolvePeriodForNumbering } from '../sales/salesService.ts';
 import { postSystemJournalWithinTransaction } from '../ledger/ledgerService.ts';
 

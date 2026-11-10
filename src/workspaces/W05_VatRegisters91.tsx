@@ -9,7 +9,7 @@
 // Customer Mushak 6.6 certificates marked received in W04 flow straight into Part 6 as a decreasing
 // adjustment; the GL proof is computed from the immutable journals, never from a display KPI.
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { downloadSpreadsheetWorkbook } from '../core/import-export/xlsxEngine';
 import {
   ArrowRight,
@@ -164,7 +164,7 @@ function RegisterTable({
 export default function W05_VatRegisters91() {
   const { locale, money, tenant, commercialDocs, journals, reconciliation, vdsCertificates, challans, periods, statementPeriodCode, setStatementPeriodCode } = useVault();
   const isBn = locale === 'bn-BD';
-  const L = (en: string, bn: string): string => (isBn ? bn : en);
+  const L = useCallback((en: string, bn: string): string => (isBn ? bn : en), [isBn]);
 
   const [tab, setTab] = useState<Tab>('PURCHASE');
   const [purchaseQuery, setPurchaseQuery] = useState('');
@@ -175,16 +175,19 @@ export default function W05_VatRegisters91() {
   const periodCode = statementPeriodCode;
   const periodRecord = periods.find((period) => period.code === periodCode) ?? periods[0];
   const periodEnd = periodRecord?.end_date ?? '';
-  const filing = {
-    due_date: '—',
-    days_after_period: 0,
-    period_label: periodCode,
-    rule_id: 'NOT_VERIFIED',
-    citation: L('Filing deadline and statutory template not verified', 'দাখিলের সময়সীমা ও সংবিধিবদ্ধ টেমপ্লেট যাচাইকৃত নয়'),
-    holiday_adjusted: false,
-    explanation_en: 'No verified filing deadline is configured. This is an internal draft for professional review, not a filing.',
-    explanation_bn: 'কোনো যাচাইকৃত দাখিলের সময়সীমা কনফিগার করা নেই। এটি পেশাদার পর্যালোচনার জন্য অভ্যন্তরীণ খসড়া, দাখিল নয়।',
-  };
+  const filing = useMemo(
+    () => ({
+      due_date: '—',
+      days_after_period: 0,
+      period_label: periodCode,
+      rule_id: 'NOT_VERIFIED',
+      citation: L('Filing deadline and statutory template not verified', 'দাখিলের সময়সীমা ও সংবিধিবদ্ধ টেমপ্লেট যাচাইকৃত নয়'),
+      holiday_adjusted: false,
+      explanation_en: 'No verified filing deadline is configured. This is an internal draft for professional review, not a filing.',
+      explanation_bn: 'কোনো যাচাইকৃত দাখিলের সময়সীমা কনফিগার করা নেই। এটি পেশাদার পর্যালোচনার জন্য অভ্যন্তরীণ খসড়া, দাখিল নয়।',
+    }),
+    [periodCode, L],
+  );
 
   const books = useMemo(() => {
     const periodDocs = commercialDocs.filter((doc) => doc.doc_date.slice(0, 7) === periodCode && doc.status === 'POSTED');
@@ -424,7 +427,7 @@ export default function W05_VatRegisters91() {
     };
 
     return { salesRows, purchaseRows, return91, coreVariance, reconciled, glOutput, glInput, decreasing, receivedCertificates };
-  }, [commercialDocs, journals, vdsCertificates, filing, tenant, isBn, challans, periodCode]);
+  }, [commercialDocs, journals, vdsCertificates, filing, tenant, isBn, challans, periodCode, L]);
 
   const return91 = books.return91;
   const vatRow = reconciliation.rows.find((row) => row.key === 'VAT_CURRENT_ACCOUNT');

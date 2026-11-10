@@ -300,7 +300,7 @@ export default function W09_CloseAndControl() {
         ),
       },
     ];
-  }, [signals, reconciliation, periodCode, periodEnd, statements.period.start, vault.auditChain.valid, vault.statementLines.length]);
+  }, [signals, reconciliation, periodCode, periodEnd, vault.auditChain.valid, vault.statementLines.length]);
 
   const passedCount = steps.filter((step) => step.status === 'PASSED').length;
   const ready = passedCount === steps.length;

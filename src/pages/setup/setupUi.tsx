@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { CircleAlert, CheckCircle2, Info } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 
-export const INPUT_CLASS = 'ql-input min-h-11 w-full text-[14px]';
+export const INPUT_CLASS = 'ql-input h-9 min-h-9 w-full py-1.5 text-[13px]';
 
 export function Field({
   label,
@@ -17,12 +17,12 @@ export function Field({
 }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">
+      <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink">
         {label}
-        {required ? <span className="ml-1 text-rose-500">*</span> : null}
+        {required ? <span className="ml-1 text-ql-danger">*</span> : null}
       </span>
       {children}
-      {hint ? <span className="mt-1 block text-[12px] leading-relaxed text-ink-400">{hint}</span> : null}
+      {hint ? <span className="mt-1 block text-[12px] leading-relaxed text-ql-ink-muted">{hint}</span> : null}
     </label>
   );
 }
@@ -30,7 +30,7 @@ export function Field({
 export function ErrorBanner({ message, details }: { message: string; details?: unknown }) {
   const rows = importErrorRows(details);
   return (
-    <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-[13px] text-rose-700 dark:text-rose-300">
+    <div role="alert" className="rounded-ql border border-ql-danger/30 bg-ql-danger-soft px-3.5 py-2.5 text-[13px] text-ql-danger">
       <p className="flex items-start gap-2 font-semibold">
         <CircleAlert size={15} className="mt-0.5 shrink-0" />
         {message}
@@ -52,14 +52,14 @@ export function ErrorBanner({ message, details }: { message: string; details?: u
 export function Notice({ message, tone = 'info' }: { message: string; tone?: 'info' | 'success' | 'warning' }) {
   const styles =
     tone === 'success'
-      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+      ? 'border-ql-success/30 bg-ql-success-soft text-ql-ink'
       : tone === 'warning'
-        ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-        : 'border-line bg-surface-2/50 text-ink-600';
+        ? 'border-ql-warning/30 bg-ql-warning-soft text-ql-ink'
+        : 'border-ql-border bg-ql-surface-muted text-ql-ink-muted';
   const Icon = tone === 'success' ? CheckCircle2 : tone === 'warning' ? CircleAlert : Info;
   return (
-    <div role="status" className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[13px] leading-relaxed ${styles}`}>
-      <Icon size={15} className="mt-0.5 shrink-0" />
+    <div role="status" className={`flex items-start gap-2 rounded-ql border px-3.5 py-2.5 text-[13px] leading-relaxed ${styles}`}>
+      <Icon size={15} className="mt-0.5 shrink-0 text-ql-brand" />
       <span>{message}</span>
     </div>
   );

@@ -8,7 +8,6 @@ import {
   authHeaders,
   authed,
   login,
-  seedCompany,
   seedCompanyMembership,
   seedMembership,
   seedOrganisation,
@@ -283,7 +282,7 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
   }
 
   it('rejects webhooks with missing or invalid HMAC-SHA256 signatures with 401 INVALID_WEBHOOK_SIGNATURE', async () => {
-    const secret = getWebhookSecret('BKASH');
+    const _secret = getWebhookSecret('BKASH');
     const payload = {
       externalTrxId: `TRX-${randomUUID().slice(0, 8)}`,
       amount: '1500.00',

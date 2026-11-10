@@ -7,7 +7,6 @@ import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpe
 import {
   authed,
   login,
-  seedCompanyMembership,
   seedMembership,
   seedOrganisation,
   seedUser,
@@ -19,7 +18,6 @@ import {
   advanceDeadline,
   isBangladeshWeekend,
   parseIsoDate,
-  toIsoDate,
 } from '../../src/compliance/calendarService.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
@@ -263,7 +261,6 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       // Total DR = 1,500,000 + 10,000,000 = 11,500,000
       // Total CR = 3,500,000 + 500,000 + 400,000 + 600,000 + 4,000,000 + 2,500,000 = 11,500,000
 
-      const period = periods[0]!;
       const jrnRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/journals`, {
         date: '2026-07-15',
         narration: 'July compliance accrual journal',

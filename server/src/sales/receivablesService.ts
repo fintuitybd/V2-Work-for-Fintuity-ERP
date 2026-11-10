@@ -1243,11 +1243,11 @@ export async function getArAgeing(
     `SELECT d.id AS document_id, d.document_no, d.statutory_serial, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
-            COALESCE(a.allocated_poisha, 0)::text AS allocated_poisha,
+            (COALESCE(a.allocated_poisha, 0) + COALESCE(caa.adv_allocated_poisha, 0))::text AS allocated_poisha,
             COALESCE(a.write_off_poisha, 0)::text AS write_off_poisha,
             COALESCE(c.credited_poisha, 0)::text AS credited_poisha,
-            (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(a.write_off_poisha, 0)
-              - COALESCE(c.credited_poisha, 0))::text AS outstanding_poisha
+            (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(caa.adv_allocated_poisha, 0)
+              - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0))::text AS outstanding_poisha
        FROM sales_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
        LEFT JOIN (
@@ -1261,6 +1261,12 @@ export async function getArAgeing(
           GROUP BY al.company_id, al.document_id
        ) a ON a.company_id = d.company_id AND a.document_id = d.id
        LEFT JOIN (
+         SELECT company_id, document_id, sum(amount_poisha) AS adv_allocated_poisha
+           FROM customer_advance_allocations
+          WHERE allocation_date <= $2::date
+          GROUP BY company_id, document_id
+       ) caa ON caa.company_id = d.company_id AND caa.document_id = d.id
+       LEFT JOIN (
          SELECT company_id, original_document_id, sum(gross_poisha) AS credited_poisha
            FROM sales_documents
           WHERE doc_type = 'CREDIT_NOTE' AND status = 'POSTED' AND doc_date <= $2::date
@@ -1268,8 +1274,8 @@ export async function getArAgeing(
        ) c ON c.company_id = d.company_id AND c.original_document_id = d.id
       WHERE d.company_id = $1 AND d.doc_type = 'SALES_INVOICE'
         AND d.status = 'POSTED' AND d.doc_date <= $2::date
-        AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(a.write_off_poisha, 0)
-             - COALESCE(c.credited_poisha, 0)) <> 0${partyFilter}${branchFilter}
+        AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(caa.adv_allocated_poisha, 0)
+             - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0)) <> 0${partyFilter}${branchFilter}
       ORDER BY p.name_en ASC, d.due_date ASC, d.document_no ASC`,
     params,
   );
@@ -1696,4 +1702,556 @@ export async function listOpenInvoices(
     outstandingPoisha: row.outstanding_poisha,
     outstandingBdt: formatPoishaAsBdt(row.outstanding_poisha),
   }));
+}
+
+export interface CustomerAdvanceDto {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  advanceNumber: string;
+  advanceDate: string;
+  partyId: string;
+  partyCode: string;
+  partyNameEn: string;
+  partyNameBn: string | null;
+  bankAccountId: string;
+  bankAccountName: string;
+  advanceAccountId: string;
+  advanceAccountCode: string;
+  advanceAccountName: string;
+  grossAmountPoisha: string;
+  grossAmountBdt: string;
+  aitDeductedPoisha: string;
+  aitDeductedBdt: string;
+  vdsWithheldPoisha: string;
+  vdsWithheldBdt: string;
+  cashReceivedPoisha: string;
+  cashReceivedBdt: string;
+  allocatedPoisha: string;
+  allocatedBdt: string;
+  unallocatedPoisha: string;
+  unallocatedBdt: string;
+  reference: string | null;
+  narrationEn: string;
+  narrationBn: string | null;
+  status: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED';
+  journalId: string | null;
+  createdAt: string;
+}
+
+export interface CreateCustomerAdvanceInput {
+  branchId?: string | null;
+  advanceDate: string;
+  partyId: string;
+  bankAccountId: string;
+  advanceAccountId?: string | null;
+  grossAmount: string;
+  aitDeducted?: string | null;
+  vdsWithheld?: string | null;
+  reference?: string | null;
+  narrationEn: string;
+  narrationBn?: string | null;
+}
+
+export interface AllocateCustomerAdvanceInput {
+  documentId: string;
+  allocationDate: string;
+  amount: string;
+}
+
+interface CustomerAdvanceRow {
+  id: string;
+  company_id: string;
+  branch_id: string | null;
+  advance_number: string;
+  advance_date: Date;
+  party_id: string;
+  party_code: string;
+  party_name_en: string;
+  party_name_bn: string | null;
+  bank_account_id: string;
+  bank_name: string;
+  advance_account_id: string;
+  advance_account_code: string;
+  advance_account_name: string;
+  gross_amount_poisha: string;
+  ait_deducted_poisha: string;
+  vds_withheld_poisha: string;
+  cash_received_poisha: string;
+  allocated_poisha: string;
+  reference: string | null;
+  narration_en: string;
+  narration_bn: string | null;
+  status: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED';
+  journal_id: string | null;
+  created_at: Date;
+}
+
+function mapCustomerAdvance(row: CustomerAdvanceRow): CustomerAdvanceDto {
+  const gross = BigInt(row.gross_amount_poisha);
+  const ait = BigInt(row.ait_deducted_poisha);
+  const vds = BigInt(row.vds_withheld_poisha);
+  const cash = BigInt(row.cash_received_poisha);
+  const allocated = BigInt(row.allocated_poisha);
+  const unallocated = gross - allocated;
+  return {
+    id: row.id,
+    companyId: row.company_id,
+    branchId: row.branch_id,
+    advanceNumber: row.advance_number,
+    advanceDate: formatDatabaseDate(row.advance_date),
+    partyId: row.party_id,
+    partyCode: row.party_code,
+    partyNameEn: row.party_name_en,
+    partyNameBn: row.party_name_bn,
+    bankAccountId: row.bank_account_id,
+    bankAccountName: row.bank_name,
+    advanceAccountId: row.advance_account_id,
+    advanceAccountCode: row.advance_account_code,
+    advanceAccountName: row.advance_account_name,
+    grossAmountPoisha: gross.toString(),
+    grossAmountBdt: formatPoishaAsBdt(gross),
+    aitDeductedPoisha: ait.toString(),
+    aitDeductedBdt: formatPoishaAsBdt(ait),
+    vdsWithheldPoisha: vds.toString(),
+    vdsWithheldBdt: formatPoishaAsBdt(vds),
+    cashReceivedPoisha: cash.toString(),
+    cashReceivedBdt: formatPoishaAsBdt(cash),
+    allocatedPoisha: allocated.toString(),
+    allocatedBdt: formatPoishaAsBdt(allocated),
+    unallocatedPoisha: unallocated.toString(),
+    unallocatedBdt: formatPoishaAsBdt(unallocated),
+    reference: row.reference,
+    narrationEn: row.narration_en,
+    narrationBn: row.narration_bn,
+    status: row.status,
+    journalId: row.journal_id,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+const CUSTOMER_ADVANCE_SELECT = `
+  SELECT ca.id, ca.company_id, ca.branch_id, ca.advance_number, ca.advance_date,
+         ca.party_id, p.code AS party_code, p.name_en AS party_name_en, p.name_bn AS party_name_bn,
+         ca.bank_account_id, ba.name AS bank_name,
+         ca.advance_account_id, acc.code AS advance_account_code, acc.name_en AS advance_account_name,
+         ca.gross_amount_poisha::text AS gross_amount_poisha,
+         ca.ait_deducted_poisha::text AS ait_deducted_poisha,
+         ca.vds_withheld_poisha::text AS vds_withheld_poisha,
+         ca.cash_received_poisha::text AS cash_received_poisha,
+         ca.allocated_poisha::text AS allocated_poisha,
+         ca.reference, ca.narration_en, ca.narration_bn,
+         ca.status, ca.journal_id, ca.created_at
+    FROM customer_advances ca
+    JOIN parties p ON p.company_id = ca.company_id AND p.id = ca.party_id
+    JOIN bank_accounts ba ON ba.company_id = ca.company_id AND ba.id = ca.bank_account_id
+    JOIN accounts acc ON acc.company_id = ca.company_id AND acc.id = ca.advance_account_id
+`;
+
+async function resolveCustomerAdvanceLiabilityAccount(
+  client: Queryable,
+  companyId: string,
+  advanceAccountId?: string | null,
+): Promise<{ id: string; code: string; name_en: string }> {
+  if (advanceAccountId) {
+    const res = await client.query<{ id: string; code: string; name_en: string; account_type: string; is_active: boolean }>(
+      `SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
+      [companyId, advanceAccountId],
+    );
+    const acc = res.rows[0];
+    if (!acc || !acc.is_active) {
+      throw new AppError(400, 'ADVANCE_ACCOUNT_INVALID', 'Choose an active customer advance / unearned revenue account.');
+    }
+    return acc;
+  }
+  const byCode = await client.query<{ id: string; code: string; name_en: string }>(
+    `SELECT id, code, name_en FROM accounts
+      WHERE company_id = $1 AND is_active = true
+        AND (code IN ('2160', '2150', '2210') OR name_en ILIKE '%Customer Advance%' OR name_en ILIKE '%Unearned%')
+      ORDER BY code ASC LIMIT 1`,
+    [companyId],
+  );
+  if (byCode.rows[0]) return byCode.rows[0];
+  const anyLiability = await client.query<{ id: string; code: string; name_en: string }>(
+    `SELECT id, code, name_en FROM accounts
+      WHERE company_id = $1 AND is_active = true AND account_type = 'LIABILITY' AND control_subledger = 'NONE'
+      ORDER BY code ASC LIMIT 1`,
+    [companyId],
+  );
+  if (!anyLiability.rows[0]) {
+    throw new AppError(409, 'ADVANCE_ACCOUNT_MISSING', 'Configure an active liability account for customer advances.');
+  }
+  return anyLiability.rows[0];
+}
+
+export async function listCustomerAdvances(
+  database: Queryable,
+  companyId: string,
+  filters: { partyId?: string; status?: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED' } = {},
+): Promise<CustomerAdvanceDto[]> {
+  const params: unknown[] = [companyId];
+  const where = ['ca.company_id = $1'];
+  if (filters.partyId) {
+    params.push(filters.partyId);
+    where.push(`ca.party_id = $${params.length}`);
+  }
+  if (filters.status) {
+    params.push(filters.status);
+    where.push(`ca.status = $${params.length}`);
+  }
+  const result = await database.query<CustomerAdvanceRow>(
+    `${CUSTOMER_ADVANCE_SELECT} WHERE ${where.join(' AND ')} ORDER BY ca.advance_date DESC, ca.created_at DESC`,
+    params,
+  );
+  return result.rows.map(mapCustomerAdvance);
+}
+
+export async function createCustomerAdvance(
+  pool: Pool,
+  input: SalesAuditContext & {
+    companyId: string;
+    advance: CreateCustomerAdvanceInput;
+    idempotencyKey: string;
+  },
+): Promise<{ advance: CustomerAdvanceDto; replayed: boolean }> {
+  if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
+    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header is required.');
+  }
+  const { advance } = input;
+  if (!isValidIsoDate(advance.advanceDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real advance date in YYYY-MM-DD format.');
+  }
+  const grossPoisha = parsePositiveMoney(advance.grossAmount, 'Gross advance amount');
+  const aitPoisha = parseNonNegativeMoney(advance.aitDeducted ?? '0', 'AIT deducted');
+  const vdsPoisha = parseNonNegativeMoney(advance.vdsWithheld ?? '0', 'VDS withheld');
+  if (aitPoisha + vdsPoisha >= grossPoisha) {
+    throw new AppError(400, 'ADVANCE_WITHHOLDING_INVALID', 'AIT and VDS deducted cannot exceed or equal the gross advance.');
+  }
+  const cashReceivedPoisha = grossPoisha - aitPoisha - vdsPoisha;
+  const narrationEn = advance.narrationEn?.trim() || 'Customer advance received';
+
+  return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `customer-adv:${input.companyId}:${input.idempotencyKey}`,
+    ]);
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM customer_advances WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [input.companyId, input.idempotencyKey],
+    );
+    if (existing.rows[0]) {
+      const row = await client.query<CustomerAdvanceRow>(
+        `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
+        [input.companyId, existing.rows[0].id],
+      );
+      return { advance: mapCustomerAdvance(row.rows[0]!), replayed: true };
+    }
+
+    const partyRes = await client.query<{ id: string; code: string; name_en: string; type: string; status: string }>(
+      `SELECT id, code, name_en, type, status FROM parties WHERE company_id = $1 AND id = $2`,
+      [input.companyId, advance.partyId],
+    );
+    const party = partyRes.rows[0];
+    if (!party || party.status !== 'ACTIVE' || (party.type !== 'CUSTOMER' && party.type !== 'BOTH')) {
+      throw new AppError(400, 'CUSTOMER_NOT_FOUND', 'Choose an active customer.');
+    }
+
+    const bank = await loadBankAccount(client, input.companyId, advance.bankAccountId);
+    const advanceAcc = await resolveCustomerAdvanceLiabilityAccount(client, input.companyId, advance.advanceAccountId);
+
+    const countRes = await client.query<{ total: string }>(
+      `SELECT count(*)::text AS total FROM customer_advances WHERE company_id = $1`,
+      [input.companyId],
+    );
+    const seq = Number(countRes.rows[0]?.total ?? 0) + 1;
+    const advanceNumber = `CADV-${advance.advanceDate.slice(0, 4)}-${String(seq).padStart(4, '0')}`;
+
+    const journalLines: JournalLineInput[] = [
+      {
+        accountId: bank.gl_account_id,
+        debit: formatPoishaAsBdt(cashReceivedPoisha),
+        credit: '0',
+        partyReference: party.code,
+        partyName: party.name_en,
+        memo: `Cash received on customer advance ${advanceNumber}`,
+      },
+    ];
+    if (aitPoisha > 0n) {
+      const aitAcc = await loadAssetAccountByCode(
+        client,
+        input.companyId,
+        '1150',
+        'SALES_AIT_ASSET_ACCOUNT_MISSING',
+        'Advance Income Tax (AIT) Receivable account (code 1150)',
+      );
+      journalLines.push({
+        accountId: aitAcc.id,
+        debit: formatPoishaAsBdt(aitPoisha),
+        credit: '0',
+        partyReference: party.code,
+        partyName: party.name_en,
+        memo: `AIT deducted at source on ${advanceNumber}`,
+      });
+    }
+    if (vdsPoisha > 0n) {
+      const vdsAcc = await loadAssetAccountByCode(
+        client,
+        input.companyId,
+        '1140',
+        'SALES_VDS_ASSET_ACCOUNT_MISSING',
+        'VAT Current Account (code 1140)',
+      );
+      journalLines.push({
+        accountId: vdsAcc.id,
+        debit: formatPoishaAsBdt(vdsPoisha),
+        credit: '0',
+        partyReference: party.code,
+        partyName: party.name_en,
+        memo: `VDS withheld on ${advanceNumber}`,
+      });
+    }
+    journalLines.push({
+      accountId: advanceAcc.id,
+      debit: '0',
+      credit: formatPoishaAsBdt(grossPoisha),
+      partyReference: party.code,
+      partyName: party.name_en,
+      memo: narrationEn,
+    });
+
+    const advanceId = randomUUID();
+    const journal = await postSystemJournalWithinTransaction(client, {
+      organisationId: input.organisationId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+      companyId: input.companyId,
+      branchId: advance.branchId ?? null,
+      date: advance.advanceDate,
+      narration: `${narrationEn} (${advanceNumber} — ${party.name_en})`,
+      sourceModule: 'SALES',
+      sourceDocId: advanceId,
+      sourceDocRef: advanceNumber,
+      idempotencyKey: `CUST-ADV:${advanceId}`,
+      lines: journalLines,
+    });
+
+    await client.query(
+      `INSERT INTO customer_advances (
+         id, company_id, branch_id, advance_number, advance_date, party_id,
+         bank_account_id, advance_account_id, gross_amount_poisha, ait_deducted_poisha,
+         vds_withheld_poisha, cash_received_poisha, allocated_poisha, reference,
+         narration_en, narration_bn, status, journal_id, idempotency_key, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'OPEN',$16,$17,$18)`,
+      [
+        advanceId,
+        input.companyId,
+        advance.branchId ?? null,
+        advanceNumber,
+        advance.advanceDate,
+        party.id,
+        bank.id,
+        advanceAcc.id,
+        grossPoisha.toString(),
+        aitPoisha.toString(),
+        vdsPoisha.toString(),
+        cashReceivedPoisha.toString(),
+        optionalText(advance.reference, 200, 'Reference'),
+        narrationEn,
+        optionalText(advance.narrationBn, 500, 'Bangla narration'),
+        journal.id,
+        input.idempotencyKey,
+        input.actorUserId,
+      ],
+    );
+
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'sales.customer_advance.created',
+      entityType: 'customer_advance',
+      entityId: advanceId,
+      after: {
+        advanceNumber,
+        partyId: party.id,
+        grossAmountPoisha: grossPoisha.toString(),
+        aitDeductedPoisha: aitPoisha.toString(),
+        vdsWithheldPoisha: vdsPoisha.toString(),
+        cashReceivedPoisha: cashReceivedPoisha.toString(),
+        journalId: journal.id,
+      },
+      reason: narrationEn,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
+    const loaded = await client.query<CustomerAdvanceRow>(
+      `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
+      [input.companyId, advanceId],
+    );
+    return { advance: mapCustomerAdvance(loaded.rows[0]!), replayed: false };
+  });
+}
+
+export async function allocateCustomerAdvanceToInvoice(
+  pool: Pool,
+  input: SalesAuditContext & {
+    companyId: string;
+    advanceId: string;
+    allocation: AllocateCustomerAdvanceInput;
+    idempotencyKey: string;
+  },
+): Promise<{ advance: CustomerAdvanceDto; journalId: string; replayed: boolean }> {
+  if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
+    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header is required.');
+  }
+  const { allocation } = input;
+  if (!isValidIsoDate(allocation.allocationDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real allocation date in YYYY-MM-DD format.');
+  }
+  const amountPoisha = parsePositiveMoney(allocation.amount, 'Allocation amount');
+
+  return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `customer-adv-alloc:${input.companyId}:${input.idempotencyKey}`,
+    ]);
+    const existing = await client.query<{ advance_id: string; journal_id: string }>(
+      `SELECT advance_id, journal_id FROM customer_advance_allocations
+        WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [input.companyId, input.idempotencyKey],
+    );
+    if (existing.rows[0]) {
+      const advRow = await client.query<CustomerAdvanceRow>(
+        `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
+        [input.companyId, existing.rows[0].advance_id],
+      );
+      return {
+        advance: mapCustomerAdvance(advRow.rows[0]!),
+        journalId: existing.rows[0].journal_id,
+        replayed: true,
+      };
+    }
+
+    const advRes = await client.query<CustomerAdvanceRow>(
+      `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2 FOR UPDATE OF ca`,
+      [input.companyId, input.advanceId],
+    );
+    const adv = advRes.rows[0];
+    if (!adv) throw new AppError(404, 'CUSTOMER_ADVANCE_NOT_FOUND', 'Customer advance not found.');
+    if (adv.status !== 'OPEN') {
+      throw new AppError(409, 'CUSTOMER_ADVANCE_NOT_OPEN', `Customer advance is ${adv.status} and cannot be allocated.`);
+    }
+    const unallocatedPoisha = BigInt(adv.gross_amount_poisha) - BigInt(adv.allocated_poisha);
+    if (amountPoisha > unallocatedPoisha) {
+      throw new AppError(
+        409,
+        'CUSTOMER_ADVANCE_INSUFFICIENT',
+        `Allocation (${formatPoishaAsBdt(amountPoisha)} BDT) exceeds unallocated advance balance (${formatPoishaAsBdt(unallocatedPoisha)} BDT).`,
+      );
+    }
+
+    await lockInvoices(client, input.companyId, adv.party_id, [allocation.documentId]);
+    const openMap = await loadOpenAmounts(client, input.companyId, [allocation.documentId]);
+    const openPoisha = openMap.get(allocation.documentId) ?? 0n;
+    if (amountPoisha > openPoisha) {
+      throw new AppError(
+        409,
+        'INVOICE_OPEN_EXCEEDED',
+        `Allocation (${formatPoishaAsBdt(amountPoisha)} BDT) exceeds open invoice amount (${formatPoishaAsBdt(openPoisha)} BDT).`,
+      );
+    }
+
+    const arControl = await loadArControlAccount(client, input.companyId);
+    const allocId = randomUUID();
+    const journal = await postSystemJournalWithinTransaction(client, {
+      organisationId: input.organisationId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+      companyId: input.companyId,
+      branchId: adv.branch_id,
+      date: allocation.allocationDate,
+      narration: `Customer advance ${adv.advance_number} applied to invoice — ${adv.party_name_en}`,
+      sourceModule: 'SALES',
+      sourceDocId: allocId,
+      sourceDocRef: adv.advance_number,
+      idempotencyKey: `CUST-ADV-ALLOC:${allocId}`,
+      lines: [
+        {
+          accountId: adv.advance_account_id,
+          debit: formatPoishaAsBdt(amountPoisha),
+          credit: '0',
+          partyReference: adv.party_code,
+          partyName: adv.party_name_en,
+          memo: `Advance ${adv.advance_number} knocked off against invoice`,
+        },
+        {
+          accountId: arControl.id,
+          debit: '0',
+          credit: formatPoishaAsBdt(amountPoisha),
+          partyReference: adv.party_code,
+          partyName: adv.party_name_en,
+          memo: `AR reduced by customer advance ${adv.advance_number}`,
+        },
+      ],
+    });
+
+    const newAllocated = BigInt(adv.allocated_poisha) + amountPoisha;
+    const newStatus = newAllocated >= BigInt(adv.gross_amount_poisha) ? 'FULLY_APPLIED' : 'OPEN';
+    await client.query(
+      `UPDATE customer_advances SET allocated_poisha = $3, status = $4 WHERE company_id = $1 AND id = $2`,
+      [input.companyId, adv.id, newAllocated.toString(), newStatus],
+    );
+
+    await client.query(
+      `INSERT INTO customer_advance_allocations (
+         id, company_id, advance_id, document_id, allocation_date, amount_poisha, journal_id, idempotency_key, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        allocId,
+        input.companyId,
+        adv.id,
+        allocation.documentId,
+        allocation.allocationDate,
+        amountPoisha.toString(),
+        journal.id,
+        input.idempotencyKey,
+        input.actorUserId,
+      ],
+    );
+
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'sales.customer_advance.allocated',
+      entityType: 'customer_advance',
+      entityId: adv.id,
+      after: {
+        allocationId: allocId,
+        documentId: allocation.documentId,
+        amountPoisha: amountPoisha.toString(),
+        newAllocatedPoisha: newAllocated.toString(),
+        status: newStatus,
+        journalId: journal.id,
+      },
+      reason: `Applied ${formatPoishaAsBdt(amountPoisha)} BDT from ${adv.advance_number} to invoice`,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
+    const updated = await client.query<CustomerAdvanceRow>(
+      `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
+      [input.companyId, adv.id],
+    );
+    return { advance: mapCustomerAdvance(updated.rows[0]!), journalId: journal.id, replayed: false };
+  });
 }

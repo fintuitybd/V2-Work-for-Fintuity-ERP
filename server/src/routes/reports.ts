@@ -14,6 +14,7 @@ import {
   getApAgeingReport,
   getArAgeingReport,
   getMushak610Report,
+  getMushak621Report,
   getMushak65Report,
   getMushak68Report,
   getPurchaseVatRegisterReport,
@@ -22,6 +23,7 @@ import {
   getVatReturnDraft,
   getWithholdingRegisterReport,
 } from '../reports/registers.ts';
+import { getCorporateTaxSchedule } from '../reports/incomeTaxService.ts';
 import {
   getBalanceSheetReport,
   getCashFlowReport,
@@ -118,6 +120,8 @@ const mushak65CreateSchema = z.object({
   vehicleNo: z.string().trim().max(120).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
   totalValuePoisha: z.string().regex(/^[0-9]+$/),
+  itemId: z.string().uuid().optional().nullable(),
+  quantity: z.string().trim().min(1).max(40).optional().nullable(),
 });
 
 type ScopeQuery = z.infer<typeof scopeQuery>;
@@ -196,6 +200,8 @@ async function runReport(
       return getVatReturnDraft(app.db, companyId, input);
     case 'MUSHAK_6_5':
       return getMushak65Report(app.db, companyId, input);
+    case 'MUSHAK_6_2_1':
+      return getMushak621Report(app.db, companyId, input);
     case 'MUSHAK_6_8':
       return getMushak68Report(app.db, companyId, input);
     case 'MUSHAK_6_10':
@@ -669,9 +675,32 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(mushak65CreateSchema, request.body);
       const auth = getAuth(request);
-      const transfer = await createMushak65Transfer(app.db, companyId, auth.user.id, body);
+      const transfer = await createMushak65Transfer(app.db, companyId, auth.user.id, {
+        ...body,
+        audit: auditBase(request),
+      });
       reply.status(201);
       return { transfer };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/mushak-6-2-1',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(scopeQuery, request.query);
+      return { report: await getMushak621Report(app.db, companyId, scopedInput(query)) };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/corporate-tax',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(scopeQuery, request.query);
+      return { schedule: await getCorporateTaxSchedule(app.db, companyId, scopedInput(query)) };
     },
   );
 

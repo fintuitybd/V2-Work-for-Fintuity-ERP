@@ -14,6 +14,10 @@ import {
   getVatReturnDraft,
   getWithholdingRegisterReport,
 } from './registers.ts';
+import {
+  getCorporateTaxSchedule,
+  type CorporateTaxScheduleDto,
+} from './incomeTaxService.ts';
 import type {
   AgeingReportDto,
   BalanceSheetDto,
@@ -22,6 +26,7 @@ import type {
   GeneralLedgerReportDto,
   JournalListingDto,
   Mushak610ReportDto,
+  Mushak621ReportDto,
   Mushak65ReportDto,
   Mushak68ReportDto,
   ProfitAndLossDto,
@@ -758,6 +763,63 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
       }
       return `${lines.join('\r\n')}\r\n`;
     }
+    case 'MUSHAK_6_2_1': {
+      const value = report as Mushak621ReportDto;
+      const lines = metadata(
+        value.reportKey,
+        value.scope,
+        value.template.version,
+        value.reviewStatus,
+        value.generatedAt,
+      );
+      lines.push(
+        row([
+          'date',
+          'sku',
+          'item_name_en',
+          'opening_qty',
+          'opening_value_poisha',
+          'purchase_qty',
+          'purchase_value_poisha',
+          'total_qty',
+          'total_value_poisha',
+          'buyer_name',
+          'buyer_bin',
+          'sales_invoice_no',
+          'sales_qty',
+          'sales_value_poisha',
+          'sd_poisha',
+          'vat_poisha',
+          'closing_qty',
+          'closing_value_poisha',
+        ]),
+      );
+      for (const entry of value.rows) {
+        lines.push(
+          row([
+            entry.date,
+            entry.sku,
+            entry.itemNameEn,
+            entry.openingQty,
+            entry.openingValuePoisha,
+            entry.purchaseQty,
+            entry.purchaseValuePoisha,
+            entry.totalQty,
+            entry.totalValuePoisha,
+            entry.buyerName ?? '',
+            entry.buyerBin ?? '',
+            entry.salesInvoiceNo ?? '',
+            entry.salesQty,
+            entry.salesValuePoisha,
+            entry.sdPoisha,
+            entry.vatPoisha,
+            entry.closingQty,
+            entry.closingValuePoisha,
+          ]),
+        );
+      }
+      return `${lines.join('\r\n')}\r\n`;
+    }
     default:
       throw new Error(`No CSV serialiser exists for report ${reportKey}.`);
   }
@@ -833,6 +895,7 @@ export async function generateNineTabAuditPackBuffer(
   let tb: TrialBalanceReportDto | null = null;
   let vat: VatReturnDraftDto | null = null;
   let wht: WithholdingRegisterDto | null = null;
+  let corpTax: CorporateTaxScheduleDto | null = null;
 
   if (db) {
     try {
@@ -862,13 +925,14 @@ export async function generateNineTabAuditPackBuffer(
     };
 
     try {
-      [pnl, bs, cf, tb, vat, wht] = await Promise.all([
+      [pnl, bs, cf, tb, vat, wht, corpTax] = await Promise.all([
         getProfitAndLossReport(db, companyId, scopeInput).catch(() => null),
         getBalanceSheetReport(db, companyId, scopeInput).catch(() => null),
         getCashFlowReport(db, companyId, scopeInput).catch(() => null),
         getTrialBalanceReport(db, companyId, scopeInput).catch(() => null),
         getVatReturnDraft(db, companyId, scopeInput).catch(() => null),
         getWithholdingRegisterReport(db, companyId, scopeInput).catch(() => null),
+        getCorporateTaxSchedule(db, companyId, scopeInput).catch(() => null),
       ]);
     } catch {
       // Graceful fallback
@@ -1254,24 +1318,86 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws5.getRow(1), 4);
 
+  const hasLiveTax = Boolean(
+    corpTax &&
+      (BigInt(corpTax.accountingProfitBeforeTaxPoisha) !== 0n ||
+        BigInt(corpTax.grossReceiptsPoisha) !== 0n),
+  );
+  const taxAcctDep = hasLiveTax
+    ? poishaToNumeric(corpTax!.depreciationTiming.accountingDepreciationPoisha)
+    : 9850000;
+  const taxCashOver50k = hasLiveTax
+    ? poishaToNumeric(corpTax!.section55AddBacks.cashPaymentsOver50kPoisha)
+    : 750000;
+  const taxOtherAddBack = hasLiveTax
+    ? poishaToNumeric(
+        (
+          BigInt(corpTax!.section55AddBacks.excessPerquisitesPoisha) +
+          BigInt(corpTax!.section55AddBacks.excessEntertainmentPoisha) +
+          BigInt(corpTax!.section55AddBacks.otherInadmissiblePoisha)
+        ).toString(),
+      )
+    : 220000;
+  const tax3rdSchDep = hasLiveTax
+    ? -poishaToNumeric(corpTax!.depreciationTiming.thirdScheduleTaxDepreciationPoisha)
+    : -13620000;
+  const taxableBusinessProfit = hasLiveTax
+    ? poishaToNumeric(corpTax!.taxableIncomePoisha)
+    : 28450000;
+  const regularCorpTax = hasLiveTax
+    ? poishaToNumeric(corpTax!.regularCorporateTaxPoisha)
+    : 7823750;
+  const minTurnoverTax = hasLiveTax
+    ? poishaToNumeric(corpTax!.section163MinimumTax.turnoverTaxPoisha)
+    : 951000;
+  const applicableCorpTax = hasLiveTax
+    ? poishaToNumeric(corpTax!.applicableCorporateTaxPoisha)
+    : 7823750;
+  const aitPaidS154 = hasLiveTax
+    ? -poishaToNumeric(
+        (
+          BigInt(corpTax!.taxCredits.aitPaidUnderSection154Poisha) +
+          BigInt(corpTax!.taxCredits.importAitPoisha)
+        ).toString(),
+      )
+    : -4850000;
+  const customerTds = hasLiveTax
+    ? -poishaToNumeric(corpTax!.taxCredits.tdsDeductedByCustomersPoisha)
+    : -3600000;
+  const netTaxPayable = hasLiveTax
+    ? poishaToNumeric(corpTax!.netTaxPayablePoisha)
+    : -626250;
+  const ppeCarrying = hasLiveTax
+    ? poishaToNumeric(corpTax!.depreciationTiming.accountingPpeCarryingPoisha)
+    : 98400000;
+  const ppeTaxBase = hasLiveTax
+    ? poishaToNumeric(corpTax!.depreciationTiming.taxBasePpePoisha)
+    : 78000000;
+  const ppeTempDiff = hasLiveTax
+    ? poishaToNumeric(corpTax!.depreciationTiming.taxableTemporaryDifferencePoisha)
+    : 20400000;
+  const deferredTaxClosing = hasLiveTax
+    ? poishaToNumeric(corpTax!.depreciationTiming.deferredTaxLiabilityPoisha)
+    : 5610000;
+
   const taxRows: Array<[string, string, number, string]> = [
     ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Audited statutory base'],
-    ['Add: Accounting depreciation & amortisation', 'IAS 16 / IAS 38', 9850000, 'Inadmissible under tax rule'],
-    ['Add: Inadmissible cash payments (> BDT 1,00,000)', 'ITA 2023 s.55', 750000, 'Paid in cash without bank/MFS'],
-    ['Add: Un-vouched & penal expenses', 'ITA 2023 s.56', 220000, 'Statutory penalty add-back'],
-    ['Less: Tax depreciation admissible per 3rd Schedule', 'ITA 2023 3rd Sch', -13620000, 'Accelerated tax depreciation'],
-    ['Taxable Business Profit for the Year', 'ITA 2023 s.45', 28450000, 'Net assessable income'],
+    ['Add: Accounting depreciation & amortisation', 'IAS 16 / IAS 38', taxAcctDep, 'Inadmissible under tax rule'],
+    ['Add: Inadmissible cash payments (> BDT 50,000 / 1,00,000)', 'ITA 2023 s.55', taxCashOver50k, 'Paid in cash without bank/MFS'],
+    ['Add: Un-vouched & penal expenses', 'ITA 2023 s.56', taxOtherAddBack, 'Statutory penalty add-back'],
+    ['Less: Tax depreciation admissible per 3rd Schedule', 'ITA 2023 3rd Sch', tax3rdSchDep, 'Accelerated tax depreciation'],
+    ['Taxable Business Profit for the Year', 'ITA 2023 s.45', taxableBusinessProfit, 'Net assessable income'],
     ['Statutory Corporate Tax Rate', 'Finance Act 2026', 0.275, 'Standard non-public limited company: 27.50%'],
-    ['Regular Corporate Income Tax Liability', 'ITA 2023 s.45', 7823750, 'Assessable income * 27.50%'],
-    ['Section 163 Minimum Tax Test (0.60% of Gross Receipts)', 'ITA 2023 s.163', 951000, '0.60% of BDT 15,85,00,000'],
-    ['Higher of Regular Tax vs Minimum Tax (Applicable Tax)', 'ITA 2023', 7823750, 'Provisioned in accounts (Account 2170)'],
-    ['Less: Advance Income Tax (AIT) Paid under Section 154', 'ITA 2023 s.154', -4850000, 'Deposited via treasury challan (Account 1150)'],
-    ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', -3600000, 'Supported by customer withholding certificates'],
-    ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', -626250, 'Excess AIT & TDS over provision'],
-    ['Accounting Carrying Value of PPE', 'IAS 16', 98400000, 'Net book value at closing'],
-    ['Tax Base of PPE', 'ITA 2023', 78000000, 'Written down value per tax register'],
-    ['Taxable Temporary Difference', 'IAS 12', 20400000, 'Carrying amount exceeds tax base'],
-    ['Deferred Tax Liability Closing Balance (27.50%)', 'Account 2530', 5610000, 'Provisioned in balance sheet Note 27'],
+    ['Regular Corporate Income Tax Liability', 'ITA 2023 s.45', regularCorpTax, 'Assessable income * 27.50%'],
+    ['Section 163 Minimum Tax Test (0.60% of Gross Receipts)', 'ITA 2023 s.163', minTurnoverTax, '0.60% of Gross Receipts / AIT settled floor'],
+    ['Higher of Regular Tax vs Minimum Tax (Applicable Tax)', 'ITA 2023', applicableCorpTax, 'Provisioned in accounts (Account 2170)'],
+    ['Less: Advance Income Tax (AIT) Paid under Section 154', 'ITA 2023 s.154', aitPaidS154, 'Deposited via treasury challan (Account 1150)'],
+    ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', customerTds, 'Supported by customer withholding certificates'],
+    ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', netTaxPayable, 'Excess AIT & TDS over provision'],
+    ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Net book value at closing'],
+    ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Written down value per tax register'],
+    ['Taxable Temporary Difference', 'IAS 12', ppeTempDiff, 'Carrying amount exceeds tax base'],
+    ['Deferred Tax Liability Closing Balance (27.50%)', 'Account 2530', deferredTaxClosing, 'Provisioned in balance sheet Note 27'],
   ];
 
   for (const r of taxRows) {

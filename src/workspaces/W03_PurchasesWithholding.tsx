@@ -25,7 +25,6 @@ import {
   FileText,
   FileWarning,
   HandCoins,
-  Hash,
   Landmark,
   Layers,
   PackagePlus,
@@ -739,12 +738,11 @@ export default function W03_PurchasesWithholding() {
       sd_applicable: sd && !isImported,
       period_end_date: PERIOD_END,
     }),
-    [base, isImported, category, supplier, missingTin, withholdVds, tdsNature, rail.method, challanHeld, sd],
+    [base, isImported, category, supplier, missingTin, withholdVds, tdsNature, rail.method, challanHeld, sd, PERIOD_END],
   );
   const decision = useMemo(() => evaluateTaxDecision(advisorInput), [advisorInput]);
   const cashRisk = rail.method === 'CASH' && base > cashLimit;
-  const tdsWithTin = useMemo(() => evaluateTaxDecision({ ...advisorInput, party_tin: supplier?.tin }), [advisorInput, supplier]);
-  const tdsDelta = decision.tds_poisha - tdsWithTin.tds_poisha;
+  const _tdsWithTin = useMemo(() => evaluateTaxDecision({ ...advisorInput, party_tin: supplier?.tin }), [advisorInput, supplier]);
 
   const purchaseDocs = useMemo(
     () =>

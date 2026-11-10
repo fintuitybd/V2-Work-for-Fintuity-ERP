@@ -6,7 +6,7 @@
 // floating-point money. Hover, focus or click any node to trace its ribbon; the tooltip and the
 // legend read exact BDT plus a Lakh/Crore compact figure and the exact percentage.
 
-import { useMemo, useRef, useState, useId, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, useId, type KeyboardEvent, type MouseEvent } from 'react';
 
 import { toBanglaDigits } from '../../core/money';
 import type { MotionTier } from './VaultVisuals';
@@ -187,7 +187,7 @@ export function MoneyFlowSankey({
   emptyLabel = 'No money flows available for this period.',
 }: MoneyFlowSankeyProps) {
   const isBn = locale === 'bn-BD';
-  const L = (en: string, bn: string): string => (isBn ? bn : en);
+  const L = useCallback((en: string, bn: string): string => (isBn ? bn : en), [isBn]);
   const N = (value: number): string => (isBn ? toBanglaDigits(String(value)) : String(value));
   const uid = safeId(useId());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -290,7 +290,7 @@ export function MoneyFlowSankey({
       tone: found.tone ?? SINK_TONES[sinks.indexOf(found) % SINK_TONES.length],
       shareLabel: L('of applications', 'প্রয়োগের'),
     };
-  }, [active, channels, sinks, inflowTotal, sinkTotal, inflowLabel, inflowHint]);
+  }, [active, channels, sinks, inflowTotal, sinkTotal, inflowLabel, inflowHint, L]);
 
   const moveTooltip = (event: MouseEvent<SVGGElement>, key: string): void => {
     const rect = containerRef.current?.getBoundingClientRect();

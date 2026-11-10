@@ -18,10 +18,16 @@ import {
   updateJournalDraft,
   verifyCompanyJournalHashChain,
 } from '../ledger/ledgerService.ts';
+import {
+  createRecurringTemplate,
+  executeRecurringTemplate,
+  listRecurringTemplates,
+} from '../ledger/recurringService.ts';
 import { JOURNAL_BOOK_TYPES, JOURNAL_SOURCE_MODULES, JOURNAL_STATUSES } from '../ledger/constants.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const journalParams = z.object({ companyId: z.string().uuid(), journalId: z.string().uuid() });
+const recurringTemplateParams = z.object({ companyId: z.string().uuid(), templateId: z.string().uuid() });
 const trialBalanceAccountParams = z.object({
   companyId: z.string().uuid(),
   accountId: z.string().uuid(),
@@ -273,6 +279,74 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       return verifyCompanyJournalHashChain(app.db, companyId);
+    },
+  );
+
+  const createRecurringSchema = z.object({
+    templateCode: z.string().trim().max(64).optional().nullable(),
+    nameEn: z.string().trim().min(2).max(200),
+    nameBn: z.string().trim().max(200).optional().nullable(),
+    scheduleKind: z.enum(['RECURRING_JOURNAL', 'PREPAYMENT_AMORTIZATION', 'ACCRUAL_PROVISION', 'DEFERRED_REVENUE']),
+    frequency: z.enum(['MONTHLY', 'QUARTERLY', 'ANNUAL']),
+    startDate: z.string().min(10).max(10),
+    totalOccurrences: z.coerce.number().int().min(1).max(120),
+    autoReverseNextPeriod: z.boolean().optional(),
+    totalAmountBdt: z.string().trim().min(1).max(30),
+    debitAccountId: z.string().uuid(),
+    creditAccountId: z.string().uuid(),
+    branchId: z.string().uuid().optional().nullable(),
+    memo: z.string().trim().max(500).optional().nullable(),
+  });
+
+  const executeRecurringSchema = z.object({
+    runDate: z.string().min(10).max(10).optional().nullable(),
+  });
+
+  app.get(
+    '/companies/:companyId/journals/recurring',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      return listRecurringTemplates(app.db, companyId);
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/journals/recurring',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createRecurringSchema, request.body);
+      const template = await createRecurringTemplate(app.db, {
+        ...ctx.audit,
+        companyId,
+        ...body,
+      });
+      reply.code(201);
+      return { template };
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/journals/recurring/:templateId/execute',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(recurringTemplateParams, request.params);
+      const body = parseInput(executeRecurringSchema, request.body ?? {});
+      const idempotencyKey =
+        readIdempotencyKey(request.headers['idempotency-key']) ??
+        `REC-EXEC-${params.templateId}-${Date.now()}`;
+      return executeRecurringTemplate(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        templateId: params.templateId,
+        runDate: body.runDate ?? null,
+        idempotencyKey,
+      });
     },
   );
 };

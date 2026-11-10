@@ -111,6 +111,14 @@ const DEFINITIONS: ReportCatalogDto['definitions'] = [
     reviewStatus: REPORT_TEMPLATES.vatRegisters.reviewStatus,
   },
   {
+    key: 'MUSHAK_6_2_1',
+    titleEn: 'Mushak 6.2.1 combined purchase-sale trading register',
+    titleBn: 'মূসক ৬.২.১ ক্রয়-বিক্রয় হিসাব পুস্তক (ট্রেডিং রেজিস্টার)',
+    periodSemantics: 'RANGE',
+    comparativeDefault: 'NONE',
+    reviewStatus: REPORT_TEMPLATES.vatRegisters.reviewStatus,
+  },
+  {
     key: 'MUSHAK_6_8',
     titleEn: 'Mushak 6.8 supplier debit note register',
     titleBn: 'মূসক ৬.৮ সরবরাহকারী ডেবিট নোট রেজিস্টার',

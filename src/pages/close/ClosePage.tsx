@@ -14,10 +14,17 @@ import {
 import { localized } from '../../core/i18n';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
-import { setupApi, type FiscalPeriod, type SetupAccount } from '../../setup/api';
+import { setupApi, type FiscalPeriod, type FiscalYear, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
-import { closeApi, type CloseCheck, type CloseRun, type SuspenseItem, type SuspenseResolution } from '../../close/api';
+import {
+  closeApi,
+  type CloseCheck,
+  type CloseRun,
+  type FiscalYearCloseResult,
+  type SuspenseItem,
+  type SuspenseResolution,
+} from '../../close/api';
 
 function formatInstant(value: string | null): string {
   if (!value) return '—';
@@ -76,6 +83,10 @@ export default function ClosePage() {
   const canExport = auth.hasCompanyPermission('EXPORT_DATA');
 
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
+  const [fiscalYears, setFiscalYears] = useState<FiscalYear[]>([]);
+  const [selectedFiscalYearId, setSelectedFiscalYearId] = useState('');
+  const [yearEndReason, setYearEndReason] = useState('');
+  const [yearEndResult, setYearEndResult] = useState<FiscalYearCloseResult | null>(null);
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
   const [periodId, setPeriodId] = useState('');
   const [runs, setRuns] = useState<CloseRun[]>([]);
@@ -110,12 +121,14 @@ export default function ClosePage() {
     setLoading(true);
     setError(null);
     try {
-      const [periodResponse, accountResponse, suspenseResponse] = await Promise.all([
+      const [periodResponse, accountResponse, suspenseResponse, fyResponse] = await Promise.all([
         setupApi.periods(companyId),
         setupApi.accounts(companyId),
         closeApi.suspense(companyId),
+        setupApi.fiscalYears(companyId).catch(() => ({ fiscalYears: [] as FiscalYear[] })),
       ]);
       setPeriods(periodResponse.periods);
+      setFiscalYears(fyResponse.fiscalYears);
       setAccounts(accountResponse.accounts.filter((account) => account.isActive));
       setSuspenseItems(suspenseResponse.suspense.items);
       setSuspenseRequests(suspenseResponse.suspense.requests);
@@ -124,6 +137,13 @@ export default function ClosePage() {
         if (current && periodResponse.periods.some((period) => period.id === current)) return current;
         const open = periodResponse.periods.find((period) => period.status === 'OPEN');
         return open?.id ?? periodResponse.periods[0]?.id ?? '';
+      });
+      setSelectedFiscalYearId((current) => {
+        if (current) return current;
+        if (fyResponse.fiscalYears.length > 0) {
+          return fyResponse.fiscalYears[0]!.id;
+        }
+        return periodResponse.periods[0]?.fiscalYearId ?? '';
       });
     } catch (caught) {
       setError(apiErrorMessage(caught));
@@ -285,6 +305,59 @@ export default function ClosePage() {
     () => accounts.filter((account) => account.id !== resolveItem?.suspenseAccountId),
     [accounts, resolveItem?.suspenseAccountId],
   );
+
+  const fiscalYearOptions = useMemo(() => {
+    if (fiscalYears.length > 0) {
+      return fiscalYears.map((fy) => ({
+        id: fy.id,
+        label: `${fy.label} (${fy.startDate} → ${fy.endDate}) · ${fy.status}`,
+      }));
+    }
+    const seen = new Set<string>();
+    const derived: Array<{ id: string; label: string }> = [];
+    for (const p of periods) {
+      if (p.fiscalYearId && !seen.has(p.fiscalYearId)) {
+        seen.add(p.fiscalYearId);
+        derived.push({
+          id: p.fiscalYearId,
+          label: `FY (${p.code.slice(0, 4)}) · ${p.fiscalYearId.slice(0, 8)}`,
+        });
+      }
+    }
+    return derived;
+  }, [fiscalYears, periods]);
+
+  const executeYearEndClose = () => {
+    const fyId = selectedFiscalYearId || selectedPeriod?.fiscalYearId || '';
+    if (!fyId) return;
+    if (
+      !window.confirm(
+        L(
+          'Execute Year-End Close for this Fiscal Year?\n\nThis zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year.',
+          'এই অর্থবছরের জন্য বর্ষসমাপনী (Year-End Close) সম্পন্ন করবেন?\n\nএটি সকল আয় ও ব্যয় হিসাব শূন্য করে সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করবে এবং অর্থবছর লক করবে।',
+        ),
+      )
+    ) {
+      return;
+    }
+    void runAction(
+      async () => {
+        const res = await closeApi.closeFiscalYear(
+          companyId,
+          fyId,
+          yearEndReason.trim() || 'Year-End Retained Earnings Closing Entry',
+        );
+        setYearEndResult(res);
+        setYearEndReason('');
+        await loadBase();
+        await loadRuns();
+      },
+      L(
+        'Fiscal Year closed and Retained Earnings (3200/3210) closing journal posted.',
+        'অর্থবছর সমাপ্ত হয়েছে এবং সঞ্চিত মুনাফা (৩২০০/৩২১০) সমাপনী জার্নাল পোস্ট হয়েছে।',
+      ),
+    );
+  };
 
   if (!auth.hasCompanyPermission('VIEW_REPORTS')) {
     return (
@@ -660,6 +733,105 @@ export default function ClosePage() {
           </div>
         </section>
       ) : null}
+
+      <section className="ql-card p-4 sm:p-6" data-testid="year-end-close-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="ql-kicker">{L('Annual statutory rollover', 'বার্ষিক সংবিধিবদ্ধ সমাপনী')}</p>
+            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">
+              {L(
+                'Year-End Retained Earnings Closing Entry',
+                'বর্ষসমাপনী সঞ্চিত মুনাফা (Retained Earnings) ক্লোজিং এন্ট্রি',
+              )}
+            </h2>
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
+              {L(
+                'Zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year',
+                'সকল আয় (REVENUE) ও ব্যয় (EXPENSE) হিসাব শূন্য করে সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করে এবং অর্থবছর লক করে।',
+              )}
+            </p>
+          </div>
+          <span className="ql-badge ql-badge-brand">
+            <Lock size={12} /> {L('Retained Earnings 3200 / 3210', 'সঞ্চিত মুনাফা ৩২০০ / ৩২১০')}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <label className="block text-[12px] font-semibold text-ink-600">
+            {L('Fiscal Year', 'অর্থবছর')}
+            <select
+              className={`${INPUT_CLASS} mt-1`}
+              value={selectedFiscalYearId}
+              onChange={(event) => setSelectedFiscalYearId(event.target.value)}
+              data-testid="year-end-fiscal-year-select"
+            >
+              {fiscalYearOptions.length === 0 ? (
+                <option value="">{L('Active Fiscal Year', 'সক্রিয় অর্থবছর')}</option>
+              ) : (
+                fiscalYearOptions.map((fy) => (
+                  <option key={fy.id} value={fy.id}>
+                    {fy.label}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+          <label className="block text-[12px] font-semibold text-ink-600 md:col-span-2">
+            {L('Board resolution / audit authorization note', 'বোর্ড রেজোলিউশন / অডিট অনুমোদন নোট')}
+            <input
+              className={`${INPUT_CLASS} mt-1`}
+              value={yearEndReason}
+              maxLength={500}
+              onChange={(event) => setYearEndReason(event.target.value)}
+              placeholder={L(
+                'e.g. AGM / Board Resolution ref for FY Retained Earnings transfer',
+                'যেমন: বার্ষিক সাধারণ সভা / বোর্ড সিদ্ধান্তের সূত্র',
+              )}
+              data-testid="year-end-reason-input"
+            />
+          </label>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/40 p-3 text-[12px]">
+          <div className="space-y-0.5 text-ink-600">
+            <p className="font-semibold text-ink-900">
+              {L('What Year-End Close performs:', 'বর্ষসমাপনী যা সম্পাদন করে:')}
+            </p>
+            <p>
+              •{' '}
+              {L(
+                'Zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year',
+                'সকল আয় ও ব্যয় হিসাব শূন্য করে সঞ্চিত মুনাফা ৩২০০/৩২১০ হিসাবে স্থানান্তর ও অর্থবছর লক করে',
+              )}
+            </p>
+            <p>
+              •{' '}
+              {L(
+                'Preserves Balance Sheet (ASSET, LIABILITY, EQUITY) closing balances for next fiscal year opening carry-forward.',
+                'পরবর্তী অর্থবছরের প্রারম্ভিক জেরের জন্য স্থিতিপত্রের (সম্পদ, দায়, ইকুইটি) সমাপনী জের সংরক্ষণ করে।',
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={executeYearEndClose}
+            disabled={busy || (!canApprove && !canPrepare)}
+            className="ql-btn ql-btn-primary min-h-11 text-[13px]"
+            data-testid="execute-year-end-close-btn"
+          >
+            <Lock size={14} /> {L('Execute Year-End Close', 'বর্ষসমাপনী কার্যকর করুন')}
+          </button>
+        </div>
+
+        {yearEndResult ? (
+          <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3 text-[12px] text-emerald-900">
+            <p className="font-semibold">
+              {L('Year-End Closing Entry Posted', 'বর্ষসমাপনী ক্লোজিং এন্ট্রি পোস্ট হয়েছে')} ·{' '}
+              <span className="font-mono">{yearEndResult.journalNumber ?? yearEndResult.status}</span>
+            </p>
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }

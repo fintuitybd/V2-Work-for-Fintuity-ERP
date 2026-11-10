@@ -5,6 +5,7 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod, SetupAccount } from '../../setup/api';
 import { ledgerApi, type JournalDetail, type JournalInput } from '../../ledger/api';
 import { AccountCombobox } from '../../components/ui/AccountCombobox';
+import { BalanceBeamSvg, poishaToWords } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { dateToday, dateWithin, newIdempotencyKey, parseBdt, poishaToBdtString } from './ledgerUi';
 
@@ -165,6 +166,9 @@ export function JournalComposer({
       if (event.altKey && (event.key === 'b' || event.key === 'B')) {
         event.preventDefault();
         autoBalanceLastLine();
+      } else if (event.altKey && event.key === 'Enter') {
+        event.preventDefault();
+        setLines((current) => (current.length < 2000 ? [...current, blankLine()] : current));
       }
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
@@ -458,15 +462,16 @@ export function JournalComposer({
       </div>
 
       <div ref={gridRef} className="mt-5 space-y-2">
-        <div className="hidden gap-2 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-400 md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1fr)_2.5rem]">
+        <div className="hidden gap-2 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-400 md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem]">
           <span>{L('Account', 'হিসাব')}</span>
+          <span>{L('Cost Center / Dept', 'খরচ কেন্দ্র / বিভাগ')}</span>
           <span>{L('Debit (BDT)', 'ডেবিট (টাকা)')}</span>
           <span>{L('Credit (BDT)', 'ক্রেডিট (টাকা)')}</span>
           <span className="sr-only">{L('Remove', 'সরান')}</span>
         </div>
         {lines.map((line, index) => (
           <div key={line.key} className="rounded-xl border border-line/80 bg-surface-2/30 p-3">
-            <div className="grid gap-2 md:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1fr)_2.5rem] md:items-start">
+            <div className="grid gap-2 md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem] md:items-start">
               <div className="block">
                 <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
                   {L('Account', 'হিসাব')} {index + 1}
@@ -480,6 +485,20 @@ export function JournalComposer({
                   ariaLabel={`${L('Account', 'হিসাব')} ${index + 1}`}
                 />
               </div>
+              <label className="block">
+                <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
+                  {L('Cost Center / Dept', 'খরচ কেন্দ্র / বিভাগ')} {index + 1}
+                </span>
+                <input
+                  value={line.costCenter}
+                  onChange={(event) => setLine(line.key, 'costCenter', event.target.value)}
+                  className={`${INPUT_CLASS} font-mono`}
+                  maxLength={120}
+                  disabled={busy !== null}
+                  placeholder={L('CC-HQ / DEPT', 'CC-HQ / বিভাগ')}
+                  data-testid={`journal-line-cost-center-${index}`}
+                />
+              </label>
               <label className="block">
                 <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
                   {L('Debit', 'ডেবিট')} {index + 1}
@@ -589,8 +608,12 @@ export function JournalComposer({
           onClick={addLine}
           disabled={busy !== null || lines.length >= 2000}
           className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+          title={L('Append a new journal line (Alt+Enter)', 'নতুন জার্নাল লাইন যোগ করুন (Alt+Enter)')}
         >
           <Plus size={14} /> {L('Add line', 'লাইন যোগ করুন')}
+          <kbd className="ml-1 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-500">
+            Alt+Enter
+          </kbd>
         </button>
         <button
           type="button"
@@ -606,22 +629,33 @@ export function JournalComposer({
         </button>
       </div>
 
-      <dl className="mt-5 grid gap-3 rounded-xl border border-line bg-surface-2/40 p-4 text-[13px] sm:grid-cols-3">
-        <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Debit total', 'ডেবিট মোট')}</dt>
-          <dd className="mt-1 font-mono text-[16px] font-semibold tabular-nums text-ink-900">{poishaToBdtString(totals.debit)}</dd>
+      <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <div className="space-y-3 rounded-xl border border-line bg-surface-2/40 p-4 text-[13px]">
+          <dl className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Debit total', 'ডেবিট মোট')}</dt>
+              <dd className="mt-1 font-mono text-[16px] font-semibold tabular-nums text-ink-900">{poishaToBdtString(totals.debit)}</dd>
+            </div>
+            <div>
+              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Credit total', 'ক্রেডিট মোট')}</dt>
+              <dd className="mt-1 font-mono text-[16px] font-semibold tabular-nums text-ink-900">{poishaToBdtString(totals.credit)}</dd>
+            </div>
+            <div>
+              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Difference', 'পার্থক্য')}</dt>
+              <dd className={`mt-1 font-mono text-[16px] font-semibold tabular-nums ${totals.difference === 0n ? 'text-emerald-600' : 'text-rose-600'}`}>
+                {poishaToBdtString(totals.difference)}
+              </dd>
+            </div>
+          </dl>
+          {totals.debit > 0n ? (
+            <p className="border-t border-line/70 pt-2.5 text-[12px] text-ink-600">
+              <strong className="text-ink-800">{L('Amount in words:', 'কথায় পরিমাণ:')}</strong>{' '}
+              {poishaToWords(totals.debit, locale)}
+            </p>
+          ) : null}
         </div>
-        <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Credit total', 'ক্রেডিট মোট')}</dt>
-          <dd className="mt-1 font-mono text-[16px] font-semibold tabular-nums text-ink-900">{poishaToBdtString(totals.credit)}</dd>
-        </div>
-        <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Difference', 'পার্থক্য')}</dt>
-          <dd className={`mt-1 font-mono text-[16px] font-semibold tabular-nums ${totals.difference === 0n ? 'text-emerald-600' : 'text-rose-600'}`}>
-            {poishaToBdtString(totals.difference)}
-          </dd>
-        </div>
-      </dl>
+        <BalanceBeamSvg debitPoisha={totals.debit} creditPoisha={totals.credit} locale={locale} />
+      </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => void run('SAVE')} disabled={!canPost || busy !== null} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">

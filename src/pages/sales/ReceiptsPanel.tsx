@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Receipt, RefreshCw, RotateCcw, Save, X } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, Plus, Printer, Receipt, RefreshCw, RotateCcw, Save, WalletCards, X } from 'lucide-react';
+import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
-import type { OpenInvoice, SalesReceipt, SalesReceiptSummary } from '../../sales/api';
+import type { CustomerAdvance, OpenInvoice, SalesReceipt, SalesReceiptSummary } from '../../sales/api';
 import { salesApi } from '../../sales/api';
+import {
+  InstitutionalVoucherModal,
+  type InstitutionalVoucherData,
+} from '../../components/print/InstitutionalVoucherModal';
+import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import type { SalesRefs } from './salesRefs';
 import { EmptyState, SALES_INPUT, SALES_SELECT, StatusChip, formatDate, newIdempotencyKey, todayIso } from './salesUi';
@@ -47,10 +53,13 @@ export function ReceiptsPanel({
   onChanged: () => void;
 }) {
   const { locale } = usePreferences();
+  const auth = useAuth();
+  const company = auth.activeCompany;
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const customers = useMemo(() => refs.parties.filter((party) => party.type === 'CUSTOMER' || party.type === 'BOTH'), [refs.parties]);
   const bankAccounts = useMemo(() => refs.bankAccounts.filter((account) => account.status === 'ACTIVE'), [refs.bankAccounts]);
   const expenseAccounts = useMemo(() => refs.accounts.filter((account) => account.isActive && account.accountType === 'EXPENSE'), [refs.accounts]);
+  const liabilityAccounts = useMemo(() => refs.accounts.filter((account) => account.isActive && account.accountType === 'LIABILITY'), [refs.accounts]);
   const [formOpen, setFormOpen] = useState(Boolean(initialInvoiceId));
   const [partyId, setPartyId] = useState(initialPartyId ?? '');
   const [bankAccountId, setBankAccountId] = useState(bankAccounts[0]?.id ?? '');
@@ -78,6 +87,248 @@ export function ReceiptsPanel({
   const [reverseReason, setReverseReason] = useState('');
   const [reverseDate, setReverseDate] = useState(todayIso());
   const [reversing, setReversing] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState<SalesReceipt | null>(null);
+
+  // Customer Advances (Unearned Revenue 2150 & Knock-Off) state
+  const [advances, setAdvances] = useState<CustomerAdvance[]>([]);
+  const [allOpenInvoices, setAllOpenInvoices] = useState<OpenInvoice[]>([]);
+  const [showCreateAdvance, setShowCreateAdvance] = useState(false);
+  const [advDate, setAdvDate] = useState(todayIso());
+  const [advPartyId, setAdvPartyId] = useState('');
+  const [advBankAccountId, setAdvBankAccountId] = useState(bankAccounts[0]?.id ?? '');
+  const [advUnearnedAccountId, setAdvUnearnedAccountId] = useState('');
+  const [advGrossBdt, setAdvGrossBdt] = useState('');
+  const [advTdsBdt, setAdvTdsBdt] = useState('');
+  const [advVdsBdt, setAdvVdsBdt] = useState('');
+  const [advCertNo, setAdvCertNo] = useState('');
+  const [advRef, setAdvRef] = useState('');
+  const [advNarration, setAdvNarration] = useState('');
+  const [submittingAdvance, setSubmittingAdvance] = useState(false);
+
+  const [knockOffAdvance, setKnockOffAdvance] = useState<CustomerAdvance | null>(null);
+  const [knockOffDocId, setKnockOffDocId] = useState('');
+  const [knockOffDate, setKnockOffDate] = useState(todayIso());
+  const [knockOffAmountBdt, setKnockOffAmountBdt] = useState('');
+  const [applyingAdvance, setApplyingAdvance] = useState(false);
+
+  const loadAdvances = useCallback(async () => {
+    if (!companyId) return;
+    try {
+      const [advRes, openRes] = await Promise.all([
+        salesApi.listCustomerAdvances(companyId).catch(() => ({ advances: [] as CustomerAdvance[] })),
+        salesApi.openInvoices(companyId).catch(() => ({ invoices: [] as OpenInvoice[] })),
+      ]);
+      setAdvances(advRes.advances);
+      setAllOpenInvoices(openRes.invoices);
+    } catch {
+      // Non-fatal if endpoint not seeded
+    }
+  }, [companyId]);
+
+  useEffect(() => {
+    void loadAdvances();
+  }, [loadAdvances, refreshKey]);
+
+  const handleCreateAdvance = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!advPartyId || !advBankAccountId || !advGrossBdt.trim() || !advNarration.trim()) return;
+    setSubmittingAdvance(true);
+    setError(null);
+    try {
+      await salesApi.createCustomerAdvance(
+        companyId,
+        {
+          advanceDate: advDate,
+          partyId: advPartyId,
+          bankAccountId: advBankAccountId,
+          unearnedAccountId: advUnearnedAccountId || null,
+          grossAmountBdt: advGrossBdt.trim(),
+          tdsDeductedBdt: advTdsBdt.trim() || null,
+          vdsDeductedBdt: advVdsBdt.trim() || null,
+          aitCertificateNo: advCertNo.trim() || null,
+          reference: advRef.trim() || null,
+          narrationEn: advNarration.trim(),
+        },
+        newIdempotencyKey('cust-adv'),
+      );
+      setAdvGrossBdt('');
+      setAdvTdsBdt('');
+      setAdvVdsBdt('');
+      setAdvCertNo('');
+      setAdvRef('');
+      setAdvNarration('');
+      setShowCreateAdvance(false);
+      setNotice(
+        L(
+          'Customer advance recorded in Unearned Revenue (2150).',
+          'গ্রাহক অগ্রিম অনুপার্জিত রাজস্ব (২১৫০) হিসাবে রেকর্ড হয়েছে।',
+        ),
+      );
+      setRefreshKey((v) => v + 1);
+      onChanged();
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    } finally {
+      setSubmittingAdvance(false);
+    }
+  };
+
+  const handleAllocateAdvance = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!knockOffAdvance || !knockOffDocId || !knockOffAmountBdt.trim()) return;
+    setApplyingAdvance(true);
+    setError(null);
+    try {
+      await salesApi.allocateCustomerAdvance(
+        companyId,
+        knockOffAdvance.id,
+        {
+          documentId: knockOffDocId,
+          allocationDate: knockOffDate,
+          amountBdt: knockOffAmountBdt.trim(),
+        },
+        newIdempotencyKey('cust-adv-alloc'),
+      );
+      setKnockOffAdvance(null);
+      setKnockOffDocId('');
+      setKnockOffAmountBdt('');
+      setNotice(
+        L(
+          'Customer advance knocked off against open sales invoice (Dr 2150 / Cr 1210).',
+          'গ্রাহক অগ্রিম বকেয়া বিক্রয় চালানের বিপরীতে সমন্বিত হয়েছে।',
+        ),
+      );
+      setRefreshKey((v) => v + 1);
+      onChanged();
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    } finally {
+      setApplyingAdvance(false);
+    }
+  };
+
+  const printReceiptSummary = async (summary: SalesReceiptSummary, ev: React.MouseEvent) => {
+    ev.stopPropagation();
+    setError(null);
+    try {
+      const response = await salesApi.receipt(companyId, summary.id);
+      setSelectedReceipt(response.receipt);
+      setPrintingReceipt(response.receipt);
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    }
+  };
+
+  const receiptVoucherData = useMemo<InstitutionalVoucherData | null>(() => {
+    if (!printingReceipt) return null;
+    const cashP = toBigIntSafe(printingReceipt.amountPoisha);
+    const tdsP = toBigIntSafe(printingReceipt.tdsDeductedPoisha);
+    const vdsP = toBigIntSafe(printingReceipt.vdsDeductedPoisha);
+    const writeOffP = toBigIntSafe(printingReceipt.writeOffPoisha);
+    const totalCreditArP = cashP + tdsP + vdsP + writeOffP;
+
+    return {
+      kind: 'MONEY_RECEIPT',
+      companyName: company?.legalName ?? 'Bangladesh Statutory Entity',
+      companyBin: company?.bin ?? null,
+      companyTin: company?.tin ?? null,
+      voucherNo: printingReceipt.receiptNumber,
+      statutorySerial: printingReceipt.aitCertificateNo ?? printingReceipt.receiptNumber,
+      date: printingReceipt.receiptDate,
+      status: printingReceipt.status,
+      counterpartyName: printingReceipt.partyNameEn,
+      paymentMethod: printingReceipt.bankAccountName,
+      bankReference: printingReceipt.reference,
+      narration:
+        printingReceipt.narrationEn ??
+        `Customer treasury receipt ${printingReceipt.receiptNumber}`,
+      metadata: [
+        {
+          labelEn: 'AIT / VDS Certificate',
+          labelBn: 'এআইটি / ভিডিএস সনদ',
+          value: printingReceipt.aitCertificateNo ?? '—',
+        },
+        {
+          labelEn: 'Journal Voucher',
+          labelBn: 'জার্নাল ভাউচার',
+          value: printingReceipt.journalNumber ?? '—',
+        },
+        {
+          labelEn: 'Unapplied Credit',
+          labelBn: 'অব্যবহৃত ক্রেডিট',
+          value: `৳${printingReceipt.unappliedBdt}`,
+        },
+      ],
+      lines: printingReceipt.allocations.map((alloc, idx) => ({
+        lineNo: idx + 1,
+        code: alloc.documentNo,
+        description: `Settlement against Invoice ${alloc.documentNo} (Due ${alloc.dueDate})`,
+        unit: 'INV',
+        quantity: '1',
+        unitPricePoisha: alloc.amountPoisha,
+        basePoisha: alloc.amountPoisha,
+        vatPoisha: '0',
+        totalPoisha: alloc.amountPoisha,
+      })),
+      glLines: [
+        {
+          accountCode: printingReceipt.glAccountCode || '1120',
+          accountName: printingReceipt.bankAccountName,
+          memo: printingReceipt.reference ?? 'Cash / Bank Receipt',
+          debitPoisha: cashP,
+          creditPoisha: 0n,
+        },
+        ...(tdsP > 0n
+          ? [
+              {
+                accountCode: '1150',
+                accountName: 'Advance Income Tax (AIT) Deducted at Source',
+                memo: printingReceipt.aitCertificateNo ?? 'Customer AIT u/s 86-93',
+                debitPoisha: tdsP,
+                creditPoisha: 0n,
+              },
+            ]
+          : []),
+        ...(vdsP > 0n
+          ? [
+              {
+                accountCode: '1145',
+                accountName: 'VDS Deducted by Customer (Mushak 6.6)',
+                memo: printingReceipt.aitCertificateNo ?? 'Customer VDS',
+                debitPoisha: vdsP,
+                creditPoisha: 0n,
+              },
+            ]
+          : []),
+        ...(writeOffP > 0n
+          ? [
+              {
+                accountCode: '5490',
+                accountName: 'Settlement Write-Off Expense',
+                memo: 'Approved settlement write-off',
+                debitPoisha: writeOffP,
+                creditPoisha: 0n,
+              },
+            ]
+          : []),
+        {
+          accountCode: '1210',
+          accountName: `Accounts Receivable — ${printingReceipt.partyNameEn}`,
+          memo: `Receipt ${printingReceipt.receiptNumber}`,
+          debitPoisha: 0n,
+          creditPoisha: totalCreditArP,
+        },
+      ],
+      totals: {
+        subtotalPoisha: totalCreditArP,
+        vatPoisha: 0n,
+        withholdingPoisha: tdsP + vdsP,
+        totalPoisha: cashP,
+      },
+      totalPoisha: totalCreditArP,
+      preparedBy: printingReceipt.createdByName,
+    };
+  }, [company, printingReceipt]);
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -464,9 +715,19 @@ export function ReceiptsPanel({
               </h3>
               <p className="mt-1 text-[13px] text-ink-500">{selectedReceipt.partyNameEn} · {formatDate(selectedReceipt.receiptDate)} · {selectedReceipt.bankAccountName}</p>
             </div>
-            <button type="button" onClick={() => setSelectedReceipt(null)} className="rounded-lg p-1.5 text-ink-500 hover:bg-surface-2" aria-label={L('Close receipt detail', 'রিসিট বিস্তারিত বন্ধ')}>
-              <X size={16} />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPrintingReceipt(selectedReceipt)}
+                className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]"
+                data-testid="print-money-receipt-btn"
+              >
+                <Printer size={14} /> {L('Print Money Receipt', 'মানি রিসিট প্রিন্ট করুন')}
+              </button>
+              <button type="button" onClick={() => setSelectedReceipt(null)} className="rounded-lg p-1.5 text-ink-500 hover:bg-surface-2" aria-label={L('Close receipt detail', 'রিসিট বিস্তারিত বন্ধ')}>
+                <X size={16} />
+              </button>
+            </div>
           </div>
           <dl className="mt-3 grid gap-2 text-[13px] sm:grid-cols-3 xl:grid-cols-6">
             <div><dt className="text-ink-400">{L('Cash received', 'প্রাপ্ত নগদ')}</dt><dd className="mt-0.5 font-money font-semibold tabular-nums text-ink-900">{selectedReceipt.amountBdt}</dd></div>
@@ -533,6 +794,7 @@ export function ReceiptsPanel({
                 <th scope="col" className="text-right">{L('Allocated', 'বরাদ্দ')}</th>
                 <th scope="col" className="text-right">{L('Unapplied', 'অব্যবহৃত')}</th>
                 <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
+                <th scope="col" className="text-right">{L('Voucher', 'ভাউচার')}</th>
               </tr>
             </thead>
             <tbody>
@@ -548,12 +810,364 @@ export function ReceiptsPanel({
                   <td className="text-right font-money tabular-nums">{receipt.allocatedBdt}</td>
                   <td className="text-right font-money tabular-nums">{receipt.unappliedBdt}</td>
                   <td><StatusChip status={receipt.status === 'POSTED' ? 'POSTED_RECEIPT' : 'REVERSED_RECEIPT'} /></td>
+                  <td className="text-right">
+                    <button
+                      type="button"
+                      onClick={(ev) => void printReceiptSummary(receipt, ev)}
+                      className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[12px]"
+                    >
+                      <Printer size={13} /> {L('Print Money Receipt', 'মানি রিসিট')}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      {/* Customer Advances (Unearned Revenue 2150 & Knock-Off) Section */}
+      <div className="mt-8 border-t border-ql-border pt-6" data-testid="customer-advances-section">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="ql-kicker">
+              <WalletCards size={13} className="mr-1 inline" />
+              {L('Unearned Revenue & Knock-Off', 'অনুপার্জিত রাজস্ব ও চালান সমন্বয়')}
+            </p>
+            <h3 className="mt-1 text-[18px] font-bold tracking-[-0.02em] text-ql-ink">
+              {L(
+                'Customer Advances (Account 2150) & Invoice Knock-Off',
+                'গ্রাহক অগ্রিম (হিসাব ২১৫০) ও বিক্রয় চালান সমন্বয়',
+              )}
+            </h3>
+            <p className="mt-1 max-w-3xl text-[12.5px] leading-relaxed text-ql-ink-muted">
+              {L(
+                'Record advance deposits from customers (with optional AIT/VDS deduction at source) into Unearned Revenue (2150) and allocate open customer advances against posted Sales Invoices.',
+                'গ্রাহকদের থেকে প্রাপ্ত অগ্রিম জমা (প্রযোজ্য ক্ষেত্রে এআইটি/ভিডিএস কর্তনসহ) অনুপার্জিত রাজস্ব (২১৫০) হিসাবে রেকর্ড করুন এবং খোলা বিক্রয় চালানের বিপরীতে সমন্বয় করুন।',
+              )}
+            </p>
+          </div>
+          {canPost ? (
+            <button
+              type="button"
+              onClick={() => setShowCreateAdvance((v) => !v)}
+              className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+              data-testid="new-customer-advance-btn"
+            >
+              <Plus size={15} />{' '}
+              {showCreateAdvance
+                ? L('Hide advance form', 'অগ্রিম ফর্ম লুকান')
+                : L('Record customer advance', 'গ্রাহক অগ্রিম রেকর্ড করুন')}
+            </button>
+          ) : null}
+        </div>
+
+        {showCreateAdvance && canPost ? (
+          <form
+            onSubmit={handleCreateAdvance}
+            className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-4"
+          >
+            <h4 className="text-[14px] font-bold text-ql-ink">
+              {L('Receive Customer Advance (Unearned Revenue 2150)', 'গ্রাহক অগ্রিম গ্রহণ করুন (হিসাব ২১৫০)')}
+            </h4>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Advance date', 'অগ্রিমের তারিখ')} *
+                <input
+                  type="date"
+                  required
+                  value={advDate}
+                  onChange={(e) => setAdvDate(e.target.value)}
+                  className={`${SALES_INPUT} mt-1`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Customer', 'গ্রাহক')} *
+                <select
+                  required
+                  value={advPartyId}
+                  onChange={(e) => setAdvPartyId(e.target.value)}
+                  className={`${SALES_SELECT} mt-1`}
+                >
+                  <option value="">{L('Select customer…', 'গ্রাহক নির্বাচন করুন…')}</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} · {c.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Bank / Cash / MFS account', 'ব্যাংক / নগদ হিসাব')} *
+                <select
+                  required
+                  value={advBankAccountId}
+                  onChange={(e) => setAdvBankAccountId(e.target.value)}
+                  className={`${SALES_SELECT} mt-1`}
+                >
+                  <option value="">{L('Select account…', 'হিসাব নির্বাচন করুন…')}</option>
+                  {bankAccounts.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} · {b.glAccountCode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Unearned revenue GL (default 2150)', 'অনুপার্জিত রাজস্ব হিসাব (২১৫০)')}
+                <select
+                  value={advUnearnedAccountId}
+                  onChange={(e) => setAdvUnearnedAccountId(e.target.value)}
+                  className={`${SALES_SELECT} mt-1`}
+                >
+                  <option value="">{L('Auto-select 2150 Unearned Revenue', 'স্বয়ংক্রিয় (২১৫০ অনুপার্জিত রাজস্ব)')}</option>
+                  {liabilityAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} · {a.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Gross advance amount (BDT)', 'মোট অগ্রিম পরিমাণ (টাকা)')} *
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={advGrossBdt}
+                  onChange={(e) => setAdvGrossBdt(e.target.value)}
+                  placeholder="50000.00"
+                  className={`${SALES_INPUT} mt-1 font-mono`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('AIT / TDS deducted (BDT)', 'কর্তিত এআইটি / টিডিএস')}
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={advTdsBdt}
+                  onChange={(e) => setAdvTdsBdt(e.target.value)}
+                  placeholder="0.00"
+                  className={`${SALES_INPUT} mt-1 font-mono`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('VDS deducted (BDT)', 'কর্তিত ভিডিএস')}
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={advVdsBdt}
+                  onChange={(e) => setAdvVdsBdt(e.target.value)}
+                  placeholder="0.00"
+                  className={`${SALES_INPUT} mt-1 font-mono`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('AIT / VDS certificate no.', 'সনদ নম্বর')}
+                <input
+                  value={advCertNo}
+                  onChange={(e) => setAdvCertNo(e.target.value)}
+                  placeholder="AIT-2026-01"
+                  className={`${SALES_INPUT} mt-1 font-mono`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Bank reference', 'ব্যাংক রেফারেন্স')}
+                <input
+                  value={advRef}
+                  onChange={(e) => setAdvRef(e.target.value)}
+                  placeholder="EFTN / Cheque ref"
+                  className={`${SALES_INPUT} mt-1`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft sm:col-span-3">
+                {L('Narration / contract reference', 'বিবরণ / চুক্তির রেফারেন্স')} *
+                <input
+                  required
+                  value={advNarration}
+                  onChange={(e) => setAdvNarration(e.target.value)}
+                  placeholder={L('Mobilization deposit against sales order', 'বিক্রয় আদেশের বিপরীতে অগ্রিম জমা')}
+                  className={`${SALES_INPUT} mt-1`}
+                />
+              </label>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCreateAdvance(false)}
+                className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]"
+              >
+                {L('Cancel', 'বাতিল')}
+              </button>
+              <button
+                type="submit"
+                disabled={submittingAdvance}
+                className="ql-btn ql-btn-primary min-h-10 text-[12.5px]"
+              >
+                <Save size={14} />{' '}
+                {submittingAdvance
+                  ? L('Posting…', 'পোস্ট হচ্ছে…')
+                  : L('Post customer advance', 'গ্রাহক অগ্রিম পোস্ট করুন')}
+              </button>
+            </div>
+          </form>
+        ) : null}
+
+        {knockOffAdvance ? (
+          <form
+            onSubmit={handleAllocateAdvance}
+            className="mt-4 rounded-xl border border-teal-500/40 bg-teal-50/40 p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[14px] font-bold text-ql-ink">
+                {L('Allocate customer advance', 'গ্রাহক অগ্রিম সমন্বয় করুন')}:{' '}
+                <span className="font-mono text-ql-brand">{knockOffAdvance.advanceNumber}</span> (
+                {knockOffAdvance.partyNameEn})
+              </h4>
+              <span className="ql-badge ql-badge-brand font-mono">
+                {L('Unapplied:', 'অসমন্বিত:')} ৳{knockOffAdvance.unappliedBdt}
+              </span>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Open sales invoice', 'বকেয়া বিক্রয় চালান')} *
+                <select
+                  required
+                  value={knockOffDocId}
+                  onChange={(e) => {
+                    const docId = e.target.value;
+                    setKnockOffDocId(docId);
+                    const inv = allOpenInvoices.find((i) => i.documentId === docId);
+                    if (inv) {
+                      const maxP =
+                        toBigIntSafe(inv.outstandingPoisha) < toBigIntSafe(knockOffAdvance.unappliedPoisha)
+                          ? toBigIntSafe(inv.outstandingPoisha)
+                          : toBigIntSafe(knockOffAdvance.unappliedPoisha);
+                      setKnockOffAmountBdt((Number(maxP) / 100).toFixed(2));
+                    }
+                  }}
+                  className={`${SALES_SELECT} mt-1`}
+                >
+                  <option value="">{L('Choose open invoice…', 'বকেয়া চালান নির্বাচন করুন…')}</option>
+                  {allOpenInvoices
+                    .filter((i) => i.partyId === knockOffAdvance.partyId)
+                    .map((inv) => (
+                      <option key={inv.documentId} value={inv.documentId}>
+                        {inv.documentNo ?? inv.documentId} · Open: ৳{inv.outstandingBdt}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Allocation date', 'সমন্বয়ের তারিখ')} *
+                <input
+                  type="date"
+                  required
+                  value={knockOffDate}
+                  onChange={(e) => setKnockOffDate(e.target.value)}
+                  className={`${SALES_INPUT} mt-1`}
+                />
+              </label>
+              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+                {L('Knock-off amount (BDT)', 'সমন্বয়ের পরিমাণ (টাকা)')} *
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={knockOffAmountBdt}
+                  onChange={(e) => setKnockOffAmountBdt(e.target.value)}
+                  className={`${SALES_INPUT} mt-1 font-mono`}
+                />
+              </label>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setKnockOffAdvance(null)}
+                className="ql-btn ql-btn-secondary min-h-9 text-[12px]"
+              >
+                {L('Cancel', 'বাতিল')}
+              </button>
+              <button
+                type="submit"
+                disabled={applyingAdvance}
+                className="ql-btn ql-btn-primary min-h-9 text-[12px]"
+              >
+                <ArrowRightLeft size={13} />{' '}
+                {applyingAdvance
+                  ? L('Allocating…', 'সমন্বয় হচ্ছে…')
+                  : L('Allocate to Invoice (Dr 2150 / Cr 1210)', 'চালানে সমন্বয় করুন')}
+              </button>
+            </div>
+          </form>
+        ) : null}
+
+        {advances.length > 0 ? (
+          <div className="mt-4 overflow-x-auto">
+            <table className="ql-table w-full min-w-[820px] text-[13px]">
+              <thead>
+                <tr>
+                  <th className="text-left">{L('Advance #', 'অগ্রিম নম্বর')}</th>
+                  <th className="text-left">{L('Customer', 'গ্রাহক')}</th>
+                  <th className="text-left">{L('Date', 'তারিখ')}</th>
+                  <th className="text-right">{L('Gross Advance', 'মোট অগ্রিম')}</th>
+                  <th className="text-right">{L('Allocated', 'সমন্বিত')}</th>
+                  <th className="text-right">{L('Unapplied', 'অসমন্বিত')}</th>
+                  <th className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
+                  <th className="text-right">{L('Action', 'কার্যক্রম')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {advances.map((adv) => (
+                  <tr key={adv.id}>
+                    <td className="font-mono font-bold text-ql-brand">{adv.advanceNumber}</td>
+                    <td>{adv.partyNameEn}</td>
+                    <td>{formatDate(adv.advanceDate)}</td>
+                    <td className="text-right font-mono">{adv.grossAmountBdt}</td>
+                    <td className="text-right font-mono text-emerald-700">{adv.allocatedBdt}</td>
+                    <td className="text-right font-mono font-bold">{adv.unappliedBdt}</td>
+                    <td>
+                      {adv.status === 'OPEN' ? (
+                        <span className="ql-badge ql-badge-warning">{L('Open', 'চলমান')}</span>
+                      ) : (
+                        <span className="ql-badge ql-badge-success">
+                          <CheckCircle2 size={12} /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
+                        </span>
+                      )}
+                    </td>
+                    <td className="text-right">
+                      {canPost && adv.status === 'OPEN' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKnockOffAdvance(adv);
+                            setKnockOffDocId('');
+                            setKnockOffAmountBdt(adv.unappliedBdt);
+                          }}
+                          className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[12px]"
+                        >
+                          <ArrowRightLeft size={12} /> {L('Knock off invoice', 'চালান সমন্বয়')}
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </div>
+
+      <InstitutionalVoucherModal
+        open={Boolean(printingReceipt && receiptVoucherData)}
+        onClose={() => setPrintingReceipt(null)}
+        voucher={receiptVoucherData}
+        locale={locale}
+      />
     </section>
   );
 }

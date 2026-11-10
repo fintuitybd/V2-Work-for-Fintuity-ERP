@@ -20,7 +20,6 @@ import {
   calculateGrossQuantityScaled,
   calculateIngredientCostPoisha,
   isAbnormalWastage,
-  ABNORMAL_WASTAGE_THRESHOLD_BPS,
   MUSHAK_9_1_NOTE_27_CITATION,
 } from '../../src/inventory/mushak43Service.ts';
 

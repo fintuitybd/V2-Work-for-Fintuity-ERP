@@ -1,8 +1,10 @@
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
+import { AuthProvider, createDemoMe, DEMO_MODE } from '../src/auth/AuthContext';
 import { VaultProvider } from '../src/context/VaultContext';
+import ProductionShell from '../src/shell/ProductionShell';
 import { WORKSPACE_VIEWS } from '../src/workspaces/views';
 import type { WorkspaceKey } from '../src/workspaces/registry';
 import type { MeResponse } from '../src/auth/types';
@@ -31,6 +33,19 @@ function WorkspaceHarness({ view }: { view: WorkspaceKey }) {
 }
 
 describe('application render smoke', () => {
+  it('defaults DEMO_MODE to false and renders ProductionShell without throwing', () => {
+    expect(DEMO_MODE).toBe(false);
+    const html = renderToString(
+      createElement(
+        DemoAuthProvider,
+        { demoModeOverride: false, initialMe: createDemoMe() },
+        createElement(MemoryRouter, { initialEntries: ['/app/dashboard'] }, createElement(ProductionShell)),
+      ),
+    );
+    expect(html.length).toBeGreaterThan(500);
+    expect(html).not.toContain('undefined');
+  });
+
   it.each(views)('renders workspace %s without throwing', (view) => {
     const html = renderToString(createElement(WorkspaceHarness, { view }));
 

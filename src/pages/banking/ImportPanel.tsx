@@ -31,10 +31,6 @@ const MAPPING_FIELDS = [
   { key: 'balance', label: 'Running balance', required: false },
 ] as const;
 
-function escapeCsvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
 async function workbookSheetToCsv(buffer: ArrayBuffer): Promise<string> {
   const rows = await parseBufferToRows(buffer);
   if (rows.length === 0) throw new Error('The workbook has no worksheet or is empty.');

@@ -9,7 +9,6 @@ export default tseslint.config(
     ignores: [
       'dist/**',
       'server/dist/**',
-      'animated-accounting-erp-landing-page/**',
       'node_modules/**',
       'coverage/**',
       '.tmp/**',
@@ -33,7 +32,7 @@ export default tseslint.config(
       // React Compiler rules in eslint-plugin-react-hooks v7 are intentionally deferred: enabling
       // them now would require unrelated refactors outside Phase 0.
       'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'warn',
+      'react-hooks/exhaustive-deps': 'error',
     },
   },
   {
@@ -57,7 +56,7 @@ export default tseslint.config(
   {
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
     },
   },
   prettier,

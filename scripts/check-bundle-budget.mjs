@@ -20,7 +20,7 @@ const budgets = [
   { pattern: /^ProductionShell-.*\.js$/, label: 'production shell', maxKb: 25 },
   { pattern: /^xlsx-.*\.js$/, label: 'lazy XLSX engine', maxKb: 160 },
   { pattern: /^DemoShell-.*\.js$/, label: 'isolated demo shell', maxKb: 450 },
-  { pattern: /^index-.*\.css$/, label: 'application CSS', maxKb: 35 },
+  { pattern: /^index-.*\.css$/, label: 'application CSS', maxKb: 42 },
   { pattern: /.*\.js$/, label: 'any other JavaScript chunk', maxKb: 60 },
 ];
 

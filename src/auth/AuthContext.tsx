@@ -10,7 +10,7 @@ import {
 import { ApiError, authApi, ALL_SERVER_PERMISSIONS } from './api';
 import type { AuthCompany, AuthMembership, AuthUser, MeResponse, ServerPermission } from './types';
 
-export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'expired' | 'error';
 

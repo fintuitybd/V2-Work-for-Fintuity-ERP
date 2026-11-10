@@ -114,10 +114,6 @@ function maxBig(left: bigint, right: bigint): bigint {
   return left > right ? left : right;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
 function safeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '');
 }
@@ -144,7 +140,7 @@ export default function W01_ExecutiveCockpit() {
     statementLines,
   } = vault;
   const isBn = locale === 'bn-BD';
-  const L = (en: string, bn: string): string => (isBn ? bn : en);
+  const L = useCallback((en: string, bn: string): string => (isBn ? bn : en), [isBn]);
   const kpis = statements.kpis;
   const firstName = currentUser.full_name.split(' ')[0] || 'there';
   const TODAY = new Date().toISOString().slice(0, 10);
@@ -224,7 +220,7 @@ export default function W01_ExecutiveCockpit() {
       .filter((date) => date >= TODAY)
       .sort()[0] ?? null;
     return { openCount: open.length, total, overdueCount: overdue.length, overdueTotal, worstDays, nextDue };
-  }, [commercialDocs]);
+  }, [commercialDocs, TODAY]);
 
   const payables = useMemo(() => {
     const isPurchase = (docType: string): boolean =>
@@ -245,7 +241,7 @@ export default function W01_ExecutiveCockpit() {
       .filter((date) => date >= TODAY)
       .sort()[0] ?? null;
     return { openCount: open.length, total, overdueCount: overdue.length, overdueTotal, nextDue };
-  }, [commercialDocs]);
+  }, [commercialDocs, TODAY]);
 
   // ---- Statutory tax ---------------------------------------------------------------------
   const outputVat = maxBig(kpis.output_vat_poisha, 0n);
@@ -437,7 +433,6 @@ export default function W01_ExecutiveCockpit() {
     kpis.output_vat_poisha,
     kpis.vds_payable_poisha,
     kpis.tds_payable_poisha,
-    kpis.expenses_poisha,
     kpis.net_profit_poisha,
   ]);
 
@@ -560,7 +555,8 @@ export default function W01_ExecutiveCockpit() {
     buyerDelay,
     supplierAcceleration,
     restockSurge,
-    locale,
+    L,
+    TODAY,
   ]);
 
   const safetyFloor = useMemo(() => {

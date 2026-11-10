@@ -2,7 +2,7 @@
 // dedicated secret-scanning service. Values are never printed; only the file, line and pattern name.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,6 +12,7 @@ const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf',
   '.zip', '.gz', '.dump', '.backup', '.xlsx', '.xls', '.db', '.sqlite',
 ]);
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', '.tmp', 'coverage']);
 
 const patterns = [
   { name: 'private key block', regex: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
@@ -45,9 +46,29 @@ const patterns = [
   },
 ];
 
+function walkFiles(dir, prefix = '') {
+  const results = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (rel === 'public/assets/aistudio') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkFiles(full, rel));
+    } else if (entry.isFile()) {
+      results.push(rel);
+    }
+  }
+  return results;
+}
+
 function gitFiles() {
-  const output = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' });
-  return output.split('\0').filter(Boolean);
+  try {
+    const output = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return output.split('\0').filter(Boolean);
+  } catch {
+    return walkFiles(root);
+  }
 }
 
 const findings = [];

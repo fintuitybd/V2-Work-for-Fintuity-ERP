@@ -38,6 +38,9 @@ export interface PdcChequeDto {
   routingNumber: string | null;
   bacpsBatchNo: string | null;
   status: PdcStatus;
+  targetDocumentId: string | null;
+  settlementReceiptId: string | null;
+  settlementPaymentId: string | null;
   initialJournalId: string;
   clearingJournalId: string | null;
   bounceReversalJournalId: string | null;
@@ -68,6 +71,9 @@ interface PdcChequeRow {
   routing_number: string | null;
   bacps_batch_no: string | null;
   status: PdcStatus;
+  target_document_id: string | null;
+  settlement_receipt_id: string | null;
+  settlement_payment_id: string | null;
   initial_journal_id: string;
   clearing_journal_id: string | null;
   bounce_reversal_journal_id: string | null;
@@ -85,7 +91,8 @@ const PDC_SELECT = `
          c.party_id, p.name_en AS party_name,
          c.amount_poisha::text AS amount_poisha,
          c.drawer_bank_name, c.drawer_branch_name, c.routing_number, c.bacps_batch_no,
-         c.status, c.initial_journal_id, c.clearing_journal_id, c.bounce_reversal_journal_id,
+         c.status, c.target_document_id, c.settlement_receipt_id, c.settlement_payment_id,
+         c.initial_journal_id, c.clearing_journal_id, c.bounce_reversal_journal_id,
          c.bounced_at, c.bounce_reason, c.created_by, c.created_at, c.updated_at
     FROM cheque_instruments c
     JOIN bank_accounts b ON b.company_id = c.company_id AND b.id = c.bank_account_id
@@ -115,6 +122,9 @@ function mapPdcRow(row: PdcChequeRow): PdcChequeDto {
     routingNumber: row.routing_number,
     bacpsBatchNo: row.bacps_batch_no,
     status: row.status,
+    targetDocumentId: row.target_document_id ?? null,
+    settlementReceiptId: row.settlement_receipt_id ?? null,
+    settlementPaymentId: row.settlement_payment_id ?? null,
     initialJournalId: row.initial_journal_id,
     clearingJournalId: row.clearing_journal_id,
     bounceReversalJournalId: row.bounce_reversal_journal_id,
@@ -124,6 +134,40 @@ function mapPdcRow(row: PdcChequeRow): PdcChequeDto {
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+}
+
+async function resolvePartyControlAccountId(
+  client: Queryable,
+  companyId: string,
+  direction: PdcDirection,
+): Promise<string> {
+  const targetSubledger = direction === 'INBOUND' ? 'AR' : 'AP';
+  const bySubledger = await client.query<{ id: string }>(
+    `SELECT id FROM accounts
+      WHERE company_id = $1 AND is_active = true AND control_subledger = $2
+      ORDER BY code ASC LIMIT 1`,
+    [companyId, targetSubledger],
+  );
+  if (bySubledger.rows[0]?.id) {
+    return bySubledger.rows[0].id;
+  }
+
+  const candidateCodes = direction === 'INBOUND' ? ['1210', '1140'] : ['2110', '1140'];
+  const byCode = await client.query<{ id: string }>(
+    `SELECT id FROM accounts
+      WHERE company_id = $1 AND is_active = true AND code = ANY($2::text[])
+      ORDER BY array_position($2::text[], code) ASC LIMIT 1`,
+    [companyId, candidateCodes],
+  );
+  if (byCode.rows[0]?.id) {
+    return byCode.rows[0].id;
+  }
+
+  throw new AppError(
+    409,
+    'CONTROL_ACCOUNT_MISSING',
+    `Control account (${targetSubledger}) not found.`,
+  );
 }
 
 async function getPdcById(database: Queryable, companyId: string, chequeId: string): Promise<PdcChequeDto> {
@@ -172,6 +216,7 @@ export async function registerPdcCheque(
     bankAccountId: string;
     clearingAccountId?: string | null;
     partyId: string;
+    targetDocumentId?: string | null;
     amount: string;
     drawerBankName: string;
     drawerBranchName?: string | null;
@@ -218,16 +263,8 @@ export async function registerPdcCheque(
       clearingAccountId = fallbackClearing.rows[0]?.id ?? bank.gl_account_id;
     }
 
-    // Resolve party control account (1140 AR for INBOUND, 2110 AP for OUTBOUND)
-    const targetControlCode = input.direction === 'INBOUND' ? '1140' : '2110';
-    const controlRes = await client.query<{ id: string }>(
-      `SELECT id FROM accounts WHERE company_id = $1 AND code = $2 AND is_active = true`,
-      [input.companyId, targetControlCode],
-    );
-    const controlAccountId = controlRes.rows[0]?.id;
-    if (!controlAccountId) {
-      throw new AppError(409, 'CONTROL_ACCOUNT_MISSING', `Control account ${targetControlCode} not found.`);
-    }
+    // Resolve party control account (AR control for INBOUND, AP control for OUTBOUND)
+    const controlAccountId = await resolvePartyControlAccountId(client, input.companyId, input.direction);
 
     const chequeId = randomUUID();
     const initialStatus: PdcStatus = input.direction === 'INBOUND' ? 'IN_HAND' : 'ISSUED_PENDING';
@@ -280,10 +317,10 @@ export async function registerPdcCheque(
     await client.query(
       `INSERT INTO cheque_instruments (
          id, company_id, direction, cheque_number, cheque_date, issue_or_receipt_date,
-         bank_account_id, clearing_account_id, party_id, amount_poisha,
+         bank_account_id, clearing_account_id, party_id, target_document_id, amount_poisha,
          drawer_bank_name, drawer_branch_name, routing_number, status,
          initial_journal_id, created_by
-       ) VALUES ($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+       ) VALUES ($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [
         chequeId,
         input.companyId,
@@ -294,6 +331,7 @@ export async function registerPdcCheque(
         bank.id,
         clearingAccountId,
         party.id,
+        input.targetDocumentId ?? null,
         amountPoisha.toString(),
         drawerBankName,
         input.drawerBranchName?.trim() || null,

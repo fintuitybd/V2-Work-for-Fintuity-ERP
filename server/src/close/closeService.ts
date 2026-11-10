@@ -13,6 +13,7 @@ import { getCurrentReconciliation } from '../banking/reconciliationService.ts';
 import { getBalanceSheetReport, getTrialBalanceReport } from '../reports/statements.ts';
 import { getVatReturnDraft } from '../reports/registers.ts';
 import { listOpenSuspenseItems, type SuspenseItemDto } from '../suspense/suspenseService.ts';
+import { postSystemJournalWithinTransaction, type JournalLineInput } from '../ledger/ledgerService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -1186,4 +1187,253 @@ export async function exportClosePackCsv(
     csv: `\uFEFF${lines.join('\r\n')}\r\n`,
     filename: `close-pack-${run.periodCode}-${run.id.slice(0, 8)}.csv`,
   };
+}
+
+export interface FiscalYearCloseResultDto {
+  fiscalYearId: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  status: 'CLOSED';
+  closingJournalId: string | null;
+  closingJournalNumber: string | null;
+  retainedEarningsAccountId: string;
+  retainedEarningsAccountCode: string;
+  totalRevenuePoisha: string;
+  totalRevenueBdt: string;
+  totalExpensePoisha: string;
+  totalExpenseBdt: string;
+  netProfitPoisha: string;
+  netProfitBdt: string;
+  closedAt: string;
+}
+
+export async function closeFiscalYear(
+  pool: Pool,
+  input: CloseAuditContext & {
+    companyId: string;
+    fiscalYearId: string;
+    retainedEarningsAccountId?: string | null;
+  },
+): Promise<FiscalYearCloseResultDto> {
+  return withTransaction(pool, async (client) => {
+    const fyRes = await client.query<{
+      id: string;
+      label: string;
+      start_date: Date;
+      end_date: Date;
+      status: string;
+      closing_journal_id: string | null;
+    }>(
+      `SELECT id, label, start_date, end_date, status, closing_journal_id
+         FROM fiscal_years
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [input.companyId, input.fiscalYearId],
+    );
+    const fy = fyRes.rows[0];
+    if (!fy) {
+      throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'Fiscal year not found.');
+    }
+    if (fy.status === 'CLOSED') {
+      throw new AppError(409, 'FISCAL_YEAR_ALREADY_CLOSED', 'This fiscal year is already closed.');
+    }
+    const startDate = formatDatabaseDate(fy.start_date);
+    const endDate = formatDatabaseDate(fy.end_date);
+
+    const reQuery = input.retainedEarningsAccountId
+      ? await client.query<{ id: string; code: string; name_en: string }>(
+          `SELECT id, code, name_en FROM accounts
+            WHERE company_id = $1 AND id = $2 AND is_active = true AND account_type = 'EQUITY'`,
+          [input.companyId, input.retainedEarningsAccountId],
+        )
+      : await client.query<{ id: string; code: string; name_en: string }>(
+          `SELECT id, code, name_en FROM accounts
+            WHERE company_id = $1 AND is_active = true AND account_type = 'EQUITY'
+            ORDER BY CASE WHEN code IN ('3200', '3210') THEN 0 WHEN sub_category = 'EQUITY_RESERVES' THEN 1 ELSE 2 END, code ASC
+            LIMIT 1`,
+          [input.companyId],
+        );
+    const reAccount = reQuery.rows[0];
+    if (!reAccount) {
+      throw new AppError(
+        409,
+        'RETAINED_EARNINGS_ACCOUNT_MISSING',
+        'No active Retained Earnings / Equity account (3200/3210) is configured for this company.',
+      );
+    }
+
+    const pnlBalances = await client.query<{
+      account_id: string;
+      code: string;
+      name_en: string;
+      account_type: 'REVENUE' | 'EXPENSE';
+      debit_sum: string;
+      credit_sum: string;
+    }>(
+      `SELECT a.id AS account_id, a.code, a.name_en, a.account_type,
+              COALESCE(sum(jl.debit_poisha), 0)::text AS debit_sum,
+              COALESCE(sum(jl.credit_poisha), 0)::text AS credit_sum
+         FROM accounts a
+         JOIN journal_lines jl ON jl.company_id = a.company_id AND jl.account_id = a.id
+         JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+        WHERE a.company_id = $1
+          AND a.account_type IN ('REVENUE', 'EXPENSE')
+          AND j.status IN ('POSTED', 'REVERSED')
+          AND j.posting_date BETWEEN $2::date AND $3::date
+          AND j.source_module <> 'CLOSING'
+        GROUP BY a.id, a.code, a.name_en, a.account_type
+        ORDER BY a.code ASC`,
+      [input.companyId, startDate, endDate],
+    );
+
+    const journalLines: JournalLineInput[] = [];
+    let totalRevenuePoisha = 0n;
+    let totalExpensePoisha = 0n;
+    let netCreditMinusDebit = 0n;
+
+    for (const row of pnlBalances.rows) {
+      const debit = BigInt(row.debit_sum);
+      const credit = BigInt(row.credit_sum);
+      const netDebit = debit - credit;
+      if (netDebit === 0n) continue;
+      if (row.account_type === 'REVENUE') {
+        totalRevenuePoisha += credit - debit;
+      } else {
+        totalExpensePoisha += debit - credit;
+      }
+      netCreditMinusDebit += credit - debit;
+      if (netDebit > 0n) {
+        journalLines.push({
+          accountId: row.account_id,
+          debit: '0',
+          credit: formatPoishaAsBdt(netDebit),
+          memo: `Year-end close of ${row.code} ${row.name_en}`,
+        });
+      } else {
+        journalLines.push({
+          accountId: row.account_id,
+          debit: formatPoishaAsBdt(-netDebit),
+          credit: '0',
+          memo: `Year-end close of ${row.code} ${row.name_en}`,
+        });
+      }
+    }
+
+    let closingJournalId: string | null = null;
+    let closingJournalNumber: string | null = null;
+
+    if (journalLines.length > 0) {
+      if (netCreditMinusDebit > 0n) {
+        journalLines.push({
+          accountId: reAccount.id,
+          debit: '0',
+          credit: formatPoishaAsBdt(netCreditMinusDebit),
+          memo: `Transfer of FY ${fy.label} net profit to Retained Earnings`,
+        });
+      } else if (netCreditMinusDebit < 0n) {
+        journalLines.push({
+          accountId: reAccount.id,
+          debit: formatPoishaAsBdt(-netCreditMinusDebit),
+          credit: '0',
+          memo: `Transfer of FY ${fy.label} net loss to Retained Earnings`,
+        });
+      }
+
+      // Ensure the final period of the fiscal year can accept the system closing journal before locking all periods.
+      await client.query(
+        `UPDATE periods
+            SET status = 'OPEN'
+          WHERE company_id = $1 AND fiscal_year_id = $2
+            AND start_date <= $3::date AND end_date >= $3::date
+            AND status = 'CLOSED'`,
+        [input.companyId, input.fiscalYearId, endDate],
+      );
+
+      const journal = await postSystemJournalWithinTransaction(client, {
+        organisationId: input.organisationId,
+        companyId: input.companyId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        requestId: input.requestId,
+        date: endDate,
+        narration: `Year-End Retained Earnings Closing Journal — FY ${fy.label}`,
+        sourceModule: 'CLOSING',
+        sourceDocId: input.fiscalYearId,
+        sourceDocRef: `FY-CLOSE-${fy.label}`,
+        idempotencyKey: `FY-CLOSE:${input.fiscalYearId}`,
+        lines: journalLines,
+      });
+      closingJournalId = journal.id;
+      closingJournalNumber = journal.journalNumber;
+    }
+
+    await client.query(
+      `UPDATE periods
+          SET status = 'CLOSED',
+              closed_at = COALESCE(closed_at, now()),
+              closed_by = COALESCE(closed_by, $3),
+              updated_at = now()
+        WHERE company_id = $1 AND fiscal_year_id = $2 AND status = 'OPEN'`,
+      [input.companyId, input.fiscalYearId, input.actorUserId],
+    );
+
+    const closedRes = await client.query<{ closed_at: Date }>(
+      `UPDATE fiscal_years
+          SET status = 'CLOSED',
+              closing_journal_id = $3,
+              closed_at = now(),
+              closed_by = $4,
+              updated_at = now()
+        WHERE company_id = $1 AND id = $2
+        RETURNING closed_at`,
+      [input.companyId, input.fiscalYearId, closingJournalId, input.actorUserId],
+    );
+    const closedAt = closedRes.rows[0]?.closed_at.toISOString() ?? new Date().toISOString();
+
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'fiscal_year.closed',
+      entityType: 'fiscal_year',
+      entityId: input.fiscalYearId,
+      before: { status: fy.status },
+      after: {
+        status: 'CLOSED',
+        closingJournalId,
+        closingJournalNumber,
+        retainedEarningsAccountCode: reAccount.code,
+        totalRevenuePoisha: totalRevenuePoisha.toString(),
+        totalExpensePoisha: totalExpensePoisha.toString(),
+        netProfitPoisha: netCreditMinusDebit.toString(),
+      },
+      reason: `Year-end Retained Earnings close completed for ${fy.label}.`,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
+    return {
+      fiscalYearId: fy.id,
+      label: fy.label,
+      startDate,
+      endDate,
+      status: 'CLOSED',
+      closingJournalId,
+      closingJournalNumber,
+      retainedEarningsAccountId: reAccount.id,
+      retainedEarningsAccountCode: reAccount.code,
+      totalRevenuePoisha: totalRevenuePoisha.toString(),
+      totalRevenueBdt: formatPoishaAsBdt(totalRevenuePoisha),
+      totalExpensePoisha: totalExpensePoisha.toString(),
+      totalExpenseBdt: formatPoishaAsBdt(totalExpensePoisha),
+      netProfitPoisha: netCreditMinusDebit.toString(),
+      netProfitBdt: formatPoishaAsBdt(netCreditMinusDebit),
+      closedAt,
+    };
+  });
 }

@@ -5,6 +5,7 @@ import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import {
+  closeFiscalYear,
   createCloseRun,
   decideCloseRun,
   exportClosePackCsv,
@@ -245,6 +246,31 @@ export const closeRoutes: FastifyPluginAsync = async (app) => {
           reason: body.reason,
         }),
       };
+    },
+  );
+
+  const fyCloseParams = z.object({ companyId: z.string().uuid(), fiscalYearId: z.string().uuid() });
+  const fyCloseSchema = z
+    .object({
+      retainedEarningsAccountId: z.string().uuid().optional().nullable(),
+    })
+    .optional();
+
+  app.post(
+    '/companies/:companyId/close/fiscal-years/:fiscalYearId/close',
+    { config: { auth: { mode: 'company', permission: 'CLOSE_PERIOD' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(fyCloseParams, request.params);
+      const body = parseInput(fyCloseSchema, request.body ?? {});
+      const result = await closeFiscalYear(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        fiscalYearId: params.fiscalYearId,
+        retainedEarningsAccountId: body?.retainedEarningsAccountId ?? null,
+      });
+      return { fiscalYearClose: result, ...result };
     },
   );
 };

@@ -461,6 +461,8 @@
   time,
   .font-mono,
   .font-money,
+  .ql-mono,
+  .numeric,
   [data-money] {
     font-family:
       'Plus Jakarta Sans Variable',
@@ -2204,5 +2206,100 @@
     font-size: 11.5px !important;
     line-height: 1.4 !important;
   }
+
+  .numeric {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: 'tnum' 1, 'lnum' 1;
+    letter-spacing: -0.015em;
+  }
 }
+
+/* ------------------------------------------------------------------------------------------
+ * 8. Fable 5.1 Institutional Workstation Surfaces, Split Workbenches & Mushak A4 Print Engine
+ * ---------------------------------------------------------------------------------------- */
+@layer components {
+  .ql-surface-elevated {
+    background-color: rgb(var(--ql-surface));
+    border: 1px solid rgb(var(--ql-border));
+    border-radius: var(--ql-radius-card);
+    box-shadow:
+      0 1px 2px rgba(8, 45, 88, 0.03),
+      0 8px 26px rgba(8, 45, 88, 0.045);
+  }
+
+  .dark .ql-surface-elevated {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.04),
+      0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  }
+
+  .ql-ledger-grid-bg {
+    background-image: radial-gradient(rgb(var(--ql-border-strong) / 0.65) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  .ql-ledger-hairline-bg {
+    background-image:
+      linear-gradient(to right, rgb(var(--ql-border) / 0.55) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(var(--ql-border) / 0.55) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .ql-workbench-split {
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  @media (min-width: 1280px) {
+    .ql-workbench-split {
+      grid-template-columns: minmax(0, 1fr) 370px;
+    }
+  }
+
+  .ql-workbench-rail {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+  }
+
+  .ql-mushak-paper {
+    background-color: #ffffff;
+    color: #0b192c;
+    border: 1px solid rgba(8, 45, 88, 0.16);
+    box-shadow:
+      0 2px 6px rgba(8, 45, 88, 0.06),
+      0 24px 54px -18px rgba(8, 45, 88, 0.22);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+}
+
+@media print {
+  .ql-mushak-paper {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .ql-mushak-paper table {
+    page-break-inside: auto;
+    border-collapse: collapse;
+    width: 100%;
+  }
+
+  .ql-mushak-paper tr {
+    page-break-inside: avoid;
+  }
+}
+
 

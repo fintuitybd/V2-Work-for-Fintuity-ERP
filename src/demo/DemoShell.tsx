@@ -36,7 +36,6 @@ import { MasterDataModal } from '../components/modals/MasterDataModal';
 import { useAuth } from '../auth/AuthContext';
 import AccountPage from '../pages/AccountPage';
 import TeamAccessPage from '../pages/TeamAccessPage';
-import CompanyWorkspacePlaceholder from '../pages/CompanyWorkspacePlaceholder';
 import CompanySetupPage from '../pages/setup/CompanySetupPage';
 import LedgerPage from '../pages/ledger/LedgerPage';
 import ReportsPage from '../pages/reports/ReportsPage';
@@ -396,7 +395,7 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
               ) : view === 'W06' ? (
                 <BankingPage />
               ) : (
-                <CompanyWorkspacePlaceholder />
+                <ActiveWorkspace />
               )}
 
               <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-4 text-[12px] text-ink-400">

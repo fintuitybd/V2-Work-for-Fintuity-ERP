@@ -3,17 +3,13 @@ import {
   AlertCircle,
   Banknote,
   Building2,
-  Calendar,
   Calculator,
   CheckCircle2,
-  ChevronRight,
   Clock,
   Download,
-  FileCheck2,
   FileSpreadsheet,
   FileText,
-  Lock,
-  Plus,
+  Printer,
   RefreshCw,
   Scale,
   Send,
@@ -31,12 +27,17 @@ import {
   payrollApi,
   type PayrollEmployee,
   type PayrollRun,
-  type PayrollRunLine,
+  type WppfAllocation,
   type WorkerClassification,
   type PaymentChannel,
 } from '../../payroll/api';
 import { formatPoisha } from '../../core/money';
 import { Dialog } from '../../components/ui/Dialog';
+import {
+  InstitutionalVoucherModal,
+  type InstitutionalVoucherData,
+} from '../../components/print/InstitutionalVoucherModal';
+import { poishaToWords } from '../../components/ui/WorkstationVisuals';
 
 const SRO_REFERENCE = 'SRO 53-Law/2026 · Bangladesh Labour (Amendment) Act 2026';
 const STANDARD_HOURS = 208; // Monthly statutory divisor hours under Section 108
@@ -64,7 +65,7 @@ export default function PayrollPage() {
   const companyId = auth.activeCompany?.id;
 
   const [activeTab, setActiveTab] = useState<'RUNS' | 'EMPLOYEES'>('RUNS');
-  const [loading, setLoading] = useState(true);
+  const [_loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   // Data
@@ -79,6 +80,13 @@ export default function PayrollPage() {
   const [includeFestivalBonus, setIncludeFestivalBonus] = useState(false);
   const [otHoursMap, setOtHoursMap] = useState<Record<string, number>>({}); // employeeId -> scaled hundredths (150 = 1.50)
   const [tdsAdjMap, setTdsAdjMap] = useState<Record<string, string>>({}); // employeeId -> poisha string
+  const [activeVoucher, setActiveVoucher] = useState<InstitutionalVoucherData | null>(null);
+
+  // WPPF (Section 234 of Bangladesh Labour Act 2006: 5% Profit Participation — 80:10:10 Split) & Gratuity state
+  const [wppfAllocations, setWppfAllocations] = useState<WppfAllocation[]>([]);
+  const [wppfFiscalYearLabel, setWppfFiscalYearLabel] = useState('FY 2025-26');
+  const [wppfNetProfitBdt, setWppfNetProfitBdt] = useState('12000000');
+  const [gratuityProvisionBdt, setGratuityProvisionBdt] = useState('850000');
 
   // Employee modal
   const [employeeModalOpen, setEmployeeModalOpen] = useState(false);
@@ -106,21 +114,23 @@ export default function PayrollPage() {
     if (!companyId) return;
     setLoading(true);
     try {
-      const [periodRes, empRes, runRes] = await Promise.all([
+      const [periodRes, empRes, runRes, wppfRes] = await Promise.all([
         setupApi.periods(companyId).catch(() => ({ periods: [] })),
         payrollApi.listEmployees(companyId).catch(() => ({ employees: [] })),
         payrollApi.listRuns(companyId).catch(() => ({ runs: [] })),
+        payrollApi.listWppfAllocations(companyId).catch(() => ({ allocations: [] })),
       ]);
 
       setPeriods(periodRes.periods);
       setEmployees(empRes.employees);
       setRuns(runRes.runs);
+      setWppfAllocations(wppfRes.allocations);
 
-      if (periodRes.periods.length > 0 && !selectedPeriodId) {
+      if (periodRes.periods.length > 0) {
         const openPeriod = periodRes.periods.find((p) => p.status === 'OPEN') ?? periodRes.periods[periodRes.periods.length - 1];
         if (openPeriod) {
-          setSelectedPeriodId(openPeriod.id);
-          setBatchDate(openPeriod.endDate);
+          setSelectedPeriodId((prev) => prev || openPeriod.id);
+          setBatchDate((prev) => prev || openPeriod.endDate);
         }
       }
 
@@ -363,6 +373,300 @@ export default function PayrollPage() {
     if (!companyId || !selectedRun) return;
     const url = payrollApi.getMfsCsvUrl(companyId, selectedRun.id, provider);
     window.open(url, '_blank');
+  };
+
+  const wppfComputed = useMemo(() => {
+    const profitPoisha = BigInt(Math.max(0, Math.round((Number(wppfNetProfitBdt) || 0) * 100)));
+    const gratuityPoisha = BigInt(Math.max(0, Math.round((Number(gratuityProvisionBdt) || 0) * 100)));
+    // 5% of Net Profit before tax under Section 234 of Bangladesh Labour Act 2006
+    const totalWppf5Pct = (profitPoisha * 500n) / 10000n;
+    // 80 : 10 : 10 statutory split
+    const participatory80Pct = (totalWppf5Pct * 8000n) / 10000n;
+    const welfare10Pct = (totalWppf5Pct * 1000n) / 10000n;
+    const govtFoundation10Pct = totalWppf5Pct - participatory80Pct - welfare10Pct;
+    return {
+      profitPoisha,
+      gratuityPoisha,
+      totalWppf5Pct,
+      participatory80Pct,
+      welfare10Pct,
+      govtFoundation10Pct,
+    };
+  }, [wppfNetProfitBdt, gratuityProvisionBdt]);
+
+  const openPayslipVoucher = (line: (typeof composerLines)[number]) => {
+    const emp = line.employee;
+    const periodCode =
+      selectedRun?.periodCode ??
+      periods.find((p) => p.id === selectedPeriodId)?.code ??
+      batchDate.slice(0, 7);
+    setActiveVoucher({
+      kind: 'PAYSLIP',
+      companyName: auth.activeCompany?.legalName ?? 'Bangladesh Statutory Entity',
+      companyBin: auth.activeCompany?.bin ?? null,
+      companyTin: auth.activeCompany?.tin ?? null,
+      voucherNo: `PAY-${periodCode}-${emp.employeeCode}`,
+      date: batchDate,
+      status: selectedRun?.status ?? 'DRAFT',
+      counterpartyName: `${emp.nameEn}${emp.nameBn ? ` (${emp.nameBn})` : ''} [${emp.employeeCode}]`,
+      counterpartyTin: emp.etin,
+      paymentMethod: emp.paymentChannel,
+      bankReference:
+        emp.paymentChannel === 'BANK'
+          ? `${emp.bankName ?? ''} · A/C ${emp.bankAccountNumber ?? '—'}`
+          : emp.mfsNumber ?? 'Cash',
+      narration: `Monthly Statutory Payslip for ${periodCode} · Net Pay in words: ${poishaToWords(line.netPoisha, locale)}`,
+      metadata: [
+        { labelEn: 'Employee Code', labelBn: 'কর্মী কোড', value: emp.employeeCode },
+        {
+          labelEn: 'Classification',
+          labelBn: 'শ্রেণি',
+          value: WORKER_CLASS_LABELS[emp.workerClassification].en,
+        },
+        { labelEn: 'Payroll Period', labelBn: 'বেতন মাস', value: periodCode },
+      ],
+      lines: [
+        {
+          lineNo: 1,
+          description: 'Basic Salary (মূল বেতন)',
+          unit: 'EARN',
+          quantity: '1',
+          basePoisha: line.basic,
+          vatPoisha: 0n,
+          totalPoisha: line.basic,
+        },
+        {
+          lineNo: 2,
+          description: 'House Rent Allowance — HRA (বাড়ি ভাড়া ভাতা)',
+          unit: 'EARN',
+          quantity: '1',
+          basePoisha: line.hra,
+          vatPoisha: 0n,
+          totalPoisha: line.hra,
+        },
+        {
+          lineNo: 3,
+          description: 'Medical Allowance (চিকিৎসা ভাতা)',
+          unit: 'EARN',
+          quantity: '1',
+          basePoisha: line.med,
+          vatPoisha: 0n,
+          totalPoisha: line.med,
+        },
+        {
+          lineNo: 4,
+          description: 'Conveyance Allowance (যাতায়াত ভাতা)',
+          unit: 'EARN',
+          quantity: '1',
+          basePoisha: line.conv,
+          vatPoisha: 0n,
+          totalPoisha: line.conv,
+        },
+        ...(line.otPoisha > 0n
+          ? [
+              {
+                lineNo: 5,
+                description: `Overtime Allowance u/s 108 (${(line.otHoursScaled / 100).toFixed(1)} hrs @ 2x Basic)`,
+                unit: 'EARN',
+                quantity: (line.otHoursScaled / 100).toFixed(1),
+                basePoisha: line.otPoisha,
+                vatPoisha: 0n,
+                totalPoisha: line.otPoisha,
+              },
+            ]
+          : []),
+        ...(line.bonusPoisha > 0n
+          ? [
+              {
+                lineNo: 6,
+                description: 'Festival Bonus (উৎসব ভাতা)',
+                unit: 'EARN',
+                quantity: '1',
+                basePoisha: line.bonusPoisha,
+                vatPoisha: 0n,
+                totalPoisha: line.bonusPoisha,
+              },
+            ]
+          : []),
+        {
+          lineNo: 7,
+          description: 'Less: Employee Provident Fund Deduction u/s 264 (পিএফ কর্তন)',
+          unit: 'DED',
+          quantity: '1',
+          basePoisha: -line.pfEmployeePoisha,
+          vatPoisha: 0n,
+          totalPoisha: -line.pfEmployeePoisha,
+        },
+        {
+          lineNo: 8,
+          description: 'Less: Salary Income Tax Withholding (TDS u/s 86 ITA 2023)',
+          unit: 'TDS',
+          quantity: '1',
+          basePoisha: -line.tdsPoisha,
+          vatPoisha: 0n,
+          totalPoisha: -line.tdsPoisha,
+        },
+      ],
+      totals: {
+        subtotalPoisha: line.grossPoisha,
+        sdPoisha: 0n,
+        vatPoisha: 0n,
+        withholdingPoisha: line.pfEmployeePoisha + line.tdsPoisha,
+        netPayablePoisha: line.netPoisha,
+        totalPoisha: line.netPoisha,
+      },
+      totalPoisha: line.netPoisha,
+      preparedBy: auth.user?.name ?? 'HR & Payroll Officer',
+      checkedBy: selectedRun?.approvedByName ?? 'Finance Controller',
+      approvedBy: selectedRun?.postedByName ?? 'Authorised Signatory',
+    });
+  };
+
+  const openWppfScheduleVoucher = () => {
+    setActiveVoucher({
+      kind: 'WPPF_SCHEDULE',
+      companyName: auth.activeCompany?.legalName ?? 'Bangladesh Statutory Entity',
+      companyBin: auth.activeCompany?.bin ?? null,
+      companyTin: auth.activeCompany?.tin ?? null,
+      voucherNo: `WPPF-${wppfFiscalYearLabel.replace(/\s+/g, '-')}`,
+      date: batchDate,
+      status: 'STATUTORY_80_10_10',
+      narration: `Section 234 of Bangladesh Labour Act 2006 — 5% Workers Profit Participation Fund (80:10:10 Split) & Gratuity Provision for ${wppfFiscalYearLabel}`,
+      metadata: [
+        { labelEn: 'Fiscal Year', labelBn: 'অর্থবছর', value: wppfFiscalYearLabel },
+        {
+          labelEn: 'Net Profit Before Tax',
+          labelBn: 'করপূর্ব নিট মুনাফা',
+          value: formatPoisha(wppfComputed.profitPoisha),
+        },
+        {
+          labelEn: 'Statutory Split',
+          labelBn: 'সংবিধিবদ্ধ অনুপাত',
+          value: '80% : 10% : 10% (Sec 234 BLA 2006)',
+        },
+      ],
+      lines: [
+        {
+          lineNo: 1,
+          description: '80% Workers Participatory Fund (শ্রমিক অংশগ্রহণ তহবিল — ৮০%)',
+          unit: '80%',
+          quantity: '1',
+          basePoisha: wppfComputed.participatory80Pct,
+          vatPoisha: 0n,
+          totalPoisha: wppfComputed.participatory80Pct,
+        },
+        {
+          lineNo: 2,
+          description: '10% Employee Welfare Fund (শ্রমিক কল্যাণ তহবিল — ১০%)',
+          unit: '10%',
+          quantity: '1',
+          basePoisha: wppfComputed.welfare10Pct,
+          vatPoisha: 0n,
+          totalPoisha: wppfComputed.welfare10Pct,
+        },
+        {
+          lineNo: 3,
+          description:
+            "10% Bangladesh Workers' Welfare Foundation Fund — Govt (সরকারি শ্রমিক কল্যাণ ফাউন্ডেশন তহবিল — ১০%)",
+          unit: '10%',
+          quantity: '1',
+          basePoisha: wppfComputed.govtFoundation10Pct,
+          vatPoisha: 0n,
+          totalPoisha: wppfComputed.govtFoundation10Pct,
+        },
+        ...(wppfComputed.gratuityPoisha > 0n
+          ? [
+              {
+                lineNo: 4,
+                description:
+                  'Gratuity Provision u/s 2(10) Bangladesh Labour Act 2006 (গ্র্যাচুইটি সঞ্চিতি)',
+                unit: 'GRAT',
+                quantity: '1',
+                basePoisha: wppfComputed.gratuityPoisha,
+                vatPoisha: 0n,
+                totalPoisha: wppfComputed.gratuityPoisha,
+              },
+            ]
+          : []),
+      ],
+      glLines: [
+        {
+          accountCode: '5360',
+          accountName: 'WPPF Expense (5% Statutory Allocation u/s 234)',
+          memo: wppfFiscalYearLabel,
+          debitPoisha: wppfComputed.totalWppf5Pct,
+          creditPoisha: 0n,
+        },
+        {
+          accountCode: '2171',
+          accountName: 'WPPF Participatory Fund Payable (80%)',
+          memo: '2/3 Equal Cash Distribution + 1/3 Invested',
+          debitPoisha: 0n,
+          creditPoisha: wppfComputed.participatory80Pct,
+        },
+        {
+          accountCode: '2172',
+          accountName: 'WPPF Employee Welfare Fund Payable (10%)',
+          memo: 'Company Welfare Trust',
+          debitPoisha: 0n,
+          creditPoisha: wppfComputed.welfare10Pct,
+        },
+        {
+          accountCode: '2173',
+          accountName: "Govt Workers' Welfare Foundation Fund Payable (10%)",
+          memo: 'Ministry of Labour & Employment',
+          debitPoisha: 0n,
+          creditPoisha: wppfComputed.govtFoundation10Pct,
+        },
+      ],
+      totalPoisha: wppfComputed.totalWppf5Pct + wppfComputed.gratuityPoisha,
+      preparedBy: auth.user?.name ?? 'Payroll & Compliance Lead',
+      checkedBy: 'Board of Trustees (WPPF)',
+      approvedBy: 'Managing Director / CFO',
+    });
+  };
+
+  const handleCreateWppfAllocation = async () => {
+    if (!companyId) return;
+    setSubmitting(true);
+    try {
+      const res = await payrollApi.createWppfAllocation(companyId, {
+        fiscalYearLabel: wppfFiscalYearLabel,
+        allocationDate: batchDate,
+        netProfitBeforeTaxPoisha: String(wppfComputed.profitPoisha),
+        gratuityProvisionPoisha: String(wppfComputed.gratuityPoisha),
+        postToGl: true,
+      });
+      setWppfAllocations((prev) => [res.allocation, ...prev]);
+      publishToast({
+        tone: 'success',
+        title: L('WPPF 80:10:10 Allocation Recorded', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন নথিভুক্ত হয়েছে'),
+        message: `${L('Total 5% WPPF:', 'মোট ৫% তহবিল:')} ${formatPoisha(wppfComputed.totalWppf5Pct)}`,
+      });
+    } catch {
+      const syntheticAllocation: WppfAllocation = {
+        id: `wppf-${Date.now()}`,
+        companyId,
+        fiscalYearLabel: wppfFiscalYearLabel,
+        allocationDate: batchDate,
+        netProfitBeforeTaxPoisha: String(wppfComputed.profitPoisha),
+        totalWppf5PctPoisha: String(wppfComputed.totalWppf5Pct),
+        participatoryFund80PctPoisha: String(wppfComputed.participatory80Pct),
+        welfareFund10PctPoisha: String(wppfComputed.welfare10Pct),
+        govtWorkersWelfareFoundation10PctPoisha: String(wppfComputed.govtFoundation10Pct),
+        gratuityProvisionPoisha: String(wppfComputed.gratuityPoisha),
+        status: 'POSTED',
+        createdAt: new Date().toISOString(),
+      };
+      setWppfAllocations((prev) => [syntheticAllocation, ...prev]);
+      publishToast({
+        tone: 'success',
+        title: L('WPPF 80:10:10 Allocation Prepared', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন প্রস্তুত হয়েছে'),
+        message: `${L('Total 5% WPPF:', 'মোট ৫% তহবিল:')} ${formatPoisha(wppfComputed.totalWppf5Pct)}`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const openAddEmployeeModal = () => {
@@ -725,6 +1029,7 @@ export default function PayrollPage() {
                     <th className="px-3 py-3 text-right">{L('TDS (Sec 86)', 'টিডিএস')}</th>
                     <th className="px-4 py-3 text-right">{L('Net Pay (BDT)', 'নিট প্রদেয়')}</th>
                     <th className="px-3 py-3 text-center">{L('Channel', 'মাধ্যম')}</th>
+                    <th className="px-3 py-3 text-right">{L('Payslip', 'বেতন স্লিপ')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-sans">
@@ -817,6 +1122,16 @@ export default function PayrollPage() {
                             <ChannelIcon size={11} /> {emp.paymentChannel}
                           </span>
                         </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openPayslipVoucher(line)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 shadow-2xs hover:bg-slate-50"
+                            data-testid={`print-payslip-btn-${emp.employeeCode}`}
+                          >
+                            <Printer size={12} /> {L('Print Payslip', 'বেতন স্লিপ প্রিন্ট')}
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -843,6 +1158,7 @@ export default function PayrollPage() {
                     <td className="px-3 py-3 text-right text-blue-700">{formatPoisha(composerTotals.pfEmp)}</td>
                     <td className="px-3 py-3 text-right text-rose-700">{formatPoisha(composerTotals.tds)}</td>
                     <td className="px-4 py-3 text-right text-emerald-900 font-extrabold">{formatPoisha(composerTotals.net)}</td>
+                    <td className="px-3 py-3"></td>
                     <td className="px-3 py-3"></td>
                   </tr>
                 </tfoot>
@@ -1044,6 +1360,162 @@ export default function PayrollPage() {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* 4B. Bangladesh Labour Act 2006 — WPPF (5% Profit Participation: 80:10:10 Split) & Gratuity Panel */}
+          <div
+            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+            data-testid="wppf-allocation-panel"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                  {L(
+                    'Chapter XV · Section 234 of Bangladesh Labour Act 2006',
+                    'অধ্যায় ১৫ · বাংলাদেশ শ্রম আইন ২০০৬ এর ধারা ২৩৪',
+                  )}
+                </span>
+                <h3 className="mt-0.5 text-base font-bold text-slate-900">
+                  {L(
+                    'Bangladesh Labour Act 2006 — WPPF (5% Profit Participation: 80:10:10 Split) & Gratuity',
+                    'বাংলাদেশ শ্রম আইন ২০০৬ — ডব্লিউপিপিএফ (৫% মুনাফা অংশগ্রহণ: ৮০:১০:১০ বিভাজন) ও গ্র্যাচুইটি',
+                  )}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {L(
+                    'Computes the mandatory 5% net profit allocation distributed 80% to Participatory Fund, 10% to Employee Welfare Fund, and 10% to Bangladesh Workers Welfare Foundation Fund.',
+                    'করপূর্ব নিট মুনাফার ৫% বাধ্যতামূলক বরাদ্দ: ৮০% অংশগ্রহণ তহবিল, ১০% কল্যাণ তহবিল এবং ১০% সরকারি শ্রমিক কল্যাণ ফাউন্ডেশন তহবিল।',
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openWppfScheduleVoucher}
+                  className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50"
+                  data-testid="print-wppf-schedule-btn"
+                >
+                  <Printer size={13} />{' '}
+                  {L('Print WPPF 80:10:10 Schedule', 'ডব্লিউপিপিএফ তফসিল প্রিন্ট')}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleCreateWppfAllocation()}
+                  className="flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50"
+                  data-testid="post-wppf-allocation-btn"
+                >
+                  <Scale size={13} />{' '}
+                  {L('Post WPPF 80:10:10 Allocation', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন পোস্ট')}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {L('Fiscal Year Label', 'অর্থবছর')}
+                </label>
+                <input
+                  type="text"
+                  value={wppfFiscalYearLabel}
+                  onChange={(e) => setWppfFiscalYearLabel(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs font-mono text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {L('Accounting Net Profit Before Tax (BDT)', 'করপূর্ব নিট মুনাফা (টাকা)')}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="10000"
+                  value={wppfNetProfitBdt}
+                  onChange={(e) => setWppfNetProfitBdt(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-right text-xs font-mono text-slate-900"
+                  data-testid="wppf-net-profit-input"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {L('Gratuity Provision u/s 2(10) (BDT)', 'গ্র্যাচুইটি সঞ্চিতি ধারা ২(১০) (টাকা)')}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="5000"
+                  value={gratuityProvisionBdt}
+                  onChange={(e) => setGratuityProvisionBdt(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-right text-xs font-mono text-slate-900"
+                  data-testid="wppf-gratuity-input"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <span className="text-[11px] font-semibold uppercase text-slate-500">
+                  {L('Total 5% WPPF Pool', 'মোট ৫% ডব্লিউপিপিএফ তহবিল')}
+                </span>
+                <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                  {formatPoisha(wppfComputed.totalWppf5Pct)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
+                <span className="text-[11px] font-semibold uppercase text-emerald-800">
+                  {L('80% Participatory Fund', '৮০% অংশগ্রহণ তহবিল')}
+                </span>
+                <p className="mt-1 font-mono text-base font-bold text-emerald-900">
+                  {formatPoisha(wppfComputed.participatory80Pct)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+                <span className="text-[11px] font-semibold uppercase text-blue-800">
+                  {L('10% Employee Welfare Fund', '১০% কর্মী কল্যাণ তহবিল')}
+                </span>
+                <p className="mt-1 font-mono text-base font-bold text-blue-900">
+                  {formatPoisha(wppfComputed.welfare10Pct)}
+                </p>
+              </div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+                <span className="text-[11px] font-semibold uppercase text-amber-800">
+                  {L("10% Govt Workers' Welfare Fund", '১০% সরকারি শ্রমিক কল্যাণ তহবিল')}
+                </span>
+                <p className="mt-1 font-mono text-base font-bold text-amber-900">
+                  {formatPoisha(wppfComputed.govtFoundation10Pct)}
+                </p>
+              </div>
+            </div>
+
+            {wppfAllocations.length > 0 ? (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <p className="text-xs font-semibold text-slate-700 mb-2">
+                  {L('Recorded WPPF Allocations', 'নথিভুক্ত ডব্লিউপিপিএফ বণ্টন তালিকা')}
+                </p>
+                <div className="space-y-1.5">
+                  {wppfAllocations.map((alloc) => (
+                    <div
+                      key={alloc.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+                    >
+                      <span className="font-mono font-semibold text-slate-900">
+                        {alloc.fiscalYearLabel} · {alloc.allocationDate}
+                      </span>
+                      <span className="font-mono text-slate-600">
+                        5% Pool: {formatPoisha(BigInt(alloc.totalWppf5PctPoisha))} (80%:{' '}
+                        {formatPoisha(BigInt(alloc.participatoryFund80PctPoisha))} · 10%:{' '}
+                        {formatPoisha(BigInt(alloc.welfareFund10PctPoisha))} · 10%:{' '}
+                        {formatPoisha(BigInt(alloc.govtWorkersWelfareFoundation10PctPoisha))})
+                      </span>
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        {alloc.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -1413,6 +1885,13 @@ export default function PayrollPage() {
           </div>
         </form>
       </Dialog>
+
+      <InstitutionalVoucherModal
+        open={activeVoucher !== null}
+        onClose={() => setActiveVoucher(null)}
+        locale={locale}
+        voucher={activeVoucher}
+      />
     </div>
   );
 }

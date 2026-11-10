@@ -18,7 +18,6 @@ import {
   calculateOvertimePoisha,
   calculatePfPoisha,
   formatBeftn128Record,
-  STATUTORY_DIVISOR_HOURS,
 } from '../../src/payroll/payrollService.ts';
 import { generateWithholdingReturn } from '../../src/reports/withholdingService.ts';
 
@@ -111,7 +110,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
     let companyId: string;
     let ownerId: string;
     let ownerCookies: AuthCookies;
-    let fiscalYearId: string;
+    let _fiscalYearId: string;
     let periods: Array<{ id: string; code: string; startDate: string; endDate: string }>;
 
     beforeAll(async () => {
@@ -145,7 +144,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         endDate: '2027-06-30',
       });
       expect(fyRes.statusCode).toBe(201);
-      fiscalYearId = fyRes.json().fiscalYear.id as string;
+      _fiscalYearId = fyRes.json().fiscalYear.id as string;
       periods = fyRes.json().fiscalYear.periods as any;
     });
 
@@ -156,7 +155,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
 
     let emp1Id: string;
     let emp2Id: string;
-    let emp3Id: string;
+    let _emp3Id: string;
 
     it('creates active employees under Labour Act 2026 classifications and payment channels', async () => {
       // 1. Permanent worker with Bank payout
@@ -219,7 +218,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         mfsNumber: '01811223344',
       });
       expect(emp3Res.statusCode).toBe(201);
-      emp3Id = emp3Res.json().employee.id;
+      _emp3Id = emp3Res.json().employee.id;
 
       // Duplicate employee code rejection
       const dupRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/payroll/employees`, {

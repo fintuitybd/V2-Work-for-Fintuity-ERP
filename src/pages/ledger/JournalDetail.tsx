@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Pencil, RotateCcw, Send, UploadCloud } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Pencil, Printer, RotateCcw, Send, UploadCloud } from 'lucide-react';
 import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod } from '../../setup/api';
 import { ledgerApi, type JournalDetail as JournalDetailType } from '../../ledger/api';
+import { InstitutionalVoucherModal } from '../../components/print/InstitutionalVoucherModal';
+import { poishaToWords } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import {
   dateToday,
@@ -61,6 +63,7 @@ export function JournalDetail({
   const [details, setDetails] = useState<unknown>(undefined);
   const [reversalOpen, setReversalOpen] = useState(false);
   const [reversalReason, setReversalReason] = useState('');
+  const [printVoucherOpen, setPrintVoucherOpen] = useState(false);
   const [reversalDate, setReversalDate] = useState(() => {
     const today = dateToday();
     const open = periods.find((period) => period.status === 'OPEN' && today >= period.startDate && today <= period.endDate);
@@ -162,6 +165,14 @@ export function JournalDetail({
           {journal.narrationBn ? <p className="mt-0.5 text-[13px] text-ink-500">{journal.narrationBn}</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setPrintVoucherOpen(true)}
+            className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+            data-testid="print-journal-voucher-btn"
+          >
+            <Printer size={14} /> {L('Print Journal Voucher', 'জার্নাল ভাউচার প্রিন্ট')}
+          </button>
           {canEditDraft ? (
             <button type="button" onClick={onEdit} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
               <Pencil size={14} /> {L('Edit draft', 'খসড়া সম্পাদনা')}
@@ -317,9 +328,59 @@ export function JournalDetail({
               <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(totalDebit)}</td>
               <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(totalCredit)}</td>
             </tr>
+            <tr>
+              <td colSpan={5} className="border-t border-line/70 pt-2 text-[12px] text-ink-600">
+                <strong className="text-ink-800">{L('Amount in words:', 'কথায় পরিমাণ:')}</strong>{' '}
+                {poishaToWords(totalDebit, locale)}
+              </td>
+            </tr>
           </tfoot>
         </table>
       </div>
+
+      <InstitutionalVoucherModal
+        open={printVoucherOpen}
+        onClose={() => setPrintVoucherOpen(false)}
+        locale={locale}
+        voucher={{
+          kind: 'JOURNAL_VOUCHER',
+          voucherNo: journal.journalNumber ?? 'DRAFT',
+          date: journal.postingDate,
+          status: journal.status,
+          narration: journal.narrationBn
+            ? `${journal.narrationEn} (${journal.narrationBn})`
+            : journal.narrationEn,
+          metadata: [
+            { labelEn: 'Accounting Period', labelBn: 'হিসাবকাল', value: journal.periodCode },
+            { labelEn: 'Source Module', labelBn: 'উৎস মডিউল', value: sourceLabel(journal.sourceModule, locale) },
+            {
+              labelEn: 'Evidence Ref',
+              labelBn: 'প্রমাণের রেফারেন্স',
+              value: journal.attachmentReference ?? journal.sourceDocRef ?? '—',
+            },
+          ],
+          glLines: journal.lines.map((line) => ({
+            accountCode: line.accountCode,
+            accountName:
+              locale === 'bn-BD' && line.accountNameBn ? line.accountNameBn : line.accountNameEn,
+            memo:
+              [
+                line.partyName,
+                line.costCenter ? `CC:${line.costCenter}` : null,
+                line.projectCode ? `PRJ:${line.projectCode}` : null,
+                line.memo,
+              ]
+                .filter(Boolean)
+                .join(' · ') || null,
+            debitPoisha: line.debitPoisha,
+            creditPoisha: line.creditPoisha,
+          })),
+          totalPoisha: totalDebit,
+          preparedBy: journal.createdByName,
+          checkedBy: journal.submittedByName ?? journal.approvedByName ?? null,
+          approvedBy: journal.postedByName ?? journal.approvedByName ?? null,
+        }}
+      />
 
       <div className="mt-6">
         <h3 className="text-[15px] font-semibold text-ink-900">{L('Audit trail', 'অডিট ট্রেইল')}</h3>

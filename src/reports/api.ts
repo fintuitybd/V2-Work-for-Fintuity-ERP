@@ -269,6 +269,57 @@ export interface Mushak610Report extends ReportEnvelope {
   unregisteredCount: number;
 }
 
+export interface Mushak621Line {
+  id: string;
+  itemId?: string | null;
+  sku?: string | null;
+  itemNameEn: string;
+  description?: string;
+  date: string;
+  documentDate?: string;
+  openingQty: string;
+  purchaseQty: string;
+  purchaseValuePoisha: string;
+  salesQty: string;
+  supplyQty?: string;
+  salesValuePoisha: string;
+  supplyValuePoisha?: string;
+  vatPoisha: string;
+  closingQty: string;
+  counterpartyName?: string | null;
+  counterpartyBin?: string | null;
+  challanSerial?: string | null;
+}
+
+export interface Mushak621Report extends ReportEnvelope {
+  rows: Mushak621Line[];
+  lineCount: number;
+  totalPurchaseValuePoisha: string;
+  totalSalesValuePoisha: string;
+  totalVatPoisha: string;
+}
+
+export type CorporateTaxEntityProfile = 'NON_LISTED_27_5' | 'LISTED_20' | 'RMG_12';
+
+export interface CorporateTaxScheduleReport extends ReportEnvelope {
+  entityProfile: CorporateTaxEntityProfile;
+  taxRateBps: number;
+  grossReceiptsPoisha: string;
+  accountingProfitPoisha: string;
+  cashPaymentsOver50kPoisha: string;
+  excessPerquisitesPoisha: string;
+  bookDepreciationPoisha: string;
+  inadmissibleAdditionsPoisha: string;
+  taxDepreciation3rdSchedulePoisha: string;
+  admissibleDeductionsPoisha: string;
+  taxableIncomePoisha: string;
+  regularTaxPoisha: string;
+  minimumTaxGrossReceiptsPoisha: string;
+  minimumTaxAdvanceAitPoisha: string;
+  finalTaxLiabilityPoisha: string;
+  effectiveTaxBasis: 'REGULAR_CORPORATE_TAX' | 'SEC_163_TURNOVER_FLOOR' | 'SEC_163_AIT_FLOOR';
+}
+
 export interface VatReturnPartRow {
   labelEn: string;
   labelBn: string;
@@ -395,12 +446,16 @@ export type ReportKey =
   | 'STOCK_VALUATION'
   | 'VAT_SALES_REGISTER'
   | 'VAT_PURCHASE_REGISTER'
+  | 'MUSHAK_6_2_1'
   | 'VAT_RETURN_DRAFT'
   | 'MUSHAK_6_5'
   | 'MUSHAK_6_8'
   | 'MUSHAK_6_10'
   | 'WITHHOLDING_REGISTER'
+  | 'CORPORATE_TAX'
   | 'JOURNAL_LISTING';
+
+export type ReportCode = ReportKey;
 
 export type WithholdingSchedule = 'SCHEDULE_A' | 'SCHEDULE_B' | 'SCHEDULE_C' | 'SCHEDULE_D';
 export type WithholdingReturnStatus = 'DRAFT' | 'VERIFIED' | 'SUBMITTED';
@@ -578,13 +633,33 @@ const PATHS: Record<ReportKey, string> = {
   STOCK_VALUATION: 'stock-valuation',
   VAT_SALES_REGISTER: 'vat-sales-register',
   VAT_PURCHASE_REGISTER: 'vat-purchase-register',
+  MUSHAK_6_2_1: 'mushak-6-2-1',
   VAT_RETURN_DRAFT: 'vat-return',
   MUSHAK_6_5: 'mushak-6-5',
   MUSHAK_6_8: 'mushak-6-8',
   MUSHAK_6_10: 'mushak-6-10',
   WITHHOLDING_REGISTER: 'withholding-register',
+  CORPORATE_TAX: 'corporate-tax',
   JOURNAL_LISTING: 'journal-listing',
 };
+
+export interface CorporateTaxScheduleParams extends ReportQuery {
+  entityProfile?: CorporateTaxEntityProfile;
+  cashPaymentsOver50kPoisha?: string;
+  excessPerquisitesPoisha?: string;
+  bookDepreciationPoisha?: string;
+  taxDepreciation3rdSchedulePoisha?: string;
+  advanceAitSettledPoisha?: string;
+}
+
+export function getCorporateTaxSchedule(
+  companyId: string,
+  params: CorporateTaxScheduleParams = {},
+): Promise<{ report: CorporateTaxScheduleReport }> {
+  return apiRequest<{ report: CorporateTaxScheduleReport }>(
+    `/companies/${companyId}/reports/corporate-tax${queryString(params)}`,
+  );
+}
 
 export const reportsApi = {
   catalog: (companyId: string) =>
@@ -687,4 +762,6 @@ export const reportsApi = {
     apiRequest<{ drillDown: StatementDrillDown }>(
       `/companies/${companyId}/reports/statements/drill-down${queryString(query)}`,
     ),
+
+  getCorporateTaxSchedule,
 };

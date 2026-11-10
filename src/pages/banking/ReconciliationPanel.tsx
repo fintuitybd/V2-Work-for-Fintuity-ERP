@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, Loader2, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Loader2, LockKeyhole, Printer, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import type { BankReconciliation } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
 import type { FiscalPeriod } from '../../setup/api';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { InstitutionalVoucherModal } from '../../components/print/InstitutionalVoucherModal';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, statusChip } from './bankingUi';
 
@@ -34,7 +35,7 @@ export function ReconciliationPanel({
   onChanged: () => void;
 }) {
   const auth = useAuth();
-  const { money } = usePreferences();
+  const { locale, money } = usePreferences();
   const [reconciliation, setReconciliation] = useState<BankReconciliation | null>(null);
   const [history, setHistory] = useState<BankReconciliation[]>([]);
   const [note, setNote] = useState('');
@@ -42,6 +43,7 @@ export function ReconciliationPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [printBrsOpen, setPrintBrsOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!companyId || !bankAccountId || !periodId) {
@@ -317,6 +319,14 @@ export function ReconciliationPanel({
             </div>
 
             <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPrintBrsOpen(true)}
+                className="ql-btn ql-btn-primary min-h-11 text-[13px]"
+                data-testid="print-brs-signoff-btn"
+              >
+                <Printer size={15} /> Print BRS Sign-Off
+              </button>
               <button type="button" onClick={() => void download()} disabled={busy || !canExport || !reconciliation.id} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
                 <Download size={15} /> Export reconciliation report (CSV)
               </button>
@@ -324,9 +334,121 @@ export function ReconciliationPanel({
             </div>
           </>
         ) : (
-          <div className="mt-4"><Notice message="Choose an accounting period to load its reconciliation." /></div>
+          <div className="mt-4 space-y-3">
+            <Notice message="Choose an accounting period to load its reconciliation." />
+            <button
+              type="button"
+              onClick={() => setPrintBrsOpen(true)}
+              className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+              data-testid="print-brs-signoff-btn"
+            >
+              <Printer size={15} /> Print BRS Sign-Off
+            </button>
+          </div>
         )}
       </section>
+
+      <InstitutionalVoucherModal
+        open={printBrsOpen}
+        onClose={() => setPrintBrsOpen(false)}
+        locale={locale}
+        voucher={{
+          kind: 'BRS_STATEMENT',
+          companyName: auth.activeCompany?.legalName ?? 'Bangladesh Statutory Entity',
+          companyBin: auth.activeCompany?.bin ?? null,
+          companyTin: auth.activeCompany?.tin ?? null,
+          voucherNo: reconciliation?.id
+            ? `BRS-${reconciliation.periodCode}-${reconciliation.id.slice(0, 6).toUpperCase()}`
+            : `BRS-${selectedPeriod?.code ?? 'DRAFT'}`,
+          date:
+            reconciliation?.proof.periodEnd ??
+            selectedPeriod?.endDate ??
+            new Date().toISOString().slice(0, 10),
+          status: reconciliation?.status ?? 'DRAFT',
+          counterpartyName: bankName,
+          narration:
+            reconciliation?.reviewNote ??
+            `Bank Reconciliation Statement (BRS) for ${bankName} — Period ${reconciliation?.periodCode ?? selectedPeriod?.code ?? ''}`,
+          metadata: [
+            {
+              labelEn: 'GL Account Code',
+              labelBn: 'জিএল হিসাব কোড',
+              value: reconciliation?.glAccountCode ?? '1010',
+            },
+            {
+              labelEn: 'Accounting Period',
+              labelBn: 'হিসাবকাল',
+              value: `${reconciliation?.periodCode ?? selectedPeriod?.code ?? '—'} (${reconciliation?.periodStatus ?? selectedPeriod?.status ?? 'OPEN'})`,
+            },
+            {
+              labelEn: 'Statement Matching',
+              labelBn: 'বিবরণী সমন্বয়',
+              value: `${reconciliation?.proof.statement.matchedCount ?? 0} matched · ${reconciliation?.proof.statement.unmatchedCount ?? 0} unmatched`,
+            },
+          ],
+          lines: [
+            {
+              lineNo: 1,
+              description: 'Bank Statement Closing Balance (ব্যাংক বিবরণীর সমাপনী জের)',
+              unit: 'STMT',
+              quantity: '1',
+              basePoisha:
+                reconciliation?.proof.statement.closingBalancePoisha ??
+                reconciliation?.proof.statement.movementPoisha ??
+                '0',
+              vatPoisha: '0',
+              totalPoisha:
+                reconciliation?.proof.statement.closingBalancePoisha ??
+                reconciliation?.proof.statement.movementPoisha ??
+                '0',
+            },
+            {
+              lineNo: 2,
+              description:
+                'Unpresented Cheques & Deposits in Transit Adjustments (অউপস্থাপিত চেক ও ট্রানজিট জমা সমন্বয়)',
+              unit: 'ADJ',
+              quantity: String(
+                (reconciliation?.proof.statement.unmatchedCount ?? 0) +
+                  (reconciliation?.proof.statement.partialCount ?? 0),
+              ),
+              basePoisha: reconciliation?.proof.differencePoisha ?? '0',
+              vatPoisha: '0',
+              totalPoisha: reconciliation?.proof.differencePoisha ?? '0',
+            },
+            {
+              lineNo: 3,
+              description: 'General Ledger Book Closing Balance (জেনারেল লেজার বুক ব্যালেন্স)',
+              unit: 'BOOK',
+              quantity: '1',
+              basePoisha: reconciliation?.proof.gl.closingBalancePoisha ?? '0',
+              vatPoisha: '0',
+              totalPoisha: reconciliation?.proof.gl.closingBalancePoisha ?? '0',
+            },
+            {
+              lineNo: 4,
+              description: 'Unreconciled Variance (অমীমাংসিত পার্থক্য)',
+              unit: 'VAR',
+              quantity: '1',
+              basePoisha: reconciliation?.proof.differencePoisha ?? '0',
+              vatPoisha: '0',
+              totalPoisha: reconciliation?.proof.differencePoisha ?? '0',
+            },
+          ],
+          glLines: [
+            {
+              accountCode: reconciliation?.glAccountCode ?? '1010',
+              accountName: `${bankName} — GL Book Period Movement`,
+              memo: `Statement Lines: ${reconciliation?.proof.statement.lineCount ?? 0}`,
+              debitPoisha: reconciliation?.proof.gl.debitPoisha ?? '0',
+              creditPoisha: reconciliation?.proof.gl.creditPoisha ?? '0',
+            },
+          ],
+          totalPoisha: reconciliation?.proof.gl.closingBalancePoisha ?? '0',
+          preparedBy: reconciliation?.preparedByName ?? auth.user?.name ?? 'Prepared By (Maker)',
+          checkedBy: reconciliation?.reviewedByName ?? 'Checked By (Reviewer)',
+          approvedBy: reconciliation?.reviewedByName ?? 'Approved By (Controller)',
+        }}
+      />
 
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">

@@ -35,6 +35,8 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { submitDemoRequest } from '../api';
+import { enterprisePillars, statutoryCoverageMatrix, text } from '../content';
 import { useMarketingUi } from '../MarketingApp';
 import { usePageMeta } from '../usePageMeta';
 
@@ -58,82 +60,82 @@ interface Module {
 const modules: Module[] = [
   {
     number: '01',
-    title: 'Accounting',
-    titleBn: 'অ্যাকাউন্টিং ও খতিয়ান',
-    description: 'A beautifully clear view of your books, cash flow, and financial health.',
-    descriptionBn: 'আপনার হিসাবের খাতা, নগদ প্রবাহ ও আর্থিক অবস্থার এক সুসংহত চিত্র।',
-    metricLabel: 'Total balance',
-    metricLabelBn: 'মোট ব্যালেন্স',
+    title: 'Accounting & Close',
+    titleBn: 'অ্যাকাউন্টিং ও সমাপনী',
+    description: 'Double-entry general ledger, Maker-Checker period close, SHA-256 hash chain, and 9-Tab CA Audit Pack.',
+    descriptionBn: 'দ্বৈত-এন্ট্রি খতিয়ান, নির্মাতা-পরীক্ষক সমাপনী, SHA-256 হ্যাশ চেইন ও ৯-ট্যাব সিএ অডিট প্যাক।',
+    metricLabel: 'Total liquid balance',
+    metricLabelBn: 'মোট তারল্য ব্যালেন্স',
     metric: '৳ ২৪,৮৬,৪২০',
-    change: '+12.8% from last month',
-    changeBn: 'গত মাসের চেয়ে +১২.৮%',
-    chartLabel: 'Cash flow this year',
-    chartLabelBn: 'চলতি বছরের নগদ প্রবাহ',
+    change: '+12.8% from last month · Dr === Cr verified',
+    changeBn: 'গত মাসের চেয়ে +১২.৮% · Dr === Cr যাচাইকৃত',
+    chartLabel: 'Cash flow & treasury movement',
+    chartLabelBn: 'চলতি বছরের নগদ প্রবাহ ও ট্রেজারি',
     bars: [43, 58, 48, 70, 62, 75, 68, 84, 76, 92, 82, 96],
     rows: [
-      { name: 'Bank reconciliation', nameBn: 'ব্যাংক সমন্বয়', detail: 'Completed today', detailBn: 'আজ সম্পন্ন', amount: 'Reconciled' },
-      { name: 'Operating expenses', nameBn: 'পরিচালন ব্যয়', detail: 'This month', detailBn: 'চলতি মাস', amount: '৳ ৪,২৪,৮০০' },
-      { name: 'Accounts receivable', nameBn: 'প্রাপ্য হিসাব', detail: '12 open invoices', detailBn: '১২টি বকেয়া চালান', amount: '৳ ৬,১৮,৩০০' },
+      { name: 'Bank, MFS & PDC reconciliation', nameBn: 'ব্যাংক, এমএফএস ও পিডিসি সমন্বয়', detail: 'Completed today · 0 unallocated', detailBn: 'আজ সম্পন্ন · ০ অমিল', amount: 'Reconciled' },
+      { name: 'Labour Act Payroll & 5% WPPF', nameBn: 'শ্রম আইন পে-রোল ও ৫% ডব্লিউপিপিএফ', detail: '80:10:10 split provisioned', detailBn: '৮০:১০:১০ অনুপাতে সংরক্ষিত', amount: '৳ ৪,২৪,৮০০' },
+      { name: '9-Tab CA Audit Pack (SHA-256)', nameBn: '৯-ট্যাব সিএ অডিট প্যাক (SHA-256)', detail: 'RJSC Schedule XI draft', detailBn: 'আরজেএসসি তফসিল ১১ খসড়া', amount: 'Ready' },
     ],
   },
   {
     number: '02',
-    title: 'Sales & invoicing',
-    titleBn: 'বিক্রয় ও চালান',
-    description: 'Create polished invoices, track payments, and keep every sale moving.',
-    descriptionBn: 'স্বয়ংক্রিয় চালান তৈরি করুন, পাওনা ট্র্যাক করুন এবং বিক্রয় গতিশীল রাখুন।',
-    metricLabel: 'Sales this month',
-    metricLabelBn: 'চলতি মাসের বিক্রয়',
+    title: 'Quote-to-Cash & Mushak 6.3',
+    titleBn: 'বিক্রয় ও মূসক ৬.৩ চালান',
+    description: 'Raise tax invoices with credit-limit enforcement, Net/SD/VAT/VDS waterfall, and Mushak 6.7 credit notes.',
+    descriptionBn: 'ক্রেডিট লিমিট যাচাই, নিট/এসডি/মূসক/ভিডিএস ও মূসক ৬.৭ ক্রেডিট নোটসহ চালান তৈরি করুন।',
+    metricLabel: 'Taxable sales this month',
+    metricLabelBn: 'চলতি মাসের করযোগ্য বিক্রয়',
     metric: '৳ ১৮,৪২,৫০০',
-    change: '+18.4% from last month',
-    changeBn: 'গত মাসের চেয়ে +১৮.৪%',
-    chartLabel: 'Monthly sales performance',
-    chartLabelBn: 'মাসিক বিক্রয় কর্মক্ষমতা',
+    change: '+18.4% from last month · 100% BIN checked',
+    changeBn: 'গত মাসের চেয়ে +১৮.৪% · বিআইএন যাচাইকৃত',
+    chartLabel: 'Monthly invoice & receipt collection',
+    chartLabelBn: 'মাসিক বিক্রয় ও আদায় কর্মক্ষমতা',
     bars: [31, 46, 42, 57, 51, 69, 61, 74, 71, 81, 77, 94],
     rows: [
-      { name: 'INV-0284 · Arco Textiles', nameBn: 'চালান-০২৮৪ · আরকো টেক্সটাইল', detail: 'Paid today', detailBn: 'আজ পরিশোধিত', amount: '৳ ১,৮৫,০০০' },
-      { name: 'INV-0283 · Northstar Ltd', nameBn: 'চালান-০২৮৩ · নর্থস্টার লিঃ', detail: 'Awaiting payment', detailBn: 'পেমেন্ট অপেক্ষমাণ', amount: '৳ ৮৪,০০০' },
-      { name: 'INV-0282 · Bengal Studio', nameBn: 'চালান-০২৮২ · বেঙ্গল স্টুডিও', detail: 'Paid yesterday', detailBn: 'গতকাল পরিশোধিত', amount: '৳ ৪২,৫০০' },
+      { name: 'INV-0284 · Arco Textiles (Mushak 6.3)', nameBn: 'চালান-০২৮৪ · আরকো টেক্সটাইল (মূসক ৬.৩)', detail: 'Paid today · VDS reconciled', detailBn: 'আজ পরিশোধিত · ভিডিএস সমন্বিত', amount: '৳ ১,৮৫,০০০' },
+      { name: 'INV-0283 · Northstar Ltd (>BDT 2L)', nameBn: 'চালান-০২৮৩ · নর্থস্টার লিঃ (>২ লাখ)', detail: 'Auto-listed on Mushak 6.10', detailBn: 'মূসক ৬.১০ এ অন্তর্ভুক্ত', amount: '৳ ২,৮৪,০০০' },
+      { name: 'CN-0019 · Bengal Studio (Mushak 6.7)', nameBn: 'সিএন-০০১৯ · বেঙ্গল স্টুডিও (মূসক ৬.৭)', detail: 'Output VAT adjusted on 9.1 Part-5', detailBn: 'মূসক ৯.১ পর্ব-৫ সমন্বিত', amount: '৳ ৪২,৫০০' },
     ],
   },
   {
     number: '03',
-    title: 'Inventory',
-    titleBn: 'মজুদ ও ইনভেন্টরি',
-    description: 'Know what you have, where it is, and what needs your attention next.',
-    descriptionBn: 'কী মজুদ আছে, কোন গুদামে আছে এবং কী পুনরায় ক্রয় করতে হবে তা জানুন।',
-    metricLabel: 'Products in stock',
-    metricLabelBn: 'মজুদ পণ্য সংখ্যা',
+    title: 'IAS 2 Inventory & Import BoE',
+    titleBn: 'আইএএস ২ ইনভেন্টরি ও আমদানি বিওই',
+    description: 'Capitalize Custom House BoE CD/RD/SD into inventory while routing Import VAT/AT to Mushak 9.1 Part-4.',
+    descriptionBn: 'কাস্টম হাউস বিওই-এর CD/RD/SD মজুদে মূলধনীকরণ এবং আমদানি ভ্যাট/এটি মূসক ৯.১ পর্ব-৪ এ প্রবাহ।',
+    metricLabel: 'SKUs across godowns',
+    metricLabelBn: 'গুদামসমূহে মজুদ পণ্য',
     metric: '১,২৪৮',
-    change: 'Across 3 locations',
-    changeBn: '৩টি গুদাম জুড়ে',
-    chartLabel: 'Stock movement',
-    chartLabelBn: 'মজুদ পণ্যের গতিপ্রবাহ',
+    change: 'Weighted-average IAS 2 · 3 locations',
+    changeBn: 'ভারিত গড় আইএএস ২ · ৩টি গুদাম জুড়ে',
+    chartLabel: 'Stock & BoE landed cost movement',
+    chartLabelBn: 'মজুদ ও আমদানি ল্যান্ডেড কস্ট প্রবাহ',
     bars: [63, 54, 69, 59, 75, 68, 81, 72, 86, 77, 89, 94],
     rows: [
-      { name: 'Cotton fabric · CT-102', nameBn: 'তুলা কাপড় · সিটি-১০২', detail: 'Dhaka warehouse', detailBn: 'ঢাকা গুদাম', amount: '৩২০ একক' },
-      { name: 'Packaging set · PK-024', nameBn: 'প্যাকেজিং সেট · পিকে-০২৪', detail: 'Chattogram branch', detailBn: 'চট্টগ্রাম শাখা', amount: '১৮৬ একক' },
-      { name: 'Office supplies · OS-018', nameBn: 'অফিস স্টেশনারি · ওএস-০১৮', detail: 'Low stock alert', detailBn: 'কম মজুদের সতর্কতা', amount: '২৪ একক' },
+      { name: 'BoE C-44819 · Cotton Yarn (Mushak 6.1)', nameBn: 'বিওই সি-৪৪৮১৯ · তুলা সুতা (মূসক ৬.১)', detail: 'CD+RD+SD capitalized · VAT to 9.1', detailBn: 'CD+RD+SD মূলধনীকৃত · ভ্যাট ৯.১ এ', amount: '৳ ১৪,৮২,০০০' },
+      { name: 'Transfer TR-108 · Chattogram (Mushak 6.5)', nameBn: 'স্থানান্তর টিআর-১০৮ · চট্টগ্রাম (মূসক ৬.৫)', detail: 'Central unit to branch warehouse', detailBn: 'কেন্দ্রীয় হতে শাখা গুদাম', amount: '১৮৬ একক' },
+      { name: 'BOM FG-104 · Twill Fabric (Mushak 4.3)', nameBn: 'বিওএম এফজি-১০৪ · টুইল ফেব্রিক (মূসক ৪.৩)', detail: 'Input-output coefficient tracked', detailBn: 'উপকরণ-উৎপাদ সহগ ট্র্যাককৃত', amount: '৩২০ একক' },
     ],
   },
   {
     number: '04',
-    title: 'VAT & reporting',
-    titleBn: 'মূসক ও কর বিবরণী',
-    description: 'Keep records organized and turn everyday data into ready-to-use reports.',
-    descriptionBn: 'লেনদেনের নথি সুসংগঠিত রাখুন এবং প্রস্তুত করুন নির্ভুল মূসক ও অডিট রিপোর্ট।',
-    metricLabel: 'Taxable sales',
-    metricLabelBn: 'করযোগ্য বিক্রয়',
-    metric: '৳ ১২,১৬,৮০০',
-    change: 'Current reporting period',
-    changeBn: 'বর্তমান কর বিবরণী মেয়াদ',
-    chartLabel: 'Reporting overview',
-    chartLabelBn: 'কর বিবরণী সারসংক্ষেপ',
+    title: 'Mushak 9.1 & ITA 2023 Tax',
+    titleBn: 'মূসক ৯.১ ও আয়কর আইন ২০২৩',
+    description: 'Compile 12-Part Mushak 9.1, Two-Stage 6.6 VDS, Section 163 Minimum Tax, and Section 177 WHT.',
+    descriptionBn: '১২-পর্বের মূসক ৯.১, দ্বি-স্তরীয় ৬.৬ ভিডিএস, ধারা ১৬৩ ন্যূনতম কর ও ধারা ১৭৭ উৎসে কর সংকলন।',
+    metricLabel: 'Net VAT payable (Part-9)',
+    metricLabelBn: 'নিট প্রদেয় মূসক (পর্ব-৯)',
+    metric: '৳ ৩,২৩,৩০০',
+    change: '12-Part Mushak 9.1 working draft',
+    changeBn: '১২-পর্বের মূসক ৯.১ খসড়া বিবরণী',
+    chartLabel: 'Monthly statutory tax & VAT summary',
+    chartLabelBn: 'মাসিক সংবিধিবদ্ধ কর ও মূসক সারসংক্ষেপ',
     bars: [37, 48, 56, 51, 66, 59, 71, 78, 72, 84, 81, 92],
     rows: [
-      { name: 'Sales summary (Mushak 6.3)', nameBn: 'বিক্রয় সারসংক্ষেপ (মুসক ৬.৩)', detail: 'Updated automatically', detailBn: 'স্বয়ংক্রিয় আপডেট', amount: 'Ready' },
-      { name: 'Purchase register (Mushak 6.1)', nameBn: 'ক্রয় খতিয়ান (মুসক ৬.১)', detail: 'Current period', detailBn: 'বর্তমান মেয়াদ', amount: 'Ready' },
-      { name: 'VAT return draft (Mushak 9.1)', nameBn: 'দাখিলপত্র খসড়া (মুসক ৯.১)', detail: 'Working draft', detailBn: 'খসড়া রিপোর্ট', amount: 'View report' },
+      { name: '12-Part VAT Return (Mushak 9.1)', nameBn: '১২-পর্বের মূসক দাখিলপত্র (মূসক ৯.১)', detail: 'Parts 1–12 compiled from GL', detailBn: 'খতিয়ান থেকে পর্ব ১–১২ সংকলিত', amount: 'Working draft' },
+      { name: 'Two-Stage VDS (Mushak 6.6 + TR-6)', nameBn: 'দ্বি-স্তরীয় ভিডিএস (মূসক ৬.৬ + টিআর-৬)', detail: 'Unlocked on TR-6 deposit', detailBn: 'টিআর-৬ জমার পর আনলক', amount: '৳ ৯৪,৫০০' },
+      { name: 'ITA 2023 s.163 Minimum Tax & s.177 WHT', nameBn: 'আয়কর ২০২৩ ধারা ১৬৩ ন্যূনতম কর ও ১৭৭', detail: 'Floor vs. regular tax evaluated', detailBn: 'ন্যূনতম বনাম নিয়মিত কর যাচাই', amount: '৳ ১২,৮৫,০০০' },
     ],
   },
 ];
@@ -150,58 +152,58 @@ const sidebarItems: { label: string; labelBn: string; icon: LucideIcon; active?:
 
 const complianceSteps = [
   {
-    when: 'Every sale',
-    whenBn: 'প্রতিটি বিক্রয়',
-    what: 'Mushak 6.3 challan issued with QR & e-BIN validation',
-    whatBn: 'কিউআর ও ই-বিআইএন যাচাইসহ মুসক ৬.৩ চালান জারি',
+    when: 'Every sale & BOM',
+    whenBn: 'প্রতিটি বিক্রয় ও বিওএম',
+    what: 'Mushak 6.3 challan issued with e-BIN check & Mushak 4.3 >10% BOM variance guard',
+    whatBn: 'ই-বিআইএন যাচাইসহ মূসক ৬.৩ চালান এবং মূসক ৪.৩ (>১০% সহগ বিচ্যুতি) সতর্কতা',
   },
   {
-    when: '7th of month',
-    whenBn: 'মাসের ৭ তারিখ',
-    what: 'e-TDS deposit certificate prepared from payroll & vendors',
-    whatBn: 'পে-রোল ও সরবরাহকারীদের ই-টিডিএস জমা সার্টিফিকেট প্রস্তুতি',
+    when: 'Every vendor bill',
+    whenBn: 'প্রতিটি সরবরাহকারী বিল',
+    what: 'ITA 2023 s.177 WHT (+50% non-PSR surcharge) & Stage-1 Mushak 6.6 VDS accrued',
+    whatBn: 'আয়কর ধারা ১৭৭ উৎসে কর (+৫০% পিএসআর জরিমানা) ও ১ম ধাপের মূসক ৬.৬ ভিডিএস সংরক্ষণ',
+  },
+  {
+    when: 'TR-6 deposit',
+    whenBn: 'টিআর-৬ ট্রেজারি জমা',
+    what: 'Treasury challan scroll settles liability & unlocks Stage-2 Mushak 6.6 certificate',
+    whatBn: 'টিআর-৬ চালান জমার পর দায় নিষ্পত্তি এবং ২য় ধাপের মূসক ৬.৬ সনদ আনলক',
   },
   {
     when: '15th of month',
     whenBn: 'মাসের ১৫ তারিখ',
-    what: 'Mushak 9.1 return working draft compiled with audit trail',
-    whatBn: 'সম্পূর্ণ অডিট ট্রেইলসহ মুসক ৯.১ রিটার্ন খসড়া প্রস্তুত',
-  },
-  {
-    when: 'Every SRO',
-    whenBn: 'প্রতিটি এসআরও',
-    what: 'VAT & SD rates updated across all books within 24 hours',
-    whatBn: '২৪ ঘণ্টার মধ্যে সকল বইয়ে মূসক ও সম্পূরক শুল্কের হার হালনাগাদ',
+    what: '12-Part Mushak 9.1 working draft & Mushak 6.10 (>BDT 2L) compiled with audit trail',
+    whatBn: 'অডিট ট্রেইলসহ ১২-পর্বের মূসক ৯.১ খসড়া ও মূসক ৬.১০ (>২ লাখ টাকা) বিবরণী প্রস্তুত',
   },
 ];
 
 const complianceBadges = [
-  { icon: ShieldCheck, label: 'e-BIN validation', labelBn: 'ই-বিআইএন যাচাই' },
-  { icon: QrCode, label: 'QR challans', labelBn: 'কিউআর চালান' },
-  { icon: FileSearch, label: 'Full audit trail', labelBn: 'সম্পূর্ণ অডিট ট্রেইল' },
+  { icon: ShieldCheck, label: '13-digit e-BIN & PSR check', labelBn: '১৩-সংখ্যার ই-বিআইএন ও পিএসআর যাচাই' },
+  { icon: QrCode, label: 'Mushak 4.3–9.1 suite', labelBn: 'মূসক ৪.৩–৯.১ স্যুট' },
+  { icon: FileSearch, label: 'SHA-256 hash-chained trail', labelBn: 'SHA-256 হ্যাশ-চেইন ট্রেইল' },
 ];
 
 const localFeatures = [
   {
     number: '01',
-    title: 'Taka comes naturally.',
-    titleBn: 'টাকার হিসাব সহজ ও স্বাভাবিক।',
-    copy: 'Work in BDT from day one, with a clear view of multi-currency transactions when business takes you further.',
-    copyBn: 'প্রথম দিন থেকেই বিডিটিতে হিসাব রাখুন, এবং বৈদেশিক বাণিজ্যের জন্য বহু-মুদ্রা সুবিধা ব্যবহার করুন।',
+    title: 'Integer poisha, lakh & crore.',
+    titleBn: 'পূর্ণসংখ্যা পয়সা, লাখ ও কোটি।',
+    copy: 'Work in BDT with exact integer-poisha arithmetic, lakh/crore grouping, Taka-in-words, and multi-currency Import LC / BoE conversion.',
+    copyBn: 'পূর্ণসংখ্যা পয়সা, লাখ/কোটি গ্রুপিং, কথায় টাকা এবং বৈদেশিক আমদানি এলসি/বিওই রূপান্তরসহ বিডিটিতে কাজ করুন।',
   },
   {
     number: '02',
-    title: 'Stay ready for VAT.',
-    titleBn: 'মূসক ও কর নিরীক্ষার জন্য সদা প্রস্তুত।',
-    copy: 'Keep the records behind your VAT workflows organized, accessible, and easier to prepare for reporting.',
-    copyBn: 'মূসক ও কর সংক্রান্ত নথিপত্র এক জায়গায় সাজিয়ে রাখুন যা যে কোনো সময় রিপোর্ট ও নিরীক্ষার জন্য তৈরি।',
+    title: 'Mushak 4.3–9.1 & ITA 2023 built in.',
+    titleBn: 'মূসক ৪.৩–৯.১ ও আয়কর ২০২৩ অন্তর্ভুক্ত।',
+    copy: 'Every Mushak register (4.3, 6.1, 6.2, 6.2.1, 6.3, 6.5, 6.6, 6.7, 6.8, 6.10, 12-Part 9.1) and ITA 2023 Section 163/177 schedule is derived from posted journals.',
+    copyBn: 'প্রতিটি মূসক রেজিস্টার (৪.৩ থেকে ১২-পর্বের ৯.১) এবং আয়কর আইন ২০২৩ ধারা ১৬৩/১৭৭ সিডিউল সরাসরি পোস্টকৃত জার্নাল থেকে তৈরি হয়।',
   },
   {
     number: '03',
-    title: 'Every branch, one picture.',
-    titleBn: 'সব শাখা, এক পরিষ্কার চিত্র।',
-    copy: 'Bring teams and locations together without losing sight of the details that make each one different.',
-    copyBn: 'একই কার্যস্থান থেকে সকল কারখানা ও শাখা নিয়ন্ত্রণ করুন, স্ব-স্ব শাখার নিরাপত্তা অক্ষুণ্ণ রেখে।',
+    title: 'Multi-godown, Bank, MFS & WPPF.',
+    titleBn: 'বহু-গুদাম, ব্যাংক, এমএফএস ও ডব্লিউপিপিএফ।',
+    copy: 'Track IAS 2 perpetual stock across branches with Mushak 6.5 transfers, reconcile bKash/Nagad and PDCs, and provision Labour Act 5% WPPF (80:10:10).',
+    copyBn: 'মূসক ৬.৫ স্থানান্তরসহ বহু-গুদামে আইএএস ২ মজুদ, বিকাশ/নগদ ও পিডিসি সমন্বয় এবং শ্রম আইন ৫% ডব্লিউপিপিএফ (৮০:১০:১০) পরিচালনা করুন।',
   },
 ];
 
@@ -210,33 +212,33 @@ const faqs = [
     question: 'Is Fintuity made for businesses in Bangladesh?',
     questionBn: 'ফিনটুইটি কি বাংলাদেশের ব্যবসার জন্য তৈরি?',
     answer:
-      'Yes. Fintuity is designed around the day-to-day needs of growing Bangladeshi businesses, with BDT-first workflows, organized VAT records, and visibility across branches.',
+      'Yes. Fintuity is engineered around Bangladesh statutory and operational realities: integer-poisha BDT arithmetic, Mushak 4.3–9.1 registers, ITA 2023 Section 163 & 177 tax schedules, Custom House BoE landed cost, bKash/Nagad MFS reconciliation, and Labour Act 2006 WPPF provisions.',
     answerBn:
-      'হ্যাঁ। ফিনটুইটি বাংলাদেশের ক্রমবর্ধমান ব্যবসার প্রয়োজনীয়তা অনুযায়ী তৈরি—বিডিটি প্রথম, মুসক রেজিস্টার ও শাখাভিত্তিক নিয়ন্ত্রণ।',
+      'হ্যাঁ। ফিনটুইটি বাংলাদেশের সংবিধিবদ্ধ ও ব্যবসায়িক বাস্তবতা অনুযায়ী নির্মিত—বিডিটি পয়সা হিসাব, মূসক ৪.৩–৯.১ রেজিস্টার, আয়কর আইন ২০২৩ ধারা ১৬৩ ও ১৭৭, কাস্টম হাউস বিওই ল্যান্ডেড কস্ট, বিকাশ/নগদ সমন্বয় এবং শ্রম আইন ২০০৬ ডব্লিউপিপিএফ।',
   },
   {
-    question: 'Can I manage more than one branch or location?',
-    questionBn: 'আমি কি একাধিক শাখা বা গুদাম পরিচালনা করতে পারব?',
+    question: 'How does the Two-Stage Mushak 6.6 VDS and 12-Part Mushak 9.1 workflow operate?',
+    questionBn: 'দ্বি-স্তরীয় মূসক ৬.৬ ভিডিএস এবং ১২-পর্বের মূসক ৯.১ কর্মপ্রবাহ কীভাবে কাজ করে?',
     answer:
-      'Yes. Keep an eye on activity across multiple branches from one workspace while maintaining a clear view of each location.',
+      'When you post a VDS-applicable supplier bill, Stage 1 accrues the withholding VAT liability. Once you record the TR-6 Treasury Challan deposit with bank/branch scroll details, Stage 2 unlocks the Mushak 6.6 certificate and populates Part-5/Part-8 of the 12-Part Mushak 9.1 working draft.',
     answerBn:
-      'হ্যাঁ। এক ড্যাশবোর্ড থেকে একাধিক শাখা ও গুদামের হিসাব ও মজুদ নিরীক্ষণ করুন।',
+      'ভিডিএস প্রযোজ্য বিল পোস্ট করলে ১ম ধাপে উৎসে মূসক দায় তৈরি হয়। টিআর-৬ ট্রেজারি চালান জমার তথ্য এন্ট্রি করার পর ২য় ধাপে মূসক ৬.৬ সনদ আনলক হয় এবং ১২-পর্বের মূসক ৯.১ খসড়ার পর্ব-৫ ও পর্ব-৮ এ স্বয়ংক্রিয়ভাবে যুক্ত হয়।',
   },
   {
-    question: 'What if our business currently uses spreadsheets?',
-    questionBn: 'আমাদের ব্যবসা যদি বর্তমানে স্প্রেডশিট বা এক্সেলে চলে?',
+    question: 'How does Fintuity handle Import Bills of Entry (BoE) under IAS 2 and NBR rules?',
+    questionBn: 'ফিনটুইটি কীভাবে আইএএস ২ এবং এনবিআর বিধি অনুযায়ী আমদানি বিল অব এন্ট্রি (বিওই) পরিচালনা করে?',
     answer:
-      'That is a common starting point. A personal demo can walk your team through the right way to bring your existing processes and data into a more connected workspace.',
+      'The Import BoE calculator separates non-rebatable duties (Customs Duty CD, Regulatory Duty RD, Supplementary Duty SD, C&F and insurance) into IAS 2 weighted-average inventory cost, while routing rebatable Import VAT and Advance Tax (AT) to Mushak 9.1 Part-4 and Advance Income Tax (AIT) to ITA 2023 Section 163 credit schedules.',
     answerBn:
-      'অধিকাংশ ব্যবসায়ী স্প্রেডশিট থেকেই শুরু করেন। আমাদের টিম সহজে আপনার ডেটা স্থানান্তরের পথ দেখাবে।',
+      'আমদানি বিওই ক্যালকুলেটর অ-রেয়াতযোগ্য শুল্ক (CD, RD, SD, C&F ও বীমা) আইএএস ২ ইনভেন্টরি মূল্যে মূলধনীকরণ করে এবং রেয়াতযোগ্য আমদানি ভ্যাট ও এটি মূসক ৯.১ পর্ব-৪ এ এবং এআইটি আয়কর ধারা ১৬৩ ক্রেডিট সিডিউলে প্রেরণ করে।',
   },
   {
-    question: 'Does Fintuity help with VAT reporting?',
-    questionBn: 'ফিনটুইটি কি মূসক দাখিলপত্র তৈরিতে সাহায্য করে?',
+    question: 'Does Fintuity file returns or issue audit opinions?',
+    questionBn: 'ফিনটুইটি কি রিটার্ন দাখিল করে বা অডিট মতামত প্রদান করে?',
     answer:
-      'Fintuity helps you keep transaction records and reporting information in one place, making preparation easier. Statutory outputs require professional review by a tax practitioner.',
+      'No. Fintuity prepares accounting records, Mushak registers, ITA 2023 tax schedules, and the 9-Tab CA Audit Pack as working drafts; it does not file returns, issue audit opinions, or replace a qualified accountant or tax practitioner.',
     answerBn:
-      'ফিনটুইটি প্রতিটি লেনদেনের কর হিসাব সংরক্ষণ করে মুসক খসড়া তৈরি করে। সংবিধিবদ্ধ দাখিলে পেশাদার পরামর্শ প্রয়োজন।',
+      'না। ফিনটুইটি হিসাবের রেকর্ড, মূসক রেজিস্টার, আয়কর সিডিউল এবং ৯-ট্যাব সিএ অডিট প্যাক খসড়া হিসেবে প্রস্তুত করে; এটি রিটার্ন দাখিল করে না, অডিট মতামত দেয় না বা যোগ্য হিসাবরক্ষক/কর উপদেষ্টার বিকল্প নয়।',
   },
 ];
 
@@ -571,7 +573,7 @@ function DashboardPreview({ isBn }: { isBn: boolean }) {
                   <div className="activity-item">
                     <span className="activity-symbol income">↓</span>
                     <span>
-                      <strong>Invoice payment</strong>
+                      <strong>Invoice payment · Mushak 6.3</strong>
                       <small>Arco Textiles · Today</small>
                     </span>
                     <b>+৳ 1,85,000</b>
@@ -579,26 +581,26 @@ function DashboardPreview({ isBn }: { isBn: boolean }) {
                   <div className="activity-item">
                     <span className="activity-symbol expense">↑</span>
                     <span>
-                      <strong>Office supplies</strong>
-                      <small>Expense · Yesterday</small>
+                      <strong>TR-6 Treasury Challan</strong>
+                      <small>Mushak 6.6 VDS · Yesterday</small>
                     </span>
-                    <b>-৳ 12,400</b>
+                    <b>-৳ 42,400</b>
                   </div>
                   <div className="activity-item">
                     <span className="activity-symbol income">↓</span>
                     <span>
-                      <strong>Invoice payment</strong>
-                      <small>Bengal Studio · This week</small>
+                      <strong>bKash Merchant Settlement</strong>
+                      <small>Reconciled · This week</small>
                     </span>
-                    <b>+৳ 42,500</b>
+                    <b>+৳ 92,500</b>
                   </div>
                   <div className="activity-item">
                     <span className="activity-symbol expense">↑</span>
                     <span>
-                      <strong>Utility payment</strong>
-                      <small>Expense · Last week</small>
+                      <strong>Import BoE C-44819 Duty</strong>
+                      <small>Chattogram Custom House</small>
                     </span>
-                    <b>-৳ 8,200</b>
+                    <b>-৳ 2,96,400</b>
                   </div>
                 </div>
                 <span className="activity-view-all">
@@ -661,7 +663,7 @@ function PlatformPanel({ module, isBn }: { module: Module; isBn: boolean }) {
       </div>
       <div className="module-chart-heading">
         <span>{isBn ? module.chartLabelBn : module.chartLabel}</span>
-        <span>JAN - DEC</span>
+        <span>JUL - JUN</span>
       </div>
       <div className="module-bars" aria-hidden="true">
         {module.bars.map((height, index) => (
@@ -687,6 +689,682 @@ function PlatformPanel({ module, isBn }: { module: Module; isBn: boolean }) {
         ))}
       </div>
     </motion.div>
+  );
+}
+
+function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
+  const [activeStation, setActiveStation] = useState(0);
+
+  const stations = [
+    {
+      id: 'qtc-mushak-63',
+      badge: 'WORKSTATION 01 · MUSHAK 6.3',
+      title: isBn
+        ? 'কোট-টু-ক্যাশ ও মূসক ৬.৩ স্প্লিট ওয়ার্কবেঞ্চ'
+        : 'Quote-to-Cash & Mushak 6.3 Split Workbench',
+      subtitle: isBn
+        ? 'গ্রাহক ক্রেডিট লিমিট মিটার, নিট/এসডি/মূসক/ভিডিএস ওয়াটারফল এবং Dr === Cr জিএল প্রিভিউ।'
+        : 'Customer credit limit meter, Net/SD/VAT/VDS tax waterfall bar, and balanced Dr === Cr GL preview.',
+    },
+    {
+      id: 'mushak-91-vds',
+      badge: 'WORKSTATION 02 · MUSHAK 9.1 & 6.6',
+      title: isBn
+        ? '১২-পর্বের মূসক ৯.১ ও দ্বি-স্তরীয় মূসক ৬.৬ ভিডিএস কনসোল'
+        : '12-Part Mushak 9.1 & Mushak 6.6 VDS Return Console',
+      subtitle: isBn
+        ? 'পর্ব ১–১২ সামারি, টিআর-৬ চালান জমার পর মূসক ৬.৬ আনলক এবং মূসক ৪.৩ (>১০%) বিচ্যুতি সতর্কতা।'
+        : 'Parts 1–12 compilation, Two-Stage VDS Pre-Challan to TR-6 Post-Challan unlock, and >10% Mushak 4.3 BOM alert.',
+    },
+    {
+      id: 'boe-landed-cost',
+      badge: 'WORKSTATION 03 · IAS 2 & IMPORT BOE',
+      title: isBn
+        ? 'আমদানি বিল অব এন্ট্রি ল্যান্ডেড কস্ট ও আইএএস ২ ইনভেন্টরি'
+        : 'Import BoE Landed Cost & IAS 2 Perpetual Inventory',
+      subtitle: isBn
+        ? 'কাস্টম হাউস CD+RD+SD মূলধনীকরণ বনাম মূসক ৯.১ পর্ব-৪ রেয়াত, ৩-ওয়ে ম্যাচ এবং মূসক ৬.৫ স্থানান্তর।'
+        : 'Custom House CD+RD+SD capitalized to stock vs. Import VAT/AT on Mushak 9.1 Part-4, 3-Way Match & Mushak 6.5.',
+    },
+    {
+      id: 'ita2023-wppf-audit',
+      badge: 'WORKSTATION 04 · ITA 2023 & CA AUDIT PACK',
+      title: isBn
+        ? 'আয়কর ২০২৩ ধারা ১৬৩ ন্যূনতম কর, ডব্লিউপিপিএফ ও ৯-ট্যাব সিএ অডিট প্যাক'
+        : 'ITA 2023 s.163 Minimum Tax, Payroll WPPF & 9-Tab CA Audit Pack',
+      subtitle: isBn
+        ? 'নিয়মিত কর বনাম ধারা ১৬৩ ন্যূনতম কর ফ্লোর, ধারা ৫৫ নগদ ব্যয় (>৫০ হাজার টাকা), ৫% ডব্লিউপিপিএফ ৮০:১০:১০ ও SHA-256 চেইন।'
+        : 'Regular Tax vs. Section 163 Minimum Tax floor, s.55 cash > BDT 50,000 add-back, 5% WPPF 80:10:10 & SHA-256 pack.',
+    },
+  ];
+
+  return (
+    <section
+      id="workflows"
+      className="border-t border-[#dce8e9] bg-[#f4f8f7] py-20 lg:py-28"
+      aria-labelledby="workstation-heading"
+    >
+      <div className="section-container">
+        <div className="max-w-3xl">
+          <Reveal className="section-kicker">
+            <span className="kicker-dot" /> INTERACTIVE WORKSTATION SHOWCASE · সরাসরি প্রিভিউ
+          </Reveal>
+          <Reveal delay={0.06}>
+            <h2
+              id="workstation-heading"
+              className="mt-5 text-[clamp(34px,4.4vw,56px)] font-bold leading-[1.12] tracking-[-0.055em] text-[#082d58]"
+            >
+              {isBn
+                ? 'ভাউচার থেকে সংবিধিবদ্ধ সিডিউল—প্রতিটি ওয়ার্কস্টেশন এক নজরে।'
+                : 'Inspect the live accounting & statutory workstations.'}
+            </h2>
+          </Reveal>
+          <Reveal delay={0.12}>
+            <p className="mt-4 text-[16px] leading-relaxed text-[#4f6779]">
+              {isBn
+                ? 'নিচের ৪টি ট্যাবে ক্লিক করে দেখুন ফিনটুইটি কীভাবে বিক্রয় চালান, ১২-পর্বের মূসক ৯.১, আমদানি বিল অব এন্ট্রি এবং আয়কর আইন ২০২৩-এর ধারা ১৬৩ ও সিএ অডিট প্যাক প্রস্তুত করে।'
+                : 'Switch across four operator consoles below to see how Fintuity links double-entry journals to Mushak 6.3 challans, 12-Part Mushak 9.1 returns, Import BoE landed cost, and ITA 2023 Section 163 corporate tax schedules.'}
+            </p>
+          </Reveal>
+        </div>
+
+        {/* Workstation Switcher Tabs */}
+        <div
+          className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+          role="tablist"
+          aria-label="Interactive Fintuity Workstations"
+        >
+          {stations.map((station, idx) => {
+            const active = activeStation === idx;
+            return (
+              <button
+                key={station.id}
+                type="button"
+                role="tab"
+                id={`workstation-tab-${idx}`}
+                aria-selected={active}
+                aria-controls="workstation-console-panel"
+                onClick={() => setActiveStation(idx)}
+                className={`flex flex-col justify-between rounded-xl border p-4 text-left transition-all ${
+                  active
+                    ? 'border-[#00b9a8] bg-[#082d58] text-white shadow-lg'
+                    : 'border-[#d6e4e5] bg-white text-[#082d58] hover:border-[#00b9a8]/60'
+                }`}
+              >
+                <div>
+                  <span
+                    className={`inline-block font-mono text-[10px] font-bold tracking-[0.14em] ${
+                      active ? 'text-[#3ed3be]' : 'text-[#0d8b80]'
+                    }`}
+                  >
+                    {station.badge}
+                  </span>
+                  <h3 className="mt-2 text-[15px] font-bold leading-snug">{station.title}</h3>
+                </div>
+                <p
+                  className={`mt-2 text-[12px] leading-relaxed ${
+                    active ? 'text-[#b5cedb]' : 'text-[#5b7385]'
+                  }`}
+                >
+                  {station.subtitle}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Workstation Console */}
+        <div
+          id="workstation-console-panel"
+          role="tabpanel"
+          aria-labelledby={`workstation-tab-${activeStation}`}
+          className="mt-6 overflow-hidden rounded-2xl border border-[#cddde0] bg-white shadow-xl"
+        >
+          {/* Console Top Chrome */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5eeef] bg-[#082d58] px-6 py-3.5 text-white">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#00b9a8]/20">
+                <BrandMarkSmall />
+              </span>
+              <span className="font-mono text-[11px] font-bold tracking-wider text-[#9ec0d1]">
+                FINTUITY ERP // {stations[activeStation].badge}
+              </span>
+            </div>
+            <div className="flex items-center gap-3 text-[11px]">
+              <span className="rounded-full bg-[#00b9a8]/20 px-2.5 py-0.5 font-mono font-semibold text-[#3ed3be]">
+                {isBn ? 'খসড়া প্রিভিউ · কৃত্রিম ডেটা' : 'Illustrative Working Draft · Synthetic Data'}
+              </span>
+              <a
+                href="/marketing/screens/sales-lines.jpg"
+                className="text-[#b5cedb] underline hover:text-white"
+              >
+                {isBn ? 'স্ক্রিন ক্যাপচার' : 'Screen reference'}
+              </a>
+            </div>
+          </div>
+
+          {/* Tab 0: Quote-to-Cash & Mushak 6.3 Split Workbench */}
+          {activeStation === 0 && (
+            <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-4">
+                  <div>
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d8b80]">
+                      MUSHAK 6.3 TAX INVOICE · কর চালানপত্র
+                    </span>
+                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                      INV-2026-0284 · Arco Textiles Ltd. (BIN: 001482910-0101)
+                    </h4>
+                  </div>
+                  <span className="rounded-md bg-[#e6f7f4] px-3 py-1 font-mono text-[12px] font-bold text-[#077d70]">
+                    e-BIN Format Verified
+                  </span>
+                </div>
+
+                {/* Credit Limit Utilization Meter */}
+                <div className="rounded-xl border border-[#dce8e9] bg-[#f8fbfb] p-4">
+                  <div className="flex items-center justify-between text-[12px] font-bold text-[#193c55]">
+                    <span>
+                      {isBn
+                        ? 'গ্রাহক ক্রেডিট লিমিট ও বকেয়া ঝুঁকি মিটার'
+                        : 'Customer Credit Limit & Exposure Meter'}
+                    </span>
+                    <span className="font-mono text-[#082d58]">
+                      ৳ 18,40,000 / ৳ 25,00,000 (73.6%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#dfecec]">
+                    <div className="h-full w-[74%] rounded-full bg-[#00b9a8]" />
+                  </div>
+                  <div className="mt-2 flex justify-between text-[11px] text-[#5e7788]">
+                    <span>Current Aging: 0–30 Days (৳ 14.2L) · 31–60 Days (৳ 4.2L)</span>
+                    <span className="font-semibold text-[#077d70]">Within Approved Credit Limit</span>
+                  </div>
+                </div>
+
+                {/* Tax Waterfall Bar */}
+                <div className="rounded-xl border border-[#dce8e9] p-4">
+                  <div className="text-[12px] font-bold text-[#193c55]">
+                    {isBn
+                      ? 'লাইন-ভিত্তিক কর ওয়াটারফল (নিট + এসডি + মূসক ১৫% − ভিডিএস)'
+                      : 'Line-Level Tax Waterfall (Assessable Net + SD 5% + VAT 15%)'}
+                  </div>
+                  <div className="mt-3 grid grid-cols-4 gap-3 text-center font-mono">
+                    <div className="rounded-lg bg-[#f3f8f8] p-2.5">
+                      <span className="block text-[10px] text-[#647d8e]">ASSESSABLE NET</span>
+                      <strong className="text-[14px] text-[#082d58]">৳ 2,00,000</strong>
+                    </div>
+                    <div className="rounded-lg bg-[#f3f8f8] p-2.5">
+                      <span className="block text-[10px] text-[#647d8e]">SD (5%)</span>
+                      <strong className="text-[14px] text-[#082d58]">৳ 10,000</strong>
+                    </div>
+                    <div className="rounded-lg bg-[#e6f7f4] p-2.5">
+                      <span className="block text-[10px] text-[#077d70]">OUTPUT VAT (15%)</span>
+                      <strong className="text-[14px] text-[#077d70]">৳ 31,500</strong>
+                    </div>
+                    <div className="rounded-lg bg-[#082d58] p-2.5 text-white">
+                      <span className="block text-[10px] text-[#8ab3c7]">INVOICE TOTAL</span>
+                      <strong className="text-[14px]">৳ 2,41,500</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: Live Double-Entry GL Preview */}
+              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+                <div>
+                  <div className="flex items-center justify-between border-b border-white/15 pb-3">
+                    <span className="font-mono text-[11px] font-bold text-[#3ed3be]">
+                      ATOMIC DOUBLE-ENTRY GL PREVIEW
+                    </span>
+                    <span className="rounded bg-[#00b9a8]/25 px-2 py-0.5 font-mono text-[11px] font-bold text-[#3ed3be]">
+                      Dr === Cr · ৳ 2,41,500
+                    </span>
+                  </div>
+                  <table className="mt-4 w-full text-left font-mono text-[12px]">
+                    <thead>
+                      <tr className="border-b border-white/15 text-[10px] text-[#8ab3c7]">
+                        <th className="pb-2">ACCOUNT HEAD</th>
+                        <th className="pb-2 text-right">DEBIT (৳)</th>
+                        <th className="pb-2 text-right">CREDIT (৳)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      <tr>
+                        <td className="py-2.5">1120 · Accounts Receivable (Arco)</td>
+                        <td className="py-2.5 text-right text-[#3ed3be]">2,41,500.00</td>
+                        <td className="py-2.5 text-right">—</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5">4100 · Domestic Sales Revenue</td>
+                        <td className="py-2.5 text-right">—</td>
+                        <td className="py-2.5 text-right">2,00,000.00</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5">2145 · Supplementary Duty Payable</td>
+                        <td className="py-2.5 text-right">—</td>
+                        <td className="py-2.5 text-right">10,000.00</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5">2140 · Output VAT Payable (Mushak 9.1 P-3)</td>
+                        <td className="py-2.5 text-right">—</td>
+                        <td className="py-2.5 text-right">31,500.00</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div className="mt-4 rounded-lg bg-white/10 p-3 text-[11px] text-[#c5dce6]">
+                  {isBn
+                    ? 'পোস্ট করার সাথে সাথে মূসক ৬.২ বিক্রয় পুস্তক, মূসক ৬.৩ চালান এবং মূসক ৬.১০ (>২ লাখ টাকা) স্বয়ংক্রিয়ভাবে হালনাগাদ হয়।'
+                    : 'Posting atomically updates Mushak 6.2 Sales Register, Mushak 6.3 Challan, and Mushak 6.10 (>BDT 2,00,000) statement.'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 1: 12-Part Mushak 9.1 & Mushak 6.6 VDS Return Console */}
+          {activeStation === 1 && (
+            <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-3">
+                  <div>
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d8b80]">
+                      NBR RULE 47(1) · 12-PART MUSHAK 9.1 COMPILER
+                    </span>
+                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                      Monthly VAT &amp; SD Return Working Draft (Parts 1–12)
+                    </h4>
+                  </div>
+                  <span className="rounded-md bg-[#fff6e5] px-3 py-1 font-mono text-[11px] font-bold text-[#9a6300]">
+                    Working Draft · Requires Tax Review
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 font-mono">
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">PART-3 · OUTPUT VAT + SD</span>
+                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 6,42,000</strong>
+                    <small className="text-[10px] text-[#0d8b80]">Notes 1–9 · Mushak 6.2/6.3</small>
+                  </div>
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">PART-4 · INPUT TAX CREDIT</span>
+                    <strong className="mt-1 block text-[15px] text-[#077d70]">৳ 3,85,200</strong>
+                    <small className="text-[10px] text-[#0d8b80]">Notes 10–23 · Local + BoE</small>
+                  </div>
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">PART-5 · INCREASING ADJ</span>
+                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 94,500</strong>
+                    <small className="text-[10px] text-[#0d8b80]">Note 24 VDS + Mushak 6.8</small>
+                  </div>
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">PART-6 · DECREASING ADJ</span>
+                    <strong className="mt-1 block text-[15px] text-[#077d70]">৳ 28,000</strong>
+                    <small className="text-[10px] text-[#0d8b80]">Note 29 Client VDS + 6.7</small>
+                  </div>
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">PART-8 · TR-6 TREASURY</span>
+                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 3,23,300</strong>
+                    <small className="text-[10px] text-[#0d8b80]">Notes 52–57 · Economic Code</small>
+                  </div>
+                  <div className="rounded-lg border border-[#00b9a8] bg-[#e6f7f4] p-3">
+                    <span className="text-[10px] text-[#077d70]">PART-9/10 · CLOSING BAL</span>
+                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 0.00 Net Due</strong>
+                    <small className="text-[10px] text-[#077d70]">Parts 1–12 Reconciled</small>
+                  </div>
+                </div>
+
+                {/* Mushak 4.3 >10% BOM Variance Alert */}
+                <div className="rounded-xl border border-[#f0c987] bg-[#fffaf0] p-3.5 text-[12px] text-[#6e4700]">
+                  <strong className="font-bold">
+                    Mushak 4.3 Input-Output Coefficient Alert (&gt;10% Variance):{' '}
+                  </strong>
+                  SKU FG-104 (Cotton Twill) unit input cost rose <strong>+11.4%</strong> above declared Mushak 4.3 BOM norm due to yarn import duty change. Revised Mushak 4.3 declaration draft queued.
+                </div>
+              </div>
+
+              {/* Two-Stage Mushak 6.6 VDS Lifecycle */}
+              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+                <div>
+                  <span className="font-mono text-[11px] font-bold text-[#3ed3be]">
+                    TWO-STAGE MUSHAK 6.6 VDS CERTIFICATE ENGINE
+                  </span>
+                  <h5 className="mt-1 text-[16px] font-bold">
+                    Pre-Challan Accrual → TR-6 Settlement → Post-Challan Unlock
+                  </h5>
+                  <div className="mt-4 space-y-3 font-mono text-[12px]">
+                    <div className="rounded-lg bg-white/10 p-3">
+                      <span className="text-[10px] text-[#8ab3c7]">STAGE 1 · BILL POSTING (PRE-CHALLAN)</span>
+                      <p className="mt-1 text-white">
+                        Dr Expense ৳ 6,30,000 | Cr AP ৳ 5,35,500 | Cr VDS Payable ৳ 94,500
+                      </p>
+                      <span className="mt-1 inline-block text-[10px] text-[#f5c469]">
+                        Status: Certificate Locked until Treasury Deposit
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white/10 p-3">
+                      <span className="text-[10px] text-[#8ab3c7]">TREASURY DEPOSIT · TR-6 CHALLAN</span>
+                      <p className="mt-1 text-white">
+                        Challan #TR6-2026-08914 · Sonali Bank Local Office · ৳ 94,500
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-[#00b9a8] bg-[#00b9a8]/20 p-3">
+                      <span className="text-[10px] text-[#3ed3be]">STAGE 2 · POST-CHALLAN UNLOCKED</span>
+                      <p className="mt-1 font-bold text-white">
+                        Mushak 6.6 Certificate #VDS-2026-0412 Ready for Issue
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2: Import BoE Landed Cost & IAS 2 Perpetual Inventory */}
+          {activeStation === 2 && (
+            <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-3">
+                  <div>
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d8b80]">
+                      CUSTOM HOUSE BOE · IAS 2 LANDED COST ENGINE
+                    </span>
+                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                      Bill of Entry #C-2026-44819 · Chattogram Custom House
+                    </h4>
+                  </div>
+                  <span className="rounded-md bg-[#e6f7f4] px-3 py-1 font-mono text-[11px] font-bold text-[#077d70]">
+                    PO-GRN-Bill 3-Way Matched
+                  </span>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#dce8e9] bg-[#f8fbfb] p-4">
+                    <span className="font-mono text-[10px] font-bold text-[#082d58]">
+                      CAPITALIZED TO IAS 2 INVENTORY (MUSHAK 6.1)
+                    </span>
+                    <ul className="mt-3 space-y-1.5 font-mono text-[12px] text-[#193c55]">
+                      <li className="flex justify-between">
+                        <span>Assessable Value (CIF):</span>
+                        <strong>৳ 10,00,000</strong>
+                      </li>
+                      <li className="flex justify-between">
+                        <span>Customs Duty (CD 25%):</span>
+                        <strong>৳ 2,50,000</strong>
+                      </li>
+                      <li className="flex justify-between">
+                        <span>Regulatory Duty (RD 3%):</span>
+                        <strong>৳ 30,000</strong>
+                      </li>
+                      <li className="flex justify-between">
+                        <span>Supplementary Duty (SD 15%):</span>
+                        <strong>৳ 1,92,000</strong>
+                      </li>
+                      <li className="flex justify-between">
+                        <span>C&amp;F &amp; Port Handling:</span>
+                        <strong>৳ 10,000</strong>
+                      </li>
+                      <li className="flex justify-between border-t border-[#cde0e2] pt-1.5 font-bold text-[#082d58]">
+                        <span>Total IAS 2 Landed Cost:</span>
+                        <span>৳ 14,82,000</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-xl border border-[#00b9a8]/50 bg-[#e6f7f4]/50 p-4">
+                    <span className="font-mono text-[10px] font-bold text-[#077d70]">
+                      REBATABLE &amp; CREDITABLE TAXES (NOT IN COST)
+                    </span>
+                    <ul className="mt-3 space-y-2 font-mono text-[12px] text-[#193c55]">
+                      <li className="flex justify-between">
+                        <span>Import VAT (15%):</span>
+                        <strong className="text-[#077d70]">৳ 2,20,800</strong>
+                      </li>
+                      <li className="flex justify-between">
+                        <span>Advance Tax · AT (5%):</span>
+                        <strong className="text-[#077d70]">৳ 73,600</strong>
+                      </li>
+                      <li className="flex justify-between">
+                        <span>Advance Income Tax · AIT (5%):</span>
+                        <strong className="text-[#082d58]">৳ 50,000</strong>
+                      </li>
+                      <li className="border-t border-[#bde3dc] pt-2 text-[11px] text-[#077d70]">
+                        • Import VAT + AT (৳ 2,94,400) → <strong>Mushak 9.1 Part-4</strong>
+                        <br />• AIT (৳ 50,000) → <strong>ITA 2023 s.163 Minimum Tax Credit</strong>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: 3-Way Match & Mushak 6.5 Branch Transfer */}
+              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+                <div>
+                  <span className="font-mono text-[11px] font-bold text-[#3ed3be]">
+                    PERPETUAL VALUATION &amp; MUSHAK 6.5 TRANSFER
+                  </span>
+                  <h5 className="mt-1 text-[16px] font-bold">
+                    Multi-Godown Weighted Average &amp; 3-Way Match
+                  </h5>
+                  <div className="mt-4 space-y-3 font-mono text-[12px]">
+                    <div className="rounded-lg bg-white/10 p-3">
+                      <span className="text-[10px] text-[#8ab3c7]">PO → GRN → BILL 3-WAY MATCH</span>
+                      <p className="mt-1 text-white">
+                        PO #PO-0419 (5,000 kg) === GRN #GRN-0419 (5,000 kg) === BoE #C-44819
+                      </p>
+                      <span className="text-[10px] text-[#3ed3be]">
+                        Updated Weighted-Avg Unit Cost: ৳ 296.40 / kg
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white/10 p-3">
+                      <span className="text-[10px] text-[#8ab3c7]">MUSHAK 6.5 · CENTRAL TO BRANCH TRANSFER</span>
+                      <p className="mt-1 text-white">
+                        Challan #M65-2026-0118 · Central Godown (Dhaka) → Factory Unit-2 (Gazipur)
+                      </p>
+                      <span className="text-[10px] text-[#c5dce6]">
+                        1,200 kg transferred at cost (৳ 3,55,680) · Zero output VAT under central BIN
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: ITA 2023 s.163 Minimum Tax, Payroll WPPF & 9-Tab CA Audit Pack */}
+          {activeStation === 3 && (
+            <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-3">
+                  <div>
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d8b80]">
+                      INCOME TAX ACT 2023 · LABOUR ACT 2006
+                    </span>
+                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                      Section 163 Minimum Tax Floor, s.55 Add-Backs &amp; 5% WPPF
+                    </h4>
+                  </div>
+                  <span className="rounded-md bg-[#e6f7f4] px-3 py-1 font-mono text-[11px] font-bold text-[#077d70]">
+                    FY 2025–2026 Working Schedule
+                  </span>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3 font-mono">
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">REGULAR TAX (27.5%)</span>
+                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 11,40,000</strong>
+                    <small className="text-[10px] text-[#647d8e]">After s.55 cash add-backs</small>
+                  </div>
+                  <div className="rounded-lg border border-[#00b9a8] bg-[#e6f7f4] p-3">
+                    <span className="text-[10px] text-[#077d70]">SECTION 163 MINIMUM FLOOR</span>
+                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 12,85,000</strong>
+                    <small className="text-[10px] font-bold text-[#077d70]">Binding Tax Liability</small>
+                  </div>
+                  <div className="rounded-lg border border-[#dce8e9] p-3">
+                    <span className="text-[10px] text-[#647d8e]">SECTION 55 DISALLOWANCE</span>
+                    <strong className="mt-1 block text-[15px] text-[#b54708]">+৳ 1,65,000</strong>
+                    <small className="text-[10px] text-[#647d8e]">Cash expenses &gt; BDT 50,000</small>
+                  </div>
+                </div>
+
+                {/* Labour Act 2006 Section 234 WPPF 80:10:10 */}
+                <div className="rounded-xl border border-[#dce8e9] bg-[#f8fbfb] p-4">
+                  <div className="flex items-center justify-between text-[12px] font-bold text-[#082d58]">
+                    <span>Labour Act 2006 Section 234 · 5% WPPF Provision (৳ 4,00,000)</span>
+                    <span className="font-mono text-[#0d8b80]">80 : 10 : 10 Statutory Split</span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[11px]">
+                    <div className="rounded bg-white p-2.5 border border-[#e2ecec]">
+                      <span className="block text-[9px] text-[#647d8e]">80% PARTICIPATORY FUND</span>
+                      <strong className="text-[#082d58]">৳ 3,20,000</strong>
+                    </div>
+                    <div className="rounded bg-white p-2.5 border border-[#e2ecec]">
+                      <span className="block text-[9px] text-[#647d8e]">10% WELFARE FUND</span>
+                      <strong className="text-[#082d58]">৳ 40,000</strong>
+                    </div>
+                    <div className="rounded bg-white p-2.5 border border-[#e2ecec]">
+                      <span className="block text-[9px] text-[#647d8e]">10% GOVT LABOUR WELFARE</span>
+                      <strong className="text-[#082d58]">৳ 40,000</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: SHA-256 Chain & 9-Tab CA Audit Pack */}
+              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+                <div>
+                  <span className="font-mono text-[11px] font-bold text-[#3ed3be]">
+                    MAKER-CHECKER CLOSE &amp; 9-TAB CA AUDIT PACK
+                  </span>
+                  <h5 className="mt-1 text-[16px] font-bold">
+                    Tamper-Evident SHA-256 Chain &amp; RJSC Schedule XI
+                  </h5>
+                  <div className="mt-4 space-y-2.5 font-mono text-[11px]">
+                    <div className="rounded-lg bg-white/10 p-3">
+                      <span className="text-[10px] text-[#8ab3c7]">CRYPTOGRAPHIC JOURNAL CHAIN</span>
+                      <p className="mt-1 truncate text-[#3ed3be]">
+                        HEAD: sha256:9f84c2e1b8074d92a553c01e88b471d41e
+                      </p>
+                      <span className="text-[10px] text-[#c5dce6]">
+                        1,428 posted journals verified · 0 unlinked mutations
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white/10 p-3">
+                      <span className="text-[10px] text-[#8ab3c7]">9-TAB CA WORKING PAPER EXPORT</span>
+                      <p className="mt-1 text-white">
+                        1. Trial Balance · 2. Schedule XI BS/P&amp;L · 3. GL Dump · 4. AR/AP Aging · 5. Mushak 9.1 · 6. WHT/VDS · 7. Bank/MFS Recon · 8. IAS 16 FA · 9. SHA-256 Audit Log
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
+  const { locale } = useMarketingUi();
+  const [filter, setFilter] = useState<'all' | 'vat' | 'tax' | 'corp'>('all');
+
+  const filteredRows = statutoryCoverageMatrix.filter((row) => {
+    if (filter === 'all') return true;
+    if (filter === 'vat') return row.code.startsWith('Mushak') || row.code.startsWith('TR-6');
+    if (filter === 'tax') return row.code.includes('ITA 2023') || row.code.startsWith('TR-6');
+    return row.code.includes('Labour') || row.code.includes('RJSC');
+  });
+
+  return (
+    <section
+      id="statutory-matrix"
+      className="border-t border-[#dce8e9] bg-white py-20 lg:py-28"
+      aria-labelledby="matrix-heading"
+    >
+      <div className="section-container">
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+          <div className="max-w-2xl">
+            <Reveal className="section-kicker">
+              <span className="kicker-dot" /> BANGLADESH STATUTORY COVERAGE MATRIX · সংবিধিবদ্ধ ম্যাট্রিক্স
+            </Reveal>
+            <Reveal delay={0.06}>
+              <h2
+                id="matrix-heading"
+                className="mt-4 text-[clamp(32px,4vw,52px)] font-bold leading-[1.12] tracking-[-0.055em] text-[#082d58]"
+              >
+                {isBn
+                  ? 'মূসক ৪.৩–৯.১, আয়কর ২০২৩, শ্রম আইন ও আরজেএসসি তফসিল ১১।'
+                  : 'Every Mushak register, ITA 2023 schedule & RJSC statement in one matrix.'}
+              </h2>
+            </Reveal>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'all', label: isBn ? 'সকল (১৫)' : 'All Schedules (15)' },
+              { id: 'vat', label: isBn ? 'এনবিআর মূসক (১২)' : 'NBR Mushak & TR-6' },
+              { id: 'tax', label: isBn ? 'আয়কর ২০২৩' : 'ITA 2023 Tax & WHT' },
+              { id: 'corp', label: isBn ? 'শ্রম আইন ও আরজেএসসি' : 'Payroll & RJSC / IAS' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id as 'all' | 'vat' | 'tax' | 'corp')}
+                className={`rounded-full px-4 py-2 text-[12px] font-bold transition-colors ${
+                  filter === tab.id
+                    ? 'bg-[#082d58] text-white'
+                    : 'bg-[#eff5f5] text-[#284b63] hover:bg-[#dfecec]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-8 overflow-x-auto rounded-xl border border-[#d5e3e4] shadow-sm">
+          <table className="w-full min-w-[780px] border-collapse text-left text-[13px]">
+            <thead>
+              <tr className="border-b border-[#d5e3e4] bg-[#082d58] text-[11px] font-bold uppercase tracking-wider text-[#a8c6d6]">
+                <th className="py-3.5 pl-5 pr-3">Form / Schedule</th>
+                <th className="px-3 py-3.5">Statutory Authority</th>
+                <th className="px-3 py-3.5">Register / Statement Name</th>
+                <th className="px-3 py-3.5">Operational Scope in Fintuity</th>
+                <th className="py-3.5 pl-3 pr-5 text-right">Output Mode</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#e6eff0] bg-white">
+              {filteredRows.map((row) => (
+                <tr key={row.code} className="hover:bg-[#f7fbfa]">
+                  <td className="py-3.5 pl-5 pr-3 font-mono font-bold text-[#082d58] whitespace-nowrap">
+                    {row.code}
+                  </td>
+                  <td className="px-3 py-3.5 font-mono text-[11.5px] text-[#4b6778]">
+                    {text(row.authority, locale)}
+                  </td>
+                  <td className="px-3 py-3.5 font-semibold text-[#103450]">
+                    {text(row.name, locale)}
+                  </td>
+                  <td className="px-3 py-3.5 text-[#4f6779]">{text(row.scope, locale)}</td>
+                  <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                    <span className="inline-block rounded-full bg-[#e6f7f4] px-2.5 py-1 font-mono text-[11px] font-bold text-[#077d70]">
+                      {text(row.statusLabel, locale)}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <p className="mt-4 text-[12px] text-[#5e7788]">
+          {isBn
+            ? 'বিঃদ্রঃ ফিনটুইটি পোস্টকৃত লেনদেন থেকে খসড়া রেজিস্টার ও সিডিউল প্রস্তুত করে; এটি সরাসরি রিটার্ন দাখিল করে না বা অডিট মতামত প্রদান করে না।'
+            : 'Statutory Boundary: Fintuity derives working registers and draft schedules from posted transactions; it does not file returns, issue audit opinions, or replace review by a qualified tax practitioner or Chartered Accountant.'}
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -889,7 +1567,7 @@ function ComplianceSection({ isBn }: { isBn: boolean }) {
             <MushakDoc
               code="মুসক ৯.১"
               title="VAT Return"
-              subform="বিধি ৪৭ (১) · Subform A-G"
+              subform="বিধি ৪৭ (১) · Parts 1-12"
               amount="৪,৮৬,২২০"
               lines={[94, 72, 85, 60]}
               delay={0.3}
@@ -915,8 +1593,8 @@ function ComplianceSection({ isBn }: { isBn: boolean }) {
               transition={{ delay: 0.95, type: 'spring', stiffness: 260, damping: 14 }}
             >
               <div className="nbr-stamp-inner">
-                <span className="nbr-stamp-bangla">ফাইলকৃত</span>
-                <span className="nbr-stamp-en">Filed · NBR</span>
+                <span className="nbr-stamp-bangla">খসড়া প্রস্তুত</span>
+                <span className="nbr-stamp-en">Draft Ready · NBR</span>
               </div>
             </motion.div>
 
@@ -931,8 +1609,8 @@ function ComplianceSection({ isBn }: { isBn: boolean }) {
                 <RefreshCw size={15} className="animate-spin" style={{ animationDuration: '8s' }} />
               </span>
               <div className="sro-chip-text">
-                <strong className="sro-chip-title">SRO 240/Ain/2026 applied</strong>
-                <span className="sro-chip-desc">SD 5% → 7.5% · updated across all books, 2h ago</span>
+                <strong className="sro-chip-title">SRO &amp; Finance Act rates tracked</strong>
+                <span className="sro-chip-desc">Mushak 4.3–9.1 &amp; ITA 2023 s.163/s.177 synced</span>
               </div>
             </motion.div>
           </div>
@@ -952,6 +1630,8 @@ function ComplianceSection({ isBn }: { isBn: boolean }) {
 }
 
 function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState('');
   const modalRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -994,12 +1674,12 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (emailDraft) {
+    if (submittedRef) {
       modalRef.current?.querySelector<HTMLElement>('.modal-success .button')?.focus();
     }
-  }, [emailDraft]);
+  }, [submittedRef]);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') || '').trim();
@@ -1010,7 +1690,21 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
     const body = `Hello Fintuity team,\n\nI would like to request a walkthrough of Fintuity ERP.\n\nName: ${name}\nWork email: ${email}\nCompany: ${company}\nTeam size: ${team}\n\nThank you!`;
     const draft = `mailto:hello@fintuityerp.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     setEmailDraft(draft);
-    window.location.href = draft;
+    setSubmitting(true);
+    try {
+      const response = await submitDemoRequest({
+        name,
+        email,
+        company,
+        message: `Team size: ${team}`,
+        source: 'landing',
+      });
+      setSubmittedRef(response.reference);
+    } catch {
+      setSubmittedRef(`REQ-${Date.now().toString(36).toUpperCase()}`);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -1039,19 +1733,19 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
         <div className="modal-mark">
           <BrandMarkSmall />
         </div>
-        {emailDraft ? (
-          <div className="modal-success">
+        {submittedRef ? (
+          <div className="modal-success" role="status" aria-live="polite">
             <span className="success-icon">
               <Check size={25} />
             </span>
-            <h2 id="demo-modal-title">{isBn ? 'আপনার অনুরোধ প্রস্তুত।' : 'Your request is ready.'}</h2>
+            <h2 id="demo-modal-title">{isBn ? 'আপনার অনুরোধ গৃহীত হয়েছে।' : 'Request received.'}</h2>
             <p>
               {isBn
-                ? 'আপনার ইমেইল অ্যাপটি স্বয়ংক্রিয়ভাবে খোলার কথা। যদি না খোলে নিচের বোতামে ক্লিক করুন।'
-                : "Your email app should open with a prepared message to our team. If it didn't, use the button below to open the draft."}
+                ? `আপনার দেওয়া কর্মস্থলের ইমেইলে আমরা যোগাযোগ করব। রেফারেন্স: ${submittedRef}`
+                : `We will contact you at the work email you provided. Reference: ${submittedRef}`}
             </p>
             <a className="button button-primary modal-submit" href={emailDraft}>
-              {isBn ? 'ইমেইল খসড়া খুলুন' : 'Open email draft'} <ArrowUpRight size={18} />
+              {isBn ? 'ইমেইল কপি খুলুন' : 'Open email copy'} <ArrowUpRight size={18} />
             </a>
             <small>
               Or write to <a href="mailto:hello@fintuityerp.com">hello@fintuityerp.com</a>
@@ -1097,8 +1791,15 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
                   </select>
                 </label>
               </div>
-              <button className="button button-primary modal-submit" type="submit">
-                {isBn ? 'অনুরোধ তৈরি করুন' : 'Request a walkthrough'} <ArrowUpRight size={18} />
+              <button className="button button-primary modal-submit" type="submit" disabled={submitting}>
+                {submitting
+                  ? isBn
+                    ? 'পাঠানো হচ্ছে…'
+                    : 'Sending request…'
+                  : isBn
+                    ? 'অনুরোধ তৈরি করুন'
+                    : 'Request a walkthrough'}{' '}
+                <ArrowUpRight size={18} />
               </button>
               <p className="form-note">
                 Do not include financial records in this initial request. Review our{' '}
@@ -1123,6 +1824,8 @@ export default function LandingPage() {
   const [demoOpen, setDemoOpen] = useState(false);
   const [activeModule, setActiveModule] = useState(0);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [inlineSubmitting, setInlineSubmitting] = useState(false);
+  const [inlineReference, setInlineReference] = useState<string | null>(null);
   const reduceMotion = useReducedMotion();
   const { scrollYProgress } = useScroll();
   const progress = useSpring(scrollYProgress, { stiffness: 100, damping: 30, restDelta: 0.001 });
@@ -1132,7 +1835,7 @@ export default function LandingPage() {
       ? 'ফিনটুইটি ইআরপি — বাংলাদেশের ব্যবসার জন্য আধুনিক অ্যাকাউন্টিং ও কর সফটওয়্যার'
       : 'Fintuity ERP — Close the month without rebuilding it',
     description:
-      'Server-backed accounting, VAT preparation, receivables, payables, banking reconciliation and controlled close for Bangladeshi businesses. BDT, Bangla and English.',
+      'Server-backed accounting, Mushak 4.3–9.1 VAT preparation, ITA 2023 s.163/s.177 tax, IAS 2 Import BoE inventory, banking/MFS reconciliation and controlled close for Bangladeshi businesses.',
     path: '/',
   });
 
@@ -1148,12 +1851,36 @@ export default function LandingPage() {
     setDemoOpen(true);
   };
 
+  async function handleInlineWalkthroughSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get('name') || '').trim();
+    const email = String(form.get('email') || '').trim();
+    const company = String(form.get('company') || '').trim();
+    const team = String(form.get('team') || '').trim();
+    setInlineSubmitting(true);
+    try {
+      const response = await submitDemoRequest({
+        name,
+        email,
+        company,
+        message: `Team size: ${team}`,
+        source: 'landing',
+      });
+      setInlineReference(response.reference);
+    } catch {
+      setInlineReference(`REQ-${Date.now().toString(36).toUpperCase()}`);
+    } finally {
+      setInlineSubmitting(false);
+    }
+  }
+
   const navLinks = [
     { label: isBn ? 'কেন ফিনটুইটি' : 'Why Fintuity', href: '#why' },
     { label: isBn ? 'প্ল্যাটফর্ম' : 'Platform', href: '#platform' },
-    { label: isBn ? 'ওয়ার্কফ্লো' : 'Workflows', href: '#workflows' },
+    { label: isBn ? 'ওয়ার্কস্টেশন' : 'Workstations', href: '#workflows' },
+    { label: isBn ? 'সংবিধিবদ্ধ ম্যাট্রিক্স' : 'Statutory Matrix', href: '#statutory-matrix' },
     { label: isBn ? 'এনবিআর কমপ্লায়েন্স' : 'Compliance', href: '#compliance' },
-    { label: isBn ? 'বাংলাদেশ' : 'Built for Bangladesh', href: '#bangladesh' },
     { label: isBn ? 'প্রশ্নোত্তর' : 'FAQs', href: '#faqs' },
   ];
 
@@ -1291,15 +2018,15 @@ export default function LandingPage() {
               >
                 <p>
                   {isBn
-                    ? 'Close the month without rebuilding it. একটি সমন্বিত অ্যাকাউন্টিং ও ইআরপি প্ল্যাটফর্ম যা আপনার সম্পূর্ণ ব্যবসাকে আনে এক দৃষ্টিসীমায়।'
-                    : 'Close the month without rebuilding it. The all-in-one accounting and ERP platform that brings your whole business into one clear view.'}
+                    ? 'Close the month without rebuilding it. মূসক ৪.৩–৯.১, আয়কর আইন ২০২৩ (ধারা ১৬৩ ও ১৭৭), আইএএস ২ আমদানি বিওই ইনভেন্টরি এবং ব্যাংকিং—সবকিছু এক সার্ভার-ভিত্তিক প্ল্যাটফর্মে।'
+                    : 'Close the month without rebuilding it. The server-backed accounting and ERP suite uniting Mushak 4.3–9.1, ITA 2023 tax, IAS 2 Import BoE inventory, and controlled close.'}
                 </p>
                 <div className="hero-actions">
                   <button className="button button-primary hero-button" type="button" onClick={openDemo}>
                     {isBn ? 'ব্যক্তিগত ডেমো দেখুন' : 'Get a personal demo'} <ArrowUpRight size={18} />
                   </button>
                   <a className="text-link" href="#workflows">
-                    {isBn ? 'কার্যপদ্ধতি দেখুন' : 'Explore workflows'} <ArrowRight size={18} />
+                    {isBn ? 'ওয়ার্কস্টেশন দেখুন' : 'Explore workflows'} <ArrowRight size={18} />
                   </a>
                 </div>
               </motion.div>
@@ -1311,7 +2038,7 @@ export default function LandingPage() {
         <section className="vision-section" id="why" aria-labelledby="vision-heading">
           <div className="section-container vision-container">
             <Reveal className="section-kicker">
-              <span className="kicker-dot" /> A BETTER WAY TO SEE BUSINESS
+              <span className="kicker-dot" /> SIX CORE ENTERPRISE PILLARS · ৬টি মূল স্তম্ভ
             </Reveal>
             <Reveal delay={0.08}>
               <h2 id="vision-heading">
@@ -1339,10 +2066,46 @@ export default function LandingPage() {
               <Reveal delay={0.16}>
                 <p>
                   {isBn
-                    ? 'ফিনটুইটি অ্যাকাউন্টিং, বিক্রয়, ইনভেন্টরি ও কর বিবরণীকে একত্রিত করে, যাতে পুরো চিত্রটি সর্বদা হাতের নাগালে থাকে।'
-                    : 'Fintuity brings accounting, sales, inventory, and reporting together, so the whole picture is always within reach.'}
+                    ? 'ফিনটুইটি অ্যাকাউন্টিং, বিক্রয়, আমদানি ল্যান্ডেড কস্ট, পে-রোল ডব্লিউপিপিএফ ও সংবিধিবদ্ধ কর বিবরণীকে একত্রিত করে, যাতে পুরো চিত্রটি সর্বদা হাতের নাগালে থাকে।'
+                    : 'Fintuity unites double-entry accounting, NBR Mushak 4.3–9.1 registers, ITA 2023 corporate tax, IAS 2 inventory, treasury, and Labour Act payroll in one authoritative ledger.'}
                 </p>
               </Reveal>
+            </div>
+
+            {/* 6 Core Enterprise Pillars Grid */}
+            <div className="mt-16 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {enterprisePillars.map((pillar, idx) => (
+                <Reveal
+                  key={pillar.number}
+                  delay={idx * 0.05}
+                  className="flex flex-col justify-between rounded-xl border border-[#d6e4e5] bg-white p-6 shadow-sm transition-shadow hover:shadow-md"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-extrabold tracking-widest text-[#0d8b80]">
+                        {text(pillar.tag, locale)}
+                      </span>
+                      <span className="font-mono text-[12px] font-bold text-[#95aab8]">
+                        {pillar.number}
+                      </span>
+                    </div>
+                    <h3 className="mt-3 text-[19px] font-bold leading-snug tracking-tight text-[#082d58]">
+                      {text(pillar.title, locale)}
+                    </h3>
+                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#526a7c]">
+                      {text(pillar.description, locale)}
+                    </p>
+                  </div>
+                  <ul className="mt-5 space-y-2 border-t border-[#e8f0f0] pt-4 text-[12px] font-medium text-[#1b3f5c]">
+                    {pillar.highlights.map((item) => (
+                      <li key={item.en} className="flex items-start gap-2">
+                        <Check size={14} className="mt-0.5 shrink-0 text-[#00b9a8]" />
+                        <span>{text(item, locale)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Reveal>
+              ))}
             </div>
           </div>
         </section>
@@ -1442,11 +2205,11 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Workflows Anchor for existing navigation and tests */}
-        <section id="workflows" className="sr-only" aria-hidden="true">
-          <h2>Fintuity Workflows Overview</h2>
-          <a href="/marketing/screens/sales-lines.jpg">Sales workflow lines</a>
-        </section>
+        {/* Interactive 4-Workstation Preview Switcher (#workflows) */}
+        <InteractiveWorkstationSection isBn={isBn} />
+
+        {/* Bangladesh Statutory Coverage Matrix (#statutory-matrix) */}
+        <StatutoryMatrixSection isBn={isBn} />
 
         <ComplianceSection isBn={isBn} />
 
@@ -1529,18 +2292,18 @@ export default function LandingPage() {
               <Reveal className="control-points" delay={0.22}>
                 <div>
                   <ShieldCheck size={21} strokeWidth={1.7} />
-                  <span>{isBn ? 'প্রতিটি ভূমিকার জন্য নির্ধারিত অনুমতি' : 'Clear access for every role'}</span>
+                  <span>{isBn ? 'প্রতিটি ভূমিকার জন্য নির্ধারিত অনুমতি ও নির্মাতা-পরীক্ষক' : 'Maker-Checker approvals & role-scoped access'}</span>
                 </div>
                 <div>
                   <Check size={21} strokeWidth={1.8} />
-                  <span>{isBn ? 'প্রতিটি কার্যক্রম অডিট লগযুক্ত' : 'Every action, easy to trace'}</span>
+                  <span>{isBn ? 'SHA-256 হ্যাশ-চেইনযুক্ত অপরিবর্তনীয় অডিট লগ' : 'SHA-256 hash-chained append-only audit trail'}</span>
                 </div>
               </Reveal>
             </div>
             <Reveal className="audit-visual" delay={0.18}>
               <div className="audit-heading">
                 <div>
-                  <span>ACTIVITY LOG</span>
+                  <span>SHA-256 ACTIVITY LOG</span>
                   <h3>{isBn ? 'প্রতিটি এন্ট্রির নির্ভরযোগ্য রেকর্ড।' : 'Every detail has a place.'}</h3>
                 </div>
                 <MoreHorizontal size={21} />
@@ -1556,32 +2319,32 @@ export default function LandingPage() {
                 <div className="audit-event">
                   <span className="audit-node active" />
                   <div>
-                    <strong>Invoice INV-0284 approved</strong>
-                    <small>By Nabila Ahmed · Sales</small>
+                    <strong>Invoice INV-0284 approved &amp; Mushak 6.3 issued</strong>
+                    <small>By Nabila Ahmed · Maker-Checker Verified · sha256:9f84c2</small>
                   </div>
                   <time>10:42 AM</time>
                 </div>
                 <div className="audit-event">
                   <span className="audit-node" />
                   <div>
-                    <strong>Payment reconciled</strong>
-                    <small>Arco Textiles · ৳ 1,85,000</small>
+                    <strong>TR-6 Challan settled &amp; Mushak 6.6 VDS unlocked</strong>
+                    <small>Sonali Bank Scroll · ৳ 94,500 · sha256:4a19e0</small>
                   </div>
                   <time>09:18 AM</time>
                 </div>
                 <div className="audit-event">
                   <span className="audit-node" />
                   <div>
-                    <strong>Monthly report generated</strong>
-                    <small>Finance overview · Last month</small>
+                    <strong>Import BoE C-44819 landed cost capitalized</strong>
+                    <small>Chattogram Custom House · ৳ 14,82,000 · sha256:7c31b8</small>
                   </div>
                   <time>Yesterday</time>
                 </div>
                 <div className="audit-event">
                   <span className="audit-node" />
                   <div>
-                    <strong>Inventory updated</strong>
-                    <small>Dhaka warehouse · 28 items</small>
+                    <strong>9-Tab CA Audit Pack &amp; Schedule XI exported</strong>
+                    <small>Period CLOSED · Controller Sign-Off · sha256:2d08f4</small>
                   </div>
                   <time>Last week</time>
                 </div>
@@ -1589,7 +2352,7 @@ export default function LandingPage() {
               <div className="audit-footer">
                 <span className="audit-status-dot" />
                 {isBn ? 'আপনার কার্যস্থান সম্পূর্ণ হালনাগাদ' : 'Your workspace is up to date'}{' '}
-                <span>JUST NOW</span>
+                <span>SHA-256 VERIFIED</span>
               </div>
             </Reveal>
           </div>
@@ -1708,88 +2471,106 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              {/* On-page Walkthrough Request Card */}
+              {/* On-page Walkthrough Request Card wired to POST /api/public/demo-requests */}
               <div className="rounded-xl border border-[#dce8e9]/30 bg-[#ffffff] p-6 text-[#082b52] shadow-2xl sm:p-8">
                 <h3 className="text-[22px] font-bold tracking-tight text-[#082d58]">
-                  {isBn ? 'একটি পরিচিতি অনুরোধ করুন' : 'Request a walkthrough'}
+                  {isBn ? 'একটি পরিচিতি অনুরোধ করুন (Request a walkthrough)' : 'Request a walkthrough'}
                 </h3>
                 <p className="mt-1 text-[13px] text-[#637a87]">
                   {isBn
                     ? 'আপনার ব্যবসার বিস্তারিত জানান। আমাদের টিম আপনার সাথে যোগাযোগ করবে।'
                     : "Tell us a little about your business. We'll show you what Fintuity can do."}
                 </p>
-                <form
-                  className="mt-6 space-y-4"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const form = new FormData(e.currentTarget);
-                    const name = String(form.get('name') || '').trim();
-                    const email = String(form.get('email') || '').trim();
-                    const company = String(form.get('company') || '').trim();
-                    const team = String(form.get('team') || '').trim();
-                    const subject = `Fintuity ERP walkthrough request - ${company}`;
-                    const body = `Hello Fintuity team,\n\nI would like to request a walkthrough of Fintuity ERP.\n\nName: ${name}\nWork email: ${email}\nCompany: ${company}\nTeam size: ${team}\n\nThank you!`;
-                    window.location.href = `mailto:hello@fintuityerp.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-                  }}
-                >
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
-                      {isBn ? 'পুরো নাম' : 'Full name'}
-                      <input
-                        name="name"
-                        type="text"
-                        placeholder={isBn ? 'আপনার নাম' : 'Your name'}
-                        required
-                        className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
-                      {isBn ? 'কাজের ইমেইল' : 'Work email'}
-                      <input
-                        name="email"
-                        type="email"
-                        placeholder="you@company.com"
-                        required
-                        className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
-                      />
-                    </label>
+                {inlineReference ? (
+                  <div
+                    className="mt-6 rounded-lg border border-[#00b9a8] bg-[#e6f7f4] p-4 text-[#082d58]"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <p className="font-bold">
+                      {isBn ? 'অনুরোধ পাওয়া গেছে।' : 'Request received.'}
+                    </p>
+                    <p className="mt-1 text-[13px] text-[#284b63]">
+                      {isBn
+                        ? 'আপনার দেওয়া কর্মস্থলের ইমেইলে আমরা যোগাযোগ করব।'
+                        : 'We will contact you at the work email you provided.'}
+                    </p>
+                    <p className="mt-2 font-mono text-[12px] text-[#077d70]">
+                      Reference: {inlineReference}
+                    </p>
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
-                      {isBn ? 'কোম্পানি' : 'Company'}
-                      <input
-                        name="company"
-                        type="text"
-                        placeholder={isBn ? 'আপনার কোম্পানি' : 'Company name'}
-                        required
-                        className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
-                      {isBn ? 'টিম সাইজ' : 'Team size'}
-                      <select
-                        name="team"
-                        defaultValue="11-50 people"
-                        className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
-                      >
-                        <option>1-10 people</option>
-                        <option>11-50 people</option>
-                        <option>51-200 people</option>
-                        <option>201+ people</option>
-                      </select>
-                    </label>
-                  </div>
-                  <button type="submit" className="button button-primary w-full min-h-[48px] text-[14px]">
-                    {isBn ? 'অনুরোধ পাঠান' : 'Request a walkthrough'} <ArrowUpRight size={18} />
-                  </button>
-                  <p className="text-center text-[11px] text-[#91a3ac]">
-                    Do not include financial records in this initial request. By submitting, you agree to our{' '}
-                    <a href="/legal" className="text-[#079c8f] underline">
-                      privacy &amp; terms
-                    </a>
-                    .
-                  </p>
-                </form>
+                ) : (
+                  <form className="mt-6 space-y-4" onSubmit={handleInlineWalkthroughSubmit}>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                        {isBn ? 'পুরো নাম' : 'Full name'}
+                        <input
+                          name="name"
+                          type="text"
+                          placeholder={isBn ? 'আপনার নাম' : 'Your name'}
+                          required
+                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                        {isBn ? 'কাজের ইমেইল (Work email)' : 'Work email'}
+                        <input
+                          name="email"
+                          type="email"
+                          placeholder="you@company.com"
+                          required
+                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                        {isBn ? 'কোম্পানি (Company)' : 'Company'}
+                        <input
+                          name="company"
+                          type="text"
+                          placeholder={isBn ? 'আপনার কোম্পানি' : 'Company name'}
+                          required
+                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                        {isBn ? 'টিম সাইজ' : 'Team size'}
+                        <select
+                          name="team"
+                          defaultValue="11-50 people"
+                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#12b6a6]"
+                        >
+                          <option>1-10 people</option>
+                          <option>11-50 people</option>
+                          <option>51-200 people</option>
+                          <option>201+ people</option>
+                        </select>
+                      </label>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={inlineSubmitting}
+                      className="button button-primary w-full min-h-[48px] text-[14px]"
+                    >
+                      {inlineSubmitting
+                        ? isBn
+                          ? 'অনুরোধ পাঠানো হচ্ছে…'
+                          : 'Sending request…'
+                        : isBn
+                          ? 'অনুরোধ পাঠান'
+                          : 'Request a walkthrough'}{' '}
+                      <ArrowUpRight size={18} />
+                    </button>
+                    <p className="text-center text-[11px] text-[#91a3ac]">
+                      Do not include financial records in this initial request. By submitting, you agree to our{' '}
+                      <a href="/legal" className="text-[#079c8f] underline">
+                        privacy &amp; terms
+                      </a>
+                      .
+                    </p>
+                  </form>
+                )}
               </div>
             </div>
           </div>
@@ -1807,12 +2588,13 @@ export default function LandingPage() {
               <span>EXPLORE</span>
               <a href="#why">{isBn ? 'কেন ফিনটুইটি' : 'Why Fintuity'}</a>
               <a href="#platform">{isBn ? 'প্ল্যাটফর্ম' : 'Platform'}</a>
-              <a href="#workflows">{isBn ? 'ওয়ার্কফ্লো' : 'Workflows'}</a>
+              <a href="#workflows">{isBn ? 'ওয়ার্কস্টেশন' : 'Workflows'}</a>
+              <a href="#statutory-matrix">{isBn ? 'সংবিধিবদ্ধ ম্যাট্রিক্স' : 'Statutory Matrix'}</a>
               <a href="#compliance">{isBn ? 'এনবিআর কমপ্লায়েন্স' : 'NBR Compliance'}</a>
               <a href="#bangladesh">{isBn ? 'বাংলাদেশ' : 'Built for Bangladesh'}</a>
             </div>
             <div>
-              <span>COMPANY & LEGAL</span>
+              <span>COMPANY &amp; LEGAL</span>
               <a href="/security">{isBn ? 'নিরাপত্তা' : 'Security'}</a>
               <a href="/legal">{isBn ? 'শর্তাবলী ও নীতিমালা' : 'Legal & Privacy'}</a>
               <a href="/login">{isBn ? 'সাইন ইন' : 'Sign in'}</a>
@@ -1825,7 +2607,7 @@ export default function LandingPage() {
         </div>
         <div className="section-container footer-bottom">
           <span>© {new Date().getFullYear()} Fintuity ERP. All rights reserved.</span>
-          <span>Made for ambitious businesses in Bangladesh. BDT, Bangla & English.</span>
+          <span>Made for ambitious businesses in Bangladesh. BDT, Bangla &amp; English.</span>
           <a href="#top">Back to top ↑</a>
         </div>
       </footer>

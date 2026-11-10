@@ -3,9 +3,7 @@ import {
   AlertTriangle,
   Boxes,
   CheckCircle2,
-  ChevronRight,
   Factory,
-  FileCheck2,
   Layers,
   Plus,
   Printer,
@@ -17,7 +15,7 @@ import {
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { inventoryApi, type Mushak43Declaration, type ProductionBatch } from '../../inventory/api';
-import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { Mushak43PrintModal } from './Mushak43PrintModal';
 import type { InventoryRefs } from './inventoryUi';
 
@@ -74,7 +72,7 @@ export function Mushak43Page({
   const [overheadBdt, setOverheadBdt] = useState('0.00');
   const [packagingBdt, setPackagingBdt] = useState('0.00');
   const [profitMarginBps, setProfitMarginBps] = useState(1500); // 15%
-  const [customRetailPriceBdt, setCustomRetailPriceBdt] = useState('');
+  const [customRetailPriceBdt] = useState('');
   const [ingredients, setIngredients] = useState<NewIngredientState[]>([]);
 
   // Production Batch Form State

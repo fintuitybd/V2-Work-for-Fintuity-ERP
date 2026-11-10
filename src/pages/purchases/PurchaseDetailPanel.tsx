@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, CheckCircle2, CreditCard, FilePenLine, RotateCcw, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Ban, CheckCircle2, CreditCard, FilePenLine, Printer, RotateCcw, ShieldCheck } from 'lucide-react';
+import { useAuth } from '../../auth/AuthContext';
+import { usePreferences } from '../../preferences/AppPreferences';
 import type { PurchaseDocument } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
+import {
+  InstitutionalVoucherModal,
+  type InstitutionalVoucherData,
+} from '../../components/print/InstitutionalVoucherModal';
+import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
 import {
   EmptyState,
@@ -41,6 +48,9 @@ export function PurchaseDetailPanel({
   onPay: (document: PurchaseDocument) => void;
   onBack: () => void;
 }) {
+  const { locale } = usePreferences();
+  const auth = useAuth();
+  const company = auth.activeCompany;
   const [document, setDocument] = useState<PurchaseDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +62,147 @@ export function PurchaseDetailPanel({
   const [reversalDate, setReversalDate] = useState(new Date().toISOString().slice(0, 10));
   const [reversalReason, setReversalReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [voucherOpen, setVoucherOpen] = useState(false);
+
+  const voucherData = useMemo<InstitutionalVoucherData | null>(() => {
+    if (!document) return null;
+    const effectiveType = document.documentType ?? document.docType;
+    const kind =
+      effectiveType === 'DEBIT_NOTE'
+        ? 'MUSHAK_6_8'
+        : effectiveType === 'IMPORT_BOE'
+          ? 'IMPORT_BOE'
+          : 'PURCHASE_BILL';
+
+    const glLines =
+      effectiveType === 'DEBIT_NOTE'
+        ? [
+            {
+              accountCode: '2110',
+              accountName: `Accounts Payable — ${document.partyNameEn}`,
+              memo: document.debitReason ?? document.narrationEn,
+              debitPoisha: document.grossPoisha,
+              creditPoisha: '0',
+            },
+            {
+              accountCode: '1310',
+              accountName: 'Purchase Returns & Allowances',
+              memo: document.narrationEn,
+              debitPoisha: '0',
+              creditPoisha: document.subtotalPoisha,
+            },
+            ...(toBigIntSafe(document.vatPoisha) > 0n
+              ? [
+                  {
+                    accountCode: '1140',
+                    accountName: 'Input VAT Decreasing Adjustment (Mushak 6.8)',
+                    memo: document.mushak68Number ?? 'Mushak 6.8',
+                    debitPoisha: '0',
+                    creditPoisha: document.vatPoisha,
+                  },
+                ]
+              : []),
+          ]
+        : [
+            ...document.lines.map((line) => ({
+              accountCode: line.accountCode,
+              accountName: line.accountName,
+              memo: line.descriptionEn,
+              debitPoisha: line.costPoisha,
+              creditPoisha: '0',
+            })),
+            ...(toBigIntSafe(document.vatClaimablePoisha) > 0n
+              ? [
+                  {
+                    accountCode: '1140',
+                    accountName: 'Input VAT Rebate Claimable (Mushak 6.1)',
+                    memo: document.supplierMushak63Serial ?? 'Mushak 6.3',
+                    debitPoisha: document.vatClaimablePoisha,
+                    creditPoisha: '0',
+                  },
+                ]
+              : []),
+            {
+              accountCode: '2110',
+              accountName: `Accounts Payable — ${document.partyNameEn}`,
+              memo: `Supplier Inv ${document.supplierInvoiceNo}`,
+              debitPoisha: '0',
+              creditPoisha: document.grossPoisha,
+            },
+          ];
+
+    return {
+      kind,
+      companyName: company?.legalName ?? 'Bangladesh Statutory Entity',
+      companyBin: company?.bin ?? null,
+      companyTin: company?.tin ?? null,
+      voucherNo: document.documentNo ?? 'DRAFT',
+      statutorySerial:
+        document.mushak68Number ??
+        document.boeNumber ??
+        document.supplierMushak63Serial ??
+        document.supplierInvoiceNo,
+      date: document.docDate,
+      status: document.status,
+      counterpartyName: document.partyNameEn,
+      counterpartyBin: document.supplierBin,
+      counterpartyTin: document.supplierTin,
+      paymentMethod: document.paymentMethod,
+      narration: document.narrationEn,
+      metadata: [
+        {
+          labelEn: 'Supplier Invoice',
+          labelBn: 'সরবরাহকারীর চালান',
+          value: document.supplierInvoiceNo,
+        },
+        {
+          labelEn: 'Supplier Mushak 6.3',
+          labelBn: 'সরবরাহকারীর মূসক ৬.৩',
+          value: document.supplierMushak63Serial ?? '—',
+        },
+        ...(document.boeNumber
+          ? [
+              {
+                labelEn: 'Customs BoE No',
+                labelBn: 'কাস্টমস বিওই নম্বর',
+                value: `${document.customHouseCode ?? ''} ${document.boeNumber}`.trim(),
+              },
+            ]
+          : []),
+        {
+          labelEn: 'Journal Voucher',
+          labelBn: 'জার্নাল ভাউচার',
+          value: document.journalNumber ?? '—',
+        },
+      ],
+      lines: document.lines.map((line) => ({
+        lineNo: line.lineNo,
+        code: line.itemSku,
+        description: line.descriptionEn,
+        unit: line.unit,
+        quantity: line.quantity,
+        unitPricePoisha: line.unitPricePoisha,
+        basePoisha: line.lineBasePoisha,
+        vatRateBps: line.taxRateBps,
+        vatPoisha: line.vatPoisha,
+        totalPoisha: line.supplierPayablePoisha,
+      })),
+      glLines,
+      totals: {
+        subtotalPoisha: document.subtotalPoisha,
+        sdPoisha: document.sdPoisha ?? '0',
+        vatPoisha: document.vatPoisha,
+        withholdingPoisha:
+          toBigIntSafe(document.vdsPoisha) + toBigIntSafe(document.tdsPoisha),
+        netPayablePoisha: document.netPayablePoisha,
+        totalPoisha: document.grossPoisha,
+      },
+      totalPoisha: document.grossPoisha,
+      preparedBy: document.createdByName,
+      checkedBy: document.approvedByName ?? undefined,
+      approvedBy: document.postedByName ?? document.approvedByName ?? undefined,
+    };
+  }, [company, document]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -163,6 +314,14 @@ export function PurchaseDetailPanel({
           <div className="flex flex-wrap items-center gap-2">
             {statusChip(document.status)}
             {taxStateChip(document.taxDecisionState)}
+            <button
+              type="button"
+              className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+              onClick={() => setVoucherOpen(true)}
+              data-testid="print-purchase-voucher-btn"
+            >
+              <Printer size={15} /> Print Official Voucher (Bill / Mushak 6.8 / BoE)
+            </button>
             {canEdit && isDraft ? (
               <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => onEdit(document)}>
                 <FilePenLine size={15} /> Edit draft
@@ -369,6 +528,13 @@ export function PurchaseDetailPanel({
           </ol>
         )}
       </SectionCard>
+
+      <InstitutionalVoucherModal
+        open={Boolean(voucherOpen && voucherData)}
+        onClose={() => setVoucherOpen(false)}
+        voucher={voucherData}
+        locale={locale}
+      />
     </div>
   );
 }

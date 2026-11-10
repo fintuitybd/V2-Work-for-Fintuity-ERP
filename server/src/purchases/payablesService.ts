@@ -640,27 +640,22 @@ async function computeAllocationWithholding(
   const isFinal = allocationPoisha >= remainingGross;
   let vdsThis: bigint;
   let tdsThis: bigint;
-  let cashThis: bigint;
 
   if (isFinal) {
     vdsThis = totalVds - priorVds;
     tdsThis = totalTds - priorTds;
-    cashThis = remainingNetPayable;
   } else {
     if (totalVds === 0n && totalTds === 0n) {
       vdsThis = 0n;
       tdsThis = 0n;
-      cashThis = allocationPoisha;
     } else {
       const c = totalGross > 0n ? divideRoundHalfUp(allocationPoisha * totalNetPayable, totalGross) : 0n;
       if (c >= remainingNetPayable) {
         vdsThis = totalVds - priorVds;
         tdsThis = totalTds - priorTds;
-        cashThis = remainingNetPayable;
       } else {
         vdsThis = totalNetPayable > 0n ? divideRoundHalfUp(totalVds * c, totalNetPayable) : 0n;
         tdsThis = totalNetPayable > 0n ? divideRoundHalfUp(totalTds * c, totalNetPayable) : 0n;
-        cashThis = allocationPoisha - vdsThis - tdsThis;
       }
     }
   }
@@ -2028,11 +2023,11 @@ export async function listOpenBills(
     `SELECT d.id AS document_id, d.doc_type, d.document_no, d.supplier_invoice_no, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
-            COALESCE(a.allocated_poisha, 0)::bigint::text AS allocated_poisha,
-            (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::bigint::text AS outstanding_poisha,
+            (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))::bigint::text AS allocated_poisha,
+            (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::bigint::text AS outstanding_poisha,
             (CASE WHEN d.gross_poisha > 0
                  THEN ROUND(((d.vds_poisha + d.tds_poisha)::numeric
-                   * (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::numeric) / d.gross_poisha::numeric)
+                   * (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::numeric) / d.gross_poisha::numeric)
                  ELSE 0 END)::bigint::text AS expected_withholding_poisha,
             d.supplier_tin_missing
        FROM purchase_documents d
@@ -2044,8 +2039,14 @@ export async function listOpenBills(
           WHERE pay.status = 'POSTED' AND pay.payment_date <= $2::date
           GROUP BY al.company_id, al.document_id
        ) a ON a.company_id = d.company_id AND a.document_id = d.id
-      WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_date <= $2::date
-        AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0)) > 0${partyFilter}
+       LEFT JOIN (
+         SELECT saa.company_id, saa.document_id, sum(saa.amount_poisha) AS advance_allocated_poisha
+           FROM supplier_advance_allocations saa
+          WHERE saa.allocation_date <= $2::date
+          GROUP BY saa.company_id, saa.document_id
+       ) adv ON adv.company_id = d.company_id AND adv.document_id = d.id
+      WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_type <> 'DEBIT_NOTE' AND d.doc_date <= $2::date
+        AND (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))) > 0${partyFilter}
       ORDER BY d.due_date ASC, d.document_no ASC`,
     params,
   );
@@ -2111,12 +2112,16 @@ export async function getApAgeing(
     `SELECT d.id AS document_id, d.doc_type, d.document_no, d.supplier_invoice_no, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
-            COALESCE(a.allocated_poisha, 0)::bigint::text AS allocated_poisha,
-            (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::bigint::text AS outstanding_poisha,
-            (CASE WHEN d.gross_poisha > 0
-                 THEN ROUND(((d.vds_poisha + d.tds_poisha)::numeric
-                   * (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::numeric) / d.gross_poisha::numeric)
-                 ELSE 0 END)::bigint::text AS expected_withholding_poisha,
+            (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))::bigint::text AS allocated_poisha,
+            (CASE WHEN d.doc_type = 'DEBIT_NOTE'
+                  THEN -d.gross_poisha
+                  ELSE (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))
+             END)::bigint::text AS outstanding_poisha,
+            (CASE WHEN d.doc_type = 'DEBIT_NOTE' THEN 0
+                  WHEN d.gross_poisha > 0
+                  THEN ROUND(((d.vds_poisha + d.tds_poisha)::numeric
+                    * (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::numeric) / d.gross_poisha::numeric)
+                  ELSE 0 END)::bigint::text AS expected_withholding_poisha,
             d.supplier_tin_missing
        FROM purchase_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
@@ -2127,8 +2132,17 @@ export async function getApAgeing(
           WHERE pay.status = 'POSTED' AND pay.payment_date <= $2::date
           GROUP BY al.company_id, al.document_id
        ) a ON a.company_id = d.company_id AND a.document_id = d.id
+       LEFT JOIN (
+         SELECT saa.company_id, saa.document_id, sum(saa.amount_poisha) AS advance_allocated_poisha
+           FROM supplier_advance_allocations saa
+          WHERE saa.allocation_date <= $2::date
+          GROUP BY saa.company_id, saa.document_id
+       ) adv ON adv.company_id = d.company_id AND adv.document_id = d.id
       WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_date <= $2::date
-        AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0)) <> 0${partyFilter}${branchFilter}
+        AND (CASE WHEN d.doc_type = 'DEBIT_NOTE'
+                  THEN -d.gross_poisha
+                  ELSE (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))
+             END) <> 0${partyFilter}${branchFilter}
       ORDER BY p.name_en ASC, d.due_date ASC, d.document_no ASC`,
     params,
   );

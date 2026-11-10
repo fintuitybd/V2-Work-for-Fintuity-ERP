@@ -22,7 +22,6 @@ const SecurityPage = lazy(() => import('./pages/SecurityPage'));
 const ContactPage = lazy(() => import('./pages/ContactPage'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
 const DesignSystemPage = lazy(() => import('./pages/DesignSystemPage'));
-const RemediationHubPage = lazy(() => import('./pages/RemediationHubPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 export interface MarketingUi {
@@ -77,7 +76,6 @@ export default function MarketingApp() {
           <Suspense fallback={<MarketingLoading />}>
             <Routes>
               <Route path="/" element={<LandingPage />} />
-              <Route path="/remediation" element={<RemediationHubPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/contact" element={<ContactPage />} />
               <Route path="/legal" element={<LegalPage />} />

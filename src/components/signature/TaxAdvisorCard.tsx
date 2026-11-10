@@ -123,7 +123,7 @@ export function TaxAdvisorCard({
   footer,
 }: TaxAdvisorCardProps) {
   const vault = useVault();
-  const { money, locale, numeralScript, tenant } = vault;
+  const { money, locale, tenant } = vault;
   const isBn = locale === 'bn-BD';
   const L = (en: string, bn: string): string => (isBn ? bn : en);
 

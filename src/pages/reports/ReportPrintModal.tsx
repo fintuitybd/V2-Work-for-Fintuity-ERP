@@ -8,6 +8,9 @@ import type {
   ChangesInEquityReport,
   GeneralLedgerReport,
   JournalListingReport,
+  Mushak65Report,
+  Mushak68Report,
+  Mushak610Report,
   ProfitAndLossReport,
   ReportEnvelope,
   ReportKey,
@@ -92,7 +95,7 @@ export function ReportPrintModal({
 }: {
   open: boolean;
   report: ReportEnvelope;
-  reportKey: ReportKey;
+  reportKey: ReportKey | string;
   locale: Locale;
   money: MoneyFn;
   onClose: () => void;
@@ -103,18 +106,19 @@ export function ReportPrintModal({
   const isVatDraft = reportKey === 'VAT_RETURN_DRAFT';
   const statement = ['PROFIT_AND_LOSS', 'BALANCE_SHEET', 'CASH_FLOW'].includes(reportKey);
   const isPaginated = ['VAT_SALES_REGISTER', 'VAT_PURCHASE_REGISTER', 'JOURNAL_LISTING'].includes(reportKey);
+  const rawReport = report as unknown as Record<string, unknown>;
 
   const content = (
     <div className="ql-report-print-overlay fixed inset-0 z-[70] flex flex-col bg-ink-900/70">
       <style>{PRINT_CSS}</style>
-      <div className="ql-report-print-chrome flex flex-wrap items-center justify-between gap-2 border-b border-ink-800 bg-ink-950 px-4 py-2.5 text-white">
+      <div className="ql-report-print-chrome flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface px-4 py-2.5 text-ql-ink">
         <div className="flex items-center gap-2">
-          <button type="button" onClick={onClose} className="rounded-lg bg-white/10 p-1.5 text-white" aria-label={L('Back', 'ফিরে যান')}>
+          <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary ql-btn-sm" aria-label={L('Back', 'ফিরে যান')}>
             <ArrowLeft size={15} />
           </button>
           <div>
-            <p className="text-[12px] font-semibold">{L('Report print preview', 'রিপোর্ট প্রিন্ট প্রিভিউ')}</p>
-            <p className="text-[12px] text-ink-300">{L('A4 · same figures as the screen · no audit opinion', 'এ৪ · স্ক্রিনের মতো একই সংখ্যা · কোনো নিরীক্ষা মতামত নেই')}</p>
+            <p className="text-[12px] font-semibold text-ql-ink">{L('Report print preview', 'রিপোর্ট প্রিন্ট প্রিভিউ')}</p>
+            <p className="text-[12px] text-ql-ink-muted">{L('A4 · same figures as the screen · no audit opinion', 'এ৪ · স্ক্রিনের মতো একই সংখ্যা · কোনো নিরীক্ষা মতামত নেই')}</p>
           </div>
         </div>
         <button
@@ -124,7 +128,7 @@ export function ReportPrintModal({
               if (ok) window.print();
             });
           }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-gold-400 px-3 py-1.5 text-[12px] font-semibold text-ink-950"
+          className="ql-btn ql-btn-primary ql-btn-sm"
         >
           <Printer size={14} /> {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
         </button>
@@ -446,6 +450,311 @@ export function ReportPrintModal({
                   ))}
                 </tbody>
               </table>
+            ) : null}
+
+            {reportKey === 'MUSHAK_6_5' ? (
+              <table className="w-full border-collapse text-[8.5pt]">
+                <thead>
+                  <tr>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Mushak-6.5 Serial', 'মূসক-৬.৫ ক্রমিক')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Transfer Date', 'স্থানান্তর তারিখ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Source Warehouse', 'প্রেরণকারী গুদাম')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Destination Warehouse', 'গ্রহণকারী গুদাম')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Vehicle', 'যানবাহন')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য (টাকা)')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {((report as Mushak65Report).rows ?? []).map((row) => (
+                    <tr key={row.id}>
+                      <td className="border border-black px-1 py-0.5 font-mono font-bold">{row.mushak65Serial}</td>
+                      <td className="border border-black px-1 py-0.5 font-mono">{row.transferDate}</td>
+                      <td className="border border-black px-1 py-0.5">
+                        {row.sourceWarehouseCode} — {row.sourceWarehouseName}
+                      </td>
+                      <td className="border border-black px-1 py-0.5">
+                        {row.destinationWarehouseCode} — {row.destinationWarehouseName}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 font-mono">{row.vehicleNo ?? '—'}</td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                        {money(BigInt(row.totalValuePoisha ?? '0'))}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold">
+                    <td colSpan={5} className="border border-black px-1 py-0.5 text-right">
+                      {L('Total Branch Transfer Value', 'মোট শাখা স্থানান্তর মূল্য')}
+                    </td>
+                    <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      {money(BigInt((report as Mushak65Report).totalValuePoisha ?? '0'))}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            ) : null}
+
+            {reportKey === 'MUSHAK_6_8' ? (
+              <table className="w-full border-collapse text-[8.5pt]">
+                <thead>
+                  <tr>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Debit Note Serial', 'ডেবিট নোট ক্রমিক')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Original Challan', 'মূল চালান')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Supplier & BIN', 'সরবরাহকারী ও বিআইএন')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Reason', 'কারণ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Base (BDT)', 'ভিত্তি মূল্য')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'ভ্যাট')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {((report as Mushak68Report).rows ?? []).map((row) => (
+                    <tr key={row.documentId}>
+                      <td className="border border-black px-1 py-0.5 font-mono font-bold">{row.debitNoteSerial}</td>
+                      <td className="border border-black px-1 py-0.5 font-mono">{row.returnDate}</td>
+                      <td className="border border-black px-1 py-0.5 font-mono">
+                        {row.originalMushak63Serial ?? row.originalInvoiceNo}
+                      </td>
+                      <td className="border border-black px-1 py-0.5">
+                        {row.partyNameEn} {row.partyBin ? `(${row.partyBin})` : ''}
+                      </td>
+                      <td className="border border-black px-1 py-0.5">{row.reason}</td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                        {money(BigInt(row.basePoisha ?? '0'))}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                        {money(BigInt(row.vatPoisha ?? '0'))}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold">
+                    <td colSpan={5} className="border border-black px-1 py-0.5 text-right">
+                      {L('Total Debit Note Adjustments', 'মোট ডেবিট নোট সমন্বয়')}
+                    </td>
+                    <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      {money(BigInt((report as Mushak68Report).totalBasePoisha ?? '0'))}
+                    </td>
+                    <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      {money(BigInt((report as Mushak68Report).totalVatPoisha ?? '0'))}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            ) : null}
+
+            {reportKey === 'MUSHAK_6_10' ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="mb-1 border-b border-black pb-1 text-[9.5pt] font-bold">
+                    {L(
+                      'Part Ka — Purchase Challans Exceeding BDT 2,00,000',
+                      'অংশ ক — ২,০০,০০০ টাকার অধিক মূল্যের ক্রয় চালানপত্রের তথ্য',
+                    )}
+                  </h3>
+                  <table className="w-full border-collapse text-[8.5pt]">
+                    <thead>
+                      <tr>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Challan No', 'চালান নম্বর')}</th>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Issue Date', 'ইস্যু তারিখ')}</th>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Seller Name & Address', 'বিক্রেতার নাম ও ঠিকানা')}</th>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Seller BIN / NID', 'বিআইএন / এনআইডি')}</th>
+                        <th className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য')}</th>
+                        <th className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'মূসক')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {((report as Mushak610Report).purchasesOver200k ?? []).map((row) => (
+                        <tr key={`P-${row.documentId}`}>
+                          <td className="border border-black px-1 py-0.5 font-mono">{row.challanSerial ?? row.documentNo ?? ''}</td>
+                          <td className="border border-black px-1 py-0.5 font-mono">{row.issueDate}</td>
+                          <td className="border border-black px-1 py-0.5">
+                            {row.counterpartyName}
+                            {row.counterpartyAddress ? ` · ${row.counterpartyAddress}` : ''}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 font-mono">
+                            {row.counterpartyBin ?? L('UNREGISTERED', 'অনিবন্ধিত')}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                            {money(BigInt(row.valuePoisha ?? '0'))}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                            {money(BigInt(row.vatPoisha ?? '0'))}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="font-bold">
+                        <td colSpan={4} className="border border-black px-1 py-0.5 text-right">
+                          {L('Total High-Value Purchases', 'মোট উচ্চ-মূল্যের ক্রয়')}
+                        </td>
+                        <td colSpan={2} className="border border-black px-1 py-0.5 text-right font-mono">
+                          {money(BigInt((report as Mushak610Report).totalPurchaseValuePoisha ?? '0'))}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div>
+                  <h3 className="mb-1 border-b border-black pb-1 text-[9.5pt] font-bold">
+                    {L(
+                      'Part Kha — Sales Challans Exceeding BDT 2,00,000',
+                      'অংশ খ — ২,০০,০০০ টাকার অধিক মূল্যের বিক্রয় চালানপত্রের তথ্য',
+                    )}
+                  </h3>
+                  <table className="w-full border-collapse text-[8.5pt]">
+                    <thead>
+                      <tr>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Challan No', 'চালান নম্বর')}</th>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Issue Date', 'ইস্যু তারিখ')}</th>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Buyer Name & Address', 'ক্রেতার নাম ও ঠিকানা')}</th>
+                        <th className="border border-black px-1 py-0.5 text-left">{L('Buyer BIN / NID', 'বিআইএন / এনআইডি')}</th>
+                        <th className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য')}</th>
+                        <th className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'মূসক')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {((report as Mushak610Report).salesOver200k ?? []).map((row) => (
+                        <tr key={`S-${row.documentId}`}>
+                          <td className="border border-black px-1 py-0.5 font-mono">{row.challanSerial ?? row.documentNo ?? ''}</td>
+                          <td className="border border-black px-1 py-0.5 font-mono">{row.issueDate}</td>
+                          <td className="border border-black px-1 py-0.5">
+                            {row.counterpartyName}
+                            {row.counterpartyAddress ? ` · ${row.counterpartyAddress}` : ''}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 font-mono">
+                            {row.counterpartyBin ?? L('UNREGISTERED', 'অনিবন্ধিত')}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                            {money(BigInt(row.valuePoisha ?? '0'))}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                            {money(BigInt(row.vatPoisha ?? '0'))}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="font-bold">
+                        <td colSpan={4} className="border border-black px-1 py-0.5 text-right">
+                          {L('Total High-Value Sales', 'মোট উচ্চ-মূল্যের বিক্রয়')}
+                        </td>
+                        <td colSpan={2} className="border border-black px-1 py-0.5 text-right font-mono">
+                          {money(BigInt((report as Mushak610Report).totalSalesValuePoisha ?? '0'))}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+
+            {reportKey === 'MUSHAK_6_2_1' ? (
+              <table className="w-full border-collapse text-[8pt]">
+                <thead>
+                  <tr>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-left">{L('Item / SKU', 'পণ্য / এসকেইউ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Opening Qty', 'প্রারম্ভিক জের')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Purchase Qty', 'ক্রয় পরিমাণ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Purchase Value', 'ক্রয় মূল্য')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Supply Qty', 'সরবরাহ পরিমাণ')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Supply Value', 'সরবরাহ মূল্য')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('VAT', 'মূসক')}</th>
+                    <th className="border border-black px-1 py-0.5 text-right">{L('Closing Qty', 'সমাপনী জের')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {((rawReport.rows as Array<Record<string, unknown>> | undefined) ?? []).map((row, idx) => (
+                    <tr key={String(row.id ?? `${row.itemId ?? idx}-${idx}`)}>
+                      <td className="border border-black px-1 py-0.5 font-mono">{String(row.date ?? row.documentDate ?? '—')}</td>
+                      <td className="border border-black px-1 py-0.5">
+                        {String(row.sku ?? '') ? `${String(row.sku)} — ` : ''}
+                        {String(row.itemNameEn ?? row.description ?? '')}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.openingQty ?? '0')}</td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.purchaseQty ?? '0')}</td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                        {money(BigInt(String(row.purchaseValuePoisha ?? '0')))}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.salesQty ?? row.supplyQty ?? '0')}</td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                        {money(BigInt(String(row.salesValuePoisha ?? row.supplyValuePoisha ?? '0')))}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                        {money(BigInt(String(row.vatPoisha ?? '0')))}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.closingQty ?? '0')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+
+            {reportKey === 'CORPORATE_TAX' ? (
+              <div className="space-y-3">
+                <h3 className="border-b border-black pb-1 text-[10pt] font-bold">
+                  {L(
+                    'Income Tax Act 2023 — Corporate Tax & Section 163 Minimum Tax Schedule',
+                    'আয়কর আইন ২০২৩ — কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল',
+                  )}
+                </h3>
+                <table className="w-full border-collapse text-[8.5pt]">
+                  <thead>
+                    <tr>
+                      <th className="border border-black px-1.5 py-1 text-left">{L('Statutory Computation Line', 'সংবিধিবদ্ধ কর গণনা বিবরণ')}</th>
+                      <th className="border border-black px-1.5 py-1 text-left">{L('ITA 2023 Reference', 'আয়কর আইন ২০২৩ সূত্র')}</th>
+                      <th className="border border-black px-1.5 py-1 text-right">{L('Amount (BDT)', 'পরিমাণ (টাকা)')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      [
+                        L('Accounting Profit Before Tax (per Profit & Loss)', 'হিসাবগত করপূর্ব মুনাফা (লাভ-ক্ষতি বিবরণী অনুযায়ী)'),
+                        'ITA 2023 Part IV',
+                        String(rawReport.accountingProfitPoisha ?? '0'),
+                      ],
+                      [
+                        L('Add: Inadmissible Deductions (Sec 55 — Cash >50k, Excess Perquisites, Unverified WHT)', 'যোগ: অননুমোদিত ব্যয় (ধারা ৫৫ — নগদ >৫০ হাজার, অতিরিক্ত সুবিধা, উৎস কর বিহীন ব্যয়)'),
+                        'Section 55',
+                        String(rawReport.inadmissibleAdditionsPoisha ?? '0'),
+                      ],
+                      [
+                        L('Less: Admissible Tax Depreciation & Allowances (Third Schedule)', 'বাদ: অনুমোদিত কর অবচয় ও ভাতা (তৃতীয় তফসিল)'),
+                        '3rd Schedule',
+                        String(rawReport.admissibleDeductionsPoisha ?? '0'),
+                      ],
+                      [
+                        L('Assessable Taxable Business Income', 'করযোগ্য ব্যবসায়িক আয়'),
+                        'Net Assessable',
+                        String(rawReport.taxableIncomePoisha ?? '0'),
+                      ],
+                      [
+                        L('1. Regular Corporate Tax Liability', '১. নিয়মিত কর্পোরেট কর দায়'),
+                        'Finance Act Rate',
+                        String(rawReport.regularTaxPoisha ?? '0'),
+                      ],
+                      [
+                        L('2. Minimum Tax on Gross Receipts (Section 163(5))', '২. মোট প্রাপ্তির ওপর ন্যূনতম কর (ধারা ১৬৩(৫))'),
+                        'Section 163(5)',
+                        String(rawReport.minimumTaxGrossReceiptsPoisha ?? '0'),
+                      ],
+                      [
+                        L('3. Minimum Tax from Source AIT Deductions (Section 163(2))', '৩. উৎসে কর্তিত অগ্রিম আয়কর ন্যূনতম দায় (ধারা ১৬৩(২))'),
+                        'Section 163(2)',
+                        String(rawReport.minimumTaxAdvanceAitPoisha ?? '0'),
+                      ],
+                      [
+                        L('Final Statutory Tax Provision — Higher of (1), (2), or (3)', 'চূড়ান্ত সংবিধিবদ্ধ কর দায় — (১), (২) বা (৩)-এর মধ্যে সর্বোচ্চ'),
+                        'Section 163',
+                        String(rawReport.finalTaxLiabilityPoisha ?? '0'),
+                      ],
+                    ].map(([label, ref, val], idx) => (
+                      <tr key={ref} className={idx === 3 || idx === 7 ? 'bg-black/[0.04] font-bold' : ''}>
+                        <td className="border border-black px-1.5 py-1">{label}</td>
+                        <td className="border border-black px-1.5 py-1 font-mono">{ref}</td>
+                        <td className="border border-black px-1.5 py-1 text-right font-mono">{money(BigInt(val))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : null}
           </section>
 

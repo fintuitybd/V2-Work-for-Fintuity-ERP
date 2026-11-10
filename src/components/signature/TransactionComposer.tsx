@@ -40,7 +40,6 @@ import {
   FileText,
   Landmark,
   Languages,
-  Package,
   ReceiptText,
   Scale,
   ShieldCheck,
@@ -756,7 +755,7 @@ export function TransactionComposer({
   const { navigate } = useWorkspaceNav();
   const { money, locale, tenant, parties, items, commercialDocs, accounts, mode, motionTier, theme } = vault;
   const isBn = locale === 'bn-BD';
-  const L = (en: string, bn: string): string => (isBn ? bn : en);
+  const L = useCallback((en: string, bn: string): string => (isBn ? bn : en), [isBn]);
   const humanLabel = (key: string): string => (isBn ? HUMAN_LABEL_BN[key] ?? HUMAN_LABEL[key] : HUMAN_LABEL[key]) ?? key;
 
   const [text, setText] = useState<string>(defaultText);
@@ -1060,6 +1059,7 @@ export function TransactionComposer({
     tdsNature,
     method,
     taxInput.vds_applicable,
+    direction,
     vault,
     L,
     onPosted,

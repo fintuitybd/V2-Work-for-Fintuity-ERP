@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ClipboardCheck, Factory, History, PackageSearch, Warehouse } from 'lucide-react';
+import { ClipboardCheck, Factory, History, PackageSearch, Scale, Warehouse } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
@@ -12,17 +12,19 @@ import { MovementFormPanel } from './MovementFormPanel';
 import { StockLedgerPanel } from './StockLedgerPanel';
 import { ValuationPanel } from './ValuationPanel';
 import { ControlProofPanel } from './ControlProofPanel';
+import { StockCountPanel } from './StockCountPanel';
 import type { InventoryRefs } from './inventoryUi';
 
 const Mushak43Page = lazy(() =>
   import('./Mushak43Page').then((m) => ({ default: m.Mushak43Page }))
 );
 
-type TabKey = 'LEDGER' | 'VALUATION' | 'PROOF' | 'RECORD' | 'MUSHAK43';
+type TabKey = 'LEDGER' | 'VALUATION' | 'STOCK_COUNT' | 'PROOF' | 'RECORD' | 'MUSHAK43';
 
 const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof History }> = [
   { key: 'LEDGER', en: 'Stock ledger', bn: 'স্টক লেজার', icon: History },
   { key: 'VALUATION', en: 'Valuation', bn: 'মূল্যায়ন', icon: PackageSearch },
+  { key: 'STOCK_COUNT', en: 'Stock count & reorder', bn: 'ভৌত গণনা ও রিঅর্ডার', icon: Scale },
   { key: 'MUSHAK43', en: 'Mushak 4.3 & BOM', bn: 'মূসক ৪.৩ ও বিওএম', icon: Factory },
   { key: 'PROOF', en: 'Control proof', bn: 'নিয়ন্ত্রণ প্রমাণ', icon: ClipboardCheck },
   { key: 'RECORD', en: 'Record movement', bn: 'মুভমেন্ট রেকর্ড', icon: Warehouse },
@@ -125,6 +127,15 @@ export default function InventoryPage() {
         <StockLedgerPanel companyId={companyId} refs={refs} canDispatch={canDispatch} canOverride={canOverride} refreshKey={refreshKey} onChanged={onChanged} />
       ) : null}
       {tab === 'VALUATION' ? <ValuationPanel companyId={companyId} refs={refs} refreshKey={refreshKey} /> : null}
+      {tab === 'STOCK_COUNT' ? (
+        <StockCountPanel
+          companyId={companyId}
+          refs={refs}
+          canDispatch={canDispatch}
+          refreshKey={refreshKey}
+          onChanged={onChanged}
+        />
+      ) : null}
       {tab === 'MUSHAK43' ? (
         <Suspense fallback={<RouteLoading label="Loading Mushak 4.3 Studio..." />}>
           <Mushak43Page

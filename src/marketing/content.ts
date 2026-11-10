@@ -17,6 +17,22 @@ export interface CapabilityCopy {
   description: LocalizedText;
 }
 
+export interface EnterprisePillarCopy {
+  number: string;
+  tag: LocalizedText;
+  title: LocalizedText;
+  description: LocalizedText;
+  highlights: LocalizedText[];
+}
+
+export interface StatutoryMatrixRowCopy {
+  code: string;
+  authority: LocalizedText;
+  name: LocalizedText;
+  scope: LocalizedText;
+  statusLabel: LocalizedText;
+}
+
 export interface FaqCopy {
   question: LocalizedText;
   answer: LocalizedText;
@@ -27,6 +43,264 @@ export const l = (en: string, bn: string): LocalizedText => ({ en, bn });
 export function text(value: LocalizedText, locale: MarketingLocale): string {
   return locale === 'bn-BD' ? value.bn : value.en;
 }
+
+export const enterprisePillars: EnterprisePillarCopy[] = [
+  {
+    number: '01',
+    tag: l('NBR VAT & SD ACT 2012', 'মূসক ও সম্পূরক শুল্ক আইন ২০১২'),
+    title: l(
+      'NBR Mushak 4.3–9.1 Statutory Register Suite',
+      'এনবিআর মূসক ৪.৩–৯.১ সংবিধিবদ্ধ রেজিস্টার স্যুট',
+    ),
+    description: l(
+      'Derive Mushak 4.3 BOM price declarations, 6.1/6.2/6.2.1 stock ledgers, 6.3 tax challans, 6.5 branch transfers, Two-Stage 6.6 VDS certificates, 6.7/6.8 adjustments, 6.10 (>BDT 2L) disclosures, and the 12-Part Mushak 9.1 working draft directly from posted journals.',
+      'পোস্টকৃত জার্নাল থেকে সরাসরি মূসক ৪.৩ মূল্য ঘোষণা, ৬.১/৬.২/৬.২.১ মজুদ খতিয়ান, ৬.৩ কর চালানপত্র, ৬.৫ শাখা স্থানান্তর, দ্বি-স্তরীয় ৬.৬ ভিডিএস সনদ, ৬.৭/৬.৮ সমন্বয়, ৬.১০ (>২ লাখ টাকা) বিবরণী এবং ১২-পর্বের মূসক ৯.১ খসড়া প্রস্তুত করুন।',
+    ),
+    highlights: [
+      l('Mushak 4.3 BOM input-output coefficient & >10% price variance alert', 'মূসক ৪.৩ উপকরণ-উৎপাদ সহগ ও >১০% মূল্য বিচ্যুতি সতর্কতা'),
+      l('Two-Stage Mushak 6.6 VDS workflow locked until TR-6 Challan settlement', 'টিআর-৬ চালান নিষ্পত্তি না হওয়া পর্যন্ত দ্বি-স্তরীয় মূসক ৬.৬ ভিডিএস লক'),
+      l('12-Part Mushak 9.1 return compiler with Note-level drilldown', 'নোট-ভিত্তিক ড্রিলডাউনসহ ১২-পর্বের মূসক ৯.১ রিটার্ন কম্পাইলার'),
+    ],
+  },
+  {
+    number: '02',
+    tag: l('INCOME TAX ACT 2023', 'আয়কর আইন ২০২৩'),
+    title: l(
+      'ITA 2023 s.163 Minimum Tax & s.177 Withholding Engine',
+      'আয়কর আইন ২০২৩ ধারা ১৬৩ ন্যূনতম কর ও ধারা ১৭৭ উৎসে কর ইঞ্জিন',
+    ),
+    description: l(
+      'Compare regular corporate tax against Section 163 gross-receipt minimum tax floors and AIT credits, flag Section 55 cash expenses above BDT 50,000, and enforce Section 177 withholding rates with automatic 50% missing-TIN/PSR surcharge calculation.',
+      'নিয়মিত কর্পোরেট করের সাথে ধারা ১৬৩ ন্যূনতম কর ও এআইটি ক্রেডিটের তুলনা করুন, ধারা ৫৫ অনুযায়ী ৫০,০০০ টাকার অধিক নগদ ব্যয় চিহ্নিত করুন এবং টিআইএন/পিএসআর না থাকলে স্বয়ংক্রিয় ৫০% অতিরিক্ত উৎসে কর প্রয়োগ করুন।',
+    ),
+    highlights: [
+      l('Section 163 Minimum Tax floor vs. Regular Corporate Tax comparator', 'ধারা ১৬৩ ন্যূনতম কর ফ্লোর বনাম নিয়মিত কর্পোরেট কর তুলনা'),
+      l('Section 55 cash & non-crossed cheque disallowance tracker (>BDT 50,000)', 'ধারা ৫৫ নগদ ও ক্রসড চেকবিহীন ব্যয় অগ্রহণযোগ্যতা ট্র্যাকার (>৫০,০০০ টাকা)'),
+      l('Section 177 WHT slabs with 50% non-PSR surcharge & TR-6 challan queue', 'ধারা ১৭৭ উৎসে কর হার, ৫০% পিএসআর জরিমানা ও টিআর-৬ চালান কিউ'),
+    ],
+  },
+  {
+    number: '03',
+    tag: l('IAS 2 & CUSTOM HOUSE BOE', 'আইএএস ২ ও কাস্টম হাউস বিল অব এন্ট্রি'),
+    title: l(
+      'Perpetual Inventory & Import BoE Landed Cost Capitalization',
+      'পারপেচুয়াল ইনভেন্টরি ও আমদানি বিল অব এন্ট্রি ল্যান্ডেড কস্ট মূলধনীকরণ',
+    ),
+    description: l(
+      'Split Custom House Bill of Entry assessments into capitalized landed cost (CD + RD + SD + C&F + Insurance) versus rebatable taxes (Import VAT + Advance Tax on Mushak 9.1 Part-4 & AIT under ITA 2023 s.120), backed by PO-GRN-Bill 3-Way Match.',
+      'কাস্টম হাউস বিল অব এন্ট্রি শুল্ককে মূলধনীকৃত ল্যান্ডেড কস্ট (CD + RD + SD + C&F + বীমা) এবং রেয়াতযোগ্য করে (মূসক ৯.১ পর্ব-৪ এ আমদানি মূসক + এটি এবং ধারা ১২০ এআইটি) বিভক্ত করুন, পিও-জিআরএন-বিল ৩-ওয়ে ম্যাচসহ।',
+    ),
+    highlights: [
+      l('BoE duty separator: CD/RD/SD to IAS 2 stock vs. VAT/AT to Mushak 9.1', 'বিওই শুল্ক বিভাজন: আইএএস ২ মজুদে CD/RD/SD বনাম মূসক ৯.১ এ VAT/AT'),
+      l('PO -> GRN -> Supplier Bill 3-Way Match quantity & price tolerance guard', 'পিও -> জিআরএন -> সরবরাহকারী বিল ৩-ওয়ে ম্যাচ পরিমাণ ও মূল্য সহনশীলতা গার্ড'),
+      l('Multi-godown weighted-average valuation & Mushak 6.5 branch transfer', 'বহু-গুদাম ভারিত গড় মূল্যায়ন ও মূসক ৬.৫ শাখা স্থানান্তর'),
+    ],
+  },
+  {
+    number: '04',
+    tag: l('TREASURY & LIQUIDITY', 'ট্রেজারি ও তারল্য ব্যবস্থাপনা'),
+    title: l(
+      'Corporate Banking, MFS, Post-Dated Cheques & Imprest Float',
+      'কর্পোরেট ব্যাংকিং, এমএফএস, পোস্ট-ডেটেড চেক ও ইমপ্রেস্ট ফ্লোট',
+    ),
+    description: l(
+      'Reconcile commercial bank accounts and bKash/Nagad merchant wallets with 0.8%–1.85% settlement fee splitting, track Post-Dated Cheques (PDC) from receipt to clearance or dishonour reversal, and manage custodian imprest petty cash floats.',
+      'বাণিজ্যিক ব্যাংক এবং বিকাশ/নগদ মার্চেন্ট ওয়ালেট (০.৮%–১.৮৫% ফি বিভাজনসহ) সমন্বয় করুন, পোস্ট-ডেটেড চেক (পিডিসি) গ্রহণ থেকে নগদায়ন বা বাউন্স পর্যন্ত ট্র্যাক করুন এবং ইমপ্রেস্ট পেটি ক্যাশ ফ্লোট পরিচালনা করুন।',
+    ),
+    highlights: [
+      l('Automated bank & MFS statement matching with duplicate guard', 'ডুপ্লিকেট প্রতিরোধসহ স্বয়ংক্রিয় ব্যাংক ও এমএফএস স্টেটমেন্ট মিলকরণ'),
+      l('PDC maturity vault: Received -> Deposited -> Cleared / Bounced GL flow', 'পিডিসি ভল্ট: প্রাপ্ত -> জমাকৃত -> নগদায়িত / বাউন্সড জিএল প্রবাহ'),
+      l('Custodian imprest float caps, voucher disbursements & replenishment', 'কাস্টোডিয়ান ইমপ্রেস্ট ফ্লোট সীমা, ভাউচার ব্যয় ও পুনঃভরণ'),
+    ],
+  },
+  {
+    number: '05',
+    tag: l('BANGLADESH LABOUR ACT 2006', 'বাংলাদেশ শ্রম আইন ২০০৬'),
+    title: l(
+      'Statutory Payroll, Salary TDS & Section 234 WPPF 80:10:10',
+      'সংবিধিবদ্ধ পে-রোল, বেতন টিডিএস ও ধারা ২৩৪ ডব্লিউপিপিএফ ৮০:১০:১০',
+    ),
+    description: l(
+      'Process monthly payroll with Basic/HRA/Medical/Conveyance splits, PF, Gratuity and Festival Bonus accruals, employee Salary TDS deduction, and the 5% Workers Profit Participation Fund (WPPF) split 80:10:10 across Participatory, Welfare and Govt funds.',
+      'বেসিক/এইচআরএ/মেডিকেল/যাতায়াত বিভাজন, পিএফ, গ্র্যাচুইটি ও উৎসব বোনাস প্রভিশন, বেতন টিডিএস কর্তন এবং ৫% ডব্লিউপিপিএফ তহবিলের ৮০:১০:১০ অনুপাতে (অংশগ্রহণমূলক, কল্যাণ ও সরকারি তহবিল) বণ্টন পরিচালনা করুন।',
+    ),
+    highlights: [
+      l('Salary sheet with Basic, HRA, Medical, Conveyance, PF & Salary TDS', 'বেসিক, এইচআরএ, মেডিকেল, যাতায়াত, পিএফ ও বেতন টিডিএসসহ বেতন শিট'),
+      l('Section 234 5% WPPF provision split 80% : 10% : 10% automatically', 'ধারা ২৩৪ অনুযায়ী ৫% ডব্লিউপিপিএফ প্রভিশন স্বয়ংক্রিয় ৮০% : ১০% : ১০% বিভাজন'),
+      l('BEFTN bank advice & MFS salary disbursement batch preparation', 'বিইএফটিএন ব্যাংক অ্যাডভাইস ও এমএফএস বেতন বিতরণ ব্যাচ প্রস্তুতি'),
+    ],
+  },
+  {
+    number: '06',
+    tag: l('RJSC SCHEDULE XI & IAS/IFRS', 'আরজেএসসি তফসিল ১১ ও আইএএস/আইএফআরএস'),
+    title: l(
+      'Maker-Checker Close, SHA-256 Chain & 9-Tab CA Audit Pack',
+      'নির্মাতা-পরীক্ষক সমাপনী, SHA-256 চেইন ও ৯-ট্যাব সিএ অডিট প্যাক',
+    ),
+    description: l(
+      'Enforce segregation of duties on high-value postings and period locks, verify tamper-evident SHA-256 hash-chained journal records, and generate RJSC Schedule XI financial statements alongside a 9-Tab working-paper workbook for your external auditors.',
+      'উচ্চ-মূল্যের পোস্টিং ও সময়কাল লকে নির্মাতা-পরীক্ষক অনুমোদন প্রয়োগ করুন, অপরিবর্তনীয় SHA-256 হ্যাশ-চেইন যাচাই করুন এবং আরজেএসসি তফসিল ১১ আর্থিক বিবরণী ও ৯-ট্যাব সিএ অডিট ওয়ার্কবুক প্রস্তুত করুন।',
+    ),
+    highlights: [
+      l('RJSC Schedule XI Balance Sheet, P&L, IAS 7 Cash Flow & IAS 16 Fixed Assets', 'আরজেএসসি তফসিল ১১ ব্যালান্স শিট, লাভ-ক্ষতি, আইএএস ৭ নগদ প্রবাহ ও আইএএস ১৬ স্থায়ী সম্পদ'),
+      l('Tamper-evident SHA-256 cryptographic hash chain across posted journals', 'পোস্টকৃত জার্নাল জুড়ে অপরিবর্তনীয় SHA-256 ক্রিপ্টোগ্রাফিক হ্যাশ চেইন'),
+      l('1-Click 9-Tab CA Audit Pack export (TB, GL, AR/AP, VAT, WHT, Bank, FA)', '১-ক্লিকে ৯-ট্যাব সিএ অডিট প্যাক এক্সপোর্ট (টিবি, জিএল, এআর/এপি, ভ্যাট, ডব্লিউএইচটি, ব্যাংক, এফএ)'),
+    ],
+  },
+];
+
+export const statutoryCoverageMatrix: StatutoryMatrixRowCopy[] = [
+  {
+    code: 'Mushak 4.3',
+    authority: l('NBR VAT & SD Act 2012 · Rule 21', 'এনবিআর মূসক আইন ২০১২ · বিধি ২১'),
+    name: l('Input-Output Coefficient (BOM Price Declaration)', 'উপকরণ-উৎপাদ সহগ (মূল্য ঘোষণা ফরম)'),
+    scope: l(
+      'Raw material consumption norms, value addition breakdown, and >10% input cost variance alert.',
+      'কাঁচামাল ব্যবহারের আদর্শ মান, মূল্য সংযোজন বিশ্লেষণ এবং >১০% উপকরণ ব্যয় বিচ্যুতি সতর্কতা।',
+    ),
+    statusLabel: l('Working Draft & Alert', 'খসড়া ও সতর্কতা'),
+  },
+  {
+    code: 'Mushak 6.1',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(a)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(ক)'),
+    name: l('Purchase Register (Input Stock & Rebate Book)', 'ক্রয় হিসাব পুস্তক (উপকরণ মজুদ ও রেয়াত)'),
+    scope: l(
+      'Chronological local & import input purchases with opening/closing stock, supplier BIN, and rebatable VAT.',
+      'প্রারম্ভিক/সমাপনী মজুদ, সরবরাহকারীর বিআইএন এবং রেয়াতযোগ্য মূসকসহ স্থানীয় ও আমদানি ক্রয় খতিয়ান।',
+    ),
+    statusLabel: l('Derived from Bills/BoE', 'বিল/বিওই থেকে উদ্ভূত'),
+  },
+  {
+    code: 'Mushak 6.2',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(b)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(খ)'),
+    name: l('Sales Register (Finished Goods Output Book)', 'বিক্রয় হিসাব পুস্তক (উৎপাদিত পণ্য)'),
+    scope: l(
+      'Production output, buyer BIN/name, challan reference, assessable value, SD and output VAT.',
+      'উৎপাদন, ক্রেতার বিআইএন/নাম, চালান সূত্র, করযোগ্য মূল্য, সম্পূরক শুল্ক ও উৎপাদ মূসক।',
+    ),
+    statusLabel: l('Derived from Invoices', 'ইনভয়েস থেকে উদ্ভূত'),
+  },
+  {
+    code: 'Mushak 6.2.1',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(b-1)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(খ-১)'),
+    name: l('Combined Purchase-Sales Register (Commercial Traders)', 'ক্রয়-বিক্রয় হিসাব পুস্তক (বাণিজ্যিক আমদানিকারক/ট্রেডার)'),
+    scope: l(
+      'SKU-by-SKU commercial trading ledger linking purchase challan/BoE directly to sales challans.',
+      'ক্রয় চালান বা বিল অব এন্ট্রিকে সরাসরি বিক্রয় চালানের সাথে সংযুক্ত করে ট্রেডিং খতিয়ান।',
+    ),
+    statusLabel: l('Derived from SKU Moves', 'এসকেইউ প্রবাহ থেকে উদ্ভূত'),
+  },
+  {
+    code: 'Mushak 6.3',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(c)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(গ)'),
+    name: l('Tax Invoice (Kar Challanpatra)', 'কর চালানপত্র (মূসক ৬.৩)'),
+    scope: l(
+      '11-column statutory tax invoice with seller/buyer 13-digit BIN, vehicle no., SD/VAT breakdown & QR verification.',
+      'বিক্রেতা/ক্রেতার ১৩-সংখ্যার বিআইএন, যানবাহনের নম্বর, এসডি/মূসক বিভাজন ও কিউআর কোডসহ ১১-কলামের কর চালানপত্র।',
+    ),
+    statusLabel: l('Printable Draft', 'মুদ্রণযোগ্য খসড়া'),
+  },
+  {
+    code: 'Mushak 6.5',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(e)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(ঙ)'),
+    name: l('Central Unit to Branch Warehouse Transfer Challan', 'কেন্দ্রীয় ইউনিট হতে শাখা/গুদামে পণ্য স্থানান্তর চালান'),
+    scope: l(
+      'Inter-godown stock movement register without revenue recognition under central BIN registration.',
+      'কেন্দ্রীয় বিআইএন নিবন্ধনের অধীনে রাজস্ব স্বীকৃতি ছাড়াই আন্তঃগুদাম পণ্য স্থানান্তর চালান।',
+    ),
+    statusLabel: l('Branch Transfer Linked', 'শাখা স্থানান্তর সংযুক্ত'),
+  },
+  {
+    code: 'Mushak 6.6',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(f)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(চ)'),
+    name: l('Withholding VAT Certificate (Two-Stage VDS)', 'উৎসে কর কর্তন সনদপত্র (দ্বি-স্তরীয় ভিডিএস)'),
+    scope: l(
+      'Stage 1 accrues VDS Payable on supplier bill; Stage 2 unlocks certificate issue after TR-6 Treasury Challan deposit.',
+      '১ম ধাপে বিলে ভিডিএস দায় সৃষ্টি হয়; ২য় ধাপে টিআর-৬ ট্রেজারি চালান জমার পর সনদ ইস্যু আনলক হয়।',
+    ),
+    statusLabel: l('TR-6 Gated Unlock', 'টিআর-৬ চালান নিয়ন্ত্রিত'),
+  },
+  {
+    code: 'Mushak 6.7',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(g)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(ছ)'),
+    name: l('Credit Note (Decreasing Output VAT Adjustment)', 'ক্রেডিট নোট (হ্রাসকারী সমন্বয়)'),
+    scope: l(
+      'Sales return and price reduction note linked to original Mushak 6.3 challan; feeds Mushak 9.1 Part-5.',
+      'মূল মূসক ৬.৩ চালানের সাথে সংযুক্ত বিক্রয় ফেরত নোট; মূসক ৯.১ পর্ব-৫ এ স্বয়ংক্রিয় সমন্বয়।',
+    ),
+    statusLabel: l('Linked Reversal', 'সংযুক্ত সমন্বয়'),
+  },
+  {
+    code: 'Mushak 6.8',
+    authority: l('NBR VAT & SD Act 2012 · Rule 40(1)(h)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪০(১)(জ)'),
+    name: l('Debit Note (Purchase Return / Rebate Cancellation)', 'ডেবিট নোট (ক্রয় ফেরত ও বৃদ্ধিপ্রাপ্ত সমন্বয়)'),
+    scope: l(
+      'Purchase return note linked to supplier invoice/BoE; reverses input VAT credit on Mushak 9.1 Part-6.',
+      'সরবরাহকারী চালান/বিওই সংযুক্ত ক্রয় ফেরত নোট; মূসক ৯.১ পর্ব-৬ এ ইনপুট ভ্যাট রেয়াত সমন্বয়।',
+    ),
+    statusLabel: l('Linked Reversal', 'সংযুক্ত সমন্বয়'),
+  },
+  {
+    code: 'Mushak 6.10',
+    authority: l('NBR VAT & SD Act 2012 · Rule 42(1)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪২(১)'),
+    name: l('High-Value Purchase & Sales Statement (>BDT 2,00,000)', '২ (দুই) লক্ষ টাকার অধিক ক্রয়-বিক্রয় চালানপত্রের তথ্য'),
+    scope: l(
+      'Automatic extraction of all single invoices and bills above BDT 2,00,000 with counterparty BIN verification.',
+      '২,০০,০০০ টাকার অধিক প্রতিটি একক ক্রয় ও বিক্রয় চালানের স্বয়ংক্রিয় তালিকা ও বিআইএন যাচাই।',
+    ),
+    statusLabel: l('Auto-Filtered >2L', 'স্বয়ংক্রিয় >২ লাখ ফিল্টার'),
+  },
+  {
+    code: 'Mushak 9.1 (12-Part)',
+    authority: l('NBR VAT & SD Act 2012 · Rule 47(1)', 'এনবিআর মূসক আইন ২০১২ · বিধি ৪৭(১)'),
+    name: l('Monthly VAT & SD Return Working Schedule (Parts 1–12)', 'মাসিক মূসক ও সম্পূরক শুল্ক দাখিলপত্র (পর্ব ১–১২)'),
+    scope: l(
+      'Full 12-Part return compilation: Output VAT, Input Rebate, Increasing/Decreasing Adjustments, Treasury Deposits & Closing Balance.',
+      'সম্পূর্ণ ১২-পর্বের রিটার্ন সংকলন: উৎপাদ কর, উপকরণ রেয়াত, বৃদ্ধিকারী/হ্রাসকারী সমন্বয়, ট্রেজারি জমা ও সমাপনী জের।',
+    ),
+    statusLabel: l('12-Part Working Draft', '১২-পর্বের খসড়া'),
+  },
+  {
+    code: 'TR-6 Treasury Challan',
+    authority: l('Bangladesh Bank / Automated Challan (A-Challan)', 'বাংলাদেশ ব্যাংক / অটোমেটেড চালান (এ-চালান)'),
+    name: l('Treasury Deposit Challan Register (VAT, SD, VDS, TDS)', 'ট্রেজারি চালান রেজিস্টার (ভ্যাট, এসডি, ভিডিএস, টিডিএস)'),
+    scope: l(
+      'Economic code mapping (1/1133/...), bank/branch scroll tracking, and liability settlement for Mushak 9.1 Part-8 & 6.6 unlock.',
+      'ইকোনমিক কোড ম্যাপিং, ব্যাংক স্ক্রল ট্র্যাকিং এবং মূসক ৯.১ পর্ব-৮ ও মূসক ৬.৬ সনদ আনলকের দায় নিষ্পত্তি।',
+    ),
+    statusLabel: l('Settlement Ledger', 'নিষ্পত্তি খতিয়ান'),
+  },
+  {
+    code: 'ITA 2023 s.163 & s.177 WHT',
+    authority: l('Income Tax Act 2023 · Sections 55, 86–140, 163, 177', 'আয়কর আইন ২০২৩ · ধারা ৫৫, ৮৬–১৪০, ১৬৩, ১৭৭'),
+    name: l('Section 163 Minimum Tax & Corporate Withholding Engine', 'ধারা ১৬৩ ন্যূনতম কর ও কর্পোরেট উৎসে কর ইঞ্জিন'),
+    scope: l(
+      'Section 163 gross-receipt minimum tax floor vs. regular corporate tax, s.55 cash expense (>BDT 50k) disallowances, and 50% non-PSR penalty.',
+      'ধারা ১৬৩ ন্যূনতম কর বনাম নিয়মিত কর, ধারা ৫৫ নগদ ব্যয় (>৫০ হাজার টাকা) অগ্রহণযোগ্যতা এবং ৫০% পিএসআর জরিমানা।',
+    ),
+    statusLabel: l('Tax Provision & WHT', 'কর প্রভিশন ও উৎসে কর'),
+  },
+  {
+    code: 'Labour Act 2006 Payroll & WPPF',
+    authority: l('Bangladesh Labour Act 2006 · Section 234', 'বাংলাদেশ শ্রম আইন ২০০৬ · ধারা ২৩৪'),
+    name: l('Monthly Payroll, Festival Bonus, Gratuity & 5% WPPF (80:10:10)', 'মাসিক পে-রোল, উৎসব বোনাস, গ্র্যাচুইটি ও ৫% ডব্লিউপিপিএফ (৮০:১০:১০)'),
+    scope: l(
+      'Employee salary structure, Salary TDS, PF/Gratuity accruals, and 5% WPPF split 80% Participatory : 10% Welfare : 10% Govt Fund.',
+      'কর্মীদের বেতন কাঠামো, বেতন টিডিএস, পিএফ/গ্র্যাচুইটি এবং ৫% ডব্লিউপিপিএফ (৮০% অংশগ্রহণমূলক : ১০% কল্যাণ : ১০% সরকারি তহবিল)।',
+    ),
+    statusLabel: l('Payroll & Provision', 'পে-রোল ও প্রভিশন'),
+  },
+  {
+    code: 'RJSC Schedule XI & IAS 1/2/7/12/16',
+    authority: l('Companies Act 1994 · ICAB Adopted IAS/IFRS', 'কোম্পানি আইন ১৯৯৪ · আইসিএবি গৃহীত আইএএস/আইএফআরএস'),
+    name: l('Statutory Financial Statements & 9-Tab CA Audit Pack', 'সংবিধিবদ্ধ আর্থিক বিবরণী ও ৯-ট্যাব সিএ অডিট প্যাক'),
+    scope: l(
+      'Schedule XI Balance Sheet & P&L, IAS 7 Cash Flow, IAS 16 Fixed Asset & IAS 12 Deferred Tax schedules, plus SHA-256 hash-chained audit pack.',
+      'তফসিল ১১ ব্যালান্স শিট ও লাভ-ক্ষতি, আইএএস ৭ নগদ প্রবাহ, আইএএস ১৬ স্থায়ী সম্পদ ও আইএএস ১২ বিলম্বিত কর এবং SHA-256 হ্যাশ-চেইন অডিট প্যাক।',
+    ),
+    statusLabel: l('Unaudited Draft Pack', 'অনিরীক্ষিত খসড়া প্যাক'),
+  },
+];
 
 export const marketingCopy = {
   nav: {
@@ -56,19 +330,19 @@ export const marketingCopy = {
       'মাস শেষ করুন, আবার সব নতুন করে বানানো ছাড়াই।',
     ),
     subtitle: l(
-      'Fintuity keeps sales, purchases, VAT, banking and reports in one server-backed system. The invoice, the receipt and the report finally tell the same story.',
-      'ফিনটুইটি বিক্রয়, ক্রয়, ভ্যাট, ব্যাংকিং ও প্রতিবেদন এক সার্ভার-ভিত্তিক সিস্টেমে রাখে। ইনভয়েস, রসিদ ও প্রতিবেদন শেষ পর্যন্ত একই কথা বলে।',
+      'Fintuity keeps sales, purchases, VAT, banking, inventory, payroll provisions and reports in one server-backed system. The invoice, the receipt and the report finally tell the same story.',
+      'ফিনটুইটি বিক্রয়, ক্রয়, ভ্যাট, ব্যাংকিং, ইনভেন্টরি, পে-রোল প্রভিশন ও প্রতিবেদন এক সার্ভার-ভিত্তিক সিস্টেমে রাখে। ইনভয়েস, রসিদ ও প্রতিবেদন শেষ পর্যন্ত একই কথা বলে।',
     ),
     note: l(
-      'Start with one company. Sales, purchases, banking, VAT preparation, reporting and controlled close are ready. Payroll and statutory filing are not.',
-      'এক কোম্পানি দিয়ে শুরু করুন। বিক্রয়, ক্রয়, ব্যাংকিং, ভ্যাট প্রস্তুতি, প্রতিবেদন ও নিয়ন্ত্রিত সমাপনী প্রস্তুত। পে-রোল ও সংবিধিবদ্ধ ফাইলিং এখনো নেই।',
+      'Start with one company. Sales, purchases, banking, Mushak 4.3–9.1 preparation, ITA 2023 tax schedules, inventory and controlled close are ready. Statutory filing remains with your team.',
+      'এক কোম্পানি দিয়ে শুরু করুন। বিক্রয়, ক্রয়, ব্যাংকিং, মূসক ৪.৩–৯.১ প্রস্তুতি, আয়কর আইন ২০২৩ সিডিউল, ইনভেন্টরি ও নিয়ন্ত্রিত সমাপনী প্রস্তুত। সংবিধিবদ্ধ ফাইলিং আপনার টিমের হাতে থাকে।',
     ),
   },
   trust: [
     l('Built for BDT, lakh and crore', 'বিডিটি, লাখ ও কোটি জন্য তৈরি'),
     l('Bangla and English, properly', 'বাংলা ও ইংরেজি, যথাযথভাবে'),
     l('Server-checked permissions', 'সার্ভারে যাচাইকৃত অনুমতি'),
-    l('Corrections leave a trail', 'সংশোধনে থাকে অডিট ট্রেইল'),
+    l('SHA-256 hash-chained audit trail', 'SHA-256 হ্যাশ-চেইনযুক্ত অডিট ট্রেইল'),
   ],
   problem: {
     eyebrow: l('The problem', 'সমস্যাটি'),
@@ -132,50 +406,50 @@ export const marketingCopy = {
         details: [
           l('Draft, review and post with a tax and journal preview', 'কর ও জার্নাল প্রিভিউসহ খসড়া, পর্যালোচনা ও পোস্ট'),
           l('Partial and multiple receipts with allocation', 'আংশিক ও একাধিক রসিদ বরাদ্দ'),
-          l('Credit notes linked to the original invoice', 'মূল ইনভয়েসের সঙ্গে সংযুক্ত ক্রেডিট নোট'),
+          l('Credit notes (Mushak 6.7) linked to the original invoice', 'মূল ইনভয়েসের সঙ্গে সংযুক্ত ক্রেডিট নোট (মূসক ৬.৭)'),
           l('AR ageing and control-account proof', 'প্রাপ্য বয়স বিশ্লেষণ ও নিয়ন্ত্রণ হিসাবের প্রমাণ'),
         ],
       },
       {
         id: 'bill-to-payment',
-        title: l('Buy, pay, and keep withholding straight', 'কিনুন, পরিশোধ করুন, উৎসে কর ঠিক রাখুন'),
+        title: l('Buy, import, and keep withholding straight', 'কিনুন, আমদানি করুন, উৎসে কর ঠিক রাখুন'),
         description: l(
-          'Record a supplier bill or expense, keep input VAT and withholding facts, then pay partially or fully. Payables and the withholding queue update in the same transaction.',
-          'সরবরাহকারীর বিল বা খরচ লিখুন, ইনপুট ভ্যাট ও উৎসে করের তথ্য রাখুন, তারপর আংশিক বা সম্পূর্ণ পরিশোধ করুন। একই লেনদেনে প্রদেয় ও উৎসে করের তালিকা হালনাগাদ হয়।',
+          'Record a supplier bill or Custom House Bill of Entry, keep input VAT and ITA 2023 s.177 withholding facts, then pay partially or fully. Payables and the TR-6 withholding queue update in the same transaction.',
+          'সরবরাহকারীর বিল বা কাস্টম হাউস বিল অব এন্ট্রি লিখুন, ইনপুট ভ্যাট ও আয়কর আইন ২০২৩ ধারা ১৭৭ উৎসে করের তথ্য রাখুন, তারপর পরিশোধ করুন। একই লেনদেনে প্রদেয় ও টিআর-৬ তালিকা হালনাগাদ হয়।',
         ),
         details: [
-          l('Inventory or expense classification per line', 'প্রতি লাইনে ইনভেন্টরি বা খরচের শ্রেণি'),
-          l('Missing-TIN and withholding effects in the posted amount', 'পোস্টকৃত অঙ্কে টিআইএন অনুপস্থিতি ও উৎসে করের প্রভাব'),
-          l('Partial payments and AP ageing', 'আংশিক পরিশোধ ও প্রদেয় বয়স বিশ্লেষণ'),
-          l('Withholding liabilities linked to treasury challans', 'কোষাগার চালানের সঙ্গে সংযুক্ত উৎসে কর দায়'),
+          l('IAS 2 inventory or expense classification with BoE landed cost', 'বিওই ল্যান্ডেড কস্টসহ আইএএস ২ ইনভেন্টরি বা খরচের শ্রেণি'),
+          l('50% missing-TIN/PSR surcharge and withholding in the posted amount', 'পোস্টকৃত অঙ্কে ৫০% টিআইএন/পিএসআর জরিমানা ও উৎসে করের প্রভাব'),
+          l('PO -> GRN -> Bill 3-Way Match and AP ageing', 'পিও -> জিআরএন -> বিল ৩-ওয়ে ম্যাচ ও প্রদেয় বয়স বিশ্লেষণ'),
+          l('Two-Stage Mushak 6.6 VDS certificates linked to TR-6 challans', 'টিআর-৬ চালানের সঙ্গে সংযুক্ত দ্বি-স্তরীয় মূসক ৬.৬ ভিডিএস সনদ'),
         ],
       },
       {
         id: 'bank-to-book',
-        title: l('Match the bank without the spreadsheet', 'স্প্রেডশিট ছাড়াই ব্যাংক মিলান'),
+        title: l('Match bank, MFS, PDC and imprest without spreadsheets', 'স্প্রেডশিট ছাড়াই ব্যাংক, এমএফএস, পিডিসি ও ইমপ্রেস্ট মিলান'),
         description: l(
-          'Import a bank or MFS statement, match it against the ledger with duplicate protection, and sign off the reconciliation. A mismatch stays visible instead of becoming a plug.',
-          'ব্যাংক বা এমএফএস স্টেটমেন্ট আমদানি করুন, পুনরাবৃত্তি সুরক্ষাসহ লেজারের সঙ্গে মেলান, এবং সমন্বয়ে স্বাক্ষর করুন। অমিল লুকানো না করে দৃশ্যমান থাকে।',
+          'Import a bank or bKash/Nagad MFS statement, track Post-Dated Cheques through clearance, and sign off the reconciliation. A mismatch stays visible instead of becoming a plug.',
+          'ব্যাংক বা বিকাশ/নগদ এমএফএস স্টেটমেন্ট আমদানি করুন, পোস্ট-ডেটেড চেক নগদায়ন ট্র্যাক করুন এবং সমন্বয়ে স্বাক্ষর করুন। অমিল লুকানো না করে দৃশ্যমান থাকে।',
         ),
         details: [
-          l('CSV/XLSX statement import with error rows', 'ত্রুটিপূর্ণ সারিসহ সিএসভি/এক্সএলএসএক্স আমদানি'),
-          l('Amount, date and reference matching', 'অঙ্ক, তারিখ ও রেফারেন্স মিলিয়ে দেখা'),
-          l('Duplicate and double-match protection', 'পুনরাবৃত্তি ও দ্বৈত মিল প্রতিরোধ'),
+          l('CSV/XLSX statement import with MFS fee splitting', 'এমএফএস ফি বিভাজনসহ সিএসভি/এক্সএলএসএক্স স্টেটমেন্ট আমদানি'),
+          l('Post-Dated Cheque (PDC) maturity & bounce reversal flow', 'পোস্ট-ডেটেড চেক (পিডিসি) মেয়াদপূর্তি ও বাউন্স রিভার্সাল প্রবাহ'),
+          l('Custodian imprest petty cash float & replenishment control', 'কাস্টোডিয়ান ইমপ্রেস্ট পেটি ক্যাশ ফ্লোট ও পুনঃভরণ নিয়ন্ত্রণ'),
           l('Reviewed reconciliation sign-off', 'পর্যালোচিত সমন্বয় স্বাক্ষর'),
         ],
       },
       {
         id: 'close-with-evidence',
-        title: l('Close the month with evidence', 'প্রমাণসহ মাস শেষ করুন'),
+        title: l('Close the month with Maker-Checker & CA Audit Pack', 'নির্মাতা-পরীক্ষক ও সিএ অডিট প্যাকসহ মাস শেষ করুন'),
         description: l(
-          'Run control proofs, resolve exceptions, close and lock the period, then produce management reports from posted journals. Reopening needs permission, a reason and an audit record.',
-          'নিয়ন্ত্রণ প্রমাণ চালান, ব্যতিক্রম সমাধান করুন, সময়কাল বন্ধ ও লক করুন, তারপর পোস্টকৃত জার্নাল থেকে ব্যবস্থাপনা প্রতিবেদন তৈরি করুন। পুনরায় খুলতে অনুমতি, কারণ ও অডিট রেকর্ড লাগে।',
+          'Run control proofs, compute ITA 2023 s.163 minimum tax and Labour Act WPPF provisions, lock the period, and export the 9-Tab CA Audit Pack from SHA-256 hash-chained journals.',
+          'নিয়ন্ত্রণ প্রমাণ চালান, আয়কর ধারা ১৬৩ ন্যূনতম কর ও শ্রম আইন ডব্লিউপিপিএফ প্রভিশন গণনা করুন, সময়কাল লক করুন এবং SHA-256 হ্যাশ-চেইনযুক্ত জার্নাল থেকে ৯-ট্যাব সিএ অডিট প্যাক এক্সপোর্ট করুন।',
         ),
         details: [
-          l('Trial balance, balance sheet and ledger proof', 'রেওয়ামিল, ব্যালান্স শিট ও লেজার প্রমাণ'),
-          l('AR, AP, bank and VAT control proofs', 'প্রাপ্য, প্রদেয়, ব্যাংক ও ভ্যাট নিয়ন্ত্রণ প্রমাণ'),
+          l('RJSC Schedule XI Balance Sheet, P&L & IAS 7 Cash Flow', 'আরজেএসসি তফসিল ১১ ব্যালান্স শিট, লাভ-ক্ষতি ও আইএএস ৭ নগদ প্রবাহ'),
+          l('ITA 2023 s.163 minimum tax floor & Labour Act 5% WPPF 80:10:10', 'আয়কর ধারা ১৬৩ ন্যূনতম কর ও শ্রম আইন ৫% ডব্লিউপিপিএফ ৮০:১০:১০'),
           l('Maker-checker close approval and period lock', 'নির্মাতা-পরীক্ষক সমাপনী অনুমোদন ও সময়কাল লক'),
-          l('Append-only audit log with CSV export', 'সিএসভি এক্সপোর্টসহ কেবল-সংযোজনযোগ্য অডিট লগ'),
+          l('SHA-256 hash-chained audit log & 9-Tab CA Audit Pack export', 'SHA-256 হ্যাশ-চেইন অডিট লগ ও ৯-ট্যাব সিএ অডিট প্যাক এক্সপোর্ট'),
         ],
       },
     ] satisfies WorkflowCopy[],
@@ -193,7 +467,7 @@ export const marketingCopy = {
     ),
     reportsAlt: l(
       'Current Fintuity Accounting Suite management accounts screen marked unaudited, with period controls and control proofs.',
-      'বর্তমান লেজারভোল্ট ব্যবস্থাপনা হিসাব স্ক্রিন—অনিরীক্ষিত হিসেবে চিহ্নিত, সময়কাল নিয়ন্ত্রণ ও প্রমাণসহ।',
+      'বর্তমান ফিনটুইটি অ্যাকাউন্টিং স্যুট ব্যবস্থাপনা হিসাব স্ক্রিন—অনিরীক্ষিত হিসেবে চিহ্নিত, সময়কাল নিয়ন্ত্রণ ও প্রমাণসহ।',
     ),
     salesCaption: l(
       'Line-level tax, document totals and control evidence from a posted sales invoice.',
@@ -208,50 +482,50 @@ export const marketingCopy = {
     eyebrow: l("What's included", 'যা অন্তর্ভুক্ত'),
     title: l('Everything the finance team needs to close.', 'হিসাব বন্ধ করতে ফাইন্যান্স টিমের যা যা দরকার।'),
     intro: l(
-      "These are the workflows in the current release. No half-finished module pretending to be live, and no fake filing button.",
-      'এগুলো বর্তমান সংস্করণের কর্মপ্রবাহ। অসম্পূর্ণ মডিউল চালু বলে দেখানো হয় না, কোনো ভুয়া ফাইলিং বোতামও নেই।',
+      'These are the six enterprise pillars in the current architecture. No half-finished module pretending to be live, and no fake filing button.',
+      'এগুলো বর্তমান আর্কিটেকচারের ছয়টি মূল স্তম্ভ। অসম্পূর্ণ মডিউল চালু বলে দেখানো হয় না, কোনো ভুয়া ফাইলিং বোতামও নেই।',
     ),
     items: [
       {
-        title: l('One ledger everyone trusts', 'সবাই যে লেজারে ভরসা করে'),
+        title: l('NBR Mushak 4.3–9.1 statutory suite', 'এনবিআর মূসক ৪.৩–৯.১ সংবিধিবদ্ধ স্যুট'),
         description: l(
-          'Double-entry journals, a trial balance and linked reversals. Once an entry is posted, it stays put.',
-          'দ্বৈত-এন্ট্রি জার্নাল, রেওয়ামিল ও সংযুক্ত বিপরীত এন্ট্রি। একবার পোস্ট হলে এন্ট্রি আর বদলায় না।',
+          'Mushak 4.3 BOM coefficients, 6.1/6.2/6.2.1 registers, 6.3 challans, 6.5 transfers, Two-Stage 6.6 VDS, 6.7/6.8 notes, 6.10 (>2L) and 12-Part 9.1 drafts.',
+          'মূসক ৪.৩ সহগ, ৬.১/৬.২/৬.২.১ পুস্তক, ৬.৩ চালান, ৬.৫ স্থানান্তর, দ্বি-স্তরীয় ৬.৬ ভিডিএস, ৬.৭/৬.৮ নোট, ৬.১০ (>২ লাখ) ও ১২-পর্বের ৯.১ খসড়া।',
         ),
       },
       {
-        title: l('Sell, collect, and see who owes you', 'বিক্রি করুন, আদায় করুন, বাকি দেখুন'),
+        title: l('ITA 2023 s.163 minimum tax & s.177 WHT', 'আয়কর আইন ২০২৩ ধারা ১৬৩ ন্যূনতম কর ও ধারা ১৭৭ উৎসে কর'),
         description: l(
-          'Invoices, credit notes, customer receipts and ageing — with the receivable control proved to the ledger.',
-          'ইনভয়েস, ক্রেডিট নোট, গ্রাহক রসিদ ও বয়স বিশ্লেষণ—লেজারের সঙ্গে প্রাপ্য নিয়ন্ত্রণ মিলিয়ে দেখানো হয়।',
+          'Regular tax vs. Section 163 minimum tax floor, Section 55 cash disallowance (>BDT 50,000), 50% missing-PSR surcharge and TR-6 challans.',
+          'নিয়মিত কর বনাম ধারা ১৬৩ ন্যূনতম কর, ধারা ৫৫ নগদ ব্যয় (>৫০,০০০ টাকা) অগ্রহণযোগ্যতা, ৫০% পিএসআর জরিমানা ও টিআর-৬ চালান।',
         ),
       },
       {
-        title: l('Buy, pay, and keep withholding straight', 'কিনুন, পরিশোধ করুন, উৎসে কর ঠিক রাখুন'),
+        title: l('IAS 2 perpetual inventory & Import BoE landed cost', 'আইএএস ২ পারপেচুয়াল ইনভেন্টরি ও আমদানি বিওই ল্যান্ডেড কস্ট'),
         description: l(
-          'Supplier bills, expense vouchers, payments, withholding records and payables ageing.',
-          'সরবরাহকারীর বিল, খরচ ভাউচার, পরিশোধ, উৎসে কর রেকর্ড ও প্রদেয় বয়স বিশ্লেষণ।',
+          'Custom House BoE CD/RD/SD capitalized into stock while Import VAT/AT flow to Mushak 9.1 Part-4, with PO-GRN-Bill 3-Way Match.',
+          'কাস্টম হাউস বিওই-এর CD/RD/SD মজুদে মূলধনীকরণ এবং আমদানি ভ্যাট/এটি মূসক ৯.১ পর্ব-৪ এ প্রবাহ, পিও-জিআরএন-বিল ৩-ওয়ে ম্যাচসহ।',
         ),
       },
       {
-        title: l('Match the bank without the spreadsheet', 'স্প্রেডশিট ছাড়াই ব্যাংক মিলান'),
+        title: l('Banking, MFS, PDC & imprest treasury', 'ব্যাংকিং, এমএফএস, পিডিসি ও ইমপ্রেস্ট ট্রেজারি'),
         description: l(
-          'Import statements, match transactions, move money between accounts and sign off the reconciliation.',
-          'স্টেটমেন্ট আমদানি করুন, লেনদেন মিলান, হিসাবের মধ্যে টাকা সরান এবং সমন্বয়ে স্বাক্ষর করুন।',
+          'Bank and bKash/Nagad reconciliation, Post-Dated Cheque maturity vault, and custodian imprest petty cash float replenishment.',
+          'ব্যাংক ও বিকাশ/নগদ সমন্বয়, পোস্ট-ডেটেড চেক মেয়াদপূর্তি ভল্ট এবং কাস্টোডিয়ান ইমপ্রেস্ট পেটি ক্যাশ ফ্লোট পুনঃভরণ।',
         ),
       },
       {
-        title: l('Prepare VAT from what was actually posted', 'যা সত্যিই পোস্ট হয়েছে তা থেকেই ভ্যাট প্রস্তুত করুন'),
+        title: l('Labour Act 2006 payroll & WPPF 80:10:10', 'শ্রম আইন ২০০৬ পে-রোল ও ডব্লিউপিপিএফ ৮০:১০:১০'),
         description: l(
-          'Sales and purchase registers, draft VAT 9.1, VDS/TDS liabilities and treasury challans.',
-          'বিক্রয় ও ক্রয় রেজিস্টার, খসড়া ভ্যাট ৯.১, ভিডিএস/টিডিএস দায় ও কোষাগার চালান।',
+          'Monthly salary sheet, Festival Bonus, Gratuity, Salary TDS and Section 234 5% WPPF split 80:10:10 across statutory funds.',
+          'মাসিক বেতন শিট, উৎসব বোনাস, গ্র্যাচুইটি, বেতন টিডিএস এবং ধারা ২৩৪ অনুযায়ী ৫% ডব্লিউপিপিএফ ৮০:১০:১০ অনুপাতে বণ্টন।',
         ),
       },
       {
-        title: l('Close with evidence, not a plug', 'সমন্বয় নয়, প্রমাণসহ সমাপনী'),
+        title: l('Maker-Checker close, SHA-256 chain & 9-Tab CA Audit Pack', 'নির্মাতা-পরীক্ষক সমাপনী, SHA-256 চেইন ও ৯-ট্যাব সিএ অডিট প্যাক'),
         description: l(
-          'Management statements, control proofs, a controlled close and an exportable audit trail.',
-          'ব্যবস্থাপনা বিবরণী, নিয়ন্ত্রণ প্রমাণ, নিয়ন্ত্রিত সমাপনী ও এক্সপোর্টযোগ্য অডিট ট্রেইল।',
+          'RJSC Schedule XI statements, IAS 16/IAS 12 schedules, tamper-evident SHA-256 journal chain and 9-Tab CA Audit Pack export.',
+          'আরজেএসসি তফসিল ১১ বিবরণী, আইএএস ১৬/আইএএস ১২ সিডিউল, অপরিবর্তনীয় SHA-256 জার্নাল চেইন ও ৯-ট্যাব সিএ অডিট প্যাক এক্সপোর্ট।',
         ),
       },
     ] satisfies CapabilityCopy[],
@@ -260,8 +534,8 @@ export const marketingCopy = {
     eyebrow: l('Built for Bangladesh', 'বাংলাদেশের জন্য তৈরি'),
     title: l('Made for the way Bangladesh does finance.', 'বাংলাদেশ যেভাবে হিসাব করে, তার জন্যই তৈরি।'),
     intro: l(
-      'BDT, Bangla and English, BIN/TIN, Mushak register preparation and local bank/MFS reconciliation are part of the product — not a translation layer bolted on later.',
-      'বিডিটি, বাংলা ও ইংরেজি, বিআইএন/টিআইএন, মূসক রেজিস্টার প্রস্তুতি এবং স্থানীয় ব্যাংক/এমএফএস সমন্বয়—সবই পণ্যের অংশ, পরে জোড়া দেওয়া অনুবাদ নয়।',
+      'BDT, Bangla and English, BIN/TIN, Mushak register preparation, ITA 2023 tax schedules and local bank/MFS reconciliation are part of the product — not a translation layer bolted on later.',
+      'বিডিটি, বাংলা ও ইংরেজি, বিআইএন/টিআইএন, মূসক রেজিস্টার প্রস্তুতি, আয়কর আইন ২০২৩ সিডিউল এবং স্থানীয় ব্যাংক/এমএফএস সমন্বয়—সবই পণ্যের অংশ, পরে জোড়া দেওয়া অনুবাদ নয়।',
     ),
     items: [
       {
@@ -279,24 +553,24 @@ export const marketingCopy = {
         ),
       },
       {
-        title: l('BIN and TIN fields', 'বিআইএন ও টিআইএন ফিল্ড'),
+        title: l('BIN, TIN and PSR fields', 'বিআইএন, টিআইএন ও পিএসআর ফিল্ড'),
         description: l(
-          'Capture and format-check party tax identifiers. These checks are not a statutory validation service.',
-          'পক্ষের কর শনাক্তকরণ নম্বর লিখুন ও ফরম্যাট যাচাই করুন। এটি সংবিধিবদ্ধ যাচাই সেবা নয়।',
+          'Capture 13-digit e-BIN, 12-digit e-TIN and PSR status to enforce Section 177 withholding surcharges. Format checks are not a statutory validation service.',
+          '১৩-সংখ্যার ই-বিআইএন, ১২-সংখ্যার ই-টিআইএন ও পিএসআর তথ্য সংরক্ষণ করুন। এই ফরম্যাট যাচাই সংবিধিবদ্ধ যাচাই সেবা নয়।',
         ),
       },
       {
-        title: l('Mushak preparation', 'মূসক প্রস্তুতি'),
+        title: l('Mushak 4.3–9.1 preparation', 'মূসক ৪.৩–৯.১ প্রস্তুতি'),
         description: l(
-          'Sales and purchase registers and a draft VAT 9.1 schedule are derived from posted transactions.',
-          'বিক্রয় ও ক্রয় রেজিস্টার এবং খসড়া ভ্যাট ৯.১ সিডিউল পোস্টকৃত লেনদেন থেকে তৈরি হয়।',
+          'Mushak 4.3, 6.1, 6.2, 6.2.1, 6.3, 6.5, 6.6, 6.7, 6.8, 6.10 registers and a 12-Part draft VAT 9.1 schedule are derived from posted transactions.',
+          'মূসক ৪.৩, ৬.১, ৬.২, ৬.২.১, ৬.৩, ৬.৫, ৬.৬, ৬.৭, ৬.৮, ৬.১০ রেজিস্টার এবং ১২-পর্বের খসড়া ভ্যাট ৯.১ সিডিউল পোস্টকৃত লেনদেন থেকে তৈরি হয়।',
         ),
       },
       {
-        title: l('Local banking and MFS', 'স্থানীয় ব্যাংকিং ও এমএফএস'),
+        title: l('Local banking, MFS and PDC', 'স্থানীয় ব্যাংকিং, এমএফএস ও পিডিসি'),
         description: l(
-          'Import statements, match transactions and sign off reconciliations for bank, cash and MFS accounts.',
-          'ব্যাংক, নগদ ও এমএফএস অ্যাকাউন্টের স্টেটমেন্ট আমদানি, লেনদেন মিলকরণ ও সমন্বয়ে স্বাক্ষর করুন।',
+          'Import statements, match transactions, track Post-Dated Cheques and sign off reconciliations for bank, cash and MFS accounts.',
+          'ব্যাংক, নগদ ও এমএফএস অ্যাকাউন্টের স্টেটমেন্ট আমদানি, লেনদেন মিলকরণ, পোস্ট-ডেটেড চেক ট্র্যাকিং ও সমন্বয়ে স্বাক্ষর করুন।',
         ),
       },
       {
@@ -349,10 +623,10 @@ export const marketingCopy = {
         ),
       },
       {
-        title: l('Append-only audit log', 'কেবল-সংযোজনযোগ্য অডিট লগ'),
+        title: l('SHA-256 append-only audit log', 'SHA-256 কেবল-সংযোজনযোগ্য অডিট লগ'),
         description: l(
-          'Material actions record the actor, session, request and before/after values. The log is queryable and exportable.',
-          'গুরুত্বপূর্ণ কাজে ব্যবহারকারী, সেশন, অনুরোধ ও আগের/পরের মান সংরক্ষিত হয়। লগ অনুসন্ধান ও এক্সপোর্ট করা যায়।',
+          'Material actions record actor, session, request, before/after values and a cryptographic SHA-256 chain link. The log is queryable and exportable.',
+          'গুরুত্বপূর্ণ কাজে ব্যবহারকারী, সেশন, অনুরোধ, আগের/পরের মান এবং SHA-256 হ্যাশ চেইন সংরক্ষিত হয়। লগ অনুসন্ধান ও এক্সপোর্ট করা যায়।',
         ),
       },
       {
@@ -368,30 +642,30 @@ export const marketingCopy = {
     eyebrow: l('Who it is for', 'কাদের জন্য'),
     title: l('Built for the finance team that has to close the books.', 'যে ফাইন্যান্স টিমকে হিসাব বন্ধ করতে হয়, তাদের জন্য।'),
     intro: l(
-      'Designed for small and medium finance teams. Group consolidation and a practice-wide client cockpit are not part of the first release.',
-      'ছোট ও মাঝারি ফাইন্যান্স টিমের জন্য তৈরি। গ্রুপ কনসোলিডেশন ও সম্পূর্ণ প্র্যাকটিস ক্লায়েন্ট ককপিট প্রথম সংস্করণে নেই।',
+      'Designed for commercial importers, manufacturers, service enterprises and multi-branch finance teams across Bangladesh.',
+      'বাংলাদেশের বাণিজ্যিক আমদানিকারক, উৎপাদনকারী, সেবা প্রতিষ্ঠান ও বহু-শাখা ফাইন্যান্স টিমের জন্য তৈরি।',
     ),
     items: [
       {
-        title: l('Trading companies', 'বাণিজ্যিক প্রতিষ্ঠান'),
-        description: l('Invoices, bills, stock, receivables, payables and VAT registers in one flow.', 'ইনভয়েস, বিল, স্টক, প্রাপ্য, প্রদেয় ও ভ্যাট রেজিস্টার এক প্রবাহে।'),
+        title: l('Commercial importers & traders', 'বাণিজ্যিক আমদানিকারক ও ট্রেডার'),
+        description: l('Import BoE landed cost, Mushak 6.2.1 trading register, 6.3 challans and receivables in one flow.', 'আমদানি বিওই ল্যান্ডেড কস্ট, মূসক ৬.২.১ ট্রেডিং পুস্তক, ৬.৩ চালান ও প্রাপ্য এক প্রবাহে।'),
       },
       {
-        title: l('Service firms', 'সেবা প্রতিষ্ঠান'),
-        description: l('Expense vouchers, client receipts and withholding without inventory overhead.', 'ইনভেন্টরি ছাড়াই খরচ ভাউচার, ক্লায়েন্ট রসিদ ও উৎসে কর।'),
+        title: l('Service & engineering firms', 'সেবা ও প্রকৌশল প্রতিষ্ঠান'),
+        description: l('Milestone billing, client VDS reconciliation, expense vouchers and ITA 2023 s.177 WHT.', 'মাইলস্টোন বিলিং, গ্রাহক ভিডিএস সমন্বয়, খরচ ভাউচার ও আয়কর ধারা ১৭৭ উৎসে কর।'),
       },
       {
-        title: l('Light manufacturing', 'হালকা উৎপাদন'),
-        description: l('Stock receipts, issues and weighted-average valuation linked to the ledger.', 'লেজারের সঙ্গে সংযুক্ত স্টক গ্রহণ, ইস্যু ও ভারিত গড় মূল্যায়ন।'),
+        title: l('Manufacturing enterprises', 'উৎপাদনকারী প্রতিষ্ঠান'),
+        description: l('Mushak 4.3 BOM coefficients, 6.1/6.2 registers, IAS 2 weighted-average valuation and WPPF 80:10:10.', 'মূসক ৪.৩ সহগ, ৬.১/৬.২ পুস্তক, আইএএস ২ ভারিত গড় মূল্যায়ন ও ডব্লিউপিপিএফ ৮০:১০:১০।'),
       },
       {
         title: l('Finance teams of 10–500', '১০–৫০০ জনের ফাইন্যান্স টিম'),
-        description: l('Role-scoped access for owners, controllers, accountants, operators and auditors.', 'মালিক, নিয়ন্ত্রক, হিসাবরক্ষক, অপারেটর ও অডিটরের জন্য ভূমিকা-ভিত্তিক প্রবেশ।'),
+        description: l('Role-scoped access for owners, CFOs, controllers, accountants, operators and external auditors.', 'মালিক, সিএফও, নিয়ন্ত্রক, হিসাবরক্ষক, অপারেটর ও বহিস্থ অডিটরের জন্য ভূমিকা-ভিত্তিক প্রবেশ।'),
       },
     ],
     later: l(
-      'Accounting practices and group finance teams are on the roadmap, not in this release.',
-      'অ্যাকাউন্টিং প্র্যাকটিস ও গ্রুপ ফাইন্যান্স টিম রোডম্যাপে আছে, এই সংস্করণে নেই।',
+      'Direct NBR API e-filing submission remains manual until official taxpayer portal APIs are opened; working drafts export cleanly.',
+      'সরকারি পোর্টাল এপিআই উন্মুক্ত না হওয়া পর্যন্ত এনবিআর-এ সরাসরি ই-ফাইলিং ম্যানুয়াল থাকে; খসড়া সিডিউল সহজে এক্সপোর্ট করা যায়।',
     ),
   },
   onboarding: {
@@ -400,7 +674,7 @@ export const marketingCopy = {
     steps: [
       {
         title: l('Set up the company', 'কোম্পানি সেট আপ'),
-        description: l('Legal identity, fiscal year, chart of accounts and bank or MFS accounts.', 'আইনি পরিচয়, অর্থবছর, হিসাবের তালিকা এবং ব্যাংক বা এমএফএস অ্যাকাউন্ট।'),
+        description: l('Legal identity, 13-digit BIN, 12-digit TIN, July–June fiscal year, chart of accounts and bank/MFS accounts.', 'আইনি পরিচয়, ১৩-সংখ্যার বিআইএন, ১২-সংখ্যার টিআইএন, জুলাই–জুন অর্থবছর, হিসাবের তালিকা এবং ব্যাংক/এমএফএস অ্যাকাউন্ট।'),
       },
       {
         title: l('Bring the opening position', 'প্রারম্ভিক অবস্থান আনুন'),
@@ -416,8 +690,8 @@ export const marketingCopy = {
       {
         title: l('Turn on the workflow', 'কর্মপ্রবাহ চালু করুন'),
         description: l(
-          'Start with sales, purchases, banking, VAT and reports. Add the next workspace when the team is ready.',
-          'বিক্রয়, ক্রয়, ব্যাংকিং, ভ্যাট ও প্রতিবেদন দিয়ে শুরু করুন। টিম প্রস্তুত হলে পরের ওয়ার্কস্পেস যোগ করুন।',
+          'Start with sales, purchases, banking, Mushak 4.3–9.1, ITA 2023 tax and reports. Close each month with control proofs.',
+          'বিক্রয়, ক্রয়, ব্যাংকিং, মূসক ৪.৩–৯.১, আয়কর ২০২৩ ও প্রতিবেদন দিয়ে শুরু করুন। নিয়ন্ত্রণ প্রমাণসহ প্রতি মাস শেষ করুন।',
         ),
       },
     ],
@@ -475,22 +749,22 @@ export const marketingCopy = {
       {
         question: l('Does it file VAT returns?', 'এটি কি ভ্যাট রিটার্ন দাখিল করে?'),
         answer: l(
-          'No. It prepares VAT registers and a draft 9.1 schedule from posted transactions. Filing, verification and professional sign-off remain with your team.',
-          'না। এটি পোস্টকৃত লেনদেন থেকে ভ্যাট রেজিস্টার ও খসড়া ৯.১ সিডিউল তৈরি করে। দাখিল, যাচাই ও পেশাদার স্বাক্ষর আপনার টিমের কাছে থাকে।',
+          'No. It prepares Mushak 4.3–6.10 registers and a 12-Part draft 9.1 schedule from posted transactions. Filing, verification and professional sign-off remain with your team.',
+          'না। এটি পোস্টকৃত লেনদেন থেকে মূসক ৪.৩–৬.১০ রেজিস্টার ও ১২-পর্বের খসড়া ৯.১ সিডিউল তৈরি করে। দাখিল, যাচাই ও পেশাদার স্বাক্ষর আপনার টিমের কাছে থাকে।',
         ),
       },
       {
-        question: l('Can we import our chart of accounts?', 'আমরা কি হিসাবের তালিকা আমদানি করতে পারি?'),
+        question: l('How does Fintuity handle Import Bills of Entry and ITA 2023 Section 163?', 'ফিনটুইটি কীভাবে আমদানি বিল অব এন্ট্রি এবং আয়কর আইন ২০২৩-এর ধারা ১৬৩ পরিচালনা করে?'),
         answer: l(
-          'Yes, as CSV or XLSX with validation. Opening balances are prepared as a balanced batch and posted once through the ledger.',
-          'হ্যাঁ, যাচাইসহ সিএসভি বা এক্সএলএসএক্স হিসেবে। প্রারম্ভিক ব্যালেন্স সুষম ব্যাচ হিসেবে প্রস্তুত হয়ে একবার লেজারে পোস্ট হয়।',
+          'Import BoE assessments split non-rebatable duties (CD, RD, SD) into IAS 2 inventory landed cost while routing Import VAT and AT to Mushak 9.1 Part-4 and AIT to Section 163 credit schedules.',
+          'আমদানি বিওই শুল্কের CD, RD ও SD আইএএস ২ ইনভেন্টরি ল্যান্ডেড কস্টে যুক্ত হয় এবং আমদানি ভ্যাট ও এটি মূসক ৯.১ পর্ব-৪ এ ও এআইটি ধারা ১৬৩ ক্রেডিট সিডিউলে প্রবাহিত হয়।',
         ),
       },
       {
-        question: l('Can we export our data?', 'আমরা কি আমাদের তথ্য এক্সপোর্ট করতে পারি?'),
+        question: l('Can we export our data and CA Audit Pack?', 'আমরা কি আমাদের তথ্য এবং সিএ অডিট প্যাক এক্সপোর্ট করতে পারি?'),
         answer: l(
-          'Yes. Reports and registers export to CSV/XLSX; the audit log exports to CSV. A complete self-service backup/restore is not yet available.',
-          'হ্যাঁ। প্রতিবেদন ও রেজিস্টার সিএসভি/এক্সএলএসএক্সে, অডিট লগ সিএসভিতে এক্সপোর্ট হয়। সম্পূর্ণ স্ব-পরিষেবা ব্যাকআপ/রিস্টোর এখনো নেই।',
+          'Yes. Reports, Mushak registers and the 9-Tab CA Audit Pack export to CSV/XLSX; the SHA-256 hash-chained audit log exports to CSV.',
+          'হ্যাঁ। প্রতিবেদন, মূসক রেজিস্টার এবং ৯-ট্যাব সিএ অডিট প্যাক সিএসভি/এক্সএলএসএক্সে এবং SHA-256 হ্যাশ-চেইন অডিট লগ সিএসভিতে এক্সপোর্ট হয়।',
         ),
       },
       {
@@ -498,20 +772,6 @@ export const marketingCopy = {
         answer: l(
           'No. Fintuity Accounting Suite has not commissioned an audit or certification. It prepares records; it does not provide an audit opinion.',
           'না। ফিনটুইটি অ্যাকাউন্টিং স্যুট কোনো অডিট বা সার্টিফিকেশন করায়নি। এটি রেকর্ড প্রস্তুত করে; অডিট মতামত দেয় না।',
-        ),
-      },
-      {
-        question: l('What is not in this release?', 'এই সংস্করণে কী নেই?'),
-        answer: l(
-          'Payroll, fixed assets, direct NBR filing integrations and group consolidation are not in the first release. Demo-only workspaces are labelled and never presented as live.',
-          'পে-রোল, স্থায়ী সম্পদ, এনবিআর-এ সরাসরি ফাইলিং ও গ্রুপ কনসোলিডেশন প্রথম সংস্করণে নেই। শুধু-ডেমো ওয়ার্কস্পেস চিহ্নিত এবং কখনো চালু হিসেবে দেখানো হয় না।',
-        ),
-      },
-      {
-        question: l('How are backups handled?', 'ব্যাকআপ কীভাবে পরিচালিত হয়?'),
-        answer: l(
-          'Company data is stored in PostgreSQL. The hosting operator must configure and test database backups. A self-service backup/restore screen is not yet available.',
-          'কোম্পানির তথ্য পোস্টগ্রেসকিউএলে সংরক্ষিত। হোস্টিং অপারেটরকে ডেটাবেস ব্যাকআপ কনফিগার ও পরীক্ষা করতে হবে। স্ব-পরিষেবা ব্যাকআপ/রিস্টোর স্ক্রিন এখনো নেই।',
         ),
       },
     ] satisfies FaqCopy[],

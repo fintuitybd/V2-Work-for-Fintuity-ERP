@@ -16,11 +16,12 @@ import { TrialBalancePanel } from './TrialBalancePanel';
 import { PeriodsPanel } from './PeriodsPanel';
 import { OpeningBalancesPanel } from './OpeningBalancesPanel';
 import { FixedAssetsPanel } from './FixedAssetsPanel';
+import { RecurringJournalsPanel } from './RecurringJournalsPanel';
 import { GuidedBannerCard } from '../../components/ui/GuidedBannerCard';
 import { formatDate, PoishaText, StatusChip } from './ledgerUi';
 
-type TabKey = 'JOURNALS' | 'NEW' | 'TRIAL_BALANCE' | 'FIXED_ASSETS' | 'PERIODS' | 'OPENING';
-const TAB_KEYS: readonly TabKey[] = ['JOURNALS', 'NEW', 'TRIAL_BALANCE', 'FIXED_ASSETS', 'PERIODS', 'OPENING'];
+type TabKey = 'JOURNALS' | 'NEW' | 'TRIAL_BALANCE' | 'RECURRING' | 'FIXED_ASSETS' | 'PERIODS' | 'OPENING';
+const TAB_KEYS: readonly TabKey[] = ['JOURNALS', 'NEW', 'TRIAL_BALANCE', 'RECURRING', 'FIXED_ASSETS', 'PERIODS', 'OPENING'];
 
 function tabFromQuery(value: string | null): TabKey | null {
   return value && (TAB_KEYS as readonly string[]).includes(value) ? (value as TabKey) : null;
@@ -30,6 +31,7 @@ const TAB_META: Array<{ key: TabKey; en: string; bn: string; icon: typeof BookOp
   { key: 'JOURNALS', en: 'Journals', bn: 'জার্নাল', icon: BookOpen, permission: 'VIEW_REPORTS' },
   { key: 'NEW', en: 'New journal', bn: 'নতুন জার্নাল', icon: FilePlus2, permission: 'POST_TO_GL' },
   { key: 'TRIAL_BALANCE', en: 'Trial balance', bn: 'রেওয়ামিল', icon: Scale, permission: 'VIEW_REPORTS' },
+  { key: 'RECURRING', en: 'Recurring & accruals', bn: 'পৌনঃপুনিক ও বকেয়া', icon: CalendarClock, permission: 'VIEW_REPORTS' },
   { key: 'FIXED_ASSETS', en: 'Fixed assets', bn: 'স্থায়ী সম্পদ', icon: Building2, permission: 'VIEW_REPORTS' },
   { key: 'PERIODS', en: 'Periods', bn: 'হিসাবকাল', icon: CalendarClock },
   { key: 'OPENING', en: 'Opening balances', bn: 'উদ্বোধনী ব্যালেন্স', icon: Landmark },
@@ -520,6 +522,17 @@ export default function LedgerPage() {
           companyId={companyId}
           accounts={accounts}
           periods={periods}
+          canPost={canPost}
+          refreshToken={refreshToken}
+          onOpenJournal={openJournal}
+          onChanged={(message) => refresh(message)}
+        />
+      ) : null}
+
+      {tab === 'RECURRING' ? (
+        <RecurringJournalsPanel
+          companyId={companyId}
+          accounts={accounts}
           canPost={canPost}
           refreshToken={refreshToken}
           onOpenJournal={openJournal}

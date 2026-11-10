@@ -8,7 +8,7 @@
 //
 // Statutory citations are decision support only and remain marked [VERIFY] in Rule Pack bd-2026-v1.
 
-import { addDays, applyRateBps, bdtToPoisha, isoNow, periodCodeOf } from '../money';
+import { addDays, applyRateBps, bdtToPoisha, isoNow } from '../money';
 import type {
   Account,
   AccountingPeriod,
@@ -28,12 +28,9 @@ import type {
   Party,
   PayrollLine,
   SourceModule,
-  TaxCategory,
-  TdsNature,
   TenantEntity,
   VdsCertificate,
   CommercialDocType,
-  PaymentMethod,
   DocumentLifecycleStatus,
   InventoryItem,
 } from '../types';
@@ -1172,7 +1169,6 @@ export function createSeedDataset(personaKey: TenantEntity['persona_key'] = 'APE
   // statuses in the dataset. This never bypasses the runtime posting rule.
   const seedPostingPeriods = ACCOUNTING_PERIODS.map((period) => ({ ...period, status: 'OPEN' as const }));
   const ledger = new SeedLedger(seedPostingPeriods, ACCOUNTS);
-  const binUnit = tenant.bin_units[0]?.id ?? 'BU-DHK';
   const costOf = (percentBps: number, base: bigint): bigint => applyRateBps(base, percentBps);
 
   // ---- 1. Opening balances (JE-2026-07-0001) ------------------------------------------------
@@ -1308,7 +1304,7 @@ export function createSeedDataset(personaKey: TenantEntity['persona_key'] = 'APE
   );
 
   // Purchase 1 — registered 13-digit BIN + 12-digit e-TIN, rebate eligible
-  const padmaPurchase = ledger.postDoc(
+  ledger.postDoc(
     {
       doc_type: 'PURCHASE_BILL',
       doc_number: 'PB-2026-09-0111',

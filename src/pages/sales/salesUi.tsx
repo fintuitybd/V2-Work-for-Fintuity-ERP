@@ -35,7 +35,18 @@ export function formatDate(value: string | null): string {
 }
 
 export function docTypeLabel(type: SalesDocumentType): string {
-  return type === 'SALES_INVOICE' ? 'Sales invoice' : 'Credit note';
+  switch (type) {
+    case 'SALES_INVOICE':
+      return 'Sales invoice';
+    case 'CREDIT_NOTE':
+      return 'Credit note (Mushak 6.7)';
+    case 'DEBIT_NOTE':
+      return 'Debit note';
+    case 'SALES_QUOTATION':
+      return 'Sales quotation';
+    case 'PROFORMA_INVOICE':
+      return 'Proforma invoice';
+  }
 }
 
 export function statusTone(status: SalesDocumentStatus): string {

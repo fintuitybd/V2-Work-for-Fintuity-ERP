@@ -53,7 +53,6 @@ import {
   searchDictionary,
   type DictionaryHit,
   type Locale,
-  type Numeral,
 } from '../core/i18n';
 import { evaluateTaxDecision, isValidBin, isValidTin, previewTaxJournal } from '../core/tax-engine/engine';
 import { BD_2026_V1, RULE_PACK_VERSION, activeRules, rulesByDomain } from '../core/tax-engine/rulePack';
@@ -73,8 +72,6 @@ import { FirmCockpit, RuleImpactSimulator } from './W12_FirmCockpit';
 
 const DEMO_DATE = '2026-11-01';
 const DEMO_EVALUATED_AT = '2026-11-01T09:00:00.000+06:00';
-
-type Grouping = 'LAKH_CRORE' | 'MILLIONS';
 
 interface LabFacts {
   direction: 'SALE' | 'PURCHASE';
@@ -326,7 +323,7 @@ export default function W12_RulePackAndCoreLab() {
   const chooseLocale = useCallback((next: Locale) => {
     setLocale(next);
     setNumeral(next === 'bn-BD' ? 'bn' : 'latin');
-  }, []);
+  }, [setLocale, setNumeral]);
 
   const parsedBase = useMemo(() => {
     try {

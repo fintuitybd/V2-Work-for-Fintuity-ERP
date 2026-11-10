@@ -15,7 +15,6 @@
 // and Profit / (Loss) Before Financing and Income Taxes), the MPM reconciliation panel, and the
 // consequential IAS 7 amendment that the indirect cash flow starts from Operating Profit.
 
-import { applyRateBps } from '../money';
 import type {
   Account,
   AccountSubCategory,
@@ -313,12 +312,6 @@ export function cashAccounts(accounts: readonly Account[], bankAccounts: readonl
   }
   if (codes.size === 0) for (const code of CASH_FALLBACK_CODES) codes.add(code);
   return Array.from(codes).sort();
-}
-
-interface StatementBuild {
-  statements: FinancialStatements;
-  operatingProfit: bigint;
-  profitForPeriod: bigint;
 }
 
 function emptyResult(window: PeriodWindow, comparative: PeriodWindow): FinancialStatements {

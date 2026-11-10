@@ -169,7 +169,6 @@ function codesForLine(line: StatementLine): string[] {
 }
 
 const NOTE_PILL = 'shrink-0 rounded-full border border-vault-100 bg-vault-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-vault-700';
-const DOUBLE_TOTAL = 'border-b-4 border-double border-ink-900';
 
 interface LineRowProps {
   line: StatementLine;
@@ -183,7 +182,7 @@ interface LineRowProps {
   codes?: string[];
 }
 
-function LineRow({ line, isBn, books, money, onDrill, tone = 'normal', showVariance = true, codes }: LineRowProps) {
+function LineRow({ line, isBn, books: _books, money, onDrill, tone = 'normal', showVariance = true, codes }: LineRowProps) {
   const variance = variancePct(line.amount_poisha, line.comparative_poisha);
   const drillCodes = codes ?? codesForLine(line);
   const clickable = drillCodes.length > 0;
@@ -329,7 +328,7 @@ function TotalCard({
   label_bn,
   amount,
   comparative,
-  currentLabel,
+  currentLabel: _currentLabel,
   comparativeLabel,
   isBn,
   money,

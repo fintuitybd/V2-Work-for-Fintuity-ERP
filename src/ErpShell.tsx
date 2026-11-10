@@ -4,7 +4,7 @@
 // loaded chunk used when VITE_DEMO_MODE=true; it is never the default and cannot share real books.
 
 import React, { lazy, Suspense } from 'react';
-import { DEMO_MODE } from './auth/AuthContext';
+import { DEMO_MODE, useAuth } from './auth/AuthContext';
 import type { WorkspaceKey } from './workspaces/registry';
 
 const ProductionShell = lazy(() => import('./shell/ProductionShell'));
@@ -24,9 +24,10 @@ function ShellLoading() {
 }
 
 export default function ErpShell({ initialView = 'W01' }: { initialView?: WorkspaceKey } = {}) {
+  const { demoMode = DEMO_MODE } = useAuth();
   return (
     <Suspense fallback={<ShellLoading />}>
-      {DEMO_MODE ? <DemoShell initialView={initialView} /> : <ProductionShell />}
+      {demoMode ? <DemoShell initialView={initialView} /> : <ProductionShell />}
     </Suspense>
   );
 }

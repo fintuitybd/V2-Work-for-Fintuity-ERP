@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
+import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import type {
@@ -12,6 +13,13 @@ import type {
 } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
 import { setupApi } from '../../setup/api';
+import {
+  BalanceBeamSvg,
+  TaxWaterfallBar,
+  formatPoishaBdt,
+  poishaToWords,
+} from '../../components/ui/WorkstationVisuals';
+import { EntityCombobox } from '../../components/ui/EntityCombobox';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import type { PurchaseRefs } from './purchasesRefs';
 import { addDaysIso, newKey, todayIso } from './purchasesUi';
@@ -102,7 +110,8 @@ export function PurchaseFormPanel({
   onSaved: (document: PurchaseDocument) => void;
   onCancel: () => void;
 }) {
-  const { defaultBranchId } = usePreferences();
+  const { locale, defaultBranchId } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const suppliers = useMemo(
     () => refs.suppliers.filter((party) => party.type === 'SUPPLIER' || party.type === 'BOTH'),
     [refs.suppliers],
@@ -117,7 +126,19 @@ export function PurchaseFormPanel({
       ),
     [refs.accounts],
   );
-  const isExpense = docType === 'EXPENSE_VOUCHER';
+  const [activeDocType, setActiveDocType] = useState<PurchaseDocumentType>(
+    initialDocument?.docType ?? docType,
+  );
+  useEffect(() => {
+    if (!initialDocument) {
+      setActiveDocType(docType);
+    }
+  }, [docType, initialDocument]);
+
+  const isExpense = activeDocType === 'EXPENSE_VOUCHER';
+  const isImportBoe = activeDocType === 'IMPORT_BOE';
+  const isDebitNote = activeDocType === 'DEBIT_NOTE';
+
   const [partyId, setPartyId] = useState(initialDocument?.partyId ?? '');
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
@@ -146,6 +167,59 @@ export function PurchaseFormPanel({
   const [tdsNature, setTdsNature] = useState<PurchaseTdsNature>(
     (initialDocument?.tdsNature as PurchaseTdsNature) ?? 'NONE',
   );
+
+  // Import Bill of Entry (IMPORT_BOE) & Debit Note (Mushak 6.8) fields
+  const [customHouseCode, setCustomHouseCode] = useState(initialDocument?.customHouseCode ?? '301-CHATTOGRAM');
+  const [boeNumber, setBoeNumber] = useState(initialDocument?.boeNumber ?? '');
+  const [boeDate, setBoeDate] = useState(initialDocument?.boeDate ?? todayIso());
+  const [cdBdt, setCdBdt] = useState(
+    initialDocument?.cdPoisha ? (Number(initialDocument.cdPoisha) / 100).toFixed(2) : '0.00',
+  );
+  const [rdBdt, setRdBdt] = useState(
+    initialDocument?.rdPoisha ? (Number(initialDocument.rdPoisha) / 100).toFixed(2) : '0.00',
+  );
+  const [sdBdt, setSdBdt] = useState(
+    initialDocument?.sdPoisha ? (Number(initialDocument.sdPoisha) / 100).toFixed(2) : '0.00',
+  );
+  const [importVatBdt, setImportVatBdt] = useState(
+    initialDocument?.importVatPoisha
+      ? (Number(initialDocument.importVatPoisha) / 100).toFixed(2)
+      : '0.00',
+  );
+  const [aitImportBdt, setAitImportBdt] = useState(
+    initialDocument?.aitImportPoisha
+      ? (Number(initialDocument.aitImportPoisha) / 100).toFixed(2)
+      : '0.00',
+  );
+  const [atImportBdt, setAtImportBdt] = useState(
+    initialDocument?.atImportPoisha
+      ? (Number(initialDocument.atImportPoisha) / 100).toFixed(2)
+      : '0.00',
+  );
+  const [originalDocumentId, setOriginalDocumentId] = useState(initialDocument?.originalDocumentId ?? '');
+  const [mushak68Number, setMushak68Number] = useState(initialDocument?.mushak68Number ?? '');
+  const [debitReason, setDebitReason] = useState(initialDocument?.debitReason ?? '');
+  const [postedBills, setPostedBills] = useState<Array<{ id: string; label: string }>>([]);
+
+  useEffect(() => {
+    if (!isDebitNote || !companyId) return undefined;
+    let cancelled = false;
+    void purchaseApi
+      .documents(companyId, { type: 'PURCHASE_BILL', status: 'POSTED', limit: 100 })
+      .then((res) => {
+        if (cancelled) return;
+        setPostedBills(
+          res.entries.map((entry) => ({
+            id: entry.id,
+            label: `${entry.documentNo ?? entry.supplierInvoiceNo} · ${entry.partyNameEn} · ৳${entry.grossBdt}`,
+          })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, isDebitNote]);
   const [lines, setLines] = useState<FormLine[]>(initialDocument ? fromDocument(initialDocument) : [blankLine()]);
   const addLine = () => setLines((current) => [...current, blankLine()]);
   const [saving, setSaving] = useState(false);
@@ -194,16 +268,21 @@ export function PurchaseFormPanel({
     }
   };
 
+  const bdtToPoishaString = (bdtText: string): string => {
+    const val = Math.max(0, Number(bdtText) || 0);
+    return String(Math.round(val * 100));
+  };
+
   const payload = useMemo<PurchaseDraftInput>(
     () => ({
-      docType,
+      docType: activeDocType,
       partyId,
       branchId: branchId || null,
       docDate,
       dueDate,
       paymentTermsDays: Number(paymentTermsDays),
-      supplierInvoiceNo,
-      supplierInvoiceDate,
+      supplierInvoiceNo: isImportBoe && boeNumber.trim() ? boeNumber.trim() : supplierInvoiceNo,
+      supplierInvoiceDate: isImportBoe && boeDate ? boeDate : supplierInvoiceDate,
       supplierMushak63Serial: supplierMushak63Serial.trim() || null,
       supplierMushak63Date: supplierMushak63Date || null,
       reverseChargeChallanReference: reverseChargeChallanReference.trim() || null,
@@ -213,6 +292,26 @@ export function PurchaseFormPanel({
       supplierTinMissing,
       vdsApplicable,
       tdsNature,
+      ...(isImportBoe
+        ? {
+            customHouseCode: customHouseCode.trim() || null,
+            boeNumber: boeNumber.trim() || null,
+            boeDate: boeDate || null,
+            cdPoisha: bdtToPoishaString(cdBdt),
+            rdPoisha: bdtToPoishaString(rdBdt),
+            sdPoisha: bdtToPoishaString(sdBdt),
+            importVatPoisha: bdtToPoishaString(importVatBdt),
+            aitImportPoisha: bdtToPoishaString(aitImportBdt),
+            atImportPoisha: bdtToPoishaString(atImportBdt),
+          }
+        : {}),
+      ...(isDebitNote
+        ? {
+            originalDocumentId: originalDocumentId || null,
+            mushak68Number: mushak68Number.trim() || null,
+            debitReason: debitReason.trim() || null,
+          }
+        : {}),
       lines: lines.map((line) => ({
         itemId: line.itemId || null,
         descriptionEn: line.descriptionEn || null,
@@ -226,17 +325,31 @@ export function PurchaseFormPanel({
       })),
     }),
     [
+      activeDocType,
+      aitImportBdt,
+      atImportBdt,
       attachmentReference,
+      boeDate,
+      boeNumber,
       branchId,
+      cdBdt,
+      customHouseCode,
+      debitReason,
       docDate,
-      docType,
       dueDate,
+      importVatBdt,
+      isDebitNote,
+      isImportBoe,
       lines,
+      mushak68Number,
       narrationEn,
+      originalDocumentId,
       partyId,
       paymentMethod,
       paymentTermsDays,
+      rdBdt,
       reverseChargeChallanReference,
+      sdBdt,
       supplierInvoiceDate,
       supplierInvoiceNo,
       supplierMushak63Date,
@@ -249,6 +362,19 @@ export function PurchaseFormPanel({
   const selectedSupplier = useMemo(
     () => refs.suppliers.find((p) => p.id === partyId),
     [refs.suppliers, partyId],
+  );
+  const supplierComboboxOptions = useMemo(
+    () =>
+      suppliers.map((s) => ({
+        id: s.id,
+        code: s.code,
+        label: s.nameEn,
+        labelBn: s.nameBn,
+        bin: s.bin,
+        tin: s.tin,
+        badge: s.tin ? 'e-TIN OK' : '+50% TDS Risk',
+      })),
+    [suppliers],
   );
 
   const statutorySplit = useMemo(() => {
@@ -269,11 +395,23 @@ export function PurchaseFormPanel({
       vatTotal += lineBase * vatRate;
     }
 
+    const cdVal = isImportBoe ? Math.max(0, parseFloat(cdBdt) || 0) : 0;
+    const rdVal = isImportBoe ? Math.max(0, parseFloat(rdBdt) || 0) : 0;
+    const sdVal = isImportBoe ? Math.max(0, parseFloat(sdBdt) || 0) : 0;
+    const importVatVal = isImportBoe ? Math.max(0, parseFloat(importVatBdt) || 0) : 0;
+    const aitImportVal = isImportBoe ? Math.max(0, parseFloat(aitImportBdt) || 0) : 0;
+    const atImportVal = isImportBoe ? Math.max(0, parseFloat(atImportBdt) || 0) : 0;
+
+    const nonRebatableDutyTotal = cdVal + rdVal + sdVal;
+    const landedCostTotal = baseTotal + nonRebatableDutyTotal;
+    const effectiveVatTotal = isImportBoe ? importVatVal + atImportVal : vatTotal;
+
     const hasValidBin = Boolean(selectedSupplier?.bin && /^\d{13}$/.test(selectedSupplier.bin.trim()));
     const hasMushak63 = Boolean(supplierMushak63Serial?.trim() && supplierMushak63Date);
-    const isSec46Eligible = hasValidBin && hasMushak63 && (baseTotal <= 100000 || paymentMethod !== 'CASH');
+    const isSec46Eligible =
+      isImportBoe || (hasValidBin && hasMushak63 && (baseTotal <= 100000 || paymentMethod !== 'CASH'));
 
-    const vdsAmount = vdsApplicable ? vatTotal : 0;
+    const vdsAmount = !isImportBoe && !isDebitNote && vdsApplicable ? vatTotal : 0;
 
     const hasTin = Boolean(selectedSupplier?.tin && /^\d{12}$/.test(selectedSupplier.tin.trim()));
     const penaltyApplied = supplierTinMissing || !hasTin;
@@ -300,13 +438,23 @@ export function PurchaseFormPanel({
       sectionLabel = 'Sec 88 Contract';
     }
 
-    const tdsAmount = (baseTotal * tdsRateBps) / 10000;
-    const netPayable = baseTotal + vatTotal - vdsAmount - tdsAmount;
+    const tdsAmount = !isImportBoe && !isDebitNote ? (baseTotal * tdsRateBps) / 10000 : 0;
+    const grossDocumentTotal =
+      landedCostTotal + effectiveVatTotal + aitImportVal;
+    const netPayable = grossDocumentTotal - vdsAmount - tdsAmount;
     const treasuryObligation = vdsAmount + tdsAmount;
+
+    const basePoisha = BigInt(Math.round(baseTotal * 100));
+    const landedCostPoisha = BigInt(Math.round(landedCostTotal * 100));
+    const dutyPoisha = BigInt(Math.round(nonRebatableDutyTotal * 100));
+    const vatPoisha = BigInt(Math.round(effectiveVatTotal * 100));
+    const aitImportPoisha = BigInt(Math.round(aitImportVal * 100));
+    const withholdingPoisha = BigInt(Math.round((vdsAmount + tdsAmount) * 100));
+    const grossPoisha = landedCostPoisha + vatPoisha + aitImportPoisha;
 
     return {
       baseTotal,
-      vatTotal,
+      vatTotal: effectiveVatTotal,
       isSec46Eligible,
       vdsAmount,
       tdsAmount,
@@ -315,16 +463,31 @@ export function PurchaseFormPanel({
       penaltyApplied,
       netPayable,
       treasuryObligation,
+      basePoisha,
+      landedCostPoisha,
+      dutyPoisha,
+      vatPoisha,
+      aitImportPoisha,
+      withholdingPoisha,
+      grossPoisha,
     };
   }, [
+    aitImportBdt,
+    atImportBdt,
+    cdBdt,
+    importVatBdt,
+    isDebitNote,
+    isImportBoe,
     lines,
-    selectedSupplier,
-    supplierMushak63Serial,
-    supplierMushak63Date,
     paymentMethod,
-    vdsApplicable,
-    tdsNature,
+    rdBdt,
+    sdBdt,
+    selectedSupplier,
+    supplierMushak63Date,
+    supplierMushak63Serial,
     supplierTinMissing,
+    tdsNature,
+    vdsApplicable,
   ]);
 
   const fingerprint = useMemo(() => JSON.stringify(payload), [payload]);
@@ -462,12 +625,39 @@ export function PurchaseFormPanel({
   };
 
   return (
-    <section className="ql-card p-4 sm:p-5">
+    <section
+      className="ql-card p-4 sm:p-5"
+      onKeyDown={(ev) => {
+        if (ev.altKey && ev.key === 'Enter') {
+          ev.preventDefault();
+          addLine();
+        } else if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+          ev.preventDefault();
+          void save();
+        }
+      }}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{isExpense ? 'Expense control' : 'Procure to pay'}</p>
+          <p className="ql-kicker">
+            {isExpense
+              ? 'Expense control'
+              : isImportBoe
+                ? 'Customs Bill of Entry · Landed Cost Engine'
+                : isDebitNote
+                  ? 'Mushak 6.8 Purchase Return'
+                  : 'Procure to pay'}
+          </p>
           <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
-            {initialDocument ? 'Edit purchase draft' : isExpense ? 'New expense voucher' : 'New supplier bill'}
+            {initialDocument
+              ? 'Edit purchase draft'
+              : isExpense
+                ? 'New expense voucher'
+                : isImportBoe
+                  ? 'New Import Bill of Entry (BoE)'
+                  : isDebitNote
+                    ? 'New Debit Note (Mushak 6.8)'
+                    : 'New supplier bill'}
           </h2>
           <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
             Drafts are saved on the server. Totals, input VAT and withholding are calculated by the server.
@@ -476,6 +666,13 @@ export function PurchaseFormPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
+          <div className="hidden items-center gap-1.5 text-[11.5px] text-ql-ink-muted sm:flex">
+            <span className="ql-kbd">Alt+Enter</span>
+            <span>Add line</span>
+            <span className="mx-1">·</span>
+            <span className="ql-kbd">Ctrl+Enter</span>
+            <span>Save</span>
+          </div>
           <DraftSaveIndicator
             state={saveState}
             savedAt={savedAt}
@@ -496,6 +693,41 @@ export function PurchaseFormPanel({
           </button>
         </div>
       </div>
+
+      {/* Document Type Segmented Selector */}
+      {!initialDocument ? (
+        <div
+          className="mt-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-1.5"
+          role="group"
+          aria-label="Purchase document type"
+        >
+          {(
+            [
+              ['PURCHASE_BILL', L('Local Bill (Mushak 6.3)', 'স্থানীয় ক্রয় বিল')],
+              ['IMPORT_BOE', L('Import Bill of Entry (BoE)', 'আমদানি বিল অব এন্ট্রি (BoE)')],
+              ['DEBIT_NOTE', L('Debit Note (Mushak 6.8 Return)', 'ডেবিট নোট (মূসক ৬.৮ ফেরত)')],
+              ['EXPENSE_VOUCHER', L('Expense Voucher', 'ব্যয় ভাউচার')],
+            ] as const
+          ).map(([typeKey, label]) => {
+            const active = activeDocType === typeKey;
+            return (
+              <button
+                key={typeKey}
+                type="button"
+                onClick={() => setActiveDocType(typeKey)}
+                data-active={active}
+                className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${
+                  active
+                    ? 'bg-ql-brand text-white shadow-xs'
+                    : 'text-ql-ink-soft hover:bg-ql-surface hover:text-ql-ink'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {isTaxPolicyError ? (
         <div
@@ -533,380 +765,682 @@ export function PurchaseFormPanel({
         <ValidationSummary errors={summaryErrors} title="Fix the following before saving" />
       </div>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Field label="Supplier" required>
-          <select className={INPUT_CLASS} value={partyId} onChange={(event) => onSupplierChange(event.target.value)}>
-            <option value="">Choose supplier</option>
-            {suppliers.map((party) => (
-              <option key={party.id} value={party.id}>
-                {party.code} — {party.nameEn}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Branch">
-          <select className={INPUT_CLASS} value={branchId} onChange={(event) => setBranchId(event.target.value)}>
-            <option value="">No branch</option>
-            {refs.branches.map((branch) => (
-              <option key={branch.id} value={branch.id}>
-                {branch.code} — {branch.nameEn}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Accounting date" required>
-          <input type="date" className={INPUT_CLASS} value={docDate} onChange={(event) => setDocDate(event.target.value)} />
-        </Field>
-        <Field label="Due date">
-          <input type="date" className={INPUT_CLASS} value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
-        </Field>
-        <Field label="Supplier invoice / receipt no." required>
-          <input className={INPUT_CLASS} value={supplierInvoiceNo} onChange={(event) => setSupplierInvoiceNo(event.target.value)} />
-        </Field>
-        <Field label="Supplier invoice date" required>
-          <input
-            type="date"
-            className={INPUT_CLASS}
-            value={supplierInvoiceDate}
-            onChange={(event) => setSupplierInvoiceDate(event.target.value)}
-          />
-        </Field>
-        <Field label="Payment terms (days)">
-          <input
-            type="number"
-            min={0}
-            max={3650}
-            className={INPUT_CLASS}
-            value={paymentTermsDays}
-            onChange={(event) => setPaymentTermsDays(event.target.value)}
-          />
-        </Field>
-        <Field label="Declared payment method" hint="Cash above BDT 1,00,000 disallows input VAT under the s.46 guard.">
-          <select
-            className={INPUT_CLASS}
-            value={paymentMethod}
-            onChange={(event) => setPaymentMethod(event.target.value as PurchasePaymentMethod)}
-          >
-            {PAYMENT_METHODS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Supplier Mushak 6.3 serial" hint="Never generated by the system. Leave blank if the supplier did not provide it.">
-          <input
-            className={INPUT_CLASS}
-            value={supplierMushak63Serial}
-            onChange={(event) => setSupplierMushak63Serial(event.target.value)}
-          />
-        </Field>
-        <Field label="Mushak 6.3 issue date">
-          <input
-            type="date"
-            className={INPUT_CLASS}
-            value={supplierMushak63Date}
-            onChange={(event) => setSupplierMushak63Date(event.target.value)}
-          />
-        </Field>
-        <Field label="Reverse-charge challan reference" hint="Only for imported services. Without it, the self-assessed VAT is not claimable.">
-          <input
-            className={INPUT_CLASS}
-            value={reverseChargeChallanReference}
-            onChange={(event) => setReverseChargeChallanReference(event.target.value)}
-          />
-        </Field>
-        <Field label="Attachment reference" hint="Evidence reference only; this release does not upload files.">
-          <input
-            className={INPUT_CLASS}
-            value={attachmentReference}
-            onChange={(event) => setAttachmentReference(event.target.value)}
-          />
-        </Field>
-        <Field label="TDS nature">
-          <select
-            className={INPUT_CLASS}
-            value={tdsNature}
-            onChange={(event) => setTdsNature(event.target.value as PurchaseTdsNature)}
-          >
-            {TDS_OPTIONS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Narration" required>
-          <input className={INPUT_CLASS} value={narrationEn} onChange={(event) => setNarrationEn(event.target.value)} />
-        </Field>
-      </div>
+      {/* 2-Column Split-Pane Workbench */}
+      <div className="ql-workbench-split mt-5">
+        {/* Left Pane: Form & Line Items */}
+        <div className="min-w-0 space-y-5">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="xl:col-span-2">
+              <Field label="Supplier" required>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <select className={INPUT_CLASS} value={partyId} onChange={(event) => onSupplierChange(event.target.value)}>
+                    <option value="">Choose supplier</option>
+                    {suppliers.map((party) => (
+                      <option key={party.id} value={party.id}>
+                        {party.code} — {party.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <EntityCombobox
+                    options={supplierComboboxOptions}
+                    value={partyId}
+                    onChange={(nextId) => onSupplierChange(nextId)}
+                    placeholder="Quick search supplier BIN / e-TIN / code…"
+                    ariaLabel="Quick search supplier"
+                  />
+                </div>
+              </Field>
+              {selectedSupplier ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                  <span className="ql-badge ql-badge-neutral font-mono">
+                    BIN: {selectedSupplier.bin ?? 'Missing'}
+                  </span>
+                  <span
+                    className={`ql-badge font-mono ${
+                      selectedSupplier.tin ? 'ql-badge-success' : 'ql-badge-warning'
+                    }`}
+                  >
+                    e-TIN: {selectedSupplier.tin ?? 'Missing (+50% Sec 134 TDS)'}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            <Field label="Branch">
+              <select className={INPUT_CLASS} value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+                <option value="">No branch</option>
+                {refs.branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.code} — {branch.nameEn}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Accounting date" required>
+              <input type="date" className={INPUT_CLASS} value={docDate} onChange={(event) => setDocDate(event.target.value)} />
+            </Field>
+            <Field label="Due date">
+              <input type="date" className={INPUT_CLASS} value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
+            </Field>
+            <Field label="Supplier invoice / receipt no." required>
+              <input className={INPUT_CLASS} value={supplierInvoiceNo} onChange={(event) => setSupplierInvoiceNo(event.target.value)} />
+            </Field>
+            <Field label="Supplier invoice date" required>
+              <input
+                type="date"
+                className={INPUT_CLASS}
+                value={supplierInvoiceDate}
+                onChange={(event) => setSupplierInvoiceDate(event.target.value)}
+              />
+            </Field>
+            <Field label="Payment terms (days)">
+              <input
+                type="number"
+                min={0}
+                max={3650}
+                className={INPUT_CLASS}
+                value={paymentTermsDays}
+                onChange={(event) => setPaymentTermsDays(event.target.value)}
+              />
+            </Field>
+            <Field label="Declared payment method" hint="Cash above BDT 1,00,000 disallows input VAT under the s.46 guard.">
+              <select
+                className={INPUT_CLASS}
+                value={paymentMethod}
+                onChange={(event) => setPaymentMethod(event.target.value as PurchasePaymentMethod)}
+              >
+                {PAYMENT_METHODS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Supplier Mushak 6.3 serial" hint="Never generated by the system. Leave blank if the supplier did not provide it.">
+              <input
+                className={INPUT_CLASS}
+                value={supplierMushak63Serial}
+                onChange={(event) => setSupplierMushak63Serial(event.target.value)}
+              />
+            </Field>
+            <Field label="Mushak 6.3 issue date">
+              <input
+                type="date"
+                className={INPUT_CLASS}
+                value={supplierMushak63Date}
+                onChange={(event) => setSupplierMushak63Date(event.target.value)}
+              />
+            </Field>
+            <Field label="Reverse-charge challan reference" hint="Only for imported services. Without it, the self-assessed VAT is not claimable.">
+              <input
+                className={INPUT_CLASS}
+                value={reverseChargeChallanReference}
+                onChange={(event) => setReverseChargeChallanReference(event.target.value)}
+              />
+            </Field>
+            <Field label="Attachment reference" hint="Evidence reference only; this release does not upload files.">
+              <input
+                className={INPUT_CLASS}
+                value={attachmentReference}
+                onChange={(event) => setAttachmentReference(event.target.value)}
+              />
+            </Field>
+            <Field label="TDS nature">
+              <select
+                className={INPUT_CLASS}
+                value={tdsNature}
+                onChange={(event) => setTdsNature(event.target.value as PurchaseTdsNature)}
+              >
+                {TDS_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Narration" required>
+              <input className={INPUT_CLASS} value={narrationEn} onChange={(event) => setNarrationEn(event.target.value)} />
+            </Field>
+          </div>
 
-      <div className="mt-4 flex flex-wrap gap-4">
-        <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-700">
-          <input
-            type="checkbox"
-            checked={supplierTinMissing}
-            onChange={(event) => setSupplierTinMissing(event.target.checked)}
-          />
-          Treat supplier e-TIN as missing (upscales TDS by 50%)
-        </label>
-        <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-700">
-          <input type="checkbox" checked={vdsApplicable} onChange={(event) => setVdsApplicable(event.target.checked)} />
-          Apply VDS on payment
-        </label>
-      </div>
+          {/* Conditional Import Bill of Entry (IMPORT_BOE) Section */}
+          {isImportBoe ? (
+            <div
+              className="rounded-xl border border-ql-brand/30 bg-ql-brand-soft/40 p-4"
+              data-testid="import-boe-section"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[14px] font-bold text-ql-ink">
+                  {L(
+                    'Customs Bill of Entry (BoE) Landed Cost & Rebate Assessment',
+                    'কাস্টমস বিল অব এন্ট্রি (BoE) ল্যান্ডেড কস্ট ও রেয়াত নির্ধারণ',
+                  )}
+                </h3>
+                <span className="ql-badge ql-badge-brand font-mono text-[11px]">
+                  CD + RD + SD → Inventory 1310 · Import VAT + AT → Input Rebate 1140 · AIT → 1150
+                </span>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <Field label="Custom House Code">
+                  <input
+                    className={INPUT_CLASS}
+                    value={customHouseCode}
+                    onChange={(ev) => setCustomHouseCode(ev.target.value)}
+                    placeholder="301-CHATTOGRAM"
+                  />
+                </Field>
+                <Field label="Bill of Entry (BoE) No.">
+                  <input
+                    className={INPUT_CLASS}
+                    value={boeNumber}
+                    onChange={(ev) => {
+                      setBoeNumber(ev.target.value);
+                      if (!supplierInvoiceNo) setSupplierInvoiceNo(ev.target.value);
+                    }}
+                    placeholder="C-2026-88412"
+                  />
+                </Field>
+                <Field label="BoE Assessment Date">
+                  <input
+                    type="date"
+                    className={INPUT_CLASS}
+                    value={boeDate}
+                    onChange={(ev) => setBoeDate(ev.target.value)}
+                  />
+                </Field>
+                <Field label="Customs Duty (CD BDT)">
+                  <input
+                    inputMode="decimal"
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={cdBdt}
+                    onChange={(ev) => setCdBdt(ev.target.value)}
+                  />
+                </Field>
+                <Field label="Regulatory Duty (RD BDT)">
+                  <input
+                    inputMode="decimal"
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={rdBdt}
+                    onChange={(ev) => setRdBdt(ev.target.value)}
+                  />
+                </Field>
+                <Field label="Supplementary Duty (SD BDT)">
+                  <input
+                    inputMode="decimal"
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={sdBdt}
+                    onChange={(ev) => setSdBdt(ev.target.value)}
+                  />
+                </Field>
+                <Field label="Import VAT (15% BDT)">
+                  <input
+                    inputMode="decimal"
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={importVatBdt}
+                    onChange={(ev) => setImportVatBdt(ev.target.value)}
+                  />
+                </Field>
+                <Field label="Advance Tax (AT 5% BDT)">
+                  <input
+                    inputMode="decimal"
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={atImportBdt}
+                    onChange={(ev) => setAtImportBdt(ev.target.value)}
+                  />
+                </Field>
+                <Field label="Import AIT u/s 120 (BDT)">
+                  <input
+                    inputMode="decimal"
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={aitImportBdt}
+                    onChange={(ev) => setAitImportBdt(ev.target.value)}
+                  />
+                </Field>
+              </div>
+            </div>
+          ) : null}
 
-      <div className="mt-6 overflow-x-auto">
-        <table className="min-w-[1100px] w-full border-separate border-spacing-y-2 text-[13px]">
-          <thead>
-            <tr className="text-left text-[12px] uppercase tracking-[0.08em] text-ink-400">
-              <th className="px-2">Item / description</th>
-              <th className="px-2">Qty</th>
-              <th className="px-2">Unit</th>
-              <th className="px-2">Unit price</th>
-              <th className="px-2">Discount</th>
-              <th className="px-2">Tax category</th>
-              <th className="px-2">Inventory / expense account</th>
-              <th className="px-2">Warehouse</th>
-              <th className="px-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, index) => {
-              const item = refs.items.find((entry) => entry.id === line.itemId);
-              const stock = Boolean(item?.isStockItem);
-              return (
-                <tr key={line.key} className="rounded-xl bg-surface-2/40 align-top">
-                  <td className="min-w-[280px] px-2 py-2">
-                    <select id={`purchase-line-item-${index}`} className={INPUT_CLASS} value={line.itemId} onChange={(event) => onItemChange(line.key, event.target.value)} aria-label="Item">
-                      <option value="">No master item</option>
-                      {refs.items
-                        .filter((entry) => entry.status === 'ACTIVE')
-                        .map((entry) => (
-                          <option key={entry.id} value={entry.id}>
-                            {entry.sku} — {entry.nameEn}
-                          </option>
-                        ))}
-                    </select>
-                    <input
-                      className={`${INPUT_CLASS} mt-2`}
-                      placeholder={`Line ${index + 1} description`}
-                      value={line.descriptionEn}
-                      onChange={(event) => updateLine(line.key, { descriptionEn: event.target.value })}
-                    />
-                  </td>
-                  <td className="w-[110px] px-2 py-2">
-                    <input
-                      className={INPUT_CLASS}
-                      inputMode="decimal"
-                      value={line.quantity}
-                      onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
-                      aria-label="Quantity"
-                    />
-                  </td>
-                  <td className="w-[90px] px-2 py-2">
-                    <input className={INPUT_CLASS} value={line.unit} onChange={(event) => updateLine(line.key, { unit: event.target.value })} aria-label="Unit" />
-                  </td>
-                  <td className="w-[130px] px-2 py-2">
-                    <input
-                      className={INPUT_CLASS}
-                      inputMode="decimal"
-                      value={line.unitPrice}
-                      onChange={(event) => updateLine(line.key, { unitPrice: event.target.value })}
-                      aria-label="Unit price"
-                    />
-                  </td>
-                  <td className="w-[110px] px-2 py-2">
-                    <input
-                      className={INPUT_CLASS}
-                      inputMode="decimal"
-                      value={line.discount}
-                      onChange={(event) => updateLine(line.key, { discount: event.target.value })}
-                      aria-label="Discount"
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                          e.preventDefault();
-                          addLine();
-                          requestAnimationFrame(() => {
-                            document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
-                          });
-                        }
-                      }}
-                    />
-                  </td>
-                  <td className="w-[190px] px-2 py-2">
-                    <select
-                      className={INPUT_CLASS}
-                      value={line.taxCategory}
-                      onChange={(event) => updateLine(line.key, { taxCategory: event.target.value })}
-                      aria-label="Tax category"
-                    >
-                      {TAX_CATEGORY_OPTIONS.map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="min-w-[220px] px-2 py-2">
-                    {stock ? (
-                      <div className="ql-input flex min-h-11 items-center text-[13px] text-ink-600">
-                        {item?.inventoryAccountCode ?? 'Missing inventory account'} — {item?.inventoryAccountName ?? 'Configure the item'}
-                      </div>
-                    ) : (
-                      <select
-                        className={INPUT_CLASS}
-                        value={line.accountId}
-                        onChange={(event) => updateLine(line.key, { accountId: event.target.value })}
-                        aria-label="Inventory or expense account"
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                            e.preventDefault();
-                            addLine();
-                            requestAnimationFrame(() => {
-                              document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
-                            });
-                          }
-                        }}
-                      >
-                        <option value="">Choose expense / asset account</option>
-                        {lineAccounts.map((account) => (
-                          <option key={account.id} value={account.id}>
-                            {account.code} — {account.nameEn}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td className="w-[150px] px-2 py-2">
-                    {stock ? (
-                      <select
-                        className={INPUT_CLASS}
-                        value={line.warehouseId}
-                        onChange={(event) => updateLine(line.key, { warehouseId: event.target.value })}
-                        aria-label="Warehouse"
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                            e.preventDefault();
-                            addLine();
-                            requestAnimationFrame(() => {
-                              document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
-                            });
-                          }
-                        }}
-                      >
-                        <option value="">Choose warehouse</option>
-                        {refs.warehouses
-                          .filter((warehouse) => warehouse.status === 'ACTIVE')
-                          .map((warehouse) => (
-                            <option key={warehouse.id} value={warehouse.id}>
-                              {warehouse.code} — {warehouse.nameEn}
+          {/* Conditional Debit Note (Mushak 6.8) Section */}
+          {isDebitNote ? (
+            <div
+              className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4"
+              data-testid="debit-note-section"
+            >
+              <h3 className="text-[14px] font-bold text-ql-ink">
+                {L(
+                  'Mushak 6.8 Purchase Return / Debit Note Linkage',
+                  'মূসক ৬.৮ ক্রয় ফেরত / ডেবিট নোট সংযোগ',
+                )}
+              </h3>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <Field label="Original Posted Purchase Bill">
+                  <select
+                    className={INPUT_CLASS}
+                    value={originalDocumentId}
+                    onChange={(ev) => setOriginalDocumentId(ev.target.value)}
+                  >
+                    <option value="">Choose original bill…</option>
+                    {postedBills.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Mushak 6.8 Serial No.">
+                  <input
+                    className={`${INPUT_CLASS} font-mono`}
+                    value={mushak68Number}
+                    onChange={(ev) => setMushak68Number(ev.target.value)}
+                    placeholder="M68-2026-0001"
+                  />
+                </Field>
+                <Field label="Debit Note / Return Reason">
+                  <input
+                    className={INPUT_CLASS}
+                    value={debitReason}
+                    onChange={(ev) => setDebitReason(ev.target.value)}
+                    placeholder="Defective raw material / short delivery"
+                  />
+                </Field>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap gap-4">
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-700">
+              <input
+                type="checkbox"
+                checked={supplierTinMissing}
+                onChange={(event) => setSupplierTinMissing(event.target.checked)}
+              />
+              Treat supplier e-TIN as missing (upscales TDS by 50%)
+            </label>
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-700">
+              <input type="checkbox" checked={vdsApplicable} onChange={(event) => setVdsApplicable(event.target.checked)} />
+              Apply VDS on payment
+            </label>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="min-w-[1000px] w-full border-separate border-spacing-y-2 text-[13px]">
+              <thead>
+                <tr className="text-left text-[12px] uppercase tracking-[0.08em] text-ink-400">
+                  <th className="px-2">Item / description</th>
+                  <th className="px-2">Qty</th>
+                  <th className="px-2">Unit</th>
+                  <th className="px-2">Unit price</th>
+                  <th className="px-2">Discount</th>
+                  <th className="px-2">Tax category</th>
+                  <th className="px-2">Inventory / expense account</th>
+                  <th className="px-2">Warehouse</th>
+                  <th className="px-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((line, index) => {
+                  const item = refs.items.find((entry) => entry.id === line.itemId);
+                  const stock = Boolean(item?.isStockItem);
+                  return (
+                    <tr key={line.key} className="rounded-xl bg-surface-2/40 align-top">
+                      <td className="min-w-[280px] px-2 py-2">
+                        <select id={`purchase-line-item-${index}`} className={INPUT_CLASS} value={line.itemId} onChange={(event) => onItemChange(line.key, event.target.value)} aria-label="Item">
+                          <option value="">No master item</option>
+                          {refs.items
+                            .filter((entry) => entry.status === 'ACTIVE')
+                            .map((entry) => (
+                              <option key={entry.id} value={entry.id}>
+                                {entry.sku} — {entry.nameEn}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          className={`${INPUT_CLASS} mt-2`}
+                          placeholder={`Line ${index + 1} description`}
+                          value={line.descriptionEn}
+                          onChange={(event) => updateLine(line.key, { descriptionEn: event.target.value })}
+                        />
+                      </td>
+                      <td className="w-[110px] px-2 py-2">
+                        <input
+                          className={INPUT_CLASS}
+                          inputMode="decimal"
+                          value={line.quantity}
+                          onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                          aria-label="Quantity"
+                        />
+                      </td>
+                      <td className="w-[90px] px-2 py-2">
+                        <input className={INPUT_CLASS} value={line.unit} onChange={(event) => updateLine(line.key, { unit: event.target.value })} aria-label="Unit" />
+                      </td>
+                      <td className="w-[130px] px-2 py-2">
+                        <input
+                          className={INPUT_CLASS}
+                          inputMode="decimal"
+                          value={line.unitPrice}
+                          onChange={(event) => updateLine(line.key, { unitPrice: event.target.value })}
+                          aria-label="Unit price"
+                        />
+                      </td>
+                      <td className="w-[110px] px-2 py-2">
+                        <input
+                          className={INPUT_CLASS}
+                          inputMode="decimal"
+                          value={line.discount}
+                          onChange={(event) => updateLine(line.key, { discount: event.target.value })}
+                          aria-label="Discount"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
+                              e.preventDefault();
+                              addLine();
+                              requestAnimationFrame(() => {
+                                document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
+                              });
+                            }
+                          }}
+                        />
+                      </td>
+                      <td className="w-[190px] px-2 py-2">
+                        <select
+                          className={INPUT_CLASS}
+                          value={line.taxCategory}
+                          onChange={(event) => updateLine(line.key, { taxCategory: event.target.value })}
+                          aria-label="Tax category"
+                        >
+                          {TAX_CATEGORY_OPTIONS.map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
                             </option>
                           ))}
-                      </select>
-                    ) : (
-                      <span className="block px-1 py-3 text-[12px] text-ink-400">No stock movement</span>
-                    )}
-                  </td>
-                  <td className="w-[48px] px-2 py-2">
-                    <button
-                      type="button"
-                      className="ql-btn ql-btn-ghost min-h-10 px-2 text-ink-500"
-                      aria-label={`Remove line ${index + 1}`}
-                      onClick={() => setLines((current) => (current.length === 1 ? current : current.filter((entry) => entry.key !== line.key)))}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="ql-card mt-4 border border-ql-border bg-ql-surface/95 p-4 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[12px] font-bold uppercase tracking-wider text-ink-500">
-              Live Statutory Split Waterfall (VAT Act 2012 &amp; ITA 2023)
-            </span>
-            {statutorySplit.isSec46Eligible ? (
-              <span className="ql-badge ql-badge-success text-[11px]">
-                ✓ Sec 46 Eligible (Acct 1140)
-              </span>
-            ) : (
-              <span className="ql-badge ql-badge-warn text-[11px]">
-                Capitalized to Cost - Sec 46(2) Non-Rebatable
-              </span>
-            )}
-            {statutorySplit.penaltyApplied && statutorySplit.tdsRateBps > 0 ? (
-              <span className="ql-badge ql-badge-danger text-[11px]">
-                +50% Sec 134 No e-TIN Penalty
-              </span>
-            ) : null}
+                        </select>
+                      </td>
+                      <td className="min-w-[220px] px-2 py-2">
+                        {stock ? (
+                          <div className="ql-input flex min-h-11 items-center text-[13px] text-ink-600">
+                            {item?.inventoryAccountCode ?? 'Missing inventory account'} — {item?.inventoryAccountName ?? 'Configure the item'}
+                          </div>
+                        ) : (
+                          <select
+                            className={INPUT_CLASS}
+                            value={line.accountId}
+                            onChange={(event) => updateLine(line.key, { accountId: event.target.value })}
+                            aria-label="Inventory or expense account"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
+                                e.preventDefault();
+                                addLine();
+                                requestAnimationFrame(() => {
+                                  document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">Choose expense / asset account</option>
+                            {lineAccounts.map((account) => (
+                              <option key={account.id} value={account.id}>
+                                {account.code} — {account.nameEn}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="w-[150px] px-2 py-2">
+                        {stock ? (
+                          <select
+                            className={INPUT_CLASS}
+                            value={line.warehouseId}
+                            onChange={(event) => updateLine(line.key, { warehouseId: event.target.value })}
+                            aria-label="Warehouse"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
+                                e.preventDefault();
+                                addLine();
+                                requestAnimationFrame(() => {
+                                  document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">Choose warehouse</option>
+                            {refs.warehouses
+                              .filter((warehouse) => warehouse.status === 'ACTIVE')
+                              .map((warehouse) => (
+                                <option key={warehouse.id} value={warehouse.id}>
+                                  {warehouse.code} — {warehouse.nameEn}
+                                </option>
+                              ))}
+                          </select>
+                        ) : (
+                          <span className="block px-1 py-3 text-[12px] text-ink-400">No stock movement</span>
+                        )}
+                      </td>
+                      <td className="w-[48px] px-2 py-2">
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-ghost min-h-10 px-2 text-ink-500"
+                          aria-label={`Remove line ${index + 1}`}
+                          onClick={() => setLines((current) => (current.length === 1 ? current : current.filter((entry) => entry.key !== line.key)))}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <span className="font-mono text-[11px] text-ink-400">Economic Code: 1/1141/0010/0311</span>
+
+          <div className="ql-card border border-ql-border bg-ql-surface/95 p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[12px] font-bold uppercase tracking-wider text-ink-500">
+                  Live Statutory Split Waterfall (VAT Act 2012 &amp; ITA 2023)
+                </span>
+                {statutorySplit.isSec46Eligible ? (
+                  <span className="ql-badge ql-badge-success text-[11px]">
+                    ✓ Sec 46 Eligible (Acct 1140)
+                  </span>
+                ) : (
+                  <span className="ql-badge ql-badge-warn text-[11px]">
+                    Capitalized to Cost - Sec 46(2) Non-Rebatable
+                  </span>
+                )}
+                {statutorySplit.penaltyApplied && statutorySplit.tdsRateBps > 0 ? (
+                  <span className="ql-badge ql-badge-danger text-[11px]">
+                    +50% Sec 134 No e-TIN Penalty
+                  </span>
+                ) : null}
+              </div>
+              <span className="font-mono text-[11px] text-ink-400">Economic Code: 1/1141/0010/0311</span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5 text-[12px]">
+              <div>
+                <span className="text-ink-400">Taxable Base</span>
+                <p className="mt-0.5 font-mono text-[14px] font-bold text-ink-900">
+                  ৳{statutorySplit.baseTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+              </div>
+
+              <div>
+                <span className="text-ink-400">+ Input VAT (15%)</span>
+                <p className="mt-0.5 font-mono text-[14px] font-bold text-ink-900">
+                  ৳{statutorySplit.vatTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+              </div>
+
+              <div>
+                <span className="text-ink-400">- VDS at Source</span>
+                <p className="mt-0.5 font-mono text-[14px] font-bold text-amber-700 dark:text-amber-400">
+                  ৳{statutorySplit.vdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+              </div>
+
+              <div>
+                <span className="text-ink-400">- TDS ({statutorySplit.sectionLabel})</span>
+                <p className="mt-0.5 font-mono text-[14px] font-bold text-purple-700 dark:text-purple-400">
+                  ৳{statutorySplit.tdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+              </div>
+
+              <div className="col-span-2 sm:col-span-1 rounded-lg bg-surface-2 p-2">
+                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">= Net Payable</span>
+                <p className="font-mono text-[15px] font-bold text-emerald-700 dark:text-emerald-400">
+                  ৳{statutorySplit.netPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+                <span className="text-[10px] text-ink-400">
+                  Treasury: ৳{statutorySplit.treasuryObligation.toFixed(2)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 py-3 backdrop-blur">
+            <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={addLine}>
+              <Plus size={15} /> Add line
+            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px]" onClick={onCancel}>
+                Cancel
+              </button>
+              <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={saving} onClick={() => void save()}>
+                <Save size={15} /> {saving ? 'Saving…' : initialDocument ? 'Save draft and review' : 'Save draft and review'}
+              </button>
+            </div>
+          </div>
+          <p className="text-[12px] leading-relaxed text-ink-500">
+            The draft autosaves to the server after the supplier, invoice number and a valid line are present. Totals,
+            input VAT and withholding are recalculated by the server before posting.
+          </p>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5 text-[12px]">
-          <div>
-            <span className="text-ink-400">Taxable Base</span>
-            <p className="mt-0.5 font-mono text-[14px] font-bold text-ink-900">
-              ৳{statutorySplit.baseTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
+        {/* Right Sticky Inspector Rail */}
+        <aside className="ql-workbench-rail" aria-label={L('Live procure-to-pay inspector', 'লাইভ ক্রয় পরিদর্শক')}>
+          <TaxWaterfallBar
+            netPoisha={statutorySplit.basePoisha}
+            sdPoisha={statutorySplit.dutyPoisha}
+            vatPoisha={statutorySplit.vatPoisha + statutorySplit.aitImportPoisha}
+            withholdingPoisha={statutorySplit.withholdingPoisha}
+            locale={locale}
+          />
 
-          <div>
-            <span className="text-ink-400">+ Input VAT (15%)</span>
-            <p className="mt-0.5 font-mono text-[14px] font-bold text-ink-900">
-              ৳{statutorySplit.vatTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
+          <BalanceBeamSvg
+            debitPoisha={statutorySplit.grossPoisha}
+            creditPoisha={statutorySplit.grossPoisha}
+            locale={locale}
+          />
 
-          <div>
-            <span className="text-ink-400">- VDS at Source</span>
-            <p className="mt-0.5 font-mono text-[14px] font-bold text-amber-700 dark:text-amber-400">
-              ৳{statutorySplit.vdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
+          <div className="ql-surface-elevated p-3.5 text-[12px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+                <BookOpen size={13} className="text-ql-brand" />
+                {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
+              </span>
+              <span className="ql-badge ql-badge-neutral text-[10.5px]">
+                {isImportBoe
+                  ? 'Customs BoE'
+                  : isDebitNote
+                    ? 'Mushak 6.8'
+                    : isExpense
+                      ? 'Expense'
+                      : 'Mushak 6.1'}
+              </span>
+            </div>
 
-          <div>
-            <span className="text-ink-400">- TDS ({statutorySplit.sectionLabel})</span>
-            <p className="mt-0.5 font-mono text-[14px] font-bold text-purple-700 dark:text-purple-400">
-              ৳{statutorySplit.tdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
+            <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 font-mono text-[11.5px]">
+              {isDebitNote ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ql-ink">Dr 2110 Accounts Payable</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                    <span>Cr 1310 / 5100 Purchase Return</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(statutorySplit.basePoisha, locale)}
+                    </span>
+                  </div>
+                  {statutorySplit.vatPoisha > 0n ? (
+                    <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                      <span>Cr 1140 Input VAT Decreasing Adj.</span>
+                      <span className="font-bold text-ql-ink">
+                        {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+                </>
+              ) : isImportBoe ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ql-ink">Dr 1310 Inventory (Landed Cost)</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(statutorySplit.landedCostPoisha, locale)}
+                    </span>
+                  </div>
+                  {statutorySplit.vatPoisha > 0n ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-ql-ink">Dr 1140 Input VAT &amp; AT Rebate</span>
+                      <span className="font-bold text-ql-ink">
+                        {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+                  {statutorySplit.aitImportPoisha > 0n ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-ql-ink">Dr 1150 Import AIT (u/s 120)</span>
+                      <span className="font-bold text-ql-ink">
+                        {formatPoishaBdt(statutorySplit.aitImportPoisha, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                    <span>Cr 2110 Foreign Supplier / Customs</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-ql-ink">
+                      Dr {isExpense ? '5200 Expense' : '1310 Inventory / Cost'}
+                    </span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(
+                        statutorySplit.isSec46Eligible
+                          ? statutorySplit.basePoisha
+                          : statutorySplit.grossPoisha,
+                        locale,
+                      )}
+                    </span>
+                  </div>
+                  {statutorySplit.isSec46Eligible && statutorySplit.vatPoisha > 0n ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-ql-ink">Dr 1140 Input VAT Claimable</span>
+                      <span className="font-bold text-ql-ink">
+                        {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                    <span>Cr 2110 Accounts Payable</span>
+                    <span className="font-bold text-ql-ink">
+                      {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
 
-          <div className="col-span-2 sm:col-span-1 rounded-lg bg-surface-2 p-2">
-            <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">= Net Payable</span>
-            <p className="font-mono text-[15px] font-bold text-emerald-700 dark:text-emerald-400">
-              ৳{statutorySplit.netPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <p className="mt-2.5 border-t border-ql-border pt-2 text-[11px] italic text-ql-ink-muted">
+              {poishaToWords(statutorySplit.grossPoisha, locale)}
             </p>
-            <span className="text-[10px] text-ink-400">
-              Treasury: ৳{statutorySplit.treasuryObligation.toFixed(2)}
-            </span>
           </div>
-        </div>
+        </aside>
       </div>
-
-      <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
-        <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={addLine}>
-          <Plus size={15} /> Add line
-        </button>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px]" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={saving} onClick={() => void save()}>
-            <Save size={15} /> {saving ? 'Saving…' : initialDocument ? 'Save draft and review' : 'Save draft and review'}
-          </button>
-        </div>
-      </div>
-      <p className="mt-3 text-[12px] leading-relaxed text-ink-500">
-        The draft autosaves to the server after the supplier, invoice number and a valid line are present. Totals,
-        input VAT and withholding are recalculated by the server before posting.
-      </p>
     </section>
   );
 }

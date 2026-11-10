@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import ExcelJS from 'exceljs';
 import { AppError } from '../errors.ts';
-import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
+import { formatDatabaseDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import { resolveNoteRef } from './statements.ts';
 

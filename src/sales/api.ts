@@ -1,6 +1,11 @@
 import { apiRequest } from '../auth/api';
 
-export type SalesDocumentType = 'SALES_INVOICE' | 'CREDIT_NOTE';
+export type SalesDocumentType =
+  | 'SALES_INVOICE'
+  | 'CREDIT_NOTE'
+  | 'DEBIT_NOTE'
+  | 'SALES_QUOTATION'
+  | 'PROFORMA_INVOICE';
 export type SalesDocumentStatus = 'DRAFT' | 'APPROVED' | 'POSTED' | 'REVERSED';
 
 export interface SalesDocumentLine {
@@ -56,6 +61,7 @@ export interface SalesDocument {
   branchCode: string | null;
   branchName: string | null;
   docType: SalesDocumentType;
+  documentType?: SalesDocumentType;
   status: SalesDocumentStatus;
   documentNo: string | null;
   statutorySerial: string | null;
@@ -75,11 +81,15 @@ export interface SalesDocument {
   narrationEn: string;
   narrationBn: string | null;
   creditReason: string | null;
+  creditLimitOverride?: boolean;
+  creditLimitOverrideReason?: string | null;
   attachmentReference: string | null;
   subtotalPoisha: string;
   subtotalBdt: string;
   discountPoisha: string;
   discountBdt: string;
+  sdPoisha?: string;
+  sdBdt?: string;
   vatPoisha: string;
   vatBdt: string;
   grossPoisha: string;
@@ -165,7 +175,64 @@ export interface SalesDraftInput {
   attachmentReference?: string | null;
   creditReason?: string | null;
   originalDocumentId?: string | null;
+  creditLimitOverride?: boolean;
+  creditLimitOverrideReason?: string | null;
   lines: SalesDraftLineInput[];
+}
+
+export type CreateSalesDocumentInput = SalesDraftInput;
+
+export interface PostSalesDocumentInput {
+  creditLimitOverride?: boolean;
+  creditLimitOverrideReason?: string | null;
+}
+
+export interface CustomerAdvanceAllocation {
+  id: string;
+  advanceId: string;
+  documentId: string;
+  documentNo: string | null;
+  allocationDate: string;
+  amountPoisha: string;
+  amountBdt: string;
+  journalId: string | null;
+  createdAt: string;
+}
+
+export interface CustomerAdvance {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  advanceNumber: string;
+  advanceDate: string;
+  partyId: string;
+  partyCode: string;
+  partyNameEn: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  unearnedAccountId?: string | null;
+  unearnedAccountCode?: string | null;
+  unearnedAccountName?: string | null;
+  grossAmountPoisha: string;
+  grossAmountBdt: string;
+  tdsDeductedPoisha?: string;
+  tdsDeductedBdt?: string;
+  vdsDeductedPoisha?: string;
+  vdsDeductedBdt?: string;
+  cashReceivedPoisha?: string;
+  cashReceivedBdt?: string;
+  allocatedPoisha: string;
+  allocatedBdt: string;
+  unappliedPoisha: string;
+  unappliedBdt: string;
+  aitCertificateNo?: string | null;
+  reference: string | null;
+  narrationEn: string;
+  narrationBn: string | null;
+  status: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED';
+  journalId: string | null;
+  createdAt: string;
+  allocations?: CustomerAdvanceAllocation[];
 }
 
 export interface SalesReceiptAllocation {
@@ -458,10 +525,78 @@ export const salesApi = {
       method: 'POST',
       body: { reason },
     }),
-  post: (companyId: string, documentId: string, idempotencyKey: string) =>
+  post: (
+    companyId: string,
+    documentId: string,
+    idempotencyKey: string,
+    input?: PostSalesDocumentInput,
+  ) =>
     apiRequest<{ document: SalesDocument; replayed: boolean }>(
       `/companies/${companyId}/sales/documents/${documentId}/post`,
-      { method: 'POST', headers: { 'idempotency-key': idempotencyKey } },
+      {
+        method: 'POST',
+        body: input,
+        headers: { 'idempotency-key': idempotencyKey },
+      },
+    ),
+  convertQuotationToInvoice: (
+    companyId: string,
+    documentId: string,
+    idempotencyKey?: string,
+  ) =>
+    apiRequest<{ document: SalesDocument; invoice?: SalesDocument }>(
+      `/companies/${companyId}/sales/quotations/${documentId}/convert`,
+      {
+        method: 'POST',
+        headers: idempotencyKey ? { 'idempotency-key': idempotencyKey } : undefined,
+      },
+    ),
+  listCustomerAdvances: (
+    companyId: string,
+    options: { partyId?: string; status?: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED' } = {},
+  ) =>
+    apiRequest<{ advances: CustomerAdvance[] }>(
+      `/companies/${companyId}/sales/advances${queryString(options)}`,
+    ),
+  createCustomerAdvance: (
+    companyId: string,
+    input: {
+      advanceDate: string;
+      partyId: string;
+      branchId?: string | null;
+      bankAccountId: string;
+      unearnedAccountId?: string | null;
+      grossAmountBdt: string;
+      tdsDeductedBdt?: string | null;
+      vdsDeductedBdt?: string | null;
+      aitCertificateNo?: string | null;
+      reference?: string | null;
+      narrationEn: string;
+      narrationBn?: string | null;
+    },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{ advance: CustomerAdvance; replayed?: boolean }>(
+      `/companies/${companyId}/sales/advances`,
+      {
+        method: 'POST',
+        body: input,
+        headers: { 'idempotency-key': idempotencyKey },
+      },
+    ),
+  allocateCustomerAdvance: (
+    companyId: string,
+    advanceId: string,
+    input: { documentId: string; allocationDate: string; amountBdt: string },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{ advance: CustomerAdvance; allocationId?: string; journalId?: string }>(
+      `/companies/${companyId}/sales/advances/${advanceId}/allocate`,
+      {
+        method: 'POST',
+        body: input,
+        headers: { 'idempotency-key': idempotencyKey },
+      },
     ),
   reverse: (companyId: string, documentId: string, date: string, reason: string) =>
     apiRequest<{ document: SalesDocument }>(`/companies/${companyId}/sales/documents/${documentId}/reverse`, {

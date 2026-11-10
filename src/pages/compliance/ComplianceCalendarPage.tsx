@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowRight,
   Building2,
   CalendarCheck2,
   CalendarClock,
@@ -11,7 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  ExternalLink,
   FileCheck2,
   Filter,
   Lock,
@@ -26,7 +24,6 @@ import { formatPoisha } from '../../core/money';
 import {
   complianceApi,
   type ComplianceCalendarEvent,
-  type ComplianceCategory,
   type ComplianceStatus,
   type ComplianceSummary,
   type GazettedHoliday,

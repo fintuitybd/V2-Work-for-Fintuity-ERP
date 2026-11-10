@@ -1,6 +1,6 @@
 import { apiRequest } from '../auth/api';
 
-export type PurchaseDocumentType = 'PURCHASE_BILL' | 'EXPENSE_VOUCHER';
+export type PurchaseDocumentType = 'PURCHASE_BILL' | 'EXPENSE_VOUCHER' | 'DEBIT_NOTE' | 'IMPORT_BOE';
 export type PurchaseDocumentStatus = 'DRAFT' | 'POSTED' | 'REVERSED';
 export type PurchaseTdsNature =
   | 'NONE'
@@ -71,8 +71,24 @@ export interface PurchaseDocument {
   branchCode: string | null;
   branchName: string | null;
   docType: PurchaseDocumentType;
+  documentType?: PurchaseDocumentType;
   status: PurchaseDocumentStatus;
   documentNo: string | null;
+  originalDocumentId?: string | null;
+  mushak68Number?: string | null;
+  debitReason?: string | null;
+  customHouseCode?: string | null;
+  boeNumber?: string | null;
+  boeDate?: string | null;
+  assessableValuePoisha?: string;
+  cdPoisha?: string;
+  rdPoisha?: string;
+  sdPoisha?: string;
+  importVatPoisha?: string;
+  aitImportPoisha?: string;
+  atImportPoisha?: string;
+  poId?: string | null;
+  grnId?: string | null;
   supplierInvoiceNo: string;
   supplierInvoiceDate: string;
   supplierMushak63Serial: string | null;
@@ -205,8 +221,25 @@ export interface PurchaseDraftInput {
   supplierTinMissing?: boolean | null;
   vdsApplicable?: boolean | null;
   tdsNature?: PurchaseTdsNature | null;
+  originalDocumentId?: string | null;
+  mushak68Number?: string | null;
+  debitReason?: string | null;
+  customHouseCode?: string | null;
+  boeNumber?: string | null;
+  boeDate?: string | null;
+  assessableValuePoisha?: string;
+  cdPoisha?: string;
+  rdPoisha?: string;
+  sdPoisha?: string;
+  importVatPoisha?: string;
+  aitImportPoisha?: string;
+  atImportPoisha?: string;
+  poId?: string | null;
+  grnId?: string | null;
   lines: PurchaseDraftLineInput[];
 }
+
+export type CreatePurchaseDocumentInput = PurchaseDraftInput;
 
 export interface PurchasePaymentAllocation {
   id: string;
@@ -691,4 +724,101 @@ export const purchaseApi = {
       method: 'POST',
       body: input,
     }),
+  advances: (
+    companyId: string,
+    query: { partyId?: string; status?: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED' } = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    }
+    const suffix = params.toString();
+    return apiRequest<{ advances: SupplierAdvance[] }>(
+      `/companies/${companyId}/purchases/advances${suffix ? `?${suffix}` : ''}`,
+    );
+  },
+  createAdvance: (
+    companyId: string,
+    input: {
+      advanceDate: string;
+      partyId: string;
+      branchId?: string | null;
+      bankAccountId: string;
+      advanceAccountId?: string | null;
+      grossAmountBdt: string;
+      tdsBdt?: string | null;
+      tdsPayableAccountId?: string | null;
+      tdsNature?: string | null;
+      reference?: string | null;
+      narrationEn: string;
+      narrationBn?: string | null;
+    },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{ advance: SupplierAdvance; replayed: boolean }>(`/companies/${companyId}/purchases/advances`, {
+      method: 'POST',
+      body: input,
+      headers: { 'idempotency-key': idempotencyKey },
+    }),
+  applyAdvance: (
+    companyId: string,
+    advanceId: string,
+    input: { documentId: string; allocationDate: string; amountBdt: string },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{ advance: SupplierAdvance; allocationId: string; journalId: string }>(
+      `/companies/${companyId}/purchases/advances/${advanceId}/apply`,
+      {
+        method: 'POST',
+        body: input,
+        headers: { 'idempotency-key': idempotencyKey },
+      },
+    ),
 };
+
+export interface SupplierAdvanceAllocation {
+  id: string;
+  advanceId: string;
+  documentId: string;
+  documentNo: string | null;
+  supplierInvoiceNo: string;
+  allocationDate: string;
+  amountPoisha: string;
+  amountBdt: string;
+  journalId: string | null;
+  createdAt: string;
+}
+
+export interface SupplierAdvance {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  advanceNumber: string;
+  advanceDate: string;
+  partyId: string;
+  partyCode: string;
+  partyNameEn: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  advanceAccountId: string;
+  advanceAccountCode: string;
+  advanceAccountName: string;
+  grossAmountPoisha: string;
+  grossAmountBdt: string;
+  tdsPoisha: string;
+  tdsBdt: string;
+  cashPaidPoisha: string;
+  cashPaidBdt: string;
+  allocatedPoisha: string;
+  allocatedBdt: string;
+  unappliedPoisha: string;
+  unappliedBdt: string;
+  tdsNature: string;
+  reference: string | null;
+  narrationEn: string;
+  narrationBn: string | null;
+  status: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED';
+  journalId: string | null;
+  createdAt: string;
+  allocations: SupplierAdvanceAllocation[];
+}

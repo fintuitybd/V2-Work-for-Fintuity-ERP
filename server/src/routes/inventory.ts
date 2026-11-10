@@ -24,9 +24,36 @@ import {
   listProductionBatches,
   submitMushak43ToNbr,
 } from '../inventory/mushak43Service.ts';
+import {
+  createStockCountSession,
+  listReorderAlerts,
+  listStockCountSessions,
+  updateItemReorderLevel,
+} from '../inventory/stockCountService.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const commandParams = z.object({ companyId: z.string().uuid(), commandId: z.string().uuid() });
+const itemReorderParams = z.object({ companyId: z.string().uuid(), itemId: z.string().uuid() });
+
+const updateReorderSchema = z.object({
+  reorderLevelQty: z.string().trim().min(1).max(30),
+});
+
+const createStockCountSchema = z.object({
+  countDate: z.string().min(10).max(10),
+  warehouseId: z.string().uuid(),
+  varianceAccountId: z.string().uuid().optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable(),
+  lines: z
+    .array(
+      z.object({
+        itemId: z.string().uuid(),
+        countedQty: z.string().trim().min(1).max(30),
+        unitCostBdt: z.string().trim().max(30).optional().nullable(),
+      }),
+    )
+    .min(1),
+});
 
 const commandSchema = z
   .object({
@@ -422,6 +449,67 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
         ip: ctx.audit.ip,
         userAgent: ctx.audit.userAgent,
         requestId: ctx.audit.requestId,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Physical Stock Count Reconciliation & Reorder Alerts
+  // ---------------------------------------------------------------------------
+
+  app.get(
+    '/companies/:companyId/inventory/reorder-alerts',
+    { config: { auth: { mode: 'company' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const alerts = await listReorderAlerts(app.db, companyId);
+      return { alerts };
+    },
+  );
+
+  app.patch(
+    '/companies/:companyId/inventory/items/:itemId/reorder-level',
+    { config: { auth: { mode: 'company', permission: 'DISPATCH_OR_RECEIVE_STOCK' } } },
+    async (request) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId, itemId } = parseInput(itemReorderParams, request.params);
+      const body = parseInput(updateReorderSchema, request.body);
+      const updated = await updateItemReorderLevel(app.db, companyId, itemId, body.reorderLevelQty);
+      return updated;
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/inventory/stock-counts',
+    { config: { auth: { mode: 'company' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const sessions = await listStockCountSessions(app.db, companyId);
+      return { sessions };
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/inventory/stock-counts',
+    { config: { auth: { mode: 'company', permission: 'DISPATCH_OR_RECEIVE_STOCK' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createStockCountSchema, request.body);
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
+      const result = await createStockCountSession(app.db, {
+        ...ctx.audit,
+        companyId,
+        idempotencyKey,
+        countDate: body.countDate,
+        warehouseId: body.warehouseId,
+        varianceAccountId: body.varianceAccountId ?? null,
+        notes: body.notes ?? null,
+        lines: body.lines,
       });
       reply.code(result.replayed ? 200 : 201);
       return result;
