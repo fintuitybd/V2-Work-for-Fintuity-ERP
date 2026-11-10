@@ -37,12 +37,18 @@ import {
   rejectPurchasePayment,
   reversePurchasePayment,
 } from '../purchases/payablesService.ts';
+import {
+  applySupplierAdvanceToBill,
+  createSupplierAdvance,
+  listSupplierAdvances,
+} from '../purchases/supplierAdvanceService.ts';
 import { approvePurchaseTaxPolicy, getPurchaseTaxPolicy } from '../purchases/tax.ts';
 import { PURCHASE_TAX_PACK } from '../purchases/taxPack.generated.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const documentParams = z.object({ companyId: z.string().uuid(), documentId: z.string().uuid() });
 const paymentParams = z.object({ companyId: z.string().uuid(), paymentId: z.string().uuid() });
+const advanceParams = z.object({ companyId: z.string().uuid(), advanceId: z.string().uuid() });
 const approvalParams = z.object({ companyId: z.string().uuid(), requestId: z.string().uuid() });
 
 const documentLineSchema = z.object({
@@ -644,4 +650,84 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
     version: PURCHASE_TAX_PACK.version,
     reviewerStatus: PURCHASE_TAX_PACK.reviewerStatus,
   }));
+
+  const advanceListQuery = z.object({
+    partyId: z.string().uuid().optional(),
+    status: z.enum(['OPEN', 'FULLY_APPLIED', 'REVERSED']).optional(),
+  });
+
+  const createAdvanceSchema = z.object({
+    advanceDate: z.string().min(10).max(10),
+    partyId: z.string().uuid(),
+    branchId: z.string().uuid().optional().nullable(),
+    bankAccountId: z.string().uuid(),
+    advanceAccountId: z.string().uuid().optional().nullable(),
+    grossAmountBdt: z.string().trim().min(1).max(30),
+    tdsBdt: z.string().trim().max(30).optional().nullable(),
+    tdsPayableAccountId: z.string().uuid().optional().nullable(),
+    tdsNature: z.string().trim().max(64).optional().nullable(),
+    reference: z.string().trim().max(200).optional().nullable(),
+    narrationEn: z.string().trim().min(1).max(500),
+    narrationBn: z.string().trim().max(500).optional().nullable(),
+  });
+
+  const applyAdvanceSchema = z.object({
+    documentId: z.string().uuid(),
+    allocationDate: z.string().min(10).max(10),
+    amountBdt: z.string().trim().min(1).max(30),
+  });
+
+  app.get('/companies/:companyId/purchases/advances', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(advanceListQuery, request.query);
+    return listSupplierAdvances(app.db, companyId, {
+      ...(query.partyId ? { partyId: query.partyId } : {}),
+      ...(query.status ? { status: query.status } : {}),
+    });
+  });
+
+  app.post(
+    '/companies/:companyId/purchases/advances',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(createAdvanceSchema, request.body);
+      const idempotencyKey =
+        readIdempotencyKey(request.headers['idempotency-key']) ?? `SUPP-ADV-${companyId}-${Date.now()}`;
+      const result = await createSupplierAdvance(app.db, {
+        ...ctx.audit,
+        companyId,
+        idempotencyKey,
+        ...body,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/purchases/advances/:advanceId/apply',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(advanceParams, request.params);
+      const body = parseInput(applyAdvanceSchema, request.body);
+      const idempotencyKey =
+        readIdempotencyKey(request.headers['idempotency-key']) ?? `ADV-APPLY-${params.advanceId}-${Date.now()}`;
+      const result = await applySupplierAdvanceToBill(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        advanceId: params.advanceId,
+        documentId: body.documentId,
+        allocationDate: body.allocationDate,
+        amountBdt: body.amountBdt,
+        idempotencyKey,
+      });
+      reply.code(201);
+      return result;
+    },
+  );
 };

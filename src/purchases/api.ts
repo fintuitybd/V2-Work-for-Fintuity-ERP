@@ -691,4 +691,101 @@ export const purchaseApi = {
       method: 'POST',
       body: input,
     }),
+  advances: (
+    companyId: string,
+    query: { partyId?: string; status?: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED' } = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    }
+    const suffix = params.toString();
+    return apiRequest<{ advances: SupplierAdvance[] }>(
+      `/companies/${companyId}/purchases/advances${suffix ? `?${suffix}` : ''}`,
+    );
+  },
+  createAdvance: (
+    companyId: string,
+    input: {
+      advanceDate: string;
+      partyId: string;
+      branchId?: string | null;
+      bankAccountId: string;
+      advanceAccountId?: string | null;
+      grossAmountBdt: string;
+      tdsBdt?: string | null;
+      tdsPayableAccountId?: string | null;
+      tdsNature?: string | null;
+      reference?: string | null;
+      narrationEn: string;
+      narrationBn?: string | null;
+    },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{ advance: SupplierAdvance; replayed: boolean }>(`/companies/${companyId}/purchases/advances`, {
+      method: 'POST',
+      body: input,
+      headers: { 'idempotency-key': idempotencyKey },
+    }),
+  applyAdvance: (
+    companyId: string,
+    advanceId: string,
+    input: { documentId: string; allocationDate: string; amountBdt: string },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{ advance: SupplierAdvance; allocationId: string; journalId: string }>(
+      `/companies/${companyId}/purchases/advances/${advanceId}/apply`,
+      {
+        method: 'POST',
+        body: input,
+        headers: { 'idempotency-key': idempotencyKey },
+      },
+    ),
 };
+
+export interface SupplierAdvanceAllocation {
+  id: string;
+  advanceId: string;
+  documentId: string;
+  documentNo: string | null;
+  supplierInvoiceNo: string;
+  allocationDate: string;
+  amountPoisha: string;
+  amountBdt: string;
+  journalId: string | null;
+  createdAt: string;
+}
+
+export interface SupplierAdvance {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  advanceNumber: string;
+  advanceDate: string;
+  partyId: string;
+  partyCode: string;
+  partyNameEn: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  advanceAccountId: string;
+  advanceAccountCode: string;
+  advanceAccountName: string;
+  grossAmountPoisha: string;
+  grossAmountBdt: string;
+  tdsPoisha: string;
+  tdsBdt: string;
+  cashPaidPoisha: string;
+  cashPaidBdt: string;
+  allocatedPoisha: string;
+  allocatedBdt: string;
+  unappliedPoisha: string;
+  unappliedBdt: string;
+  tdsNature: string;
+  reference: string | null;
+  narrationEn: string;
+  narrationBn: string | null;
+  status: 'OPEN' | 'FULLY_APPLIED' | 'REVERSED';
+  journalId: string | null;
+  createdAt: string;
+  allocations: SupplierAdvanceAllocation[];
+}

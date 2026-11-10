@@ -1120,6 +1120,23 @@ export function downloadWorkbookFile(
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    return;
+  }
+  const g = globalThis as {
+    __writeWorkbookFile?: (name: string, data: string) => void;
+    process?: {
+      getBuiltinModule?: (
+        id: string,
+      ) => { writeFileSync?: (name: string, data: string, encoding: string) => void } | undefined;
+    };
+  };
+  if (typeof g.__writeWorkbookFile === 'function') {
+    g.__writeWorkbookFile(fileName, content);
+    return;
+  }
+  const fsMod = g.process?.getBuiltinModule?.('node:fs');
+  if (fsMod?.writeFileSync) {
+    fsMod.writeFileSync(fileName, content, 'utf8');
   }
 }
 

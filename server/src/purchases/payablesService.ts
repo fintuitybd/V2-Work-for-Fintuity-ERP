@@ -2028,11 +2028,11 @@ export async function listOpenBills(
     `SELECT d.id AS document_id, d.doc_type, d.document_no, d.supplier_invoice_no, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
-            COALESCE(a.allocated_poisha, 0)::bigint::text AS allocated_poisha,
-            (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::bigint::text AS outstanding_poisha,
+            (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))::bigint::text AS allocated_poisha,
+            (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::bigint::text AS outstanding_poisha,
             (CASE WHEN d.gross_poisha > 0
                  THEN ROUND(((d.vds_poisha + d.tds_poisha)::numeric
-                   * (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::numeric) / d.gross_poisha::numeric)
+                   * (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::numeric) / d.gross_poisha::numeric)
                  ELSE 0 END)::bigint::text AS expected_withholding_poisha,
             d.supplier_tin_missing
        FROM purchase_documents d
@@ -2044,8 +2044,14 @@ export async function listOpenBills(
           WHERE pay.status = 'POSTED' AND pay.payment_date <= $2::date
           GROUP BY al.company_id, al.document_id
        ) a ON a.company_id = d.company_id AND a.document_id = d.id
+       LEFT JOIN (
+         SELECT saa.company_id, saa.document_id, sum(saa.amount_poisha) AS advance_allocated_poisha
+           FROM supplier_advance_allocations saa
+          WHERE saa.allocation_date <= $2::date
+          GROUP BY saa.company_id, saa.document_id
+       ) adv ON adv.company_id = d.company_id AND adv.document_id = d.id
       WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_date <= $2::date
-        AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0)) > 0${partyFilter}
+        AND (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))) > 0${partyFilter}
       ORDER BY d.due_date ASC, d.document_no ASC`,
     params,
   );
@@ -2111,11 +2117,11 @@ export async function getApAgeing(
     `SELECT d.id AS document_id, d.doc_type, d.document_no, d.supplier_invoice_no, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
-            COALESCE(a.allocated_poisha, 0)::bigint::text AS allocated_poisha,
-            (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::bigint::text AS outstanding_poisha,
+            (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))::bigint::text AS allocated_poisha,
+            (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::bigint::text AS outstanding_poisha,
             (CASE WHEN d.gross_poisha > 0
                  THEN ROUND(((d.vds_poisha + d.tds_poisha)::numeric
-                   * (d.gross_poisha - COALESCE(a.allocated_poisha, 0))::numeric) / d.gross_poisha::numeric)
+                   * (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::numeric) / d.gross_poisha::numeric)
                  ELSE 0 END)::bigint::text AS expected_withholding_poisha,
             d.supplier_tin_missing
        FROM purchase_documents d
@@ -2127,8 +2133,14 @@ export async function getApAgeing(
           WHERE pay.status = 'POSTED' AND pay.payment_date <= $2::date
           GROUP BY al.company_id, al.document_id
        ) a ON a.company_id = d.company_id AND a.document_id = d.id
+       LEFT JOIN (
+         SELECT saa.company_id, saa.document_id, sum(saa.amount_poisha) AS advance_allocated_poisha
+           FROM supplier_advance_allocations saa
+          WHERE saa.allocation_date <= $2::date
+          GROUP BY saa.company_id, saa.document_id
+       ) adv ON adv.company_id = d.company_id AND adv.document_id = d.id
       WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_date <= $2::date
-        AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0)) <> 0${partyFilter}${branchFilter}
+        AND (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))) <> 0${partyFilter}${branchFilter}
       ORDER BY p.name_en ASC, d.due_date ASC, d.document_no ASC`,
     params,
   );

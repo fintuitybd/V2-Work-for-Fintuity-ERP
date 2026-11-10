@@ -10,8 +10,9 @@ export interface TestDatabase {
 }
 
 export function testDatabaseUrl(): string | undefined {
-  const value = process.env.TEST_DATABASE_URL?.trim() || process.env.DATABASE_URL?.replace(/\/ledgervault$/, '/postgres');
-  return value ? value : 'postgresql://postgres:postgres@127.0.0.1:5432/postgres';
+  const value =
+    process.env.TEST_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim()?.replace(/\/ledgervault$/, '/postgres');
+  return value || undefined;
 }
 
 function databaseName(): string {

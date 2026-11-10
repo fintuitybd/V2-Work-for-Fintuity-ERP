@@ -13,11 +13,25 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Client } from 'pg';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const drillDirectory = path.join(root, '.tmp', 'backup-restore-drill');
+
+let cachedClientCtor = null;
+async function getPgClient() {
+  if (cachedClientCtor) return cachedClientCtor;
+  try {
+    const mod = await import('pg');
+    cachedClientCtor = mod.Client ?? mod.default?.Client;
+    return cachedClientCtor;
+  } catch {
+    const wsPg = path.join(root, 'server', 'node_modules', 'pg', 'lib', 'index.js');
+    const mod = await import(pathToFileURL(wsPg).href);
+    cachedClientCtor = mod.Client ?? mod.default?.Client;
+    return cachedClientCtor;
+  }
+}
 
 function loadDotEnv() {
   if (process.env.DATABASE_URL) return;
@@ -109,6 +123,7 @@ function findPostgresBinary(name, preferredMajor) {
 }
 
 async function withClient(connectionString, action) {
+  const Client = await getPgClient();
   const client = new Client({ connectionString });
   await client.connect();
   try {
@@ -119,6 +134,7 @@ async function withClient(connectionString, action) {
 }
 
 async function createDatabase(maintenanceUrl, name) {
+  const Client = await getPgClient();
   const client = new Client({ connectionString: maintenanceUrl });
   await client.connect();
   try {
@@ -129,6 +145,7 @@ async function createDatabase(maintenanceUrl, name) {
 }
 
 async function dropDatabase(maintenanceUrl, name) {
+  const Client = await getPgClient();
   const client = new Client({ connectionString: maintenanceUrl });
   await client.connect();
   try {
@@ -166,7 +183,15 @@ async function tableCounts(connectionString) {
 async function main() {
   loadDotEnv();
   const maintenanceUrl = process.env.DATABASE_URL?.trim();
-  if (!maintenanceUrl) throw new Error('DATABASE_URL is not configured.');
+  if (!maintenanceUrl) {
+    if (process.env.CI === 'true') {
+      throw new Error('DATABASE_URL is not configured in CI.');
+    }
+    process.stdout.write(
+      'SKIP backup-restore-drill: DATABASE_URL is not configured in this environment. Set DATABASE_URL to a live PostgreSQL instance to run the pg_dump/pg_restore drill.\n',
+    );
+    return;
+  }
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Refusing to run a restore drill with NODE_ENV=production. Use a staging database.');
   }

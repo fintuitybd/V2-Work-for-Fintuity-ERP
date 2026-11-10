@@ -14,12 +14,13 @@ import { PurchaseListPanel } from './PurchaseListPanel';
 import { PurchaseFormPanel } from './PurchaseFormPanel';
 import { PurchaseDetailPanel } from './PurchaseDetailPanel';
 import { PaymentsPanel } from './PaymentsPanel';
+import { SupplierAdvancesPanel, WalletCards } from './SupplierAdvancesPanel';
 import { AgeingAndStatementPanel, WithholdingPanel } from './PayablesPanel';
 import { TaxPolicyPanel } from './TaxPolicyPanel';
 
-type TabKey = 'BILLS' | 'NEW_BILL' | 'NEW_EXPENSE' | 'PAYMENTS' | 'AGEING' | 'WITHHOLDING' | 'TAX';
+type TabKey = 'BILLS' | 'NEW_BILL' | 'NEW_EXPENSE' | 'PAYMENTS' | 'ADVANCES' | 'AGEING' | 'WITHHOLDING' | 'TAX';
 
-const TAB_KEYS: readonly TabKey[] = ['BILLS', 'NEW_BILL', 'NEW_EXPENSE', 'PAYMENTS', 'AGEING', 'WITHHOLDING', 'TAX'];
+const TAB_KEYS: readonly TabKey[] = ['BILLS', 'NEW_BILL', 'NEW_EXPENSE', 'PAYMENTS', 'ADVANCES', 'AGEING', 'WITHHOLDING', 'TAX'];
 
 function tabFromQuery(value: string | null): TabKey | null {
   return value && (TAB_KEYS as readonly string[]).includes(value) ? (value as TabKey) : null;
@@ -160,6 +161,7 @@ export default function PurchasesPage() {
     { key: 'NEW_BILL', en: 'New bill', bn: 'নতুন সরবরাহকারী বিল', icon: FilePlus2, permission: canCreateDraft },
     { key: 'NEW_EXPENSE', en: 'Expense voucher', bn: 'ব্যয় ভাউচার', icon: ReceiptText, permission: canCreateDraft },
     { key: 'PAYMENTS', en: 'Payments', bn: 'সরবরাহকারী পরিশোধ', icon: Landmark },
+    { key: 'ADVANCES', en: 'Advances & knock-off', bn: 'অগ্রিম ও বিল সমন্বয়', icon: WalletCards },
     { key: 'AGEING', en: 'Ageing & statement', bn: 'প্রদেয় বয়স ও বিবরণী', icon: CalendarClock, permission: canViewReports },
     { key: 'WITHHOLDING', en: 'Withholding queue', bn: 'উৎসে কর দায়', icon: ShieldCheck, permission: canViewReports },
     { key: 'TAX', en: 'Tax policy', bn: 'ক্রয় কর নীতি', icon: ShieldCheck, permission: canManageSettings },
@@ -295,6 +297,15 @@ export default function PurchasesPage() {
           canReverse={canReverse}
           canApprove={canApprove}
           canViewReports={canViewReports}
+          onChanged={onChanged}
+        />
+      ) : null}
+
+      {tab === 'ADVANCES' ? (
+        <SupplierAdvancesPanel
+          companyId={companyId}
+          refs={refs}
+          canPost={canPost}
           onChanged={onChanged}
         />
       ) : null}

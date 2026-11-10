@@ -387,4 +387,96 @@ export const inventoryApi = {
         headers: { 'Idempotency-Key': idempotencyKey },
       },
     ),
+
+  // Reorder Alerts & Physical Stock Counts
+  reorderAlerts: (companyId: string) =>
+    apiRequest<{ alerts: ReorderAlert[] }>(`/companies/${companyId}/inventory/reorder-alerts`),
+
+  updateReorderLevel: (companyId: string, itemId: string, reorderLevelQty: string) =>
+    apiRequest<{ itemId: string; reorderLevelQty: string }>(
+      `/companies/${companyId}/inventory/items/${itemId}/reorder-level`,
+      {
+        method: 'PATCH',
+        body: { reorderLevelQty },
+      },
+    ),
+
+  stockCounts: (companyId: string) =>
+    apiRequest<{ sessions: StockCountSession[] }>(`/companies/${companyId}/inventory/stock-counts`),
+
+  createStockCount: (companyId: string, input: CreateStockCountInput, idempotencyKey: string) =>
+    apiRequest<{ session: StockCountSession; replayed: boolean }>(`/companies/${companyId}/inventory/stock-counts`, {
+      method: 'POST',
+      body: input,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
 };
+
+export interface ReorderAlert {
+  itemId: string;
+  sku: string;
+  nameEn: string;
+  nameBn: string | null;
+  unit: string;
+  onHandQty: string;
+  reorderLevelQty: string;
+  shortfallQty: string;
+  belowReorder: boolean;
+  totalValueBdt: string;
+}
+
+export interface StockCountLine {
+  id: string;
+  lineNo: number;
+  itemId: string;
+  itemSku: string;
+  itemName: string;
+  unit: string;
+  systemQty: string;
+  countedQty: string;
+  varianceQty: string;
+  unitCostPoisha: string;
+  unitCostBdt: string;
+  varianceValuePoisha: string;
+  varianceValueBdt: string;
+  movementId: string | null;
+  journalId: string | null;
+}
+
+export interface StockCountSession {
+  id: string;
+  companyId: string;
+  countNumber: string;
+  countDate: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  varianceAccountId: string;
+  varianceAccountCode: string;
+  varianceAccountName: string;
+  status: 'DRAFT' | 'POSTED' | 'REVERSED';
+  notes: string | null;
+  totalSurplusPoisha: string;
+  totalSurplusBdt: string;
+  totalShortagePoisha: string;
+  totalShortageBdt: string;
+  netVariancePoisha: string;
+  netVarianceBdt: string;
+  commandId: string | null;
+  createdBy: string;
+  createdAt: string;
+  lines: StockCountLine[];
+}
+
+export interface CreateStockCountInput {
+  countDate: string;
+  warehouseId: string;
+  varianceAccountId?: string | null;
+  notes?: string | null;
+  lines: Array<{
+    itemId: string;
+    countedQty: string;
+    unitCostBdt?: string | null;
+  }>;
+}
+

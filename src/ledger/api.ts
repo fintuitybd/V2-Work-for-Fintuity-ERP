@@ -347,6 +347,73 @@ export interface AssetDisposalResult {
   capitalGainBdt: string;
 }
 
+export type RecurringScheduleKind =
+  | 'RECURRING_JOURNAL'
+  | 'PREPAYMENT_AMORTIZATION'
+  | 'ACCRUAL_PROVISION'
+  | 'DEFERRED_REVENUE';
+
+export type RecurringFrequency = 'MONTHLY' | 'QUARTERLY' | 'ANNUAL';
+export type RecurringStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
+
+export interface RecurringTemplateLine {
+  accountId: string;
+  accountCode?: string;
+  accountNameEn?: string;
+  debitPoisha: string;
+  creditPoisha: string;
+  debitBdt: string;
+  creditBdt: string;
+  memo: string | null;
+}
+
+export interface RecurringTemplate {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  templateCode: string;
+  nameEn: string;
+  nameBn: string | null;
+  scheduleKind: RecurringScheduleKind;
+  frequency: RecurringFrequency;
+  startDate: string;
+  endDate: string | null;
+  nextRunDate: string;
+  totalOccurrences: number;
+  completedOccurrences: number;
+  remainingOccurrences: number;
+  autoReverseNextPeriod: boolean;
+  totalAmountPoisha: string;
+  totalAmountBdt: string;
+  installmentAmountPoisha: string;
+  installmentAmountBdt: string;
+  recognizedAmountPoisha: string;
+  recognizedAmountBdt: string;
+  unamortizedAmountPoisha: string;
+  unamortizedAmountBdt: string;
+  status: RecurringStatus;
+  lastJournalId: string | null;
+  lastReversalJournalId: string | null;
+  lines: RecurringTemplateLine[];
+  createdAt: string;
+}
+
+export interface CreateRecurringTemplateInput {
+  templateCode?: string | null;
+  nameEn: string;
+  nameBn?: string | null;
+  scheduleKind: RecurringScheduleKind;
+  frequency: RecurringFrequency;
+  startDate: string;
+  totalOccurrences: number;
+  autoReverseNextPeriod?: boolean;
+  totalAmountBdt: string;
+  debitAccountId: string;
+  creditAccountId: string;
+  branchId?: string | null;
+  memo?: string | null;
+}
+
 function queryString(values: object): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(values as Record<string, unknown>)) {
@@ -420,5 +487,30 @@ export const ledgerApi = {
     apiRequest<AssetDisposalResult>(`/companies/${companyId}/fixed-assets/${assetId}/dispose`, {
       method: 'POST',
       body: input,
+    }),
+  recurringTemplates: (companyId: string) =>
+    apiRequest<{ templates: RecurringTemplate[] }>(`/companies/${companyId}/journals/recurring`),
+  createRecurringTemplate: (companyId: string, input: CreateRecurringTemplateInput) =>
+    apiRequest<{ template: RecurringTemplate }>(`/companies/${companyId}/journals/recurring`, {
+      method: 'POST',
+      body: input,
+    }),
+  executeRecurringTemplate: (
+    companyId: string,
+    templateId: string,
+    input: { runDate?: string | null } = {},
+    idempotencyKey?: string,
+  ) =>
+    apiRequest<{
+      template: RecurringTemplate;
+      journalId: string;
+      journalNumber: string | null;
+      reversalJournalId: string | null;
+      installmentPoisha: string;
+      installmentBdt: string;
+    }>(`/companies/${companyId}/journals/recurring/${templateId}/execute`, {
+      method: 'POST',
+      body: input,
+      headers: idempotencyKey ? { 'idempotency-key': idempotencyKey } : undefined,
     }),
 };
