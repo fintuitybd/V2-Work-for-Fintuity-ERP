@@ -1976,15 +1976,14 @@ export async function createCustomerAdvance(
       },
     ];
     if (aitPoisha > 0n) {
-      const aitAcc = await loadAssetAccountByCode(
+      const aitAccountId = await resolveWithholdingOffsetAccount(
         client,
         input.companyId,
-        '1150',
-        'SALES_AIT_ASSET_ACCOUNT_MISSING',
-        'Advance Income Tax (AIT) Receivable account (code 1150)',
+        ['1150', '1145', '1160'],
+        'ASSET',
       );
       journalLines.push({
-        accountId: aitAcc.id,
+        accountId: aitAccountId,
         debit: formatPoishaAsBdt(aitPoisha),
         credit: '0',
         partyReference: party.code,
@@ -1993,15 +1992,14 @@ export async function createCustomerAdvance(
       });
     }
     if (vdsPoisha > 0n) {
-      const vdsAcc = await loadAssetAccountByCode(
+      const vdsOffsetAccountId = await resolveWithholdingOffsetAccount(
         client,
         input.companyId,
-        '1140',
-        'SALES_VDS_ASSET_ACCOUNT_MISSING',
-        'VAT Current Account (code 1140)',
+        ['2130', '1145', '2141', '1140'],
+        'LIABILITY',
       );
       journalLines.push({
-        accountId: vdsAcc.id,
+        accountId: vdsOffsetAccountId,
         debit: formatPoishaAsBdt(vdsPoisha),
         credit: '0',
         partyReference: party.code,

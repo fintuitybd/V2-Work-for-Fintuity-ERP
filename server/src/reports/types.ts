@@ -323,40 +323,35 @@ export interface Mushak65TransferDto {
 }
 
 export interface Mushak621LineDto {
-  serialNo: number;
-  transactionDate: string;
+  date: string;
   itemId: string | null;
-  itemSku: string | null;
-  itemName: string;
-  openingQuantity: string;
+  sku: string | null;
+  itemNameEn: string;
+  openingQty: string;
   openingValuePoisha: string;
-  purchaseChallanNo: string | null;
-  supplierName: string | null;
-  supplierBin: string | null;
-  purchaseQuantity: string;
+  purchaseQty: string;
   purchaseValuePoisha: string;
-  purchaseVatPoisha: string;
-  totalAvailableQuantity: string;
-  totalAvailableValuePoisha: string;
+  totalQty: string;
+  totalValuePoisha: string;
+  buyerName: string | null;
+  buyerBin: string | null;
+  buyerAddress?: string | null;
   salesInvoiceNo: string | null;
-  customerName: string | null;
-  customerBin: string | null;
-  salesQuantity: string;
-  salesBasePoisha: string;
-  salesVatPoisha: string;
-  closingQuantity: string;
+  salesDate?: string | null;
+  salesQty: string;
+  salesValuePoisha: string;
+  sdPoisha: string;
+  vatPoisha: string;
+  closingQty: string;
   closingValuePoisha: string;
 }
 
 export interface Mushak621ReportDto extends ReportEnvelope {
   rows: Mushak621LineDto[];
   lineCount: number;
-  totals: {
-    totalPurchaseValuePoisha: string;
-    totalPurchaseVatPoisha: string;
-    totalSalesBasePoisha: string;
-    totalSalesVatPoisha: string;
-  };
+  totalPurchaseValuePoisha: string;
+  totalSalesValuePoisha: string;
+  totalVatPoisha: string;
 }
 
 export interface Mushak65ReportDto extends ReportEnvelope {

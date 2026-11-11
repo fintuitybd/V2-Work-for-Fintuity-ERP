@@ -258,7 +258,7 @@ export const closeRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/close/fiscal-years/:fiscalYearId/close',
-    { config: { auth: { mode: 'company', permission: 'CLOSE_PERIOD' } } },
+    { config: { auth: { mode: 'company', permission: 'APPROVE_CLOSE_CHECKER' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);

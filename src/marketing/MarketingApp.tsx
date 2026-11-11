@@ -13,11 +13,8 @@ import { Menu, X } from './icons';
 import { BRAND_NAME, FintuityLoader, FintuityLogo } from '../components/brand/FintuityBrand';
 import { marketingCopy, text, type LocalizedText, type MarketingLocale } from './content';
 import './marketing.css';
-import LandingPage from './pages/LandingPage';
 
-// The landing page is the first paint. Secondary pages, including the internal design gallery,
-// are fetched only when visited so a visitor does not download the component gallery or the
-// legal/security copy to read the home page.
+const LandingPage = lazy(() => import('./pages/LandingPage'));
 const SecurityPage = lazy(() => import('./pages/SecurityPage'));
 const ContactPage = lazy(() => import('./pages/ContactPage'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));

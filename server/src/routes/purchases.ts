@@ -796,7 +796,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/purchases/orders',
-    { config: { auth: { mode: 'company', permission: 'EDIT_DRAFT' } } },
+    { config: { auth: { mode: 'company', permission: 'CREATE_COMMERCIAL_DRAFT' } } },
     async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -851,7 +851,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/purchases/grns',
-    { config: { auth: { mode: 'company', permission: 'EDIT_DRAFT' } } },
+    { config: { auth: { mode: 'company', permission: 'CREATE_COMMERCIAL_DRAFT' } } },
     async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
