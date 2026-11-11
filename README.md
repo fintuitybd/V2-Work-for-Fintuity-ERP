@@ -48,6 +48,19 @@ Use `npm ci` for a reproducible install from `package-lock.json`. Use `npm insta
 
 ## Run locally
 
+### One-Click Windows Setup & Launch (Recommended for Non-Developers)
+
+Simply double-click **`start.bat`** in the project root folder. It will automatically:
+1. Verify and install Node.js prerequisites if missing.
+2. Auto-detect or start your PostgreSQL database and create the `ledgervault` database.
+3. Configure your `.env` settings with secure local defaults.
+4. Install all npm dependencies and apply all database migrations.
+5. Bootstrap the initial owner account and save credentials to `LOGIN_CREDENTIALS.txt`.
+6. Start both the backend API and frontend servers concurrently.
+7. Automatically open the application in your default browser at `http://localhost:3000`.
+
+### Manual Developer Setup
+
 Server-backed mode (the default):
 
 ```bash

@@ -28,6 +28,7 @@ pgdata/
 .env
 .env.*
 !.env.example
+LOGIN_CREDENTIALS.txt
 
 # Logs
 *.log
