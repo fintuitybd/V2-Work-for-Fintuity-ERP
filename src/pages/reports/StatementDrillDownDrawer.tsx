@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import {
   reportsApi,
   type StatementDrillDown,
@@ -30,7 +31,7 @@ export function StatementDrillDownDrawer({
   period: { from: string; to: string };
   onClose: () => void;
 }) {
-  const { locale } = usePreferences();
+  const { locale, money } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
 
   const [drillData, setDrillData] = useState<StatementDrillDown | null>(null);
@@ -182,27 +183,27 @@ export function StatementDrillDownDrawer({
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">Opening Balance</span>
+                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Opening Balance', 'প্রারম্ভিক স্থিতি')}</span>
                       <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
-                        ৳{(Number(drillData.level1.totalOpeningPoisha) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {money(BigInt(drillData.level1.totalOpeningPoisha))}
                       </p>
                     </div>
                     <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">Debit Movement</span>
+                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Debit Movement', 'ডেবিট লেনদেন')}</span>
                       <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
-                        ৳{(Number(drillData.level1.totalDebitPoisha) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {money(BigInt(drillData.level1.totalDebitPoisha))}
                       </p>
                     </div>
                     <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">Credit Movement</span>
+                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Credit Movement', 'ক্রেডিট লেনদেন')}</span>
                       <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
-                        ৳{(Number(drillData.level1.totalCreditPoisha) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {money(BigInt(drillData.level1.totalCreditPoisha))}
                       </p>
                     </div>
                     <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">Closing Balance</span>
+                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Closing Balance', 'সমাপনী স্থিতি')}</span>
                       <p className="mt-1 font-mono text-[16px] font-bold text-brand-600 dark:text-brand-400">
-                        ৳{(Number(drillData.level1.totalClosingPoisha) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {money(BigInt(drillData.level1.totalClosingPoisha))}
                       </p>
                     </div>
                   </div>
@@ -281,7 +282,7 @@ export function StatementDrillDownDrawer({
                               <td className="px-3 py-2 font-mono font-bold text-ink-900">{j.journalNumber}</td>
                               <td className="px-3 py-2 font-mono text-ink-600">{j.postingDate}</td>
                               <td className="px-3 py-2">
-                                <span className="ql-badge ql-badge-neutral text-[10px]">{j.sourceModule}</span>
+                                <span className="ql-badge ql-badge-neutral text-[10px]">{humanizeEnumLabel(j.sourceModule, locale)}</span>
                               </td>
                               <td className="px-3 py-2 text-ink-800">
                                 <div>{j.narration}</div>
@@ -340,7 +341,7 @@ export function StatementDrillDownDrawer({
                           drillData.level3.sourceDocuments.map((doc, idx) => (
                             <tr key={`${doc.journalId}:${idx}`} className="hover:bg-surface-2/40">
                               <td className="px-3 py-2 font-semibold text-ink-800">
-                                <span className="ql-badge ql-badge-neutral text-[10px]">{doc.documentType}</span>
+                                <span className="ql-badge ql-badge-neutral text-[10px]">{humanizeEnumLabel(doc.documentType, locale)}</span>
                               </td>
                               <td className="px-3 py-2 font-mono font-medium text-ink-900">{doc.documentNo}</td>
                               <td className="px-3 py-2 font-mono text-ink-600">{doc.documentDate}</td>

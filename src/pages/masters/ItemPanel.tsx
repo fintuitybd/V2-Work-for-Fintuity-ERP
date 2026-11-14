@@ -6,6 +6,7 @@ import { useAuth } from '../../auth/AuthContext';
 import type { TaxCategory } from '../../core/types';
 import { setupApi, type SetupAccount } from '../../setup/api';
 import { masterApi, type Item, type ItemWriteInput } from '../../masters/api';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 
 const TAX_LABELS: Record<TaxCategory, [string, string]> = {
@@ -309,7 +310,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
                   <td className="px-3 py-2 font-mono text-[12px]">
                     {item.inventoryAccountCode || '—'}<br />{item.expenseAccountCode || '—'}
                   </td>
-                  <td className="px-3 py-2"><span className={item.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{item.status}</span></td>
+                  <td className="px-3 py-2"><span className={item.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(item.status, locale)}</span></td>
                   <td className="px-3 py-2">
                     <div className="flex justify-end gap-1.5">
                       {canManage ? (

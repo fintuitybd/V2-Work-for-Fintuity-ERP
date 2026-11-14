@@ -6,8 +6,11 @@ import type { AppSettings } from '../types';
  */
 export const PREFERENCES_KEY = 'fintuity.v2.preferences';
 
+export type ExperienceMode = 'guided' | 'accountant' | 'cfo';
+
 export interface StoredPreferences {
   mode?: AppSettings['mode'];
+  experienceMode?: ExperienceMode;
   locale?: AppSettings['locale'];
   numeralScript?: AppSettings['numeral'];
   grouping?: AppSettings['grouping'];

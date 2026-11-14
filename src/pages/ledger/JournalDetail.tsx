@@ -5,7 +5,7 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod } from '../../setup/api';
 import { ledgerApi, type JournalDetail as JournalDetailType } from '../../ledger/api';
 import { InstitutionalVoucherModal } from '../../components/print/InstitutionalVoucherModal';
-import { poishaToWords } from '../../components/ui/WorkstationVisuals';
+import { poishaToWords, humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import {
   dateToday,
@@ -208,7 +208,7 @@ export function JournalDetail({
       ) : null}
       {journal.status === 'POSTED' && !journal.reversalOfJournalId ? (
         <div className="mt-4">
-          <Notice message={L('Posted. This journal is immutable; use a linked reversal for a correction.', 'পোস্টেড। এই জার্নাল অপরিবর্তনীয়; সংশোধনের জন্য লিংকড রিভার্সাল ব্যবহার করুন।')} tone="success" />
+          <Notice message={L('Posted to the ledger. To make a correction, post a linked reversal so both entries remain visible.', 'লেজারে পোস্ট হয়েছে। সংশোধনের জন্য লিংকড রিভার্সাল ব্যবহার করুন যাতে উভয় এন্ট্রি স্পষ্ট থাকে।')} tone="success" />
         </div>
       ) : null}
       {error ? <div className="mt-4"><ErrorBanner message={error} details={details} /></div> : null}
@@ -271,8 +271,8 @@ export function JournalDetail({
           <h3 className="text-[15px] font-semibold text-ink-900">{L('Linked reversal', 'লিংকড রিভার্সাল')}</h3>
           <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
             {L(
-              'The reversal mirrors every line on a new posting date. The original remains in history and a second reversal is blocked.',
-              'রিভার্সাল নতুন পোস্টিং তারিখে প্রতিটি লাইনের বিপরীত এন্ট্রি তৈরি করে। মূল জার্নাল ইতিহাসে থাকবে এবং দ্বিতীয় রিভার্সাল বন্ধ থাকবে।',
+              'The reversal mirrors every line on a new posting date while preserving the original entry in your audit history.',
+              'রিভার্সাল নতুন পোস্টিং তারিখে প্রতিটি লাইনের বিপরীত এন্ট্রি তৈরি করে এবং মূল জার্নালটি অডিট ইতিহাসে সংরক্ষিত রাখে।',
             )}
           </p>
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,2fr)]">
@@ -391,7 +391,7 @@ export function JournalDetail({
             {journal.auditTrail.map((event) => (
               <li key={event.id} className="rounded-lg border border-line/70 bg-surface-2/30 px-3 py-2 text-[12px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-ink-700">{event.action}</span>
+                  <span className="font-mono font-semibold text-ink-700">{humanizeEnumLabel(event.action, locale)}</span>
                   <span className="text-ink-400">{formatDateTime(event.createdAt, locale)}</span>
                 </div>
                 <div className="mt-0.5 text-ink-500">

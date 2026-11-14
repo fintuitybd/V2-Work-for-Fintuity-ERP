@@ -3,6 +3,7 @@ import { FileText, RefreshCw } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { salesApi, type VatRegister } from '../../sales/api';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { EmptyState, SALES_INPUT, formatDate } from './salesUi';
 
@@ -143,7 +144,7 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
                       <td className="font-mono text-[12px]">{row.statutorySerial ?? '—'}</td>
                       <td>{row.partyNameEn}<p className="mt-0.5 font-mono text-[12px] text-ink-400">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p></td>
                       <td>{row.description}</td>
-                      <td>{row.taxCategory.replaceAll('_', ' ')}</td>
+                      <td>{humanizeEnumLabel(row.taxCategory, locale)}</td>
                       <td className="text-right font-money tabular-nums">{(row.rateBps / 100).toFixed(2)}%</td>
                       <td className="text-right font-money tabular-nums">{row.baseBdt}</td>
                       <td className="text-right font-money tabular-nums">{row.vatBdt}</td>

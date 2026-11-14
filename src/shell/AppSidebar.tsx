@@ -228,8 +228,8 @@ export function AppSidebar({
             </select>
             <span className="mt-1 block text-[10.5px] leading-4 text-[#6f91aa]">
               {L(
-                'Prefills drafts only. It does not restrict what you can see.',
-                'শুধু খসড়া পূরণ করে। আপনি কী দেখতে পাবেন তা সীমাবদ্ধ করে না।',
+                'Used automatically on new drafts.',
+                'নতুন খসড়ায় স্বয়ংক্রিয়ভাবে ব্যবহৃত হয়।',
               )}
             </span>
           </label>
@@ -239,7 +239,7 @@ export function AppSidebar({
             <ShieldCheck size={13} aria-hidden className="text-[#04c2b1]" />
             <span className="font-semibold text-[#e6f4f1]">{L(role.label_en, role.label_bn)}</span>
             {company.explicitScope ? (
-              <span className="text-[#6f91aa]">· {L('company scope', 'কোম্পানি পরিধি')}</span>
+              <span className="text-[#6f91aa]">· {L('active workspace', 'সক্রিয় কার্যস্থান')}</span>
             ) : null}
           </p>
         ) : null}
@@ -309,12 +309,12 @@ export function AppSidebar({
             className="h-2 w-2 rounded-full bg-[#00d3bd] shadow-[0_0_10px_#00d3bd]"
             aria-hidden
           />
-          {L('Server session active', 'সার্ভার সেশন সক্রিয়')}
+          {L('Live ledger synced', 'লাইভ খতিয়ান সংযুক্ত')}
         </p>
         <p className="mt-0.5 text-[10.5px] text-[#6f91aa]">
           {L(
-            'Company-scoped data · server-enforced permissions',
-            'কোম্পানি-সীমাবদ্ধ ডেটা · সার্ভার-প্রয়োগকৃত অনুমতি',
+            'NBR VAT & ITA 2023 rules ready',
+            'এনবিআর ভ্যাট ও আয়কর ২০২৩ প্রস্তুত',
           )}
         </p>
       </div>

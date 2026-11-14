@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, FileText, RefreshCw, Search } from 'lucide-react';
 import type { PurchaseDocumentStatus, PurchaseDocumentSummary, PurchaseDocumentType } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
+import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
 import { ColumnPicker, SavedViews, loadVisibleColumns, saveVisibleColumns } from '../tables/TableControls';
@@ -144,8 +145,12 @@ export function PurchaseListPanel({
           <p className="py-8 text-center text-[13px] text-ink-500">Loading purchase documents…</p>
         ) : entries.length === 0 ? (
           <EmptyState
-            title="No purchase documents match"
-            hint="Create a supplier bill or expense voucher. Drafts persist on the server and can be reviewed before posting."
+            title={localized(locale, 'No purchase documents match', 'কোনো ক্রয় ডকুমেন্ট পাওয়া যায়নি')}
+            hint={localized(
+              locale,
+              'Create a supplier bill or expense voucher to get started. Saved drafts remain available here for review before posting.',
+              'শুরু করতে একটি সরবরাহকারী বিল বা ব্যয় ভাউচার তৈরি করুন। সংরক্ষিত খসড়া পোস্ট করার আগে এখানে পর্যালোচনা করা যায়।',
+            )}
           />
         ) : (
           <table className="w-full min-w-[900px] text-left text-[13px]">
@@ -170,8 +175,10 @@ export function PurchaseListPanel({
                 >
                   {visibleSet.has('document') ? (
                     <td className="px-2 py-3">
-                      <p className="font-semibold text-ink-900">{entry.documentNo ?? 'Draft'}</p>
-                      <p className="text-[12px] text-ink-400">{docTypeLabel(entry.docType)}</p>
+                      <p className="font-semibold text-ink-900">
+                        {entry.documentNo ?? localized(locale, 'Draft', 'খসড়া')}
+                      </p>
+                      <p className="text-[12px] text-ink-400">{docTypeLabel(entry.docType, locale)}</p>
                     </td>
                   ) : null}
                   {visibleSet.has('supplier') ? (

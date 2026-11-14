@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { ROLE_LABELS, SERVER_ROLES } from '../auth/roles';
 import type { ServerRole, TeamInvitation, TeamMember } from '../auth/types';
 import { localized } from '../core/i18n';
+import { humanizeEnumLabel } from '../components/ui/WorkstationVisuals';
 import { usePreferences } from '../preferences/AppPreferences';
 
 export default function TeamAccessPage() {
@@ -159,8 +160,8 @@ export default function TeamAccessPage() {
         <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ink-900">{L('Team & access', 'টিম ও প্রবেশাধিকার')}</h2>
         <p className="mt-2 text-[14px] text-ink-500">
           {L(
-            'Team management requires the real identity service. The synthetic demo is isolated and cannot invite or change users.',
-            'টিম পরিচালনার জন্য বাস্তব পরিচয় সেবা প্রয়োজন। কৃত্রিম ডেমো আলাদা এবং ব্যবহারকারী আমন্ত্রণ বা পরিবর্তন করতে পারে না।',
+            'Team invitations and member changes require a signed-in live workspace. In Preview Workspace mode, user lists stay fixed so you can safely explore.',
+            'টিম আমন্ত্রণ ও সদস্য পরিবর্তনের জন্য সাইন-ইন করা লাইভ ওয়ার্কস্পেস প্রয়োজন। প্রিভিউ ওয়ার্কস্পেস মোডে ব্যবহারকারীর তালিকা স্থির থাকে যাতে আপনি নিরাপদে দেখতে পারেন।',
           )}
         </p>
       </section>
@@ -189,7 +190,7 @@ export default function TeamAccessPage() {
               {L('Invite people to this organisation, assign a role and restrict them to specific companies.', 'এই প্রতিষ্ঠানে ব্যক্তি আমন্ত্রণ করুন, ভূমিকা দিন এবং নির্দিষ্ট কোম্পানিতে সীমাবদ্ধ করুন।')}
             </p>
           </div>
-          <span className="ql-badge ql-badge-neutral"><ShieldCheck size={12} /> {L('Server-enforced permissions', 'সার্ভার-নিয়ন্ত্রিত অনুমতি')}</span>
+          <span className="ql-badge ql-badge-neutral"><ShieldCheck size={12} /> {L('Role-based permissions', 'ভূমিকাভিত্তিক অনুমতি')}</span>
         </div>
 
         {error ? <div role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-[13px] text-rose-700 dark:text-rose-300">{error}</div> : null}
@@ -281,7 +282,7 @@ export default function TeamAccessPage() {
                     <td className="px-4 py-3">
                       <p className="font-semibold text-ink-900">{member.name}</p>
                       <p className="text-[12px] text-ink-500">{member.email}</p>
-                      {member.status !== 'ACTIVE' ? <p className="text-[12px] font-semibold text-amber-700 dark:text-amber-300">{member.status}</p> : null}
+                      {member.status !== 'ACTIVE' ? <p className="text-[12px] font-semibold text-amber-700 dark:text-amber-300">{humanizeEnumLabel(member.status, locale)}</p> : null}
                     </td>
                     <td className="px-4 py-3">
                       <select
@@ -357,7 +358,7 @@ export default function TeamAccessPage() {
                     <td className="px-4 py-3 text-ink-600">{L(ROLE_LABELS[invitation.role].label_en, ROLE_LABELS[invitation.role].label_bn)}</td>
                     <td className="px-4 py-3">
                       <span className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${invitation.status === 'PENDING' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-ink-100 text-ink-600 dark:bg-white/[0.06] dark:text-ink-300'}`}>
-                        {invitation.status}
+                        {humanizeEnumLabel(invitation.status, locale)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-ink-500">{new Date(invitation.expiresAt).toLocaleString()}</td>

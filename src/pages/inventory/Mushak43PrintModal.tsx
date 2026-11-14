@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, Printer, X } from 'lucide-react';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type { Mushak43Declaration } from '../../inventory/api';
 
 const PRINT_CSS = `
@@ -145,7 +146,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
               </p>
               <p className="text-[7pt] text-black/60">
                 {label('Status: ', 'অবস্থা: ')}
-                <span className="font-semibold">{mushak43.status}</span>
+                <span className="font-semibold">{humanizeEnumLabel(mushak43.status, locale)}</span>
               </p>
             </div>
           </div>
@@ -200,8 +201,8 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
             <div className="mt-2.5 rounded border border-amber-600 bg-amber-50 p-2 text-[7.5pt] text-amber-950">
               <p className="font-bold">
                 {label(
-                  '⚠️ Statutory Notice (Section 46(3) Wastage Guardrail):',
-                  '⚠️ সংবিধিবদ্ধ সতর্কতা (ধারা ৪৬(৩) অপচয় গার্ডরেল):',
+                  '⚠️ Statutory Notice (Section 46(3) Wastage Guidance):',
+                  '⚠️ সংবিধিবদ্ধ সতর্কতা (ধারা ৪৬(৩) অপচয় নির্দেশনা):',
                 )}
               </p>
               <p>
@@ -344,7 +345,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
 
           <div className="mt-3 flex items-end justify-between border-t border-black/30 pt-1 text-[6.5pt] text-black/50">
             <span>
-              {label('Declaration', 'ঘোষণা')} {mushak43.declarationNumber} · {mushak43.status}
+              {label('Declaration', 'ঘোষণা')} {mushak43.declarationNumber} · {humanizeEnumLabel(mushak43.status, locale)}
             </span>
             <span className="font-mono">{isBn ? 'মূসক ৪.৩' : 'Mushak 4.3'}</span>
           </div>

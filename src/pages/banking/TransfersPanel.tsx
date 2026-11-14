@@ -4,6 +4,7 @@ import type { BankAccount } from '../../setup/api';
 import type { BankTransfer } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, newKey, statusChip, todayIso } from './bankingUi';
 
@@ -115,7 +116,7 @@ export function TransfersPanel({
     }
     if (
       !window.confirm(
-        `Reverse transfer ${transfer.transferNumber}?\n\nA linked reversing journal is posted. The original transfer and journal remain immutable, and a second reversal is blocked.`,
+        `Reverse transfer ${transfer.transferNumber}?\n\nA linked reversing journal will be posted while keeping the original transfer and journal clearly recorded in history. Transfers can be reversed only once.`,
       )
     ) {
       return;
@@ -150,8 +151,8 @@ export function TransfersPanel({
             <p className="ql-kicker">Internal treasury movement</p>
             <h2 className="mt-1 text-[20px] font-semibold text-ink-900">Transfer between accounts</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
-              A transfer posts one balanced journal: debit the destination GL account, credit the source GL account. It has its own
-              number, idempotency key and audit trail. Corrections use a linked reversal.
+              Each transfer posts a balanced journal entry—debiting the destination account and crediting the source
+              account—with duplicate-submission protection and a full record. Need to fix an entry? Use a linked reversal.
             </p>
           </div>
           <button type="button" onClick={() => void load()} disabled={loading} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
@@ -165,7 +166,7 @@ export function TransfersPanel({
             <select className={INPUT_CLASS} value={fromBankAccountId} onChange={(event) => setFromBankAccountId(event.target.value)}>
               <option value="">Choose account</option>
               {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {bank.kind}</option>
+                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind)}</option>
               ))}
             </select>
           </Field>
@@ -173,7 +174,7 @@ export function TransfersPanel({
             <select className={INPUT_CLASS} value={toBankAccountId} onChange={(event) => setToBankAccountId(event.target.value)}>
               <option value="">Choose account</option>
               {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {bank.kind}</option>
+                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind)}</option>
               ))}
             </select>
           </Field>

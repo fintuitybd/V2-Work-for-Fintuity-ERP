@@ -39,8 +39,8 @@ export function ControlProofPanel({ companyId, refreshKey }: { companyId: string
           <h2 className="text-[19px] font-semibold text-ink-900">{L('Inventory control proof', 'ইনভেন্টরি নিয়ন্ত্রণ প্রমাণ')}</h2>
           <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'Server-derived stock value compared with the inventory GL by account. A difference is shown as an exception; it is never plugged or hidden.',
-              'সার্ভার-প্রাপ্ত স্টক মূল্য হিসাবভিত্তিক ইনভেন্টরি জিএলের সঙ্গে তুলনা করা হয়। পার্থক্য ব্যতিক্রম হিসেবে দেখানো হয়; কখনও সমন্বয় বা লুকানো হয় না।',
+              'Inventory stock values compared side-by-side with your inventory general ledger accounts. Any difference is surfaced clearly for review and is never hidden or forced to balance.',
+              'স্টক মূল্যায়ন আপনার ইনভেন্টরি সাধারণ খতিয়ানের হিসাবগুলোর সাথে পাশাপাশি তুলনা করা হয়। কোনো পার্থক্য থাকলে তা স্পষ্টভাবে পর্যালোচনার জন্য দেখানো হয়, কখনও গোপন বা জোরপূর্বক সমন্বয় করা হয় না।',
             )}
           </p>
         </div>

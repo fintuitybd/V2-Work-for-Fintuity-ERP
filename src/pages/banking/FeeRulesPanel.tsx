@@ -3,6 +3,7 @@ import { Landmark, Loader2, Plus, RefreshCw } from 'lucide-react';
 import type { BankAccount, SetupAccount } from '../../setup/api';
 import type { BankFeeRule } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, statusChip, todayIso } from './bankingUi';
 
@@ -162,7 +163,7 @@ export function FeeRulesPanel({
             <select className={INPUT_CLASS} value={bankAccountId} onChange={(event) => setBankAccountId(event.target.value)}>
               <option value="">Choose account</option>
               {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {bank.kind}</option>
+                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind)}</option>
               ))}
             </select>
           </Field>

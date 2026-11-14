@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { localized, type Locale } from '../../core/i18n';
 import type { PurchaseDocumentStatus, PurchaseDocumentType } from '../../purchases/api';
 
 export const PURCHASE_INPUT = 'ql-input min-h-11 w-full text-[14px]';
@@ -41,31 +43,52 @@ export function formatDate(value: string | null): string {
   }).format(parsed);
 }
 
-export function docTypeLabel(type: PurchaseDocumentType): string {
+export function docTypeLabel(type: PurchaseDocumentType, locale: Locale = 'en-BD'): string {
   switch (type) {
     case 'PURCHASE_BILL':
-      return 'Supplier bill';
+      return localized(locale, 'Supplier bill', 'সরবরাহকারী বিল');
     case 'EXPENSE_VOUCHER':
-      return 'Expense voucher';
+      return localized(locale, 'Expense voucher', 'ব্যয় ভাউচার');
     case 'DEBIT_NOTE':
-      return 'Debit note (Mushak 6.8)';
+      return localized(locale, 'Debit note (Mushak 6.8)', 'ডেবিট নোট (মূসক ৬.৮)');
     case 'IMPORT_BOE':
-      return 'Import Bill of Entry (BoE)';
+      return localized(locale, 'Import Bill of Entry (BoE)', 'আমদানি বিল অব এন্ট্রি (BoE)');
   }
 }
 
-export function statusChip(status: PurchaseDocumentStatus): ReactNode {
-  if (status === 'POSTED') return <span className="ql-badge ql-badge-success">Posted</span>;
-  if (status === 'REVERSED') return <span className="ql-badge ql-badge-danger">Reversed</span>;
-  return <span className="ql-badge ql-badge-neutral">Draft</span>;
+export function statusChip(status: PurchaseDocumentStatus, locale: Locale = 'en-BD'): ReactNode {
+  if (status === 'POSTED') {
+    return <span className="ql-badge ql-badge-success">{localized(locale, 'Posted', 'পোস্টকৃত')}</span>;
+  }
+  if (status === 'REVERSED') {
+    return <span className="ql-badge ql-badge-danger">{localized(locale, 'Reversed', 'রিভার্সকৃত')}</span>;
+  }
+  return <span className="ql-badge ql-badge-neutral">{localized(locale, 'Draft', 'খসড়া')}</span>;
 }
 
-export function taxStateChip(state: string | null): ReactNode {
-  if (!state) return <span className="ql-badge ql-badge-neutral">Not calculated</span>;
-  if (state === 'SUPPORTED') return <span className="ql-badge ql-badge-success">Supported</span>;
-  if (state === 'SUPPORTED_WITH_CONDITIONS')
-    return <span className="ql-badge ql-badge-warn">Supported with conditions</span>;
-  return <span className="ql-badge ql-badge-danger">{state.replaceAll('_', ' ').toLowerCase()}</span>;
+export function taxStateChip(state: string | null, locale: Locale = 'en-BD'): ReactNode {
+  if (!state) {
+    return (
+      <span className="ql-badge ql-badge-neutral">
+        {localized(locale, 'Pending review', 'যাচাই অপেক্ষমাণ')}
+      </span>
+    );
+  }
+  if (state === 'SUPPORTED') {
+    return (
+      <span className="ql-badge ql-badge-success">
+        {localized(locale, 'Verified', 'যাচাইকৃত')}
+      </span>
+    );
+  }
+  if (state === 'SUPPORTED_WITH_CONDITIONS') {
+    return (
+      <span className="ql-badge ql-badge-warn">
+        {localized(locale, 'Check conditions', 'শর্ত যাচাই করুন')}
+      </span>
+    );
+  }
+  return <span className="ql-badge ql-badge-danger">{humanizeEnumLabel(state, locale)}</span>;
 }
 
 export function SectionCard({
@@ -108,21 +131,27 @@ export function ProofRow({
   subledger,
   difference,
   agrees,
+  locale = 'en-BD',
 }: {
   label: string;
   gl: string;
   subledger: string;
   difference: string;
   agrees: boolean;
+  locale?: Locale;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/40 px-3 py-2 text-[13px]">
       <span className="font-semibold text-ink-800">{label}</span>
       <span className="text-ink-500">
-        GL {gl} · subledger {subledger} · difference {difference}
+        {localized(
+          locale,
+          `GL ${gl} · subledger ${subledger} · difference ${difference}`,
+          `জিএল ${gl} · সাবলেজার ${subledger} · পার্থক্য ${difference}`,
+        )}
       </span>
       <span className={`ql-badge ${agrees ? 'ql-badge-success' : 'ql-badge-danger'}`}>
-        {agrees ? 'Agrees' : 'Difference'}
+        {agrees ? localized(locale, 'Agrees', 'সঙ্গতিপূর্ণ') : localized(locale, 'Difference', 'পার্থক্য')}
       </span>
     </div>
   );

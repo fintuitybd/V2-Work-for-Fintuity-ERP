@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { bankingApi, type MfsWebhookEvent, type PgwBatchReconciliationResult } from '../../banking/api';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, todayIso } from './bankingUi';
 
@@ -213,7 +214,7 @@ export function MfsSettlementStudioPanel({
           </span>
         );
       default:
-        return <span className="ql-badge ql-badge-neutral">{provider}</span>;
+        return <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(provider)}</span>;
     }
   };
 
@@ -477,7 +478,7 @@ export function MfsSettlementStudioPanel({
 
               {/* Waterfall Calculation Preview Card */}
               <div className="rounded-xl border border-line bg-surface-2/40 p-3 text-[12px]">
-                <p className="font-semibold text-ink-700">Live Mathematical Invariant Split:</p>
+                <p className="font-semibold text-ink-700">Live Settlement Split:</p>
                 <div className="mt-2 space-y-1 font-mono">
                   <div className="flex justify-between">
                     <span className="text-ink-600">Gross AR Settled (1210):</span>

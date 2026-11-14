@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { Dialog } from '../../components/ui/Dialog';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatPoisha } from '../../core/money';
 import {
   complianceApi,
@@ -317,34 +318,34 @@ export default function ComplianceCalendarPage() {
     if (status === 'FILED') {
       return (
         <span className="ql-badge ql-badge-success flex items-center gap-1">
-          <CheckCircle2 size={12} /> {L('FILED', 'দাখিলকৃত')}
+          <CheckCircle2 size={12} /> {L('Filed', 'দাখিলকৃত')}
         </span>
       );
     }
     if (status === 'PREPARED') {
       return (
         <span className="ql-badge ql-badge-info flex items-center gap-1">
-          <Clock size={12} /> {L('PREPARED', 'প্রস্তুত')}
+          <Clock size={12} /> {L('Prepared', 'প্রস্তুত')}
         </span>
       );
     }
     if (status === 'OVERDUE' || daysRemaining < 0) {
       return (
         <span className="ql-badge ql-badge-danger flex items-center gap-1 animate-pulse">
-          <AlertTriangle size={12} /> {L('OVERDUE', 'বিলম্বিত')}
+          <AlertTriangle size={12} /> {L('Overdue', 'বিলম্বিত')}
         </span>
       );
     }
     if (daysRemaining <= 7) {
       return (
         <span className="ql-badge ql-badge-warn flex items-center gap-1">
-          <Clock size={12} /> {L('DUE SOON', 'শীঘ্রই প্রদেয়')}
+          <Clock size={12} /> {L('Due Soon', 'শীঘ্রই প্রদেয়')}
         </span>
       );
     }
     return (
       <span className="ql-badge ql-badge-neutral flex items-center gap-1">
-        <Clock size={12} /> {L('PENDING', 'অপেক্ষমান')}
+        <Clock size={12} /> {L('Pending', 'অপেক্ষমান')}
       </span>
     );
   };
@@ -443,7 +444,28 @@ export default function ComplianceCalendarPage() {
         </div>
       </div>
 
-      {/* 2. 4-Card Executive KPI Header */}
+      {/* 2. Quick Return & Treasury Workbenches Strip */}
+      <div className="ql-apple-card flex flex-wrap items-center justify-between gap-2 p-3">
+        <span className="text-[12px] font-semibold text-ql-ink-muted">
+          {L('Direct Return & Challan Workbenches:', 'সরাসরি রিটার্ন ও চালান ওয়ার্কবেঞ্চ:')}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/app/reports?report=VAT_RETURN_DRAFT" className="ql-scenario-chip hover:border-ql-brand">
+            <FileCheck2 size={12} /> {L('Mushak 9.1 Return', 'মূসক ৯.১ রিটার্ন')}
+          </Link>
+          <Link to="/app/reports?report=SECTION_177_RETURN" className="ql-scenario-chip hover:border-ql-brand">
+            <Scale size={12} /> {L('Monthly TDS (s.177)', 'মাসিক টিডিএস (ধারা ১৭৭)')}
+          </Link>
+          <Link to="/app/reports?report=QUARTERLY_TAX_RETURN" className="ql-scenario-chip hover:border-ql-brand">
+            <CalendarDays size={12} /> {L('Quarterly Return (Q1–Q4)', 'ত্রৈমাসিক রিটার্ন (Q1–Q4)')}
+          </Link>
+          <Link to="/app/treasury" className="ql-scenario-chip hover:border-ql-brand">
+            <Building2 size={12} /> {L('Treasury Challans', 'ট্রেজারি চালান')}
+          </Link>
+        </div>
+      </div>
+
+      {/* 3. 4-Card Executive KPI Header */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* KPI Card 1: Next Statutory Deadline */}
         <div className="ql-card flex flex-col justify-between p-4">
@@ -735,11 +757,31 @@ export default function ComplianceCalendarPage() {
 
                         {evt.category === 'TDS_177' ? (
                           <Link
-                            to="/app/treasury"
+                            to="/app/reports?report=SECTION_177_RETURN"
                             className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
                           >
                             <Scale size={13} />
                             <span>{L('Open Sec 177 Return', 'ধারা ১৭৭ রিটার্ন খুলুন')}</span>
+                          </Link>
+                        ) : null}
+
+                        {evt.category === 'AIT_Q' ? (
+                          <Link
+                            to="/app/reports?report=QUARTERLY_TAX_RETURN"
+                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                          >
+                            <CalendarDays size={13} />
+                            <span>{L('Open Quarterly Return', 'ত্রৈমাসিক রিটার্ন খুলুন')}</span>
+                          </Link>
+                        ) : null}
+
+                        {evt.category === 'ANNUAL_TAX' ? (
+                          <Link
+                            to="/app/reports?report=CORPORATE_TAX"
+                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                          >
+                            <Scale size={13} />
+                            <span>{L('Open Corporate Tax s.163', 'কর্পোরেট কর ধারা ১৬৩')}</span>
                           </Link>
                         ) : null}
 
@@ -902,7 +944,7 @@ export default function ComplianceCalendarPage() {
             <div className="rounded-ql border border-ql-border bg-ql-surface-muted/50 p-3 text-[13px]">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-ql-ink">{filingModalEvent.titleEn}</span>
-                <span className="ql-badge ql-badge-brand text-[10px]">{filingModalEvent.category}</span>
+                <span className="ql-badge ql-badge-brand text-[10px]">{humanizeEnumLabel(filingModalEvent.category, locale)}</span>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2 text-[12px] text-ql-ink-muted">
                 <div>
@@ -957,8 +999,8 @@ export default function ComplianceCalendarPage() {
                   </span>
                   <p className="text-[11px] text-ql-ink-muted">
                     {L(
-                      'Enforces immutability: closes the period to prevent retroactive changes under VAT Act Section 64.',
-                      'ভ্যাট আইনের ৬৪ ধারা অনুযায়ী পূর্ববর্তী পরিবর্তন রোধে হিসাবকাল লক করা হবে।',
+                      'Closes the accounting period after filing to preserve audit-ready financial records under VAT Act Section 64.',
+                      'ভ্যাট আইন ধারা ৬৪ অনুযায়ী অডিট-প্রস্তুত আর্থিক রেকর্ড সংরক্ষণে দাখিলের পর হিসাবকাল বন্ধ রাখা হবে।',
                     )}
                   </p>
                 </div>

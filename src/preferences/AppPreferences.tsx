@@ -19,15 +19,23 @@ import {
   type ReactNode,
 } from 'react';
 import { formatPoisha } from '../core/money';
-import { loadStoredPreferences, saveStoredPreferences, type StoredPreferences } from '../core/storage/preferences';
+import {
+  loadStoredPreferences,
+  saveStoredPreferences,
+  type ExperienceMode,
+  type StoredPreferences,
+} from '../core/storage/preferences';
 import type { AppSettings, ToastMessage } from '../core/types';
 import type { Locale } from '../core/i18n';
+
+export type { ExperienceMode };
 
 export interface AppPreferences {
   locale: Locale;
   numeralScript: AppSettings['numeral'];
   grouping: AppSettings['grouping'];
   mode: AppSettings['mode'];
+  experienceMode: ExperienceMode;
   motionTier: AppSettings['motion'];
   theme: AppSettings['theme'];
   bookFilter: AppSettings['bookFilter'];
@@ -43,6 +51,7 @@ export interface AppPreferencesValue extends AppPreferences {
   setNumeralScript: (numeral: AppSettings['numeral']) => void;
   setGrouping: (grouping: AppSettings['grouping']) => void;
   setMode: (mode: AppSettings['mode']) => void;
+  setExperienceMode: (experienceMode: ExperienceMode) => void;
   setMotionTier: (motion: AppSettings['motion']) => void;
   setTheme: (theme: AppSettings['theme']) => void;
   setBookFilter: (bookFilter: AppSettings['bookFilter']) => void;
@@ -61,6 +70,7 @@ function initialState(): AppPreferences {
     numeralScript: stored.numeralScript ?? 'latin',
     grouping: stored.grouping ?? 'LAKH_CRORE',
     mode: stored.mode ?? 'PRO',
+    experienceMode: stored.experienceMode ?? 'accountant',
     motionTier: stored.motionTier ?? 'FULL',
     theme: stored.theme ?? 'LIGHT',
     bookFilter: stored.bookFilter ?? 'ALL_IFRS_BOOKS',
@@ -83,6 +93,7 @@ export function AppPreferencesProvider({
   useEffect(() => {
     saveStoredPreferences({
       mode: state.mode,
+      experienceMode: state.experienceMode,
       locale: state.locale,
       numeralScript: state.numeralScript,
       grouping: state.grouping,
@@ -99,6 +110,7 @@ export function AppPreferencesProvider({
     document.documentElement.dataset.locale = state.locale;
     document.documentElement.dataset.motion = state.motionTier;
     document.documentElement.dataset.mode = state.mode;
+    document.documentElement.dataset.experience = state.experienceMode;
     document.documentElement.dataset.theme = state.theme;
     document.documentElement.classList.toggle('dark', state.theme === 'DARK');
     document.documentElement.classList.toggle('hc', state.theme === 'CONTRAST');
@@ -110,7 +122,7 @@ export function AppPreferencesProvider({
         state.theme === 'DARK' ? '#0c1210' : state.theme === 'CONTRAST' ? '#ffffff' : '#f7f5ef',
       );
     }
-  }, [applyDocument, state.locale, state.mode, state.motionTier, state.theme]);
+  }, [applyDocument, state.experienceMode, state.locale, state.mode, state.motionTier, state.theme]);
 
   useEffect(
     () => () => {
@@ -163,6 +175,13 @@ export function AppPreferencesProvider({
   const setMode = useCallback((mode: AppSettings['mode']) => {
     setState((current) => ({ ...current, mode }));
   }, []);
+  const setExperienceMode = useCallback((experienceMode: ExperienceMode) => {
+    setState((current) => ({
+      ...current,
+      experienceMode,
+      mode: experienceMode === 'guided' ? 'GUIDED' : 'PRO',
+    }));
+  }, []);
   const setMotionTier = useCallback((motionTier: AppSettings['motion']) => {
     setState((current) => ({ ...current, motionTier }));
   }, []);
@@ -190,6 +209,7 @@ export function AppPreferencesProvider({
       setNumeralScript,
       setGrouping,
       setMode,
+      setExperienceMode,
       setMotionTier,
       setTheme,
       setBookFilter,
@@ -206,6 +226,7 @@ export function AppPreferencesProvider({
       setNumeralScript,
       setGrouping,
       setMode,
+      setExperienceMode,
       setMotionTier,
       setTheme,
       setBookFilter,

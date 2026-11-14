@@ -132,19 +132,19 @@ export function AuthLayout({
                   {ui.L('Accounting and finance operations', 'হিসাব ও অর্থ পরিচালনা')}
                 </p>
                 <h2 className="mt-3 max-w-sm text-[30px] font-semibold leading-[1.12] tracking-[-0.035em]">
-                  {ui.L('One reliable place for the books.', 'হিসাবের জন্য এক নির্ভরযোগ্য জায়গা।')}
+                  {ui.L('Effortless books, clear tax.', 'সহজ হিসাব, স্বচ্ছ কর ও ভ্যাট।')}
                 </h2>
                 <p className="ql-auth-panel-muted mt-3 max-w-sm text-[14px] leading-6">
                   {ui.L(
-                    'Company-scoped access, server-checked approvals and an append-only audit log. No demo data in a real company.',
-                    'কোম্পানি-সীমাবদ্ধ প্রবেশ, সার্ভারে যাচাইকৃত অনুমোদন ও কেবল-সংযোজনযোগ্য অডিট লগ। প্রকৃত কোম্পানিতে ডেমো ডেটা নেই।',
+                    'Built for Bangladeshi businesses—from daily invoices and VDS/TDS tracking to Mushak 9.1 and CFO-grade financial clarity.',
+                    'বাংলাদেশি ব্যবসার জন্য নির্মিত—দৈনন্দিন চালান ও ভিডিএস/টিডিএস থেকে মূসক ৯.১ এবং সিএফও পর্যায়ের আর্থিক স্পষ্টতা।',
                   )}
                 </p>
                 <ul className="mt-6 space-y-2.5">
                   {[
-                    ui.L('Server-verified session', 'সার্ভার-যাচাইকৃত সেশন'),
-                    ui.L('Role and company membership checks', 'ভূমিকা ও কোম্পানি সদস্যপদ যাচাই'),
-                    ui.L('HTTP-only cookies and CSRF protection', 'এইচটিটিপি-অনলি কুকি ও সিএসআরএফ সুরক্ষা'),
+                    ui.L('Encrypted private workspace per company', 'প্রতিটি কোম্পানির জন্য নিরাপদ ও পৃথক কার্যস্থান'),
+                    ui.L('Role-based approvals & complete audit history', 'ভূমিকা-ভিত্তিক অনুমোদন ও পূর্ণাঙ্গ অডিট ইতিহাস'),
+                    ui.L('Mushak 4.3–9.1, ITA 2023 & IFRS ready', 'মূসক ৪.৩–৯.১, আয়কর ২০২৩ ও আইএফআরএস প্রস্তুত'),
                   ].map((item) => (
                     <li key={item} className="ql-auth-panel-muted flex items-start gap-2 text-[13px] leading-6">
                       <ShieldCheck size={15} className="mt-0.5 shrink-0 text-[#7fe8dd]" aria-hidden="true" />

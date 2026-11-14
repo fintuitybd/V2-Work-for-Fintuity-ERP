@@ -5,6 +5,7 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import { salesApi, type ArAgeing, type CustomerStatement } from '../../sales/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import type { SalesRefs } from './salesRefs';
+import { ageingBucketLabel } from '../shared/bdTaxScenarios';
 import { EmptyState, SALES_INPUT, SALES_SELECT, formatDate, todayIso } from './salesUi';
 
 const BUCKET_LABELS: Array<{ key: 'CURRENT' | '1_30' | '31_60' | '61_90' | '91_180' | 'OVER_180'; en: string; bn: string }> = [
@@ -125,8 +126,8 @@ export function AgeingPanel({ companyId, refs }: { companyId: string; refs: Sale
             <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">{L('AR ageing and control proof', 'এআর এজিং ও নিয়ন্ত্রণ প্রমাণ')}</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
               {L(
-                'Outstanding is derived from posted invoices less posted receipt allocations and posted credit notes. It is never a mutable settled flag. The control proof compares the derived subledger to the AR control account.',
-                'বাকি পরিমাণ পোস্টকৃত চালান থেকে পোস্টকৃত রিসিট বরাদ্দ ও পোস্টকৃত ক্রেডিট নোট বাদ দিয়ে নির্ধারিত হয়। এটি কখনও পরিবর্তনযোগ্য সেটেলড ফ্ল্যাগ নয়। নিয়ন্ত্রণ প্রমাণ এআর নিয়ন্ত্রণ হিসাবের সাথে তুলনা করে।',
+                'Outstanding balances reflect posted invoices less posted receipt allocations and credit notes, reconciled directly against the receivables control account.',
+                'বাকি পরিমাণ পোস্টকৃত চালান থেকে পোস্টকৃত রিসিট বরাদ্দ ও ক্রেডিট নোট বাদ দিয়ে নির্ধারিত হয় এবং প্রাপ্য নিয়ন্ত্রণ হিসাবের সাথে মিলিয়ে দেখানো হয়।',
               )}
             </p>
           </div>
@@ -198,7 +199,7 @@ export function AgeingPanel({ companyId, refs }: { companyId: string; refs: Sale
                       <td className="text-right font-money tabular-nums">{bdt(row.allocatedPoisha)}</td>
                       <td className="text-right font-money tabular-nums">{bdt(row.creditedPoisha)}</td>
                       <td className="text-right font-money tabular-nums font-semibold">{row.outstandingBdt}</td>
-                      <td><span className="ql-badge ql-badge-neutral">{row.bucket.replaceAll('_', ' ')}</span></td>
+                      <td><span className="ql-badge ql-badge-neutral">{ageingBucketLabel(row.bucket, locale)}</span></td>
                     </tr>
                   ))}
                   {ageing.credits.map((credit) => (

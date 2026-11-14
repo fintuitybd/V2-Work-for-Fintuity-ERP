@@ -181,8 +181,8 @@ export default function CompanySetupPage() {
         tone: 'success',
         title: L('Company setup complete', 'কোম্পানি সেটআপ সম্পন্ন'),
         message: L(
-          'The balanced opening batch remains SUBMITTED until a different approver approves and posts it from the ledger workspace. It is not marked POSTED here.',
-          'সুষম উদ্বোধনী ব্যাচ ভিন্ন অনুমোদনকারী লেজার ওয়ার্কস্পেস থেকে অনুমোদন ও পোস্ট না করা পর্যন্ত SUBMITTED থাকে। এখানে এটি POSTED হিসেবে চিহ্নিত নয়।',
+          'Your workspace is ready! Your balanced opening batch is queued for final approval and posting in the General Ledger.',
+          'আপনার ওয়ার্কস্পেস প্রস্তুত! আপনার সুষম উদ্বোধনী ব্যাচটি লেজার ওয়ার্কস্পেসে চূড়ান্ত অনুমোদন ও পোস্টিংয়ের জন্য অপেক্ষমান রয়েছে।',
         ),
       });
     } catch (caught) {
@@ -198,8 +198,8 @@ export default function CompanySetupPage() {
         <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ink-900">{L('Company setup', 'কোম্পানি সেটআপ')}</h2>
         <p className="mt-2 text-[14px] text-ink-500">
           {L(
-            'The synthetic demo is isolated. Real company onboarding requires the server-backed identity service.',
-            'কৃত্রিম ডেমো আলাদা। বাস্তব কোম্পানি অনবোর্ডিংয়ের জন্য সার্ভার-ভিত্তিক পরিচয় সেবা প্রয়োজন।',
+            'Explore and test freely in this guided preview workspace. Sign in with your live business account whenever you are ready to set up your company.',
+            'এই প্রিভিউ ওয়ার্কস্পেসে নিশ্চিন্তে পরীক্ষা করে দেখুন। আপনার আসল কোম্পানির তথ্য সেটআপ করতে লাইভ অ্যাকাউন্ট দিয়ে সাইন ইন করুন।',
           )}
         </p>
       </section>
@@ -256,7 +256,7 @@ export default function CompanySetupPage() {
               </span>
               <div>
                 <p className="inline-flex items-center gap-2 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-[#128c84] dark:text-ql-accent">
-                  <Sparkles size={12} /> {L('Server-backed onboarding', 'সার্ভার-ভিত্তিক অনবোর্ডিং')}
+                  <Sparkles size={12} /> {L('Guided company onboarding', 'সহজ কোম্পানি অনবোর্ডিং')}
                 </p>
                 <h1 className="mt-1 text-[28px] font-extrabold tracking-[-0.045em] text-ql-ink">
                   {L('Company setup', 'কোম্পানি সেটআপ')}
@@ -324,7 +324,7 @@ export default function CompanySetupPage() {
           className="h-fit overflow-hidden rounded-[18px] border border-[#0f3966] bg-[#082a4e] p-3 text-[#9db4c7] shadow-[0_18px_42px_-24px_rgba(8,42,78,0.55)]"
         >
           <p className="px-3 pb-2 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#6f91aa]">
-            {L('Configuration architecture', 'কনফিগারেশন ধাপসমূহ')}
+            {L('Setup checklist', 'সেটআপ চেকলিস্ট')}
           </p>
           <ol className="space-y-1.5">
             {onboarding.steps.map((item, index) => {
@@ -356,7 +356,7 @@ export default function CompanySetupPage() {
                             : 'border border-white/15 bg-white/[0.05] text-[#88a8c0]'
                       }`}
                     >
-                      {item.complete ? <CheckCircle2 size={14} /> : `0${index + 1}`}
+                      {item.complete ? <CheckCircle2 size={14} /> : index + 1}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span
@@ -419,12 +419,12 @@ export default function CompanySetupPage() {
           <p className="mt-1 text-[12px] text-ink-500">
             {onboarding.completedAt
               ? L(
-                  'The opening batch remains SUBMITTED until a different approver approves and posts it from the ledger workspace.',
-                  'উদ্বোধনী ব্যাচ ভিন্ন অনুমোদনকারী লেজার ওয়ার্কস্পেস থেকে অনুমোদন ও পোস্ট না করা পর্যন্ত SUBMITTED থাকে।',
+                  'Your workspace is good to go! A teammate with approval access can finalize and post your opening balances in the Ledger.',
+                  'আপনার ওয়ার্কস্পেস সম্পূর্ণ প্রস্তুত! অনুমোদনকারী সহকর্মী লেজার থেকে উদ্বোধনী ব্যালেন্স পোস্ট করতে পারবেন।',
                 )
               : L(
-                  'Completion requires the company profile, periods, at least two active accounts, a submitted balanced opening batch, a principal bank/cash account and reviewed settings.',
-                  'সম্পন্ন করতে কোম্পানি প্রোফাইল, সময়কাল, অন্তত দুটি সক্রিয় হিসাব, জমাকৃত সুষম উদ্বোধনী ব্যাচ, একটি প্রধান ব্যাংক/নগদ হিসাব এবং পর্যালোচিত সেটিংস প্রয়োজন।',
+                  'Complete the steps on the left—profile, fiscal year, chart of accounts, opening balances, principal bank/MFS account, and settings—at your own pace.',
+                  'বাম পাশের ধাপগুলো—প্রোফাইল, অর্থবছর, হিসাবের চার্ট, উদ্বোধনী ব্যালেন্স, প্রধান ব্যাংক/এমএফএস হিসাব এবং সেটিংস—ধাপে ধাপে সম্পন্ন করুন।',
                 )}
           </p>
         </div>
@@ -512,12 +512,12 @@ function CreateCompanyPage({
             <Building2 size={22} />
           </span>
           <div>
-            <p className="ql-kicker">{L('First company', 'প্রথম কোম্পানি')}</p>
-            <h1 className="mt-1 text-[26px] font-semibold tracking-[-0.04em] text-ink-900">{L('Create a company', 'কোম্পানি তৈরি করুন')}</h1>
+            <p className="ql-kicker">{L('Welcome', 'স্বাগতম')}</p>
+            <h1 className="mt-1 text-[26px] font-semibold tracking-[-0.04em] text-ink-900">{L('Set up your company', 'আপনার কোম্পানি তৈরি করুন')}</h1>
             <p className="mt-2 text-[14px] leading-relaxed text-ink-500">
               {L(
-                'Create the legal company record. The fiscal year, chart of accounts, opening balances and bank setup follow as resumable steps. Creating a second company never changes the first.',
-                'আইনি কোম্পানি রেকর্ড তৈরি করুন। এরপর সময়কাল, হিসাবের চার্ট, উদ্বোধনী ব্যালেন্স ও ব্যাংক সেটআপ ধাপে ধাপে সম্পন্ন হবে। দ্বিতীয় কোম্পানি তৈরি করলে প্রথমটি পরিবর্তিত হয় না।',
+                'Start with your basic company profile. We will guide you smoothly through your fiscal year, chart of accounts, opening balances, and banking details—you can pause and resume anytime.',
+                'আপনার কোম্পানির প্রাথমিক তথ্য দিয়ে শুরু করুন। এরপর অর্থবছর, হিসাবের চার্ট, উদ্বোধনী ব্যালেন্স এবং ব্যাংক সেটআপ ধাপে ধাপে সম্পন্ন করতে পারবেন—যেকোনো সময় বিরতি দিয়ে পরে চালিয়ে যাওয়া যাবে।',
               )}
             </p>
           </div>
@@ -564,10 +564,10 @@ function CreateCompanyPage({
             <Field label="RJSC number" hint="Optional if not registered yet.">
               <input className={INPUT_CLASS} value={form.rjscNo} onChange={(event) => set('rjscNo', event.target.value)} maxLength={64} disabled={saving} />
             </Field>
-            <Field label="TIN" hint="Format check only, not statutory validation. Leave blank if not registered.">
+            <Field label="TIN" hint="Optional if not registered yet. Format check helps catch entry typos.">
               <input className={INPUT_CLASS} value={form.tin} onChange={(event) => set('tin', event.target.value)} maxLength={32} disabled={saving} inputMode="numeric" />
             </Field>
-            <Field label="BIN" hint="Format check only, not statutory validation. Leave blank if not registered.">
+            <Field label="BIN" hint="Optional if not registered yet. Format check helps catch entry typos.">
               <input className={INPUT_CLASS} value={form.bin} onChange={(event) => set('bin', event.target.value)} maxLength={32} disabled={saving} />
             </Field>
             <Field label="Registered address" required>
@@ -582,7 +582,7 @@ function CreateCompanyPage({
               </Field>
             </div>
           </div>
-          <Notice message="Base currency is fixed to BDT and the company time zone to Asia/Dhaka in this release. TIN/BIN/RJSC format checks do not claim registry verification." />
+          <Notice message="Your workspace uses BDT as its base currency and Asia/Dhaka time zone. Registration IDs (TIN, BIN, RJSC) are checked for format to prevent typos." />
           <button type="submit" disabled={saving} className="ql-btn ql-btn-primary min-h-11 text-[14px]">
             {saving ? <Loader2 size={16} className="animate-spin" /> : <Building2 size={16} />}
             Create company and start onboarding

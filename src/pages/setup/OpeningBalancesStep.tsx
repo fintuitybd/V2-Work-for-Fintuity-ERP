@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Loader2, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { bdtToPoisha, formatPoisha } from '../../core/money';
 import { setupApi, type FiscalPeriod, type OpeningBatch, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
@@ -104,6 +106,7 @@ function BatchEditor({
   canSubmit: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const { locale } = usePreferences();
   const activeAccounts = accounts.filter((account) => account.isActive);
   const [batchDate, setBatchDate] = useState(batch?.batchDate ?? periods[0]?.startDate ?? '');
   const [evidenceReference, setEvidenceReference] = useState(batch?.evidenceReference ?? '');
@@ -161,8 +164,8 @@ function BatchEditor({
         : await setupApi.createOpeningBatch(companyId, input);
       setNotice(
         batch
-          ? 'Opening-balance draft saved. Totals were recomputed by the server.'
-          : 'Opening-balance draft created. It remains DRAFT until you submit it for posting.',
+          ? 'Opening balances draft updated.'
+          : 'Opening balances draft saved—keep adding lines until debits match credits.',
       );
       await onChanged();
       return result.batch.id;
@@ -178,14 +181,14 @@ function BatchEditor({
   const submit = async (): Promise<void> => {
     if (!canSubmit) return;
     if (!totals.balanced) {
-      setError('Fix the debit and credit totals before submitting. The server will reject an unbalanced batch.');
+      setError('Balance total debits and credits first before submitting your opening trial balance.');
       return;
     }
     if (!evidenceReference.trim()) {
       setError('Record the evidence reference before submitting.');
       return;
     }
-    if (!window.confirm('Submit these opening balances for approval? The batch will be locked and can only be approved and posted from the ledger workspace.')) {
+    if (!window.confirm('Submit these opening balances for review? Once submitted, an approver can post them from the Ledger workspace.')) {
       return;
     }
     setSubmitting(true);
@@ -194,7 +197,7 @@ function BatchEditor({
       if (!batchId) return;
       const result = await setupApi.submitOpeningBatch(companyId, batchId);
       setNotice(
-        `Batch submitted (${result.batch.status}). It is locked for review; approve and post it from the ledger workspace.`,
+        `Batch submitted (${humanizeEnumLabel(result.batch.status, locale)}). It is ready for final approval and posting in the Ledger workspace.`,
       );
       await onChanged();
     } catch (caught) {
@@ -233,7 +236,7 @@ function BatchEditor({
                 <select className={INPUT_CLASS} value={line.accountId} onChange={(event) => setLine(line.key, 'accountId', event.target.value)} disabled={readOnly || saving || submitting}>
                   <option value="">Choose account</option>
                   {activeAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>{account.code} — {account.nameEn}{account.isControl ? ` (${account.controlSubledger})` : ''}</option>
+                    <option key={account.id} value={account.id}>{account.code} — {account.nameEn}{account.isControl && account.controlSubledger ? ` (${humanizeEnumLabel(account.controlSubledger, locale)})` : ''}</option>
                   ))}
                 </select>
               </Field>
@@ -355,6 +358,7 @@ function BatchEditor({
 }
 
 function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
+  const { locale } = usePreferences();
   const statusTone =
     batch.status === 'POSTED'
       ? 'ql-badge-success'
@@ -367,10 +371,10 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
         tone={batch.status === 'POSTED' ? 'success' : 'info'}
         message={
           batch.status === 'POSTED'
-            ? `This opening-balance batch is POSTED as journal ${batch.journalNumber ?? ''}. The batch and journal are permanently linked and cannot be posted again.`
+            ? `Your opening balances are posted as journal ${batch.journalNumber ?? ''}, giving your general ledger a clean starting point.`
             : batch.status === 'REVERSED'
-              ? `This batch was reversed by journal ${batch.reversalJournalNumber ?? ''}. Opening balances cannot be posted again.`
-              : `This batch is ${batch.status} and locked for editing. Continue approval and posting in the ledger workspace.`
+              ? `This opening batch was reversed by journal ${batch.reversalJournalNumber ?? ''}.`
+              : `This batch is ${humanizeEnumLabel(batch.status, locale)} and awaiting approval in the Ledger workspace.`
         }
       />
       <dl className="grid gap-3 rounded-2xl border border-line bg-surface-2/40 p-4 text-[13px] sm:grid-cols-4">
@@ -389,7 +393,7 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
         <div>
           <dt className="text-ink-400">Status</dt>
           <dd className="mt-1">
-            <span className={`ql-badge ${statusTone} text-[12px]`}>{batch.status}</span>
+            <span className={`ql-badge ${statusTone} text-[12px]`}>{humanizeEnumLabel(batch.status, locale)}</span>
           </dd>
         </div>
       </dl>
@@ -416,7 +420,7 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
             {batch.lines.map((line) => (
               <tr key={line.id}>
                 <td className="px-3 py-2.5"><span className="font-mono text-ink-700">{line.accountCode}</span><span className="ml-2 text-ink-600">{line.accountName}</span></td>
-                <td className="px-3 py-2.5 text-ink-600">{line.scheduleType}{line.schedule.name ? ` · ${line.schedule.name}` : ''}</td>
+                <td className="px-3 py-2.5 text-ink-600">{humanizeEnumLabel(line.scheduleType, locale)}{line.schedule.name ? ` · ${line.schedule.name}` : ''}</td>
                 <td className="px-3 py-2.5 text-right font-money text-ink-900">{line.debitBdt}</td>
                 <td className="px-3 py-2.5 text-right font-money text-ink-900">{line.creditBdt}</td>
                 <td className="px-3 py-2.5 text-ink-500">{line.memo ?? '—'}</td>
@@ -456,9 +460,8 @@ export default function OpeningBalancesStep({
       <div>
         <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Opening balances</h2>
         <p className="mt-1 text-[13px] text-ink-500">
-          Prepare one opening-balance batch with account, party, item or fixed-asset schedules. The server
-          recomputes debit and credit totals from the lines and rejects an unbalanced submission. A submitted
-          batch is locked; approve and post it once from the ledger workspace. Posted batches are immutable.
+          Bring over your starting balances for cash, parties, inventory, or fixed assets in one balanced batch.
+          Save your draft anytime—once debits equal credits, submit it so an approver can post it to your Ledger.
         </p>
       </div>
 

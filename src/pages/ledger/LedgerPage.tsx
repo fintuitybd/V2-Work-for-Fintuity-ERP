@@ -18,6 +18,7 @@ import { OpeningBalancesPanel } from './OpeningBalancesPanel';
 import { FixedAssetsPanel } from './FixedAssetsPanel';
 import { RecurringJournalsPanel } from './RecurringJournalsPanel';
 import { GuidedBannerCard } from '../../components/ui/GuidedBannerCard';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, PoishaText, StatusChip } from './ledgerUi';
 
 type TabKey = 'JOURNALS' | 'NEW' | 'TRIAL_BALANCE' | 'RECURRING' | 'FIXED_ASSETS' | 'PERIODS' | 'OPENING';
@@ -348,16 +349,16 @@ export default function LedgerPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Server-authoritative ledger', 'সার্ভার-ভিত্তিক লেজার')}
+        eyebrow={L('General ledger', 'সাধারণ লেজার')}
         title={L('General ledger', 'সাধারণ লেজার')}
         description={L(
-          'Journals, reversals, opening balances and the trial balance are stored in PostgreSQL. Posted records are immutable and every action is audited.',
-          'জার্নাল, রিভার্সাল, উদ্বোধনী ব্যালেন্স ও রেওয়ামিল PostgreSQL-এ সংরক্ষিত। পোস্ট করা রেকর্ড অপরিবর্তনীয় এবং প্রতিটি কার্যক্রম অডিট করা হয়।',
+          'Journals, reversals, opening balances, and your trial balance stay synchronized together. Posted entries remain safely preserved in history and can be corrected cleanly with a linked reversal.',
+          'জার্নাল, রিভার্সাল, উদ্বোধনী ব্যালেন্স ও রেওয়ামিল একত্রে সমন্বিত থাকে। পোস্ট করা এন্ট্রি ইতিহাসে সুরক্ষিত থাকে এবং প্রয়োজন হলে লিংকড রিভার্সালের মাধ্যমে সংশোধন করা যায়।',
         )}
         meta={
           <>
             <span className="ql-badge ql-badge-brand">{company.legalName}</span>
-            <span className="ql-badge ql-badge-neutral">{company.role}</span>
+            <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(company.role, locale)}</span>
             {!canPost ? <span className="ql-badge ql-badge-warning">{L('Read-only', 'শুধু পাঠযোগ্য')}</span> : null}
           </>
         }
@@ -401,8 +402,8 @@ export default function LedgerPage() {
       <GuidedBannerCard
         kicker={L('Double-entry & NBR audit workflow', 'ডাবল-এন্ট্রি ও এনবিআর অডিট ওয়ার্কফ্লো')}
         title={L(
-          'How the General Ledger stays balanced and tamper-evident',
-          'সাধারণ লেজার কীভাবে সুষম এবং অপরিবর্তনীয় থাকে',
+          'How the General Ledger stays balanced and audit-ready',
+          'সাধারণ লেজার কীভাবে সুষম ও অডিট-প্রস্তুত থাকে',
         )}
         description={L(
           'Draft journals can be saved while in progress. Once posted, every entry is sealed into the SHA-256 hash chain and feeds the Trial Balance, Fixed Asset Schedule, and 9-Tab Audit Pack automatically.',

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, FileClock, RefreshCw, ShieldCheck } from 'lucide-react';
+import { localized } from '../../core/i18n';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { ageingBucketLabel } from '../shared/bdTaxScenarios';
 import type {
   ApAgeing,
   SupplierStatement,
@@ -16,6 +20,7 @@ function csvEscape(value: string): string {
 }
 
 export function AgeingAndStatementPanel({ companyId, refs }: { companyId: string; refs: PurchaseRefs }) {
+  const { locale } = usePreferences();
   const suppliers = useMemo(
     () => refs.suppliers.filter((party) => party.type === 'SUPPLIER' || party.type === 'BOTH'),
     [refs.suppliers],
@@ -107,8 +112,12 @@ export function AgeingAndStatementPanel({ companyId, refs }: { companyId: string
   return (
     <div className="space-y-4">
       <SectionCard
-        title="AP ageing & control proof"
-        kicker="Open supplier items derive from posted bills and payment allocations"
+        title={localized(locale, 'AP ageing & control proof', 'প্রদেয় বয়স বিশ্লেষণ ও কন্ট্রোল মিল')}
+        kicker={localized(
+          locale,
+          'Open supplier balances from posted bills and payment allocations',
+          'পোস্টকৃত বিল ও পরিশোধ বরাদ্দ থেকে বকেয়া সরবরাহকারী হিসাব',
+        )}
         action={
           <div className="flex flex-wrap gap-2">
             <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void loadAgeing()}>
@@ -156,7 +165,7 @@ export function AgeingAndStatementPanel({ companyId, refs }: { companyId: string
             <div className="mt-3 grid gap-2 text-[12px] sm:grid-cols-3 lg:grid-cols-6">
               {(['CURRENT', '1_30', '31_60', '61_90', '91_180', 'OVER_180'] as const).map((bucket) => (
                 <div key={bucket} className="rounded-lg border border-line bg-surface-2/40 px-3 py-2">
-                  <p className="text-ink-400">{bucket.replace('_', '–')} days</p>
+                  <p className="text-ink-400">{ageingBucketLabel(bucket, locale)}</p>
                   <p className="mt-1 font-mono font-semibold text-ink-900">
                     {poishaToBdtString(ageing.totals[bucket])}
                   </p>
@@ -195,7 +204,7 @@ export function AgeingAndStatementPanel({ companyId, refs }: { companyId: string
                         <td className="px-2 py-2 text-right font-mono">{row.allocatedBdt}</td>
                         <td className="px-2 py-2 text-right font-mono font-semibold">{row.outstandingBdt}</td>
                         <td className="px-2 py-2 text-right font-mono text-ink-500">{row.expectedWithholdingBdt}</td>
-                        <td className="px-2 py-2"><span className="ql-badge ql-badge-neutral">{row.bucket.replace('_', '–')}</span></td>
+                        <td className="px-2 py-2"><span className="ql-badge ql-badge-neutral">{ageingBucketLabel(row.bucket, locale)}</span></td>
                       </tr>
                     ))}
                   </tbody>
@@ -273,6 +282,7 @@ export function AgeingAndStatementPanel({ companyId, refs }: { companyId: string
 }
 
 export function WithholdingPanel({ companyId }: { companyId: string }) {
+  const { locale } = usePreferences();
   const [asOf, setAsOf] = useState(todayIso());
   const [status, setStatus] = useState<'PENDING' | 'DEPOSITED' | 'REVERSED' | ''>('PENDING');
   const [taxType, setTaxType] = useState<'VDS' | 'TDS' | 'REVERSE_CHARGE' | ''>('');
@@ -318,7 +328,11 @@ export function WithholdingPanel({ companyId }: { companyId: string }) {
       }
     >
       <Notice
-        message="This is the pending withholding liability queue. Treasury deposit, bank evidence and draft withholding certificates are recorded in Treasury & certificates. No certificate is marked final or filed."
+        message={localized(
+          locale,
+          'Pending VDS, TDS, and reverse-charge liabilities awaiting challan deposit. Complete treasury remittance and Mushak 6.6 / TDS certificates in Treasury & certificates.',
+          'চালান জমার অপেক্ষায় থাকা বকেয়া ভিডিএস, টিডিএস ও রিভার্স-চার্জ দায়। ট্রেজারি জমা ও মূসক ৬.৬/টিডিএস সনদ ট্রেজারি ও সনদ অংশে সম্পন্ন করুন।',
+        )}
         tone="info"
       />
       {error ? <div className="mt-3"><ErrorBanner message={error} /></div> : null}
@@ -380,7 +394,7 @@ export function WithholdingPanel({ companyId }: { companyId: string }) {
             <tbody>
               {entries.map((entry) => (
                 <tr key={entry.id} className="border-t border-line/70">
-                  <td className="px-2 py-2 font-semibold text-ink-900">{entry.taxType.replaceAll('_', ' ')}</td>
+                  <td className="px-2 py-2 font-semibold text-ink-900">{humanizeEnumLabel(entry.taxType, locale)}</td>
                   <td className="px-2 py-2 text-ink-600">{entry.taxPeriod}</td>
                   <td className="px-2 py-2 text-ink-700">{entry.partyNameEn}</td>
                   <td className="px-2 py-2 text-ink-600">
@@ -390,7 +404,7 @@ export function WithholdingPanel({ companyId }: { companyId: string }) {
                   <td className="px-2 py-2 text-right font-mono">{entry.baseBdt}</td>
                   <td className="px-2 py-2 text-right font-mono">{ratePercent(entry.rateBps)}</td>
                   <td className="px-2 py-2 text-right font-mono font-semibold">{entry.amountBdt}</td>
-                  <td className="px-2 py-2"><span className={`ql-badge ${entry.status === 'PENDING' ? 'ql-badge-warn' : entry.status === 'DEPOSITED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{entry.status}</span></td>
+                  <td className="px-2 py-2"><span className={`ql-badge ${entry.status === 'PENDING' ? 'ql-badge-warn' : entry.status === 'DEPOSITED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{humanizeEnumLabel(entry.status, locale)}</span></td>
                 </tr>
               ))}
             </tbody>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
+import type { TaxCategory } from '../../core/types';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { SalesDocument, SalesDocumentType, SalesDraftInput } from '../../sales/api';
 import { salesApi } from '../../sales/api';
@@ -13,10 +14,19 @@ import {
   CreditLimitBar,
   TaxWaterfallBar,
   formatPoishaBdt,
+  humanizeEnumLabel,
   poishaToWords,
   toBigIntSafe,
 } from '../../components/ui/WorkstationVisuals';
 import { EntityCombobox } from '../../components/ui/EntityCombobox';
+import {
+  SALES_TAX_SCENARIOS,
+  estimateSalesCollectionPreview,
+  getSalesScenarioNote,
+  type SalesAitPreviewNature,
+  type SalesScenarioId,
+  type SalesTaxScenario,
+} from '../shared/bdTaxScenarios';
 import { SALES_INPUT, SALES_SELECT, addDaysIso, newIdempotencyKey, todayIso } from './salesUi';
 import type { SalesRefs } from './salesRefs';
 
@@ -84,8 +94,12 @@ export function InvoiceFormPanel({
   onSaved: (document: SalesDocument) => void;
   onCancel: () => void;
 }) {
-  const { locale, defaultBranchId } = usePreferences();
+  const { locale, defaultBranchId, experienceMode } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<SalesScenarioId | null>(null);
+  const [reducedRate, setReducedRate] = useState<'PROCUREMENT_7_5' | 'TRADING_5'>('PROCUREMENT_7_5');
+  const [withholdingPreviewForced, setWithholdingPreviewForced] = useState(false);
+  const [aitPreviewNature, setAitPreviewNature] = useState<SalesAitPreviewNature>('NONE');
   const customers = useMemo(
     () => refs.parties.filter((party) => party.type === 'CUSTOMER' || party.type === 'BOTH'),
     [refs.parties],
@@ -237,6 +251,29 @@ export function InvoiceFormPanel({
     () => customers.find((c) => c.id === partyId) ?? null,
     [customers, partyId],
   );
+  const customerIsWithholding = Boolean(
+    selectedCustomer?.isWithholdingBuyer || selectedCustomer?.isGovernment,
+  );
+  const selectedScenario = useMemo(
+    () => SALES_TAX_SCENARIOS.find((entry) => entry.id === selectedScenarioId) ?? null,
+    [selectedScenarioId],
+  );
+  const applySalesScenario = (scenario: SalesTaxScenario) => {
+    setSelectedScenarioId(scenario.id);
+    setWithholdingPreviewForced(scenario.withholdingBuyerPreview);
+    if (scenario.withholdingBuyerPreview) {
+      setAitPreviewNature((current) => (current === 'NONE' ? scenario.defaultAitNature : current));
+    } else if (scenario.id !== 'corporate_withholding') {
+      setAitPreviewNature('NONE');
+    }
+    const nextCategory: TaxCategory =
+      scenario.id === 'truncated_reduced' ? reducedRate : scenario.taxCategory;
+    if (!isCredit) {
+      setLines((current) => current.map((line) => ({ ...line, taxCategory: nextCategory })));
+    }
+  };
+  const showWithholdingPreview =
+    !isCredit && (withholdingPreviewForced || customerIsWithholding);
 
   const customerComboboxOptions = useMemo(
     () =>
@@ -293,6 +330,17 @@ export function InvoiceFormPanel({
       isCreditLimitExceeded,
     };
   }, [activeDocType, customerExposurePoisha, isCredit, lines, selectedCustomer]);
+
+  const collectionPreview = useMemo(() => {
+    const primaryTaxCategory = (lines[0]?.taxCategory ?? 'STANDARD_15') as TaxCategory;
+    return estimateSalesCollectionPreview({
+      taxableBase: Number(liveCalculation.netPoisha) / 100,
+      vatAmount: Number(liveCalculation.vatPoisha) / 100,
+      withholdingApplies: showWithholdingPreview,
+      aitNature: aitPreviewNature,
+      taxCategory: primaryTaxCategory,
+    });
+  }, [aitPreviewNature, lines, liveCalculation.netPoisha, liveCalculation.vatPoisha, showWithholdingPreview]);
 
   const payload = useMemo<SalesDraftInput>(
     () => ({
@@ -564,12 +612,12 @@ export function InvoiceFormPanel({
           <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
             {isCredit
               ? L(
-                  'A credit note is a separate document linked to the original invoice. Only the returned quantity is entered; the server derives value and tax from the original line.',
-                  'ক্রেডিট নোট মূল চালানের সাথে যুক্ত একটি আলাদা ডকুমেন্ট। শুধু ফেরতের পরিমাণ লিখুন; সার্ভার মূল লাইন থেকে মূল্য ও কর নির্ধারণ করবে।',
+                  'A credit note links directly to the original posted invoice. Enter only the returned quantity and the line value and Mushak 6.7 VAT adjustment follow automatically.',
+                  'ক্রেডিট নোট মূল পোস্টকৃত চালানের সাথে যুক্ত থাকে। শুধু ফেরতের পরিমাণ লিখুন; মূল্য ও মূসক ৬.৭ ভ্যাট সমন্বয় স্বয়ংক্রিয়ভাবে নির্ধারিত হবে।',
                 )
               : L(
-                  'Drafts are stored on the server. The server recalculates line tax, totals and stock before posting; the browser never submits an authoritative total.',
-                  'খসড়া সার্ভারে সংরক্ষিত হয়। পোস্টের আগে সার্ভার লাইন কর, মোট ও স্টক পুনরায় গণনা করে; ব্রাউজার কোনো চূড়ান্ত মোট জমা দেয় না।',
+                  'Drafts autosave as you work. Posting assigns your Mushak 6.3 serial, updates stock/COGS, and adds the invoice to accounts receivable.',
+                  'কাজের সাথে সাথে খসড়া স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়। পোস্ট করলে মূসক ৬.৩ সিরিয়াল, মজুদ/বিক্রিত পণ্যের ব্যয় ও প্রাপ্য হিসাব একসাথে হালনাগাদ হয়।',
                 )}
           </p>
         </div>
@@ -634,6 +682,113 @@ export function InvoiceFormPanel({
               </button>
             );
           })}
+        </div>
+      ) : null}
+
+      {/* 1-Click Sales Tax Scenario Pills */}
+      {!isCredit ? (
+        <div className="ql-apple-card mt-4 p-3.5 sm:p-4" data-testid="sales-scenario-picker">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ql-brand">
+                <Sparkles size={13} />
+                {L('1-Click Bangladesh Sales VAT Scenario', 'এক ক্লিকে বিক্রয় ভ্যাট ধরন')}
+              </p>
+              <p className="mt-0.5 text-[12.5px] text-ink-600">
+                {L(
+                  'Choose how this sale is taxed to apply the right VAT rate and preview corporate buyer VDS/AIT deductions — lines stay manually editable.',
+                  'এই বিক্রয়ের কর ধরন নির্বাচন করলে সঠিক ভ্যাট হার ও কর্পোরেট ক্রেতার ভিডিএস/এআইটি প্রিভিউ দেখাবে—প্রতিটি লাইন পরে সম্পাদনাযোগ্য থাকবে।',
+                )}
+              </p>
+            </div>
+            {selectedScenario ? (
+              <button
+                type="button"
+                className="ql-btn ql-btn-ghost min-h-8 px-2.5 text-[11.5px]"
+                onClick={() => {
+                  setSelectedScenarioId(null);
+                  setWithholdingPreviewForced(false);
+                }}
+              >
+                {L('Clear guide', 'নির্দেশিকা লুকান')}
+              </button>
+            ) : null}
+          </div>
+
+          <div
+            className="mt-3 flex flex-wrap gap-2"
+            role="group"
+            aria-label={L('Sales VAT scenarios', 'বিক্রয় ভ্যাট ধরন')}
+          >
+            {SALES_TAX_SCENARIOS.map((scenario) => {
+              const active = selectedScenarioId === scenario.id;
+              return (
+                <button
+                  key={scenario.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-active={active ? 'true' : undefined}
+                  onClick={() => applySalesScenario(scenario)}
+                  className="ql-scenario-chip text-left"
+                >
+                  <span className="font-semibold">{L(scenario.labelEn, scenario.labelBn)}</span>
+                  <span className="ml-1.5 text-[11px] opacity-75">
+                    · {L(scenario.badgeEn, scenario.badgeBn)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedScenarioId === 'truncated_reduced' ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-[12px] font-medium text-ink-600">
+                {L('Reduced VAT rate:', 'হ্রাসকৃত ভ্যাট হার:')}
+              </span>
+              <div className="ql-pill-switch" role="tablist" aria-label={L('Reduced VAT rate', 'হ্রাসকৃত ভ্যাট হার')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reducedRate === 'PROCUREMENT_7_5'}
+                  data-active={reducedRate === 'PROCUREMENT_7_5' ? 'true' : undefined}
+                  className="ql-pill-option"
+                  onClick={() => {
+                    setReducedRate('PROCUREMENT_7_5');
+                    setLines((current) => current.map((line) => ({ ...line, taxCategory: 'PROCUREMENT_7_5' })));
+                  }}
+                >
+                  {L('7.5% Procurement / Service', '৭.৫% প্রকিউরমেন্ট / সেবা')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reducedRate === 'TRADING_5'}
+                  data-active={reducedRate === 'TRADING_5' ? 'true' : undefined}
+                  className="ql-pill-option"
+                  onClick={() => {
+                    setReducedRate('TRADING_5');
+                    setLines((current) => current.map((line) => ({ ...line, taxCategory: 'TRADING_5' })));
+                  }}
+                >
+                  {L('5% Commercial Trading', '৫% কমার্শিয়াল ট্রেডিং')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {selectedScenario ? (
+            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface/80 px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-700">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-ink-900">
+                  {L(selectedScenario.labelEn, selectedScenario.labelBn)}
+                </span>
+                <span className="ql-badge ql-badge-neutral text-[11px]">
+                  {L(selectedScenario.statutoryRefEn, selectedScenario.statutoryRefBn)}
+                </span>
+              </div>
+              <p className="mt-1">{getSalesScenarioNote(selectedScenario, experienceMode, locale)}</p>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -940,10 +1095,14 @@ export function InvoiceFormPanel({
                         )}
                       </td>
                       <td className="w-[150px]">
-                        {isCredit ? <span className="text-[13px] text-ink-700">{line.taxCategory}</span> : (
+                        {isCredit ? (
+                          <span className="text-[13px] text-ink-700">
+                            {humanizeEnumLabel(line.taxCategory, locale)}
+                          </span>
+                        ) : (
                           <select value={line.taxCategory} onChange={(event) => updateLine(index, { taxCategory: event.target.value })} className={SALES_SELECT} aria-label={L('Tax category', 'কর শ্রেণি')}>
                             {['STANDARD_15', 'TRADING_5', 'PROCUREMENT_7_5', 'EXPORT_ZERO', 'EXEMPT', 'OUT_OF_SCOPE'].map((category) => (
-                              <option key={category} value={category}>{category.replaceAll('_', ' ')}</option>
+                              <option key={category} value={category}>{humanizeEnumLabel(category, locale)}</option>
                             ))}
                           </select>
                         )}
@@ -1016,6 +1175,110 @@ export function InvoiceFormPanel({
             </p>
           ) : null}
 
+          {/* Expected Collection & Withholding Preview for Corporate / Government Buyers */}
+          {showWithholdingPreview ? (
+            <div className="ql-apple-card mt-4 p-4" data-testid="sales-collection-preview">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
+                <div>
+                  <p className="text-[12.5px] font-bold tracking-tight text-ink-900">
+                    {L(
+                      'Expected Collection & Buyer Withholding Preview',
+                      'সম্ভাব্য আদায় ও ক্রেতার উৎসে কর কর্তন প্রিভিউ',
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-ink-500">
+                    {customerIsWithholding
+                      ? L(
+                          `${selectedCustomer?.nameEn ?? 'This customer'} is marked as a withholding / government buyer in Masters.`,
+                          `${selectedCustomer?.nameBn ?? selectedCustomer?.nameEn ?? 'এই গ্রাহক'} মাস্টার্সে উৎসে কর্তনকারী / সরকারি ক্রেতা হিসেবে চিহ্নিত।`,
+                        )
+                      : L(
+                          'Previewing client-side VDS (Mushak 6.6) & AIT deductions expected at customer collection.',
+                          'রিসিট আদায়ের সময় কর্পোরেট ক্রেতার সম্ভাব্য ভিডিএস (মূসক ৬.৬) ও এআইটি কর্তন প্রিভিউ।',
+                        )}
+                  </p>
+                </div>
+                <div className="ql-pill-switch" role="tablist" aria-label={L('Buyer AIT basis', 'ক্রেতার এআইটি ধরন')}>
+                  {(
+                    [
+                      ['NONE', L('VDS Only (No AIT)', 'শুধু ভিডিএস')],
+                      ['GOODS_S89', L('3% Goods AIT (s.89)', '৩% পণ্য এআইটি')],
+                      ['SERVICES_S90', L('10% Service AIT (s.90)', '১০% সেবা এআইটি')],
+                    ] as const
+                  ).map(([natureKey, label]) => {
+                    const active = aitPreviewNature === natureKey;
+                    return (
+                      <button
+                        key={natureKey}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        data-active={active ? 'true' : undefined}
+                        className="ql-pill-option"
+                        onClick={() => setAitPreviewNature(natureKey)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-3.5 grid gap-3 sm:grid-cols-4 text-[12.5px]">
+                <div className="rounded-xl border border-ql-border bg-surface-2/60 p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                    {L('Gross Invoice Total', 'মোট চালান মূল্য')}
+                  </p>
+                  <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
+                    ৳{collectionPreview.grossInvoice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+                    {L('Buyer VDS (Mushak 6.6)', 'ক্রেতার ভিডিএস (মূসক ৬.৬)')}
+                  </p>
+                  <p className="mt-1 font-mono text-[16px] font-bold text-amber-700 dark:text-amber-300">
+                    −৳{collectionPreview.vdsDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-purple-500/30 bg-purple-500/[0.06] p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-purple-800 dark:text-purple-300">
+                    {L(
+                      `Buyer AIT (${collectionPreview.aitRatePercent}%)`,
+                      `ক্রেতার এআইটি (${collectionPreview.aitRatePercent}%)`,
+                    )}
+                  </p>
+                  <p className="mt-1 font-mono text-[16px] font-bold text-purple-700 dark:text-purple-300">
+                    −৳{collectionPreview.aitDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                    {L('Expected Cash to Bank', 'ব্যাংকে সম্ভাব্য নগদ আদায়')}
+                  </p>
+                  <p className="mt-1 font-mono text-[17px] font-bold text-emerald-700 dark:text-emerald-400">
+                    ৳{collectionPreview.expectedNetCash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
+                </div>
+              </div>
+
+              <p className="mt-2.5 text-[12px] text-ink-600">
+                {experienceMode === 'cfo'
+                  ? L(
+                      'Note: Buyer-deducted AIT sits as advance tax credit and under ITA 2023 s.163 often sets your minimum corporate income tax liability for those receipts.',
+                      'নোট: ক্রেতার কর্তনকৃত এআইটি অগ্রিম কর হিসেবে জমা থাকে এবং আয়কর আইন ২০২৩ ধারা ১৬৩ অনুযায়ী প্রায়ই ন্যূনতম কর ভিত্তি নির্ধারণ করে।',
+                    )
+                  : L(
+                      'Collect the buyer’s Mushak 6.6 certificate and A-Challan / TDS certificate when recording the receipt in Receipts & Advances.',
+                      'রিসিট ও অগ্রিম ট্যাবে টাকা আদায় এন্ট্রির সময় ক্রেতার কাছ থেকে মূসক ৬.৬ সনদ ও এ-চালান/টিডিএস প্রমাণ সংগ্রহ করুন।',
+                    )}
+              </p>
+            </div>
+          ) : null}
+
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 py-3 backdrop-blur">
             {!isCredit ? (
               <button type="button" onClick={addLine} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
@@ -1033,8 +1296,8 @@ export function InvoiceFormPanel({
           </div>
           <p className="text-[12px] leading-relaxed text-ink-500">
             {L(
-              'The draft autosaves to the server after required fields are complete. Tax and document totals are calculated by the server; the review screen shows the authoritative amounts before posting.',
-              'আবশ্যক ঘর পূরণ হলে খসড়া স্বয়ংক্রিয়ভাবে সার্ভারে সংরক্ষিত হয়। কর ও ডকুমেন্টের মোট সার্ভার গণনা করে; পোস্টের আগে পর্যালোচনা স্ক্রিনে চূড়ান্ত পরিমাণ দেখানো হয়।',
+              'Drafts autosave once required fields are filled in. Review the full VAT and ledger breakdown before posting.',
+              'আবশ্যক ঘর পূরণ হলেই খসড়া স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়। পোস্ট করার আগে সম্পূর্ণ ভ্যাট ও লেজার বিভাজন পর্যালোচনা করুন।',
             )}
           </p>
         </div>

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Building2, Package, Users, Warehouse } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { useAuth } from '../../auth/AuthContext';
 import { Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
@@ -53,16 +54,16 @@ export default function MasterDataPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Server master data', 'সার্ভার মাস্টার ডেটা')}
+        eyebrow={L('Master data', 'মাস্টার ডেটা')}
         title={L('Parties, items and stock locations', 'পক্ষ, আইটেম ও স্টক অবস্থান')}
         description={L(
-          'Every change is company-scoped, permission-checked and audited with before/after values. Referenced masters are deactivated, never deleted.',
-          'প্রতিটি পরিবর্তন কোম্পানি-সীমাবদ্ধ, অনুমতি-যাচাইকৃত এবং আগের/পরের মানসহ অডিট করা হয়। ব্যবহৃত মাস্টার নিষ্ক্রিয় করা হয়, মুছে ফেলা হয় না।',
+          'Manage customers, suppliers, products, warehouses, and branches cleanly in one place. Records linked to past invoices or stock are archived instead of deleted so history stays complete.',
+          'গ্রাহক, সরবরাহকারী, পণ্য, গুদাম ও শাখা এক জায়গা থেকে পরিচালনা করুন। পূর্বের চালান বা স্টকের সাথে যুক্ত রেকর্ড মুছে না ফেলে নিষ্ক্রিয় করা হয় যাতে ইতিহাস অক্ষুণ্ণ থাকে।',
         )}
         meta={
           <>
             <span className="ql-badge ql-badge-brand">{company.legalName}</span>
-            <span className="ql-badge ql-badge-neutral">{company.role}</span>
+            <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(company.role, locale)}</span>
           </>
         }
       />

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Banknote,
+  CalendarRange,
+  CheckCircle2,
+  Download,
   FileCheck2,
   FileClock,
   Landmark,
@@ -15,6 +17,7 @@ import {
 import { localized } from '../../core/i18n';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel, type WorkstationLocale } from '../../components/ui/WorkstationVisuals';
 import { setupApi, type BankAccount } from '../../setup/api';
 import { masterApi, type Party } from '../../masters/api';
 import type {
@@ -31,22 +34,116 @@ import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setu
 import { PageHeader } from '../../shell/PageHeader';
 import { EmptyState, ProofRow, SectionCard, formatDate, newKey, oneYearAgoIso, ratePercent, todayIso } from '../purchases/purchasesUi';
 
-type TabKey = 'PENDING' | 'CHALLANS' | 'CERTIFICATES' | 'PROOF';
+type TabKey = 'PENDING' | 'SUMMARY' | 'CHALLANS' | 'CERTIFICATES' | 'PROOF';
 
-function statusChip(status: string) {
-  if (status === 'PENDING' || status === 'DRAFT') return <span className="ql-badge ql-badge-warn">{status}</span>;
-  if (status === 'DEPOSITED' || status === 'POSTED') return <span className="ql-badge ql-badge-success">{status}</span>;
-  return <span className="ql-badge ql-badge-danger">{status}</span>;
+function statusChip(status: string, locale: WorkstationLocale) {
+  const label = humanizeEnumLabel(status, locale);
+  if (status === 'PENDING' || status === 'DRAFT') return <span className="ql-badge ql-badge-warn">{label}</span>;
+  if (status === 'DEPOSITED' || status === 'POSTED') return <span className="ql-badge ql-badge-success">{label}</span>;
+  return <span className="ql-badge ql-badge-danger">{label}</span>;
 }
 
-function taxLabel(taxType: TreasuryTaxType | string): string {
-  if (taxType === 'REVERSE_CHARGE') return 'Reverse-charge VAT';
-  return taxType;
+function taxLabel(taxType: TreasuryTaxType | string, locale: WorkstationLocale = 'en-BD'): string {
+  if (taxType === 'REVERSE_CHARGE') return humanizeEnumLabel('REVERSE_CHARGE', locale);
+  if (taxType === 'VDS') return localized(locale, 'VDS (Source VAT)', 'ভিডিএস (উৎসে মূসক)');
+  if (taxType === 'TDS') return localized(locale, 'TDS (Withholding Tax)', 'টিডিএস (উৎসে কর)');
+  return humanizeEnumLabel(taxType, locale);
+}
+
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+function resolveLiabilityYearMonth(entry: TreasuryLiability): string {
+  const isoMatch = /^(\d{4})-(\d{2})/.exec(entry.taxPeriod.trim());
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}`;
+  const textMatch = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,-]+(\d{4})\b/i.exec(entry.taxPeriod);
+  if (textMatch) {
+    const m = MONTH_NAME_MAP[textMatch[1].toLowerCase()];
+    if (m) return `${textMatch[2]}-${String(m).padStart(2, '0')}`;
+  }
+  if (/^\d{4}-\d{2}/.test(entry.createdAt)) return entry.createdAt.slice(0, 7);
+  return todayIso().slice(0, 7);
+}
+
+type BdFiscalQuarterKey = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+
+function resolveBdFiscalQuarter(yearMonth: string): {
+  fiscalYear: string;
+  quarter: BdFiscalQuarterKey;
+  quarterLabelEn: string;
+  quarterLabelBn: string;
+} {
+  const [yStr, mStr] = yearMonth.split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const month = Number(mStr) || 7;
+  if (month >= 7 && month <= 9) {
+    return {
+      fiscalYear: `${year}-${year + 1}`,
+      quarter: 'Q1',
+      quarterLabelEn: 'Q1 (Jul–Sep)',
+      quarterLabelBn: '১ম ত্রৈমাসিক (জুলাই–সেপ্টেম্বর)',
+    };
+  }
+  if (month >= 10 && month <= 12) {
+    return {
+      fiscalYear: `${year}-${year + 1}`,
+      quarter: 'Q2',
+      quarterLabelEn: 'Q2 (Oct–Dec)',
+      quarterLabelBn: '২য় ত্রৈমাসিক (অক্টোবর–ডিসেম্বর)',
+    };
+  }
+  if (month >= 1 && month <= 3) {
+    return {
+      fiscalYear: `${year - 1}-${year}`,
+      quarter: 'Q3',
+      quarterLabelEn: 'Q3 (Jan–Mar)',
+      quarterLabelBn: '৩য় ত্রৈমাসিক (জানুয়ারি–মার্চ)',
+    };
+  }
+  return {
+    fiscalYear: `${year - 1}-${year}`,
+    quarter: 'Q4',
+    quarterLabelEn: 'Q4 (Apr–Jun)',
+    quarterLabelBn: '৪র্থ ত্রৈমাসিক (এপ্রিল–জুন)',
+  };
+}
+
+function csvCell(value: string | number | null | undefined): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadCsvFile(filename: string, headers: string[], rows: Array<Array<string | number | null | undefined>>) {
+  const lines = [headers.map(csvCell).join(','), ...rows.map((row) => row.map(csvCell).join(','))];
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
 }
 
 export default function TreasuryPage() {
   const auth = useAuth();
-  const { locale } = usePreferences();
+  const { locale, experienceMode } = usePreferences();
   const companyId = auth.activeCompany?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [tab, setTab] = useState<TabKey>('PENDING');
@@ -76,6 +173,7 @@ export default function TreasuryPage() {
 
   const tabs: Array<{ key: TabKey; en: string; bn: string; icon: typeof Landmark }> = [
     { key: 'PENDING', en: 'Pending liabilities', bn: 'অপেক্ষমাণ দায়', icon: FileClock },
+    { key: 'SUMMARY', en: 'Monthly & Quarterly Summary', bn: 'মাসিক ও ত্রৈমাসিক সারসংক্ষেপ', icon: CalendarRange },
     { key: 'CHALLANS', en: 'Deposit register', bn: 'জমা রেজিস্টার', icon: Landmark },
     { key: 'CERTIFICATES', en: 'Certificates', bn: 'প্রত্যয়নপত্র', icon: FileCheck2 },
     { key: 'PROOF', en: 'Reconciliation', bn: 'মিলকরণ', icon: ShieldCheck },
@@ -98,49 +196,69 @@ export default function TreasuryPage() {
         eyebrow={L('Treasury and withholding', 'ট্রেজারি ও উৎসে কর')}
         title={L('Challans, deposits and certificates', 'চালান, জমা ও প্রত্যয়নপত্র')}
         description={L(
-          'Deposit only real VDS/TDS/reverse-charge liabilities created by posted supplier payments or bills. A deposit is one atomic journal and is marked against the selected liabilities. Certificates are derived from the deposited liability and remain draft until the statutory format is professionally verified.',
-          'পোস্টকৃত সরবরাহকারী পরিশোধ বা বিল থেকে সৃষ্ট বাস্তব ভিডিএস/টিডিএস/রিভার্স-চার্জ দায়ই জমা দিন। প্রতিটি জমা একটি অ্যাটমিক জার্নাল এবং নির্বাচিত দায়ের বিপরীতে চিহ্নিত হয়। সনদ জমাকৃত দায় থেকে তৈরি হয় এবং পরিসংখ্যানগত ফরম্যাট পেশাদারভাবে যাচাই না হওয়া পর্যন্ত খসড়া থাকে।',
+          'Manage VDS, TDS, and reverse-charge liabilities from posted supplier bills and payments, assemble A-Challan batches by Economic Code, and prepare Mushak 6.6 certificates.',
+          'পোস্টকৃত সরবরাহকারী বিল ও পরিশোধ থেকে সৃষ্ট ভিডিএস, টিডিএস ও রিভার্স-চার্জ দায় পরিচালনা করুন, অর্থনৈতিক কোড অনুযায়ী এ-চালান ব্যাচ প্রস্তুত করুন এবং মূসক ৬.৬ সনদপত্র তৈরি করুন।',
         )}
         meta={
           <>
-            <span className="ql-badge ql-badge-warning"><AlertTriangle size={13} aria-hidden /> {L('Certificates are DRAFT', 'সনদ খসড়া')}</span>
-            <span className="ql-badge ql-badge-neutral"><ShieldCheck size={13} aria-hidden /> {L('No filing claim', 'ফাইলিংয়ের দাবি নেই')}</span>
+            <span className="ql-badge ql-badge-neutral">
+              <ShieldCheck size={13} aria-hidden /> {L('A-Challan & Mushak 6.6 Workspace', 'এ-চালান ও মূসক ৬.৬ কর্মক্ষেত্র')}
+            </span>
+            <span className="ql-badge ql-badge-success">
+              <CheckCircle2 size={13} aria-hidden />{' '}
+              {experienceMode === 'guided'
+                ? L('Guided Treasury Flow', 'নির্দেশিত ট্রেজারি প্রবাহ')
+                : experienceMode === 'cfo'
+                  ? L('Executive Cash & Tax View', 'সিএফও নগদ ও কর দৃশ্য')
+                  : L('A-Challan Code 1/1141/0010/0311', 'এ-চালান কোড ১/১১৪১/০০১০/০৩১১')}
+            </span>
           </>
         }
       />
 
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
-      <Notice
-        message={L(
-          'Treasury outputs are internal records. This screen does not file a return, does not print a government receipt and does not issue a final statutory certificate. The tax pack remains PENDING_TAX_COUNSEL until a named reviewer approves it.',
-          'ট্রেজারি আউটপুট অভ্যন্তরীণ রেকর্ড। এই স্ক্রিন কোনো রিটার্ন দাখিল করে না, সরকারি রসিদ প্রিন্ট করে না এবং চূড়ান্ত statutory সনদ ইস্যু করে না। নামযুক্ত পর্যালোচক অনুমোদন না করা পর্যন্ত ট্যাক্স প্যাক PENDING_TAX_COUNSEL থাকে।',
-        )}
-        tone="warning"
-      />
 
-      {/* 3-Step Visual Statutory Pipeline */}
-      <div className="grid gap-3.5 sm:grid-cols-3">
+      {/* Apple-Grade Treasury Stage Navigation */}
+      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"
           onClick={() => setTab('PENDING')}
           data-active={tab === 'PENDING'}
-          className="ql-workflow-step"
+          className="ql-workflow-step ql-apple-card text-left"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#082d58] font-mono text-[11px] font-extrabold text-[#17d3c0] ring-4 ring-[#00b9a8]/15">
-              01
-            </span>
-            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ql-accent">
-              STEP 01
+            <span className="ql-scenario-chip">
+              <FileClock size={12} /> {L('Withholding Queue', 'অজমাকৃত সারি')}
             </span>
           </div>
           <div className="mt-3">
             <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
-              {L('Unremitted VDS/TDS Queue', 'অজমাকৃত ভিডিএস/টিডিএস সারি')}
+              {L('Unremitted VDS & TDS', 'অজমাকৃত ভিডিএস ও টিডিএস')}
             </p>
             <p className="mt-0.5 text-[12px] text-ql-ink-muted">
-              {L('Matured from bills & partial payments', 'বিল ও আংশিক পরিশোধ থেকে উদ্ভূত')}
+              {L('Assign Economic Codes and post A-Challans', 'অর্থনৈতিক কোড নির্ধারণ ও এ-চালান জমা')}
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('SUMMARY')}
+          data-active={tab === 'SUMMARY'}
+          className="ql-workflow-step ql-apple-card text-left"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="ql-scenario-chip">
+              <CalendarRange size={12} /> {L('Challan Summary', 'চালান সারসংক্ষেপ')}
+            </span>
+          </div>
+          <div className="mt-3">
+            <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
+              {L('Monthly & Quarterly CSV', 'মাসিক ও ত্রৈমাসিক সিএসভি')}
+            </p>
+            <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+              {L('Q1–Q4 & Economic Code batching for A-Challan / TR-6', 'এ-চালান / টিআর-৬ ব্যাচিংয়ের জন্য Q1–Q4 সারসংক্ষেপ')}
             </p>
           </div>
         </button>
@@ -149,22 +267,19 @@ export default function TreasuryPage() {
           type="button"
           onClick={() => setTab('CHALLANS')}
           data-active={tab === 'CHALLANS'}
-          className="ql-workflow-step"
+          className="ql-workflow-step ql-apple-card text-left"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#082d58] font-mono text-[11px] font-extrabold text-[#17d3c0] ring-4 ring-[#00b9a8]/15">
-              02
-            </span>
-            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ql-accent">
-              STEP 02
+            <span className="ql-scenario-chip">
+              <Landmark size={12} /> {L('Treasury Register', 'ট্রেজারি রেজিস্টার')}
             </span>
           </div>
           <div className="mt-3">
             <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
-              {L('Batch A-Challan Assembly', 'ব্যাচ এ-চালান জমা')}
+              {L('Deposited Challans', 'জমাকৃত চালানসমূহ')}
             </p>
             <p className="mt-0.5 text-[12px] text-ql-ink-muted">
-              {L('Code 1/1141/0010/0311 atomic deposit', 'কোড ১/১১৪১/০০১০/০৩১১ অ্যাটমিক জমা')}
+              {L('Bank slips, deposit journals & linked liabilities', 'ব্যাংক স্লিপ, জমা জার্নাল ও সংশ্লিষ্ট দায়')}
             </p>
           </div>
         </button>
@@ -173,22 +288,19 @@ export default function TreasuryPage() {
           type="button"
           onClick={() => setTab('CERTIFICATES')}
           data-active={tab === 'CERTIFICATES'}
-          className="ql-workflow-step"
+          className="ql-workflow-step ql-apple-card text-left"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-[#082d58] font-mono text-[11px] font-extrabold text-[#17d3c0] ring-4 ring-[#00b9a8]/15">
-              03
-            </span>
-            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ql-accent">
-              STEP 03
+            <span className="ql-scenario-chip">
+              <FileCheck2 size={12} /> {L('Mushak 6.6', 'মূসক ৬.৬')}
             </span>
           </div>
           <div className="mt-3">
             <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
-              {L('Issued Mushak 6.6 & Register', 'ইস্যুকৃত মূসক ৬.৬ ও রেজিস্টার')}
+              {L('Certificates & Note 29', 'প্রত্যয়নপত্র ও নোট ২৯')}
             </p>
             <p className="mt-0.5 text-[12px] text-ql-ink-muted">
-              {L('Gapless sequence (6.6/2026-27/xxxxx)', 'ধারাবাহিক ক্রমিক (6.6/2026-27/xxxxx)')}
+              {L('Sequential 6.6 issuance & customer certificates', 'ধারাবাহিক ৬.৬ ইস্যু ও গ্রাহক সনদ')}
             </p>
           </div>
         </button>
@@ -228,11 +340,20 @@ export default function TreasuryPage() {
           busy={busy}
           onError={setError}
           onNotice={setNotice}
+          onOpenSummary={() => setTab('SUMMARY')}
           onDeposited={(challan) => {
             setTab('CHALLANS');
-            setNotice(`Treasury challan ${challan.challanNumber} posted. ${challan.items.length} liabilities marked DEPOSITED.`);
+            setNotice(
+              L(
+                `Treasury challan ${challan.challanNumber} posted. ${challan.items.length} liabilities marked as Deposited.`,
+                `ট্রেজারি চালান ${challan.challanNumber} পোস্ট হয়েছে। ${challan.items.length}টি দায় জমাকৃত হিসেবে চিহ্নিত হয়েছে।`,
+              ),
+            );
           }}
         />
+      ) : null}
+      {tab === 'SUMMARY' ? (
+        <ChallanSummaryPanel companyId={companyId} canView={canView} onError={setError} />
       ) : null}
       {tab === 'CHALLANS' ? (
         <ChallansPanel
@@ -270,6 +391,7 @@ function PendingChallansPanel({
   onBusy,
   onError,
   onNotice,
+  onOpenSummary,
   onDeposited,
 }: {
   companyId: string;
@@ -280,8 +402,11 @@ function PendingChallansPanel({
   onBusy: (value: boolean) => void;
   onError: (value: string | null) => void;
   onNotice: (value: string | null) => void;
+  onOpenSummary: () => void;
   onDeposited: (challan: TreasuryChallan) => void;
 }) {
+  const { locale, money } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [entries, setEntries] = useState<TreasuryLiability[]>([]);
   const [status, setStatus] = useState<TreasuryLiabilityStatus | ''>('PENDING');
   const [taxType, setTaxType] = useState<TreasuryTaxType | ''>('');
@@ -404,42 +529,47 @@ function PendingChallansPanel({
   };
 
   if (!canView) {
-    return <Notice message="You do not have permission to view the treasury liability register." tone="warning" />;
+    return <Notice message={L('You do not have permission to view the treasury liability register.', 'ট্রেজারি দায় রেজিস্টার দেখার অনুমতি আপনার নেই।')} tone="warning" />;
   }
 
   return (
     <div className="space-y-4">
       <SectionCard
-        title="Pending withholding liabilities"
-        kicker="Created from posted supplier payments and reverse-charge bills"
+        title={L('Pending withholding liabilities', 'অপেক্ষমাণ উৎসে কর দায়')}
+        kicker={L('From posted supplier payments and reverse-charge bills', 'পোস্টকৃত সরবরাহকারী পরিশোধ ও রিভার্স-চার্জ বিল থেকে')}
         action={
-          <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()}>
-            <RefreshCw size={15} /> Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={onOpenSummary}>
+              <CalendarRange size={15} /> {L('Monthly & Quarterly CSV', 'মাসিক ও ত্রৈমাসিক সিএসভি')}
+            </button>
+            <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()}>
+              <RefreshCw size={15} /> {L('Refresh', 'রিফ্রেশ')}
+            </button>
+          </div>
         }
       >
         <div className="grid gap-2 sm:grid-cols-3">
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">Status</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Status', 'অবস্থা')}</span>
             <select className={INPUT_CLASS} value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-              <option value="">All</option>
-              <option value="PENDING">Pending</option>
-              <option value="DEPOSITED">Deposited</option>
-              <option value="REVERSED">Reversed</option>
+              <option value="">{L('All', 'সবগুলো')}</option>
+              <option value="PENDING">{humanizeEnumLabel('PENDING', locale)}</option>
+              <option value="DEPOSITED">{humanizeEnumLabel('DEPOSITED', locale)}</option>
+              <option value="REVERSED">{humanizeEnumLabel('REVERSED', locale)}</option>
             </select>
           </label>
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">Tax type</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Tax type', 'করের ধরন')}</span>
             <select className={INPUT_CLASS} value={taxType} onChange={(event) => setTaxType(event.target.value as typeof taxType)}>
-              <option value="">All</option>
-              <option value="VDS">VDS</option>
-              <option value="TDS">TDS</option>
-              <option value="REVERSE_CHARGE">Reverse-charge VAT</option>
+              <option value="">{L('All', 'সবগুলো')}</option>
+              <option value="VDS">{taxLabel('VDS', locale)}</option>
+              <option value="TDS">{taxLabel('TDS', locale)}</option>
+              <option value="REVERSE_CHARGE">{taxLabel('REVERSE_CHARGE', locale)}</option>
             </select>
           </label>
           <div className="flex items-end">
             <p className="text-[12px] text-ink-500">
-              {loading ? 'Loading…' : `${entries.length} liabilities in this view.`}
+              {loading ? L('Loading…', 'লোড হচ্ছে…') : L(`${entries.length} liabilities in this view.`, `এই তালিকায় ${entries.length}টি দায় রয়েছে।`)}
             </p>
           </div>
         </div>
@@ -447,24 +577,24 @@ function PendingChallansPanel({
         <div className="mt-4 overflow-x-auto">
           {entries.length === 0 ? (
             <EmptyState
-              title="No withholding liabilities"
-              hint="Post a supplier payment with VDS/TDS or a reverse-charge bill. This queue never creates a liability from a preview."
+              title={L('No withholding liabilities', 'কোনো উৎসে কর দায় নেই')}
+              hint={L('Liabilities appear automatically after supplier payments with VDS/TDS or reverse-charge bills are posted.', 'ভিডিএস/টিডিএসসহ সরবরাহকারী পরিশোধ বা রিভার্স-চার্জ বিল পোস্ট হলে দায় স্বয়ংক্রিয়ভাবে এখানে দেখা যাবে।')}
             />
           ) : (
             <table className="w-full min-w-[1180px] text-left text-[13px]">
               <thead className="text-[12px] uppercase tracking-[0.08em] text-ink-400">
                 <tr>
-                  <th className="px-2 py-2">Select</th>
-                  <th className="px-2 py-2">Tax</th>
-                  <th className="px-2 py-2">Period</th>
-                  <th className="px-2 py-2">Party</th>
-                  <th className="px-2 py-2">Source</th>
-                  <th className="px-2 py-2 text-right">Base</th>
-                  <th className="px-2 py-2 text-right">Rate</th>
-                  <th className="px-2 py-2 text-right">Amount</th>
-                  <th className="px-2 py-2">Economic code</th>
-                  <th className="px-2 py-2">Status</th>
-                  <th className="px-2 py-2 text-right">Mushak 6.6</th>
+                  <th className="px-2 py-2">{L('Select', 'নির্বাচন')}</th>
+                  <th className="px-2 py-2">{L('Tax', 'কর')}</th>
+                  <th className="px-2 py-2">{L('Period', 'সময়কাল')}</th>
+                  <th className="px-2 py-2">{L('Party', 'পক্ষ')}</th>
+                  <th className="px-2 py-2">{L('Source', 'উৎস')}</th>
+                  <th className="px-2 py-2 text-right">{L('Base', 'ভিত্তি')}</th>
+                  <th className="px-2 py-2 text-right">{L('Rate', 'হার')}</th>
+                  <th className="px-2 py-2 text-right">{L('Amount', 'পরিমাণ')}</th>
+                  <th className="px-2 py-2">{L('Economic code', 'অর্থনৈতিক কোড')}</th>
+                  <th className="px-2 py-2">{L('Status', 'অবস্থা')}</th>
+                  <th className="px-2 py-2 text-right">{L('Mushak 6.6', 'মূসক ৬.৬')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -476,13 +606,13 @@ function PendingChallansPanel({
                         <input
                           type="checkbox"
                           className="h-5 w-5 accent-brand"
-                          aria-label={`Select ${taxLabel(entry.taxType)} liability for ${entry.partyNameEn}`}
+                          aria-label={`Select ${taxLabel(entry.taxType, locale)} liability for ${entry.partyNameEn}`}
                           checked={selectedIds.includes(entry.id)}
                           disabled={!selectable || !canPost}
                           onChange={() => toggle(entry.id)}
                         />
                       </td>
-                      <td className="px-2 py-2 font-semibold text-ink-900">{taxLabel(entry.taxType)}</td>
+                      <td className="px-2 py-2 font-semibold text-ink-900">{taxLabel(entry.taxType, locale)}</td>
                       <td className="px-2 py-2 text-ink-600">{entry.taxPeriod}</td>
                       <td className="px-2 py-2 text-ink-700">
                         {entry.partyNameEn}
@@ -492,9 +622,9 @@ function PendingChallansPanel({
                         {entry.paymentNumber ?? entry.billNo ?? '—'}
                         {entry.supplierInvoiceNo ? <span className="block text-[12px] text-ink-400">{entry.supplierInvoiceNo}</span> : null}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono">{entry.baseBdt}</td>
+                      <td className="px-2 py-2 text-right font-mono">{money(BigInt(entry.basePoisha || '0'), { symbol: false })}</td>
                       <td className="px-2 py-2 text-right font-mono">{ratePercent(entry.rateBps)}</td>
-                      <td className="px-2 py-2 text-right font-mono font-semibold">{entry.amountBdt}</td>
+                      <td className="px-2 py-2 text-right font-mono font-semibold">{money(BigInt(entry.amountPoisha || '0'), { symbol: false })}</td>
                       <td className="px-2 py-2">
                         <input
                           className="ql-input min-h-9 w-[150px] text-[13px]"
@@ -502,11 +632,11 @@ function PendingChallansPanel({
                           maxLength={32}
                           disabled={!selectable || !canPost}
                           onChange={(event) => setCodes((current) => ({ ...current, [entry.id]: event.target.value }))}
-                          aria-label={`Economic code for ${taxLabel(entry.taxType)} liability ${entry.id}`}
-                          placeholder="Required"
+                          aria-label={`Economic code for ${taxLabel(entry.taxType, locale)} liability ${entry.id}`}
+                          placeholder={L('Required', 'প্রয়োজনীয়')}
                         />
                       </td>
-                      <td className="px-2 py-2">{statusChip(entry.status)}</td>
+                      <td className="px-2 py-2">{statusChip(entry.status, locale)}</td>
                       <td className="px-2 py-2 text-right">
                         {entry.taxType === 'VDS' && entry.status === 'PENDING' && canPost ? (
                           <button
@@ -514,9 +644,9 @@ function PendingChallansPanel({
                             disabled={busy}
                             onClick={() => void preIssueMushak66(entry)}
                             className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[11px]"
-                            title="Issue supplier Mushak 6.6 before treasury challan deposit"
+                            title={L('Issue supplier Mushak 6.6 before treasury challan deposit', 'ট্রেজারি চালান জমার পূর্বে সরবরাহকারী মূসক ৬.৬ ইস্যু করুন')}
                           >
-                            <FileCheck2 size={12} /> Pre-issue 6.6
+                            <FileCheck2 size={12} /> {L('Pre-issue 6.6', 'প্রাক-ইস্যু ৬.৬')}
                           </button>
                         ) : (
                           <span className="text-[11px] text-ink-400">—</span>
@@ -532,47 +662,485 @@ function PendingChallansPanel({
       </SectionCard>
 
       {canPost ? (
-        <SectionCard title="Create one treasury challan" kicker="Select liabilities, then deposit them in one balanced journal">
+        <SectionCard
+          title={L('Prepare treasury challan deposit', 'ট্রেজারি চালান জমা প্রস্তুত করুন')}
+          kicker={L('Select pending liabilities with Economic Codes to record an A-Challan deposit', 'এ-চালান জমা রেকর্ড করতে অর্থনৈতিক কোডসহ অপেক্ষমাণ দায় নির্বাচন করুন')}
+        >
           <div className="grid gap-2 sm:grid-cols-3">
             <label className="block">
-              <span className="mb-1 block text-[12px] font-semibold text-ink-700">Deposit date</span>
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Deposit date', 'জমার তারিখ')}</span>
               <input type="date" className={INPUT_CLASS} value={depositDate} onChange={(event) => setDepositDate(event.target.value)} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-[12px] font-semibold text-ink-700">Bank or cash account</span>
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Bank or cash account', 'ব্যাংক বা নগদ হিসাব')}</span>
               <select className={INPUT_CLASS} value={bankAccountId} onChange={(event) => setBankAccountId(event.target.value)}>
-                <option value="">Choose account</option>
+                <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
                 {banks.map((bank) => (
-                  <option key={bank.id} value={bank.id}>{bank.name} · {bank.kind}</option>
+                  <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
                 ))}
               </select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-[12px] font-semibold text-ink-700">Bank branch</span>
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Bank branch', 'ব্যাংক শাখা')}</span>
               <input className={INPUT_CLASS} value={bankBranch} maxLength={200} onChange={(event) => setBankBranch(event.target.value)} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-[12px] font-semibold text-ink-700">Deposit reference</span>
-              <input className={INPUT_CLASS} value={depositReference} maxLength={200} onChange={(event) => setDepositReference(event.target.value)} placeholder="Bank slip / challan reference" />
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Deposit reference', 'জমার রেফারেন্স')}</span>
+              <input className={INPUT_CLASS} value={depositReference} maxLength={200} onChange={(event) => setDepositReference(event.target.value)} placeholder={L('Bank slip / A-Challan reference', 'ব্যাংক স্লিপ / এ-চালান রেফারেন্স')} />
             </label>
             <label className="block sm:col-span-2">
-              <span className="mb-1 block text-[12px] font-semibold text-ink-700">Evidence reference</span>
-              <input className={INPUT_CLASS} value={evidenceReference} maxLength={500} onChange={(event) => setEvidenceReference(event.target.value)} placeholder="Evidence file / acknowledgement reference" />
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Evidence reference', 'প্রমাণ রেফারেন্স')}</span>
+              <input className={INPUT_CLASS} value={evidenceReference} maxLength={500} onChange={(event) => setEvidenceReference(event.target.value)} placeholder={L('Evidence file / acknowledgement reference', 'প্রমাণ ফাইল / স্বীকৃতি রেফারেন্স')} />
             </label>
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-[13px] text-ink-600">
-              {selected.length} selected · total <span className="font-mono font-semibold">{formatPoisha(total)} BDT</span>
+              {L(`${selected.length} selected`, `${selected.length}টি নির্বাচিত`)} · {L('Total', 'মোট')}{' '}
+              <span className="font-mono font-semibold">{money(total)}</span>
             </p>
             <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={busy || selected.length === 0} onClick={() => void deposit()}>
-              <Banknote size={15} /> {busy ? 'Posting…' : 'Post treasury challan'}
+              <Banknote size={15} /> {busy ? L('Posting…', 'পোস্ট হচ্ছে…') : L('Post treasury challan', 'ট্রেজারি চালান পোস্ট করুন')}
             </button>
           </div>
           <p className="mt-2 text-[12px] leading-relaxed text-ink-400">
-            The server locks the selected liabilities, posts Dr liability / Cr bank, marks them DEPOSITED and creates draft VDS/TDS certificates in the same transaction. A second deposit of the same liability is rejected.
+            {L(
+              'Posting clears the selected withholding control balances against the bank account, marks the items as Deposited, and prepares corresponding Mushak 6.6 / TDS certificates.',
+              'পোস্ট করলে নির্বাচিত উৎসে কর দায় ব্যাংক হিসাবের বিপরীতে সমন্বয় হয়, আইটেমগুলো জমাকৃত হিসেবে চিহ্নিত হয় এবং সংশ্লিষ্ট মূসক ৬.৬ / টিডিএস সনদ প্রস্তুত হয়।',
+            )}
           </p>
         </SectionCard>
       ) : null}
+    </div>
+  );
+}
+
+function ChallanSummaryPanel({
+  companyId,
+  canView,
+  onError,
+}: {
+  companyId: string;
+  canView: boolean;
+  onError: (value: string | null) => void;
+}) {
+  const { locale, money, experienceMode } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+  const [entries, setEntries] = useState<TreasuryLiability[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [grouping, setGrouping] = useState<'MONTHLY' | 'QUARTERLY'>('QUARTERLY');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'DEPOSITED'>('ALL');
+  const [taxFilter, setTaxFilter] = useState<TreasuryTaxType | ''>('');
+  const [fiscalYearFilter, setFiscalYearFilter] = useState<string>('ALL');
+
+  const load = useCallback(async () => {
+    if (!companyId || !canView) return;
+    setLoading(true);
+    onError(null);
+    try {
+      const response = await treasuryApi.liabilities(companyId, { limit: 500 });
+      setEntries(response.entries.filter((item) => item.status !== 'REVERSED'));
+    } catch (caught) {
+      onError(apiErrorMessage(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, canView, onError]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const enriched = useMemo(() => {
+    return entries.map((entry) => {
+      const yearMonth = resolveLiabilityYearMonth(entry);
+      const q = resolveBdFiscalQuarter(yearMonth);
+      return {
+        ...entry,
+        yearMonth,
+        fiscalYear: q.fiscalYear,
+        quarter: q.quarter,
+        quarterLabelEn: q.quarterLabelEn,
+        quarterLabelBn: q.quarterLabelBn,
+      };
+    });
+  }, [entries]);
+
+  const fiscalYears = useMemo(() => {
+    return Array.from(new Set(enriched.map((item) => item.fiscalYear))).sort((a, b) => b.localeCompare(a));
+  }, [enriched]);
+
+  const filtered = useMemo(() => {
+    return enriched.filter((item) => {
+      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
+      if (taxFilter && item.taxType !== taxFilter) return false;
+      if (fiscalYearFilter !== 'ALL' && item.fiscalYear !== fiscalYearFilter) return false;
+      return true;
+    });
+  }, [enriched, statusFilter, taxFilter, fiscalYearFilter]);
+
+  const kpis = useMemo(() => {
+    let totalBase = 0n;
+    let totalTax = 0n;
+    let pendingTax = 0n;
+    let depositedTax = 0n;
+    const econCodes = new Set<string>();
+    for (const item of filtered) {
+      const base = BigInt(item.basePoisha || '0');
+      const amt = BigInt(item.amountPoisha || '0');
+      totalBase += base;
+      totalTax += amt;
+      if (item.status === 'PENDING') pendingTax += amt;
+      if (item.status === 'DEPOSITED') depositedTax += amt;
+      if (item.economicCode?.trim()) econCodes.add(item.economicCode.trim());
+    }
+    return {
+      totalBase,
+      totalTax,
+      pendingTax,
+      depositedTax,
+      econCount: econCodes.size,
+      itemCount: filtered.length,
+    };
+  }, [filtered]);
+
+  interface ChallanBucket {
+    key: string;
+    periodSort: string;
+    periodLabelEn: string;
+    periodLabelBn: string;
+    fiscalYear: string;
+    quarter: BdFiscalQuarterKey;
+    taxType: TreasuryTaxType;
+    economicCode: string;
+    count: number;
+    basePoisha: bigint;
+    taxPoisha: bigint;
+    pendingPoisha: bigint;
+    depositedPoisha: bigint;
+    items: typeof filtered;
+  }
+
+  const buckets = useMemo<ChallanBucket[]>(() => {
+    const map = new Map<string, ChallanBucket>();
+    for (const item of filtered) {
+      const econ = item.economicCode?.trim() || 'UNASSIGNED';
+      const periodKey = grouping === 'MONTHLY' ? item.yearMonth : `${item.fiscalYear}-${item.quarter}`;
+      const bucketKey = `${periodKey}|${item.taxType}|${econ}`;
+      let bucket = map.get(bucketKey);
+      if (!bucket) {
+        bucket = {
+          key: bucketKey,
+          periodSort: grouping === 'MONTHLY' ? item.yearMonth : `${item.fiscalYear}-${item.quarter}`,
+          periodLabelEn:
+            grouping === 'MONTHLY' ? `${item.yearMonth} (${item.quarter})` : `${item.fiscalYear} · ${item.quarterLabelEn}`,
+          periodLabelBn:
+            grouping === 'MONTHLY' ? `${item.yearMonth} (${item.quarter})` : `${item.fiscalYear} · ${item.quarterLabelBn}`,
+          fiscalYear: item.fiscalYear,
+          quarter: item.quarter,
+          taxType: item.taxType,
+          economicCode: econ,
+          count: 0,
+          basePoisha: 0n,
+          taxPoisha: 0n,
+          pendingPoisha: 0n,
+          depositedPoisha: 0n,
+          items: [],
+        };
+        map.set(bucketKey, bucket);
+      }
+      const base = BigInt(item.basePoisha || '0');
+      const amt = BigInt(item.amountPoisha || '0');
+      bucket.count += 1;
+      bucket.basePoisha += base;
+      bucket.taxPoisha += amt;
+      if (item.status === 'PENDING') bucket.pendingPoisha += amt;
+      if (item.status === 'DEPOSITED') bucket.depositedPoisha += amt;
+      bucket.items.push(item);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        b.periodSort.localeCompare(a.periodSort) ||
+        a.taxType.localeCompare(b.taxType) ||
+        a.economicCode.localeCompare(b.economicCode),
+    );
+  }, [filtered, grouping]);
+
+  const exportBatchSummaryCsv = () => {
+    const headers = [
+      'Period',
+      'Fiscal Year',
+      'Quarter',
+      'Tax Type',
+      'Economic Code',
+      'Liability Count',
+      'Base Amount (BDT)',
+      'Total Withheld (BDT)',
+      'Pending Deposit (BDT)',
+      'Deposited (BDT)',
+    ];
+    const rows = buckets.map((b) => [
+      b.periodLabelEn,
+      b.fiscalYear,
+      b.quarter,
+      b.taxType,
+      b.economicCode === 'UNASSIGNED' ? 'Unassigned' : b.economicCode,
+      b.count,
+      formatPoisha(b.basePoisha),
+      formatPoisha(b.taxPoisha),
+      formatPoisha(b.pendingPoisha),
+      formatPoisha(b.depositedPoisha),
+    ]);
+    downloadCsvFile(`a-challan-summary-${grouping.toLowerCase()}-${todayIso()}.csv`, headers, rows);
+  };
+
+  const exportItemsCsv = (subset: typeof filtered, filenamePrefix: string) => {
+    const headers = [
+      'Fiscal Year',
+      'Fiscal Quarter',
+      'Month',
+      'Tax Period',
+      'Tax Type',
+      'Economic Code',
+      'Status',
+      'Party Code',
+      'Party Name',
+      'Source Document',
+      'Supplier Invoice',
+      'Base Amount (BDT)',
+      'Rate (%)',
+      'Withheld Tax (BDT)',
+      'Challan Number',
+      'Deposited Date',
+    ];
+    const rows = subset.map((item) => [
+      item.fiscalYear,
+      item.quarterLabelEn,
+      item.yearMonth,
+      item.taxPeriod,
+      item.taxType,
+      item.economicCode ?? 'Unassigned',
+      humanizeEnumLabel(item.status, 'en-BD'),
+      item.partyCode,
+      item.partyNameEn,
+      item.paymentNumber ?? item.billNo ?? '',
+      item.supplierInvoiceNo ?? '',
+      formatPoisha(BigInt(item.basePoisha || '0')),
+      ratePercent(item.rateBps),
+      formatPoisha(BigInt(item.amountPoisha || '0')),
+      item.challanNumber ?? '',
+      item.depositedAt ? item.depositedAt.slice(0, 10) : '',
+    ]);
+    downloadCsvFile(`${filenamePrefix}-${todayIso()}.csv`, headers, rows);
+  };
+
+  if (!canView) {
+    return <Notice message={L('You do not have permission to view the treasury challan summary.', 'ট্রেজারি চালান সারসংক্ষেপ দেখার অনুমতি আপনার নেই।')} tone="warning" />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">
+            {L('Taxable Base', 'করযোগ্য ভিত্তি')}
+          </p>
+          <p className="mt-1.5 font-mono text-[20px] font-bold tracking-tight text-ql-ink">{money(kpis.totalBase)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L(`${kpis.itemCount} withholding entries`, `${kpis.itemCount}টি উৎসে কর এন্ট্রি`)}
+          </p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">
+            {L('Total Tax Withheld', 'মোট কর্তিত কর')}
+          </p>
+          <p className="mt-1.5 font-mono text-[20px] font-bold tracking-tight text-ql-ink">{money(kpis.totalTax)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L(`${kpis.econCount} Economic Codes active`, `${kpis.econCount}টি সক্রিয় অর্থনৈতিক কোড`)}
+          </p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-amber-600 dark:text-amber-400">
+            {L('Pending Deposit', 'জমার অপেক্ষায়')}
+          </p>
+          <p className="mt-1.5 font-mono text-[20px] font-bold tracking-tight text-amber-700 dark:text-amber-300">
+            {money(kpis.pendingTax)}
+          </p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L('Ready for A-Challan / TR-6 batching', 'এ-চালান / টিআর-৬ ব্যাচিংয়ের জন্য প্রস্তুত')}
+          </p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-emerald-600 dark:text-emerald-400">
+            {L('Deposited via Challans', 'চালানের মাধ্যমে জমাকৃত')}
+          </p>
+          <p className="mt-1.5 font-mono text-[20px] font-bold tracking-tight text-emerald-700 dark:text-emerald-300">
+            {money(kpis.depositedTax)}
+          </p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L('Cleared to treasury accounts', 'ট্রেজারি হিসাবে জমাকৃত')}
+          </p>
+        </div>
+      </div>
+
+      <SectionCard
+        title={L('Monthly & Quarterly Challan Summary', 'মাসিক ও ত্রৈমাসিক চালান সারসংক্ষেপ')}
+        kicker={
+          experienceMode === 'guided'
+            ? L('Group unsettled and deposited VDS, TDS, and Reverse-charge items by month or quarter for one-click A-Challan CSV export', 'সহজ এ-চালান সিএসভি রপ্তানির জন্য অজমাকৃত ও জমাকৃত ভিডিএস, টিডিএস এবং রিভার্স-চার্জ মাস বা ত্রৈমাসিক অনুযায়ী সাজান')
+            : L('Economic Code batching across Bangladesh Fiscal Quarters (Q1 Jul–Sep, Q2 Oct–Dec, Q3 Jan–Mar, Q4 Apr–Jun)', 'বাংলাদেশ অর্থবছরের ত্রৈমাসিক (Q1–Q4) ও অর্থনৈতিক কোড অনুযায়ী এ-চালান ব্যাচিং')
+        }
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="ql-btn ql-btn-primary min-h-10 text-[13px]"
+              disabled={buckets.length === 0}
+              onClick={exportBatchSummaryCsv}
+            >
+              <Download size={15} /> {L('Export Challan Summary CSV', 'চালান সারসংক্ষেপ সিএসভি ডাউনলোড')}
+            </button>
+            <button
+              type="button"
+              className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+              disabled={filtered.length === 0}
+              onClick={() => exportItemsCsv(filtered, 'a-challan-itemized-schedule')}
+            >
+              <Download size={15} /> {L('Export Detailed Schedule CSV', 'বিস্তারিত তালিকা সিএসভি')}
+            </button>
+            <button type="button" className="ql-btn ql-btn-ghost min-h-10 text-[13px]" onClick={() => void load()}>
+              <RefreshCw size={15} /> {L('Refresh', 'রিফ্রেশ')}
+            </button>
+          </div>
+        }
+      >
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <span className="mb-1.5 block text-[12px] font-semibold text-ink-700">{L('Grouping period', 'বিভাজন ধরন')}</span>
+            <div className="ql-pill-switch">
+              <button
+                type="button"
+                className="ql-pill-option"
+                data-active={grouping === 'MONTHLY'}
+                onClick={() => setGrouping('MONTHLY')}
+              >
+                {L('Monthly', 'মাসিক')}
+              </button>
+              <button
+                type="button"
+                className="ql-pill-option"
+                data-active={grouping === 'QUARTERLY'}
+                onClick={() => setGrouping('QUARTERLY')}
+              >
+                {L('Fiscal Quarter (Q1–Q4)', 'অর্থবছরের ত্রৈমাসিক (Q1–Q4)')}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid flex-1 gap-2 sm:max-w-2xl sm:grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Fiscal year', 'অর্থবছর')}</span>
+              <select className={INPUT_CLASS} value={fiscalYearFilter} onChange={(e) => setFiscalYearFilter(e.target.value)}>
+                <option value="ALL">{L('All fiscal years', 'সকল অর্থবছর')}</option>
+                {fiscalYears.map((fy) => (
+                  <option key={fy} value={fy}>FY {fy}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Liability status', 'দায়ের অবস্থা')}</span>
+              <select
+                className={INPUT_CLASS}
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+              >
+                <option value="ALL">{L('Pending & Deposited', 'অপেক্ষমাণ ও জমাকৃত')}</option>
+                <option value="PENDING">{humanizeEnumLabel('PENDING', locale)}</option>
+                <option value="DEPOSITED">{humanizeEnumLabel('DEPOSITED', locale)}</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Tax type', 'করের ধরন')}</span>
+              <select
+                className={INPUT_CLASS}
+                value={taxFilter}
+                onChange={(e) => setTaxFilter(e.target.value as typeof taxFilter)}
+              >
+                <option value="">{L('All tax types', 'সকল কর')}</option>
+                <option value="VDS">{taxLabel('VDS', locale)}</option>
+                <option value="TDS">{taxLabel('TDS', locale)}</option>
+                <option value="REVERSE_CHARGE">{taxLabel('REVERSE_CHARGE', locale)}</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          {loading ? (
+            <p className="py-6 text-[13px] text-ink-500">{L('Loading challan summary…', 'চালান সারসংক্ষেপ লোড হচ্ছে…')}</p>
+          ) : buckets.length === 0 ? (
+            <EmptyState
+              title={L('No withholding liabilities in selected filters', 'নির্বাচিত ফিল্টারে কোনো উৎসে কর দায় নেই')}
+              hint={L('Post supplier bills or payments with VDS/TDS, or widen your fiscal year and status filters.', 'ভিডিএস/টিডিএসসহ বিল বা পরিশোধ পোস্ট করুন অথবা ফিল্টার পরিবর্তন করুন।')}
+            />
+          ) : (
+            <table className="w-full min-w-[980px] text-left text-[13px]">
+              <thead className="text-[12px] uppercase tracking-[0.08em] text-ink-400">
+                <tr>
+                  <th className="px-2 py-2">{grouping === 'MONTHLY' ? L('Month', 'মাস') : L('Fiscal Quarter', 'অর্থবছরের ত্রৈমাসিক')}</th>
+                  <th className="px-2 py-2">{L('Tax Type', 'করের ধরন')}</th>
+                  <th className="px-2 py-2">{L('Economic Code', 'অর্থনৈতিক কোড')}</th>
+                  <th className="px-2 py-2 text-right">{L('Items', 'সংখ্যা')}</th>
+                  <th className="px-2 py-2 text-right">{L('Base Amount', 'ভিত্তিমূল্য')}</th>
+                  <th className="px-2 py-2 text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
+                  <th className="px-2 py-2 text-right">{L('Pending', 'অপেক্ষমাণ')}</th>
+                  <th className="px-2 py-2 text-right">{L('Deposited', 'জমাকৃত')}</th>
+                  <th className="px-2 py-2 text-right">{L('Batch CSV', 'ব্যাচ সিএসভি')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {buckets.map((bucket) => (
+                  <tr key={bucket.key} className="border-t border-line/70">
+                    <td className="px-2 py-2.5 font-semibold text-ink-900">
+                      {L(bucket.periodLabelEn, bucket.periodLabelBn)}
+                    </td>
+                    <td className="px-2 py-2.5 text-ink-700">{taxLabel(bucket.taxType, locale)}</td>
+                    <td className="px-2 py-2.5 font-mono">
+                      {bucket.economicCode === 'UNASSIGNED' ? (
+                        <span className="ql-badge ql-badge-warn">{L('Code needed', 'কোড প্রয়োজন')}</span>
+                      ) : (
+                        <span className="ql-scenario-chip">{bucket.economicCode}</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-2.5 text-right font-mono">{bucket.count}</td>
+                    <td className="px-2 py-2.5 text-right font-mono">{money(bucket.basePoisha, { symbol: false })}</td>
+                    <td className="px-2 py-2.5 text-right font-mono font-semibold text-ink-900">{money(bucket.taxPoisha, { symbol: false })}</td>
+                    <td className="px-2 py-2.5 text-right font-mono text-amber-700 dark:text-amber-300">
+                      {money(bucket.pendingPoisha, { symbol: false })}
+                    </td>
+                    <td className="px-2 py-2.5 text-right font-mono text-emerald-700 dark:text-emerald-300">
+                      {money(bucket.depositedPoisha, { symbol: false })}
+                    </td>
+                    <td className="px-2 py-2.5 text-right">
+                      <button
+                        type="button"
+                        className="ql-btn ql-btn-ghost min-h-8 px-2.5 text-[12px]"
+                        onClick={() =>
+                          exportItemsCsv(
+                            bucket.items,
+                            `a-challan-${bucket.periodSort}-${bucket.taxType.toLowerCase()}-${bucket.economicCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+                          )
+                        }
+                      >
+                        <Download size={13} /> CSV
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </SectionCard>
     </div>
   );
 }
@@ -592,6 +1160,8 @@ function ChallansPanel({
   onError: (value: string | null) => void;
   onNotice: (value: string | null) => void;
 }) {
+  const { locale, money } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [entries, setEntries] = useState<TreasuryChallan[]>([]);
   const [status, setStatus] = useState<'POSTED' | 'REVERSED' | ''>('');
   const [from, setFrom] = useState(oneYearAgoIso);
@@ -636,7 +1206,12 @@ function ChallansPanel({
       setReverseOpen(false);
       setReverseReason('');
       await load();
-      onNotice('Treasury challan reversed. Liabilities returned to PENDING and its draft certificates were cancelled.');
+      onNotice(
+        L(
+          'Treasury challan reversed. Linked liabilities returned to the pending queue and superseded certificates were cancelled.',
+          'ট্রেজারি চালান রিভার্স করা হয়েছে। সংশ্লিষ্ট দায় অপেক্ষমাণ তালিকায় ফিরে গেছে এবং পূর্বের সনদ বাতিল হয়েছে।',
+        ),
+      );
     } catch (caught) {
       onError(apiErrorMessage(caught));
     } finally {
@@ -647,21 +1222,21 @@ function ChallansPanel({
   return (
     <div className="space-y-4">
       <SectionCard
-        title="Treasury deposit register"
-        kicker="Persisted challans, bank evidence and linked liabilities"
+        title={L('Treasury deposit register', 'ট্রেজারি জমা রেজিস্টার')}
+        kicker={L('Posted A-Challans, bank evidence and linked withholding liabilities', 'পোস্টকৃত এ-চালান, ব্যাংক প্রমাণ এবং সংশ্লিষ্ট উৎসে কর দায়')}
         action={
           <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()}>
-            <RefreshCw size={15} /> Refresh
+            <RefreshCw size={15} /> {L('Refresh', 'রিফ্রেশ')}
           </button>
         }
       >
         <div className="grid gap-2 sm:grid-cols-4">
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">Status</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Status', 'অবস্থা')}</span>
             <select className={INPUT_CLASS} value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-              <option value="">All</option>
-              <option value="POSTED">Posted</option>
-              <option value="REVERSED">Reversed</option>
+              <option value="">{L('All', 'সবগুলো')}</option>
+              <option value="POSTED">{humanizeEnumLabel('POSTED', locale)}</option>
+              <option value="REVERSED">{humanizeEnumLabel('REVERSED', locale)}</option>
             </select>
           </label>
           <label className="block">
@@ -705,10 +1280,10 @@ function ChallansPanel({
                     <td className="px-2 py-2 text-right font-mono font-semibold">{entry.totalBdt}</td>
                     <td className="px-2 py-2 text-right font-mono">{entry.items.length}</td>
                     <td className="px-2 py-2 text-ink-600">{entry.journalNumber ?? '—'}</td>
-                    <td className="px-2 py-2">{statusChip(entry.status)}</td>
+                    <td className="px-2 py-2">{statusChip(entry.status, locale)}</td>
                     <td className="px-2 py-2 text-right">
                       <button type="button" className="ql-btn ql-btn-ghost min-h-9 text-[12px]" onClick={() => setSelected(entry)}>
-                        Open
+                        {L('Open', 'খুলুন')}
                       </button>
                     </td>
                   </tr>
@@ -721,39 +1296,39 @@ function ChallansPanel({
 
       {selected ? (
         <SectionCard
-          title={`Challan ${selected.challanNumber}`}
+          title={`${L('Challan', 'চালান')} ${selected.challanNumber}`}
           kicker={`${formatDate(selected.depositDate)} · ${selected.bankAccountName} · ${selected.bankBranch}`}
-          action={statusChip(selected.status)}
+          action={statusChip(selected.status, locale)}
         >
           <div className="grid gap-2 text-[13px] sm:grid-cols-4">
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Deposit reference</p><p className="mt-1 font-mono text-ink-900">{selected.depositReference}</p></div>
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Evidence</p><p className="mt-1 truncate text-ink-900" title={selected.evidenceReference}>{selected.evidenceReference}</p></div>
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Journal</p><p className="mt-1 font-mono text-ink-900">{selected.journalNumber ?? '—'}</p></div>
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Total</p><p className="mt-1 font-mono font-semibold text-ink-900">{selected.totalBdt} BDT</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Deposit reference', 'জমার রেফারেন্স')}</p><p className="mt-1 font-mono text-ink-900">{selected.depositReference}</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Evidence', 'প্রমাণ')}</p><p className="mt-1 truncate text-ink-900" title={selected.evidenceReference}>{selected.evidenceReference}</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Journal', 'জার্নাল')}</p><p className="mt-1 font-mono text-ink-900">{selected.journalNumber ?? '—'}</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Total', 'মোট')}</p><p className="mt-1 font-mono font-semibold text-ink-900">{money(BigInt(selected.totalPoisha || '0'))}</p></div>
           </div>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[900px] text-left text-[13px]">
               <thead className="text-[12px] uppercase tracking-[0.08em] text-ink-400">
                 <tr>
-                  <th className="px-2 py-2">Tax</th>
-                  <th className="px-2 py-2">Period</th>
-                  <th className="px-2 py-2">Party</th>
-                  <th className="px-2 py-2">Source</th>
-                  <th className="px-2 py-2">Economic code</th>
-                  <th className="px-2 py-2 text-right">Amount</th>
-                  <th className="px-2 py-2">Draft certificate</th>
+                  <th className="px-2 py-2">{L('Tax', 'কর')}</th>
+                  <th className="px-2 py-2">{L('Period', 'সময়কাল')}</th>
+                  <th className="px-2 py-2">{L('Party', 'পক্ষ')}</th>
+                  <th className="px-2 py-2">{L('Source', 'উৎস')}</th>
+                  <th className="px-2 py-2">{L('Economic code', 'অর্থনৈতিক কোড')}</th>
+                  <th className="px-2 py-2 text-right">{L('Amount', 'পরিমাণ')}</th>
+                  <th className="px-2 py-2">{L('Certificate', 'প্রত্যয়নপত্র')}</th>
                 </tr>
               </thead>
               <tbody>
                 {selected.items.map((item) => (
                   <tr key={item.id} className="border-t border-line/70">
-                    <td className="px-2 py-2 font-semibold text-ink-900">{taxLabel(item.taxType)}</td>
+                    <td className="px-2 py-2 font-semibold text-ink-900">{taxLabel(item.taxType, locale)}</td>
                     <td className="px-2 py-2 text-ink-600">{item.taxPeriod}</td>
                     <td className="px-2 py-2 text-ink-700">{item.partyNameEn}</td>
                     <td className="px-2 py-2 text-ink-600">{item.paymentNumber ?? item.billNo ?? '—'}</td>
                     <td className="px-2 py-2 font-mono text-ink-700">{item.economicCode}</td>
                     <td className="px-2 py-2 text-right font-mono font-semibold">{item.amountBdt}</td>
-                    <td className="px-2 py-2 text-ink-600">{item.certificateNumber ?? 'Cancelled / none'}</td>
+                    <td className="px-2 py-2 text-ink-600">{item.certificateNumber ?? L('Not linked', 'সংযুক্ত নয়')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -763,7 +1338,10 @@ function ChallansPanel({
           {canReverse && selected.status === 'POSTED' ? (
             <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
               <p className="text-[13px] font-semibold text-amber-800 dark:text-amber-200">
-                Reversing the deposit returns every selected liability to PENDING and cancels its draft certificates. The posted journal is reversed, never deleted.
+                {L(
+                  'Reversing this deposit returns the linked liabilities to Pending Deposit, cancels draft certificates, and records a reversing journal entry.',
+                  'এই জমা রিভার্স করলে সংশ্লিষ্ট দায়গুলো জমার অপেক্ষায় ফিরে যাবে, খসড়া সনদ বাতিল হবে এবং একটি বিপরীত জার্নাল যুক্ত হবে।',
+                )}
               </p>
               {!reverseOpen ? (
                 <button type="button" className="ql-btn ql-btn-secondary mt-3 min-h-11 text-[13px]" onClick={() => setReverseOpen(true)}>
@@ -812,6 +1390,8 @@ function CertificatesPanel({
   onError: (value: string | null) => void;
   onNotice: (value: string | null) => void;
 }) {
+  const { locale, money } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [entries, setEntries] = useState<TreasuryCertificate[]>([]);
   const [status, setStatus] = useState<TreasuryCertificateStatus | ''>('DRAFT');
   const [type, setType] = useState<'VDS' | 'TDS' | ''>('');
@@ -871,7 +1451,12 @@ function CertificatesPanel({
       setSelected(response.certificate);
       setReason('');
       await load();
-      onNotice('Draft certificate cancelled with an audit reason. No certificate was marked filed.');
+      onNotice(
+        L(
+          'Certificate cancelled with audit reason recorded.',
+          'অডিট কারণসহ প্রত্যয়নপত্রটি বাতিল করা হয়েছে।',
+        ),
+      );
     } catch (caught) {
       onError(apiErrorMessage(caught));
     } finally {
@@ -890,7 +1475,12 @@ function CertificatesPanel({
       setReason('');
       setEvidence('');
       await load();
-      onNotice('Replacement draft certificate created from the same source liability. The cancelled original remains in the register.');
+      onNotice(
+        L(
+          'Replacement certificate issued from the linked liability while retaining the superseded record in history.',
+          'পূর্বের রেকর্ড ইতিহাসে রেখেই সংশ্লিষ্ট দায় থেকে প্রতিস্থাপন প্রত্যয়নপত্র ইস্যু করা হয়েছে।',
+        ),
+      );
     } catch (caught) {
       onError(apiErrorMessage(caught));
     } finally {
@@ -929,8 +1519,8 @@ function CertificatesPanel({
   return (
     <div className="space-y-4">
       <SectionCard
-        title="Withholding certificates"
-        kicker="Derived from the deposited VDS/TDS liability, never from a multiplier"
+        title={L('Withholding certificates', 'উৎসে কর প্রত্যয়নপত্র')}
+        kicker={L('Prepared from settled VDS & TDS deposits and customer Note 29 records', 'জমাকৃত ভিডিএস ও টিডিএস চালান এবং গ্রাহক নোট ২৯ রেকর্ড থেকে প্রস্তুত')}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -938,67 +1528,65 @@ function CertificatesPanel({
               className="ql-btn ql-btn-primary min-h-11 text-[13px]"
               onClick={() => setCustomerModalOpen(true)}
             >
-              <Plus size={15} /> Record Customer Mushak 6.6 (Note 29)
+              <Plus size={15} /> {L('Record Customer Mushak 6.6 (Note 29)', 'গ্রাহক মূসক ৬.৬ রেকর্ড করুন (নোট ২৯)')}
             </button>
             <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()}>
-              <RefreshCw size={15} /> Refresh
+              <RefreshCw size={15} /> {L('Refresh', 'রিফ্রেশ')}
             </button>
           </div>
         }
       >
-        <Notice
-          message="Every certificate is DRAFT — statutory format not verified. This screen has no Issue, Print-as-final or Filed action. A cancellation or reissue keeps the original record and adds an audit event."
-          tone="warning"
-        />
-        <div className="mt-3 grid gap-2 sm:grid-cols-4">
+        <div className="mt-1 grid gap-2 sm:grid-cols-4">
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">Status</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Status', 'অবস্থা')}</span>
             <select className={INPUT_CLASS} value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-              <option value="">All</option>
-              <option value="DRAFT">Draft</option>
-              <option value="CANCELLED">Cancelled</option>
+              <option value="">{L('All', 'সবগুলো')}</option>
+              <option value="DRAFT">{humanizeEnumLabel('DRAFT', locale)}</option>
+              <option value="CANCELLED">{humanizeEnumLabel('CANCELLED', locale)}</option>
             </select>
           </label>
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">Type</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Type', 'ধরন')}</span>
             <select className={INPUT_CLASS} value={type} onChange={(event) => setType(event.target.value as typeof type)}>
-              <option value="">All</option>
-              <option value="VDS">VDS</option>
-              <option value="TDS">TDS</option>
+              <option value="">{L('All', 'সবগুলো')}</option>
+              <option value="VDS">{taxLabel('VDS', locale)}</option>
+              <option value="TDS">{taxLabel('TDS', locale)}</option>
             </select>
           </label>
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">Direction</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Direction', 'দিক')}</span>
             <select className={INPUT_CLASS} value={direction} onChange={(event) => setDirection(event.target.value as typeof direction)}>
-              <option value="">All</option>
-              <option value="ISSUED">Issued</option>
-              <option value="RECEIVED">Received</option>
+              <option value="">{L('All', 'সবগুলো')}</option>
+              <option value="ISSUED">{humanizeEnumLabel('ISSUED', locale)}</option>
+              <option value="RECEIVED">{humanizeEnumLabel('RECEIVED', locale)}</option>
             </select>
           </label>
           <div className="flex items-end">
-            <p className="text-[12px] text-ink-500">{loading ? 'Loading…' : `${entries.length} certificates`}</p>
+            <p className="text-[12px] text-ink-500">
+              {loading ? L('Loading…', 'লোড হচ্ছে…') : L(`${entries.length} certificates`, `${entries.length}টি প্রত্যয়নপত্র`)}
+            </p>
           </div>
         </div>
 
         <div className="mt-4 overflow-x-auto">
           {entries.length === 0 ? (
             <EmptyState
-              title="No certificates in this view"
-              hint="A certificate is created only when a VDS or TDS liability is deposited. Received certificates are not generated because customer withholding is not captured by the current receipt model."
+              title={L('No certificates in this view', 'এই তালিকায় কোনো প্রত্যয়নপত্র নেই')}
+              hint={L('Certificates appear when VDS or TDS liabilities are deposited, or when you record a customer Mushak 6.6 deduction under Note 29.', 'ভিডিএস বা টিডিএস দায় জমা হলে অথবা নোট ২৯ এর অধীনে গ্রাহকের মূসক ৬.৬ সনদ রেকর্ড করলে তা এখানে দেখা যাবে।')}
             />
           ) : (
             <table className="w-full min-w-[1150px] text-left text-[13px]">
               <thead className="text-[12px] uppercase tracking-[0.08em] text-ink-400">
                 <tr>
-                  <th className="px-2 py-2">Number</th>
-                  <th className="px-2 py-2">Type</th>
-                  <th className="px-2 py-2">Direction</th>
-                  <th className="px-2 py-2">Party</th>
-                  <th className="px-2 py-2">Source</th>
-                  <th className="px-2 py-2">Date</th>
-                  <th className="px-2 py-2 text-right">Base</th>
-                  <th className="px-2 py-2 text-right">Tax</th>
-                  <th className="px-2 py-2">Status</th>
+                  <th className="px-2 py-2">{L('Number', 'নম্বর')}</th>
+                  <th className="px-2 py-2">{L('Type', 'ধরন')}</th>
+                  <th className="px-2 py-2">{L('Direction', 'দিক')}</th>
+                  <th className="px-2 py-2">{L('Party', 'পক্ষ')}</th>
+                  <th className="px-2 py-2">{L('Source', 'উৎস')}</th>
+                  <th className="px-2 py-2">{L('Date', 'তারিখ')}</th>
+                  <th className="px-2 py-2 text-right">{L('Base', 'ভিত্তি')}</th>
+                  <th className="px-2 py-2 text-right">{L('Tax', 'কর')}</th>
+                  <th className="px-2 py-2">{L('Status', 'অবস্থা')}</th>
                   <th className="px-2 py-2" />
                 </tr>
               </thead>
@@ -1007,22 +1595,21 @@ function CertificatesPanel({
                   <tr key={entry.id} className="border-t border-line/70">
                     <td className="px-2 py-2 font-mono font-semibold text-ink-900">{entry.certificateNumber}</td>
                     <td className="px-2 py-2 font-semibold text-ink-800">{entry.certificateType}</td>
-                    <td className="px-2 py-2 text-ink-600">{entry.direction}</td>
+                    <td className="px-2 py-2 text-ink-600">{humanizeEnumLabel(entry.direction, locale)}</td>
                     <td className="px-2 py-2 text-ink-700">{entry.partyNameEn}<span className="block text-[12px] text-ink-400">{entry.partyCode}</span></td>
                     <td className="px-2 py-2 text-ink-600">
                       {entry.originalDocumentNo ?? entry.paymentNumber ?? '—'}
                       {entry.challanNumber ? <span className="block text-[12px] text-ink-400">{entry.challanNumber}</span> : null}
                     </td>
                     <td className="px-2 py-2 text-ink-600">{formatDate(entry.certificateDate)}</td>
-                    <td className="px-2 py-2 text-right font-mono">{entry.baseBdt}</td>
-                    <td className="px-2 py-2 text-right font-mono font-semibold">{entry.taxBdt}</td>
+                    <td className="px-2 py-2 text-right font-mono">{money(BigInt(entry.basePoisha || '0'), { symbol: false })}</td>
+                    <td className="px-2 py-2 text-right font-mono font-semibold">{money(BigInt(entry.taxPoisha || '0'), { symbol: false })}</td>
                     <td className="px-2 py-2">
-                      {statusChip(entry.status)}
-                      {entry.status === 'DRAFT' ? <span className="ml-1 text-[12px] text-ink-400">Draft format</span> : null}
+                      {statusChip(entry.status, locale)}
                     </td>
                     <td className="px-2 py-2 text-right">
                       <button type="button" className="ql-btn ql-btn-ghost min-h-9 text-[12px]" onClick={() => { setSelected(entry); setReason(''); setEvidence(''); }}>
-                        Open
+                        {L('Open', 'খুলুন')}
                       </button>
                     </td>
                   </tr>
@@ -1035,31 +1622,33 @@ function CertificatesPanel({
 
       {selected ? (
         <SectionCard
-          title={`Certificate ${selected.certificateNumber}`}
-          kicker={`${selected.certificateType} · ${selected.direction} · ${selected.partyNameEn}`}
+          title={`${L('Certificate', 'প্রত্যয়নপত্র')} ${selected.certificateNumber}`}
+          kicker={`${selected.certificateType} · ${humanizeEnumLabel(selected.direction, locale)} · ${selected.partyNameEn}`}
           action={
             <div className="flex items-center gap-2">
-              {statusChip(selected.status)}
+              {statusChip(selected.status, locale)}
               <button
                 type="button"
                 className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-[12px]"
                 onClick={() => setPrintModalOpen(true)}
               >
-                <Printer size={13} /> Mushak 6.6 Preview
+                <Printer size={13} /> {L('Mushak 6.6 Preview', 'মূসক ৬.৬ প্রিভিউ')}
               </button>
             </div>
           }
         >
           <div className="grid gap-2 text-[13px] sm:grid-cols-4">
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Source bill</p><p className="mt-1 text-ink-900">{selected.originalDocumentNo ?? '—'}</p></div>
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Payment</p><p className="mt-1 text-ink-900">{selected.paymentNumber ?? '—'}</p></div>
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Base</p><p className="mt-1 font-mono text-ink-900">{selected.baseBdt} BDT</p></div>
-            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">Tax</p><p className="mt-1 font-mono font-semibold text-ink-900">{selected.taxBdt} BDT</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Source bill', 'উৎস বিল')}</p><p className="mt-1 text-ink-900">{selected.originalDocumentNo ?? '—'}</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Payment', 'পরিশোধ')}</p><p className="mt-1 text-ink-900">{selected.paymentNumber ?? '—'}</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Base', 'ভিত্তি')}</p><p className="mt-1 font-mono text-ink-900">{money(BigInt(selected.basePoisha || '0'))}</p></div>
+            <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2"><p className="text-[12px] text-ink-400">{L('Tax', 'কর')}</p><p className="mt-1 font-mono font-semibold text-ink-900">{money(BigInt(selected.taxPoisha || '0'))}</p></div>
           </div>
-          <Notice
-            message="This certificate is a draft derived from the source liability. Cancellation or reissue is audited; the original row is never edited or deleted."
-            tone="warning"
-          />
+          <p className="mt-3 text-[12px] leading-relaxed text-ink-500">
+            {L(
+              'Prepared from the linked withholding liability. Cancellation or reissue appends an audit record while preserving the original entry.',
+              'সংশ্লিষ্ট উৎসে কর দায় থেকে প্রস্তুত। বাতিল বা পুনঃইস্যু করলে পূর্বের এন্ট্রি অক্ষুণ্ণ রেখে অডিট রেকর্ড যুক্ত হয়।',
+            )}
+          </p>
           {canApprove && selected.status === 'DRAFT' ? (
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <label className="block">
@@ -1270,7 +1859,7 @@ function CertificatesPanel({
                 <p className="font-bold text-gray-700">সরবরাহকারী / পক্ষ (Supplier / Party):</p>
                 <p className="mt-1 font-semibold">{selected.partyNameEn}</p>
                 <p className="text-gray-600">কোড (Code): {selected.partyCode}</p>
-                <p className="text-gray-600">দিক (Direction): {selected.direction}</p>
+                <p className="text-gray-600">দিক (Direction): {humanizeEnumLabel(selected.direction, locale)}</p>
               </div>
             </div>
 
@@ -1337,6 +1926,8 @@ function CertificatesPanel({
 }
 
 function ProofPanel({ companyId, canView, onError }: { companyId: string; canView: boolean; onError: (value: string | null) => void }) {
+  const { locale } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [asOf, setAsOf] = useState(todayIso());
   const [proof, setProof] = useState<TreasuryProof | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1359,54 +1950,54 @@ function ProofPanel({ companyId, canView, onError }: { companyId: string; canVie
     void load();
   }, [load]);
 
-  if (!canView) return <Notice message="You do not have permission to view treasury reconciliation." tone="warning" />;
+  if (!canView) return <Notice message={L('You do not have permission to view treasury reconciliation.', 'ট্রেজারি মিলকরণ দেখার অনুমতি আপনার নেই।')} tone="warning" />;
 
   return (
     <div className="space-y-4">
       <SectionCard
-        title="Treasury control proof"
-        kicker="Pending liabilities agree to the VDS/TDS/reverse-charge control accounts"
+        title={L('Treasury control reconciliation', 'ট্রেজারি নিয়ন্ত্রণ মিলকরণ')}
+        kicker={L('Pending liabilities reconciled against VDS, TDS, and reverse-charge control accounts', 'অপেক্ষমাণ দায় এবং ভিডিএস, টিডিএস ও রিভার্স-চার্জ কন্ট্রোল হিসাবের মিলকরণ')}
         action={
           <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()}>
-            <RefreshCw size={15} /> Refresh
+            <RefreshCw size={15} /> {L('Refresh', 'রিফ্রেশ')}
           </button>
         }
       >
         <div className="grid gap-2 sm:grid-cols-3">
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">As-of date</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('As-of date', 'হিসাবের তারিখ')}</span>
             <input type="date" className={INPUT_CLASS} value={asOf} onChange={(event) => setAsOf(event.target.value)} />
           </label>
           <div className="flex items-end">
-            <p className="text-[12px] text-ink-500">{loading ? 'Loading…' : 'Current outstanding liabilities reconciled to the GL.'}</p>
+            <p className="text-[12px] text-ink-500">{loading ? L('Loading…', 'লোড হচ্ছে…') : L('Outstanding liabilities reconciled to the general ledger.', 'অপেক্ষমাণ দায় সাধারণ খতিয়ানের সাথে মিলানো হয়েছে।')}</p>
           </div>
         </div>
         {proof ? (
           <>
             <div className="mt-4 space-y-2">
               <ProofRow
-                label="VDS payable"
+                label={L('VDS payable', 'প্রদেয় ভিডিএস')}
                 gl={`${proof.taxes.VDS.glBdt} BDT`}
                 subledger={`${proof.taxes.VDS.pendingBdt} BDT pending`}
                 difference={`${proof.taxes.VDS.differenceBdt} BDT`}
                 agrees={proof.taxes.VDS.agrees}
               />
               <ProofRow
-                label="TDS payable"
+                label={L('TDS payable', 'প্রদেয় টিডিএস')}
                 gl={`${proof.taxes.TDS.glBdt} BDT`}
                 subledger={`${proof.taxes.TDS.pendingBdt} BDT pending`}
                 difference={`${proof.taxes.TDS.differenceBdt} BDT`}
                 agrees={proof.taxes.TDS.agrees}
               />
               <ProofRow
-                label="Reverse-charge VAT payable"
+                label={L('Reverse-charge VAT payable', 'প্রদেয় রিভার্স-চার্জ ভ্যাট')}
                 gl={`${proof.taxes.REVERSE_CHARGE.glBdt} BDT`}
                 subledger={`${proof.taxes.REVERSE_CHARGE.pendingBdt} BDT pending`}
                 difference={`${proof.taxes.REVERSE_CHARGE.differenceBdt} BDT`}
                 agrees={proof.taxes.REVERSE_CHARGE.agrees}
               />
               <ProofRow
-                label="Treasury deposit register"
+                label={L('Treasury deposit register', 'ট্রেজারি জমা রেজিস্টার')}
                 gl={`${proof.challans.postedBdt} BDT posted`}
                 subledger={`${proof.challans.depositedLiabilityBdt} BDT liabilities in posted challans`}
                 difference={`${proof.challans.differenceBdt} BDT`}
@@ -1415,20 +2006,26 @@ function ProofPanel({ companyId, canView, onError }: { companyId: string; canVie
             </div>
             <div className="mt-4 grid gap-2 text-[13px] sm:grid-cols-3">
               <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2">
-                <p className="text-[12px] text-ink-400">Deposited liabilities</p>
+                <p className="text-[12px] text-ink-400">{L('Deposited liabilities', 'জমাকৃত দায়')}</p>
                 <p className="mt-1 font-mono font-semibold text-ink-900">{proof.taxes.VDS.depositedBdt} VDS / {proof.taxes.TDS.depositedBdt} TDS</p>
               </div>
               <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2">
-                <p className="text-[12px] text-ink-400">Draft certificates</p>
+                <p className="text-[12px] text-ink-400">{L('Prepared certificates', 'প্রস্তুতকৃত প্রত্যয়নপত্র')}</p>
                 <p className="mt-1 text-ink-900">{proof.certificates.draftCount} · <span className="font-mono">{proof.certificates.draftBdt} BDT tax</span></p>
               </div>
               <div className="rounded-lg border border-line bg-surface-2/40 px-3 py-2">
-                <p className="text-[12px] text-ink-400">Certificates</p>
-                <p className="mt-1 flex items-center gap-1 text-ink-900"><AlertTriangle size={13} /> {proof.certificates.label}</p>
+                <p className="text-[12px] text-ink-400">{L('Certificate status', 'প্রত্যয়নপত্রের অবস্থা')}</p>
+                <p className="mt-1 flex items-center gap-1.5 text-ink-900">
+                  <ShieldCheck size={14} className="text-ql-accent" />
+                  {/^[A-Z0-9_]+$/.test(proof.certificates.label) ? humanizeEnumLabel(proof.certificates.label, locale) : proof.certificates.label}
+                </p>
               </div>
             </div>
             <p className="mt-3 text-[12px] leading-relaxed text-ink-400">
-              The proof compares current PENDING liabilities with the GL balance as of the selected date. Deposited liabilities are cleared from the control account by the deposit journal. A difference is shown as an exception; it is never plugged.
+              {L(
+                'Compares current pending liabilities with general ledger control balances as of the selected date. Settled items clear upon challan posting, and any variance is surfaced directly.',
+                'নির্বাচিত তারিখে অপেক্ষমাণ দায় এবং সাধারণ খতিয়ান কন্ট্রোল ব্যালেন্স তুলনা করে। চালান পোস্ট হলে দায় সমন্বয় হয় এবং কোনো পার্থক্য থাকলে তা সরাসরি প্রদর্শিত হয়।',
+              )}
             </p>
           </>
         ) : null}

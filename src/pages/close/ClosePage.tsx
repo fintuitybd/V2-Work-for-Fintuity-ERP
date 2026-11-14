@@ -16,6 +16,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { setupApi, type FiscalPeriod, type FiscalYear, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { PageHeader } from '../../shell/PageHeader';
 import {
   closeApi,
@@ -46,12 +47,12 @@ function downloadText(text: string, filename: string): void {
 
 function checkTone(check: CloseCheck): string {
   if (!check.applicable) return 'border-ink-200 bg-ink-50 text-ink-600';
-  return check.passed ? 'border-emerald-300 bg-emerald-50/60 text-emerald-900' : 'border-rose-300 bg-rose-50/70 text-rose-900';
+  return check.passed ? 'border-emerald-300 bg-emerald-50/60 text-emerald-900' : 'border-amber-300 bg-amber-50/70 text-amber-900';
 }
 
 function checkLabel(check: CloseCheck, isBn: boolean): string {
   if (!check.applicable) return isBn ? 'প্রযোজ্য নয়' : 'Not applicable';
-  return check.passed ? (isBn ? 'উত্তীর্ণ' : 'Passed') : isBn ? 'ব্যর্থ' : 'Failed';
+  return check.passed ? (isBn ? 'সম্পন্ন' : 'Complete') : isBn ? 'মনোযোগ প্রয়োজন' : 'Needs attention';
 }
 
 function statusChip(status: CloseRun['status']): string {
@@ -310,7 +311,7 @@ export default function ClosePage() {
     if (fiscalYears.length > 0) {
       return fiscalYears.map((fy) => ({
         id: fy.id,
-        label: `${fy.label} (${fy.startDate} → ${fy.endDate}) · ${fy.status}`,
+        label: `${fy.label} (${fy.startDate} → ${fy.endDate}) · ${humanizeEnumLabel(fy.status, locale)}`,
       }));
     }
     const seen = new Set<string>();
@@ -325,7 +326,7 @@ export default function ClosePage() {
       }
     }
     return derived;
-  }, [fiscalYears, periods]);
+  }, [fiscalYears, locale, periods]);
 
   const executeYearEndClose = () => {
     const fyId = selectedFiscalYearId || selectedPeriod?.fiscalYearId || '';
@@ -379,21 +380,21 @@ export default function ClosePage() {
     <div className="space-y-5">
       <section className="ql-card p-4 sm:p-6">
         <PageHeader
-          eyebrow={L('Close & controls', 'সমাপনী ও নিয়ন্ত্রণ')}
-          title={L('Controlled month-end close', 'নিয়ন্ত্রিত মাস-শেষ সমাপনী')}
+          eyebrow={L('Month-end close', 'মাস-শেষ সমাপনী')}
+          title={L('Month-end close checklist', 'মাস-শেষ সমাপনী চেকলিস্ট')}
           description={L(
-            'Control results are recalculated by the server. The maker submits evidence; a different checker approves and locks the period. Reopening needs a separate permission and a reason.',
-            'নিয়ন্ত্রণ ফলাফল সার্ভার পুনঃগণনা করে। মেকার প্রমাণসহ জমা দেন; ভিন্ন চেকার অনুমোদন করে হিসাবকাল লক করেন। পুনরায় খুলতে আলাদা অনুমতি ও কারণ প্রয়োজন।',
+            'Work through each readiness check at your own pace, attach close pack evidence, and send to a reviewer to finalize the period. If an adjustment comes up later, an authorized reviewer can reopen the period with a brief note.',
+            'প্রতিটি প্রস্তুতি যাচাই ধাপে ধাপে পর্যালোচনা করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং হিসাবকাল চূড়ান্ত করতে পর্যালোচকের কাছে পাঠান। পরবর্তীতে কোনো সমন্বয়ের প্রয়োজন হলে অনুমোদিত ব্যবহারকারী কারণসহ হিসাবকাল পুনরায় খুলতে পারবেন।',
           )}
           meta={
             <>
               {selectedPeriod ? (
                 <span className={`ql-badge ${selectedPeriod.status === 'LOCKED' ? 'ql-badge-danger' : selectedPeriod.status === 'CLOSED' ? 'ql-badge-warning' : 'ql-badge-success'}`}>
                   {selectedPeriod.status === 'LOCKED' ? <Lock size={12} aria-hidden /> : <LockOpen size={12} aria-hidden />}
-                  {selectedPeriod.code} · {selectedPeriod.status}
+                  {selectedPeriod.code} · {humanizeEnumLabel(selectedPeriod.status, locale)}
                 </span>
               ) : null}
-              {selectedRun ? <span className={statusChip(selectedRun.status)}>{selectedRun.status}</span> : null}
+              {selectedRun ? <span className={statusChip(selectedRun.status)}>{humanizeEnumLabel(selectedRun.status, locale)}</span> : null}
             </>
           }
         />
@@ -406,7 +407,7 @@ export default function ClosePage() {
             {L('Accounting period', 'হিসাবকাল')}
             <select className={`${INPUT_CLASS} mt-1`} value={periodId} onChange={(event) => setPeriodId(event.target.value)}>
               {periods.map((period) => (
-                <option key={period.id} value={period.id}>{period.code} — {period.label} ({period.status})</option>
+                <option key={period.id} value={period.id}>{period.code} — {period.label} ({humanizeEnumLabel(period.status, locale)})</option>
               ))}
             </select>
           </label>
@@ -415,8 +416,8 @@ export default function ClosePage() {
             <p className="font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] text-ql-ink">{passedCount} / {activeChecks.filter((check) => check.applicable).length}</p>
           </div>
           <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
-            <p className="ql-kicker">{L('Failed checks', 'ব্যর্থ নিয়ন্ত্রণ')}</p>
-            <p className={`font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] ${failedChecks.length ? 'text-rose-600' : 'text-ql-success'}`}>{failedChecks.length}</p>
+            <p className="ql-kicker">{L('Items needing attention', 'মনোযোগ প্রয়োজন')}</p>
+            <p className={`font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] ${failedChecks.length ? 'text-amber-600' : 'text-ql-success'}`}>{failedChecks.length}</p>
           </div>
           <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
             <p className="ql-kicker">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</p>
@@ -500,7 +501,7 @@ export default function ClosePage() {
           <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
             <p className="text-[13px] font-semibold text-amber-900">{L('Reopen a closed or locked period', 'বন্ধ বা লক করা হিসাবকাল পুনরায় খুলুন')}</p>
             <p className="mt-1 text-[12px] text-amber-900/80">
-              {L('New postings will be accepted again. The approved close run stays in history as REOPENED and the reason is audited.', 'নতুন পোস্টিং আবার গ্রহণ করা হবে। অনুমোদিত সমাপনী রান ইতিহাসে REOPENED হিসেবে থাকবে এবং কারণ অডিট হবে।')}
+              {L('New entries will be accepted again, while the prior close approval and your reopen note remain saved in history.', 'নতুন পোস্টিং আবার গ্রহণ করা হবে, এবং পূর্ববর্তী সমাপনী অনুমোদন ও পুনরায় খোলার কারণ ইতিহাসে সংরক্ষিত থাকবে।')}
             </p>
             <label className="mt-2 block text-[12px] font-semibold text-amber-900">
               {L('Reopen reason', 'পুনরায় খোলার কারণ')}
@@ -517,8 +518,8 @@ export default function ClosePage() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">{L('Persisted checklist', 'সংরক্ষিত চেকলিস্ট')}</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{L('Control results', 'নিয়ন্ত্রণ ফলাফল')}</h2>
+            <p className="ql-kicker">{L('Monthly close checklist', 'মাসিক সমাপনী চেকলিস্ট')}</p>
+            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{L('Readiness checks', 'প্রস্তুতি যাচাই')}</h2>
           </div>
           {selectedRun ? (
             <span className="text-[12px] text-ink-500">
@@ -567,14 +568,14 @@ export default function ClosePage() {
             <p className="ql-kicker">{L('Suspense control', 'সাসপেন্স নিয়ন্ত্রণ')}</p>
             <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</h2>
             <p className="ql-hint mt-1">
-              {L('A target account, reason, attachment and a different checker are required. There is no one-click write-off.', 'লক্ষ্য হিসাব, কারণ, সংযুক্তি এবং ভিন্ন চেকার আবশ্যক। এক ক্লিকে অবলোপন নেই।')}
+              {L('Choose the right clearing account, add a short note and supporting reference, and route to a teammate to review—keeping suspense balances clean.', 'সঠিক হিসাব নির্বাচন করুন, সংক্ষিপ্ত কারণ ও প্রমাণ সূত্র যোগ করুন এবং সহকর্মীর পর্যালোচনার জন্য পাঠান—এতে সাসপেন্স হিসাব পরিষ্কার থাকে।')}
             </p>
           </div>
           <span className={`ql-badge ${suspenseItems.length ? 'ql-badge-warn' : 'ql-badge-success'}`}>{suspenseItems.length} {L('items', 'আইটেম')}</span>
         </div>
         {suspenseAccounts.length === 0 ? (
           <p className="px-5 py-6 text-[13px] text-ink-500">
-            {L('No active suspense control account is configured. Mark the suspense account with the SUSPENSE control subledger in the chart of accounts.', 'কোনো সক্রিয় সাসপেন্স নিয়ন্ত্রণ হিসাব কনফিগার করা নেই। হিসাবের চার্টে সাসপেন্স হিসাবকে SUSPENSE নিয়ন্ত্রণ সাবলেজার হিসেবে চিহ্নিত করুন।')}
+            {L('No active suspense clearing account is set up yet. Tag a liability or clearing account with the Suspense control role in your Chart of Accounts.', 'এখনও কোনো সক্রিয় সাসপেন্স নিষ্পত্তি হিসাব নির্ধারিত নেই। হিসাবের চার্টে উপযুক্ত হিসাবকে সাসপেন্স নিয়ন্ত্রণ হিসেবে চিহ্নিত করুন।')}
           </p>
         ) : suspenseItems.length === 0 ? (
           <p className="px-5 py-6 text-[13px] text-emerald-800">{L('Suspense account is clear.', 'সাসপেন্স হিসাব পরিষ্কার।')}</p>
@@ -671,7 +672,7 @@ export default function ClosePage() {
                       <td className="text-[12px]">{request.targetAccountCode} — {request.targetAccountName}</td>
                       <td className="font-money text-right text-[12px]">{request.amountBdt} BDT</td>
                       <td className="text-[12px]">{request.requestedByName}</td>
-                      <td className="text-[12px] font-semibold">{request.status}</td>
+                      <td className="text-[12px] font-semibold">{humanizeEnumLabel(request.status, locale)}</td>
                       <td className="text-[12px] text-ink-600">{request.decisionReason ?? '—'}</td>
                       <td className="text-right">
                         {canApprove && request.status === 'PENDING' ? (
@@ -725,7 +726,7 @@ export default function ClosePage() {
             <ol className="space-y-2">
               {selectedRun.events.map((event) => (
                 <li key={event.id} className="flex flex-wrap items-baseline justify-between gap-2 text-[12px]">
-                  <span className="font-semibold text-ink-800">{event.action} {event.fromStatus ? `· ${event.fromStatus} → ${event.toStatus}` : ''}</span>
+                  <span className="font-semibold text-ink-800">{humanizeEnumLabel(event.action, locale)} {event.fromStatus ? `· ${humanizeEnumLabel(event.fromStatus, locale)} → ${humanizeEnumLabel(event.toStatus ?? '', locale)}` : ''}</span>
                   <span className="text-ink-500">{event.actorName ?? '—'} · {formatInstant(event.createdAt)} · {event.reason ?? ''}</span>
                 </li>
               ))}
@@ -746,8 +747,8 @@ export default function ClosePage() {
             </h2>
             <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
               {L(
-                'Zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year',
-                'সকল আয় (REVENUE) ও ব্যয় (EXPENSE) হিসাব শূন্য করে সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করে এবং অর্থবছর লক করে।',
+                'Cleanly transfers all revenue and expense balances into Retained Earnings (3200/3210) and finalizes the Fiscal Year.',
+                'সকল আয় ও ব্যয় হিসাবের ব্যালেন্স সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করে অর্থবছর চূড়ান্ত করে।',
               )}
             </p>
           </div>
@@ -800,15 +801,15 @@ export default function ClosePage() {
             <p>
               •{' '}
               {L(
-                'Zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year',
-                'সকল আয় ও ব্যয় হিসাব শূন্য করে সঞ্চিত মুনাফা ৩২০০/৩২১০ হিসাবে স্থানান্তর ও অর্থবছর লক করে',
+                'Transfers year-to-date revenue and expense totals into Retained Earnings 3200/3210 and closes the fiscal year',
+                'সকল আয় ও ব্যয় হিসাবের সমাপনী ব্যালেন্স সঞ্চিত মুনাফা ৩২০০/৩২১০ হিসাবে স্থানান্তর ও অর্থবছর সমাপ্ত করে',
               )}
             </p>
             <p>
               •{' '}
               {L(
-                'Preserves Balance Sheet (ASSET, LIABILITY, EQUITY) closing balances for next fiscal year opening carry-forward.',
-                'পরবর্তী অর্থবছরের প্রারম্ভিক জেরের জন্য স্থিতিপত্রের (সম্পদ, দায়, ইকুইটি) সমাপনী জের সংরক্ষণ করে।',
+                'Carries forward closing asset, liability, and equity balances smoothly into your next fiscal year opening balances.',
+                'পরবর্তী অর্থবছরের প্রারম্ভিক জেরের জন্য সম্পদ, দায় ও ইকুইটির সমাপনী জের সঠিকভাবে সংরক্ষণ করে।',
               )}
             </p>
           </div>
@@ -827,7 +828,7 @@ export default function ClosePage() {
           <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3 text-[12px] text-emerald-900">
             <p className="font-semibold">
               {L('Year-End Closing Entry Posted', 'বর্ষসমাপনী ক্লোজিং এন্ট্রি পোস্ট হয়েছে')} ·{' '}
-              <span className="font-mono">{yearEndResult.journalNumber ?? yearEndResult.status}</span>
+              <span className="font-mono">{yearEndResult.journalNumber ?? humanizeEnumLabel(yearEndResult.status, locale)}</span>
             </p>
           </div>
         ) : null}

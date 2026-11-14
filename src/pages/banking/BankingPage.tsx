@@ -4,6 +4,7 @@ import { Banknote, Landmark, Loader2, Settings2, ShieldCheck, Smartphone, Triang
 import { localized } from '../../core/i18n';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { masterApi, type Party } from '../../masters/api';
 import { setupApi, type BankAccount, type FiscalPeriod, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
@@ -144,16 +145,16 @@ export default function BankingPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Banking, MFS and reconciliation', 'ব্যাংকিং, এমএফএস ও মিলকরণ')}
-        title={L('Imported statements, matching and sign-off', 'আমদানি করা স্টেটমেন্ট, মিলকরণ ও স্বাক্ষর')}
+        eyebrow={L('Banking, MFS & reconciliation', 'ব্যাংকিং, এমএফএস ও মিলকরণ')}
+        title={L('Statements, matching & reconciliation', 'স্টেটমেন্ট, মিলকরণ ও স্বাক্ষর')}
         description={L(
-          'The import is evidence only and never posts or auto-matches. Each statement line is matched explicitly to an available posted journal line; a journal line cannot be reused without an explicit split. Unexplained activity needs an approved GL journal, a configured fee rule or a reasoned exclusion. Reconciliation is prepared and reviewed by different users.',
-          'আমদানি কেবল প্রমাণ, এটি কখনো পোস্ট বা স্বয়ংক্রিয় মিলকরণ করে না। প্রতিটি স্টেটমেন্ট লাইন স্পষ্টভাবে একটি উপলব্ধ পোস্টকৃত জার্নাল লাইনের সাথে মেলানো হয়; স্পষ্ট বিভাজন ছাড়া জার্নাল লাইন পুনরায় ব্যবহার করা যায় না। অস্পষ্ট লেনদেনের জন্য অনুমোদিত জিএল জার্নাল, কনফিগার করা ফি নিয়ম বা কারণসহ বাদ দেওয়া প্রয়োজন। মিলকরণ ভিন্ন ব্যবহারকারী প্রস্তুত ও পর্যালোচনা করেন।',
+          'Upload statements as source evidence, match each line clearly against posted ledger entries (or split across entries), record fees or new journal requests, and pass reconciliations to a teammate for review.',
+          'উৎস প্রমাণ হিসেবে ব্যাংক ও এমএফএস স্টেটমেন্ট আপলোড করুন, প্রতিটি লাইন পোস্টকৃত জার্নালের সাথে স্পষ্টভাবে মেলান, ফি বা নতুন জার্নাল অনুরোধ যোগ করুন এবং সহকর্মীর পর্যালোচনার জন্য প্রস্তুত করুন।',
         )}
         meta={
           <>
-            <span className="ql-badge ql-badge-neutral"><ShieldCheck size={13} aria-hidden /> {L('No auto-matching', 'স্বয়ংক্রিয় মিলকরণ নেই')}</span>
-            <span className="ql-badge ql-badge-warning"><TriangleAlert size={13} aria-hidden /> {L('Reviewed sign-off required', 'পর্যালোচিত স্বাক্ষর আবশ্যক')}</span>
+            <span className="ql-badge ql-badge-neutral"><ShieldCheck size={13} aria-hidden /> {L('Explicit line matching', 'সুস্পষ্ট লাইন মিলকরণ')}</span>
+            <span className="ql-badge ql-badge-warning"><TriangleAlert size={13} aria-hidden /> {L('Two-person review', 'দ্বৈত পর্যালোচনা')}</span>
             {selectedBank ? <span className="ql-badge ql-badge-brand">{selectedBank.name}</span> : null}
           </>
         }
@@ -163,8 +164,8 @@ export default function BankingPage() {
       {banks.length === 0 ? (
         <Notice
           message={L(
-            'No bank, cash or MFS account exists. Create one in company setup with an active ASSET account that uses the BANK_MFS control subledger.',
-            'কোনো ব্যাংক, নগদ বা এমএফএস হিসাব নেই। কোম্পানি সেটআপে BANK_MFS নিয়ন্ত্রণ উপখতিয়াসহ একটি সক্রিয় ASSET হিসাব দিয়ে তৈরি করুন।',
+            'No bank, cash or MFS account is set up yet. Add one in Company Setup linked to an active Bank & MFS asset account.',
+            'এখনও কোনো ব্যাংক, নগদ বা এমএফএস হিসাব নেই। কোম্পানি সেটআপে একটি সক্রিয় ব্যাংক ও এমএফএস সম্পদ হিসাবের সাথে যুক্ত করে তৈরি করুন।',
           )}
           tone="warning"
         />
@@ -177,17 +178,17 @@ export default function BankingPage() {
             <select className="ql-select mt-1 min-h-11 w-full text-[14px]" value={selectedBankId} onChange={(event) => setSelectedBankId(event.target.value)}>
               {banks.map((bank) => (
                 <option key={bank.id} value={bank.id}>
-                  {bank.name} · {bank.kind} · {bank.glAccountCode} · {bank.status}
+                  {bank.name} · {humanizeEnumLabel(bank.kind, locale)} · {bank.glAccountCode} · {humanizeEnumLabel(bank.status, locale)}
                 </option>
               ))}
             </select>
           </label>
           {selectedBank ? (
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-600">
-              <span className="ql-badge ql-badge-neutral">{iconFor(selectedBank.kind)} {selectedBank.kind}</span>
+              <span className="ql-badge ql-badge-neutral">{iconFor(selectedBank.kind)} {humanizeEnumLabel(selectedBank.kind, locale)}</span>
               <span className="ql-badge ql-badge-neutral">{selectedBank.glAccountCode} · {selectedBank.glAccountName}</span>
               <span className="ql-badge ql-badge-neutral">{selectedBank.provider ?? '—'} · {selectedBank.maskedNumber ?? '—'}</span>
-              {statusChip(selectedBank.status)}
+              {statusChip(selectedBank.status, locale)}
               {selectedBank.status !== 'ACTIVE' ? (
                 <span className="ql-badge ql-badge-danger">
                   <TriangleAlert size={12} /> {L('Inactive — history is read-only for new postings', 'নিষ্ক্রিয় — নতুন পোস্টিংয়ের জন্য ইতিহাস কেবল পঠনযোগ্য')}
@@ -347,11 +348,11 @@ export default function BankingPage() {
                       <span className="flex items-center gap-2 font-semibold text-ink-900">{iconFor(bank.kind)} {bank.name}</span>
                       {bank.isPrincipal ? <span className="mt-1 inline-block text-[12px] font-semibold text-amber-700">Principal</span> : null}
                     </td>
-                    <td className="px-3 py-2.5">{bank.kind} · {bank.provider ?? '—'}</td>
+                    <td className="px-3 py-2.5">{humanizeEnumLabel(bank.kind, locale)} · {bank.provider ?? '—'}</td>
                     <td className="px-3 py-2.5 font-mono">{bank.maskedNumber ?? '—'}</td>
                     <td className="px-3 py-2.5">{bank.glAccountCode} · {bank.glAccountName}</td>
                     <td className="font-money px-3 py-2.5 text-right">{bank.openingBdt}</td>
-                    <td className="px-3 py-2.5">{statusChip(bank.status)}</td>
+                    <td className="px-3 py-2.5">{statusChip(bank.status, locale)}</td>
                     <td className="px-3 py-2.5">{formatDate(bank.createdAt)}</td>
                   </tr>
                 ))}
@@ -363,7 +364,7 @@ export default function BankingPage() {
 
       {selectedPeriod && tab === 'RECONCILIATION' ? (
         <p className="text-[12px] text-ink-400">
-          {L('Selected period', 'নির্বাচিত সময়কাল')}: {selectedPeriod.code} · {selectedPeriod.status}
+          {L('Selected period', 'নির্বাচিত সময়কাল')}: {selectedPeriod.code} · {humanizeEnumLabel(selectedPeriod.status, locale)}
         </p>
       ) : null}
     </div>

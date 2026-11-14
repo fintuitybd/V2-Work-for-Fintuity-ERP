@@ -321,8 +321,8 @@ export function JournalComposer({
         onSaved(
           saved,
           L(
-            'Journal draft saved. The server recomputed all totals.',
-            'জার্নাল খসড়া সংরক্ষিত হয়েছে। সার্ভার সব মোট পুনরায় গণনা করেছে।',
+            'Journal draft saved with updated totals.',
+            'হালনাগাদ মোটসহ জার্নাল খসড়া সংরক্ষিত হয়েছে।',
           ),
         );
         return;
@@ -365,8 +365,8 @@ export function JournalComposer({
           </h2>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'The server validates the period, accounts and exact debit/credit balance. Drafts may be unbalanced; submission and posting are rejected until they balance.',
-              'সার্ভার মেয়াদ, হিসাব এবং সঠিক ডেবিট/ক্রেডিট ভারসাম্য যাচাই করে। খসড়া অসুষম থাকতে পারে; সুষম না হলে জমা ও পোস্টিং প্রত্যাখ্যাত হবে।',
+              'Save a draft anytime while balancing your entry. Before submitting or posting, ensure the date is in an open period and total debits equal total credits.',
+              'কাজ চলাকালীন যেকোনো সময় খসড়া সংরক্ষণ করুন। জমা বা পোস্ট করার আগে নিশ্চিত করুন যে তারিখটি খোলা হিসাবকালে আছে এবং মোট ডেবিট ও ক্রেডিট সমান।',
             )}
           </p>
         </div>
@@ -433,8 +433,8 @@ export function JournalComposer({
         <Field
           label={L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}
           hint={L(
-            'This release stores a reference only, not file content. Keep the source document in your controlled evidence store.',
-            'এই সংস্করণে শুধুমাত্র রেফারেন্স সংরক্ষিত হয়, ফাইল নয়। মূল প্রমাণ নিয়ন্ত্রিত সংরক্ষণাগারে রাখুন।',
+            'Enter a voucher number, invoice ID, or file location reference so supporting paperwork stays easy to verify.',
+            'আপনার ভাউচার নম্বর, চালান আইডি বা নথির অবস্থান রেফারেন্স লিখুন যাতে সহায়ক কাগজপত্র সহজে যাচাই করা যায়।',
           )}
         >
           <input

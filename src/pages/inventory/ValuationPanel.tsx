@@ -53,7 +53,7 @@ export function ValuationPanel({ companyId, refs, refreshKey }: { companyId: str
         <div>
           <h2 className="text-[19px] font-semibold text-ink-900">{L('Stock valuation', 'স্টক মূল্যায়ন')}</h2>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
-            {L('Weighted-average value by item and warehouse, derived from immutable movements. A negative quantity is an approved exception, never a hidden default.', 'অপরিবর্তনীয় মুভমেন্ট থেকে আইটেম ও গুদামভিত্তিক ভারিত গড় মূল্য। নেতিবাচক পরিমাণ অনুমোদিত ব্যতিক্রম, গোপন ডিফল্ট নয়।')}
+            {L('Weighted-average inventory value by item and warehouse calculated across posted movements. Any negative balance reflects a controller-approved exception.', 'পোস্টকৃত মুভমেন্ট থেকে আইটেম ও গুদামভিত্তিক ভারিত গড় স্টক মূল্য। কোনো নেতিবাচক পরিমাণ থাকলে তা নিয়ন্ত্রক-অনুমোদিত ব্যতিক্রম নির্দেশ করে।')}
           </p>
         </div>
         <button type="button" onClick={() => void load()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-line px-3 text-[13px] font-semibold text-ink-700">

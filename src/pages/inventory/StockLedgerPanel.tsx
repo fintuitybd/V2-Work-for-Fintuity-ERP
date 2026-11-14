@@ -67,8 +67,8 @@ export function StockLedgerPanel({
     if (
       !window.confirm(
         L(
-          `Reverse the stock command for ${movement.itemSku} at ${movement.warehouseCode}? A new reversing movement and, where present, a linked reversal journal will be posted. The original remains in history.`,
-          `${movement.itemSku} — ${movement.warehouseCode}-এর স্টক কমান্ড রিভার্স করবেন? একটি নতুন রিভার্সিং মুভমেন্ট এবং প্রয়োজনে লিংকড রিভার্সাল জার্নাল পোস্ট হবে। মূলটি ইতিহাসে থাকবে।`,
+          `Reverse the stock entry for ${movement.itemSku} at ${movement.warehouseCode}? A new reversing movement and any linked accounting reversal will be posted, while keeping the original entry on record.`,
+          `${movement.itemSku} — ${movement.warehouseCode}-এর স্টক এন্ট্রি রিভার্স করবেন? মূল এন্ট্রিটি রেকর্ডে রেখে একটি নতুন রিভার্সিং মুভমেন্ট ও প্রয়োজনে সংশ্লিষ্ট রিভার্সাল জার্নাল পোস্ট হবে।`,
         ),
       )
     ) {
@@ -129,7 +129,7 @@ export function StockLedgerPanel({
         <div>
           <h2 className="text-[19px] font-semibold text-ink-900">{L('Stock ledger', 'স্টক লেজার')}</h2>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
-            {L('Immutable movements with source, actor, value and the resulting balance. Reverse a command to correct it; never edit history.', 'উৎস, কর্তা, মূল্য ও ফলাফল ব্যালেন্সসহ অপরিবর্তনীয় মুভমেন্ট। সংশোধনে কমান্ড রিভার্স করুন; ইতিহাস সম্পাদনা করবেন না।')}
+            {L('Full stock movement history showing source, posted by, value, and running balance. Post a reversal if an entry needs correction.', 'উৎস, পোস্টকারী, মূল্য ও চলমান ব্যালেন্সসহ সম্পূর্ণ স্টক মুভমেন্ট ইতিহাস। কোনো এন্ট্রি সংশোধনের প্রয়োজন হলে রিভার্স করুন।')}
           </p>
         </div>
         <button type="button" onClick={() => void load()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-line px-3 text-[13px] font-semibold text-ink-700">
@@ -160,7 +160,7 @@ export function StockLedgerPanel({
           <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-600">
             {L('To', 'পর্যন্ত')} <input className={`${INPUT_CLASS} w-auto`} type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} />
           </label>
-          <span className="inline-flex items-center gap-1 text-[12px] text-ink-400"><Search size={13} />{L('Filters apply server-side', 'ফিল্টার সার্ভারে প্রয়োগ হয়')}</span>
+          <span className="inline-flex items-center gap-1 text-[12px] text-ink-400"><Search size={13} />{L('Live ledger filter', 'লাইভ লেজার ফিল্টার')}</span>
         </div>
 
         <div className="overflow-x-auto">

@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronRight,
   Clock,
   Keyboard,
   Lock,
@@ -13,6 +12,50 @@ import {
   X,
 } from 'lucide-react';
 import { localized } from '../../core/i18n';
+
+export function humanizeEnumLabel(raw: string | null | undefined, locale: WorkstationLocale = 'en-BD'): string {
+  if (!raw) return '—';
+  const map: Record<string, [string, string]> = {
+    PENDING_TAX_COUNSEL: ['Ready for review', 'পর্যালোচনার জন্য প্রস্তুত'],
+    APPROVED: ['Approved', 'অনুমোদিত'],
+    VERIFIED: ['Verified', 'যাচাইকৃত'],
+    SUBMITTED: ['Submitted', 'জমাকৃত'],
+    DRAFT: ['Draft', 'খসড়া'],
+    POSTED: ['Posted', 'পোস্টকৃত'],
+    SETTLED: ['Settled', 'নিষ্পত্তিকৃত'],
+    RECONCILED: ['Reconciled', 'সমন্বিত'],
+    REVERSED: ['Reversed', 'বাতিলকৃত'],
+    PENDING: ['Pending deposit', 'জমার অপেক্ষায়'],
+    DEPOSITED: ['Deposited', 'জমাকৃত'],
+    STANDARD_15: ['Standard 15% VAT', 'সাধারণ ১৫% ভ্যাট'],
+    TRADING_5: ['Commercial trading 5%', 'ট্রেডিং ৫% ভ্যাট'],
+    PROCUREMENT_7_5: ['Procurement / service 7.5%', 'সংগ্রহ ও সেবা ৭.৫%'],
+    TRUNCATED_7_5: ['Truncated 7.5% VAT', 'হ্রাসকৃত ৭.৫% ভ্যাট'],
+    EXPORT_ZERO: ['Zero-rated export (0%)', 'শূন্য-হার রপ্তানি (০%)'],
+    ZERO_RATED_EXPORT: ['Zero-rated export (0%)', 'শূন্য-হার রপ্তানি (০%)'],
+    EXEMPT: ['VAT exempt', 'ভ্যাট অব্যাহতিপ্রাপ্ত'],
+    REVERSE_CHARGE: ['Reverse-charge VAT (15%)', 'রিভার্স-চার্জ ভ্যাট (১৫%)'],
+    OUT_OF_SCOPE: ['Out of scope', 'ভ্যাটের আওতাবহির্ভূত'],
+    NON_LISTED_27_5: ['Private / Non-listed company (27.5%)', 'অতালিকাভুক্ত কোম্পানি (২৭.৫%)'],
+    NON_LISTED_25_0_BANK: ['Non-listed company · digital transfer (25%)', 'ব্যাংক ট্রান্সফার শর্তপূরণ (২৫%)'],
+    PUBLIC_LISTED_22_5: ['Listed public company (22.5%)', 'তালিকাভুক্ত কোম্পানি (২২.৫%)'],
+    PUBLIC_LISTED_20_0: ['Listed (>10% free float · 20%)', 'তালিকাভুক্ত (>১০% শেয়ার · ২০%)'],
+    ONE_PERSON_COMPANY_22_5: ['One Person Company (22.5%)', 'একক কোম্পানি (২২.৫%)'],
+    SUPPLY_OF_GOODS: ['Goods supply TDS', 'পণ্য সরবরাহ টিডিএস'],
+    PROFESSIONAL_OR_TECHNICAL_SERVICES: ['Professional / technical fee TDS', 'পেশাগত / কারিগরি সেবা টিডিএস'],
+    COMMERCIAL_RENT: ['Office / commercial rent TDS', 'বাণিজ্যিক ভাড়া টিডিএস'],
+    ADVERTISING_OR_MEDIA: ['Advertising / media TDS', 'বিজ্ঞাপন ও মিডিয়া টিডিএস'],
+    TRANSPORT_OR_LOGISTICS: ['Transport & logistics TDS', 'পরিবহন টিডিএস'],
+    CONTRACTOR_OR_SUBCONTRACTOR: ['Contractor / works TDS', 'ঠিকাদারি টিডিএস'],
+    NONE: ['No withholding', 'উৎসে কর নেই'],
+  };
+  const hit = map[raw];
+  if (hit) return localized(locale, hit[0], hit[1]);
+  return raw
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
 
 export type WorkstationLocale = 'en-BD' | 'bn-BD';
 
@@ -727,58 +770,45 @@ export function StagePipelineBar({
       className={`ql-surface-elevated flex flex-wrap items-center gap-1.5 p-2 ${className}`}
       data-testid="workstation-stage-pipeline"
     >
-      {stages.map((stage, idx) => {
+      {stages.map((stage) => {
         const isActive = activeStage === stage.key;
         const label = localized(locale, stage.labelEn, stage.labelBn ?? stage.labelEn);
         return (
-          <div key={stage.key} className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSelectStage?.(stage.key)}
-              data-active={isActive ? 'true' : 'false'}
-              className={`group flex min-h-9 items-center gap-2.5 rounded-lg border px-3 py-1.5 text-left transition-all ${
+          <button
+            key={stage.key}
+            type="button"
+            onClick={() => onSelectStage?.(stage.key)}
+            data-active={isActive ? 'true' : 'false'}
+            className={`group flex min-h-9 flex-1 min-w-[140px] items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left transition-all ${
+              isActive
+                ? 'border-ql-brand bg-ql-brand text-white shadow-sm'
+                : 'border-transparent bg-ql-surface-muted/60 text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[12.5px] font-semibold leading-tight">{label}</span>
+              </div>
+              {stage.totalPoisha !== undefined ? (
+                <span
+                  className={`ql-mono mt-0.5 block text-[11.5px] font-medium ${
+                    isActive ? 'text-white/85' : 'text-ql-ink-muted'
+                  }`}
+                >
+                  {formatPoishaBdt(stage.totalPoisha, locale)}
+                </span>
+              ) : null}
+            </div>
+            <span
+              className={`ql-mono shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold leading-none ${
                 isActive
-                  ? 'border-ql-brand bg-ql-brand text-white shadow-sm'
-                  : 'border-transparent bg-ql-surface-muted/70 text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-ql-surface text-ql-ink-muted border border-ql-border'
               }`}
             >
-              <span
-                className={`grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[11px] font-bold ${
-                  isActive
-                    ? 'bg-white/20 text-white'
-                    : 'bg-ql-surface text-ql-ink-muted ring-1 ring-ql-border'
-                }`}
-              >
-                {idx + 1}
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[12.5px] font-bold leading-tight">{label}</span>
-                  <span
-                    className={`ql-mono rounded-full px-1.5 py-0.5 text-[11px] font-extrabold leading-none ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-ql-surface text-ql-ink-muted'
-                    }`}
-                  >
-                    {stage.count}
-                  </span>
-                </div>
-                {stage.totalPoisha !== undefined ? (
-                  <span
-                    className={`ql-mono block text-[11px] ${
-                      isActive ? 'text-white/85' : 'text-ql-ink-muted'
-                    }`}
-                  >
-                    {formatPoishaBdt(stage.totalPoisha, locale)}
-                  </span>
-                ) : null}
-              </div>
-            </button>
-            {idx < stages.length - 1 ? (
-              <ChevronRight size={14} className="shrink-0 text-ql-ink-subtle" aria-hidden />
-            ) : null}
-          </div>
+              {stage.count}
+            </span>
+          </button>
         );
       })}
     </div>
@@ -1055,8 +1085,8 @@ export function ShortcutLegendModal({
               </h2>
               <p className="text-[12px] text-ql-ink-muted">
                 {L(
-                  'High-speed keyboard navigation for institutional accounting teams',
-                  'প্রাতিষ্ঠানিক হিসাবরক্ষণ দলের জন্য দ্রুত কীবোর্ড নেভিগেশন',
+                  'Move faster across bills, invoices, journals, and tax returns',
+                  'বিল, চালান, জার্নাল ও কর রিটার্নে দ্রুত কাজ করুন',
                 )}
               </p>
             </div>
@@ -1092,8 +1122,8 @@ export function ShortcutLegendModal({
         <div className="flex items-center justify-between border-t border-ql-border bg-ql-surface-muted/60 px-5 py-3 text-[12px] text-ql-ink-muted">
           <span>
             {L(
-              'Posted entries remain immutable; all actions enforce server RBAC.',
-              'পোস্টকৃত এন্ট্রি অপরিবর্তনীয়; সকল কার্যক্রম সার্ভার RBAC দ্বারা নিয়ন্ত্রিত।',
+              'Press ? anywhere to open or close this guide.',
+              'যেকোনো সময় ? চেপে এই নির্দেশিকা দেখুন।',
             )}
           </span>
           <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary ql-btn-sm">

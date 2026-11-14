@@ -3,6 +3,7 @@ import { Download, FileSpreadsheet, Loader2, UploadCloud } from 'lucide-react';
 import { buildCsv, parseBufferToRows } from '../../core/import-export/xlsxEngine';
 import type { BankStatement, BankStatementPreview, BankStatementPreviewRow } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, poishaToBdtString } from '../setup/setupUi';
 import { formatDate, newKey } from './bankingUi';
 
@@ -185,7 +186,7 @@ export function ImportPanel({
         newKey('bank-statement-import'),
       );
       setNotice(
-        `Statement imported as ${response.statement.status}: ${response.statement.validCount} line(s) stored, ${response.statement.errorCount} error row(s), ${response.statement.duplicateCount} duplicate(s). No journal was posted.`,
+        `Statement imported (${humanizeEnumLabel(response.statement.status)}): ${response.statement.validCount} line(s) stored, ${response.statement.errorCount} error row(s), ${response.statement.duplicateCount} duplicate(s). No journal entry was posted automatically.`,
       );
       setPreview(null);
       setContent('');
@@ -211,7 +212,7 @@ export function ImportPanel({
   if (!canPost) {
     return (
       <Notice
-        message="Your role can view imported statements but cannot import or preview a new file. Ask an accountant, controller or administrator."
+        message="You have view-only access to imported statements. Ask an accountant, controller, or administrator to import a new statement."
         tone="warning"
       />
     );
@@ -225,9 +226,8 @@ export function ImportPanel({
             <p className="ql-kicker">Statement evidence</p>
             <h2 className="mt-1 text-[20px] font-semibold text-ink-900">Import a bank or MFS statement</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
-              The template is the documented CSV/XLSX mapping. Money in is <strong>debit/deposit</strong>; money out is{' '}
-              <strong>credit/withdrawal</strong>. The imported source is retained and never edited. Import does not post,
-              auto-match or create a fee.
+              Use the CSV/XLSX template to map columns: money in goes to <strong>debit/deposit</strong>, money out goes to{' '}
+              <strong>credit/withdrawal</strong>. Your original file stays untouched for reference, and nothing posts to your ledger until you review and match lines.
             </p>
           </div>
           <button type="button" onClick={downloadTemplate} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
@@ -411,7 +411,7 @@ export function ImportPanel({
                     <td className="px-3 py-2.5">
                       {formatDate(statement.importedAt)} · {statement.importedByName}
                     </td>
-                    <td className="px-3 py-2.5">{statement.status}</td>
+                    <td className="px-3 py-2.5">{humanizeEnumLabel(statement.status)}</td>
                     <td className="font-money px-3 py-2.5 text-right">{statement.rowCount}</td>
                     <td className="font-money px-3 py-2.5 text-right text-emerald-700">{statement.validCount}</td>
                     <td className="font-money px-3 py-2.5 text-right text-rose-700">{statement.errorCount}</td>

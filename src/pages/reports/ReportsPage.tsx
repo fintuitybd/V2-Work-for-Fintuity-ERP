@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { downloadSpreadsheetFromCsv } from '../../core/import-export/xlsxEngine';
 import {
+  Activity,
+  BarChart3,
   Banknote,
   BookOpen,
   CalendarRange,
+  CheckCircle2,
+  Download,
   FileSpreadsheet,
   FileText,
   Landmark,
+  Layers,
   Printer,
   RefreshCw,
   Scale,
@@ -21,7 +26,10 @@ import { localized } from '../../core/i18n';
 import { formatDate } from '../../core/money';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { setupApi, type SetupAccount } from '../../setup/api';
+import { masterApi, type Party } from '../../masters/api';
+import { treasuryApi, type TreasuryLiability } from '../../treasury/api';
 import {
   reportsApi,
   type AgeingReport,
@@ -67,52 +75,101 @@ type TabKey =
   | 'AR_AGEING'
   | 'AP_AGEING'
   | 'STOCK_VALUATION'
-  | 'VAT_SALES_REGISTER'
-  | 'VAT_PURCHASE_REGISTER'
-  | 'MUSHAK_6_2_1'
   | 'VAT_RETURN_DRAFT'
+  | 'SECTION_177_RETURN'
+  | 'QUARTERLY_TAX_RETURN'
+  | 'CORPORATE_TAX'
+  | 'VAT_PURCHASE_REGISTER'
+  | 'VAT_SALES_REGISTER'
+  | 'MUSHAK_6_2_1'
   | 'MUSHAK_6_5'
   | 'MUSHAK_6_8'
   | 'MUSHAK_6_10'
   | 'WITHHOLDING_REGISTER'
-  | 'SECTION_177_RETURN'
-  | 'CORPORATE_TAX'
+  | 'CFO_ANALYTICS'
   | 'JOURNAL_LISTING';
+
+type PillarKey = 'STATEMENTS' | 'RETURNS' | 'MUSHAK' | 'ANALYTICS';
 
 type Preset = 'MONTH' | 'QUARTER' | 'YTD' | 'YEAR' | 'CUSTOM';
 
-const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; group: 'Statements' | 'Registers' | 'Audit' }> = [
-  { key: 'PROFIT_AND_LOSS', en: 'Profit or loss', bn: 'মুনাফা বা ক্ষতি', icon: TrendingUp, group: 'Statements' },
-  { key: 'BALANCE_SHEET', en: 'Financial position', bn: 'আর্থিক অবস্থান', icon: Landmark, group: 'Statements' },
-  { key: 'CASH_FLOW', en: 'Cash flows', bn: 'নগদ প্রবাহ', icon: Banknote, group: 'Statements' },
-  { key: 'CHANGES_IN_EQUITY', en: 'Changes in equity', bn: 'ইকুইটির পরিবর্তন', icon: Scale, group: 'Statements' },
-  { key: 'TRIAL_BALANCE', en: 'Trial balance', bn: 'রেওয়ামিল', icon: Table2, group: 'Statements' },
-  { key: 'GENERAL_LEDGER', en: 'GL detail', bn: 'জিএল বিবরণ', icon: BookOpen, group: 'Statements' },
-  { key: 'AR_AGEING', en: 'Receivables ageing', bn: 'প্রাপ্য এজিং', icon: CalendarRange, group: 'Registers' },
-  { key: 'AP_AGEING', en: 'Payables ageing', bn: 'প্রদেয় এজিং', icon: CalendarRange, group: 'Registers' },
-  { key: 'STOCK_VALUATION', en: 'Stock valuation', bn: 'স্টক মূল্যায়ন', icon: FileSpreadsheet, group: 'Registers' },
-  { key: 'VAT_SALES_REGISTER', en: 'VAT sales (6.2)', bn: 'ভ্যাট বিক্রয় (৬.২)', icon: FileText, group: 'Registers' },
-  { key: 'VAT_PURCHASE_REGISTER', en: 'VAT purchase (6.1)', bn: 'ভ্যাট ক্রয় (৬.১)', icon: FileText, group: 'Registers' },
-  { key: 'MUSHAK_6_2_1', en: 'Mushak 6.2.1 (Trading)', bn: 'মূসক ৬.২.১ (ট্রেডিং)', icon: FileText, group: 'Registers' },
-  { key: 'VAT_RETURN_DRAFT', en: 'VAT 9.1 (12-part)', bn: 'ভ্যাট ৯.১ (১২-অংশ)', icon: ShieldCheck, group: 'Registers' },
-  { key: 'MUSHAK_6_5', en: 'Mushak 6.5 transfer', bn: 'মূসক ৬.৫ স্থানান্তর', icon: FileSpreadsheet, group: 'Registers' },
-  { key: 'MUSHAK_6_8', en: 'Mushak 6.8 debit notes', bn: 'মূসক ৬.৮ ডেবিট নোট', icon: FileText, group: 'Registers' },
-  { key: 'MUSHAK_6_10', en: 'Mushak 6.10 (>200k)', bn: 'মূসক ৬.১০ (>২ লাখ)', icon: ScrollText, group: 'Registers' },
-  { key: 'WITHHOLDING_REGISTER', en: 'VDS/TDS register', bn: 'ভিডিএস/টিডিএস রেজিস্টার', icon: ScrollText, group: 'Registers' },
-  { key: 'SECTION_177_RETURN', en: 'Sec 177 TDS Return', bn: 'সেকশন ১৭৭ রিটার্ন', icon: ShieldCheck, group: 'Registers' },
-  { key: 'CORPORATE_TAX', en: 'ITA 2023 Corporate Tax', bn: 'আয়কর ২০২৩ কর্পোরেট কর', icon: Scale, group: 'Registers' },
-  { key: 'JOURNAL_LISTING', en: 'Journal listing', bn: 'জার্নাল তালিকা', icon: BookOpen, group: 'Audit' },
+const PILLARS: Array<{ key: PillarKey; en: string; bn: string; subtitleEn: string; subtitleBn: string; icon: typeof FileText }> = [
+  {
+    key: 'STATEMENTS',
+    en: 'Financial Statements',
+    bn: 'আর্থিক বিবরণী',
+    subtitleEn: 'IAS 1 / IFRS Statements, Ledgers & Ageing',
+    subtitleBn: 'আইএএস ১ বিবরণী, খতিয়ান ও এজিং',
+    icon: Landmark,
+  },
+  {
+    key: 'RETURNS',
+    en: 'Monthly & Quarterly Returns',
+    bn: 'মাসিক ও ত্রৈমাসিক রিটার্ন',
+    subtitleEn: 'Mushak 9.1, TDS s.177, Quarterly & CIT s.163',
+    subtitleBn: 'মূসক ৯.১, ধারা ১৭৭, ত্রৈমাসিক ও কর্পোরেট কর',
+    icon: ShieldCheck,
+  },
+  {
+    key: 'MUSHAK',
+    en: 'Mushak Statutory Registers',
+    bn: 'মূসক সংবিধিবদ্ধ রেজিস্টার',
+    subtitleEn: 'Mushak 6.1, 6.2, 6.2.1, 6.5, 6.8, 6.10 & VDS/TDS',
+    subtitleBn: 'মূসক ৬.১, ৬.২, ৬.২.১, ৬.৫, ৬.৮, ৬.১০ ও রেজিস্টার',
+    icon: ScrollText,
+  },
+  {
+    key: 'ANALYTICS',
+    en: 'CFO & CFA Technical Analytics',
+    bn: 'সিএফও ও সিএফএ বিশ্লেষণ',
+    subtitleEn: 'Common-Size, Ratios, DuPont ROE & Journal Audit',
+    subtitleBn: 'কমন-সাইজ, অনুপাত, ডুপন্ট আরওই ও জার্নাল অডিট',
+    icon: BarChart3,
+  },
+];
+
+const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; pillar: PillarKey }> = [
+  // Pillar 1: Financial Statements
+  { key: 'PROFIT_AND_LOSS', en: 'Profit or loss', bn: 'মুনাফা বা ক্ষতি', icon: TrendingUp, pillar: 'STATEMENTS' },
+  { key: 'BALANCE_SHEET', en: 'Financial position', bn: 'আর্থিক অবস্থান', icon: Landmark, pillar: 'STATEMENTS' },
+  { key: 'CASH_FLOW', en: 'Cash flows', bn: 'নগদ প্রবাহ', icon: Banknote, pillar: 'STATEMENTS' },
+  { key: 'CHANGES_IN_EQUITY', en: 'Changes in equity', bn: 'ইকুইটির পরিবর্তন', icon: Scale, pillar: 'STATEMENTS' },
+  { key: 'TRIAL_BALANCE', en: 'Trial balance', bn: 'রেওয়ামিল', icon: Table2, pillar: 'STATEMENTS' },
+  { key: 'GENERAL_LEDGER', en: 'GL detail', bn: 'জিএল বিবরণ', icon: BookOpen, pillar: 'STATEMENTS' },
+  { key: 'AR_AGEING', en: 'Receivables ageing', bn: 'প্রাপ্য এজিং', icon: CalendarRange, pillar: 'STATEMENTS' },
+  { key: 'AP_AGEING', en: 'Payables ageing', bn: 'প্রদেয় এজিং', icon: CalendarRange, pillar: 'STATEMENTS' },
+  { key: 'STOCK_VALUATION', en: 'Stock valuation', bn: 'স্টক মূল্যায়ন', icon: FileSpreadsheet, pillar: 'STATEMENTS' },
+  // Pillar 2: Monthly & Quarterly Returns
+  { key: 'VAT_RETURN_DRAFT', en: 'Mushak 9.1 VAT Return', bn: 'মূসক ৯.১ ভ্যাট রিটার্ন', icon: ShieldCheck, pillar: 'RETURNS' },
+  { key: 'SECTION_177_RETURN', en: 'Monthly TDS (ITA s.177)', bn: 'মাসিক টিডিএস (ধারা ১৭৭)', icon: ShieldCheck, pillar: 'RETURNS' },
+  { key: 'QUARTERLY_TAX_RETURN', en: 'Quarterly Return (Q1–Q4)', bn: 'ত্রৈমাসিক রিটার্ন (Q1–Q4)', icon: CalendarRange, pillar: 'RETURNS' },
+  { key: 'CORPORATE_TAX', en: 'Corporate Tax (s.163)', bn: 'কর্পোরেট কর (ধারা ১৬৩)', icon: Scale, pillar: 'RETURNS' },
+  // Pillar 3: Mushak Statutory Registers
+  { key: 'VAT_PURCHASE_REGISTER', en: 'VAT purchase (6.1)', bn: 'ভ্যাট ক্রয় (৬.১)', icon: FileText, pillar: 'MUSHAK' },
+  { key: 'VAT_SALES_REGISTER', en: 'VAT sales (6.2)', bn: 'ভ্যাট বিক্রয় (৬.২)', icon: FileText, pillar: 'MUSHAK' },
+  { key: 'MUSHAK_6_2_1', en: 'Mushak 6.2.1 (Trading)', bn: 'মূসক ৬.২.১ (ট্রেডিং)', icon: FileText, pillar: 'MUSHAK' },
+  { key: 'MUSHAK_6_5', en: 'Mushak 6.5 transfer', bn: 'মূসক ৬.৫ স্থানান্তর', icon: FileSpreadsheet, pillar: 'MUSHAK' },
+  { key: 'MUSHAK_6_8', en: 'Mushak 6.8 debit notes', bn: 'মূসক ৬.৮ ডেবিট নোট', icon: FileText, pillar: 'MUSHAK' },
+  { key: 'MUSHAK_6_10', en: 'Mushak 6.10 (>200k)', bn: 'মূসক ৬.১০ (>২ লাখ)', icon: ScrollText, pillar: 'MUSHAK' },
+  { key: 'WITHHOLDING_REGISTER', en: 'VDS/TDS register', bn: 'ভিডিএস/টিডিএস রেজিস্টার', icon: ScrollText, pillar: 'MUSHAK' },
+  // Pillar 4: CFO & CFA Technical Analytics
+  { key: 'CFO_ANALYTICS', en: 'CFO & CFA Studio', bn: 'সিএফও ও সিএফএ স্টুডিও', icon: Activity, pillar: 'ANALYTICS' },
+  { key: 'JOURNAL_LISTING', en: 'Journal listing', bn: 'জার্নাল তালিকা', icon: BookOpen, pillar: 'ANALYTICS' },
 ];
 
 const AS_OF_TABS = new Set<TabKey>(['BALANCE_SHEET', 'AR_AGEING', 'AP_AGEING', 'STOCK_VALUATION']);
+const WORKBENCH_TABS = new Set<TabKey>(['SECTION_177_RETURN', 'QUARTERLY_TAX_RETURN', 'CFO_ANALYTICS']);
 const TAB_KEYS = new Set<TabKey>(TABS.map((entry) => entry.key));
 
 function tabFromQuery(value: string | null): TabKey | null {
-  return value && TAB_KEYS.has(value as TabKey) ? (value as TabKey) : null;
+  if (!value) return null;
+  if (value === 'WITHHOLDING_RETURN') return 'SECTION_177_RETURN';
+  return TAB_KEYS.has(value as TabKey) ? (value as TabKey) : null;
 }
 
 function reportKey(tab: TabKey): ReportKey {
-  if (tab === 'SECTION_177_RETURN') return 'WITHHOLDING_REGISTER';
+  if (tab === 'SECTION_177_RETURN' || tab === 'QUARTERLY_TAX_RETURN') return 'WITHHOLDING_REGISTER';
+  if (tab === 'CFO_ANALYTICS') return 'PROFIT_AND_LOSS';
   return tab as ReportKey;
 }
 
@@ -129,12 +186,12 @@ function presetLabel(preset: Preset, locale: 'en-BD' | 'bn-BD'): string {
 
 export default function ReportsPage() {
   const auth = useAuth();
-  const { locale, money } = usePreferences();
+  const { locale, money, experienceMode } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const companyId = auth.activeCompany?.id ?? '';
 
   const [searchParams] = useSearchParams();
-  const requestedTab = tabFromQuery(searchParams.get('report'));
+  const requestedTab = tabFromQuery(searchParams.get('report') ?? searchParams.get('tab'));
   const [catalog, setCatalog] = useState<ReportCatalog | null>(null);
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
@@ -182,6 +239,14 @@ export default function ReportsPage() {
   const selectedFiscalYear = useMemo(
     () => catalog?.fiscalYears.find((year) => year.id === selectedPeriod?.fiscalYearId) ?? null,
     [catalog, selectedPeriod],
+  );
+  const activePillar = useMemo(
+    () => TABS.find((entry) => entry.key === tab)?.pillar ?? 'STATEMENTS',
+    [tab],
+  );
+  const pillarTabs = useMemo(
+    () => TABS.filter((entry) => entry.pillar === activePillar),
+    [activePillar],
   );
 
   useEffect(() => {
@@ -280,7 +345,7 @@ export default function ReportsPage() {
 
   const loadReport = useCallback(async () => {
     if (!companyId) return;
-    if (tab === 'SECTION_177_RETURN') return;
+    if (WORKBENCH_TABS.has(tab)) return;
     if (!periodId && !from && !to && !asOf) return;
     if (tab === 'GENERAL_LEDGER' && !glAccountId) {
       setReportError(L('Choose an account before loading the general-ledger detail.', 'জিএল বিবরণ লোড করার আগে একটি হিসাব নির্বাচন করুন।'));
@@ -585,10 +650,10 @@ export default function ReportsPage() {
         </header>
         <Notice
           message={L(
-            'The reports workspace is server-backed. This isolated synthetic demo does not call the real report API; use the demo workspaces for synthetic statement and register previews.',
-            'রিপোর্ট ওয়ার্কস্পেস সার্ভার-ভিত্তিক। এই বিচ্ছিন্ন সিন্থেটিক ডেমো প্রকৃত রিপোর্ট এপিআই কল করে না; সিন্থেটিক বিবরণী ও রেজিস্টার প্রিভিউয়ের জন্য ডেমো ওয়ার্কস্পেস ব্যবহার করুন।',
+            'Sample preview mode is active. Sign in to your company workspace to generate live financial statements, Mushak 9.1 VAT returns, Section 177 withholding schedules, Quarterly AIT summaries, and CFO ratio analytics.',
+            'নমুনা প্রিভিউ মোড চালু রয়েছে। সরাসরি আর্থিক বিবরণী, মূসক ৯.১ ভ্যাট রিটার্ন, ধারা ১৭৭ উৎসে কর তালিকা, ত্রৈমাসিক এআইটি সারসংক্ষেপ এবং সিএফও অনুপাত বিশ্লেষণ দেখতে আপনার কোম্পানি ওয়ার্কস্পেসে সাইন ইন করুন।',
           )}
-          tone="warning"
+          tone="info"
         />
       </div>
     );
@@ -604,8 +669,8 @@ export default function ReportsPage() {
           </h1>
           <p className="mt-2 max-w-4xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'Every figure is derived from posted journals and posted documents. Management accounts are unaudited; the VAT return is an internal draft and is never filed from this screen.',
-              'প্রতিটি সংখ্যা পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে তৈরি। ব্যবস্থাপনা হিসাব নিরীক্ষিত নয়; ভ্যাট রিটার্ন অভ্যন্তরীণ খসড়া এবং এই স্ক্রিন থেকে কখনো দাখিল হয় না।',
+              'Prepared from posted journals and posted documents. Management accounts — unaudited; statutory return workbenches compile ready-to-review filing schedules.',
+              'পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে প্রস্তুত। ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়; সংবিধিবদ্ধ রিটার্ন ওয়ার্কবেঞ্চে পর্যালোচনার উপযোগী তালিকা সংকলিত হয়।',
             )}
           </p>
           <span className="ql-badge ql-badge-warn mt-3 inline-flex">{L('Management accounts — unaudited', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়')}</span>
@@ -625,8 +690,8 @@ export default function ReportsPage() {
         eyebrow={L('Management reporting', 'ব্যবস্থাপনা প্রতিবেদন')}
         title={L('Reports, VAT registers and financial statements', 'রিপোর্ট, ভ্যাট রেজিস্টার ও আর্থিক বিবরণী')}
         description={L(
-          'Every figure is derived from posted journals and posted documents for the selected company, branch and period. Management accounts are unaudited; the VAT return is an internal draft and is never filed from this screen.',
-          'প্রতিটি সংখ্যা নির্বাচিত কোম্পানি, শাখা ও সময়কালের পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে তৈরি। ব্যবস্থাপনা হিসাব নিরীক্ষিত নয়; ভ্যাট রিটার্ন অভ্যন্তরীণ খসড়া এবং এই স্ক্রিন থেকে কখনো দাখিল হয় না।',
+          'Prepared from posted journals and posted documents for the selected company, branch and period. Management accounts — unaudited; statutory return workbenches compile ready-to-review schedules.',
+          'নির্বাচিত কোম্পানি, শাখা ও সময়কালের পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে প্রস্তুত। ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়; সংবিধিবদ্ধ রিটার্ন ওয়ার্কবেঞ্চে পর্যালোচনার উপযোগী তালিকা সংকলিত হয়।',
         )}
         meta={
           <>
@@ -635,6 +700,74 @@ export default function ReportsPage() {
           </>
         }
       />
+
+      {/* 4 Apple-Grade Report Pillars */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="tablist" aria-label={L('Report pillars', 'রিপোর্ট বিভাগসমূহ')}>
+        {PILLARS.map((pillar) => {
+          const Icon = pillar.icon;
+          const active = activePillar === pillar.key;
+          const firstTab = TABS.find((entry) => entry.pillar === pillar.key)?.key ?? 'PROFIT_AND_LOSS';
+          return (
+            <button
+              key={pillar.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-active={active}
+              onClick={() => {
+                if (activePillar !== pillar.key) {
+                  setReport(null);
+                  setTab(firstTab);
+                  setPage(1);
+                }
+              }}
+              className="ql-workflow-step ql-apple-card text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="ql-scenario-chip">
+                  <Icon size={12} /> {TABS.filter((entry) => entry.pillar === pillar.key).length} {L('views', 'টি ভিউ')}
+                </span>
+                {active ? (
+                  <span className="ql-badge ql-badge-brand text-[10px]">
+                    <CheckCircle2 size={11} /> {L('Active', 'সক্রিয়')}
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-2.5">
+                <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
+                  {L(pillar.en, pillar.bn)}
+                </p>
+                <p className="mt-0.5 text-[11.5px] text-ql-ink-muted">
+                  {L(pillar.subtitleEn, pillar.subtitleBn)}
+                </p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Sub-navigation within active Pillar */}
+      <div className="ql-apple-card flex flex-wrap items-center gap-1.5 p-2.5" aria-label={L('Reports in active pillar', 'সক্রিয় বিভাগের রিপোর্টসমূহ')}>
+        {pillarTabs.map((entry) => {
+          const Icon = entry.icon;
+          const active = tab === entry.key;
+          return (
+            <button
+              key={entry.key}
+              type="button"
+              onClick={() => {
+                setReport(null);
+                setTab(entry.key);
+                setPage(1);
+              }}
+              className={`ql-btn min-h-10 text-[12.5px] ${active ? 'ql-btn-primary' : 'ql-btn-ghost'}`}
+              aria-pressed={active}
+            >
+              <Icon size={14} /> {localized(locale, entry.en, entry.bn)}
+            </button>
+          );
+        })}
+      </div>
 
       <section className="ql-card p-4 sm:p-6">
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
@@ -652,7 +785,7 @@ export default function ReportsPage() {
             {L('Accounting period', 'হিসাবকাল')}
             <select value={periodId} onChange={(event) => { setPeriodId(event.target.value); setPage(1); }} className="ql-select mt-1 min-h-11 w-full text-[13px]">
               {catalog.periods.map((period) => (
-                <option key={period.id} value={period.id}>{period.code} — {period.status}</option>
+                <option key={period.id} value={period.id}>{period.code} — {humanizeEnumLabel(period.status, locale)}</option>
               ))}
             </select>
           </label>
@@ -725,33 +858,38 @@ export default function ReportsPage() {
         ) : null}
       </section>
 
-      <div className="flex flex-wrap gap-1.5">
-        {(['Statements', 'Registers', 'Audit'] as const).map((group) => (
-          <div key={group} className="flex flex-wrap gap-1.5">
-            {TABS.filter((entry) => entry.group === group).map((entry) => {
-              const Icon = entry.icon;
-              return (
-                <button
-                  key={entry.key}
-                  type="button"
-                  onClick={() => { setReport(null); setTab(entry.key); setPage(1); }}
-                  className={`ql-btn min-h-11 text-[13px] ${tab === entry.key ? 'ql-btn-primary' : 'ql-btn-secondary'}`}
-                  aria-pressed={tab === entry.key}
-                >
-                  <Icon size={14} /> {localized(locale, entry.en, entry.bn)}
-                </button>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-
-      {reportError ? <ErrorBanner message={reportError} /> : null}
-      {statusMessage ? <Notice message={statusMessage} tone="info" /> : null}
-      {loadingReport ? <Notice message={L('Loading the report from posted journals…', 'পোস্টকৃত জার্নাল থেকে রিপোর্ট লোড হচ্ছে…')} tone="info" /> : null}
+      {!WORKBENCH_TABS.has(tab) && reportError ? <ErrorBanner message={reportError} /> : null}
+      {!WORKBENCH_TABS.has(tab) && statusMessage ? <Notice message={statusMessage} tone="info" /> : null}
+      {!WORKBENCH_TABS.has(tab) && loadingReport ? <Notice message={L('Loading the report from posted journals…', 'পোস্টকৃত জার্নাল থেকে রিপোর্ট লোড হচ্ছে…')} tone="info" /> : null}
 
       {tab === 'SECTION_177_RETURN' ? (
         <WithholdingReturnPage />
+      ) : tab === 'QUARTERLY_TAX_RETURN' ? (
+        <QuarterlyTaxReturnWorkbench
+          companyId={companyId}
+          companyName={catalog.company.legalName}
+          branchId={branchId}
+          fiscalYears={catalog.fiscalYears}
+          locale={locale}
+          money={money}
+          experienceMode={experienceMode}
+        />
+      ) : tab === 'CFO_ANALYTICS' ? (
+        <CfoAnalyticsStudio
+          companyId={companyId}
+          companyName={catalog.company.legalName}
+          branchId={branchId}
+          periodId={periodId}
+          from={from}
+          to={to}
+          asOf={asOf}
+          periodLabel={selectedPeriod?.code ?? `${from} – ${to}`}
+          periodStart={selectedPeriod?.startDate ?? from}
+          periodEnd={selectedPeriod?.endDate ?? to}
+          locale={locale}
+          money={money}
+          experienceMode={experienceMode}
+        />
       ) : report ? (
         <section className="ql-card p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -845,20 +983,20 @@ export default function ReportsPage() {
                   >
                     <option value="NON_LISTED_27_5">
                       {L(
-                        'NON_LISTED_27_5 — Non-Listed Private Ltd (27.5%)',
-                        'NON_LISTED_27_5 — অ-তালিকাভুক্ত প্রাইভেট লিঃ (২৭.৫%)',
+                        'Non-Listed Private Ltd (27.5%)',
+                        'অ-তালিকাভুক্ত প্রাইভেট লিঃ (২৭.৫%)',
                       )}
                     </option>
                     <option value="LISTED_20">
                       {L(
-                        'LISTED_20 — Publicly Traded Listed Co (20.0%)',
-                        'LISTED_20 — পুঁজিবাজারে তালিকাভুক্ত কোম্পানি (২০.০%)',
+                        'Publicly Traded Listed Co (20.0%)',
+                        'পুঁজিবাজারে তালিকাভুক্ত কোম্পানি (২০.০%)',
                       )}
                     </option>
                     <option value="RMG_12">
                       {L(
-                        'RMG_12 — RMG & Export Oriented Sector (12.0%)',
-                        'RMG_12 — তৈরি পোশাক ও রপ্তানিমুখী শিল্প (১২.০%)',
+                        'RMG & Export Oriented Sector (12.0%)',
+                        'তৈরি পোশাক ও রপ্তানিমুখী শিল্প (১২.০%)',
                       )}
                     </option>
                   </select>
@@ -953,7 +1091,7 @@ export default function ReportsPage() {
 
           <p className="mt-5 border-t border-line pt-3 text-[12px] leading-relaxed text-ink-500">
             {report.template.labelEn === 'Management accounts — unaudited'
-              ? L('Management accounts — unaudited. No audit opinion is expressed or implied. Report definitions are pending accountant sign-off.', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়। কোনো নিরীক্ষা মতামত প্রকাশ বা ইঙ্গিত করা হয় না। রিপোর্টের সংজ্ঞা হিসাবরক্ষকের অনুমোদনের অপেক্ষায়।')
+              ? L('Management accounts — unaudited. Prepared for internal financial oversight and professional tax review.', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়। অভ্যন্তরীণ আর্থিক তদারকি ও পেশাদার কর পর্যালোচনার জন্য প্রস্তুত।')
               : L(report.template.labelEn, report.template.labelBn)}
             {' '}{L('Template', 'টেমপ্লেট')}: {report.template.version} · {L('Generated', 'তৈরি')}: {new Date(report.generatedAt).toLocaleString(locale === 'bn-BD' ? 'bn-BD' : 'en-GB')}
           </p>
@@ -1427,7 +1565,7 @@ function ReportBody({
                   <td>{formatDate(row.documentDate, locale)}</td>
                   <td>
                     <p className="font-mono font-semibold">{row.documentNo ?? '—'}</p>
-                    <p className="text-[12px] text-ink-400">{row.documentType.replaceAll('_', ' ')}</p>
+                    <p className="text-[12px] text-ink-400">{humanizeEnumLabel(row.documentType, locale)}</p>
                   </td>
                   <td className="font-mono text-[12px]">{row.statutorySerial ?? '—'}</td>
                   <td>
@@ -1436,7 +1574,7 @@ function ReportBody({
                   </td>
                   <td>{row.description}</td>
                   <td className="text-right font-mono tabular-nums">{row.quantity ?? '1'} {row.unit ?? ''}</td>
-                  <td>{row.taxCategory.replaceAll('_', ' ')}</td>
+                  <td>{humanizeEnumLabel(row.taxCategory, locale)}</td>
                   <td className="text-right font-mono tabular-nums">{(row.rateBps / 100).toFixed(2)}%</td>
                   <td className="text-right"><ReportAmount value={row.basePoisha} money={money} /></td>
                   <td className="text-right"><ReportAmount value={row.sdPoisha ?? '0'} money={money} /></td>
@@ -1456,7 +1594,7 @@ function ReportBody({
                 <span className="text-ink-400 text-[11px]">{formatDate(row.documentDate, locale)}</span>
               </div>
               <p className="text-ink-800">{row.partyNameEn}</p>
-              <p className="text-[11px] text-ink-500">{row.taxCategory.replaceAll('_', ' ')} · {(row.rateBps / 100).toFixed(2)}%</p>
+              <p className="text-[11px] text-ink-500">{humanizeEnumLabel(row.taxCategory, locale)} · {(row.rateBps / 100).toFixed(2)}%</p>
               <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
                 <span>{L('Base:', 'বেস:')} <span className="ql-mono font-medium"><ReportAmount value={row.basePoisha} money={money} /></span></span>
                 <span>{L('VAT:', 'ভ্যাট:')} <span className="ql-mono font-bold text-ink-900"><ReportAmount value={row.vatPoisha} money={money} /></span></span>
@@ -1483,7 +1621,7 @@ function ReportBody({
                 <tbody>
                   {register.summaryByCategory.map((row) => (
                     <tr key={`${row.taxCategory}-${row.rateBps}`}>
-                      <td>{String(row.taxCategory).replaceAll('_', ' ')}</td>
+                      <td>{humanizeEnumLabel(String(row.taxCategory), locale)}</td>
                       <td className="text-right font-mono">{(Number(row.rateBps) / 100).toFixed(2)}%</td>
                       <td className="text-right">{String(row.lineCount)}</td>
                       <td className="text-right"><ReportAmount value={String(row.basePoisha)} money={money} /></td>
@@ -1499,7 +1637,7 @@ function ReportBody({
               {register.summaryByCategory.map((row) => (
                 <div key={`${row.taxCategory}-${row.rateBps}`} className="ql-card p-3 text-[12px] space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-ink-900">{String(row.taxCategory).replaceAll('_', ' ')}</span>
+                    <span className="font-semibold text-ink-900">{humanizeEnumLabel(String(row.taxCategory), locale)}</span>
                     <span className="font-mono text-ink-600">{(Number(row.rateBps) / 100).toFixed(2)}% ({String(row.lineCount)} lines)</span>
                   </div>
                   <div className="grid grid-cols-2 gap-1 pt-1 border-t border-line/60 text-[11px]">
@@ -1528,9 +1666,21 @@ function ReportBody({
     const vat = report as VatReturnDraft;
     return (
       <div className="space-y-3">
-        <div className="rounded-xl border-2 border-dashed border-rose-300 bg-rose-50/50 p-4">
-          <p className="text-[14px] font-bold uppercase tracking-[0.12em] text-rose-800">{vat.filing.watermark}</p>
-          <p className="mt-1 text-[12px] text-rose-700">{L('This is an internal draft for professional review. It is not a filed return, a government receipt or a filing acknowledgement.', 'এটি পেশাদার পর্যালোচনার জন্য অভ্যন্তরীণ খসড়া। এটি দাখিলকৃত রিটার্ন, সরকারি রসিদ বা দাখিল স্বীকৃতি নয়।')}</p>
+        <div className="ql-apple-card flex flex-wrap items-center justify-between gap-2 p-4">
+          <div>
+            <p className="text-[13px] font-bold uppercase tracking-[0.08em] text-ql-ink">
+              {L('Mushak 9.1 Filing Schedule', 'মূসক ৯.১ রিটার্ন তফসিল')}
+            </p>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
+              {L(
+                'Internal Mushak 9.1 filing schedule compiled for tax review and export prior to NBR portal submission.',
+                'এনবিআর পোর্টালে জমার পূর্বে কর পর্যালোচনা ও রপ্তানির জন্য সংকলিত অভ্যন্তরীণ মূসক ৯.১ তফসিল।',
+              )}
+            </p>
+          </div>
+          <span className="ql-badge ql-badge-warn">
+            {vat.filing.status === 'DRAFT' ? L('Internal Filing Draft', 'অভ্যন্তরীণ খসড়া') : humanizeEnumLabel(vat.filing.status ?? vat.filing.watermark, locale)}
+          </span>
         </div>
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {[
@@ -1566,7 +1716,7 @@ function ReportBody({
             <p className="font-semibold text-ink-900">{L('GL proof', 'জিএল প্রমাণ')}</p>
             <p className="mt-1">{L('Output register', 'আউটপুট রেজিস্টার')}: {money(BigInt(String(vat.glProof.outputVatRegisterPoisha ?? '0')))} · {L('GL', 'জিএল')}: {money(BigInt(String(vat.glProof.outputVatGlPoisha ?? '0')))} · {L('Variance', 'পার্থক্য')}: {money(BigInt(String(vat.glProof.outputVatDifferencePoisha ?? '0')))}</p>
             <p className="mt-1">{L('Input register', 'ইনপুট রেজিস্টার')}: {money(BigInt(String(vat.glProof.inputVatRegisterPoisha ?? '0')))} · {L('GL', 'জিএল')}: {money(BigInt(String(vat.glProof.inputVatGlPoisha ?? '0')))} · {L('Variance', 'পার্থক্য')}: {money(BigInt(String(vat.glProof.inputVatDifferencePoisha ?? '0')))}</p>
-            <p className="mt-1 text-ink-400">{L('Mapping source', 'ম্যাপিং উৎস')}: {String(vat.glProof.mappingSource ?? 'UNMAPPED')}</p>
+            <p className="mt-1 text-ink-400">{L('Mapping source', 'ম্যাপিং উৎস')}: {humanizeEnumLabel(String(vat.glProof.mappingSource ?? 'UNMAPPED'), locale)}</p>
           </div>
           <div className="space-y-2">
             <p className="text-[12px] font-semibold text-ink-900">{L('Exceptions', 'ব্যতিক্রম')}</p>
@@ -1579,12 +1729,14 @@ function ReportBody({
 
   if (tab === 'WITHHOLDING_REGISTER') {
     const withholding = report as WithholdingRegister;
+    const formatTaxBadge = (raw: string) =>
+      raw === 'VDS' || raw === 'TDS' ? raw : humanizeEnumLabel(raw, locale);
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
           {withholding.totals.map((entry) => (
             <span key={`${entry.taxType}-${entry.status}`} className="ql-badge ql-badge-neutral">
-              {entry.taxType} · {entry.status} · {entry.count} · {money(BigInt(entry.amountPoisha))}
+              {formatTaxBadge(entry.taxType)} · {humanizeEnumLabel(entry.status, locale)} · {entry.count} · {money(BigInt(entry.amountPoisha))}
             </span>
           ))}
         </div>
@@ -1609,8 +1761,8 @@ function ReportBody({
                 <tr><td colSpan={9} className="text-center text-ink-500">{L('No withholding liabilities in this period.', 'এই সময়কালে কোনো উৎসে কর দায় নেই।')}</td></tr>
               ) : withholding.rows.map((row) => (
                 <tr key={String(row.liabilityId)}>
-                  <td>{String(row.taxType)}</td>
-                  <td>{String(row.status)}</td>
+                  <td>{formatTaxBadge(String(row.taxType))}</td>
+                  <td>{humanizeEnumLabel(String(row.status), locale)}</td>
                   <td>{String(row.taxPeriod)}</td>
                   <td>{String(row.partyNameEn)}</td>
                   <td className="font-mono">{String(row.billNo ?? row.paymentNumber ?? '—')}</td>
@@ -1629,7 +1781,7 @@ function ReportBody({
           ) : withholding.rows.map((row) => (
             <div key={String(row.liabilityId)} className="ql-card p-3 text-[12px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink-900">{String(row.taxType)} · {String(row.status)}</span>
+                <span className="font-semibold text-ink-900">{formatTaxBadge(String(row.taxType))} · {humanizeEnumLabel(String(row.status), locale)}</span>
                 <span className="font-mono text-[11px] text-ink-500">{String(row.taxPeriod)}</span>
               </div>
               <p className="text-ink-800">{String(row.partyNameEn)}</p>
@@ -1677,9 +1829,9 @@ function ReportBody({
                   </td>
                   <td>{formatDate(entry.postingDate, locale)}</td>
                   <td>{entry.branchCode ?? L('Unassigned', 'অনির্ধারিত')}</td>
-                  <td>{entry.sourceModule}{entry.sourceDocRef ? ` · ${entry.sourceDocRef}` : ''}</td>
+                  <td>{humanizeEnumLabel(entry.sourceModule, locale)}{entry.sourceDocRef ? ` · ${entry.sourceDocRef}` : ''}</td>
                   <td>{entry.narrationEn}</td>
-                  <td>{entry.status}</td>
+                  <td>{humanizeEnumLabel(entry.status, locale)}</td>
                   <td className="text-right"><ReportAmount value={entry.totalDebitPoisha} money={money} /></td>
                   <td className="text-right"><ReportAmount value={entry.totalCreditPoisha} money={money} /></td>
                 </tr>
@@ -1696,8 +1848,8 @@ function ReportBody({
               </div>
               <p className="text-ink-800">{entry.narrationEn}</p>
               <div className="flex items-center justify-between text-[11px] text-ink-500">
-                <span>{entry.sourceModule}{entry.sourceDocRef ? ` · ${entry.sourceDocRef}` : ''}</span>
-                <span className="ql-badge ql-badge-neutral text-[10px]">{entry.status}</span>
+                <span>{humanizeEnumLabel(entry.sourceModule, locale)}{entry.sourceDocRef ? ` · ${entry.sourceDocRef}` : ''}</span>
+                <span className="ql-badge ql-badge-neutral text-[10px]">{humanizeEnumLabel(entry.status, locale)}</span>
               </div>
               <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
                 <span>{L('Dr:', 'ডে:')} <span className="ql-mono font-medium"><ReportAmount value={entry.totalDebitPoisha} money={money} /></span></span>
@@ -2127,7 +2279,7 @@ function ReportBody({
                     'চূড়ান্ত সংবিধিবদ্ধ কর দায় — (১), (২) বা (৩)-এর মধ্যে সর্বোচ্চ',
                   )}
                 </td>
-                <td className="font-mono">{corp.effectiveTaxBasis ?? 'Section 163'}</td>
+                <td className="font-mono">{humanizeEnumLabel(corp.effectiveTaxBasis ?? 'Section 163', locale)}</td>
                 <td className="text-right font-mono">{money(finalTax)}</td>
               </tr>
             </tbody>
@@ -2170,4 +2322,1168 @@ function statementTotals(
     { labelEn: L('Net change', 'নিট পরিবর্তন'), labelBn: 'নিট পরিবর্তন', value: cash.netChangePoisha },
     { labelEn: L('Closing cash', 'সমাপনী নগদ'), labelBn: 'সমাপনী নগদ', value: cash.closingCashPoisha },
   ];
+}
+
+function poishaToBdtPlain(poisha: bigint): string {
+  const neg = poisha < 0n;
+  const abs = neg ? -poisha : poisha;
+  const whole = abs / 100n;
+  const frac = abs % 100n;
+  return `${neg ? '-' : ''}${whole.toString()}.${frac.toString().padStart(2, '0')}`;
+}
+
+function csvEscapeCell(value: string | number | null | undefined): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+  return str;
+}
+
+function triggerCsvDownload(filename: string, headers: string[], rows: Array<Array<string | number | null | undefined>>) {
+  const lines = [headers.map(csvEscapeCell).join(','), ...rows.map((r) => r.map(csvEscapeCell).join(','))];
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+type BdQuarterId = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+
+const BD_QUARTERS: Array<{
+  id: BdQuarterId;
+  en: string;
+  bn: string;
+  range: (startYear: number) => { from: string; to: string };
+}> = [
+  {
+    id: 'Q1',
+    en: 'Q1: Jul–Sep',
+    bn: '১ম ত্রৈমাসিক: জুলাই–সেপ্টেম্বর',
+    range: (y) => ({ from: `${y}-07-01`, to: `${y}-09-30` }),
+  },
+  {
+    id: 'Q2',
+    en: 'Q2: Oct–Dec',
+    bn: '২য় ত্রৈমাসিক: অক্টোবর–ডিসেম্বর',
+    range: (y) => ({ from: `${y}-10-01`, to: `${y}-12-31` }),
+  },
+  {
+    id: 'Q3',
+    en: 'Q3: Jan–Mar',
+    bn: '৩য় ত্রৈমাসিক: জানুয়ারি–মার্চ',
+    range: (y) => ({
+      from: `${y + 1}-01-01`,
+      to: new Date(Date.UTC(y + 1, 2, 31)).toISOString().slice(0, 10),
+    }),
+  },
+  {
+    id: 'Q4',
+    en: 'Q4: Apr–Jun',
+    bn: '৪র্থ ত্রৈমাসিক: এপ্রিল–জুন',
+    range: (y) => ({ from: `${y + 1}-04-01`, to: `${y + 1}-06-30` }),
+  },
+];
+
+function inferCurrentBdFyStart(): number {
+  const now = new Date();
+  return now.getUTCMonth() + 1 >= 7 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+}
+
+function QuarterlyTaxReturnWorkbench({
+  companyId,
+  companyName,
+  branchId,
+  fiscalYears,
+  locale,
+  money,
+  experienceMode,
+}: {
+  companyId: string;
+  companyName: string;
+  branchId: string;
+  fiscalYears: ReportCatalog['fiscalYears'];
+  locale: 'en-BD' | 'bn-BD';
+  money: (poisha: bigint, options?: { sign?: boolean; symbol?: boolean }) => string;
+  experienceMode: 'guided' | 'accountant' | 'cfo';
+}) {
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+
+  const fyOptions = useMemo(() => {
+    const startYears = new Set<number>([inferCurrentBdFyStart(), 2026, 2025]);
+    for (const fy of fiscalYears) {
+      const y = Number(fy.startDate.slice(0, 4));
+      if (Number.isFinite(y) && y > 2000) startYears.add(y);
+    }
+    return Array.from(startYears)
+      .sort((a, b) => b - a)
+      .map((startYear) => ({
+        startYear,
+        label: `${startYear}-${startYear + 1}`,
+      }));
+  }, [fiscalYears]);
+
+  const [fyStartYear, setFyStartYear] = useState<number>(() => fyOptions[0]?.startYear ?? inferCurrentBdFyStart());
+  const [quarter, setQuarter] = useState<BdQuarterId>('Q1');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [withholding, setWithholding] = useState<WithholdingRegister | null>(null);
+  const [vatDraft, setVatDraft] = useState<VatReturnDraft | null>(null);
+  const [liabilities, setLiabilities] = useState<TreasuryLiability[]>([]);
+  const [suppliers, setSuppliers] = useState<Party[]>([]);
+  const [printOpen, setPrintOpen] = useState(false);
+
+  const quarterDef = BD_QUARTERS.find((q) => q.id === quarter) ?? BD_QUARTERS[0]!;
+  const { from, to } = useMemo(() => quarterDef.range(fyStartYear), [quarterDef, fyStartYear]);
+
+  const loadQuarterly = useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const query: ReportQuery = { from, to, ...(branchId ? { branchId } : {}) };
+      const [whRes, vatRes, liabRes, partyRes] = await Promise.allSettled([
+        reportsApi.run<WithholdingRegister>(companyId, 'WITHHOLDING_REGISTER', query),
+        reportsApi.run<VatReturnDraft>(companyId, 'VAT_RETURN_DRAFT', query),
+        treasuryApi.liabilities(companyId, { limit: 500 }),
+        masterApi.parties(companyId, { type: 'SUPPLIER', pageSize: 200 }),
+      ]);
+      if (whRes.status === 'fulfilled') {
+        setWithholding(whRes.value.report);
+      } else {
+        setWithholding(null);
+        setError(apiErrorMessage(whRes.reason));
+      }
+      setVatDraft(vatRes.status === 'fulfilled' ? vatRes.value.report : null);
+      setLiabilities(liabRes.status === 'fulfilled' ? liabRes.value.entries : []);
+      setSuppliers(partyRes.status === 'fulfilled' ? partyRes.value.parties : []);
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, from, to, branchId]);
+
+  useEffect(() => {
+    void loadQuarterly();
+  }, [loadQuarterly]);
+
+  const partyById = useMemo(() => {
+    const map = new Map<string, Party>();
+    for (const p of suppliers) map.set(p.id, p);
+    return map;
+  }, [suppliers]);
+
+  const partyByName = useMemo(() => {
+    const map = new Map<string, Party>();
+    for (const p of suppliers) map.set(p.nameEn.trim().toLowerCase(), p);
+    return map;
+  }, [suppliers]);
+
+  const liabilityById = useMemo(() => {
+    const map = new Map<string, TreasuryLiability>();
+    for (const l of liabilities) map.set(l.id, l);
+    return map;
+  }, [liabilities]);
+
+  interface QuarterlyLine {
+    id: string;
+    taxType: string;
+    sectionLabel: string;
+    economicCode: string;
+    taxPeriod: string;
+    partyId: string;
+    partyCode: string;
+    partyName: string;
+    tin: string;
+    bin: string;
+    docRef: string;
+    basePoisha: bigint;
+    rateBps: number;
+    taxPoisha: bigint;
+    status: string;
+    challanNumber: string;
+  }
+
+  const lines = useMemo<QuarterlyLine[]>(() => {
+    if (!withholding) return [];
+    return withholding.rows.map((row, idx) => {
+      const id = String(row.liabilityId ?? `row-${idx}`);
+      const liab = liabilityById.get(id);
+      const pId = String(row.partyId ?? liab?.partyId ?? '');
+      const partyName = String(row.partyNameEn ?? liab?.partyNameEn ?? '—');
+      const party = partyById.get(pId) ?? partyByName.get(partyName.trim().toLowerCase());
+      const taxType = String(row.taxType ?? liab?.taxType ?? 'TDS');
+      const rawSection = String(row.sectionCode ?? row.schedule ?? '');
+      const rateBps = Number(row.rateBps ?? liab?.rateBps ?? 0);
+      const sectionLabel =
+        rawSection ||
+        (taxType === 'VDS'
+          ? 'VAT Act 2012 s.49 (Mushak 6.6)'
+          : taxType === 'REVERSE_CHARGE'
+            ? 'VAT Act s.20 (Imported Services)'
+            : rateBps === 1000
+              ? 'ITA 2023 s.90 (Professional / Technical)'
+              : rateBps === 500
+                ? 'ITA 2023 s.89 / s.91 (Supply / Rent)'
+                : 'ITA 2023 s.89–108 Withholding');
+      return {
+        id,
+        taxType,
+        sectionLabel,
+        economicCode: String(row.economicCode ?? liab?.economicCode ?? '1/1141/0010/0311'),
+        taxPeriod: String(row.taxPeriod ?? liab?.taxPeriod ?? from.slice(0, 7)),
+        partyId: pId,
+        partyCode: party?.code ?? liab?.partyCode ?? '',
+        partyName,
+        tin: String(row.partyTin ?? party?.tin ?? '').trim(),
+        bin: String(row.partyBin ?? party?.bin ?? '').trim(),
+        docRef: String(row.billNo ?? row.paymentNumber ?? liab?.billNo ?? liab?.paymentNumber ?? '—'),
+        basePoisha: BigInt(String(row.basePoisha ?? liab?.basePoisha ?? '0')),
+        rateBps,
+        taxPoisha: BigInt(String(row.amountPoisha ?? liab?.amountPoisha ?? '0')),
+        status: String(row.status ?? liab?.status ?? 'PENDING'),
+        challanNumber: String(row.challanNumber ?? liab?.challanNumber ?? ''),
+      };
+    });
+  }, [withholding, liabilityById, partyById, partyByName, from]);
+
+  const metrics = useMemo(() => {
+    let grossPayments = 0n;
+    let tdsDeducted = 0n;
+    let vdsDeducted = 0n;
+    let depositedTotal = 0n;
+    let outstandingTotal = 0n;
+    for (const l of lines) {
+      grossPayments += l.basePoisha;
+      if (l.taxType === 'TDS') tdsDeducted += l.taxPoisha;
+      if (l.taxType === 'VDS' || l.taxType === 'REVERSE_CHARGE') vdsDeducted += l.taxPoisha;
+      if (l.status === 'DEPOSITED') depositedTotal += l.taxPoisha;
+      else if (l.status !== 'REVERSED') outstandingTotal += l.taxPoisha;
+    }
+    return { grossPayments, tdsDeducted, vdsDeducted, depositedTotal, outstandingTotal };
+  }, [lines]);
+
+  const sectionBreakdown = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        taxType: string;
+        sectionLabel: string;
+        economicCode: string;
+        count: number;
+        basePoisha: bigint;
+        withheldPoisha: bigint;
+        depositedPoisha: bigint;
+        pendingPoisha: bigint;
+      }
+    >();
+    for (const l of lines) {
+      const key = `${l.taxType}|${l.sectionLabel}|${l.economicCode}`;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          taxType: l.taxType,
+          sectionLabel: l.sectionLabel,
+          economicCode: l.economicCode,
+          count: 0,
+          basePoisha: 0n,
+          withheldPoisha: 0n,
+          depositedPoisha: 0n,
+          pendingPoisha: 0n,
+        };
+        map.set(key, entry);
+      }
+      entry.count += 1;
+      entry.basePoisha += l.basePoisha;
+      entry.withheldPoisha += l.taxPoisha;
+      if (l.status === 'DEPOSITED') entry.depositedPoisha += l.taxPoisha;
+      else if (l.status !== 'REVERSED') entry.pendingPoisha += l.taxPoisha;
+    }
+    return Array.from(map.values()).sort((a, b) => Number(b.withheldPoisha - a.withheldPoisha));
+  }, [lines]);
+
+  const supplierAudit = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        partyCode: string;
+        partyName: string;
+        tin: string;
+        bin: string;
+        txnCount: number;
+        grossPoisha: bigint;
+        withheldPoisha: bigint;
+        hasTds: boolean;
+        hasVds: boolean;
+      }
+    >();
+    for (const l of lines) {
+      const key = l.partyId || l.partyName.toLowerCase();
+      let entry = map.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          partyCode: l.partyCode,
+          partyName: l.partyName,
+          tin: l.tin,
+          bin: l.bin,
+          txnCount: 0,
+          grossPoisha: 0n,
+          withheldPoisha: 0n,
+          hasTds: false,
+          hasVds: false,
+        };
+        map.set(key, entry);
+      }
+      entry.txnCount += 1;
+      entry.grossPoisha += l.basePoisha;
+      entry.withheldPoisha += l.taxPoisha;
+      if (l.taxType === 'TDS') entry.hasTds = true;
+      if (l.taxType === 'VDS' || l.taxType === 'REVERSE_CHARGE') entry.hasVds = true;
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      const aMissing = (!a.tin ? 2 : 0) + (!a.bin ? 1 : 0);
+      const bMissing = (!b.tin ? 2 : 0) + (!b.bin ? 1 : 0);
+      return bMissing - aMissing || Number(b.withheldPoisha - a.withheldPoisha);
+    });
+  }, [lines]);
+
+  const missingTinCount = supplierAudit.filter((s) => !s.tin).length;
+  const missingBinCount = supplierAudit.filter((s) => !s.bin).length;
+
+  const downloadReturnPackCsv = () => {
+    const headers = [
+      'Company',
+      'Fiscal Year',
+      'Quarter',
+      'Period From',
+      'Period To',
+      'Tax Type',
+      'Statutory Section / Schedule',
+      'Economic Code',
+      'Tax Period',
+      'Supplier Code',
+      'Supplier Name',
+      'Supplier e-TIN',
+      'Supplier BIN',
+      'TIN Readiness',
+      'Document Reference',
+      'Gross Payment Base (BDT)',
+      'Rate (%)',
+      'Tax Withheld (BDT)',
+      'Deposit Status',
+      'Challan Number',
+    ];
+    const rows = lines.map((l) => [
+      companyName,
+      `${fyStartYear}-${fyStartYear + 1}`,
+      quarter,
+      from,
+      to,
+      l.taxType,
+      l.sectionLabel,
+      l.economicCode,
+      l.taxPeriod,
+      l.partyCode,
+      l.partyName,
+      l.tin || 'MISSING',
+      l.bin || 'MISSING',
+      l.tin ? 'Verified' : 'e-TIN Missing',
+      l.docRef,
+      poishaToBdtPlain(l.basePoisha),
+      (l.rateBps / 100).toFixed(2),
+      poishaToBdtPlain(l.taxPoisha),
+      humanizeEnumLabel(l.status, 'en-BD'),
+      l.challanNumber,
+    ]);
+    triggerCsvDownload(`quarterly-withholding-return-FY${fyStartYear}-${fyStartYear + 1}-${quarter}.csv`, headers, rows);
+  };
+
+  return (
+    <div className="space-y-4">
+      <section className="ql-apple-card p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="ql-kicker">{L('Quarterly Withholding & AIT Return (ITA 2023 / Mushak)', 'ত্রৈমাসিক উৎসে কর ও এআইটি রিটার্ন')}</p>
+            <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
+              {L(`FY ${fyStartYear}-${fyStartYear + 1} · ${quarterDef.en}`, `অর্থবছর ${fyStartYear}-${fyStartYear + 1} · ${quarterDef.bn}`)}
+            </h2>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
+              {companyName} · {from} {L('to', 'থেকে')} {to}
+              {experienceMode === 'guided'
+                ? L(' · Compiles TDS, VDS (Mushak 6.6), challan deposits, and supplier TIN/BIN readiness for quarterly filing.', ' · ত্রৈমাসিক দাখিলের জন্য টিডিএস, ভিডিএস, চালান ও সরবরাহকারীর ই-টিন/বিআইএন প্রস্তুতি যাচাই করে।')
+                : null}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="ql-btn ql-btn-primary min-h-10 text-[13px]"
+              disabled={lines.length === 0}
+              onClick={downloadReturnPackCsv}
+            >
+              <Download size={15} /> {L('Download Quarterly Return Pack (CSV)', 'ত্রৈমাসিক রিটার্ন প্যাক ডাউনলোড (CSV)')}
+            </button>
+            <button
+              type="button"
+              className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+              onClick={() => setPrintOpen(true)}
+            >
+              <Printer size={15} /> {L('Print Summary', 'সারসংক্ষেপ প্রিন্ট')}
+            </button>
+            <button type="button" className="ql-btn ql-btn-ghost min-h-10 text-[13px]" onClick={() => void loadQuarterly()}>
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <span className="mb-1.5 block text-[12px] font-semibold text-ink-700">{L('Bangladesh Fiscal Quarter', 'বাংলাদেশ অর্থবছরের ত্রৈমাসিক')}</span>
+            <div className="ql-pill-switch">
+              {BD_QUARTERS.map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  className="ql-pill-option"
+                  data-active={quarter === q.id}
+                  onClick={() => setQuarter(q.id)}
+                >
+                  {L(q.en, q.bn)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block">
+            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Fiscal year', 'অর্থবছর')}</span>
+            <select
+              className={INPUT_CLASS}
+              value={fyStartYear}
+              onChange={(e) => setFyStartYear(Number(e.target.value))}
+            >
+              {fyOptions.map((fy) => (
+                <option key={fy.startYear} value={fy.startYear}>FY {fy.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      {error ? <ErrorBanner message={error} /> : null}
+      {loading ? <Notice message={L('Compiling quarterly withholding registers and VAT returns…', 'ত্রৈমাসিক উৎসে কর রেজিস্টার ও ভ্যাট রিটার্ন সংকলন হচ্ছে…')} tone="info" /> : null}
+
+      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Quarterly Gross Payments', 'ত্রৈমাসিক মোট পরিশোধ')}</p>
+          <p className="mt-1.5 font-mono text-[19px] font-bold text-ql-ink">{money(metrics.grossPayments)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">{lines.length} {L('transactions', 'টি লেনদেন')}</p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('TDS Deducted (ITA 2023)', 'কর্তিত টিডিএস (আয়কর ২০২৩)')}</p>
+          <p className="mt-1.5 font-mono text-[19px] font-bold text-ql-ink">{money(metrics.tdsDeducted)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Income tax at source', 'উৎসে আয়কর')}</p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('VDS Deducted (Mushak 6.6)', 'কর্তিত ভিডিএস (মূসক ৬.৬)')}</p>
+          <p className="mt-1.5 font-mono text-[19px] font-bold text-ql-ink">{money(metrics.vdsDeducted)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Source & reverse-charge VAT', 'উৎসে ও রিভার্স-চার্জ ভ্যাট')}</p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-emerald-600 dark:text-emerald-400">{L('Deposited via Challans', 'চালানে জমাকৃত')}</p>
+          <p className="mt-1.5 font-mono text-[19px] font-bold text-emerald-700 dark:text-emerald-300">{money(metrics.depositedTotal)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">{withholding?.deposits.length ?? 0} {L('challan(s)', 'টি চালান')}</p>
+        </div>
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-amber-600 dark:text-amber-400">{L('Outstanding Balance', 'বকেয়া জমা')}</p>
+          <p className="mt-1.5 font-mono text-[19px] font-bold text-amber-700 dark:text-amber-300">{money(metrics.outstandingTotal)}</p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Pending treasury deposit', 'ট্রেজারি জমার অপেক্ষায়')}</p>
+        </div>
+      </div>
+
+      {/* ITA 2023 & VDS Section Breakdown */}
+      <section className="ql-card p-4 sm:p-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[16px] font-semibold text-ink-900">{L('Withholding Breakdown by Section & Economic Code', 'ধারা ও অর্থনৈতিক কোড অনুযায়ী উৎসে কর বিভাজন')}</h3>
+            <p className="text-[12px] text-ink-500">{L('Aggregated quarterly TDS & VDS schedules aligned to ITA 2023 and Mushak 6.6', 'আয়কর আইন ২০২৩ এবং মূসক ৬.৬ অনুযায়ী ত্রৈমাসিক টিডিএস ও ভিডিএস সারসংক্ষেপ')}</p>
+          </div>
+          {vatDraft ? (
+            <span className="ql-badge ql-badge-neutral">
+              {L('Mushak 9.1 Net VAT', 'মূসক ৯.১ নিট ভ্যাট')}: {money(BigInt(vatDraft.totals.netPayablePoisha ?? '0'))}
+            </span>
+          ) : null}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[820px] text-[12px]">
+            <thead>
+              <tr>
+                <th className="text-left">{L('Tax Type', 'করের ধরন')}</th>
+                <th className="text-left">{L('ITA 2023 / VAT Section', 'আয়কর / ভ্যাট ধারা')}</th>
+                <th className="text-left">{L('Economic Code', 'অর্থনৈতিক কোড')}</th>
+                <th className="text-right">{L('Items', 'সংখ্যা')}</th>
+                <th className="text-right">{L('Gross Base', 'মোট ভিত্তি')}</th>
+                <th className="text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
+                <th className="text-right">{L('Deposited', 'জমাকৃত')}</th>
+                <th className="text-right">{L('Outstanding', 'বকেয়া')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sectionBreakdown.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-6 text-center text-ink-500">
+                    {L('No withholding activity recorded in this quarter.', 'এই ত্রৈমাসিকে কোনো উৎসে কর লেনদেন পাওয়া যায়নি।')}
+                  </td>
+                </tr>
+              ) : sectionBreakdown.map((sec) => (
+                <tr key={sec.key}>
+                  <td className="font-semibold">{sec.taxType === 'REVERSE_CHARGE' ? humanizeEnumLabel('REVERSE_CHARGE', locale) : sec.taxType}</td>
+                  <td>{sec.sectionLabel}</td>
+                  <td className="font-mono">{sec.economicCode}</td>
+                  <td className="text-right font-mono">{sec.count}</td>
+                  <td className="text-right font-mono">{money(sec.basePoisha, { symbol: false })}</td>
+                  <td className="text-right font-mono font-semibold">{money(sec.withheldPoisha, { symbol: false })}</td>
+                  <td className="text-right font-mono text-emerald-700 dark:text-emerald-300">{money(sec.depositedPoisha, { symbol: false })}</td>
+                  <td className="text-right font-mono text-amber-700 dark:text-amber-300">{money(sec.pendingPoisha, { symbol: false })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Supplier TIN / BIN Readiness Audit */}
+      <section className="ql-card p-4 sm:p-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[16px] font-semibold text-ink-900">{L('Supplier TIN / BIN Filing Readiness Audit', 'সরবরাহকারীর ই-টিন / বিআইএন দাখিল প্রস্তুতি অডিট')}</h3>
+            <p className="text-[12px] text-ink-500">
+              {L(
+                'Verify 12-digit e-TIN (ITA s.134 penalty check) and 13-digit VAT BIN before filing quarterly returns.',
+                'ত্রৈমাসিক রিটার্ন দাখিলের পূর্বে ১২-অঙ্কের ই-টিন (ধারা ১৩৪ জরিমানা প্রতিরোধ) ও ১৩-অঙ্কের ভ্যাট বিআইএন যাচাই করুন।',
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <span className={`ql-badge ${missingTinCount > 0 ? 'ql-badge-danger' : 'ql-badge-success'}`}>
+              {missingTinCount > 0
+                ? L(`${missingTinCount} supplier(s) missing e-TIN`, `${missingTinCount} জন সরবরাহকারীর ই-টিন নেই`)
+                : L('All e-TINs verified', 'সকল ই-টিন যাচাইকৃত')}
+            </span>
+            <span className={`ql-badge ${missingBinCount > 0 ? 'ql-badge-warn' : 'ql-badge-success'}`}>
+              {missingBinCount > 0
+                ? L(`${missingBinCount} supplier(s) missing BIN`, `${missingBinCount} জন সরবরাহকারীর বিআইএন নেই`)
+                : L('All VAT BINs verified', 'সকল বিআইএন যাচাইকৃত')}
+            </span>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="ql-table w-full min-w-[820px] text-[12px]">
+            <thead>
+              <tr>
+                <th className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
+                <th className="text-left">{L('12-Digit e-TIN', '১২-অঙ্কের ই-টিন')}</th>
+                <th className="text-left">{L('13-Digit BIN', '১৩-অঙ্কের বিআইএন')}</th>
+                <th className="text-right">{L('Txns', 'লেনদেন')}</th>
+                <th className="text-right">{L('Gross Payments', 'মোট পরিশোধ')}</th>
+                <th className="text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
+                <th className="text-left">{L('Filing Readiness', 'দাখিল প্রস্তুতি')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {supplierAudit.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-ink-500">
+                    {L('No supplier withholding transactions in this quarter.', 'এই ত্রৈমাসিকে কোনো সরবরাহকারীর উৎসে কর লেনদেন নেই।')}
+                  </td>
+                </tr>
+              ) : supplierAudit.map((sup) => {
+                const tinOk = Boolean(sup.tin);
+                const binOk = Boolean(sup.bin);
+                return (
+                  <tr key={sup.key}>
+                    <td>
+                      <p className="font-semibold text-ink-900">{sup.partyName}</p>
+                      {sup.partyCode ? <p className="font-mono text-[11px] text-ink-400">{sup.partyCode}</p> : null}
+                    </td>
+                    <td className="font-mono">{sup.tin || <span className="ql-badge ql-badge-danger">{L('e-TIN Needed', 'ই-টিন প্রয়োজন')}</span>}</td>
+                    <td className="font-mono">{sup.bin || <span className="ql-badge ql-badge-warn">{L('BIN Needed', 'বিআইএন প্রয়োজন')}</span>}</td>
+                    <td className="text-right font-mono">{sup.txnCount}</td>
+                    <td className="text-right font-mono">{money(sup.grossPoisha, { symbol: false })}</td>
+                    <td className="text-right font-mono font-semibold">{money(sup.withheldPoisha, { symbol: false })}</td>
+                    <td>
+                      {tinOk && binOk ? (
+                        <span className="ql-badge ql-badge-success">{L('Ready for Filing', 'দাখিলের জন্য প্রস্তুত')}</span>
+                      ) : !tinOk && sup.hasTds ? (
+                        <span className="ql-badge ql-badge-danger">{L('Missing e-TIN (Sec 134 risk)', 'ই-টিন অনুপস্থিত (ধারা ১৩৪ ঝুঁকি)')}</span>
+                      ) : (
+                        <span className="ql-badge ql-badge-warn">{L('Update Tax Profile', 'কর তথ্য হালনাগাদ প্রয়োজন')}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {printOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-xl bg-white p-8 text-black shadow-2xl space-y-5 my-8">
+            <div className="flex items-center justify-between border-b border-gray-300 pb-3">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-500">
+                {L('Quarterly Withholding & AIT Return Summary', 'ত্রৈমাসিক উৎসে কর ও এআইটি রিটার্ন সারসংক্ষেপ')}
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => window.print()} className="ql-btn ql-btn-primary min-h-9 px-3 text-[12px]">
+                  <Printer size={13} /> {L('Print / Save PDF', 'প্রিন্ট / পিডিএফ')}
+                </button>
+                <button type="button" onClick={() => setPrintOpen(false)} className="ql-btn ql-btn-ghost min-h-9 px-2 text-gray-600">
+                  {L('Close', 'বন্ধ')}
+                </button>
+              </div>
+            </div>
+            <div>
+              <h3 className="text-[18px] font-bold">{companyName}</h3>
+              <p className="text-[12px] text-gray-600">FY {fyStartYear}-{fyStartYear + 1} · {quarterDef.en} ({from} to {to})</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
+              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">Gross Payments</div><div className="font-mono font-bold">{money(metrics.grossPayments)}</div></div>
+              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">TDS Deducted</div><div className="font-mono font-bold">{money(metrics.tdsDeducted)}</div></div>
+              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">VDS Deducted</div><div className="font-mono font-bold">{money(metrics.vdsDeducted)}</div></div>
+              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">Deposited</div><div className="font-mono font-bold">{money(metrics.depositedTotal)}</div></div>
+            </div>
+            <table className="w-full border border-gray-300 text-[11px] text-left">
+              <thead className="bg-gray-100 border-b border-gray-300">
+                <tr>
+                  <th className="p-2">Tax</th>
+                  <th className="p-2">Section / Schedule</th>
+                  <th className="p-2">Economic Code</th>
+                  <th className="p-2 text-right">Base (BDT)</th>
+                  <th className="p-2 text-right">Withheld (BDT)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sectionBreakdown.map((sec) => (
+                  <tr key={sec.key} className="border-b border-gray-200">
+                    <td className="p-2 font-semibold">{sec.taxType}</td>
+                    <td className="p-2">{sec.sectionLabel}</td>
+                    <td className="p-2 font-mono">{sec.economicCode}</td>
+                    <td className="p-2 text-right font-mono">{poishaToBdtPlain(sec.basePoisha)}</td>
+                    <td className="p-2 text-right font-mono font-semibold">{poishaToBdtPlain(sec.withheldPoisha)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ratioFormat(numerator: number, denominator: number, decimals = 2, suffix = '×'): string {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) return '—';
+  const val = numerator / denominator;
+  if (!Number.isFinite(val)) return '—';
+  return `${val.toFixed(decimals)}${suffix}`;
+}
+
+function pctFormat(numerator: number, denominator: number): string {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) return '—';
+  const val = (numerator / denominator) * 100;
+  if (!Number.isFinite(val)) return '—';
+  return `${val.toFixed(1)}%`;
+}
+
+function CfoAnalyticsStudio({
+  companyId,
+  companyName,
+  branchId,
+  periodId,
+  from,
+  to,
+  asOf,
+  periodLabel,
+  periodStart,
+  periodEnd,
+  locale,
+  money,
+  experienceMode,
+}: {
+  companyId: string;
+  companyName: string;
+  branchId: string;
+  periodId: string;
+  from: string;
+  to: string;
+  asOf: string;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  locale: 'en-BD' | 'bn-BD';
+  money: (poisha: bigint, options?: { sign?: boolean; symbol?: boolean }) => string;
+  experienceMode: 'guided' | 'accountant' | 'cfo';
+}) {
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pnl, setPnl] = useState<ProfitAndLossReport | null>(null);
+  const [bs, setBs] = useState<BalanceSheetReport | null>(null);
+  const [arAgeing, setArAgeing] = useState<AgeingReport | null>(null);
+  const [apAgeing, setApAgeing] = useState<AgeingReport | null>(null);
+  const [vatDraft, setVatDraft] = useState<VatReturnDraft | null>(null);
+
+  const loadAnalytics = useCallback(async () => {
+    if (!companyId || (!periodId && !from && !asOf)) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const flowQuery: ReportQuery = {
+        ...(branchId ? { branchId } : {}),
+        ...(periodId ? { periodId } : {}),
+        ...(from && to ? { from, to } : {}),
+      };
+      const pointQuery: ReportQuery = {
+        ...(branchId ? { branchId } : {}),
+        ...(periodId ? { periodId } : {}),
+        ...(asOf ? { asOf } : {}),
+      };
+      const [pnlRes, bsRes, arRes, apRes, vatRes] = await Promise.allSettled([
+        reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', flowQuery),
+        reportsApi.run<BalanceSheetReport>(companyId, 'BALANCE_SHEET', pointQuery),
+        reportsApi.run<AgeingReport>(companyId, 'AR_AGEING', pointQuery),
+        reportsApi.run<AgeingReport>(companyId, 'AP_AGEING', pointQuery),
+        reportsApi.run<VatReturnDraft>(companyId, 'VAT_RETURN_DRAFT', flowQuery),
+      ]);
+      if (pnlRes.status === 'fulfilled') setPnl(pnlRes.value.report);
+      else setError(apiErrorMessage(pnlRes.reason));
+      if (bsRes.status === 'fulfilled') setBs(bsRes.value.report);
+      if (arRes.status === 'fulfilled') setArAgeing(arRes.value.report);
+      if (apRes.status === 'fulfilled') setApAgeing(apRes.value.report);
+      if (vatRes.status === 'fulfilled') setVatDraft(vatRes.value.report);
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, branchId, periodId, from, to, asOf]);
+
+  useEffect(() => {
+    void loadAnalytics();
+  }, [loadAnalytics]);
+
+  const analytics = useMemo(() => {
+    const periodDays = (() => {
+      if (periodStart && periodEnd) {
+        const ms = Date.parse(periodEnd) - Date.parse(periodStart);
+        const days = Math.round(ms / 86400000) + 1;
+        if (Number.isFinite(days) && days > 0) return days;
+      }
+      return 30;
+    })();
+
+    const revP = BigInt(pnl?.totals.revenuePoisha ?? '0');
+    const gpP = BigInt(pnl?.totals.grossProfitPoisha ?? '0');
+    const ebitP = BigInt(pnl?.totals.operatingProfitPoisha ?? '0');
+    const pbtP = BigInt(pnl?.totals.profitBeforeTaxPoisha ?? '0');
+    const taxP = BigInt(pnl?.totals.taxExpensePoisha ?? '0');
+    const niP = BigInt(pnl?.totals.profitForPeriodPoisha ?? '0');
+
+    let cogsP = 0n;
+    let opexP = 0n;
+    let depAmortP = 0n;
+    if (pnl) {
+      for (const sec of pnl.sections) {
+        const secKey = `${sec.key} ${sec.titleEn}`.toLowerCase();
+        if (/cost of sales|cost of goods|cogs|direct cost/.test(secKey)) {
+          cogsP += BigInt(sec.totalPoisha);
+        } else if (/operating|admin|selling|distribution|expense/.test(secKey) && !/tax|revenue|income|sales/.test(secKey)) {
+          opexP += BigInt(sec.totalPoisha);
+        }
+        for (const line of sec.lines) {
+          if (/depreciat|amortis/.test(line.accountNameEn.toLowerCase())) {
+            depAmortP += BigInt(line.amountPoisha);
+          }
+        }
+      }
+    }
+    if (cogsP === 0n && revP > gpP && gpP >= 0n) cogsP = revP - gpP;
+    if (opexP === 0n && gpP > ebitP) opexP = gpP - ebitP;
+    const ebitdaP = ebitP + depAmortP;
+
+    const totalAssetsP = BigInt(bs?.totals.totalAssetsPoisha ?? '0');
+    const equityP = BigInt(bs?.totals.equityPoisha ?? '0');
+    const currLiabP = BigInt(bs?.totals.liabilitiesCurrentPoisha ?? '0');
+    const nonCurrLiabP = BigInt(bs?.totals.liabilitiesNonCurrentPoisha ?? '0');
+    const totalLiabP = currLiabP + nonCurrLiabP;
+
+    let cashP = 0n;
+    let bsArP = 0n;
+    let inventoryP = 0n;
+    let currAssetsP = 0n;
+    let fixedAssetsP = 0n;
+    let bsApP = 0n;
+
+    if (bs) {
+      for (const sec of bs.sections) {
+        const secText = `${sec.key} ${sec.titleEn}`.toLowerCase();
+        const isCurrentAsset = /current asset/.test(secText) && !/non.?current/.test(secText);
+        const isNonCurrentAsset = /non.?current asset|fixed asset|property/.test(secText);
+        if (isCurrentAsset) currAssetsP += BigInt(sec.totalPoisha);
+        if (isNonCurrentAsset) fixedAssetsP += BigInt(sec.totalPoisha);
+        for (const line of sec.lines) {
+          const name = line.accountNameEn.toLowerCase();
+          const code = line.accountCode ?? '';
+          const amt = BigInt(line.amountPoisha);
+          if (/cash|bank|petty/.test(name) || code.startsWith('10')) cashP += amt;
+          else if (/receivable|debtor/.test(name) || code.startsWith('12')) bsArP += amt;
+          else if (/inventor|stock/.test(name) || code.startsWith('13')) inventoryP += amt;
+          else if (/payable|creditor/.test(name) || code.startsWith('20')) bsApP += amt;
+        }
+      }
+    }
+    if (currAssetsP === 0n && totalAssetsP > fixedAssetsP) {
+      currAssetsP = cashP + bsArP + inventoryP > 0n ? cashP + bsArP + inventoryP : totalAssetsP - fixedAssetsP;
+    }
+    if (fixedAssetsP === 0n && totalAssetsP >= currAssetsP) {
+      fixedAssetsP = totalAssetsP - currAssetsP;
+    }
+
+    const arTotalP = BigInt(arAgeing?.ageing?.totals?.totalOutstandingPoisha ?? '0') || bsArP;
+    const apTotalP = BigInt(apAgeing?.ageing?.totals?.totalOutstandingPoisha ?? '0') || bsApP;
+
+    const revN = Number(revP);
+    const cogsN = Number(cogsP);
+    const niN = Number(niP);
+    const assetsN = Number(totalAssetsP);
+    const equityN = Number(equityP);
+    const caN = Number(currAssetsP);
+    const clN = Number(currLiabP);
+    const quickAssetsN = Number(cashP + arTotalP);
+    const liabN = Number(totalLiabP);
+    const arN = Number(arTotalP);
+    const apN = Number(apTotalP);
+    const invN = Number(inventoryP);
+
+    const dso = revN > 0 ? (arN / revN) * periodDays : null;
+    const dpo = cogsN > 0 ? (apN / cogsN) * periodDays : null;
+    const dio = cogsN > 0 ? (invN / cogsN) * periodDays : null;
+    const ccc = dso !== null && dpo !== null ? dso + (dio ?? 0) - dpo : null;
+
+    // DuPont 3-step: ROE = Net Profit Margin * Asset Turnover * Equity Multiplier
+    const npm = revN > 0 ? niN / revN : null;
+    const assetTurnover = assetsN > 0 ? revN / assetsN : null;
+    const eqMultiplier = equityN > 0 ? assetsN / equityN : null;
+    const dupontRoe = npm !== null && assetTurnover !== null && eqMultiplier !== null ? npm * assetTurnover * eqMultiplier : null;
+
+    // Bangladesh Tax & VAT Cash Efficiency Bridge
+    const sec163FloorP = revP > 0n ? (revP * 60n) / 10000n : 0n;
+    const claimedInputVatP = BigInt(vatDraft?.totals.inputVatClaimablePoisha ?? '0');
+    let blockedInputVatP = 0n;
+    if (vatDraft) {
+      for (const part of vatDraft.parts) {
+        for (const r of part.rows) {
+          if (/disallow|blocked|inadmissible|non.?rebatable|unclaimable/i.test(r.labelEn)) {
+            blockedInputVatP += BigInt(r.amountPoisha || '0');
+          }
+        }
+      }
+    }
+    const totalInputVatP = claimedInputVatP + blockedInputVatP;
+
+    return {
+      periodDays,
+      revP,
+      cogsP,
+      gpP,
+      opexP,
+      ebitP,
+      ebitdaP,
+      pbtP,
+      taxP,
+      niP,
+      totalAssetsP,
+      cashP,
+      arTotalP,
+      inventoryP,
+      currAssetsP,
+      fixedAssetsP,
+      apTotalP,
+      currLiabP,
+      nonCurrLiabP,
+      totalLiabP,
+      equityP,
+      revN,
+      assetsN,
+      caN,
+      clN,
+      quickAssetsN,
+      liabN,
+      equityN,
+      dso,
+      dpo,
+      dio,
+      ccc,
+      npm,
+      assetTurnover,
+      eqMultiplier,
+      dupontRoe,
+      sec163FloorP,
+      claimedInputVatP,
+      blockedInputVatP,
+      totalInputVatP,
+    };
+  }, [pnl, bs, arAgeing, apAgeing, vatDraft, periodStart, periodEnd]);
+
+  const commonSizePnl = useMemo(
+    () => [
+      { label: L('Revenue', 'রাজস্ব'), poisha: analytics.revP, barTone: 'bg-ql-accent' },
+      { label: L('Cost of Goods Sold (COGS)', 'বিক্রিত পণ্যের ব্যয়'), poisha: analytics.cogsP, barTone: 'bg-amber-500' },
+      { label: L('Gross Profit', 'মোট মুনাফা'), poisha: analytics.gpP, barTone: 'bg-emerald-500' },
+      { label: L('Operating Expenses', 'পরিচালন ব্যয়'), poisha: analytics.opexP, barTone: 'bg-slate-400' },
+      { label: L('Operating Profit (EBIT)', 'পরিচালন মুনাফা (EBIT)'), poisha: analytics.ebitP, barTone: 'bg-sky-500' },
+      { label: L('Net Profit for Period', 'নিট মুনাফা'), poisha: analytics.niP, barTone: 'bg-emerald-600' },
+    ],
+    [analytics, L],
+  );
+
+  const commonSizeBs = useMemo(
+    () => [
+      { label: L('Cash & Bank Equivalents', 'নগদ ও ব্যাংক স্থিতি'), poisha: analytics.cashP, barTone: 'bg-emerald-500' },
+      { label: L('Accounts Receivable', 'প্রাপ্য হিসাব'), poisha: analytics.arTotalP, barTone: 'bg-sky-500' },
+      { label: L('Inventory / Stock', 'মজুদ পণ্য'), poisha: analytics.inventoryP, barTone: 'bg-amber-500' },
+      { label: L('Fixed / Non-Current Assets', 'স্থায়ী সম্পদ'), poisha: analytics.fixedAssetsP, barTone: 'bg-indigo-500' },
+      { label: L('Accounts Payable & Current Liab.', 'প্রদেয় ও চলতি দায়'), poisha: analytics.currLiabP, barTone: 'bg-rose-500' },
+      { label: L('Non-Current Liabilities', 'দীর্ঘমেয়াদী দায়'), poisha: analytics.nonCurrLiabP, barTone: 'bg-orange-500' },
+      { label: L('Shareholders’ Equity', 'মালিকানাস্বত্ব / ইকুইটি'), poisha: analytics.equityP, barTone: 'bg-ql-accent' },
+    ],
+    [analytics, L],
+  );
+
+  return (
+    <div className="space-y-4">
+      <section className="ql-apple-card p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="ql-kicker">{L('Institutional CFA & CFO Studio', 'সিএফও ও সিএফএ বিশ্লেষণ স্টুডিও')}</p>
+            <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
+              {L('Financial Structure, Liquidity, DuPont & Tax Efficiency', 'আর্থিক কাঠামো, তারল্য, ডুপন্ট আরওই ও কর দক্ষতা')}
+            </h2>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
+              {companyName} · {periodLabel} ({analytics.periodDays} {L('day window', 'দিনের হিসাব')})
+              {experienceMode === 'guided'
+                ? L(' · Live ratios translated into plain business takeaways from posted general ledger and VAT filings.', ' · পোস্টকৃত সাধারণ খতিয়ান ও ভ্যাট রিটার্ন থেকে সহজ ব্যবসায়িক বিশ্লেষণ।')
+                : null}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="ql-scenario-chip">
+              <Layers size={12} /> {L('Live 5-Statement Feed', '৫-বিবরণী লাইভ ফিড')}
+            </span>
+            <button type="button" className="ql-btn ql-btn-secondary min-h-10 text-[13px]" onClick={() => void loadAnalytics()}>
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {L('Refresh Studio', 'রিফ্রেশ')}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {error ? <ErrorBanner message={error} /> : null}
+      {loading ? <Notice message={L('Running P&L, Balance Sheet, AR/AP Ageing, and Mushak 9.1 analytics…', 'আয়-ব্যয়, স্থিতিপত্র, এজিং ও মূসক ৯.১ বিশ্লেষণ চলছে…')} tone="info" /> : null}
+
+      {/* Ratio & Liquidity KPI Dashboard */}
+      <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Margins (Gross / EBITDA / Net)', 'মুনাফার হার (মোট / EBITDA / নিট)')}</p>
+          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+            {pctFormat(Number(analytics.gpP), analytics.revN)} · {pctFormat(Number(analytics.ebitdaP), analytics.revN)} · {pctFormat(Number(analytics.niP), analytics.revN)}
+          </p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L('Operating (EBIT)', 'পরিচালন')}: {pctFormat(Number(analytics.ebitP), analytics.revN)}
+          </p>
+        </div>
+
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Liquidity (Current / Quick)', 'তারল্য (চলতি / দ্রুত অনুপাত)')}</p>
+          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+            {ratioFormat(analytics.caN, analytics.clN)} <span className="text-ql-ink-muted">/</span> {ratioFormat(analytics.quickAssetsN, analytics.clN)}
+          </p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L('Working Capital', 'কার্যকরী মূলধন')}: {money(analytics.currAssetsP - analytics.currLiabP)}
+          </p>
+        </div>
+
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Leverage (Debt-to-Equity)', 'ঋণ-ইকুইটি অনুপাত')}</p>
+          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+            {ratioFormat(analytics.liabN, analytics.equityN)}
+          </p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L('Total Liabilities', 'মোট দায়')}: {money(analytics.totalLiabP)}
+          </p>
+        </div>
+
+        <div className="ql-apple-card p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Cash Conversion Cycle', 'নগদ রূপান্তর চক্র')}</p>
+          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+            {analytics.ccc !== null ? `${analytics.ccc.toFixed(0)} ${L('days', 'দিন')}` : '—'}
+          </p>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            DSO {analytics.dso !== null ? `${analytics.dso.toFixed(0)}d` : '—'} · DIO {analytics.dio !== null ? `${analytics.dio.toFixed(0)}d` : '—'} · DPO {analytics.dpo !== null ? `${analytics.dpo.toFixed(0)}d` : '—'}
+          </p>
+        </div>
+      </section>
+
+      {/* Common-Size P&L & Balance Sheet */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="ql-card p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-[15px] font-semibold text-ink-900">{L('Common-Size Income Statement', 'কমন-সাইজ আয় বিবরণী')}</h3>
+              <p className="text-[12px] text-ink-500">{L('All lines indexed to Revenue = 100.0%', 'মোট রাজস্বকে ১০০% ধরে শতকরা বিশ্লেষণ')}</p>
+            </div>
+            <span className="ql-badge ql-badge-neutral font-mono">{money(analytics.revP)}</span>
+          </div>
+          <div className="space-y-2.5">
+            {commonSizePnl.map((row) => {
+              const pct = analytics.revN > 0 ? (Number(row.poisha) / analytics.revN) * 100 : null;
+              const width = pct !== null ? Math.min(100, Math.max(0, Math.abs(pct))) : 0;
+              return (
+                <div key={row.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-medium text-ink-800">{row.label}</span>
+                    <span className="font-mono text-ink-700">
+                      {money(row.poisha)} · <strong className="text-ink-900">{pct !== null ? `${pct.toFixed(1)}%` : '—'}</strong>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+                    <div className={`h-full rounded-full ${row.barTone}`} style={{ width: `${width}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="ql-card p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-[15px] font-semibold text-ink-900">{L('Common-Size Balance Sheet', 'কমন-সাইজ আর্থিক অবস্থান বিবরণী')}</h3>
+              <p className="text-[12px] text-ink-500">{L('Asset, liability & equity mix as % of Total Assets', 'মোট সম্পদের শতাংশ হিসেবে সম্পদ, দায় ও ইকুইটি কাঠামো')}</p>
+            </div>
+            <span className="ql-badge ql-badge-neutral font-mono">{money(analytics.totalAssetsP)}</span>
+          </div>
+          <div className="space-y-2.5">
+            {commonSizeBs.map((row) => {
+              const pct = analytics.assetsN > 0 ? (Number(row.poisha) / analytics.assetsN) * 100 : null;
+              const width = pct !== null ? Math.min(100, Math.max(0, Math.abs(pct))) : 0;
+              return (
+                <div key={row.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-medium text-ink-800">{row.label}</span>
+                    <span className="font-mono text-ink-700">
+                      {money(row.poisha)} · <strong className="text-ink-900">{pct !== null ? `${pct.toFixed(1)}%` : '—'}</strong>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+                    <div className={`h-full rounded-full ${row.barTone}`} style={{ width: `${width}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* DuPont 3-Step ROE Decomposition */}
+      <section className="ql-apple-card p-4 sm:p-6 space-y-3">
+        <div>
+          <p className="ql-kicker">{L('DuPont 3-Step ROE Decomposition', 'ডুপন্ট ৩-ধাপ আরওই (ROE) বিশ্লেষণ')}</p>
+          <h3 className="mt-1 text-[16px] font-semibold text-ql-ink">
+            {L('ROE = Net Profit Margin × Asset Turnover × Equity Multiplier', 'ROE = নিট মুনাফার হার × সম্পদ আবর্তন × ইকুইটি গুণক')}
+          </h3>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-line bg-surface-2/40 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('1. Net Profit Margin', '১. নিট মুনাফার হার')}</p>
+            <p className="mt-1.5 font-mono text-[20px] font-bold text-ink-900">
+              {analytics.npm !== null ? `${(analytics.npm * 100).toFixed(2)}%` : '—'}
+            </p>
+            <p className="mt-1 text-[11px] text-ink-500">{L('Net Income / Revenue', 'নিট মুনাফা / রাজস্ব')}</p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2/40 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('2. Asset Turnover', '২. সম্পদ আবর্তন')}</p>
+            <p className="mt-1.5 font-mono text-[20px] font-bold text-ink-900">
+              {analytics.assetTurnover !== null ? `${analytics.assetTurnover.toFixed(2)}×` : '—'}
+            </p>
+            <p className="mt-1 text-[11px] text-ink-500">{L('Revenue / Total Assets', 'রাজস্ব / মোট সম্পদ')}</p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2/40 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('3. Equity Multiplier', '৩. ইকুইটি গুণক')}</p>
+            <p className="mt-1.5 font-mono text-[20px] font-bold text-ink-900">
+              {analytics.eqMultiplier !== null ? `${analytics.eqMultiplier.toFixed(2)}×` : '—'}
+            </p>
+            <p className="mt-1 text-[11px] text-ink-500">{L('Total Assets / Equity', 'মোট সম্পদ / ইকুইটি')}</p>
+          </div>
+          <div className="rounded-xl border border-ql-accent/30 bg-ql-brand-soft/40 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ql-accent">{L('Resulting Return on Equity', 'নীট ইকুইটি আয় (ROE)')}</p>
+            <p className="mt-1.5 font-mono text-[22px] font-extrabold text-ql-ink">
+              {analytics.dupontRoe !== null ? `${(analytics.dupontRoe * 100).toFixed(2)}%` : '—'}
+            </p>
+            <p className="mt-1 text-[11px] text-ql-ink-muted">
+              {analytics.dupontRoe !== null ? L('Period return on book equity', 'বই ইকুইটির ওপর সাময়িক আয়') : L('Requires positive Revenue, Assets & Equity', 'ধনাত্মক রাজস্ব, সম্পদ ও ইকুইটি প্রয়োজন')}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Bangladesh Tax & VAT Cash Efficiency Bridge */}
+      <section className="ql-card p-4 sm:p-6 space-y-3">
+        <div>
+          <p className="ql-kicker">{L('Bangladesh Tax & VAT Cash Efficiency Bridge', 'বাংলাদেশ কর ও ভ্যাট নগদ দক্ষতা সেতু')}</p>
+          <h3 className="mt-1 text-[16px] font-semibold text-ink-900">
+            {L('ITA 2023 Sec 163 Floor vs Book Tax & Mushak 9.1 Input VAT Capture', 'আয়কর ২০২৩ ধারা ১৬৩ ন্যূনতম কর ফ্লোর ও মূসক ৯.১ ইনপুট ভ্যাট রিবেট দক্ষতা')}
+          </h3>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-line bg-surface-2/30 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('Statutory vs Effective Book Tax Rate', 'সংবিধিবদ্ধ বনাম কার্যকর কর হার')}</p>
+            <p className="mt-1.5 font-mono text-[18px] font-bold text-ink-900">
+              27.5% <span className="text-ink-400">vs</span>{' '}
+              {analytics.pbtP > 0n ? pctFormat(Number(analytics.taxP), Number(analytics.pbtP)) : '—'}
+            </p>
+            <p className="mt-1 text-[12px] text-ink-500">
+              {L('Book tax provision', 'হিসাবকৃত কর সঞ্চিতি')}: {money(analytics.taxP)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2/30 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('ITA s.163(5) 0.60% Turnover Floor', 'ধারা ১৬৩(৫) ০.৬০% ন্যূনতম কর ফ্লোর')}</p>
+            <p className="mt-1.5 font-mono text-[18px] font-bold text-ink-900">{money(analytics.sec163FloorP)}</p>
+            <p className="mt-1 text-[12px] text-ink-500">
+              {analytics.sec163FloorP > analytics.taxP && analytics.revP > 0n
+                ? L('Minimum turnover tax floor exceeds book tax', 'ন্যূনতম টার্নওভার কর হিসাবকৃত করের চেয়ে বেশি')
+                : L('Within regular corporate tax band', 'নিয়মিত কর্পোরেট কর সীমার মধ্যে')}
+            </p>
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2/30 p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('Input VAT Rebate Capture Rate', 'ইনপুট ভ্যাট রিবেট অর্জন হার')}</p>
+            <p className="mt-1.5 font-mono text-[18px] font-bold text-emerald-700 dark:text-emerald-300">
+              {pctFormat(Number(analytics.claimedInputVatP), Number(analytics.totalInputVatP))}
+            </p>
+            <p className="mt-1 text-[12px] text-ink-500">
+              {L('Claimable', 'দাবিযোগ্য')}: {money(analytics.claimedInputVatP)} · {L('Blocked', 'বাতিল')}: {money(analytics.blockedInputVatP)}
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
 }

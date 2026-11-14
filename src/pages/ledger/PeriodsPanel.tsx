@@ -3,6 +3,7 @@ import { Lock, LockOpen, ShieldCheck } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type { FiscalPeriod } from '../../setup/api';
 import { closeApi } from '../../close/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
@@ -35,8 +36,8 @@ export function PeriodsPanel({
   const reopen = async (period: FiscalPeriod): Promise<void> => {
     const reason = window.prompt(
       L(
-        `Enter the reason to reopen period ${period.code}. This is stored in the audit log and the prior close run is marked REOPENED.`,
-        `${period.code} হিসাবকাল পুনরায় খোলার কারণ লিখুন। এটি অডিট লগে সংরক্ষিত হবে এবং পূর্ববর্তী সমাপনী রান REOPENED হবে।`,
+        `Enter the reason to reopen period ${period.code}. This note is saved with your close history so reviewers know why the period reopened.`,
+        `${period.code} হিসাবকাল পুনরায় খোলার কারণ লিখুন। এই নোটটি আপনার সমাপনী ইতিহাসে সংরক্ষিত থাকবে যাতে পর্যালোচকরা কারণটি জানতে পারেন।`,
       ),
     );
     if (reason === null) return;
@@ -56,7 +57,7 @@ export function PeriodsPanel({
     setError(null);
     try {
       await closeApi.reopen(companyId, period.id, reason.trim());
-      await onChanged(L(`Period ${period.code} is now OPEN.`, `হিসাবকাল ${period.code} এখন OPEN।`));
+      await onChanged(L(`Period ${period.code} is now open for postings.`, `হিসাবকাল ${period.code} এখন পোস্টিংয়ের জন্য খোলা হয়েছে।`));
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -74,8 +75,8 @@ export function PeriodsPanel({
           </h2>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'Posting is accepted only in an OPEN period and only when a configured period covers the date. Closing and locking are performed by the controlled close workflow on the Close & controls page; only a permissioned reopen is available here.',
-              'শুধুমাত্র OPEN মেয়াদে এবং নির্ধারিত মেয়াদে পোস্টিং গ্রহণ করা হয়। বন্ধ ও লক করা হয় সমাপনী ও নিয়ন্ত্রণ পৃষ্ঠার নিয়ন্ত্রিত সমাপনী কার্যপ্রবাহে; এখানে শুধু অনুমতিসাপেক্ষ পুনরায় খোলা আছে।',
+              'Journals post smoothly into open periods matching the entry date. Closing and locking are handled through the Month-End Close checklist; authorized team members can reopen a period here when needed.',
+              'খোলা হিসাবকালে তারিখের সাথে মিল রেখে জার্নাল পোস্ট হয়। মাস-শেষ সমাপনী চেকলিস্টের মাধ্যমে হিসাবকাল বন্ধ ও লক করা হয়; প্রয়োজনে অনুমোদিত সদস্য এখান থেকে পুনরায় খুলতে পারেন।',
             )}
           </p>
         </div>
@@ -89,7 +90,7 @@ export function PeriodsPanel({
       {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
       {!canManage ? (
         <div className="mt-4">
-          <Notice message={L('Your role cannot change period status.', 'আপনার ভূমিকা হিসাবকালের স্ট্যাটাস পরিবর্তন করতে পারে না।')} tone="warning" />
+          <Notice message={L('View-only access — you can review fiscal periods here; opening or closing periods requires manager approval.', 'শুধুমাত্র দেখার অনুমতি — আপনি এখানে হিসাবকাল পর্যালোচনা করতে পারবেন; হিসাবকাল খোলা বা বন্ধ করতে অনুমোদন প্রয়োজন।')} tone="info" />
         </div>
       ) : null}
 
@@ -114,7 +115,7 @@ export function PeriodsPanel({
                 <td>
                   <span className={`ql-badge ${PERIOD_TONE[period.status] ?? 'ql-badge-neutral'}`}>
                     {period.status === 'LOCKED' ? <Lock size={11} /> : period.status === 'OPEN' ? <LockOpen size={11} /> : null}
-                    {period.status}
+                    {humanizeEnumLabel(period.status, locale)}
                   </span>
                   {period.reopenedReason ? <span className="ml-2 text-[12px] text-ink-400">{period.reopenedReason}</span> : null}
                 </td>

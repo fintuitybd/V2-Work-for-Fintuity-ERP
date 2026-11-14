@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, CircleSlash, Clock3, FileQuestion, ShieldCheck } from 'lucide-react';
+import type { Locale } from '../../core/i18n';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 
 export const BANK_INPUT = 'ql-input min-h-11 w-full text-[14px]';
 export const BANK_SELECT = 'ql-select min-h-11 w-full text-[14px]';
@@ -28,52 +30,53 @@ export function formatDate(value: string | null): string {
   }).format(parsed);
 }
 
-export function statusChip(status: string): ReactNode {
+export function statusChip(status: string, locale: Locale = 'en-BD'): ReactNode {
+  const label = humanizeEnumLabel(status, locale);
   if (status === 'MATCHED' || status === 'POSTED' || status === 'REVIEWED' || status === 'ACTIVE' || status === 'IMPORTED') {
     return (
       <span className="ql-badge ql-badge-success">
-        <CheckCircle2 size={12} /> {status.replaceAll('_', ' ')}
+        <CheckCircle2 size={12} /> {label}
       </span>
     );
   }
   if (status === 'PARTIALLY_MATCHED' || status === 'PREPARED' || status === 'SUBMITTED') {
     return (
       <span className="ql-badge ql-badge-warn">
-        <Clock3 size={12} /> {status.replaceAll('_', ' ')}
+        <Clock3 size={12} /> {label}
       </span>
     );
   }
   if (status === 'LOCKED' || status === 'REVERSED' || status === 'REJECTED' || status === 'INACTIVE' || status === 'EXCLUDED') {
     return (
       <span className="ql-badge ql-badge-danger">
-        <CircleSlash size={12} /> {status.replaceAll('_', ' ')}
+        <CircleSlash size={12} /> {label}
       </span>
     );
   }
   if (status === 'CATEGORIZED') {
     return (
       <span className="ql-badge ql-badge-warn">
-        <FileQuestion size={12} /> {status}
+        <FileQuestion size={12} /> {label}
       </span>
     );
   }
   if (status === 'UNMATCHED' || status === 'DRAFT') {
     return (
       <span className="ql-badge ql-badge-danger">
-        <AlertTriangle size={12} /> {status}
+        <AlertTriangle size={12} /> {label}
       </span>
     );
   }
   if (status === 'PARTIAL') {
     return (
       <span className="ql-badge ql-badge-warn">
-        <AlertTriangle size={12} /> {status}
+        <AlertTriangle size={12} /> {label}
       </span>
     );
   }
   return (
     <span className="ql-badge ql-badge-neutral">
-      <ShieldCheck size={12} /> {status.replaceAll('_', ' ')}
+      <ShieldCheck size={12} /> {label}
     </span>
   );
 }

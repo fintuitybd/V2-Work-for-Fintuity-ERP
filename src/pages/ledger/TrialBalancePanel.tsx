@@ -5,6 +5,7 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod } from '../../setup/api';
 import { ledgerApi, type TrialBalance, type TrialBalanceDrill } from '../../ledger/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, poishaToBdtString } from './ledgerUi';
 
 function Amount({ value }: { value: string }) {
@@ -94,7 +95,7 @@ export function TrialBalancePanel({
             <select value={periodId} onChange={(event) => setPeriodId(event.target.value)} className="ql-select min-h-11 text-[13px]">
               {periods.map((period) => (
                 <option key={period.id} value={period.id}>
-                  {period.code} — {period.status}
+                  {period.code} — {humanizeEnumLabel(period.status, locale)}
                 </option>
               ))}
             </select>
@@ -158,7 +159,7 @@ export function TrialBalancePanel({
                         <button type="button" onClick={() => void openDrill(row.accountId)} className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline">
                           {row.accountNameEn}
                         </button>
-                        <span className="ml-2 text-[12px] uppercase tracking-[0.04em] text-ink-400">{row.accountType}</span>
+                        <span className="ml-2 text-[12px] tracking-[0.02em] text-ink-400">{humanizeEnumLabel(row.accountType, locale)}</span>
                       </td>
                       <td className="text-right"><Amount value={row.openingDebitPoisha} /></td>
                       <td className="text-right"><Amount value={row.openingCreditPoisha} /></td>

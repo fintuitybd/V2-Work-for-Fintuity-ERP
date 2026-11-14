@@ -10,6 +10,7 @@ import {
   type RecurringTemplate,
 } from '../../ledger/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, PoishaText } from './ledgerUi';
 
 export function RecurringJournalsPanel({
@@ -406,7 +407,7 @@ export function RecurringJournalsPanel({
                       </td>
                       <td>
                         <span className="ql-badge ql-badge-neutral">{kindLabel(item.scheduleKind)}</span>
-                        <div className="mt-0.5 text-[11.5px] text-ql-ink-muted">{item.frequency}</div>
+                        <div className="mt-0.5 text-[11.5px] text-ql-ink-muted">{humanizeEnumLabel(item.frequency, locale)}</div>
                       </td>
                       <td className="text-[12px]">
                         <div className="font-medium text-ql-ink">
@@ -444,7 +445,7 @@ export function RecurringJournalsPanel({
                             <CheckCircle2 size={12} /> {L('Completed', 'সম্পন্ন')}
                           </span>
                         ) : (
-                          <span className="ql-badge ql-badge-neutral">{item.status}</span>
+                          <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(item.status, locale)}</span>
                         )}
                       </td>
                       <td className="text-right">

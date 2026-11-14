@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRightLeft, CheckCircle2, Plus, WalletCards } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { purchaseApi, type OpenBill, type SupplierAdvance } from '../../purchases/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
@@ -451,7 +452,7 @@ export function SupplierAdvancesPanel({
                           <CheckCircle2 size={12} /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
                         </span>
                       ) : (
-                        <span className="ql-badge ql-badge-neutral">{adv.status}</span>
+                        <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(adv.status, locale)}</span>
                       )}
                     </td>
                     <td className="text-right">

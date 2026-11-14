@@ -1,24 +1,26 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, FileCheck2, Loader2, Plus, Send, ShieldAlert } from 'lucide-react';
-import { localized } from '../../core/i18n';
+import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { bankingApi, type PdcCheque, type PdcStatus } from '../../banking/api';
 import type { Party } from '../../masters/api';
 import type { BankAccount, SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate } from './bankingUi';
 
-function pdcBadge(status: PdcStatus) {
+function pdcBadge(status: PdcStatus, locale: Locale) {
+  const label = humanizeEnumLabel(status, locale);
   switch (status) {
     case 'CLEARED':
-      return <span className="ql-badge ql-badge-success">{status}</span>;
+      return <span className="ql-badge ql-badge-success">{label}</span>;
     case 'BOUNCED':
     case 'CANCELLED':
-      return <span className="ql-badge ql-badge-danger">{status}</span>;
+      return <span className="ql-badge ql-badge-danger">{label}</span>;
     case 'DEPOSITED_IN_CLEARING':
-      return <span className="ql-badge ql-badge-brand">{status}</span>;
+      return <span className="ql-badge ql-badge-brand">{label}</span>;
     default:
-      return <span className="ql-badge ql-badge-warning">{status}</span>;
+      return <span className="ql-badge ql-badge-warning">{label}</span>;
   }
 }
 
@@ -445,7 +447,7 @@ export function PdcChequesPanel({
                     </td>
                     <td className="px-3 py-2.5">
                       <span className={`ql-badge ${chq.direction === 'INBOUND' ? 'ql-badge-brand' : 'ql-badge-neutral'}`}>
-                        {chq.direction}
+                        {chq.direction === 'INBOUND' ? L('Received', 'প্রাপ্ত') : chq.direction === 'OUTBOUND' ? L('Issued', 'প্রদত্ত') : humanizeEnumLabel(chq.direction, locale)}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 font-medium text-ink-900">{chq.partyName}</td>
@@ -459,7 +461,7 @@ export function PdcChequesPanel({
                       {chq.amountBdt}
                     </td>
                     <td className="px-3 py-2.5">
-                      {pdcBadge(chq.status)}
+                      {pdcBadge(chq.status, locale)}
                       {chq.bounceReason ? (
                         <span className="mt-1 block text-[11px] text-rose-600">{chq.bounceReason}</span>
                       ) : null}
@@ -504,7 +506,7 @@ export function PdcChequesPanel({
                         </div>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[11px] text-ink-400">
-                          <FileCheck2 size={12} /> {chq.status}
+                          <FileCheck2 size={12} /> {humanizeEnumLabel(chq.status, locale)}
                         </span>
                       )}
                     </td>

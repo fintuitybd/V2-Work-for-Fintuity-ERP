@@ -100,8 +100,8 @@ export default function AccountPage() {
     } catch {
       setError(
         L(
-          'The server session could not be revoked. Check the connection and try again; do not leave this device unattended.',
-          'সার্ভার সেশন বাতিল করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন; এই ডিভাইসটি অরক্ষিত রেখে যাবেন না।',
+          'This session could not be signed out. Check your connection and try again, or avoid leaving this device unattended.',
+          'এই সেশনটি সাইন আউট করা যায়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন এবং এই ডিভাইসটি অরক্ষিত রাখবেন না।',
         ),
       );
     }
@@ -184,14 +184,14 @@ export default function AccountPage() {
         <div className="ql-card-header flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-[17px] font-semibold text-ink-900"><MonitorSmartphone size={17} /> {L('Active sessions', 'সক্রিয় সেশন')}</h3>
-            <p className="mt-0.5 text-[13px] text-ink-500">{L('Sessions are server-side records. Revoking one takes effect immediately.', 'সেশন সার্ভারে সংরক্ষিত। বাতিল করলে সাথে সাথে কার্যকর হয়।')}</p>
+            <p className="mt-0.5 text-[13px] text-ink-500">{L('Active sessions sync across your devices. Signing one out takes effect right away.', 'সক্রিয় সেশন আপনার ডিভাইসজুড়ে সিঙ্ক থাকে। একটি সাইন আউট করলে সাথে সাথে কার্যকর হয়।')}</p>
           </div>
           <button type="button" onClick={() => void loadSessions()} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
             {loadingSessions ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} {L('Refresh', 'রিফ্রেশ')}
           </button>
         </div>
         {auth.demoMode ? (
-          <p className="px-4 py-6 text-[14px] text-ink-500">{L('Session management is available only with the real identity service.', 'সেশন পরিচালনা শুধুমাত্র বাস্তব পরিচয় সেবায় উপলব্ধ।')}</p>
+          <p className="px-4 py-6 text-[14px] text-ink-500">{L('Session management is available when signed in to a live workspace.', 'লাইভ ওয়ার্কস্পেসে সাইন ইন করা থাকলে সেশন পরিচালনা ব্যবহার করা যায়।')}</p>
         ) : sessions.length === 0 && !loadingSessions ? (
           <p className="px-4 py-6 text-[14px] text-ink-500">{L('No sessions found.', 'কোনো সেশন পাওয়া যায়নি।')}</p>
         ) : (

@@ -47,14 +47,14 @@ export default function LoginPage() {
   return (
     <AuthLayout
       ui={ui}
-      title={ui.L('Sign in to Fintuity Accounting Suite', 'ফিনটুইটি অ্যাকাউন্টিং স্যুটে সাইন ইন')}
+      title={ui.L('Welcome back to Fintuity', 'ফিনটুইটিতে স্বাগতম')}
       subtitle={ui.L(
-        'Use the email address your organisation invited. Access is limited to the companies assigned to you.',
-        'আপনার প্রতিষ্ঠানের আমন্ত্রিত ইমেইল ব্যবহার করুন। শুধুমাত্র আপনার নির্ধারিত কোম্পানিগুলোতে প্রবেশাধিকার থাকবে।',
+        'Sign in with your work email to open your company workspace.',
+        'আপনার কোম্পানির কার্যস্থানে প্রবেশ করতে কাজের ইমেইল দিয়ে সাইন ইন করুন।',
       )}
       footer={
         <span>
-          {ui.L('New to Fintuity Accounting Suite? Ask an organisation owner to invite you.', 'ফিনটুইটি অ্যাকাউন্টিং স্যুটে নতুন? প্রতিষ্ঠানের মালিককে আমন্ত্রণ পাঠাতে বলুন।')}
+          {ui.L('Need an account? Ask your company owner or finance admin for an invite.', 'অ্যাকাউন্ট প্রয়োজন? আমন্ত্রণের জন্য কোম্পানির মালিক বা অ্যাডমিনকে বলুন।')}
         </span>
       }
     >
@@ -103,7 +103,7 @@ export default function LoginPage() {
             {ui.L('Forgot password?', 'পাসওয়ার্ড ভুলে গেছেন?')}
           </Link>
           <span className="flex items-center gap-1 text-[12px] text-ql-ink-subtle">
-            <ShieldCheck size={13} /> {ui.L('Server-verified session', 'সার্ভার-যাচাইকৃত সেশন')}
+            <ShieldCheck size={13} /> {ui.L('Protected session', 'সুরক্ষিত সেশন')}
           </span>
         </div>
 

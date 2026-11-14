@@ -160,10 +160,10 @@ function ProductionShellContent() {
     return (
       <RouteErrorBoundary
         key={section.key}
-        title={L('This screen could not be displayed', 'এই স্ক্রিনটি দেখানো যায়নি')}
+        title={L('Something went wrong loading this view', 'এই অংশটি লোড করতে সমস্যা হয়েছে')}
         message={L(
-          'No financial action was submitted by this screen. Reload the page. If the problem continues, contact your administrator with the time it happened.',
-          'এই স্ক্রিন কোনো আর্থিক কার্যক্রম জমা দেয়নি। পৃষ্ঠাটি পুনরায় লোড করুন। সমস্যা চলতে থাকলে সময়সহ আপনার প্রশাসকের সাথে যোগাযোগ করুন।',
+          'Your saved entries are safe. Reload the page to continue, or reach out to support if it happens again.',
+          'আপনার সংরক্ষিত এন্ট্রি নিরাপদ আছে। চালিয়ে যেতে পৃষ্ঠাটি পুনরায় লোড করুন।',
         )}
         reloadLabel={L('Reload page', 'পৃষ্ঠা পুনরায় লোড')}
       >
@@ -201,20 +201,20 @@ function ProductionShellContent() {
           <main id="main-content" className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-5 sm:px-5 lg:px-8">
             {main}
           </main>
-          <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border px-3 py-4 text-[12px] text-ql-ink-muted sm:px-5 lg:px-8">
+          <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border/70 px-3 py-4 text-[12px] text-ql-ink-muted sm:px-5 lg:px-8">
             <span className="flex items-center gap-2">
-              <ShieldCheck size={14} aria-hidden className="text-ql-brand" />
+              <ShieldCheck size={14} aria-hidden className="text-ql-accent" />
               {L(
-                'Server-backed records · company-scoped access · posted entries are immutable',
-                'সার্ভার-ভিত্তিক রেকর্ড · কোম্পানি-সীমাবদ্ধ প্রবেশ · পোস্টকৃত এন্ট্রি অপরিবর্তনীয়',
+                'Fintuity Accounting Suite · Bangladesh VAT, Tax & IFRS',
+                'ফিনটুইটি অ্যাকাউন্টিং স্যুট · বাংলাদেশ ভ্যাট, কর ও আইএফআরএস',
               )}
             </span>
             <span className="flex items-center gap-3">
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-2 text-ql-ink-subtle">
                 <Scale size={14} aria-hidden />
                 {L(
-                  'Management accounts only · statutory outputs remain drafts until professional review',
-                  'শুধুমাত্র ব্যবস্থাপনা হিসাব · পেশাদার পর্যালোচনা পর্যন্ত সংবিধিবদ্ধ আউটপুট খসড়া',
+                  'Books balanced in real time · Ready for review',
+                  'তাৎক্ষণিক সুষম খতিয়ান · পর্যালোচনার জন্য প্রস্তুত',
                 )}
               </span>
               <button

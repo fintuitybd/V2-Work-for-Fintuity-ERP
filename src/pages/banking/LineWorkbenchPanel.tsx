@@ -13,6 +13,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type { BankGlRequest, BankMatchType, BankStatementLine, BankStatementMatch, MatchCandidate } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
 import type { Party } from '../../masters/api';
@@ -432,7 +433,7 @@ export function LineWorkbenchPanel({
     if (!selectedLine) return;
     if (
       !window.confirm(
-        'Post this fee journal once?\n\nA second fee posting for the same statement line is blocked. The fee is posted as Dr expense / Cr bank and is not automatically matched.',
+        'Post this fee journal entry now?\n\nEach statement line allows one fee entry (debit fee expense, credit bank). You can review it anytime alongside your bank line.',
       )
     ) {
       return;
@@ -453,7 +454,7 @@ export function LineWorkbenchPanel({
         newKey('bank-fee'),
       );
       setFeePosting(response.posting);
-      setNotice(`Fee ${response.posting.amountBdt} BDT posted as journal ${response.posting.journalNumber ?? ''}. A duplicate fee posting is blocked.`);
+      setNotice(`Fee ${response.posting.amountBdt} BDT posted as journal ${response.posting.journalNumber ?? ''}. Duplicate postings are automatically prevented.`);
       await loadDetail();
       onChanged();
     } catch (caught) {
@@ -475,7 +476,7 @@ export function LineWorkbenchPanel({
             <p className="ql-kicker">Statement queue</p>
             <h2 className="mt-1 text-[20px] font-semibold text-ink-900">{bank.name}</h2>
             <p className="mt-1 text-[12px] text-ink-500">
-              {bank.glAccountCode} · {bank.kind} · {bank.provider ?? '—'} · {bank.maskedNumber ?? '—'}
+              {bank.glAccountCode} · {humanizeEnumLabel(bank.kind)} · {bank.provider ?? '—'} · {bank.maskedNumber ?? '—'}
             </p>
           </div>
           <button type="button" onClick={() => void loadLines()} disabled={loading} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">
@@ -596,7 +597,7 @@ export function LineWorkbenchPanel({
 
             {openGlRequest ? (
               <Notice
-                message={`Create-GL request ${openGlRequest.status.toLowerCase()} for ${openGlRequest.amountBdt} BDT. Manual matching is blocked until it is approved or cancelled.`}
+                message={`Journal request is ${humanizeEnumLabel(openGlRequest.status).toLowerCase()} for ${openGlRequest.amountBdt} BDT. Manual matching resumes once it is approved or cancelled.`}
                 tone="warning"
               />
             ) : null}
@@ -634,7 +635,7 @@ export function LineWorkbenchPanel({
                         />
                         <span className="min-w-0">
                           <span className="block font-mono text-[13px] font-semibold text-ink-900">
-                            {candidate.journalNumber ?? candidate.journalId.slice(0, 8)} · {candidate.sourceModule}
+                            {candidate.journalNumber ?? candidate.journalId.slice(0, 8)} · {humanizeEnumLabel(candidate.sourceModule)}
                           </span>
                           <span className="mt-0.5 block truncate text-[12px] text-ink-500">{candidate.narration}</span>
                           <span className="mt-1 block text-[12px] leading-relaxed text-ink-500">{candidate.reason}</span>
@@ -700,12 +701,12 @@ export function LineWorkbenchPanel({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono text-[13px] font-semibold text-ink-900">{match.journalNumber ?? match.journalId}</span>
                         <span className="flex items-center gap-2">
-                          <span className="ql-badge ql-badge-neutral">{match.matchType}</span>
+                          <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(match.matchType)}</span>
                           {statusChip(match.status)}
                         </span>
                       </div>
                       <p className="mt-1 text-[12px] text-ink-500">
-                        {match.amountBdt} BDT · score {match.matchScore} · {match.journalSourceModule}
+                        {match.amountBdt} BDT · score {match.matchScore} · {humanizeEnumLabel(match.journalSourceModule)}
                         {match.journalSourceDocRef ? ` · ${match.journalSourceDocRef}` : ''} · {match.matchedByName} · {formatDate(match.matchedAt)}
                       </p>
                       <p className="mt-1 text-[12px] leading-relaxed text-ink-500">{match.reason}</p>

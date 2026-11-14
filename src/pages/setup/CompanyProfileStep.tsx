@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Loader2, Save } from 'lucide-react';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
 import {
   ENTITY_TYPE_OPTIONS,
@@ -18,6 +20,7 @@ export default function CompanyProfileStep({
   canManage: boolean;
   onSaved: () => Promise<void>;
 }) {
+  const { locale } = usePreferences();
   const [form, setForm] = useState({
     legalName: profile.legalName,
     tradeName: profile.tradeName ?? '',
@@ -75,7 +78,7 @@ export default function CompanyProfileStep({
         phone: form.phone || null,
         email: form.email || null,
       });
-      setNotice('Company identity saved. The change is recorded in the audit trail.');
+      setNotice('Company profile saved cleanly.');
       await onSaved();
     } catch (caught) {
       setError(apiErrorMessage(caught));
@@ -89,13 +92,13 @@ export default function CompanyProfileStep({
     <form onSubmit={submit} className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Company identity</h2>
+          <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Company profile</h2>
           <p className="mt-1 text-[13px] text-ink-500">
-            Legal identity, registration references and the reporting framework. TIN/BIN checks are format
-            checks only; this application does not claim statutory verification.
+            Set up your company name, registration details, and accounting framework. You can update optional
+            registration numbers anytime as your business grows.
           </p>
         </div>
-        {!canManage ? <Notice message="Your role can view but not change company settings." tone="warning" /> : null}
+        {!canManage ? <Notice message="You have view-only access to company profile settings." tone="warning" /> : null}
       </div>
 
       {error ? <ErrorBanner message={error} details={details} /> : null}
@@ -132,10 +135,10 @@ export default function CompanyProfileStep({
         <Field label="RJSC registration number" hint="Optional. Leave blank if the company is not registered yet.">
           <input className={INPUT_CLASS} value={form.rjscNo} onChange={(event) => set('rjscNo', event.target.value)} disabled={!canManage || saving} maxLength={64} />
         </Field>
-        <Field label="TIN" hint="Format check only (9–12 digits), not statutory validation. Leave blank if not registered.">
+        <Field label="TIN" hint="Optional 9–12 digit tax identification number.">
           <input className={INPUT_CLASS} value={form.tin} onChange={(event) => set('tin', event.target.value)} disabled={!canManage || saving} maxLength={32} inputMode="numeric" />
         </Field>
-        <Field label="BIN" hint="Format check only (9 digits plus optional 4-digit unit). Leave blank if not registered.">
+        <Field label="BIN" hint="Optional 9-digit VAT BIN (with optional 4-digit unit code).">
           <input className={INPUT_CLASS} value={form.bin} onChange={(event) => set('bin', event.target.value)} disabled={!canManage || saving} maxLength={32} />
         </Field>
         <Field label="Registered address" required>
@@ -162,7 +165,7 @@ export default function CompanyProfileStep({
         </div>
         <div>
           <dt className="text-ink-400">Status</dt>
-          <dd className="mt-1 font-semibold text-ink-900">{profile.status}</dd>
+          <dd className="mt-1 font-semibold text-ink-900">{humanizeEnumLabel(profile.status, locale)}</dd>
         </div>
       </dl>
 

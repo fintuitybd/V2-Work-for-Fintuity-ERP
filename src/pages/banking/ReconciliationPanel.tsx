@@ -6,6 +6,7 @@ import { bankingApi } from '../../banking/api';
 import type { FiscalPeriod } from '../../setup/api';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { InstitutionalVoucherModal } from '../../components/print/InstitutionalVoucherModal';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, statusChip } from './bankingUi';
 
@@ -160,7 +161,7 @@ export function ReconciliationPanel({
   };
 
   const periodOptions = useMemo(
-    () => periods.map((period) => ({ value: period.id, label: `${period.code} — ${period.label} (${period.status})` })),
+    () => periods.map((period) => ({ value: period.id, label: `${period.code} — ${period.label} (${humanizeEnumLabel(period.status)})` })),
     [periods],
   );
 
@@ -171,11 +172,11 @@ export function ReconciliationPanel({
       <section className="ql-card p-4 sm:p-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="ql-kicker">Account and period control</p>
+            <p className="ql-kicker">Monthly reconciliation</p>
             <h2 className="mt-1 text-[20px] font-semibold text-ink-900">{bankName}</h2>
             <p className="mt-1 text-[13px] leading-relaxed text-ink-500">
-              A reconciliation is prepared from imported statement lines and posted GL movement. The preparer and reviewer must be
-              different users. Closing the accounting period locks the signed-off reconciliation.
+              Compare your imported statement against general ledger balances, prepare your reconciliation summary, and
+              send it to a teammate to review and finalize for the period.
             </p>
           </div>
           <label className="min-w-[260px] text-[12px] font-semibold text-ink-600">
@@ -202,7 +203,7 @@ export function ReconciliationPanel({
                 <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">Reconciliation</p>
                 <div className="mt-1">{statusChip(reconciliation.status)}</div>
                 <p className="mt-2 text-[12px] text-ink-500">
-                  {reconciliation.periodCode} · {reconciliation.periodStatus}
+                  {reconciliation.periodCode} · {humanizeEnumLabel(reconciliation.periodStatus)}
                 </p>
               </article>
               <article className="rounded-xl border border-line bg-surface-2/50 p-3">
@@ -224,7 +225,7 @@ export function ReconciliationPanel({
                 <p className={`font-money mt-1 text-[16px] font-semibold ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'text-emerald-700' : 'text-rose-700'}`}>
                   {reconciliation.proof.differenceBdt}
                 </p>
-                <p className="mt-1 text-[12px] text-ink-500">{reconciliation.proof.differenceBasis.replaceAll('_', ' ').toLowerCase()}</p>
+                <p className="mt-1 text-[12px] text-ink-500">{humanizeEnumLabel(reconciliation.proof.differenceBasis)}</p>
               </article>
             </div>
 
@@ -378,7 +379,7 @@ export function ReconciliationPanel({
             {
               labelEn: 'Accounting Period',
               labelBn: 'হিসাবকাল',
-              value: `${reconciliation?.periodCode ?? selectedPeriod?.code ?? '—'} (${reconciliation?.periodStatus ?? selectedPeriod?.status ?? 'OPEN'})`,
+              value: `${reconciliation?.periodCode ?? selectedPeriod?.code ?? '—'} (${humanizeEnumLabel(reconciliation?.periodStatus ?? selectedPeriod?.status ?? 'OPEN')})`,
             },
             {
               labelEn: 'Statement Matching',

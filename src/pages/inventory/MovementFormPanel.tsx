@@ -119,8 +119,8 @@ export function MovementFormPanel({
       form.allowNegativeStock &&
       !window.confirm(
         L(
-          'Allow this specific command to take stock below zero? The exception and its reason will be stored on the movement and audited. The business default is to block negative stock.',
-          'এই নির্দিষ্ট কমান্ডে স্টক শূন্যের নিচে নামতে দেবেন? ব্যতিক্রম ও কারণ মুভমেন্টে সংরক্ষিত ও অডিট হবে। ব্যবসার ডিফল্ট নিয়ম নেতিবাচক স্টক ব্লক করা।',
+          'Allow this movement to take stock below zero? The exception and its reason will be saved with the entry for your audit trail. By default, stock stays protected from going negative.',
+          'এই মুভমেন্টে স্টক শূন্যের নিচে নামতে দেবেন? ব্যতিক্রম ও কারণটি অডিট ট্রেইলের জন্য এন্ট্রিতে সংরক্ষিত থাকবে। সাধারণত স্টক নেতিবাচক হওয়া থেকে সুরক্ষিত থাকে।',
         ),
       )
     ) {
@@ -171,8 +171,8 @@ export function MovementFormPanel({
             <h2 className="text-[19px] font-semibold text-ink-900">{L('Record a stock movement', 'স্টক মুভমেন্ট রেকর্ড করুন')}</h2>
             <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
               {L(
-                'Every command is atomic, idempotent and carries an actor, source and timestamp. Stock history is immutable; corrections use reversal or adjustment.',
-                'প্রতিটি কমান্ড পারমাণবিক, ইডেম্পোটেন্ট এবং কর্তা, উৎস ও সময়সহ। স্টক ইতিহাস অপরিবর্তনীয়; সংশোধন রিভার্সাল বা সমন্বয়ে হয়।',
+                'Each stock entry records who posted it, when, and its source document alongside the accounting journal. Past entries stay preserved in history—if something needs correcting, post a reversal or adjustment.',
+                'প্রতিটি স্টক এন্ট্রি হিসাবরক্ষণ জার্নালের পাশাপাশি কে, কখন এবং কোন উৎসে পোস্ট করেছেন তা সংরক্ষণ করে। পূর্বের এন্ট্রি ইতিহাসে সুরক্ষিত থাকে—সংশোধনের প্রয়োজন হলে রিভার্সাল বা সমন্বয় এন্ট্রি পোস্ট করুন।',
               )}
             </p>
           </div>
@@ -266,9 +266,9 @@ export function MovementFormPanel({
             <label className="flex items-start gap-2 text-[13px] font-medium text-amber-900 dark:text-amber-200">
               <input type="checkbox" className="mt-0.5" checked={form.allowNegativeStock} onChange={(event) => setForm({ ...form, allowNegativeStock: event.target.checked })} />
               <span>
-                {L('Allow negative stock for this command', 'এই কমান্ডের জন্য নেতিবাচক স্টক অনুমোদন')}
+                {L('Allow negative stock for this entry', 'এই এন্ট্রির জন্য নেতিবাচক স্টক অনুমোদন')}
                 <span className="mt-1 block text-[12px] font-normal leading-relaxed">
-                  {L('Only works with OVERRIDE_NEGATIVE_STOCK and a reason. The exception is recorded on the movement and audited.', 'শুধু OVERRIDE_NEGATIVE_STOCK ও কারণসহ কাজ করে। ব্যতিক্রমটি মুভমেন্টে ও অডিটে রেকর্ড হয়।')}
+                  {L('Available with controller override permission and a clear reason. The exception is saved on the entry for review.', 'নিয়ন্ত্রক ব্যতিক্রম অনুমতি ও স্পষ্ট কারণসহ এটি ব্যবহার করা যায়। ব্যতিক্রমটি পর্যালোচনার জন্য এন্ট্রিতে সংরক্ষিত থাকে।')}
                 </span>
               </span>
             </label>
@@ -297,7 +297,7 @@ export function MovementFormPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-emerald-800 dark:text-emerald-200">
               <CircleCheck size={16} />
-              {result.replayed ? L('Replayed original command', 'মূল কমান্ড পুনরায় দেখানো হয়েছে') : L('Movement recorded', 'মুভমেন্ট রেকর্ড হয়েছে')}
+              {result.replayed ? L('Existing movement shown (duplicate submit prevented)', 'বিদ্যমান মুভমেন্ট দেখানো হয়েছে (ডুপ্লিকেট এন্ট্রি এড়ানো হয়েছে)') : L('Movement recorded', 'মুভমেন্ট রেকর্ড হয়েছে')}
             </h3>
             <button type="button" onClick={() => setResult(null)} className="rounded-lg border border-line bg-surface px-2 py-1 text-[12px] font-semibold text-ink-700">{L('Dismiss', 'বন্ধ')}</button>
           </div>

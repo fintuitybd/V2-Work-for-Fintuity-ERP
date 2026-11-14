@@ -8,7 +8,8 @@ import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
-import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
+import { localized } from '../../core/i18n';
+import { humanizeEnumLabel, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
 import {
   EmptyState,
@@ -269,7 +270,13 @@ export function PurchaseDetailPanel({
       setReversalOpen(false);
       setReversalReason('');
       onChanged(result.document);
-      setNotice('Document reversed with a linked journal and stock restoration. The original remains immutable.');
+      setNotice(
+        localized(
+          locale,
+          'Document reversed with a linked reversal journal and stock adjustment.',
+          'সম্পর্কিত রিভার্সাল জার্নাল ও মজুদ সমন্বয়সহ ডকুমেন্ট রিভার্স করা হয়েছে।',
+        ),
+      );
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -399,10 +406,15 @@ export function PurchaseDetailPanel({
 
         {reversalOpen ? (
           <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-[13px] text-rose-800 dark:text-rose-200">
-            <p className="font-semibold">Reverse this posted document?</p>
+            <p className="font-semibold">
+              {localized(locale, 'Reverse this posted document?', 'পোস্টকৃত ডকুমেন্টটি কি রিভার্স করবেন?')}
+            </p>
             <p className="mt-1 leading-relaxed">
-              A linked reversal journal and stock reversal will be posted. Reverse any supplier payments first.
-              The original document remains immutable and a second reversal is rejected.
+              {localized(
+                locale,
+                'A linked reversal journal and stock adjustment will be recorded. Reverse any linked supplier payments first; a posted bill can only be reversed once.',
+                'একটি সম্পর্কিত রিভার্সাল জার্নাল ও মজুদ সমন্বয় তৈরি হবে। কোনো সরবরাহকারী পরিশোধ থাকলে আগে সেটি রিভার্স করুন; একটি বিল একবারই রিভার্স করা যায়।',
+              )}
             </p>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <label className="block">
@@ -437,7 +449,10 @@ export function PurchaseDetailPanel({
       </section>
 
       <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
-        <SectionCard title="Document totals" kicker="Server-calculated and stored">
+        <SectionCard
+          title={localized(locale, 'Document totals', 'ডকুমেন্টের মোট হিসাব')}
+          kicker={localized(locale, 'Statutory tax & payable summary', 'কর ও প্রদেয় সারসংক্ষেপ')}
+        >
           <dl className="grid gap-3 text-[13px] sm:grid-cols-2">
             <div><dt className="text-ink-400">Taxable base</dt><dd className="mt-1 font-mono text-ink-900">{document.subtotalBdt}</dd></div>
             <div><dt className="text-ink-400">VAT</dt><dd className="mt-1 font-mono text-ink-900">{document.vatBdt}</dd></div>
@@ -452,7 +467,10 @@ export function PurchaseDetailPanel({
           </dl>
         </SectionCard>
 
-        <SectionCard title="Tax evidence & facts" kicker="Never auto-generated">
+        <SectionCard
+          title={localized(locale, 'Tax evidence & facts', 'কর প্রমাণ ও নথি')}
+          kicker={localized(locale, 'From supplier invoice & Mushak 6.3', 'সরবরাহকারী চালান ও মূসক ৬.৩ অনুযায়ী')}
+        >
           <dl className="space-y-2 text-[13px]">
             <div className="flex justify-between gap-3"><dt className="text-ink-400">Supplier BIN</dt><dd className="text-right text-ink-800">{document.supplierBin ?? 'Missing'}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-ink-400">Supplier e-TIN</dt><dd className="text-right text-ink-800">{document.supplierTin ?? 'Missing'}{document.supplierTinMissing ? ' (treated missing)' : ''}</dd></div>
@@ -460,8 +478,8 @@ export function PurchaseDetailPanel({
             <div className="flex justify-between gap-3"><dt className="text-ink-400">Mushak 6.3 date</dt><dd className="text-right text-ink-800">{document.supplierMushak63Date ? formatDate(document.supplierMushak63Date) : '—'}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-ink-400">Reverse-charge challan</dt><dd className="text-right text-ink-800">{document.reverseChargeChallanReference ?? 'Not held'}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-ink-400">Attachment reference</dt><dd className="text-right text-ink-800">{document.attachmentReference ?? '—'}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ink-400">Payment method</dt><dd className="text-right text-ink-800">{document.paymentMethod}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ink-400">TDS nature</dt><dd className="text-right text-ink-800">{document.tdsNature.replaceAll('_', ' ')}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-ink-400">Payment method</dt><dd className="text-right text-ink-800">{humanizeEnumLabel(document.paymentMethod, locale)}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-ink-400">TDS nature</dt><dd className="text-right text-ink-800">{humanizeEnumLabel(document.tdsNature, locale)}</dd></div>
           </dl>
         </SectionCard>
       </div>
@@ -490,7 +508,7 @@ export function PurchaseDetailPanel({
                   <td className="px-2 py-2 text-ink-400">{line.lineNo}</td>
                   <td className="px-2 py-2">
                     <p className="font-medium text-ink-900">{line.descriptionEn}</p>
-                    <p className="text-[12px] text-ink-400">{line.taxCategory.replaceAll('_', ' ')}</p>
+                    <p className="text-[12px] text-ink-400">{humanizeEnumLabel(line.taxCategory, locale)}</p>
                   </td>
                   <td className="px-2 py-2 text-ink-700">{line.accountCode} — {line.accountName}</td>
                   <td className="px-2 py-2 text-ink-600">{line.warehouseCode ?? '—'}</td>
@@ -500,7 +518,7 @@ export function PurchaseDetailPanel({
                   <td className="px-2 py-2 text-right font-mono">{line.vatClaimableBdt}</td>
                   <td className="px-2 py-2 text-right font-mono">{line.vatDisallowedBdt}</td>
                   <td className="px-2 py-2 text-right font-mono">{line.costBdt}</td>
-                  <td className="px-2 py-2">{taxStateChip(line.taxDecisionState)}</td>
+                  <td className="px-2 py-2">{taxStateChip(line.taxDecisionState, locale)}</td>
                 </tr>
               ))}
             </tbody>
@@ -516,11 +534,12 @@ export function PurchaseDetailPanel({
             {document.events.map((event) => (
               <li key={event.id} className="rounded-lg border border-line bg-surface-2/30 px-3 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-ink-800">{event.action.replaceAll('_', ' ')}</span>
+                  <span className="font-semibold text-ink-800">{humanizeEnumLabel(event.action, locale)}</span>
                   <span className="text-[12px] text-ink-400">{new Date(event.createdAt).toLocaleString()}</span>
                 </div>
                 <p className="mt-1 text-ink-500">
-                  {event.fromStatus ?? '—'} → {event.toStatus ?? '—'} · {event.actorName ?? 'System'}
+                  {event.fromStatus ? humanizeEnumLabel(event.fromStatus, locale) : '—'} →{' '}
+                  {event.toStatus ? humanizeEnumLabel(event.toStatus, locale) : '—'} · {event.actorName ?? 'System'}
                   {event.reason ? ` · ${event.reason}` : ''}
                 </p>
               </li>

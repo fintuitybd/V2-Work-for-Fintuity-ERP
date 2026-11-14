@@ -178,7 +178,10 @@ export function DocumentListPanel({
         <div className="mt-4">
           <EmptyState
             title={docType === 'SALES_INVOICE' ? L('No sales invoices yet', 'এখনও কোনো বিক্রয় চালান নেই') : L('No credit notes yet', 'এখনও কোনো ক্রেডিট নোট নেই')}
-            hint={L('Create a draft, review the server-calculated tax and post it when the customer evidence is ready.', 'খসড়া তৈরি করুন, সার্ভার-গণিত কর পর্যালোচনা করুন এবং গ্রাহকের প্রমাণ প্রস্তুত হলে পোস্ট করুন।')}
+            hint={L(
+              'Create a draft, review the VAT breakdown and credit position, and post it when ready.',
+              'খসড়া তৈরি করুন, ভ্যাট ও ঋণসীমা পর্যালোচনা করুন এবং প্রস্তুত হলে পোস্ট করুন।',
+            )}
           />
         </div>
       ) : (

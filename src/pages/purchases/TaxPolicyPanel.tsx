@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { localized } from '../../core/i18n';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type { PurchaseTaxPolicy } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
@@ -15,6 +18,7 @@ export function TaxPolicyPanel({
   refs: PurchaseRefs;
   canManage: boolean;
 }) {
+  const { locale } = usePreferences();
   const [policy, setPolicy] = useState<PurchaseTaxPolicy | null>(null);
   const [reviewerName, setReviewerName] = useState('');
   const [reviewerQualification, setReviewerQualification] = useState('');
@@ -133,17 +137,28 @@ export function TaxPolicyPanel({
 
   return (
     <div className="space-y-4">
-      <SectionCard title="Purchase tax policy" kicker="Posting is blocked until an external reviewer approves the exact pack">
+      <SectionCard
+        title={localized(locale, 'Purchase tax policy', 'ক্রয় কর নীতি')}
+        kicker={localized(
+          locale,
+          'Posting requires an approved statutory tax pack and control accounts',
+          'পোস্টিংয়ের আগে অনুমোদিত বিধিবদ্ধ কর প্যাক ও কন্ট্রোল হিসাব নির্ধারণ প্রয়োজন',
+        )}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-[13px] text-ink-500">Rule pack</p>
+            <p className="text-[13px] text-ink-500">{localized(locale, 'Rule pack', 'নিয়ম প্যাক')}</p>
             <p className="mt-1 font-mono text-[15px] font-semibold text-ink-900">{policy.pack.version}</p>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">{policy.pack.titleEn}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <span className="ql-badge ql-badge-warn">{policy.pack.reviewerStatus}</span>
+            <span className="ql-badge ql-badge-warn">
+              {humanizeEnumLabel(policy.pack.reviewerStatus, locale)}
+            </span>
             <span className={`ql-badge ${policy.canPost ? 'ql-badge-success' : 'ql-badge-danger'}`}>
-              {policy.canPost ? 'Posting allowed' : 'Posting blocked'}
+              {policy.canPost
+                ? localized(locale, 'Posting allowed', 'পোস্টিং অনুমোদিত')
+                : localized(locale, 'Posting paused', 'পোস্টিং স্থগিত')}
             </span>
           </div>
         </div>
@@ -151,12 +166,22 @@ export function TaxPolicyPanel({
           <div className="mt-4"><Notice message={policy.blockingReason} tone="warning" /></div>
         ) : null}
         <p className="mt-3 text-[12px] leading-relaxed text-ink-500">
-          This screen records a named external reviewer's decision. It does not perform tax-counsel review and does not
-          make the rule pack final. The pack remains labelled pending professional verification.
+          {localized(
+            locale,
+            'Record your external tax reviewer or finance controller’s sign-off alongside the control accounts used for Input VAT, VDS, TDS, and reverse-charge VAT.',
+            'ইনপুট ভ্যাট, ভিডিএস, টিডিএস ও রিভার্স-চার্জ ভ্যাটের কন্ট্রোল হিসাবসহ আপনার বাহ্যিক কর নিরীক্ষক বা ফিন্যান্স কন্ট্রোলারের অনুমোদন এখানে সংরক্ষণ করুন।',
+          )}
         </p>
       </SectionCard>
 
-      <SectionCard title="Record reviewer approval" kicker="The exact pack version and control accounts are stored">
+      <SectionCard
+        title={localized(locale, 'Record reviewer approval', 'নিরীক্ষকের অনুমোদন সংরক্ষণ')}
+        kicker={localized(
+          locale,
+          'Links the selected tax pack version to your VAT & withholding accounts',
+          'নির্বাচিত কর প্যাক সংস্করণটি আপনার ভ্যাট ও উৎসে কর হিসাবের সাথে যুক্ত হয়',
+        )}
+      >
         {error ? <ErrorBanner message={error} /> : null}
         {notice ? <div className="mt-3"><Notice message={notice} tone="success" /></div> : null}
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

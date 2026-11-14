@@ -698,7 +698,10 @@ export function ReceiptsPanel({
           </div>
           {totalWriteOff > 0 ? (
             <p className="mt-2 text-[12px] leading-relaxed text-amber-700 dark:text-amber-300">
-              {L('A write-off is permissioned: only a controller, owner or admin with APPROVE_HIGH_VALUE can post it.', 'রাইট-অফ অনুমতিসাপেক্ষ: শুধু APPROVE_HIGH_VALUE সহ নিয়ন্ত্রক, মালিক বা প্রশাসক এটি পোস্ট করতে পারেন।')}
+              {L(
+                'Posting a write-off requires controller, owner, or administrator approval rights.',
+                'রাইট-অফ পোস্ট করতে নিয়ন্ত্রক, মালিক বা প্রশাসকের অনুমোদন ক্ষমতা প্রয়োজন।',
+              )}
             </p>
           ) : null}
         </div>
@@ -711,7 +714,7 @@ export function ReceiptsPanel({
               <p className="ql-kicker">{L('Receipt detail', 'রিসিট বিস্তারিত')}</p>
               <h3 className="mt-1 flex flex-wrap items-center gap-2 text-[18px] font-semibold text-ink-900">
                 {selectedReceipt.receiptNumber}
-                <StatusChip status={selectedReceipt.status === 'POSTED' ? 'POSTED_RECEIPT' : 'REVERSED_RECEIPT'} />
+                <StatusChip status={selectedReceipt.status === 'POSTED' ? 'POSTED_RECEIPT' : 'REVERSED_RECEIPT'} locale={locale} />
               </h3>
               <p className="mt-1 text-[13px] text-ink-500">{selectedReceipt.partyNameEn} · {formatDate(selectedReceipt.receiptDate)} · {selectedReceipt.bankAccountName}</p>
             </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download, RefreshCcw } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
@@ -124,8 +125,8 @@ export default function AuditLogPage() {
           eyebrow={L('Audit log', 'অডিট লগ')}
           title={L('Append-only activity trail', 'সংযোজন-শুধু কার্যক্রমের ইতিহাস')}
           description={L(
-            'Who did what, when, from where, why and what changed. The database rejects updates and deletes. The log includes identity, company, master-data, document, journal, payment, reversal, period, close, approval and export events.',
-            'কে কী করেছে, কখন, কোথা থেকে, কেন এবং কী পরিবর্তন হয়েছে। ডেটাবেস আপডেট ও ডিলিট প্রত্যাখ্যান করে। লগে পরিচয়, কোম্পানি, মাস্টার ডেটা, নথি, জার্নাল, পেমেন্ট, রিভার্সাল, সময়কাল, সমাপনী, অনুমোদন ও রপ্তানি ঘটনা থাকে।',
+            'Who did what, when, from where, why and what changed. Every workspace event is preserved permanently for review—covering identity, company setup, masters, documents, journals, payments, period close, approvals, and exports.',
+            'কে কী করেছে, কখন, কোথা থেকে, কেন এবং কী পরিবর্তন হয়েছে। প্রতিটি ওয়ার্কস্পেস কার্যক্রম পর্যালোচনার জন্য স্থায়ীভাবে সংরক্ষিত থাকে—পরিচয়, কোম্পানি সেটআপ, মাস্টার ডেটা, নথি, জার্নাল, পেমেন্ট, হিসাবকাল সমাপনী, অনুমোদন ও রপ্তানি সহ।',
           )}
           actions={
             canExport ? (
@@ -192,9 +193,9 @@ export default function AuditLogPage() {
                     <p className="font-semibold text-ink-800">{event.actorName ?? '—'}</p>
                     <p className="font-mono text-[12px] text-ink-400">{event.actorUserId?.slice(0, 8) ?? '—'}</p>
                   </td>
-                  <td className="font-mono text-[12px] font-semibold text-vault-700">{event.action}</td>
+                  <td className="font-mono text-[12px] font-semibold text-vault-700">{humanizeEnumLabel(event.action.replaceAll('.', '_'), locale)}</td>
                   <td className="text-[12px]">
-                    <p>{event.entityType}</p>
+                    <p>{humanizeEnumLabel(event.entityType, locale)}</p>
                     <p className="font-mono text-[12px] text-ink-400">{event.entityId ?? '—'}</p>
                   </td>
                   <td className="max-w-[260px] text-[12px] text-ink-700">{event.reason ?? '—'}</td>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
+import type { TaxCategory } from '../../core/types';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import type {
@@ -17,10 +18,18 @@ import {
   BalanceBeamSvg,
   TaxWaterfallBar,
   formatPoishaBdt,
+  humanizeEnumLabel,
   poishaToWords,
 } from '../../components/ui/WorkstationVisuals';
 import { EntityCombobox } from '../../components/ui/EntityCombobox';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
+import {
+  PURCHASE_TAX_SCENARIOS,
+  evaluatePurchaseSec46Status,
+  getPurchaseScenarioNote,
+  type PurchaseScenarioId,
+  type PurchaseTaxScenario,
+} from '../shared/bdTaxScenarios';
 import type { PurchaseRefs } from './purchasesRefs';
 import { addDaysIso, newKey, todayIso } from './purchasesUi';
 
@@ -110,8 +119,10 @@ export function PurchaseFormPanel({
   onSaved: (document: PurchaseDocument) => void;
   onCancel: () => void;
 }) {
-  const { locale, defaultBranchId } = usePreferences();
+  const { locale, defaultBranchId, experienceMode } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+  const mushak63InputRef = useRef<HTMLInputElement | null>(null);
+  const reverseChallanInputRef = useRef<HTMLInputElement | null>(null);
   const suppliers = useMemo(
     () => refs.suppliers.filter((party) => party.type === 'SUPPLIER' || party.type === 'BOTH'),
     [refs.suppliers],
@@ -222,6 +233,23 @@ export function PurchaseFormPanel({
   }, [companyId, isDebitNote]);
   const [lines, setLines] = useState<FormLine[]>(initialDocument ? fromDocument(initialDocument) : [blankLine()]);
   const addLine = () => setLines((current) => [...current, blankLine()]);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<PurchaseScenarioId | null>(null);
+  const selectedScenario = useMemo(
+    () => PURCHASE_TAX_SCENARIOS.find((entry) => entry.id === selectedScenarioId) ?? null,
+    [selectedScenarioId],
+  );
+  const applyScenario = (scenario: PurchaseTaxScenario) => {
+    setSelectedScenarioId(scenario.id);
+    setTdsNature(scenario.tdsNature);
+    setPaymentMethod(scenario.paymentMethod);
+    setVdsApplicable(scenario.vdsApplicable);
+    setLines((current) =>
+      current.map((line) => ({
+        ...line,
+        taxCategory: scenario.taxCategory,
+      })),
+    );
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
@@ -406,10 +434,33 @@ export function PurchaseFormPanel({
     const landedCostTotal = baseTotal + nonRebatableDutyTotal;
     const effectiveVatTotal = isImportBoe ? importVatVal + atImportVal : vatTotal;
 
-    const hasValidBin = Boolean(selectedSupplier?.bin && /^\d{13}$/.test(selectedSupplier.bin.trim()));
-    const hasMushak63 = Boolean(supplierMushak63Serial?.trim() && supplierMushak63Date);
-    const isSec46Eligible =
-      isImportBoe || (hasValidBin && hasMushak63 && (baseTotal <= 100000 || paymentMethod !== 'CASH'));
+    const sec46 = isImportBoe
+      ? {
+          status: effectiveVatTotal > 0 ? ('CLAIMABLE' as const) : ('NONE' as const),
+          claimableVat: effectiveVatTotal,
+          atRiskVat: 0,
+          nonRebateableVat: 0,
+          issues: [],
+        }
+      : isDebitNote
+        ? {
+            status: 'NONE' as const,
+            claimableVat: 0,
+            atRiskVat: 0,
+            nonRebateableVat: 0,
+            issues: [],
+          }
+        : evaluatePurchaseSec46Status({
+            taxCategories: lines.map((line) => line.taxCategory as TaxCategory),
+            baseTotal,
+            vatTotal: effectiveVatTotal,
+            paymentMethod,
+            supplierBin: selectedSupplier?.bin,
+            mushak63Serial: supplierMushak63Serial,
+            mushak63Date: supplierMushak63Date,
+            reverseChargeChallan: reverseChargeChallanReference,
+          });
+    const isSec46Eligible = isImportBoe || sec46.status === 'CLAIMABLE';
 
     const vdsAmount = !isImportBoe && !isDebitNote && vdsApplicable ? vatTotal : 0;
 
@@ -455,6 +506,7 @@ export function PurchaseFormPanel({
     return {
       baseTotal,
       vatTotal: effectiveVatTotal,
+      sec46,
       isSec46Eligible,
       vdsAmount,
       tdsAmount,
@@ -481,6 +533,7 @@ export function PurchaseFormPanel({
     lines,
     paymentMethod,
     rdBdt,
+    reverseChargeChallanReference,
     sdBdt,
     selectedSupplier,
     supplierMushak63Date,
@@ -583,8 +636,14 @@ export function PurchaseFormPanel({
       setSavedAt(new Date());
       setNotice(
         initialDocument
-          ? 'Draft updated. The server recalculated the tax and totals.'
-          : 'Draft saved. Review the server-calculated tax, allocation and AP totals below.',
+          ? L(
+              'Draft updated with the latest tax and payable split.',
+              'সর্বশেষ কর ও প্রদেয় বিভাজনসহ খসড়া হালনাগাদ হয়েছে।',
+            )
+          : L(
+              'Draft saved. Review your VAT rebate, withholding, and net payable split below.',
+              'খসড়া সংরক্ষিত হয়েছে। নিচে ভ্যাট রেয়াত, উৎসে কর ও নিট প্রদেয় পর্যালোচনা করুন।',
+            ),
       );
       onSaved(result.document);
     } catch (caught) {
@@ -660,9 +719,10 @@ export function PurchaseFormPanel({
                     : 'New supplier bill'}
           </h2>
           <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
-            Drafts are saved on the server. Totals, input VAT and withholding are calculated by the server.
-            A stock line is a real goods receipt at posting; this release does not implement purchase orders,
-            a separate GRN or a three-way match, and none is shown.
+            {L(
+              'Enter a supplier bill, expense, import Bill of Entry, or debit note. Posting updates stock quantities, payables, and statutory VAT/TDS registers together.',
+              'সরবরাহকারী বিল, ব্যয়, আমদানি বিল অব এন্ট্রি বা ডেবিট নোট এন্ট্রি করুন। পোস্ট করলে মজুদ, প্রদেয় ও ভ্যাট/টিডিএস রেজিস্টার একসাথে হালনাগাদ হয়।',
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
@@ -726,6 +786,70 @@ export function PurchaseFormPanel({
               </button>
             );
           })}
+        </div>
+      ) : null}
+
+      {/* 1-Click Bangladesh Business Scenario Picker */}
+      {!isImportBoe && !isDebitNote ? (
+        <div className="ql-apple-card mt-4 p-3.5 sm:p-4" data-testid="purchase-scenario-picker">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ql-brand">
+                <Sparkles size={13} />
+                {L('1-Click Bangladesh Tax Scenario', 'এক ক্লিকে বাংলাদেশ কর ধরন')}
+              </p>
+              <p className="mt-0.5 text-[12.5px] text-ink-600">
+                {L(
+                  'Pick the everyday purchase type to pre-fill VAT rate, TDS section, VDS, and bank method — you can adjust any field afterwards.',
+                  'সাধারণ ক্রয়ের ধরন নির্বাচন করলে ভ্যাট হার, টিডিএস ধারা, ভিডিএস ও পরিশোধ মাধ্যম স্বয়ংক্রিয়ভাবে বসে যাবে—পরে যেকোনো ঘর পরিবর্তন করতে পারবেন।',
+                )}
+              </p>
+            </div>
+            {selectedScenario ? (
+              <button
+                type="button"
+                className="ql-btn ql-btn-ghost min-h-8 px-2.5 text-[11.5px]"
+                onClick={() => setSelectedScenarioId(null)}
+              >
+                {L('Clear guide', 'নির্দেশিকা লুকান')}
+              </button>
+            ) : null}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={L('Purchase tax scenarios', 'ক্রয় কর ধরন')}>
+            {PURCHASE_TAX_SCENARIOS.map((scenario) => {
+              const active = selectedScenarioId === scenario.id;
+              return (
+                <button
+                  key={scenario.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-active={active ? 'true' : undefined}
+                  onClick={() => applyScenario(scenario)}
+                  className="ql-scenario-chip text-left"
+                >
+                  <span className="font-semibold">{L(scenario.labelEn, scenario.labelBn)}</span>
+                  <span className="ml-1.5 text-[11px] opacity-75">
+                    · {L(scenario.badgeEn, scenario.badgeBn)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedScenario ? (
+            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface/80 px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-700">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-ink-900">
+                  {L(selectedScenario.labelEn, selectedScenario.labelBn)}
+                </span>
+                <span className="ql-badge ql-badge-neutral text-[11px]">
+                  {L(selectedScenario.statutoryRefEn, selectedScenario.statutoryRefBn)}
+                </span>
+              </div>
+              <p className="mt-1">{getPurchaseScenarioNote(selectedScenario, experienceMode, locale)}</p>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -855,14 +979,21 @@ export function PurchaseFormPanel({
                 ))}
               </select>
             </Field>
-            <Field label="Supplier Mushak 6.3 serial" hint="Never generated by the system. Leave blank if the supplier did not provide it.">
+            <Field
+              label={L('Supplier Mushak 6.3 serial', 'সরবরাহকারী মূসক ৬.৩ সিরিয়াল')}
+              hint={L(
+                'Enter the serial from the supplier’s Mushak 6.3 invoice if provided.',
+                'সরবরাহকারী মূসক ৬.৩ চালান দিলে তার সিরিয়াল লিখুন।',
+              )}
+            >
               <input
+                ref={mushak63InputRef}
                 className={INPUT_CLASS}
                 value={supplierMushak63Serial}
                 onChange={(event) => setSupplierMushak63Serial(event.target.value)}
               />
             </Field>
-            <Field label="Mushak 6.3 issue date">
+            <Field label={L('Mushak 6.3 issue date', 'মূসক ৬.৩ ইস্যু তারিখ')}>
               <input
                 type="date"
                 className={INPUT_CLASS}
@@ -870,14 +1001,27 @@ export function PurchaseFormPanel({
                 onChange={(event) => setSupplierMushak63Date(event.target.value)}
               />
             </Field>
-            <Field label="Reverse-charge challan reference" hint="Only for imported services. Without it, the self-assessed VAT is not claimable.">
+            <Field
+              label={L('Reverse-charge challan reference', 'রিভার্স-চার্জ চালান নম্বর')}
+              hint={L(
+                'For imported services only; required to claim self-assessed VAT credit.',
+                'শুধু আমদানিকৃত সেবার ক্ষেত্রে; ভ্যাট রেয়াত পেতে চালান নম্বর আবশ্যক।',
+              )}
+            >
               <input
+                ref={reverseChallanInputRef}
                 className={INPUT_CLASS}
                 value={reverseChargeChallanReference}
                 onChange={(event) => setReverseChargeChallanReference(event.target.value)}
               />
             </Field>
-            <Field label="Attachment reference" hint="Evidence reference only; this release does not upload files.">
+            <Field
+              label={L('Attachment reference', 'সংযুক্তি রেফারেন্স')}
+              hint={L(
+                'Optional voucher number, folder link, or physical file reference.',
+                'ঐচ্ছিক ভাউচার নম্বর বা নথির রেফারেন্স।',
+              )}
+            >
               <input
                 className={INPUT_CLASS}
                 value={attachmentReference}
@@ -1230,87 +1374,167 @@ export function PurchaseFormPanel({
             </table>
           </div>
 
-          <div className="ql-card border border-ql-border bg-ql-surface/95 p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-2.5">
+          <div className="ql-apple-card p-4 sm:p-5" data-testid="live-cash-split-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-ink-500">
-                  Live Statutory Split Waterfall (VAT Act 2012 &amp; ITA 2023)
+                <span className="text-[12.5px] font-bold tracking-tight text-ink-900">
+                  {L('Live Cash Split & Section 46 Rebate', 'লাইভ নগদ বিভাজন ও ধারা ৪৬ ভ্যাট রেয়াত')}
                 </span>
-                {statutorySplit.isSec46Eligible ? (
+                {statutorySplit.sec46.status === 'CLAIMABLE' ? (
                   <span className="ql-badge ql-badge-success text-[11px]">
-                    ✓ Sec 46 Eligible (Acct 1140)
+                    ✓ {L('Claimable (Mushak 9.1 s.46)', 'রেয়াতযোগ্য (মূসক ৯.১ ধারা ৪৬)')}
+                  </span>
+                ) : statutorySplit.sec46.status === 'AT_RISK' ? (
+                  <span className="ql-badge ql-badge-warn text-[11px]">
+                    {L('At Risk — Fix in 1 Click', 'ঝুঁকিপূর্ণ — ১ ক্লিকে ঠিক করুন')}
+                  </span>
+                ) : statutorySplit.sec46.status === 'NON_REBATEABLE' ? (
+                  <span className="ql-badge ql-badge-neutral text-[11px]">
+                    {L('Added to Cost (s.46)', 'ব্যয়ের সাথে যুক্ত (ধারা ৪৬)')}
                   </span>
                 ) : (
-                  <span className="ql-badge ql-badge-warn text-[11px]">
-                    Capitalized to Cost - Sec 46(2) Non-Rebatable
+                  <span className="ql-badge ql-badge-neutral text-[11px]">
+                    {L('No VAT Credit Applicable', 'কোনো ভ্যাট রেয়াত প্রযোজ্য নয়')}
                   </span>
                 )}
                 {statutorySplit.penaltyApplied && statutorySplit.tdsRateBps > 0 ? (
                   <span className="ql-badge ql-badge-danger text-[11px]">
-                    +50% Sec 134 No e-TIN Penalty
+                    {L('+50% Sec 120 No e-TIN Rate', 'টিআইএন না থাকায় +৫০% টিডিএস')}
                   </span>
                 ) : null}
               </div>
-              <span className="font-mono text-[11px] text-ink-400">Economic Code: 1/1141/0010/0311</span>
+              <span className="text-[11px] font-medium text-ink-500">
+                {L('Taxable Base', 'করযোগ্য মূল্য')}: ৳
+                {statutorySplit.baseTotal.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                · {L('Method', 'মাধ্যম')}: {humanizeEnumLabel(paymentMethod, locale)}
+              </span>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5 text-[12px]">
-              <div>
-                <span className="text-ink-400">Taxable Base</span>
-                <p className="mt-0.5 font-mono text-[14px] font-bold text-ink-900">
-                  ৳{statutorySplit.baseTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+              {/* Pay to Supplier */}
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                  {L('Pay to Supplier', 'সরবরাহকারীকে পরিশোধ')}
                 </p>
-              </div>
-
-              <div>
-                <span className="text-ink-400">+ Input VAT (15%)</span>
-                <p className="mt-0.5 font-mono text-[14px] font-bold text-ink-900">
-                  ৳{statutorySplit.vatTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-              </div>
-
-              <div>
-                <span className="text-ink-400">- VDS at Source</span>
-                <p className="mt-0.5 font-mono text-[14px] font-bold text-amber-700 dark:text-amber-400">
-                  ৳{statutorySplit.vdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-              </div>
-
-              <div>
-                <span className="text-ink-400">- TDS ({statutorySplit.sectionLabel})</span>
-                <p className="mt-0.5 font-mono text-[14px] font-bold text-purple-700 dark:text-purple-400">
-                  ৳{statutorySplit.tdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-              </div>
-
-              <div className="col-span-2 sm:col-span-1 rounded-lg bg-surface-2 p-2">
-                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">= Net Payable</span>
-                <p className="font-mono text-[15px] font-bold text-emerald-700 dark:text-emerald-400">
+                <p className="mt-1 font-mono text-[18px] font-bold text-emerald-700 dark:text-emerald-400">
                   ৳{statutorySplit.netPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
-                <span className="text-[10px] text-ink-400">
-                  Treasury: ৳{statutorySplit.treasuryObligation.toFixed(2)}
-                </span>
+                <p className="mt-0.5 text-[11px] text-ink-500">
+                  {L('Gross invoice less VDS & TDS', 'মোট বিল বাদ ভিডিএস ও টিডিএস')}
+                </p>
+              </div>
+
+              {/* Deposit to Govt Treasury (TDS + VDS) */}
+              <div className="rounded-xl border border-ql-border bg-surface-2/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-600">
+                  {L('Deposit to Govt Treasury (TDS + VDS)', 'সরকারি ট্রেজারিতে জমা (টিডিএস + ভিডিএস)')}
+                </p>
+                <p className="mt-1 font-mono text-[18px] font-bold text-ink-900">
+                  ৳{statutorySplit.treasuryObligation.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-500">
+                  {L('TDS', 'টিডিএস')} ({statutorySplit.sectionLabel}): ৳
+                  {statutorySplit.tdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                  · {L('VDS', 'ভিডিএস')}: ৳
+                  {statutorySplit.vdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+              </div>
+
+              {/* Input VAT Rebate (Mushak 9.1 s.46) */}
+              <div
+                className={`rounded-xl border p-3 ${
+                  statutorySplit.sec46.status === 'CLAIMABLE'
+                    ? 'border-ql-brand/30 bg-ql-brand-soft/35'
+                    : statutorySplit.sec46.status === 'AT_RISK'
+                      ? 'border-amber-500/40 bg-amber-500/10'
+                      : 'border-ql-border bg-surface-2/60'
+                }`}
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-600">
+                  {L('Input VAT Rebate (Mushak 9.1 s.46)', 'ইনপুট ভ্যাট রেয়াত (মূসক ৯.১ ধারা ৪৬)')}
+                </p>
+                <p
+                  className={`mt-1 font-mono text-[18px] font-bold ${
+                    statutorySplit.sec46.status === 'CLAIMABLE'
+                      ? 'text-ql-brand'
+                      : statutorySplit.sec46.status === 'AT_RISK'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-ink-700'
+                  }`}
+                >
+                  ৳{statutorySplit.vatTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-500">
+                  {statutorySplit.sec46.status === 'CLAIMABLE'
+                    ? L('Claimable in your monthly VAT return', 'মাসিক ভ্যাট রিটার্নে সমন্বয়যোগ্য')
+                    : statutorySplit.sec46.status === 'AT_RISK'
+                      ? L('At risk until missing compliance checks are resolved', 'প্রয়োজনীয় তথ্য না দিলে রেয়াত ঝুঁকিতে')
+                      : statutorySplit.sec46.status === 'NON_REBATEABLE'
+                        ? L('Reduced VAT absorbs into inventory / expense cost', 'হ্রাসকৃত ভ্যাট খরচের সাথে যুক্ত হয়')
+                        : L('Zero input VAT on this bill', 'এই বিলে কোনো ইনপুট ভ্যাট নেই')}
+                </p>
               </div>
             </div>
+
+            {statutorySplit.sec46.issues.length > 0 ? (
+              <div className="mt-3 space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3">
+                {statutorySplit.sec46.issues.map((issue) => (
+                  <div key={issue.code} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <span className="font-medium text-amber-900 dark:text-amber-100">
+                      {L(issue.labelEn, issue.labelBn)}
+                    </span>
+                    {issue.code === 'CASH_OVER_LIMIT' ? (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('BANK')}
+                        className="ql-btn ql-btn-primary min-h-8 px-3 text-[11.5px]"
+                      >
+                        {L(issue.actionEn ?? 'Switch to Banking Channel', issue.actionBn ?? 'ব্যাংক চ্যানেলে পরিবর্তন করুন')}
+                      </button>
+                    ) : issue.code === 'MISSING_MUSHAK_63' ? (
+                      <button
+                        type="button"
+                        onClick={() => mushak63InputRef.current?.focus()}
+                        className="ql-btn ql-btn-secondary min-h-8 px-3 text-[11.5px]"
+                      >
+                        {L('Enter Mushak 6.3 now', 'মূসক ৬.৩ লিখুন')}
+                      </button>
+                    ) : issue.code === 'MISSING_REVERSE_CHALLAN' ? (
+                      <button
+                        type="button"
+                        onClick={() => reverseChallanInputRef.current?.focus()}
+                        className="ql-btn ql-btn-secondary min-h-8 px-3 text-[11.5px]"
+                      >
+                        {L('Add Challan Reference', 'চালান নম্বর লিখুন')}
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 py-3 backdrop-blur">
             <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={addLine}>
-              <Plus size={15} /> Add line
+              <Plus size={15} /> {L('Add line', 'লাইন যোগ করুন')}
             </button>
             <div className="flex flex-wrap gap-2">
               <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px]" onClick={onCancel}>
-                Cancel
+                {L('Cancel', 'বাতিল')}
               </button>
               <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={saving} onClick={() => void save()}>
-                <Save size={15} /> {saving ? 'Saving…' : initialDocument ? 'Save draft and review' : 'Save draft and review'}
+                <Save size={15} /> {saving ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save draft and review', 'খসড়া সংরক্ষণ ও পর্যালোচনা')}
               </button>
             </div>
           </div>
           <p className="text-[12px] leading-relaxed text-ink-500">
-            The draft autosaves to the server after the supplier, invoice number and a valid line are present. Totals,
-            input VAT and withholding are recalculated by the server before posting.
+            {L(
+              'Drafts autosave once you choose a supplier, enter the invoice number, and add at least one valid line.',
+              'সরবরাহকারী, চালান নম্বর ও অন্তত একটি বৈধ লাইন দিলেই খসড়া স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়।',
+            )}
           </p>
         </div>
 

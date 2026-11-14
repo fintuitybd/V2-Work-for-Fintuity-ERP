@@ -13,6 +13,7 @@ import {
   type PartyWriteInput,
 } from '../../masters/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 
 const PARTY_TYPE_LABELS: Record<PartyType, [string, string]> = {
   CUSTOMER: ['Customer', 'গ্রাহক'],
@@ -271,8 +272,8 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
           <h2 className="text-[20px] font-semibold text-ink-900">{L('Parties', 'পক্ষ')}</h2>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'Customers and suppliers are deactivated, never deleted. BIN/TIN are format-checked only; the product does not claim NBR verification.',
-              'গ্রাহক ও সরবরাহকারীদের নিষ্ক্রিয় করা হয়, মুছে ফেলা হয় না। বিআইএন/টিআইএন শুধু ফরম্যাট যাচাই; এনবিআর যাচাইয়ের দাবি নয়।',
+              'Customers and suppliers are archived instead of deleted so past invoices and ledgers stay complete. Enter BIN or TIN if registered.',
+              'গ্রাহক ও সরবরাহকারীদের মুছে না ফেলে নিষ্ক্রিয় করা হয় যাতে পূর্বের চালান ও খতিয়ান অক্ষুণ্ণ থাকে। নিবন্ধিত থাকলে বিআইএন বা টিআইএন লিখুন।',
             )}
           </p>
         </div>
@@ -434,7 +435,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
                   <td className="px-3 py-2 font-mono text-[12px]">{party.bin || '—'}<br />{party.tin || '—'}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12px]">{party.creditDays}d · {party.creditLimitBdt}</td>
                   <td className="px-3 py-2">
-                    <span className={party.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{party.status}</span>
+                    <span className={party.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(party.status, locale)}</span>
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap justify-end gap-1.5">
@@ -523,7 +524,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
                     <td className="px-2 py-2"><span className="font-mono text-[12px]">{item.documentNo}</span><br /><span className="text-[12px] text-ink-500">{L(...OPENING_TYPE_LABELS[item.documentType])}</span></td>
                     <td className="px-2 py-2 font-mono text-[12px]">{item.dueDate}</td>
                     <td className="px-2 py-2 text-right font-mono text-[12px]">{item.amountBdt}</td>
-                    <td className="px-2 py-2">{item.status}</td>
+                    <td className="px-2 py-2">{humanizeEnumLabel(item.status, locale)}</td>
                     <td className="px-2 py-2 text-right">
                       {item.status === 'OPEN' && canManage ? (
                         <button type="button" onClick={() => void cancelOpeningItem(item)} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-700">{L('Cancel', 'বাতিল')}</button>

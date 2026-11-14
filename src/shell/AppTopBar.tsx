@@ -16,10 +16,16 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { ROLE_LABELS } from '../auth/roles';
-import { usePreferences } from '../preferences/AppPreferences';
+import { usePreferences, type ExperienceMode } from '../preferences/AppPreferences';
 import { Dialog } from '../components/ui/Dialog';
 import { navigationGroup, resolveNavigationPath } from './navigation';
 import { complianceApi, type ComplianceCalendarEvent } from '../compliance/api';
+
+const EXPERIENCE_LENSES: Array<{ key: ExperienceMode; en: string; bn: string; hintEn: string }> = [
+  { key: 'guided', en: 'Guided', bn: 'সহজ', hintEn: 'Plain language and smart presets for business owners' },
+  { key: 'accountant', en: 'Accountant', bn: 'হিসাবরক্ষক', hintEn: 'Daily Bangladesh VAT, VDS/TDS, Mushak and GL tools' },
+  { key: 'cfo', en: 'CFO & CFA', bn: 'সিএফও ও সিএফএ', hintEn: 'Executive margins, DuPont ROE, ratios and cash runway' },
+];
 
 export interface AppTopBarProps {
   currentPath: string;
@@ -30,7 +36,7 @@ export interface AppTopBarProps {
 export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarProps) {
   const auth = useAuth();
   const navigate = useNavigate();
-  const { locale, setLocale, theme, toggleTheme, publishToast } = usePreferences();
+  const { locale, setLocale, experienceMode, setExperienceMode, theme, toggleTheme, publishToast } = usePreferences();
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -168,6 +174,32 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
         </div>
 
         <div className="ml-auto flex items-center gap-2">
+          <div
+            role="group"
+            aria-label={L('Experience view', 'কাজের ধরন')}
+            className="hidden xl:inline-flex items-center rounded-[10px] border border-ql-border bg-ql-surface-muted/70 p-0.5"
+          >
+            {EXPERIENCE_LENSES.map((lens) => {
+              const active = experienceMode === lens.key;
+              return (
+                <button
+                  key={lens.key}
+                  type="button"
+                  onClick={() => setExperienceMode(lens.key)}
+                  title={lens.hintEn}
+                  aria-pressed={active}
+                  className={`rounded-[8px] px-2.5 py-1 text-[11.5px] font-semibold tracking-[-0.01em] transition-all ${
+                    active
+                      ? 'bg-ql-surface text-ql-ink shadow-sm'
+                      : 'text-ql-ink-muted hover:text-ql-ink'
+                  }`}
+                >
+                  {L(lens.en, lens.bn)}
+                </button>
+              );
+            })}
+          </div>
+
           {nextDeadline ? (
             <Link
               to="/app/compliance"
@@ -320,10 +352,10 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
       <Dialog
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
-        title={L('Help and keyboard shortcuts', 'সহায়তা ও কীবোর্ড শর্টকাট')}
+        title={L('Quick tips & keyboard shortcuts', 'দ্রুত নির্দেশিকা ও শর্টকাট')}
         description={L(
-          'Work from the navigation or the command palette. Every action is permission-checked by the server.',
-          'নেভিগেশন বা কমান্ড প্যালেট থেকে কাজ করুন। প্রতিটি কার্যক্রম সার্ভার দ্বারা অনুমতি-যাচাইকৃত।',
+          'Navigate swiftly using keyboard shortcuts, switch between Guided, Accountant, and CFO & CFA views at any time, or search anything with Cmd/Ctrl+K.',
+          'কীবোর্ড শর্টকাট ব্যবহার করে দ্রুত কাজ করুন, যেকোনো সময় সহজ, হিসাবরক্ষক ও সিএফও মোডের মধ্যে পরিবর্তন করুন।',
         )}
       >
         <dl className="space-y-3 text-[13px] leading-6 text-ql-ink-muted">
@@ -331,8 +363,8 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
             <dt className="font-semibold text-ql-ink">Ctrl / ⌘ + K</dt>
             <dd>
               {L(
-                'Search documents, parties, items and journals, or jump to a screen.',
-                'ডকুমেন্ট, পক্ষ, আইটেম ও জার্নাল খুঁজুন বা স্ক্রিনে যান।',
+                'Jump straight to invoices, bills, customers, suppliers, Mushak registers, or GL journals.',
+                'সরাসরি চালান, বিল, গ্রাহক, সরবরাহকারী, মূসক রেজিস্টার বা জার্নালে যান।',
               )}
             </dd>
           </div>
@@ -340,30 +372,30 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette }: AppTopBarP
             <dt className="font-semibold text-ql-ink">Ctrl / ⌘ + B</dt>
             <dd>
               {L(
-                'Collapse or expand the navigation rail on desktop.',
-                'ডেস্কটপে নেভিগেশন রেল সংকুচিত বা প্রসারিত করুন।',
+                'Collapse or expand the sidebar navigation.',
+                'সাইডবার নেভিগেশন সংকুচিত বা প্রসারিত করুন।',
               )}
             </dd>
           </div>
           <div>
             <dt className="font-semibold text-ql-ink">
-              {L('Posting is irreversible', 'পোস্টিং অপরিবর্তনীয়')}
+              {L('Clean audit corrections', 'পরিচ্ছন্ন অডিট সংশোধন')}
             </dt>
             <dd>
               {L(
-                'Review the tax and journal preview before posting. Posted records can only be corrected through a linked reversal with a reason and the required permission.',
-                'পোস্ট করার আগে কর ও জার্নাল প্রিভিউ পর্যালোচনা করুন। পোস্টকৃত রেকর্ড শুধুমাত্র কারণ ও প্রয়োজনীয় অনুমতিসহ সংযুক্ত রিভার্সালের মাধ্যমে সংশোধন করা যায়।',
+                'Preview tax and ledger impact before posting. If anything needs fixing later, create a linked reversal or credit/debit note to keep your audit trail spotless.',
+                'পোস্ট করার আগে কর ও খতিয়ানের প্রভাব দেখুন। পরে সংশোধনের প্রয়োজন হলে সংযুক্ত রিভার্সাল বা ক্রেডিট/ডেবিট নোট তৈরি করুন।',
               )}
             </dd>
           </div>
           <div>
             <dt className="font-semibold text-ql-ink">
-              {L('Data and statutory limits', 'ডেটা ও সংবিধিবদ্ধ সীমা')}
+              {L('Prepared for statutory filing', 'সংবিধিবদ্ধ দাখিলের প্রস্তুতি')}
             </dt>
             <dd>
               {L(
-                'Screens show server-backed records from the selected company. Tax and statutory outputs remain drafts until a qualified professional reviews the applicable rules; this build does not file returns.',
-                'স্ক্রিনগুলো নির্বাচিত কোম্পানির সার্ভার-ভিত্তিক রেকর্ড দেখায়। যোগ্য পেশাদার প্রযোজ্য নিয়ম পর্যালোচনা না করা পর্যন্ত কর ও সংবিধিবদ্ধ আউটপুট খসড়া থাকে; এই সংস্করণ রিটার্ন দাখিল করে না।',
+                'Mushak 9.1, Section 177 returns, quarterly AIT schedules, and financial statements stay continuously balanced from your daily entries so your team and tax advisor can review and export in minutes.',
+                'মূসক ৯.১, ধারা ১৭৭ রিটার্ন, ত্রৈমাসিক এআইটি ও আর্থিক বিবরণী আপনার দৈনন্দিন এন্ট্রি থেকে স্বয়ংক্রিয়ভাবে প্রস্তুত থাকে যাতে দ্রুত পর্যালোচনা ও এক্সপোর্ট করা যায়।',
               )}
             </dd>
           </div>

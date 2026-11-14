@@ -3,6 +3,7 @@ import { ArrowUpRight, CheckCircle2, Link2, RefreshCw, Send, UploadCloud } from 
 import { Link } from 'react-router-dom';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { setupApi, type OpeningBatch } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { formatDate, formatDateTime, newIdempotencyKey, poishaToBdtString } from './ledgerUi';
@@ -108,8 +109,8 @@ export function OpeningBalancesPanel({
           </h2>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
             {L(
-              'Opening balances use the same period, account, balance, numbering and audit invariants as every other journal. A permanent link connects the batch to its single posted journal.',
-              'উদ্বোধনী ব্যালেন্স অন্য সব জার্নালের মতো একই মেয়াদ, হিসাব, ভারসাম্য, নম্বর ও অডিট নিয়ম ব্যবহার করে। একটি স্থায়ী লিংক ব্যাচটিকে তার একক পোস্টেড জার্নালের সাথে যুক্ত করে।',
+              'Opening balances follow the exact same period, account, balance, numbering, and audit standards as daily journals—permanently linking the batch to its single posted journal.',
+              'উদ্বোধনী ব্যালেন্স দৈনন্দিন জার্নালের মতো একই মেয়াদ, হিসাব, ভারসাম্য, নম্বর ও অডিট নিয়ম অনুসরণ করে—ব্যাচটিকে তার একক পোস্টেড জার্নালের সাথে যুক্ত করে।',
             )}
           </p>
         </div>
@@ -142,7 +143,7 @@ export function OpeningBalancesPanel({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`ql-badge ${OPENING_STATUS_TONE[batch.status] ?? 'ql-badge-neutral'}`}>
-                    {batch.status}
+                    {humanizeEnumLabel(batch.status, locale)}
                   </span>
                   <span className="font-mono text-[12px] text-ink-500">{batch.periodCode}</span>
                   <span className="text-[13px] text-ink-700">{formatDate(batch.batchDate, locale)}</span>
@@ -207,7 +208,7 @@ export function OpeningBalancesPanel({
                   {batch.lines.map((line) => (
                     <tr key={line.id}>
                       <td><span className="font-mono text-ink-500">{line.accountCode}</span> {line.accountName}</td>
-                      <td className="text-ink-500">{line.scheduleType}{line.schedule.name ? ` · ${line.schedule.name}` : ''}</td>
+                      <td className="text-ink-500">{humanizeEnumLabel(line.scheduleType, locale)}{line.schedule.name ? ` · ${line.schedule.name}` : ''}</td>
                       <td className="text-right font-mono tabular-nums">{BigInt(line.debitPoisha) === 0n ? '—' : line.debitBdt}</td>
                       <td className="text-right font-mono tabular-nums">{BigInt(line.creditPoisha) === 0n ? '—' : line.creditBdt}</td>
                     </tr>

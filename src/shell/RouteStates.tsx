@@ -63,10 +63,10 @@ export function PermissionDeniedPage({ sectionLabel }: { sectionLabel?: string }
         {L('You do not have access to this screen', 'এই স্ক্রিনে আপনার প্রবেশাধিকার নেই')}
       </h1>
       <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">
-        {sectionLabel ? `${sectionLabel} ${L('is restricted for your current company role. ', 'আপনার বর্তমান কোম্পানি ভূমিকার জন্য সীমাবদ্ধ। ')}` : ''}
+        {sectionLabel ? `${sectionLabel} ${L('requires additional permissions in your organisation. ', 'আপনার প্রতিষ্ঠানে অতিরিক্ত অনুমতির প্রয়োজন। ')}` : ''}
         {L(
-          'The server enforces the same permission; nothing was changed. Ask an organisation owner or administrator if you need access.',
-          'সার্ভারও একই অনুমতি প্রয়োগ করে; কিছুই পরিবর্তন করা হয়নি। প্রবেশাধিকার প্রয়োজন হলে প্রতিষ্ঠানের মালিক বা প্রশাসককে জিজ্ঞাসা করুন।',
+          'Nothing was changed. Ask an organisation owner or administrator if you need access to this workspace.',
+          'কিছুই পরিবর্তন করা হয়নি। প্রবেশাধিকারের জন্য আপনার প্রতিষ্ঠানের মালিক বা প্রশাসকের সাথে যোগাযোগ করুন।',
         )}
       </p>
       <div className="mt-5 flex flex-wrap gap-2">

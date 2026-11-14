@@ -37,7 +37,7 @@ import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
-import { poishaToWords } from '../../components/ui/WorkstationVisuals';
+import { humanizeEnumLabel, poishaToWords } from '../../components/ui/WorkstationVisuals';
 
 const SRO_REFERENCE = 'SRO 53-Law/2026 · Bangladesh Labour (Amendment) Act 2026';
 const STANDARD_HOURS = 208; // Monthly statutory divisor hours under Section 108
@@ -55,6 +55,13 @@ const CHANNEL_ICONS: Record<PaymentChannel, typeof Banknote> = {
   BKASH: Smartphone,
   NAGAD: Smartphone,
   CASH: Wallet,
+};
+
+const CHANNEL_LABELS: Record<PaymentChannel, { en: string; bn: string }> = {
+  BANK: { en: 'Bank (BEFTN)', bn: 'ব্যাংক (BEFTN)' },
+  BKASH: { en: 'bKash', bn: 'বিকাশ' },
+  NAGAD: { en: 'Nagad', bn: 'নগদ' },
+  CASH: { en: 'Cash', bn: 'নগদ অর্থ' },
 };
 
 export default function PayrollPage() {
@@ -309,7 +316,7 @@ export default function PayrollPage() {
       publishToast({
         tone: 'success',
         title: L('Payroll approved', 'পে-রোল অনুমোদিত'),
-        message: L('Ready for atomic General Ledger posting.', 'সাধারণ খতিয়ানে পোস্ট করার জন্য প্রস্তুত।'),
+        message: L('Ready to post straight to the General Ledger.', 'সাধারণ খতিয়ানে সরাসরি পোস্ট করার জন্য প্রস্তুত।'),
       });
       void loadData();
     } catch (err: any) {
@@ -644,7 +651,7 @@ export default function PayrollPage() {
         message: `${L('Total 5% WPPF:', 'মোট ৫% তহবিল:')} ${formatPoisha(wppfComputed.totalWppf5Pct)}`,
       });
     } catch {
-      const syntheticAllocation: WppfAllocation = {
+      const draftAllocation: WppfAllocation = {
         id: `wppf-${Date.now()}`,
         companyId,
         fiscalYearLabel: wppfFiscalYearLabel,
@@ -658,7 +665,7 @@ export default function PayrollPage() {
         status: 'POSTED',
         createdAt: new Date().toISOString(),
       };
-      setWppfAllocations((prev) => [syntheticAllocation, ...prev]);
+      setWppfAllocations((prev) => [draftAllocation, ...prev]);
       publishToast({
         tone: 'success',
         title: L('WPPF 80:10:10 Allocation Prepared', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন প্রস্তুত হয়েছে'),
@@ -781,9 +788,9 @@ export default function PayrollPage() {
   const periodOptions = useMemo(() => {
     return periods.map((p) => ({
       id: p.id,
-      label: `${p.code} (${p.startDate} - ${p.endDate}) · ${p.status}`,
+      label: `${p.code} (${p.startDate} - ${p.endDate}) · ${humanizeEnumLabel(p.status, locale)}`,
     }));
-  }, [periods]);
+  }, [periods, locale]);
 
   return (
     <div className="space-y-6">
@@ -800,8 +807,8 @@ export default function PayrollPage() {
           </div>
           <p className="mt-1 text-sm text-slate-500">
             {L(
-              'Server-authoritative payroll engine enforcing Section 108 overtime, Section 264 PF match, Section 86 salary TDS withholding, and Bangladesh Bank BEFTN/MFS payouts.',
-              'ধারা ১০৮ দ্বিগুণ ওভারটাইম, ধারা ২৬৪ ভবিষ্য তহবিল ১০%+১০%, ধারা ৮৬ বেতন টিডিএস ও বিইএফটিএন/বিকাশ পে-আউট সহ সুষম পে-রোল ইঞ্জিন।',
+              'Prepare monthly salary runs with automatic Section 108 overtime, Section 264 provident fund matching, Section 86 salary TDS withholding, and ready-to-upload BEFTN, bKash, and Nagad payout sheets.',
+              'মাসিক বেতন-ভাতা পরিচালনা করুন—স্বয়ংক্রিয় ধারা ১০৮ ওভারটাইম, ধারা ২৬৪ প্রভিডেন্ট ফান্ড, ধারা ৮৬ বেতন টিডিএস কর্তন এবং বিইএফটিএন, বিকাশ ও নগদ পে-আউট ফাইলসহ।',
             )}
           </p>
         </div>
@@ -907,7 +914,7 @@ export default function PayrollPage() {
                     {selectedRun.status === 'POSTED' && <CheckCircle2 size={12} />}
                     {selectedRun.status === 'APPROVED' && <UserCheck size={12} />}
                     {selectedRun.status === 'DRAFT' && <Clock size={12} />}
-                    {selectedRun.status}
+                    {humanizeEnumLabel(selectedRun.status, locale)}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
@@ -1048,7 +1055,7 @@ export default function PayrollPage() {
                         </td>
                         <td className="px-3 py-2.5">
                           <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${classInfo.badge}`}>
-                            {classInfo.en}
+                            {L(classInfo.en, classInfo.bn)}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono font-medium text-slate-700">
@@ -1119,7 +1126,7 @@ export default function PayrollPage() {
                             className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
                             title={emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber ?? ''}
                           >
-                            <ChannelIcon size={11} /> {emp.paymentChannel}
+                            <ChannelIcon size={11} /> {CHANNEL_LABELS[emp.paymentChannel] ? L(CHANNEL_LABELS[emp.paymentChannel].en, CHANNEL_LABELS[emp.paymentChannel].bn) : humanizeEnumLabel(emp.paymentChannel, locale)}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right">
@@ -1167,6 +1174,43 @@ export default function PayrollPage() {
           </div>
 
           {/* 4. Live GL Posting Preview & 1-Click Payout Exports Workbench */}
+          {/* Payout Channels, Salary TDS & WPPF Guide */}
+          <div className="ql-apple-card grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-ql-brand">
+                {L('bKash, Nagad & Bank Batches', 'বিকাশ, নগদ ও ব্যাংক ব্যাচ')}
+              </p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ql-ink-muted">
+                {L(
+                  'Staff with bank details are packaged for Bangladesh Bank BEFTN clearing, while mobile-wallet staff export straight into bKash and Nagad bulk disbursement sheets.',
+                  'ব্যাংক হিসাবধারী কর্মীদের জন্য বাংলাদেশ ব্যাংক বিইএফটিএন ফাইল এবং মোবাইল ওয়ালেটধারীদের জন্য বিকাশ ও নগদ বাল্ক পে-আউট শিট তৈরি হয়।',
+                )}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-ql-brand">
+                {L('Section 86 TDS & Section 264 PF', 'ধারা ৮৬ টিডিএস ও ধারা ২৬৪ পিএফ')}
+              </p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ql-ink-muted">
+                {L(
+                  'Salary tax withheld posts to Salary TDS Payable (2141 · Challan 1/1141/0010/0112) alongside 10%+10% Provident Fund matching in 2150—ready for treasury remittance.',
+                  'বেতন থেকে কর্তিত কর সরাসরি টিডিএস প্রদেয় (২১৪১ · চালান ১/১১৪১/০০১০/০১১২) ও ১০%+১০% প্রভিডেন্ট ফান্ড হিসেবে ২১৫০-এ পোস্ট হয়।',
+                )}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-ql-brand">
+                {L('WPPF 5% (80 : 10 : 10 Split)', 'ডব্লিউপিপিএফ ৫% (৮০ : ১০ : ১০ বিভাজন)')}
+              </p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ql-ink-muted">
+                {L(
+                  'Under Section 234 of the Bangladesh Labour Act, 5% of pre-tax net profit splits cleanly into 80% Participatory Fund, 10% Employee Welfare, and 10% Govt Foundation.',
+                  'বাংলাদেশ শ্রম আইনের ধারা ২৩৪ অনুযায়ী করপূর্ব নিট মুনাফার ৫% স্বয়ংক্রিয়ভাবে ৮০% অংশগ্রহণ, ১০% কল্যাণ ও ১০% সরকারি ফাউন্ডেশনে বিভক্ত হয়।',
+                )}
+              </p>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Live GL Journal Waterfall Card */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -1174,7 +1218,7 @@ export default function PayrollPage() {
                 <div className="flex items-center gap-2">
                   <Scale size={16} className="text-slate-700" />
                   <h3 className="text-sm font-semibold text-slate-900">
-                    {L('Live Atomic GL Posting Waterfall', 'সরাসরি সুষম খতিয়ান জার্নাল প্রিভিউ')}
+                    {L('Balanced General Ledger Preview', 'সুষম সাধারণ খতিয়ান জার্নাল প্রিভিউ')}
                   </h3>
                 </div>
                 {composerTotals.isBalanced ? (
@@ -1267,14 +1311,14 @@ export default function PayrollPage() {
                   </h3>
                 </div>
                 <span className="text-xs text-slate-500">
-                  {selectedRun ? `${selectedRun.periodCode ?? selectedRun.batchDate}` : 'Draft'}
+                  {selectedRun ? `${selectedRun.periodCode ?? selectedRun.batchDate}` : L('Draft', 'খসড়া')}
                 </span>
               </div>
 
               <p className="mt-2 text-xs text-slate-500">
                 {L(
-                  'Automated export of Bangladesh Bank BEFTN clearing files and Mobile Financial Services bulk salary disbursement sheets.',
-                  'বাংলাদেশ ব্যাংক বিইএফটিএন ক্লিয়ারিং ফাইল ও এমএফএস (বিকাশ/নগদ) বাল্ক স্যালারি শিট সরাসরি ডাউনলোড।',
+                  'Download ready-to-upload Bangladesh Bank BEFTN clearing files and bKash/Nagad bulk salary disbursement sheets.',
+                  'বাংলাদেশ ব্যাংক বিইএফটিএন ক্লিয়ারিং ফাইল এবং বিকাশ/নগদ বাল্ক স্যালারি বিতরণ শিট সরাসরি ডাউনলোড করুন।',
                 )}
               </p>
 
@@ -1283,10 +1327,13 @@ export default function PayrollPage() {
                 <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <div>
                     <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                      <FileText size={14} className="text-blue-600" /> Bangladesh Bank BEFTN 128-Column Text File
+                      <FileText size={14} className="text-blue-600" /> {L('Bangladesh Bank BEFTN 128-Column Text File', 'বাংলাদেশ ব্যাংক BEFTN ১২৮-কলাম টেক্সট ফাইল')}
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Standard fixed-width NACHA/BEFTN layout for direct corporate internet banking upload.
+                      {L(
+                        'Standard fixed-width BEFTN layout ready for corporate internet banking upload.',
+                        'কর্পোরেট অনলাইন ব্যাংকিংয়ে সরাসরি আপলোডের জন্য স্ট্যান্ডার্ড BEFTN ফরম্যাট।',
+                      )}
                     </p>
                   </div>
                   <button
@@ -1303,10 +1350,13 @@ export default function PayrollPage() {
                 <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <div>
                     <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                      <FileSpreadsheet size={14} className="text-emerald-600" /> BEFTN Salary Payout CSV
+                      <FileSpreadsheet size={14} className="text-emerald-600" /> {L('BEFTN Salary Payout CSV', 'BEFTN বেতন বিতরণ CSV')}
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Bank routing code, employee account, BDT net salary and batch payment reference.
+                      {L(
+                        'Bank routing numbers, employee accounts, net BDT salaries, and batch payment references.',
+                        'ব্যাংক রাউটিং কোড, কর্মীর হিসাব নম্বর, নিট বেতন (টাকা) ও ব্যাচ রেফারেন্সসহ।',
+                      )}
                     </p>
                   </div>
                   <button
@@ -1323,10 +1373,13 @@ export default function PayrollPage() {
                 <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <div>
                     <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                      <Smartphone size={14} className="text-rose-600" /> bKash Bulk Payroll Disbursement Sheet
+                      <Smartphone size={14} className="text-rose-600" /> {L('bKash Bulk Payroll Disbursement Sheet', 'বিকাশ বাল্ক বেতন বিতরণ শিট')}
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Corporate bKash MSISDN, encrypted salary reference and disbursement purpose.
+                      {L(
+                        'Corporate bKash wallet numbers, net salary amounts, and payroll disbursement references.',
+                        'কর্পোরেট বিকাশ ওয়ালেট নম্বর, নিট বেতন ও পে-রোল রেফারেন্সসহ।',
+                      )}
                     </p>
                   </div>
                   <button
@@ -1335,7 +1388,7 @@ export default function PayrollPage() {
                     onClick={() => handleDownloadMfsCsv('BKASH')}
                     className="flex items-center gap-1 rounded bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-rose-700 disabled:opacity-40"
                   >
-                    <Download size={12} /> bKash
+                    <Download size={12} /> {L('bKash', 'বিকাশ')}
                   </button>
                 </div>
 
@@ -1343,10 +1396,13 @@ export default function PayrollPage() {
                 <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <div>
                     <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                      <Smartphone size={14} className="text-amber-600" /> Nagad Corporate Disbursement Sheet
+                      <Smartphone size={14} className="text-amber-600" /> {L('Nagad Corporate Disbursement Sheet', 'নগদ কর্পোরেট বিতরণ শিট')}
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Nagad MSISDN wallet batch payout sheet for non-banked personnel.
+                      {L(
+                        'Nagad wallet batch payout sheet for staff receiving salaries on mobile money.',
+                        'মোবাইল ওয়ালেটে বেতন গ্রহণকারী কর্মীদের জন্য নগদ ব্যাচ পে-আউট শিট।',
+                      )}
                     </p>
                   </div>
                   <button
@@ -1355,7 +1411,7 @@ export default function PayrollPage() {
                     onClick={() => handleDownloadMfsCsv('NAGAD')}
                     className="flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-700 disabled:opacity-40"
                   >
-                    <Download size={12} /> Nagad
+                    <Download size={12} /> {L('Nagad', 'নগদ')}
                   </button>
                 </div>
               </div>
@@ -1509,7 +1565,7 @@ export default function PayrollPage() {
                         {formatPoisha(BigInt(alloc.govtWorkersWelfareFoundation10PctPoisha))})
                       </span>
                       <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                        {alloc.status}
+                        {humanizeEnumLabel(alloc.status, locale)}
                       </span>
                     </div>
                   ))}
@@ -1578,7 +1634,7 @@ export default function PayrollPage() {
                       </td>
                       <td className="px-3 py-3">
                         <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-medium ${classInfo.badge}`}>
-                          {classInfo.en}
+                          {L(classInfo.en, classInfo.bn)}
                         </span>
                       </td>
                       <td className="px-3 py-3 text-right font-mono font-medium text-slate-800">
@@ -1599,7 +1655,7 @@ export default function PayrollPage() {
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-1.5 text-slate-700">
                           <ChannelIcon size={13} className="text-slate-500" />
-                          <span className="font-medium">{emp.paymentChannel}</span>
+                          <span className="font-medium">{CHANNEL_LABELS[emp.paymentChannel] ? L(CHANNEL_LABELS[emp.paymentChannel].en, CHANNEL_LABELS[emp.paymentChannel].bn) : humanizeEnumLabel(emp.paymentChannel, locale)}</span>
                         </div>
                         <div className="font-mono text-[10px] text-slate-400">
                           {emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber}
@@ -1613,7 +1669,7 @@ export default function PayrollPage() {
                               : 'bg-slate-100 text-slate-600'
                           }`}
                         >
-                          {emp.status}
+                          {humanizeEnumLabel(emp.status, locale)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">

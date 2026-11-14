@@ -67,16 +67,16 @@ export function PageHeader({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0 flex-1">
           {eyebrow ? (
-            <p className="mb-2 inline-flex items-center gap-2.5 text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#128c84] dark:text-ql-accent">
-              <span className="inline-block h-[1.5px] w-6 bg-ql-accent" aria-hidden="true" />
+            <p className="mb-1.5 inline-flex items-center gap-2 text-[12px] font-semibold tracking-[-0.01em] text-[#0d8b80] dark:text-ql-accent">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-ql-accent" aria-hidden="true" />
               <span>{eyebrow}</span>
             </p>
           ) : null}
-          <h1 className="text-balance text-[28px] font-extrabold leading-[1.06] tracking-[-0.045em] text-ql-ink sm:text-[34px]">
+          <h1 className="text-balance text-[26px] font-bold leading-[1.1] tracking-[-0.035em] text-ql-ink sm:text-[31px]">
             {title}
           </h1>
           {description ? (
-            <p className="mt-2 max-w-3xl text-[14.5px] font-medium leading-[1.6] text-ql-ink-muted">
+            <p className="mt-2 max-w-2xl text-[14.5px] font-normal leading-[1.6] text-ql-ink-muted">
               {description}
             </p>
           ) : null}

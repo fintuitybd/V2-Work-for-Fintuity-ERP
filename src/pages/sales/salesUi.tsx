@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { localized, type Locale } from '../../core/i18n';
 import type { SalesDocumentStatus, SalesDocumentType } from '../../sales/api';
 
 export const SALES_INPUT = 'ql-input min-h-11 w-full text-[14px]';
@@ -34,18 +36,18 @@ export function formatDate(value: string | null): string {
   }).format(parsed);
 }
 
-export function docTypeLabel(type: SalesDocumentType): string {
+export function docTypeLabel(type: SalesDocumentType, locale: Locale = 'en-BD'): string {
   switch (type) {
     case 'SALES_INVOICE':
-      return 'Sales invoice';
+      return localized(locale, 'Sales invoice', 'বিক্রয় চালান');
     case 'CREDIT_NOTE':
-      return 'Credit note (Mushak 6.7)';
+      return localized(locale, 'Credit note (Mushak 6.7)', 'ক্রেডিট নোট (মূসক ৬.৭)');
     case 'DEBIT_NOTE':
-      return 'Debit note';
+      return localized(locale, 'Debit note', 'ডেবিট নোট');
     case 'SALES_QUOTATION':
-      return 'Sales quotation';
+      return localized(locale, 'Sales quotation', 'বিক্রয় কোটেশন');
     case 'PROFORMA_INVOICE':
-      return 'Proforma invoice';
+      return localized(locale, 'Proforma invoice', 'প্রোফর্মা ইনভয়েস');
   }
 }
 
@@ -62,14 +64,22 @@ export function statusTone(status: SalesDocumentStatus): string {
   }
 }
 
-export function StatusChip({ status, label }: { status: SalesDocumentStatus | 'POSTED_RECEIPT' | 'REVERSED_RECEIPT'; label?: string }) {
+export function StatusChip({
+  status,
+  label,
+  locale = 'en-BD',
+}: {
+  status: SalesDocumentStatus | 'POSTED_RECEIPT' | 'REVERSED_RECEIPT';
+  label?: string;
+  locale?: Locale;
+}) {
   const text =
     label ??
     (status === 'POSTED_RECEIPT'
-      ? 'Posted receipt'
+      ? localized(locale, 'Posted receipt', 'পোস্টকৃত রিসিট')
       : status === 'REVERSED_RECEIPT'
-        ? 'Reversed receipt'
-        : status.charAt(0) + status.slice(1).toLowerCase());
+        ? localized(locale, 'Reversed receipt', 'রিভার্সকৃত রিসিট')
+        : humanizeEnumLabel(status, locale));
   if (status === 'POSTED' || status === 'POSTED_RECEIPT') {
     return <span className="ql-badge ql-badge-success">{text}</span>;
   }
@@ -80,11 +90,29 @@ export function StatusChip({ status, label }: { status: SalesDocumentStatus | 'P
   return <span className="ql-badge ql-badge-neutral">{text}</span>;
 }
 
-export function TaxStateChip({ state }: { state: string | null }) {
-  if (!state) return <span className="ql-badge ql-badge-neutral">Not calculated</span>;
-  if (state === 'SUPPORTED') return <span className="ql-badge ql-badge-success">Supported</span>;
-  if (state === 'SUPPORTED_WITH_CONDITIONS') return <span className="ql-badge ql-badge-warn">Supported with conditions</span>;
-  return <span className="ql-badge ql-badge-danger">{state.replaceAll('_', ' ').toLowerCase()}</span>;
+export function TaxStateChip({ state, locale = 'en-BD' }: { state: string | null; locale?: Locale }) {
+  if (!state) {
+    return (
+      <span className="ql-badge ql-badge-neutral">
+        {localized(locale, 'Pending review', 'যাচাই অপেক্ষমাণ')}
+      </span>
+    );
+  }
+  if (state === 'SUPPORTED') {
+    return (
+      <span className="ql-badge ql-badge-success">
+        {localized(locale, 'Verified', 'যাচাইকৃত')}
+      </span>
+    );
+  }
+  if (state === 'SUPPORTED_WITH_CONDITIONS') {
+    return (
+      <span className="ql-badge ql-badge-warn">
+        {localized(locale, 'Check conditions', 'শর্ত যাচাই করুন')}
+      </span>
+    );
+  }
+  return <span className="ql-badge ql-badge-danger">{humanizeEnumLabel(state, locale)}</span>;
 }
 
 export function SectionCard({

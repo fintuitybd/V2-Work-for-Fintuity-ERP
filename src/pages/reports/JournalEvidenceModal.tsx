@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, X } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { formatDate } from '../../core/money';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { ledgerApi, type JournalDetail } from '../../ledger/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 
@@ -60,7 +61,7 @@ export function JournalEvidenceModal({
             </h2>
             {journal ? (
               <p className="mt-1 text-[12px] text-ink-500">
-                {formatDate(journal.postingDate, locale)} · {journal.status} · {journal.sourceModule}
+                {formatDate(journal.postingDate, locale)} · {humanizeEnumLabel(journal.status, locale)} · {humanizeEnumLabel(journal.sourceModule, locale)}
                 {journal.branchCode ? ` · ${journal.branchCode}` : ''}
               </p>
             ) : null}
@@ -79,12 +80,12 @@ export function JournalEvidenceModal({
               <p className="text-[12px] font-semibold text-ink-900">{L('Source evidence', 'উৎস প্রমাণ')}</p>
               <dl className="mt-2 grid gap-2 text-[12px] sm:grid-cols-2 xl:grid-cols-3">
                 {[
-                  [L('Evidence type', 'প্রমাণের ধরন'), journal.sourceEvidence.kind],
+                  [L('Evidence type', 'প্রমাণের ধরন'), humanizeEnumLabel(journal.sourceEvidence.kind, locale)],
                   [L('Reference', 'রেফারেন্স'), journal.sourceEvidence.reference ?? '—'],
-                  [L('Source status', 'উৎসের অবস্থা'), journal.sourceEvidence.status ?? '—'],
+                  [L('Source status', 'উৎসের অবস্থা'), journal.sourceEvidence.status ? humanizeEnumLabel(journal.sourceEvidence.status, locale) : '—'],
                   [L('Source date', 'উৎসের তারিখ'), journal.sourceEvidence.documentDate ?? '—'],
                   [L('Party', 'পক্ষ'), journal.sourceEvidence.partyName ?? '—'],
-                  [L('Tax decision', 'কর সিদ্ধান্ত'), journal.sourceEvidence.taxDecisionState ?? '—'],
+                  [L('Tax decision', 'কর সিদ্ধান্ত'), journal.sourceEvidence.taxDecisionState ? humanizeEnumLabel(journal.sourceEvidence.taxDecisionState, locale) : '—'],
                   [L('Rule pack', 'রুল প্যাক'), journal.sourceEvidence.rulePackVersion ?? '—'],
                   [L('Tax trace', 'কর ট্রেস'), journal.sourceEvidence.taxTraceId ?? '—'],
                   [L('Source id', 'উৎস আইডি'), journal.sourceEvidence.id ?? '—'],
@@ -179,7 +180,7 @@ export function JournalEvidenceModal({
 
             <p className="flex items-start gap-1.5 text-[12px] text-ink-500">
               <ArrowUpRight size={13} className="mt-0.5 shrink-0" />
-              {L('This evidence is read-only. Posted journals are immutable; corrections use linked reversals.', 'এই প্রমাণ শুধুমাত্র পঠনযোগ্য। পোস্টকৃত জার্নাল অপরিবর্তনীয়; সংশোধনে লিংকড রিভার্সাল ব্যবহার করা হয়।')}
+              {L('This evidence is read-only. Posted journals remain locked in the audit trail; adjustments use linked reversal journals.', 'এই প্রমাণ শুধুমাত্র পঠনযোগ্য। পোস্টকৃত জার্নাল অডিট ট্রেইলে সুরক্ষিত থাকে; সমন্বয়ের জন্য লিংকড রিভার্সাল জার্নাল ব্যবহার করা হয়।')}
             </p>
           </div>
         ) : null}

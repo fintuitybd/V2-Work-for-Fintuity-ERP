@@ -14,6 +14,7 @@ import {
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { localized } from '../../core/i18n';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { reportsApi, type WithholdingAnomaly, type WithholdingReturn, type WithholdingSchedule } from '../../reports/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
@@ -81,7 +82,7 @@ export function WithholdingReturnPage() {
     try {
       const response = await reportsApi.verifySection177(companyId, returnData.id);
       setReturnData(response.return);
-      setNotice(L('Return status updated to VERIFIED.', 'রিটার্নের অবস্থা ভেরিফাইড হিসাবে সংরক্ষিত হয়েছে।'));
+      setNotice(L('Return verified and ready for filing.', 'রিটার্ন যাচাই করা হয়েছে এবং দাখিলের জন্য প্রস্তুত।'));
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -96,7 +97,7 @@ export function WithholdingReturnPage() {
     try {
       const response = await reportsApi.submitSection177(companyId, returnData.id);
       setReturnData(response.return);
-      setNotice(L('Return marked as SUBMITTED.', 'রিটার্ন দাখিলকৃত (SUBMITTED) হিসাবে চিহ্নিত করা হয়েছে।'));
+      setNotice(L('Return marked as submitted.', 'রিটার্ন দাখিলকৃত হিসাবে সংরক্ষিত হয়েছে।'));
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -201,7 +202,7 @@ export function WithholdingReturnPage() {
                     : 'ql-badge-warn'
               }`}
             >
-              {returnData.status}
+              {humanizeEnumLabel(returnData.status, locale)}
             </span>
             {returnData.status === 'DRAFT' && canVerify ? (
               <button
@@ -418,7 +419,7 @@ export function WithholdingReturnPage() {
                         {line.partyTin ? (
                           line.partyTin
                         ) : (
-                          <span className="ql-badge ql-badge-danger text-[11px]">MISSING</span>
+                          <span className="ql-badge ql-badge-danger text-[11px]">{L('e-TIN Missing', 'ই-টিন নেই')}</span>
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono font-medium text-ink-900">
@@ -437,7 +438,7 @@ export function WithholdingReturnPage() {
                             <div className="text-[11px] text-ink-400">{line.challanDate}</div>
                           </div>
                         ) : (
-                          <span className="text-amber-600 font-semibold">NOT DEPOSITED</span>
+                          <span className="ql-badge ql-badge-warn text-[11px]">{L('Pending Deposit', 'জমার অপেক্ষায়')}</span>
                         )}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-[11px] text-ink-500">

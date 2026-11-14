@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ClipboardCheck, Factory, History, PackageSearch, Scale, Warehouse } from 'lucide-react';
+import { ArrowRight, ClipboardCheck, Factory, History, PackageSearch, Scale, Sparkles, Warehouse } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
@@ -31,7 +31,7 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof History }>
 ];
 
 export default function InventoryPage() {
-  const { locale } = usePreferences();
+  const { locale, experienceMode } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -84,11 +84,11 @@ export default function InventoryPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Server inventory subledger', 'সার্ভার ইনভেন্টরি সাবলেজার')}
+        eyebrow={L('Inventory & Manufacturing', 'ইনভেন্টরি ও উৎপাদন')}
         title={L('Stock, valuation and GL proof', 'স্টক, মূল্যায়ন ও জিএল প্রমাণ')}
         description={L(
-          'Stock movements are immutable, company-scoped and posted with the inventory journal in one transaction. Negative stock is blocked by default; a controller may approve an explicit exception with a reason.',
-          'স্টক মুভমেন্ট অপরিবর্তনীয়, কোম্পানি-সীমাবদ্ধ এবং একই লেনদেনে ইনভেন্টরি জার্নালসহ পোস্ট হয়। নেতিবাচক স্টক ডিফল্টে বন্ধ; নিয়ন্ত্রক কারণসহ স্পষ্ট ব্যতিক্রম অনুমোদন করতে পারেন।',
+          'Every stock receipt, dispatch, and manufacturing batch stays paired with its accounting journal so quantities and ledger balances always agree. Stock levels stay protected against accidental negative balances unless an authorized controller logs an exception.',
+          'প্রতিটি স্টক গ্রহণ, প্রেরণ এবং উৎপাদন ব্যাচ হিসাবরক্ষণ জার্নালের সাথে যুক্ত থাকে যাতে পরিমাণ ও খতিয়ানের ব্যালেন্স সবসময় মিলে যায়। অনুমোদিত নিয়ন্ত্রক কারণসহ ব্যতিক্রম অনুমোদন না করা পর্যন্ত স্টক নেতিবাচক হওয়া থেকে সুরক্ষিত থাকে।',
         )}
         meta={
           <>
@@ -97,6 +97,55 @@ export default function InventoryPage() {
           </>
         }
       />
+
+      {tab !== 'MUSHAK43' ? (
+        <div className="ql-apple-card flex flex-wrap items-center justify-between gap-4 p-4">
+          <div className="flex min-w-[260px] flex-1 items-start gap-3">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ql-brand/10 text-ql-brand">
+              <Sparkles size={18} aria-hidden />
+            </div>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[13.5px] font-bold text-ql-ink">
+                  {experienceMode === 'guided'
+                    ? L('Manufacturing recipe & Mushak 4.3 readiness', 'উৎপাদন রেসিপি ও মূসক ৪.৩ প্রস্তুতি')
+                    : experienceMode === 'cfo'
+                      ? L('Unit economics, wastage drag & NBR 7.5% corridor', 'একক অর্থনীতি, অপচয় ও এনবিআর ৭.৫% সীমা')
+                      : L('Rule 21 Input-Output Coefficients & Sec 46(3) VAT check', 'বিধি ২১ ইনপুট-আউটপুট সহগ ও ধারা ৪৬(৩) ভ্যাট যাচাই')}
+                </p>
+                <span className="ql-badge ql-badge-brand">
+                  {L('Mushak 4.3 · NBR 7.5%', 'মূসক ৪.৩ · এনবিআর ৭.৫%')}
+                </span>
+              </div>
+              <p className="text-[12.5px] leading-relaxed text-ql-ink-muted">
+                {experienceMode === 'guided'
+                  ? L(
+                      'See plainly how raw material usage, normal workshop wastage (up to 10%), and conversion overhead build your declared product cost — with clear alerts before prices shift 7.5%.',
+                      'সহজভাবে দেখুন কীভাবে কাঁচামাল, স্বাভাবিক অপচয় (১০% পর্যন্ত) ও উৎপাদন খরচ পণ্যের ঘোষিত মূল্য তৈরি করে — দাম ৭.৫% পরিবর্তনের আগেই পরিষ্কার সতর্কতা পাবেন।',
+                    )
+                  : experienceMode === 'cfo'
+                    ? L(
+                        'Monitor weighted raw-material plus overhead drift against active Mushak 4.3 filings. Catch margin compression or abnormal wastage (>10% Sec 46(3) clawback) before batches dilute input VAT credit.',
+                        'সক্রিয় মূসক ৪.৩ ঘোষণার বিপরীতে কাঁচামাল ও ওভারহেড ব্যয়-বিচ্যুতি পর্যবেক্ষণ করুন। অস্বাভাবিক অপচয় (>১০% ধারা ৪৬(৩) ভ্যাট বাতিল) বা ৭.৫% মূল্য-সীমা অতিক্রমের আগেই পদক্ষেপ নিন।',
+                      )
+                    : L(
+                        'Normal wastage up to 10% retains full Section 46 input VAT rebate; excess triggers Mushak 9.1 Note 27 adjustment. Unit cost shifts of ±7.5% require a revised Mushak 4.3 declaration.',
+                        '১০% পর্যন্ত স্বাভাবিক অপচয়ে ধারা ৪৬ অনুযায়ী সম্পূর্ণ ইনপুট ভ্যাট রিবেট প্রযোজ্য থাকে; এর বেশি হলে মূসক ৯.১ নোট ২৭ সমন্বয় প্রয়োজন। একক ব্যয়ে ±৭.৫% পরিবর্তনে সংশোধিত মূসক ৪.৩ দাখিল আবশ্যক।',
+                      )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTab('MUSHAK43')}
+            className="ql-btn ql-btn-secondary inline-flex shrink-0 items-center gap-1.5"
+          >
+            <Factory size={14} aria-hidden />
+            {L('Open Mushak 4.3 Studio', 'মূসক ৪.৩ স্টুডিও খুলুন')}
+            <ArrowRight size={13} aria-hidden />
+          </button>
+        </div>
+      ) : null}
       <nav className="flex flex-wrap gap-1.5" aria-label={L('Inventory sections', 'ইনভেন্টরি বিভাগ')}>
         {TABS.map((entry) => {
           const Icon = entry.icon;

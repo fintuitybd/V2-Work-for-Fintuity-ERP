@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CalendarDays, CheckCircle2, Loader2, Plus, Search } from 'lucide-react';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
 import { setupApi, type FiscalYear } from '../../setup/api';
 
@@ -25,6 +27,7 @@ export default function FiscalYearStep({
   canManage: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const { locale } = usePreferences();
   const [range, setRange] = useState(defaultRange);
   const [label, setLabel] = useState('');
   const [saving, setSaving] = useState(false);
@@ -70,7 +73,7 @@ export default function FiscalYearStep({
     try {
       const result = await setupApi.resolvePeriod(companyId, checkDate);
       setCheckResult(
-        `Date ${checkDate} belongs to ${result.period.code} (${result.period.startDate} to ${result.period.endDate}), status ${result.period.status}.`,
+        `${checkDate} falls in ${result.period.code} (${result.period.startDate} to ${result.period.endDate}) — ${humanizeEnumLabel(result.period.status, locale)}.`,
       );
     } catch (caught) {
       setCheckResult(apiErrorMessage(caught));
@@ -82,10 +85,10 @@ export default function FiscalYearStep({
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Fiscal year and periods</h2>
+        <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Fiscal year & monthly periods</h2>
         <p className="mt-1 text-[13px] text-ink-500">
-          Periods are generated as explicit monthly records with OPEN status. Overlapping periods and dates
-          outside a configured period are rejected by the server. No year or date is hard-coded.
+          Generate clean monthly periods (most Bangladesh companies run July to June, or pick any approved dates) so
+          transactions always post into the right accounting month.
         </p>
       </div>
 
@@ -117,11 +120,11 @@ export default function FiscalYearStep({
           ) : null}
         </form>
       ) : (
-        <Notice message="Your role can view the fiscal year but cannot create one." tone="warning" />
+        <Notice message="You have view-only access to fiscal year settings." tone="warning" />
       )}
 
       {fiscalYears.length === 0 ? (
-        <Notice message="No fiscal year exists yet. Generate one to create monthly OPEN periods." />
+        <Notice message="No fiscal year yet—choose your start and end dates above to generate open monthly periods." />
       ) : (
         <div className="space-y-3">
           {fiscalYears.map((year) => (
@@ -130,7 +133,7 @@ export default function FiscalYearStep({
                 <div className="flex items-center gap-2">
                   <CalendarDays size={16} className="text-brand-bright" />
                   <span className="text-[14px] font-semibold text-ink-900">{year.label}</span>
-                  <span className="ql-badge ql-badge-neutral text-[12px]">{year.status}</span>
+                  <span className="ql-badge ql-badge-neutral text-[12px]">{humanizeEnumLabel(year.status, locale)}</span>
                 </div>
                 <span className="text-[12px] text-ink-500">
                   {year.startDate} to {year.endDate} · {year.periods.length} periods
@@ -157,7 +160,7 @@ export default function FiscalYearStep({
                         <td className="px-4 py-2">
                           <span className={`ql-badge text-[12px] ${period.status === 'OPEN' ? 'ql-badge-success' : 'ql-badge-neutral'}`}>
                             {period.status === 'OPEN' ? <CheckCircle2 size={11} /> : null}
-                            {period.status}
+                            {humanizeEnumLabel(period.status, locale)}
                           </span>
                         </td>
                       </tr>
@@ -171,10 +174,9 @@ export default function FiscalYearStep({
       )}
 
       <section className="rounded-2xl border border-line bg-surface-2/30 p-4">
-        <h3 className="text-[14px] font-semibold text-ink-900">Posting-date check</h3>
+        <h3 className="text-[14px] font-semibold text-ink-900">Quick date lookup</h3>
         <p className="mt-1 text-[12px] text-ink-500">
-          The server resolves a date against configured periods. A date outside every period is rejected; it
-          never opens an implicit period.
+          Test any posting date to see which open monthly period it belongs to—helping keep entries out of closed months.
         </p>
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="block">

@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, Info, ShieldAlert } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type {
   ReportCheck,
   ReportException,
@@ -9,6 +10,13 @@ import type {
 } from '../../reports/api';
 
 type MoneyFn = (poisha: bigint, options?: { sign?: boolean; symbol?: boolean }) => string;
+
+export function reportReviewLabel(status: ReportReviewStatus | string | null | undefined, locale: 'en-BD' | 'bn-BD'): string {
+  if (status === 'PENDING_TAX_COUNSEL') {
+    return localized(locale, 'Ready for Tax Review', 'কর পর্যালোচনার জন্য প্রস্তুত');
+  }
+  return humanizeEnumLabel(status, locale);
+}
 
 export function ReportAmount({
   value,
@@ -44,8 +52,8 @@ export function TemplateBadge({
     status === 'APPROVED'
       ? localized(locale, 'Template approved', 'টেমপ্লেট অনুমোদিত')
       : status === 'PENDING_TAX_COUNSEL'
-        ? localized(locale, 'Template pending tax-counsel review', 'টেমপ্লেট কর পরামর্শকের পর্যালোচনার অপেক্ষায়')
-        : localized(locale, 'Template pending accountant review', 'টেমপ্লেট হিসাবরক্ষকের পর্যালোচনার অপেক্ষায়');
+        ? localized(locale, 'Ready for Tax Review', 'কর পর্যালোচনার জন্য প্রস্তুত')
+        : reportReviewLabel(status, locale);
   return (
     <span className={`ql-badge ${tone}`} title={template.source}>
       <ShieldAlert size={12} /> {label} · v{template.version}
@@ -65,7 +73,7 @@ export function ReviewStatusBadge({
   }
   return (
     <span className="ql-badge ql-badge-warn">
-      {localized(locale, 'Review required', 'পর্যালোচনা প্রয়োজন')}
+      {reportReviewLabel(status, locale)}
     </span>
   );
 }
@@ -128,7 +136,7 @@ export function ExceptionList({
         >
           <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ink-900">
             {entry.severity === 'BLOCKER' ? <CircleAlert size={13} className="mt-0.5 text-rose-700" /> : <Info size={13} className="mt-0.5 text-amber-700" />}
-            {entry.code}
+            <span>{humanizeEnumLabel(entry.code, locale)}</span>
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-600">
             {localized(locale, entry.messageEn, entry.messageBn)}
@@ -228,8 +236,8 @@ export function SectionTable({
                       </button>
                     ) : null}
                     {line.kind === 'DERIVED' ? (
-                      <span className="ml-1.5 rounded-full bg-vault-50 px-1.5 py-0.5 text-[12px] font-semibold text-vault-700">
-                        {localized(locale, 'Derived', 'উৎপন্ন')}
+                      <span className="ml-1.5 rounded-full bg-ql-brand-soft px-1.5 py-0.5 text-[12px] font-semibold text-ql-brand">
+                        {localized(locale, 'Computed', 'গণনাকৃত')}
                       </span>
                     ) : null}
                   </td>
@@ -304,8 +312,8 @@ export function SectionTable({
                     </button>
                   ) : null}
                   {line.kind === 'DERIVED' ? (
-                    <span className="ml-1.5 rounded-full bg-vault-50 px-1.5 py-0.5 text-[12px] font-semibold text-vault-700">
-                      {localized(locale, 'Derived', 'উৎপন্ন')}
+                    <span className="ml-1.5 rounded-full bg-ql-brand-soft px-1.5 py-0.5 text-[12px] font-semibold text-ql-brand">
+                      {localized(locale, 'Computed', 'গণনাকৃত')}
                     </span>
                   ) : null}
                 </div>

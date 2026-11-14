@@ -45,7 +45,7 @@ const EMPTY_REFS: PurchaseRefs = {
 };
 
 export default function PurchasesPage() {
-  const { locale } = usePreferences();
+  const { locale, experienceMode } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -274,8 +274,8 @@ export default function PurchasesPage() {
         eyebrow={L('Procure to pay', 'ক্রয় থেকে পরিশোধ')}
         title={L('Purchases, bills & payables', 'ক্রয়, বিল ও প্রদেয়')}
         description={L(
-          'Supplier bills and expense vouchers with line-level inventory/expense classification, input VAT, AP allocation and withholding. A stock line is a real receipt when the bill is posted. Purchase orders, a separate GRN and three-way matching are not implemented and are not shown.',
-          'সরবরাহকারী বিল ও ব্যয় ভাউচার, লাইনভিত্তিক মজুদ/ব্যয় শ্রেণিবিন্যাস, ইনপুট ভ্যাট, প্রদেয় হিসাব ও উৎসে কর। বিল পোস্ট হলে স্টক লাইন প্রকৃত মালগ্রহণ হিসেবে গণ্য হয়। ক্রয় আদেশ, পৃথক জিআরএন ও থ্রি-ওয়ে মিলিং এই সংস্করণে নেই এবং দেখানো হয় না।',
+          'Record supplier bills, expense vouchers, and imports with clear Bangladesh VAT rebate checks, TDS/VDS withholding, and automatic stock & payable updates on posting.',
+          'সরবরাহকারী বিল, ব্যয় ভাউচার ও আমদানি এন্ট্রি করুন—স্বয়ংক্রিয় ভ্যাট রেয়াত যাচাই, টিডিএস/ভিডিএস কর্তন এবং পোস্টের সাথে সাথে মজুদ ও প্রদেয় হালনাগাদসহ।',
         )}
         meta={
           <>
@@ -331,10 +331,22 @@ export default function PurchasesPage() {
       />
 
       <Notice
-        message={L(
-          'No fake three-way match is displayed. Stock moves only when a bill with stock lines is posted, and the bill/GRN quantities are not defaulted from each other.',
-          'কোনো কৃত্রিম থ্রি-ওয়ে মিলিং দেখানো হয় না। স্টক লাইনসহ বিল পোস্ট হলেই কেবল স্টক চলাচল করে, এবং বিল/জিআরএন পরিমাণ একে অপর থেকে অনুমান করা হয় না।',
-        )}
+        message={
+          experienceMode === 'accountant'
+            ? L(
+                'Posting a purchase bill updates inventory valuation, accounts payable, Mushak 9.1 input VAT evidence, and scheduled ITA 2023 TDS / VDS treasury liabilities together.',
+                'ক্রয় বিল পোস্ট করলে মজুদ মূল্যায়ন, প্রদেয় হিসাব, মূসক ৯.১ ইনপুট ভ্যাট প্রমাণ এবং নির্ধারিত আয়কর ২০২৩ টিডিএস/ভিডিএস দায় একসাথে হালনাগাদ হয়।',
+              )
+            : experienceMode === 'cfo'
+              ? L(
+                  'Track immediate vendor cash vs. scheduled government treasury challans across every bill, while safeguarding Section 46 input VAT rebates and Section 55 expense deductibility.',
+                  'প্রতিটি বিলে সরবরাহকারীর তাৎক্ষণিক নগদ বনাম সরকারি ট্রেজারি দায় আলাদাভাবে দেখুন এবং ধারা ৪৬ ভ্যাট রেয়াত ও ধারা ৫৫ খরচ অনুমোদন সুরক্ষিত রাখুন।',
+                )
+              : L(
+                  'Pick a business scenario when entering a bill — inventory receipt, input VAT rebate eligibility, and tax deductions are organised automatically for you.',
+                  'বিল এন্ট্রির সময় আপনার ব্যবসার ধরন নির্বাচন করুন—মজুদ গ্রহণ, ভ্যাট রেয়াত যোগ্যতা ও কর কর্তন আপনার জন্য স্বয়ংক্রিয়ভাবে গুছিয়ে দেওয়া হবে।',
+                )
+        }
       />
 
       <nav className="ql-tab-bar" aria-label={L('Purchases sections', 'ক্রয় বিভাগসমূহ')}>

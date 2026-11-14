@@ -40,7 +40,7 @@ function tabFromQuery(value: string | null): TabKey | null {
 }
 
 export default function SalesPage() {
-  const { locale } = usePreferences();
+  const { locale, experienceMode } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -283,11 +283,11 @@ export default function SalesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Server order-to-cash', 'সার্ভার অর্ডার-টু-ক্যাশ')}
-        title={L('Sales, credit notes and receivables', 'বিক্রয়, ক্রেডিট নোট ও প্রাপ্য')}
+        eyebrow={L('Order to cash', 'বিক্রয় থেকে আদায়')}
+        title={L('Sales, credit notes & receivables', 'বিক্রয়, ক্রেডিট নোট ও প্রাপ্য')}
         description={L(
-          'Drafts persist on the server. Posting is one transaction: document number, statutory serial, AR open item, line-level tax evidence, stock/COGS and the journal. Credit notes are separate 6.7-style documents and receipts are separate allocations.',
-          'খসড়া সার্ভারে সংরক্ষিত থাকে। পোস্টিং এক লেনদেন: ডকুমেন্ট নম্বর, স্ট্যাটিউটরি সিরিয়াল, এআর ওপেন আইটেম, লাইন-স্তরের কর প্রমাণ, স্টক/সিওজিএস ও জার্নাল। ক্রেডিট নোট আলাদা ৬.৭-ধাঁচের ডকুমেন্ট এবং রিসিট আলাদা বরাদ্দ।',
+          'Create quotations, Mushak 6.3 tax invoices, Mushak 6.7 credit notes, and customer receipts with automatic inventory/COGS posting and VDS/AIT tracking.',
+          'কোটেশন, মূসক ৬.৩ কর চালান, মূসক ৬.৭ ক্রেডিট নোট ও গ্রাহক রিসিট তৈরি করুন—স্বয়ংক্রিয় মজুদ/বিক্রিত পণ্যের ব্যয় ও ভিডিএস/এআইটি ট্র্যাকিংসহ।',
         )}
         meta={
           <>
@@ -507,11 +507,23 @@ export default function SalesPage() {
       ) : null}
 
       <footer className="rounded-xl border border-line bg-surface-2/40 px-3 py-2.5 text-[12px] leading-relaxed text-ink-500">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-ink-700"><Sparkles size={13} /> {L('What this phase does not do', 'এই ফেজ যা করে না')}</span>{' '}
-        {L(
-          'Quotation, sales-order and delivery-challan stages are intentionally not shown because they are not persisted server documents in this release. Receipts do not claim bank reconciliation.',
-          'কোটেশন, বিক্রয় আদেশ ও ডেলিভারি চালান ধাপ ইচ্ছাকৃতভাবে দেখানো হয় না কারণ এগুলো এই সংস্করণে সার্ভারে সংরক্ষিত নয়। রিসিট ব্যাংক পুনর্মিলন দাবি করে না।',
-        )}
+        <span className="inline-flex items-center gap-1.5 font-semibold text-ink-700">
+          <Sparkles size={13} /> {L('Billing & VAT tip', 'বিলিং ও ভ্যাট নির্দেশিকা')}
+        </span>{' '}
+        {experienceMode === 'accountant'
+          ? L(
+              'Posted invoices assign sequential Mushak 6.3 serials and post output VAT to Mushak 9.1 Note 4. Corporate buyers deducting VDS or AIT can be settled cleanly in Receipts with Mushak 6.6.',
+              'পোস্টকৃত চালানে ধারাবাহিক মূসক ৬.৩ সিরিয়াল বরাদ্দ হয় এবং আউটপুট ভ্যাট মূসক ৯.১ নোট ৪-এ যুক্ত হয়। কর্পোরেট ক্রেতা ভিডিএস বা এআইটি কাটলে রিসিটে মূসক ৬.৬ সহ সমন্বয় করুন।',
+            )
+          : experienceMode === 'cfo'
+            ? L(
+                'Monitor net collectible cash after corporate VDS/AIT deductions, track export zero-rating to unlock VAT refunds, and review customer credit exposure before shipping.',
+                'কর্পোরেট ভিডিএস/এআইটি বাদে নিট আদায়যোগ্য নগদ দেখুন, রপ্তানির শূন্য-হারে ভ্যাট রিফান্ড নিশ্চিত করুন এবং সরবরাহের আগে ক্রেতার ঋণসীমা যাচাই করুন।',
+              )
+            : L(
+                'Start from a quotation or go straight to a tax invoice. If your customer is a corporate or government office, preview their VDS and AIT deductions right inside the invoice form.',
+                'কোটেশন থেকে শুরু করুন অথবা সরাসরি কর চালান তৈরি করুন। ক্রেতা কর্পোরেট বা সরকারি প্রতিষ্ঠান হলে চালান ফর্মেই ভিডিএস ও এআইটি কর্তনের পূর্বাভাস দেখুন।',
+              )}
       </footer>
     </div>
   );

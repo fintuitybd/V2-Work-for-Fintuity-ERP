@@ -128,7 +128,7 @@ export default function CompanySettingsStep({
           ? { fiscalYearId: latestFiscalYear.id, numberSequences: sequences }
           : {}),
       });
-      setNotice('Company settings saved. The change is recorded in the audit trail.');
+      setNotice('Company settings saved cleanly.');
       await onChanged();
     } catch (caught) {
       setError(apiErrorMessage(caught));
@@ -148,7 +148,7 @@ export default function CompanySettingsStep({
             accounting configuration only; rates and statutory filing rules require adviser review.
           </p>
         </div>
-        {!canManage ? <Notice message="Your role can view but not change company settings." tone="warning" /> : null}
+        {!canManage ? <Notice message="You have view-only access to company settings." tone="warning" /> : null}
       </div>
 
       {error ? <ErrorBanner message={error} details={details} /> : null}

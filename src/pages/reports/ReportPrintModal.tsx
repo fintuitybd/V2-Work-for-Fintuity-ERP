@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { reportReviewLabel } from './reportUi';
 import type {
   AgeingReport,
   BalanceSheetReport,
@@ -147,7 +148,7 @@ export function ReportPrintModal({
             </p>
             <p className="mt-1 text-[9pt] font-bold uppercase tracking-[0.08em]">
               {isVatDraft
-                ? 'DRAFT — NOT FILED'
+                ? localized(locale, 'Internal Draft — Prepared for Review', 'অভ্যন্তরীণ খসড়া — পর্যালোচনার জন্য প্রস্তুত')
                 : statement
                   ? L('Management accounts — unaudited', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়')
                   : L(report.template.labelEn, report.template.labelBn)}
@@ -761,12 +762,12 @@ export function ReportPrintModal({
           <footer className="mt-6 border-t border-black pt-2 text-[8pt]">
             <p>
               {L(
-                'Prepared from posted journals and posted documents for the selected company, branch and period. Management accounts are unaudited. No audit opinion, government receipt or filing acknowledgement is included.',
-                'নির্বাচিত কোম্পানি, শাখা ও সময়কালের পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে প্রস্তুত। ব্যবস্থাপনা হিসাব নিরীক্ষিত নয়। কোনো নিরীক্ষা মতবত, সরকারি রসিদ বা দাখিল স্বীকৃতি অন্তর্ভুক্ত নেই।',
+                'Prepared from posted journals and posted documents for the selected company, branch and period. Management accounts — unaudited.',
+                'নির্বাচিত কোম্পানি, শাখা এবং সময়কালের পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে প্রস্তুত। ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়।',
               )}
             </p>
             <p className="mt-1">
-              {L('Generated', 'তৈরি')}: {new Date(report.generatedAt).toISOString()} · {L('Template', 'টেমপ্লেট')}: {report.template.version} · {L('Review status', 'পর্যালোচনা অবস্থা')}: {report.reviewStatus}
+              {L('Generated', 'তৈরি')}: {new Date(report.generatedAt).toISOString()} · {L('Template', 'টেমপ্লেট')}: {report.template.version} · {L('Review status', 'পর্যালোচনা অবস্থা')}: {reportReviewLabel(report.reviewStatus, locale)}
             </p>
             {isPaginated ? (
               <p className="mt-1 font-semibold">

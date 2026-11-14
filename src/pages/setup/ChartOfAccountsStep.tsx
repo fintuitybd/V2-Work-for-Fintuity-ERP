@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Loader2, Lock, Pencil, Plus, RotateCcw, Upload, X } from 'lucide-react';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { parseBufferToObjects } from '../../core/import-export/xlsxEngine';
 import {
   ACCOUNT_TYPE_OPTIONS,
@@ -101,6 +103,7 @@ export default function ChartOfAccountsStep({
   onChanged: () => Promise<void>;
   initialSearch?: string;
 }) {
+  const { locale } = usePreferences();
   const [form, setForm] = useState<AccountFormState | null>(null);
   const [search, setSearch] = useState(initialSearch);
   const [saving, setSaving] = useState(false);
@@ -147,10 +150,10 @@ export default function ChartOfAccountsStep({
       const input = toInput(form);
       if (form.id) {
         await setupApi.updateAccount(companyId, form.id, input);
-        setNotice(`Account ${input.code} updated. The change is audited.`);
+        setNotice(`Account ${input.code} updated cleanly.`);
       } else {
         await setupApi.createAccount(companyId, input);
-        setNotice(`Account ${input.code} created.`);
+        setNotice(`Account ${input.code} added to your chart of accounts.`);
       }
       setForm(null);
       await onChanged();
@@ -295,22 +298,22 @@ export default function ChartOfAccountsStep({
             </Field>
             <Field label="Account type" required>
               <select className={INPUT_CLASS} value={form.accountType} onChange={(event) => set('accountType', event.target.value)} disabled={saving || form.isControl}>
-                {ACCOUNT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{type}</option>)}
+                {ACCOUNT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{humanizeEnumLabel(type, locale)}</option>)}
               </select>
             </Field>
             <Field label="Subcategory" required>
               <select className={INPUT_CLASS} value={form.subCategory} onChange={(event) => set('subCategory', event.target.value)} disabled={saving || form.isControl}>
-                {(SUB_CATEGORY_BY_TYPE[form.accountType] ?? []).map((subCategory) => <option key={subCategory} value={subCategory}>{subCategory}</option>)}
+                {(SUB_CATEGORY_BY_TYPE[form.accountType] ?? []).map((subCategory) => <option key={subCategory} value={subCategory}>{humanizeEnumLabel(subCategory, locale)}</option>)}
               </select>
             </Field>
             <Field label="IFRS category" required>
               <select className={INPUT_CLASS} value={form.ifrsCategory} onChange={(event) => set('ifrsCategory', event.target.value)} disabled={saving}>
-                {IFRS_CATEGORY_OPTIONS.map((category) => <option key={category} value={category}>{category}</option>)}
+                {IFRS_CATEGORY_OPTIONS.map((category) => <option key={category} value={category}>{humanizeEnumLabel(category, locale)}</option>)}
               </select>
             </Field>
-            <Field label="Control subledger" hint="Control accounts are locked after creation.">
+            <Field label="Control subledger" hint="Core control accounts stay linked once created.">
               <select className={INPUT_CLASS} value={form.controlSubledger} onChange={(event) => set('controlSubledger', event.target.value)} disabled={saving || form.isControl}>
-                {CONTROL_SUBLEDGER_OPTIONS.map((control) => <option key={control} value={control}>{control}</option>)}
+                {CONTROL_SUBLEDGER_OPTIONS.map((control) => <option key={control} value={control}>{humanizeEnumLabel(control, locale)}</option>)}
               </select>
             </Field>
             <Field label="Parent account">
@@ -321,7 +324,7 @@ export default function ChartOfAccountsStep({
                 ))}
               </select>
             </Field>
-            <Field label="Tax mapping" hint="Configuration only, e.g. vat=STANDARD_15|tds=NONE. Not a statutory validation.">
+            <Field label="Tax mapping" hint="Optional VAT & TDS preset (e.g. vat=STANDARD_15|tds=NONE) to prefill transactions.">
               <input className={INPUT_CLASS} value={form.taxMapping} onChange={(event) => set('taxMapping', event.target.value)} placeholder="vat=STANDARD_15|tds=NONE" disabled={saving} />
             </Field>
           </div>
@@ -378,13 +381,13 @@ export default function ChartOfAccountsStep({
                     {account.parentCode ? <span className="block text-[12px] text-ink-400">Parent {account.parentCode}</span> : null}
                   </td>
                   <td className="px-3 py-2.5">
-                    <span className="block">{account.accountType}</span>
-                    <span className="block text-ink-400">{account.subCategory}</span>
+                    <span className="block">{humanizeEnumLabel(account.accountType, locale)}</span>
+                    <span className="block text-ink-400">{humanizeEnumLabel(account.subCategory, locale)}</span>
                   </td>
                   <td className="px-3 py-2.5">
                     {account.isControl ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[12px] font-semibold text-amber-800 dark:text-amber-200">
-                        <Lock size={11} /> {account.controlSubledger}
+                        <Lock size={11} /> {humanizeEnumLabel(account.controlSubledger ?? '', locale)}
                       </span>
                     ) : (
                       <span className="text-ink-400">None</span>

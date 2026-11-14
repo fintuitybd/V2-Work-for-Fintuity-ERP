@@ -1,5 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { CheckCircle2, Landmark, Loader2, Plus, Star } from 'lucide-react';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { setupApi, type BankAccount, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
 
@@ -22,6 +24,7 @@ export default function BankAccountsStep({
   canManage: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const { locale } = usePreferences();
   const glOptions = useMemo(
     () =>
       accounts.filter(
@@ -66,7 +69,7 @@ export default function BankAccountsStep({
         openingBalance: form.openingBalance || '0.00',
         isPrincipal: form.isPrincipal,
       });
-      setNotice('Bank/cash/MFS account created with its GL mapping. The change is audited.');
+      setNotice('Bank, cash, or MFS account added and linked to your ledger.');
       setForm({ name: '', kind: 'BANK', provider: '', maskedNumber: '', branch: '', glAccountId: '', openingBalance: '0.00', isPrincipal: false });
       await onChanged();
     } catch (caught) {
@@ -124,10 +127,10 @@ export default function BankAccountsStep({
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Banks, cash and MFS</h2>
+        <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Banks, cash & MFS wallets</h2>
         <p className="mt-1 text-[13px] text-ink-500">
-          Map each account to a BANK_MFS control account. Store only a masked number. At least one active
-          principal account is required to complete onboarding.
+          Connect your business bank accounts, petty cash, and bKash/Nagad wallets to their ledger accounts. Add at
+          least one active principal account to wrap up this step.
         </p>
       </div>
 
@@ -135,7 +138,7 @@ export default function BankAccountsStep({
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <Notice
-        message="The opening-balance value here is schedule metadata for setup. Once an opening batch is submitted, that batch is the authoritative opening position and this metadata cannot be edited."
+        message="This opening figure is a quick setup reference. Once your opening balances batch is submitted, ledger balances take over automatically."
       />
 
       {canManage ? (
@@ -153,13 +156,13 @@ export default function BankAccountsStep({
           <Field label="Provider" hint="Required for bank and MFS accounts.">
             <input className={INPUT_CLASS} value={form.provider} onChange={(event) => set('provider', event.target.value)} maxLength={120} disabled={saving} />
           </Field>
-          <Field label="Masked number" required hint="Example: •••• 4471. A full account number is rejected.">
+          <Field label="Masked number" required hint="Keep account numbers private by masking (example: •••• 4471).">
             <input className={INPUT_CLASS} value={form.maskedNumber} onChange={(event) => set('maskedNumber', event.target.value)} maxLength={40} disabled={saving} />
           </Field>
           <Field label="Branch">
             <input className={INPUT_CLASS} value={form.branch} onChange={(event) => set('branch', event.target.value)} maxLength={120} disabled={saving} />
           </Field>
-          <Field label="GL account" required hint={glOptions.length === 0 ? 'Create an ASSET account with BANK_MFS control subledger first.' : 'Only active ASSET accounts with BANK_MFS control are shown.'}>
+          <Field label="GL account" required hint={glOptions.length === 0 ? 'Add an active Bank & MFS asset account in your Chart of Accounts first.' : 'Showing active Bank & MFS asset accounts.'}>
             <select className={INPUT_CLASS} value={form.glAccountId} onChange={(event) => set('glAccountId', event.target.value)} required disabled={saving || glOptions.length === 0}>
               <option value="">Choose GL account</option>
               {glOptions.map((account) => (
@@ -167,7 +170,7 @@ export default function BankAccountsStep({
               ))}
             </select>
           </Field>
-          <Field label="Opening balance (BDT)" hint="Schedule metadata only; not an authoritative ledger balance.">
+          <Field label="Opening balance (BDT)" hint="Optional setup reference before posting opening balances.">
             <input className={INPUT_CLASS} value={form.openingBalance} onChange={(event) => set('openingBalance', event.target.value)} inputMode="decimal" disabled={saving} />
           </Field>
           <label className="flex min-h-11 items-center gap-2 self-end text-[13px] text-ink-700">
@@ -182,7 +185,7 @@ export default function BankAccountsStep({
           </div>
         </form>
       ) : (
-        <Notice message="Your role can view bank/cash/MFS accounts but cannot change them." tone="warning" />
+        <Notice message="You have view-only access to bank, cash, and MFS accounts." tone="warning" />
       )}
 
       {bankAccounts.length === 0 ? (
@@ -217,7 +220,7 @@ export default function BankAccountsStep({
                   </td>
                   <td className="px-3 py-2.5 text-right font-money text-ink-900">{account.openingBdt}</td>
                   <td className="px-3 py-2.5">
-                    <span className={`ql-badge text-[12px] ${account.status === 'ACTIVE' ? 'ql-badge-success' : 'ql-badge-neutral'}`}>{account.status}</span>
+                    <span className={`ql-badge text-[12px] ${account.status === 'ACTIVE' ? 'ql-badge-success' : 'ql-badge-neutral'}`}>{humanizeEnumLabel(account.status, locale)}</span>
                     {account.isPrincipal ? (
                       <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[12px] font-semibold text-amber-800 dark:text-amber-200">
                         <Star size={11} /> Principal

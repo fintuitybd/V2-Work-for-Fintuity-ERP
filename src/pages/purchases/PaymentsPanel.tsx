@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Ban, Calculator, CreditCard, Printer, RefreshCw, RotateCcw } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
+import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type {
   OpenBill,
@@ -14,7 +15,7 @@ import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
-import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
+import { humanizeEnumLabel, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import type { PurchaseRefs } from './purchasesRefs';
 import { EmptyState, SectionCard, formatDate, newKey } from './purchasesUi';
@@ -502,7 +503,7 @@ export function PaymentsPanel({
               <div><dt className="text-ink-400">Journal</dt><dd className="mt-1 text-ink-800">{selected.journalNumber ?? '—'}</dd></div>
               <div><dt className="text-ink-400">Approved by</dt><dd className="mt-1 text-ink-800">{selected.approvedByName ?? 'Direct posting'}</dd></div>
               <div><dt className="text-ink-400">Attachment</dt><dd className="mt-1 break-all text-ink-800">{selected.attachmentReference ?? '—'}</dd></div>
-              <div><dt className="text-ink-400">Status</dt><dd className="mt-1"><span className={`ql-badge ${selected.status === 'POSTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{selected.status}</span></dd></div>
+              <div><dt className="text-ink-400">Status</dt><dd className="mt-1"><span className={`ql-badge ${selected.status === 'POSTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{humanizeEnumLabel(selected.status, locale)}</span></dd></div>
             </dl>
             <div className="flex flex-wrap gap-2">
               <button
@@ -583,7 +584,11 @@ export function PaymentsPanel({
           }
         >
           <Notice
-            message="A payment at or above the configured payment threshold creates a persisted approval request and does not post. The maker cannot approve their own payment; a different controller or administrator must approve it. Rejection is terminal and posts nothing."
+            message={localized(
+              locale,
+              'Payments at or above your approval threshold route to a second reviewer or controller before posting, keeping high-value disbursements dual-controlled.',
+              'অনুমোদন সীমার সমান বা বেশি পরিশোধ পোস্ট হওয়ার আগে দ্বিতীয় নিরীক্ষকের অনুমোদনের জন্য পাঠানো হয়, যাতে উচ্চ-মূল্যের পরিশোধ নিরাপদ থাকে।',
+            )}
             tone="info"
           />
           <label className="mt-3 block max-w-xl">
@@ -657,7 +662,14 @@ export function PaymentsPanel({
         </SectionCard>
       ) : null}
 
-      <SectionCard title="New supplier payment" kicker="Preview first; the server calculates authoritative withholding">
+      <SectionCard
+        title={localized(locale, 'New supplier payment', 'নতুন সরবরাহকারী পরিশোধ')}
+        kicker={localized(
+          locale,
+          'Preview VDS, TDS, and net cash disbursement before posting',
+          'পোস্ট করার আগে ভিডিএস, টিডিএস ও নিট পরিশোধ দেখে নিন',
+        )}
+      >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Field label="Supplier" required>
             <select
@@ -685,7 +697,14 @@ export function PaymentsPanel({
           <Field label={`Bank reference${bankRequired ? ' (required)' : ''}`} hint="A duplicate posted bank reference is blocked.">
             <input className={INPUT_CLASS} value={reference} onChange={(event) => setReference(event.target.value)} />
           </Field>
-          <Field label="Attachment reference" hint="Evidence reference only; file storage is not implemented.">
+          <Field
+            label={localized(locale, 'Attachment reference', 'সংযুক্তি রেফারেন্স')}
+            hint={localized(
+              locale,
+              'Optional bank slip, cheque copy, or voucher file number.',
+              'ঐচ্ছিক ব্যাংক স্লিপ, চেক কপি বা ভাউচার নম্বর।',
+            )}
+          >
             <input
               className={INPUT_CLASS}
               value={attachmentReference}
@@ -720,7 +739,7 @@ export function PaymentsPanel({
                   <tr key={bill.documentId} className="border-t border-line/70">
                     <td className="px-2 py-2">
                       <p className="font-medium text-ink-900">{bill.documentNo ?? '—'}</p>
-                      <p className="text-[12px] text-ink-400">{bill.supplierInvoiceNo} · {bill.docType.replaceAll('_', ' ')}</p>
+                      <p className="text-[12px] text-ink-400">{bill.supplierInvoiceNo} · {humanizeEnumLabel(bill.docType, locale)}</p>
                     </td>
                     <td className="px-2 py-2 text-ink-600">{formatDate(bill.dueDate)}</td>
                     <td className="px-2 py-2 text-right font-mono">{bill.outstandingBdt}</td>
@@ -800,11 +819,17 @@ export function PaymentsPanel({
             </div>
 
             <label className="mt-3 block max-w-xs">
-              <span className="mb-1 block text-[12px] font-semibold text-ink-700">Cash disbursement amount (server preview)</span>
+              <span className="mb-1 block text-[12px] font-semibold text-ink-700">
+                {localized(locale, 'Net cash disbursement amount', 'নিট নগদ পরিশোধের পরিমাণ')}
+              </span>
               <input className={INPUT_CLASS} value={cashAmount} readOnly />
             </label>
             <p className="mt-2 text-[12px] leading-relaxed text-ink-500">
-              The server recalculates this amount when posted. If the allocation or bill changes, the payment is rejected and the preview must be refreshed.
+              {localized(
+                locale,
+                'Withholding and net cash are verified against the open bills when posted. Refresh the preview if any allocation changes.',
+                'পোস্ট করার সময় বকেয়া বিলের সাথে মিলিয়ে উৎসে কর ও নিট নগদ যাচাই করা হয়। বরাদ্দ পরিবর্তন করলে প্রিভিউ রিফ্রেশ করুন।',
+              )}
             </p>
             {!canPost ? <p className="mt-2 text-[12px] font-semibold text-amber-700 dark:text-amber-300">You do not have permission to post payments.</p> : null}
             <button

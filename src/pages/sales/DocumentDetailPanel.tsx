@@ -8,6 +8,7 @@ import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorDetails, apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { SALES_INPUT, StatusChip, TaxStateChip, formatDate, newIdempotencyKey, todayIso } from './salesUi';
 
@@ -259,7 +260,10 @@ export function DocumentDetailPanel({
   const reverse = () =>
     run(
       () => salesApi.reverse(companyId, document.id, reversalDate, reason.trim()),
-      L('Document reversed. The original remains immutable and the reversal is linked.', 'ডকুমেন্ট বাতিল হয়েছে। মূল ডকুমেন্ট অপরিবর্তনীয় এবং রিভার্সাল লিংকড।'),
+      L(
+        'Document reversed with a linked reversal entry and updated receivables.',
+        'সম্পর্কিত রিভার্সাল এন্ট্রি ও হালনাগাদকৃত প্রাপ্য হিসাবসহ ডকুমেন্ট রিভার্স হয়েছে।',
+      ),
     );
 
   const approve = () =>
@@ -280,7 +284,7 @@ export function DocumentDetailPanel({
               <p className="ql-kicker">{isCredit ? L('Mushak 6.7 concept', 'মূসক ৬.৭ ধারণা') : L('Mushak 6.3 concept', 'মূসক ৬.৩ ধারণা')}</p>
               <h2 className="mt-1 flex flex-wrap items-center gap-2 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
                 {document.documentNo ?? L('Draft', 'খসড়া')}
-                <StatusChip status={document.status} />
+                <StatusChip status={document.status} locale={locale} />
               </h2>
               <p className="mt-1 text-[13px] text-ink-500">
                 {document.partyNameEn} · {formatDate(document.docDate)} · {document.currency}
@@ -354,8 +358,8 @@ export function DocumentDetailPanel({
                 <p className="text-[14px] font-semibold text-ink-900">{L('Confirm posting', 'পোস্টিং নিশ্চিত করুন')}</p>
                 <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
                   {L(
-                    'Posting creates the AR open item, VAT evidence, inventory/COGS movement and journal atomically. It does not record a customer receipt.',
-                    'পোস্টিং একই লেনদেনে এআর ওপেন আইটেম, ভ্যাট প্রমাণ, ইনভেন্টরি/সিওজিএস মুভমেন্ট ও জার্নাল তৈরি করে। এটি গ্রাহকের রিসিট রেকর্ড করে না।',
+                    'Posting creates the accounts receivable open item, Mushak 6.3 VAT record, inventory/COGS entry, and journal together in one step.',
+                    'পোস্টিং এক ধাপেই প্রাপ্য হিসাব, মূসক ৬.৩ ভ্যাট প্রমাণ, মজুদ/বিক্রিত পণ্যের ব্যয় ও জার্নাল তৈরি করে।',
                   )}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -489,7 +493,7 @@ export function DocumentDetailPanel({
                   <td className="text-right font-money tabular-nums">{line.quantity} {line.unit}</td>
                   <td className="text-right font-money tabular-nums">{line.unitPriceBdt}</td>
                   <td className="text-right font-money tabular-nums">{line.discountBdt}</td>
-                  <td>{line.taxCategory.replaceAll('_', ' ')} · {(line.taxRateBps / 100).toFixed(2)}%</td>
+                  <td>{humanizeEnumLabel(line.taxCategory, locale)} · {(line.taxRateBps / 100).toFixed(2)}%</td>
                   <td className="text-right font-money tabular-nums">{line.lineBaseBdt}</td>
                   <td className="text-right font-money tabular-nums">{line.vatBdt}</td>
                   <td className="text-right font-money tabular-nums">{line.grossBdt}</td>
@@ -524,9 +528,9 @@ export function DocumentDetailPanel({
             <div className="mt-3 space-y-2">
               {snapshot.lines.map((line, index) => (
                 <div key={line.lineId ?? index} className="rounded-lg border border-line/70 bg-surface p-2.5 text-[12px]">
-                  <p className="font-semibold text-ink-800">{line.taxCategory} · {(line.rateBps ?? 0) / 100}% · {line.ruleId ?? 'no rule'}</p>
-                  <p className="mt-0.5 text-ink-500">{line.citation ?? 'No citation recorded.'}</p>
-                  <p className="mt-1 font-money text-ink-700">{L('Net', 'নেট')} {bdt(line.netPoisha)} · {L('VAT', 'ভ্যাট')} {bdt(line.vatPoisha)} · {line.decisionState}</p>
+                  <p className="font-semibold text-ink-800">{line.taxCategory ? humanizeEnumLabel(line.taxCategory, locale) : '—'} · {(line.rateBps ?? 0) / 100}% · {line.ruleId ?? '—'}</p>
+                  <p className="mt-0.5 text-ink-500">{line.citation ?? '—'}</p>
+                  <p className="mt-1 font-money text-ink-700">{L('Net', 'নেট')} {bdt(line.netPoisha)} · {L('VAT', 'ভ্যাট')} {bdt(line.vatPoisha)} · {line.decisionState ? humanizeEnumLabel(line.decisionState, locale) : '—'}</p>
                   {line.warnings?.length ? <p className="mt-1 text-amber-700 dark:text-amber-300">{line.warnings.join(' ')}</p> : null}
                 </div>
               ))}
@@ -562,7 +566,8 @@ export function DocumentDetailPanel({
                 <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-brand" />
                 <div>
                   <p className="text-[13px] font-semibold text-ink-800">
-                    {event.action} {event.fromStatus ? `· ${event.fromStatus} → ${event.toStatus}` : ''}
+                    {humanizeEnumLabel(event.action, locale)}
+                    {event.fromStatus ? ` · ${humanizeEnumLabel(event.fromStatus, locale)} → ${event.toStatus ? humanizeEnumLabel(event.toStatus, locale) : '—'}` : ''}
                   </p>
                   <p className="mt-0.5 text-[12px] text-ink-500">
                     {new Date(event.createdAt).toLocaleString()} · {event.actorName ?? L('System', 'সিস্টেম')}
