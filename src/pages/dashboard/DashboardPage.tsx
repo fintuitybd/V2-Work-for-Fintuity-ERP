@@ -481,7 +481,7 @@ export default function DashboardPage() {
             'হিসাব ও কর রিটার্ন পরিচালনা শুরু করতে একটি কোম্পানি নির্বাচন বা সেটআপ করুন।',
           )}
         />
-        <section className="ql-card p-6">
+        <section className="ql-apple-card p-6">
           <h2 className="text-[18px] font-semibold text-ql-ink">{L('Welcome to Fintuity', 'ফিনটুইটিতে স্বাগতম')}</h2>
           <p className="mt-2 max-w-2xl text-[14px] leading-6 text-ql-ink-muted">
             {L(
@@ -518,14 +518,14 @@ export default function DashboardPage() {
           <span className="sr-only">{L('Loading dashboard', 'ড্যাশবোর্ড লোড হচ্ছে')}</span>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[0, 1, 2, 3].map((index) => (
-              <div key={index} className="ql-card p-4">
+              <div key={index} className="ql-apple-card p-4">
                 <div className="ql-skeleton h-3 w-24" />
                 <div className="ql-skeleton mt-3 h-7 w-32" />
                 <div className="ql-skeleton mt-3 h-3 w-full" />
               </div>
             ))}
           </div>
-          <div className="ql-skeleton h-64 w-full rounded-ql" />
+          <div className="ql-skeleton h-64 w-full rounded-[18px]" />
         </div>
       </>
     );
@@ -565,13 +565,13 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader
+        eyebrow={todayFormatted}
         title={greeting}
         description={heroSubtitle}
         meta={
           <>
             <span className="ql-badge ql-badge-neutral">{company.legalName}</span>
             <span className="ql-badge ql-badge-brand">{periodLabel}</span>
-            <span>{todayFormatted}</span>
             {data?.period?.status === 'CLOSED' ? (
               <span className="ql-badge ql-badge-warning">{L('Period closed', 'হিসাবকাল বন্ধ')}</span>
             ) : null}
@@ -647,7 +647,7 @@ export default function DashboardPage() {
 
       <section
         aria-labelledby="dashboard-kpis"
-        className="ql-card overflow-hidden"
+        className="ql-apple-card overflow-hidden"
       >
         <h2 id="dashboard-kpis" className="sr-only">
           {L('Key figures', 'প্রধান সংখ্যা')}
@@ -778,18 +778,21 @@ export default function DashboardPage() {
 
           <section
             aria-labelledby="needs-attention"
-            className="ql-card overflow-hidden"
+            className="ql-apple-card overflow-hidden"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-5 py-4">
               <div>
+                <p className="text-[12px] font-semibold tracking-tight text-ql-accent">
+                  {L('Action queue', 'করণীয় তালিকা')}
+                </p>
                 <h2
                   id="needs-attention"
-                  className="text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
+                  className="mt-0.5 text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
                 >
                   {L('Priority follow-ups', 'অগ্রাধিকারমূলক কাজ')}
                 </h2>
               </div>
-              <span className="ql-num rounded-ql-control border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-[12px] font-bold text-ql-ink">
+              <span className="ql-num rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-[12px] font-bold text-ql-ink">
                 {formatCount(attentionItems.length, numeralScript)} {L('item(s)', 'টি')}
               </span>
             </div>
@@ -857,13 +860,16 @@ export default function DashboardPage() {
           {data?.cash && data.cash.entries.length > 0 ? (
             <section
               aria-labelledby="cash-breakdown"
-              className="ql-card overflow-hidden"
+              className="ql-apple-card overflow-hidden"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-5 py-4">
                 <div>
+                  <p className="text-[12px] font-semibold tracking-tight text-ql-accent">
+                    {L('Liquidity mix', 'নগদ ও ব্যাংক স্থিতি')}
+                  </p>
                   <h2
                     id="cash-breakdown"
-                    className="text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
+                    className="mt-0.5 text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
                   >
                     {L('Cash, bank & mobile wallets', 'নগদ, ব্যাংক ও মোবাইল ওয়ালেট')}
                   </h2>
@@ -902,7 +908,7 @@ export default function DashboardPage() {
                         </div>
                         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-ql-surface-muted">
                           <div
-                            className="h-full rounded-full bg-ql-brand"
+                            className="ql-brand-gradient h-full rounded-full"
                             style={{ width: `${Math.max(4, Math.min(100, pct))}%` }}
                           />
                         </div>
@@ -918,12 +924,15 @@ export default function DashboardPage() {
         <div className="space-y-5">
           <section
             aria-labelledby="quick-actions"
-            className="ql-card overflow-hidden"
+            className="ql-apple-card overflow-hidden"
           >
             <div className="border-b border-ql-border px-5 py-4">
+              <p className="text-[12px] font-semibold tracking-tight text-ql-accent">
+                {L('Shortcuts', 'শর্টকাট')}
+              </p>
               <h2
                 id="quick-actions"
-                className="text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
+                className="mt-0.5 text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
               >
                 {L('Quick actions', 'দ্রুত কাজ')}
               </h2>
@@ -939,7 +948,7 @@ export default function DashboardPage() {
                     )}
               </p>
             </div>
-            <div className="grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x xl:grid-cols-1 xl:divide-x-0">
+            <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2">
               {canCreate ? (
                 <QuickAction
                   to="/app/sales?new=1"
@@ -1011,49 +1020,52 @@ export default function DashboardPage() {
 
           <section
             aria-labelledby="close-status"
-            className="ql-card p-5"
+            className="rounded-[18px] border border-[#0f3966] bg-[#082a4e] p-5 text-[#e6f4f1] shadow-[0_18px_40px_-22px_rgba(8,42,78,0.55)] sm:p-6"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
+                <p className="text-[12px] font-semibold tracking-tight text-[#7debe0]">
+                  {L('Month-end wrap-up', 'মাস সমাপনী কার্যক্রম')}
+                </p>
                 <h2
                   id="close-status"
-                  className="text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
+                  className="mt-1 text-[17px] font-bold tracking-[-0.02em] text-white"
                 >
                   {L('Close readiness', 'সমাপনী প্রস্তুতি')}
                 </h2>
-                <p className="mt-0.5 text-[12px] text-ql-ink-muted">{periodLabel}</p>
+                <p className="mt-0.5 text-[12px] text-[#b4cfe4]">{periodLabel}</p>
               </div>
               {data?.closeRun ? (
-                <span className="ql-badge ql-badge-brand">
+                <span className="rounded-full border border-[#00b9a8]/40 bg-[#00b9a8]/15 px-2.5 py-0.5 text-[12px] font-bold text-[#7ef2e7]">
                   {humanizeEnumLabel(data.closeRun.status, locale)}
                 </span>
               ) : (
-                <span className="ql-badge ql-badge-neutral">
+                <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[12px] font-bold text-[#dbeaf7]">
                   {L('Ready to start', 'শুরুর জন্য প্রস্তুত')}
                 </span>
               )}
             </div>
-            <dl className="mt-4 space-y-2.5 border-y border-ql-border py-3.5 text-[12.5px]">
+            <dl className="mt-4 space-y-2.5 border-y border-white/12 py-3.5 text-[12.5px]">
               <div className="flex items-center justify-between gap-3">
-                <dt className="text-ql-ink-muted">{L('Open checklist items', 'বাকি যাচাই আইটেম')}</dt>
-                <dd className="ql-num font-bold text-ql-ink">{data?.closeBlockers ?? '—'}</dd>
+                <dt className="text-[#b4cfe4]">{L('Open checklist items', 'বাকি যাচাই আইটেম')}</dt>
+                <dd className="ql-num font-bold text-white">{data?.closeBlockers ?? '—'}</dd>
               </div>
               <div className="flex items-center justify-between gap-3">
-                <dt className="text-ql-ink-muted">{L('Last checked', 'সর্বশেষ যাচাই')}</dt>
-                <dd className="font-semibold text-ql-ink">
+                <dt className="text-[#b4cfe4]">{L('Last checked', 'সর্বশেষ যাচাই')}</dt>
+                <dd className="font-semibold text-white">
                   {data?.closeRun ? formatDate(data.closeRun.createdAt.slice(0, 10), locale) : '—'}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3">
-                <dt className="text-ql-ink-muted">{L('Period status', 'হিসাবকাল অবস্থা')}</dt>
-                <dd className="font-semibold text-ql-brand">
+                <dt className="text-[#b4cfe4]">{L('Period status', 'হিসাবকাল অবস্থা')}</dt>
+                <dd className="font-semibold text-[#7debe0]">
                   {data?.period?.status ? humanizeEnumLabel(data.period.status, locale) : '—'}
                 </dd>
               </div>
             </dl>
             <Link
               to="/app/close"
-              className="ql-btn ql-btn-primary mt-4 min-h-11 w-full text-[13px]"
+              className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-[#00b9a8] px-4 py-2 text-[13px] font-bold text-[#042222] transition-colors hover:bg-[#19cfbe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7debe0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#082a4e]"
             >
               {canSubmitClose || canApprove
                 ? L('Open month-end close', 'মাস সমাপনী খুলুন')
@@ -1109,13 +1121,13 @@ function KpiCard({
             {label}
           </h3>
           <span
-            className={`grid h-9 w-9 place-items-center rounded-ql-control ${iconTone}`}
+            className={`grid h-9 w-9 place-items-center rounded-[10px] transition-transform duration-200 group-hover:scale-105 ${iconTone}`}
           >
             <Icon size={15} aria-hidden />
           </span>
         </div>
         <p
-          className={`ql-num mt-3.5 text-[27px] font-bold leading-none tracking-[-0.035em] sm:text-[30px] ${valueTone}`}
+          className={`ql-num ql-money mt-3.5 text-[27px] font-bold leading-none tracking-[-0.035em] sm:text-[30px] ${valueTone}`}
         >
           {value ?? (
             <span className="text-[16px] font-semibold tracking-normal text-ql-ink-subtle">
@@ -1152,9 +1164,9 @@ function QuickAction({
   return (
     <Link
       to={to}
-      className="group flex min-h-11 items-center gap-2.5 bg-ql-surface px-4 py-2.5 text-[13px] font-semibold tracking-[-0.01em] text-ql-ink transition-colors hover:bg-ql-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+      className="group flex min-h-11 items-center gap-2.5 rounded-[11px] border border-ql-border bg-ql-surface px-3.5 py-2 text-[13px] font-semibold tracking-[-0.01em] text-ql-ink transition-all duration-150 hover:-translate-y-0.5 hover:border-ql-accent/50 hover:bg-ql-surface-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
     >
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand transition-colors group-hover:bg-ql-brand group-hover:text-ql-brand-ink">
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-ql-brand-soft text-ql-brand transition-colors group-hover:bg-ql-brand group-hover:text-ql-brand-ink">
         <Icon size={14} aria-hidden />
       </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>

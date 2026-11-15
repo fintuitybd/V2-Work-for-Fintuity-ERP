@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
 import type { TaxCategory } from '../../core/types';
@@ -7,7 +7,6 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import type { SalesDocument, SalesDocumentType, SalesDraftInput } from '../../sales/api';
 import { salesApi } from '../../sales/api';
 import { setupApi } from '../../setup/api';
-import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import {
@@ -19,7 +18,20 @@ import {
   poishaToWords,
   toBigIntSafe,
 } from '../../components/ui/WorkstationVisuals';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
 import { EntityCombobox } from '../../components/ui/EntityCombobox';
+import {
+  SheetAutoChip,
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import {
+  computeDueDateFromTerms,
+  normalizeNumericPaste,
+  suggestCodingFromDescription,
+  suggestTaxCategoryFromHsCode,
+} from '../../core/automation/entryAutomation';
 import {
   SALES_TAX_SCENARIOS,
   estimateSalesCollectionPreview,
@@ -237,16 +249,125 @@ export function InvoiceFormPanel({
     setLines((current) => current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)));
   };
 
+  const defaultRevenueAccountId = useMemo(
+    () =>
+      revenueAccounts.find((a) => a.code === '4110')?.id ??
+      revenueAccounts.find((a) => a.code.startsWith('41'))?.id ??
+      revenueAccounts[0]?.id ??
+      '',
+    [revenueAccounts],
+  );
+
+  const defaultWarehouseId = useMemo(
+    () => refs.warehouses.find((w) => w.status === 'ACTIVE')?.id ?? '',
+    [refs.warehouses],
+  );
+
   const chooseItem = (index: number, itemId: string) => {
     const item = refs.items.find((entry) => entry.id === itemId);
+    const currentLine = lines[index];
+    const autoRevenueAccountId =
+      currentLine?.revenueAccountId ||
+      (!item?.isStockItem ? revenueAccounts.find((a) => a.code === '4120')?.id : undefined) ||
+      defaultRevenueAccountId;
+    const autoTaxCategory =
+      item?.defaultTaxCategory ||
+      suggestTaxCategoryFromHsCode(item?.hsCode) ||
+      'STANDARD_15';
     updateLine(index, {
       itemId,
       descriptionEn: item?.nameEn ?? '',
       unit: item?.unit ?? '',
-      taxCategory: item?.defaultTaxCategory ?? 'STANDARD_15',
-      warehouseId: item?.isStockItem ? lines[index]?.warehouseId ?? '' : '',
+      taxCategory: autoTaxCategory,
+      revenueAccountId: item ? autoRevenueAccountId : currentLine?.revenueAccountId ?? '',
+      warehouseId: item?.isStockItem ? (currentLine?.warehouseId || defaultWarehouseId) : '',
     });
   };
+
+  const onCustomerChange = (nextPartyId: string) => {
+    setPartyId(nextPartyId);
+    if (isCredit || initialDocument) return;
+    const customer = customers.find((entry) => entry.id === nextPartyId);
+    if (customer) {
+      setPaymentTermsDays(String(customer.creditDays));
+      setDueDate(computeDueDateFromTerms(docDate, customer.creditDays));
+    }
+  };
+
+  const itemComboboxOptions = useMemo(
+    () =>
+      refs.items
+        .filter((entry) => entry.status === 'ACTIVE')
+        .map((entry) => ({
+          id: entry.id,
+          code: entry.sku,
+          label: entry.nameEn,
+          labelBn: entry.nameBn,
+          badge: entry.unit,
+        })),
+    [refs.items],
+  );
+
+  const addMultipleLines = useCallback(
+    (count: number) => {
+      if (isCredit) return;
+      setLines((current) => [...current, ...Array.from({ length: count }, () => blankLine())]);
+    },
+    [isCredit],
+  );
+
+  const sheetNav = useSpreadsheetNavigation({
+    rowCount: lines.length,
+    onAddRow: !isCredit ? addLine : undefined,
+    onFillDownCell: (fromRow, col) => {
+      if (isCredit) return;
+      const src = lines[fromRow];
+      if (!src) return;
+      if (col === 'unit') updateLine(fromRow + 1, { unit: src.unit });
+      else if (col === 'unitPrice') updateLine(fromRow + 1, { unitPrice: src.unitPrice });
+      else if (col === 'discount') updateLine(fromRow + 1, { discount: src.discount });
+      else if (col === 'tax') updateLine(fromRow + 1, { taxCategory: src.taxCategory });
+      else if (col === 'revenue') updateLine(fromRow + 1, { revenueAccountId: src.revenueAccountId });
+      else if (col === 'warehouse') updateLine(fromRow + 1, { warehouseId: src.warehouseId });
+    },
+    onPasteRows: (matrix, startRow) => {
+      if (isCredit) return;
+      setLines((current) => {
+        const next = [...current];
+        while (next.length < startRow + matrix.length) {
+          next.push(blankLine());
+        }
+        matrix.forEach((cols, offset) => {
+          const targetIdx = startRow + offset;
+          const existing = next[targetIdx]!;
+          const [col0, col1, col2, col3, col4, col5] = cols;
+          const matchedItem = col0
+            ? refs.items.find(
+                (it) =>
+                  it.status === 'ACTIVE' &&
+                  (it.sku.toLowerCase() === col0.trim().toLowerCase() ||
+                    it.nameEn.toLowerCase() === col0.trim().toLowerCase()),
+              )
+            : undefined;
+          const descriptionText = matchedItem ? matchedItem.nameEn : (col0?.trim() || existing.descriptionEn);
+          const coding = suggestCodingFromDescription(descriptionText, revenueAccounts, 'SALES');
+          next[targetIdx] = {
+            ...existing,
+            itemId: matchedItem?.id ?? existing.itemId,
+            descriptionEn: descriptionText,
+            quantity: col1 ? normalizeNumericPaste(col1) : existing.quantity,
+            unit: col2?.trim() || matchedItem?.unit || existing.unit,
+            unitPrice: col3 ? normalizeNumericPaste(col3) : existing.unitPrice,
+            discount: col4 ? normalizeNumericPaste(col4) : existing.discount,
+            taxCategory: col5?.trim().toUpperCase() || matchedItem?.defaultTaxCategory || coding?.taxCategory || existing.taxCategory,
+            revenueAccountId: existing.revenueAccountId || coding?.accountId || defaultRevenueAccountId,
+            warehouseId: matchedItem?.isStockItem ? (existing.warehouseId || defaultWarehouseId) : existing.warehouseId,
+          };
+        });
+        return next;
+      });
+    },
+  });
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === partyId) ?? null,
@@ -869,18 +990,18 @@ export function InvoiceFormPanel({
                 id="invoice-party"
                 options={customerComboboxOptions}
                 value={partyId}
-                onChange={(nextId) => setPartyId(nextId)}
+                onChange={onCustomerChange}
                 disabled={isCredit}
                 placeholder={L('Search customer by BIN / code / name…', 'বিআইএন / কোড / নাম দিয়ে গ্রাহক খুঁজুন…')}
                 ariaLabel={L('Customer', 'গ্রাহক')}
               />
               {selectedCustomer ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
-                  <span className="ql-badge ql-badge-neutral font-mono">
+                  <span className="ql-badge ql-badge-neutral ql-num">
                     BIN: {selectedCustomer.bin ?? L('Unregistered', 'অনিবন্ধিত')}
                   </span>
                   {selectedCustomer.tin ? (
-                    <span className="ql-badge ql-badge-neutral font-mono">
+                    <span className="ql-badge ql-badge-neutral ql-num">
                       e-TIN: {selectedCustomer.tin}
                     </span>
                   ) : null}
@@ -907,7 +1028,18 @@ export function InvoiceFormPanel({
             </label>
             <label className="block">
               <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Document date', 'ডকুমেন্ট তারিখ')} <span className="text-ql-danger">*</span></span>
-              <input type="date" value={docDate} onChange={(event) => setDocDate(event.target.value)} className={SALES_INPUT} />
+              <input
+                type="date"
+                value={docDate}
+                onChange={(event) => {
+                  const nextDocDate = event.target.value;
+                  setDocDate(nextDocDate);
+                  if (!isCredit && nextDocDate) {
+                    setDueDate(computeDueDateFromTerms(nextDocDate, Number(paymentTermsDays) || 0));
+                  }
+                }}
+                className={SALES_INPUT}
+              />
             </label>
             {!isCredit ? (
               <>
@@ -1003,128 +1135,232 @@ export function InvoiceFormPanel({
             </div>
           ) : null}
 
-          <DataTableContainer>
-            <table className="ql-table w-full min-w-[1000px] text-[13px]">
+          <SpreadsheetGrid
+            locale={locale}
+            containerRef={sheetNav.containerRef}
+            title={L('Sales Line Sheet', 'বিক্রয় লাইন শিট')}
+            onAddRow={!isCredit ? addLine : undefined}
+            addRowLabel={L('Add Line', 'নতুন সারি')}
+            onAddMultipleRows={!isCredit ? addMultipleLines : undefined}
+            pasteHint={
+              !isCredit
+                ? L(
+                    'Paste from Excel: Item/Description | Qty | Unit | Price | Discount | Tax · Alt+D fills down · Enter adds row',
+                    'এক্সেল পেস্ট: পণ্য/বিবরণ | পরিমাণ | একক | মূল্য | ছাড় | কর · Alt+D নিচে কপি · Enter নতুন সারি',
+                  )
+                : L('Enter returned quantities per original invoice line.', 'মূল চালান অনুযায়ী ফেরত পরিমাণ লিখুন।')
+            }
+          >
+            <table className="ql-sheet w-full min-w-[1100px] text-[13px]">
               <caption className="sr-only">{L('Sales document lines', 'বিক্রয় ডকুমেন্ট লাইন')}</caption>
               <thead>
                 <tr>
-                  <th scope="col" className="text-left">{L('Item / description', 'আইটেম / বিবরণ')}</th>
-                  <th scope="col" className="text-left">{L('Quantity', 'পরিমাণ')}</th>
-                  <th scope="col" className="text-left">{L('Unit', 'একক')}</th>
-                  <th scope="col" className="text-right">{L('Unit price', 'একক মূল্য')}</th>
-                  <th scope="col" className="text-right">{L('Discount', 'ছাড়')}</th>
-                  <th scope="col" className="text-left">{L('Tax', 'কর')}</th>
-                  <th scope="col" className="text-left">{L('Revenue account', 'রাজস্ব হিসাব')}</th>
-                  <th scope="col" className="text-left">{L('Warehouse', 'গুদাম')}</th>
-                  <th scope="col" className="text-right">{L('Action', 'কার্য')}</th>
+                  <th scope="col" className="w-9 text-center">#</th>
+                  {!isCredit ? <th scope="col" className="w-48 text-left">{L('Item / SKU', 'আইটেম')}</th> : null}
+                  <th scope="col" className="min-w-[200px] text-left">{L('Description', 'বিবরণ')}</th>
+                  <th scope="col" className="w-24 text-right">{L('Qty', 'পরিমাণ')}</th>
+                  <th scope="col" className="w-20 text-left">{L('Unit', 'একক')}</th>
+                  <th scope="col" className="w-28 text-right">{L('Unit Price', 'একক মূল্য')}</th>
+                  <th scope="col" className="w-24 text-right">{L('Discount', 'ছাড়')}</th>
+                  <th scope="col" className="w-36 text-left">{L('VAT Class', 'ভ্যাট শ্রেণি')}</th>
+                  <th scope="col" className="w-48 text-left">{L('Revenue GL', 'রাজস্ব খাতা')}</th>
+                  <th scope="col" className="w-36 text-left">{L('Warehouse', 'গুদাম')}</th>
+                  <th scope="col" className="w-28 text-right">{L('Net Total', 'নিট মোট')}</th>
+                  <th scope="col" className="w-10 text-center" />
                 </tr>
               </thead>
               <tbody>
                 {lines.map((line, index) => {
                   const item = refs.items.find((entry) => entry.id === line.itemId);
+                  const lineNet = Math.max(
+                    0,
+                    (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0) - (Number(line.discount) || 0),
+                  );
+                  const suggestion =
+                    !isCredit && line.descriptionEn.trim().length >= 3
+                      ? suggestCodingFromDescription(line.descriptionEn, revenueAccounts, 'SALES')
+                      : null;
+                  const showSuggestionChip =
+                    Boolean(suggestion) &&
+                    ((suggestion!.accountId && suggestion!.accountId !== line.revenueAccountId) ||
+                      (suggestion!.taxCategory && suggestion!.taxCategory !== line.taxCategory));
+
                   return (
                     <tr key={line.key}>
-                      <td className="min-w-[260px]">
+                      <td className="ql-sheet-rownum">{index + 1}</td>
+                      {!isCredit ? (
+                        <td>
+                          <EntityCombobox
+                            id={`invoice-line-item-${index}`}
+                            compact
+                            options={itemComboboxOptions}
+                            value={line.itemId}
+                            onChange={(nextItemId) => chooseItem(index, nextItemId)}
+                            allowClear
+                            placeholder={L('SKU / Item…', 'SKU / পণ্য…')}
+                            ariaLabel={L('Item', 'আইটেম')}
+                            data-sheet-row={index}
+                            data-sheet-col="item"
+                            onGridKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'item', e)}
+                          />
+                        </td>
+                      ) : null}
+                      <td>
                         {isCredit ? (
-                          <div>
+                          <div className="ql-sheet-cell-pad">
                             <p className="font-semibold text-ql-ink">{line.descriptionEn}</p>
-                            <p className="mt-0.5 text-[12px] text-ql-ink-muted">{line.originalLabel}</p>
+                            <p className="text-[12px] text-ql-ink-muted">{line.originalLabel}</p>
                           </div>
                         ) : (
-                          <div className="space-y-1.5">
-                            <select id={`invoice-line-item-${index}`} value={line.itemId} onChange={(event) => chooseItem(index, event.target.value)} className={SALES_SELECT} aria-label={L('Item', 'আইটেম')}>
-                              <option value="">{L('No item / service line', 'আইটেম নেই / সার্ভিস লাইন')}</option>
-                              {refs.items.filter((entry) => entry.status === 'ACTIVE').map((entry) => (
-                                <option key={entry.id} value={entry.id}>{entry.sku} · {entry.nameEn}</option>
-                              ))}
-                            </select>
-                            <input value={line.descriptionEn} onChange={(event) => updateLine(index, { descriptionEn: event.target.value })} className={SALES_INPUT} placeholder={L('Line description', 'লাইনের বিবরণ')} maxLength={500} />
+                          <div className="flex items-center gap-1 pr-1">
+                            <input
+                              value={line.descriptionEn}
+                              onChange={(event) => {
+                                const val = event.target.value;
+                                const coding = suggestCodingFromDescription(val, revenueAccounts, 'SALES');
+                                updateLine(index, {
+                                  descriptionEn: val,
+                                  ...(!line.revenueAccountId && coding?.accountId
+                                    ? { revenueAccountId: coding.accountId }
+                                    : {}),
+                                });
+                              }}
+                              data-sheet-row={index}
+                              data-sheet-col="desc"
+                              onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'desc', e)}
+                              onPaste={(e) => sheetNav.handleCellPaste(index, 'desc', e)}
+                              className="ql-sheet-input"
+                              placeholder={L('Item / service description', 'পণ্য / সেবার বিবরণ')}
+                              maxLength={500}
+                            />
+                            {showSuggestionChip && suggestion ? (
+                              <SheetAutoChip
+                                label={suggestion.accountCode ?? suggestion.taxCategory ?? 'Auto'}
+                                title={L('Apply suggested Revenue GL & VAT class', 'প্রস্তাবিত রাজস্ব খাতা ও ভ্যাট শ্রেণি প্রয়োগ করুন')}
+                                onApply={() =>
+                                  updateLine(index, {
+                                    ...(suggestion.accountId ? { revenueAccountId: suggestion.accountId } : {}),
+                                    ...(suggestion.taxCategory ? { taxCategory: suggestion.taxCategory } : {}),
+                                  })
+                                }
+                              />
+                            ) : null}
                           </div>
                         )}
                       </td>
-                      <td className="w-[130px]">
-                        <input value={line.quantity} onChange={(event) => updateLine(index, { quantity: event.target.value })} inputMode="decimal" className={`${SALES_INPUT} ql-num`} aria-label={L('Quantity', 'পরিমাণ')} />
-                        {isCredit ? <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Remaining is validated on save', 'বাকি পরিমাণ সংরক্ষণে যাচাই হবে')}</p> : null}
+                      <td>
+                        <input
+                          value={line.quantity}
+                          onChange={(event) => updateLine(index, { quantity: normalizeNumericPaste(event.target.value) })}
+                          inputMode="decimal"
+                          data-sheet-row={index}
+                          data-sheet-col="qty"
+                          onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'qty', e)}
+                          onPaste={(e) => sheetNav.handleCellPaste(index, 'qty', e)}
+                          className="ql-sheet-input ql-num text-right"
+                          aria-label={L('Quantity', 'পরিমাণ')}
+                        />
                       </td>
-                      <td className="w-[100px]">
-                        {isCredit ? <span className="text-[13px] text-ql-ink-soft">{line.unit}</span> : <input value={line.unit} onChange={(event) => updateLine(index, { unit: event.target.value })} className={SALES_INPUT} maxLength={20} aria-label={L('Unit', 'একক')} />}
-                      </td>
-                      <td className="w-[140px]">
-                        {isCredit ? <span className="ql-num text-[13px] text-ql-ink-soft">{line.unitPrice}</span> : <input value={line.unitPrice} onChange={(event) => updateLine(index, { unitPrice: event.target.value })} inputMode="decimal" className={`${SALES_INPUT} ql-num`} aria-label={L('Unit price', 'একক মূল্য')} />}
-                      </td>
-                      <td className="w-[120px]">
-                        {isCredit ? <span className="text-[13px] text-ql-ink-muted">—</span> : (
+                      <td>
+                        {isCredit ? (
+                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-soft">{line.unit}</span>
+                        ) : (
                           <input
-                            value={line.discount}
-                            onChange={(event) => updateLine(index, { discount: event.target.value })}
-                            inputMode="decimal"
-                            className={`${SALES_INPUT} ql-num`}
-                            aria-label={L('Discount', 'ছাড়')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                                e.preventDefault();
-                                addLine();
-                                requestAnimationFrame(() => {
-                                  document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
-                                });
-                              }
-                            }}
+                            value={line.unit}
+                            onChange={(event) => updateLine(index, { unit: event.target.value })}
+                            maxLength={20}
+                            data-sheet-row={index}
+                            data-sheet-col="unit"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'unit', e)}
+                            className="ql-sheet-input"
+                            aria-label={L('Unit', 'একক')}
                           />
                         )}
                       </td>
-                      <td className="w-[150px]">
+                      <td>
                         {isCredit ? (
-                          <span className="text-[13px] text-ql-ink-soft">
+                          <span className="ql-sheet-cell-pad ql-num block text-right text-[13px] text-ql-ink-soft">{line.unitPrice}</span>
+                        ) : (
+                          <input
+                            value={line.unitPrice}
+                            onChange={(event) => updateLine(index, { unitPrice: normalizeNumericPaste(event.target.value) })}
+                            inputMode="decimal"
+                            data-sheet-row={index}
+                            data-sheet-col="unitPrice"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'unitPrice', e)}
+                            onPaste={(e) => sheetNav.handleCellPaste(index, 'unitPrice', e)}
+                            className="ql-sheet-input ql-num text-right"
+                            aria-label={L('Unit price', 'একক মূল্য')}
+                          />
+                        )}
+                      </td>
+                      <td>
+                        {isCredit ? (
+                          <span className="ql-sheet-cell-pad block text-right text-[13px] text-ql-ink-muted">—</span>
+                        ) : (
+                          <input
+                            value={line.discount}
+                            onChange={(event) => updateLine(index, { discount: normalizeNumericPaste(event.target.value) })}
+                            inputMode="decimal"
+                            data-sheet-row={index}
+                            data-sheet-col="discount"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'discount', e)}
+                            onPaste={(e) => sheetNav.handleCellPaste(index, 'discount', e)}
+                            className="ql-sheet-input ql-num text-right"
+                            aria-label={L('Discount', 'ছাড়')}
+                          />
+                        )}
+                      </td>
+                      <td>
+                        {isCredit ? (
+                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-soft">
                             {humanizeEnumLabel(line.taxCategory, locale)}
                           </span>
                         ) : (
-                          <select value={line.taxCategory} onChange={(event) => updateLine(index, { taxCategory: event.target.value })} className={SALES_SELECT} aria-label={L('Tax category', 'কর শ্রেণি')}>
+                          <select
+                            value={line.taxCategory}
+                            onChange={(event) => updateLine(index, { taxCategory: event.target.value })}
+                            data-sheet-row={index}
+                            data-sheet-col="tax"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'tax', e)}
+                            className="ql-sheet-select"
+                            aria-label={L('Tax category', 'কর শ্রেণি')}
+                          >
                             {['STANDARD_15', 'TRADING_5', 'PROCUREMENT_7_5', 'EXPORT_ZERO', 'EXEMPT', 'OUT_OF_SCOPE'].map((category) => (
                               <option key={category} value={category}>{humanizeEnumLabel(category, locale)}</option>
                             ))}
                           </select>
                         )}
                       </td>
-                      <td className="min-w-[190px]">
-                        {isCredit ? <span className="text-[13px] text-ql-ink-soft">{line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}</span> : (
-                          <select
+                      <td>
+                        {isCredit ? (
+                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-soft">
+                            {line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}
+                          </span>
+                        ) : (
+                          <AccountCombobox
+                            compact
+                            accounts={revenueAccounts}
                             value={line.revenueAccountId}
-                            onChange={(event) => updateLine(index, { revenueAccountId: event.target.value })}
-                            className={SALES_SELECT}
-                            aria-label={L('Revenue account', 'রাজস্ব হিসাব')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                                e.preventDefault();
-                                addLine();
-                                requestAnimationFrame(() => {
-                                  document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
-                                });
-                              }
-                            }}
-                          >
-                            <option value="">{L('Choose revenue account', 'রাজস্ব হিসাব নির্বাচন করুন')}</option>
-                            {revenueAccounts.map((account) => (
-                              <option key={account.id} value={account.id}>{account.code} · {account.nameEn}</option>
-                            ))}
-                          </select>
+                            onChange={(nextId) => updateLine(index, { revenueAccountId: nextId })}
+                            placeholder={L('Revenue account…', 'রাজস্ব খাতা…')}
+                            ariaLabel={L('Revenue account', 'রাজস্ব হিসাব')}
+                            data-sheet-row={index}
+                            data-sheet-col="revenue"
+                            onGridKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'revenue', e)}
+                          />
                         )}
                       </td>
-                      <td className="min-w-[150px]">
+                      <td>
                         {item?.isStockItem && !isCredit ? (
                           <select
                             value={line.warehouseId}
                             onChange={(event) => updateLine(index, { warehouseId: event.target.value })}
-                            className={SALES_SELECT}
+                            data-sheet-row={index}
+                            data-sheet-col="warehouse"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'warehouse', e)}
+                            className="ql-sheet-select"
                             aria-label={L('Warehouse', 'গুদাম')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                                e.preventDefault();
-                                addLine();
-                                requestAnimationFrame(() => {
-                                  document.getElementById(`invoice-line-item-${index + 1}`)?.focus();
-                                });
-                              }
-                            }}
                           >
                             <option value="">{L('Choose warehouse', 'গুদাম নির্বাচন করুন')}</option>
                             {refs.warehouses.filter((warehouse) => warehouse.status === 'ACTIVE').map((warehouse) => (
@@ -1132,20 +1368,27 @@ export function InvoiceFormPanel({
                             ))}
                           </select>
                         ) : (
-                          <span className="text-[13px] text-ql-ink-muted">{isCredit ? line.originalLabel ?? '—' : L('No stock movement', 'স্টক মুভমেন্ট নেই')}</span>
+                          <span className="ql-sheet-cell-pad block text-[12px] text-ql-ink-muted">
+                            {isCredit ? line.originalLabel ?? '—' : L('No stock', 'স্টক নেই')}
+                          </span>
                         )}
                       </td>
-                      <td className="text-right">
-                        <button type="button" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} disabled={lines.length <= 1 || isCredit} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-ql-border px-2.5 text-[12px] font-semibold text-ql-ink-soft hover:bg-ql-surface-muted disabled:cursor-not-allowed disabled:opacity-40" aria-label={L('Remove line', 'লাইন সরান')}>
-                          <Trash2 size={13} /> {L('Remove', 'সরান')}
-                        </button>
+                      <td className="ql-sheet-cell-pad ql-num text-right font-semibold text-ql-ink">
+                        {lineNet.toFixed(2)}
+                      </td>
+                      <td className="text-center">
+                        <SheetRemoveButton
+                          onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}
+                          disabled={lines.length <= 1 || isCredit}
+                          label={L('Remove line', 'লাইন সরান')}
+                        />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </DataTableContainer>
+          </SpreadsheetGrid>
 
           {showErrors && fieldErrors.has('lines') ? (
             <p role="alert" className="ql-field-error mt-3">

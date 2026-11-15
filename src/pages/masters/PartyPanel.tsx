@@ -15,6 +15,12 @@ import {
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 
 const PARTY_TYPE_LABELS: Record<PartyType, [string, string]> = {
@@ -300,6 +306,150 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
     }
   };
 
+  interface BatchPartyRow {
+    localId: string;
+    code: string;
+    nameEn: string;
+    type: PartyType;
+    bin: string;
+    tin: string;
+    creditDays: string;
+    creditLimit: string;
+    phone: string;
+    isWithholdingBuyer: boolean;
+  }
+
+  const makeEmptyBatchParty = useCallback(
+    (): BatchPartyRow => ({
+      localId: `party-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      code: '',
+      nameEn: '',
+      type: 'CUSTOMER',
+      bin: '',
+      tin: '',
+      creditDays: '30',
+      creditLimit: '0',
+      phone: '',
+      isWithholdingBuyer: false,
+    }),
+    [],
+  );
+
+  const [batchParties, setBatchParties] = useState<BatchPartyRow[]>(() => [
+    {
+      localId: 'party-init-0',
+      code: '',
+      nameEn: '',
+      type: 'CUSTOMER',
+      bin: '',
+      tin: '',
+      creditDays: '30',
+      creditLimit: '0',
+      phone: '',
+      isWithholdingBuyer: false,
+    },
+  ]);
+  const [batchSaving, setBatchSaving] = useState(false);
+
+  const updateBatchParty = useCallback((idx: number, patch: Partial<BatchPartyRow>) => {
+    setBatchParties((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  }, []);
+
+  const partySheetNav = useSpreadsheetNavigation({
+    rowCount: batchParties.length,
+    onAddRow: () => setBatchParties((prev) => [...prev, makeEmptyBatchParty()]),
+    onFillDownCell: (fromRow, col) => {
+      const src = batchParties[fromRow];
+      if (!src) return;
+      if (col === 'type') updateBatchParty(fromRow + 1, { type: src.type });
+      else if (col === 'creditDays') updateBatchParty(fromRow + 1, { creditDays: src.creditDays });
+      else if (col === 'creditLimit') updateBatchParty(fromRow + 1, { creditLimit: src.creditLimit });
+    },
+    onPasteRows: (matrix, startRow) => {
+      setBatchParties((prev) => {
+        const next = [...prev];
+        while (next.length < startRow + matrix.length) {
+          next.push(makeEmptyBatchParty());
+        }
+        matrix.forEach((cols, offset) => {
+          const existing = next[startRow + offset]!;
+          const [code, nameEn, typeRaw, bin, tin, creditDays, creditLimit, phone] = cols;
+          const upType = typeRaw?.trim().toUpperCase() ?? '';
+          const parsedType: PartyType =
+            upType.includes('BOTH')
+              ? 'BOTH'
+              : upType.includes('SUP')
+                ? 'SUPPLIER'
+                : upType.includes('CUST')
+                  ? 'CUSTOMER'
+                  : existing.type;
+          next[startRow + offset] = {
+            ...existing,
+            code: code?.trim() || existing.code,
+            nameEn: nameEn?.trim() || existing.nameEn,
+            type: parsedType,
+            bin: bin?.replace(/\D/g, '') || existing.bin,
+            tin: tin?.replace(/\D/g, '') || existing.tin,
+            creditDays: creditDays ? normalizeNumericPaste(creditDays).replace(/\..*/, '') : existing.creditDays,
+            creditLimit: creditLimit ? normalizeNumericPaste(creditLimit) : existing.creditLimit,
+            phone: phone?.trim() || existing.phone,
+          };
+        });
+        return next;
+      });
+    },
+  });
+
+  const saveBatchParties = async () => {
+    const partial = batchParties.find((r) => Boolean(r.code.trim()) !== Boolean(r.nameEn.trim()));
+    if (partial) {
+      setError(L('Each populated row requires both Party Code and English name.', 'প্রতিটি সারিতে কোড ও ইংরেজি নাম উভয়ই আবশ্যক।'));
+      return;
+    }
+    const ready = batchParties.filter((r) => r.code.trim() && r.nameEn.trim());
+    if (ready.length === 0) {
+      setError(L('Enter at least one party code and name.', 'কমপক্ষে একটি পক্ষের কোড ও নাম লিখুন।'));
+      return;
+    }
+    setBatchSaving(true);
+    setError(null);
+    setNotice(null);
+    const createdIds = new Set<string>();
+    try {
+      for (const row of ready) {
+        await masterApi.createParty(companyId, {
+          code: row.code.trim(),
+          nameEn: row.nameEn.trim(),
+          nameBn: null,
+          type: row.type,
+          bin: row.bin.trim() || null,
+          tin: row.tin.trim() || null,
+          addressEn: null,
+          addressBn: null,
+          phone: row.phone.trim() || null,
+          email: null,
+          creditDays: Number(row.creditDays || 0),
+          creditLimit: row.creditLimit.trim() || '0',
+          isWithholdingBuyer: row.isWithholdingBuyer,
+          isGovernment: false,
+        });
+        createdIds.add(row.localId);
+      }
+      setBatchParties([makeEmptyBatchParty()]);
+      setFormOpen(false);
+      setNotice(L(`Created ${createdIds.size} party profile(s).`, `${createdIds.size}টি পক্ষ তৈরি হয়েছে।`));
+      await load();
+    } catch (caught) {
+      if (createdIds.size > 0) {
+        setBatchParties((prev) => prev.filter((r) => !createdIds.has(r.localId)));
+        await load();
+      }
+      setError(apiErrorMessage(caught));
+    } finally {
+      setBatchSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -331,10 +481,207 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
-      {formOpen ? (
+      {formOpen && !editingId ? (
+        <SpreadsheetGrid
+          locale={locale}
+          containerRef={partySheetNav.containerRef}
+          title={L('Batch Add Customers / Suppliers', 'স্প্রেডশিটে একসঙ্গে গ্রাহক / সরবরাহকারী যুক্ত করুন')}
+          subtitle={L(
+            'Validates 13-digit Bangladesh VAT BIN and 12-digit e-TIN inline while entering multiple parties.',
+            'একাধিক গ্রাহক ও সরবরাহকারীর ১৩-অঙ্কের বিআইএন এবং ১২-অঙ্কের ই-টিআইএন যাচাইসহ দ্রুত এন্ট্রি করুন।',
+          )}
+          onAddRow={() => setBatchParties((prev) => [...prev, makeEmptyBatchParty()])}
+          addRowLabel={L('Add Party Row', 'পক্ষের সারি')}
+          onAddMultipleRows={(count) =>
+            setBatchParties((prev) => [...prev, ...Array.from({ length: count }, () => makeEmptyBatchParty())])
+          }
+          pasteHint={L(
+            'Paste from Excel: Code | Name | Type | 13-digit BIN | 12-digit e-TIN | Credit Days | Limit | Phone · Alt+D fills down',
+            'এক্সেল পেস্ট: কোড | নাম | ধরন | বিআইএন | ই-টিআইএন | ক্রেডিট দিন | সীমা | ফোন · Alt+D নিচে কপি',
+          )}
+          toolbarRight={
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary ql-btn-sm">
+                {L('Close', 'বন্ধ')}
+              </button>
+              <button
+                type="button"
+                disabled={batchSaving}
+                onClick={() => void saveBatchParties()}
+                className="ql-btn ql-btn-primary ql-btn-sm"
+              >
+                {batchSaving ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save Batch Parties', 'ব্যাচ পক্ষ সংরক্ষণ')}
+              </button>
+            </div>
+          }
+        >
+          <table className="ql-sheet w-full min-w-[1060px]">
+            <thead>
+              <tr>
+                <th className="w-9 text-center">#</th>
+                <th className="w-28">{L('Code', 'কোড')} *</th>
+                <th className="min-w-[200px]">{L('English Name', 'ইংরেজি নাম')} *</th>
+                <th className="w-36">{L('Type', 'ধরন')}</th>
+                <th className="w-40">{L('BIN (13d)', 'বিআইএন')}</th>
+                <th className="w-36">{L('e-TIN (12d)', 'ই-টিআইএন')}</th>
+                <th className="w-24 text-right">{L('Terms (d)', 'শর্ত (দিন)')}</th>
+                <th className="w-28 text-right">{L('Limit (BDT)', 'সীমা')}</th>
+                <th className="w-32">{L('Phone', 'ফোন')}</th>
+                <th className="w-20 text-center">{L('WHT', 'উৎসে কর')}</th>
+                <th className="w-10 text-center" />
+              </tr>
+            </thead>
+            <tbody>
+              {batchParties.map((row, idx) => {
+                const binDigits = row.bin.replace(/\D/g, '');
+                const tinDigits = row.tin.replace(/\D/g, '');
+                const binOk = binDigits.length === 0 || binDigits.length === 13;
+                const tinOk = tinDigits.length === 0 || tinDigits.length === 12;
+                return (
+                  <tr key={row.localId}>
+                    <td className="ql-sheet-rownum">{idx + 1}</td>
+                    <td>
+                      <input
+                        className="ql-sheet-input ql-num"
+                        placeholder="CUST-001"
+                        maxLength={32}
+                        value={row.code}
+                        onChange={(e) => updateBatchParty(idx, { code: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="code"
+                        onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'code', e)}
+                        onPaste={(e) => partySheetNav.handleCellPaste(idx, 'code', e)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ql-sheet-input"
+                        placeholder={L('Legal company / person name', 'প্রতিষ্ঠানের নাম')}
+                        maxLength={200}
+                        value={row.nameEn}
+                        onChange={(e) => updateBatchParty(idx, { nameEn: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="name"
+                        onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'name', e)}
+                        onPaste={(e) => partySheetNav.handleCellPaste(idx, 'name', e)}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="ql-sheet-select"
+                        value={row.type}
+                        onChange={(e) => updateBatchParty(idx, { type: e.target.value as PartyType })}
+                        data-sheet-row={idx}
+                        data-sheet-col="type"
+                        onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'type', e)}
+                      >
+                        {(Object.keys(PARTY_TYPE_LABELS) as PartyType[]).map((key) => (
+                          <option key={key} value={key}>{L(...PARTY_TYPE_LABELS[key])}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1 pr-1">
+                        <input
+                          className="ql-sheet-input ql-num"
+                          placeholder="000123456-0101"
+                          maxLength={32}
+                          value={row.bin}
+                          onChange={(e) => updateBatchParty(idx, { bin: e.target.value })}
+                          data-sheet-row={idx}
+                          data-sheet-col="bin"
+                          onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'bin', e)}
+                          onPaste={(e) => partySheetNav.handleCellPaste(idx, 'bin', e)}
+                        />
+                        {binDigits ? (
+                          <span className={`shrink-0 text-[12px] font-semibold ${binOk ? 'text-ql-success' : 'text-ql-warning'}`}>
+                            {binDigits.length}/13
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1 pr-1">
+                        <input
+                          className="ql-sheet-input ql-num"
+                          placeholder="123456789012"
+                          maxLength={32}
+                          value={row.tin}
+                          onChange={(e) => updateBatchParty(idx, { tin: e.target.value })}
+                          data-sheet-row={idx}
+                          data-sheet-col="tin"
+                          onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'tin', e)}
+                          onPaste={(e) => partySheetNav.handleCellPaste(idx, 'tin', e)}
+                        />
+                        {tinDigits ? (
+                          <span className={`shrink-0 text-[12px] font-semibold ${tinOk ? 'text-ql-success' : 'text-ql-warning'}`}>
+                            {tinDigits.length}/12
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td>
+                      <input
+                        className="ql-sheet-input ql-num text-right"
+                        type="number"
+                        min={0}
+                        max={3650}
+                        value={row.creditDays}
+                        onChange={(e) => updateBatchParty(idx, { creditDays: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="creditDays"
+                        onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'creditDays', e)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ql-sheet-input ql-num text-right"
+                        inputMode="decimal"
+                        value={row.creditLimit}
+                        onChange={(e) => updateBatchParty(idx, { creditLimit: normalizeNumericPaste(e.target.value) })}
+                        data-sheet-row={idx}
+                        data-sheet-col="creditLimit"
+                        onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'creditLimit', e)}
+                        onPaste={(e) => partySheetNav.handleCellPaste(idx, 'creditLimit', e)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ql-sheet-input ql-num"
+                        placeholder="+8801..."
+                        maxLength={32}
+                        value={row.phone}
+                        onChange={(e) => updateBatchParty(idx, { phone: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="phone"
+                        onKeyDown={(e) => partySheetNav.handleCellKeyDown(idx, 'phone', e)}
+                      />
+                    </td>
+                    <td className="text-center">
+                      <input
+                        type="checkbox"
+                        checked={row.isWithholdingBuyer}
+                        onChange={(e) => updateBatchParty(idx, { isWithholdingBuyer: e.target.checked })}
+                        aria-label={L('Withholding buyer', 'উৎসে কর কাটার ক্রেতা')}
+                      />
+                    </td>
+                    <td className="text-center">
+                      <SheetRemoveButton
+                        disabled={batchParties.length <= 1}
+                        label={L('Remove row', 'সারি মুছুন')}
+                        onClick={() => setBatchParties((prev) => prev.filter((r) => r.localId !== row.localId))}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
+      ) : formOpen && editingId ? (
         <section className="ql-card p-4">
           <h3 className="text-[15px] font-semibold text-ql-ink">
-            {editingId ? L('Edit party', 'পক্ষ সম্পাদনা') : L('New party', 'নতুন পক্ষ')}
+            {L('Edit party', 'পক্ষ সম্পাদনা')}
           </h3>
           <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             <Field label={L('Code', 'কোড')} required>
@@ -485,13 +832,13 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
               <tr><td colSpan={7} className="px-3 py-8 text-center text-[13px] text-ql-ink-muted">{L('No parties found.', 'কোনো পক্ষ পাওয়া যায়নি।')}</td></tr>
             ) : parties.map((party) => (
               <tr key={party.id} className="align-top">
-                <td className="font-mono text-[12px] text-ql-ink">{party.code}</td>
+                <td className="ql-num text-[12px] text-ql-ink">{party.code}</td>
                 <td>
                   <p className="font-semibold text-ql-ink">{party.nameEn}</p>
                   {party.nameBn ? <p className="text-[12px] text-ql-ink-muted">{party.nameBn}</p> : null}
                 </td>
                 <td>{L(...PARTY_TYPE_LABELS[party.type])}</td>
-                <td className="font-mono text-[12px] text-ql-ink-muted">{party.bin || '—'}<br />{party.tin || '—'}</td>
+                <td className="ql-num text-[12px] text-ql-ink-muted">{party.bin || '—'}<br />{party.tin || '—'}</td>
                 <td className="text-right ql-num text-[12px] text-ql-ink">{party.creditDays}d · {party.creditLimitBdt}</td>
                 <td>
                   <span className={party.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(party.status, locale)}</span>

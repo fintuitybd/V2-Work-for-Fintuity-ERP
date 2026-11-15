@@ -37,6 +37,8 @@ const profileSchema = z.object({
   reportingFramework: z.enum(REPORTING_FRAMEWORKS),
   baseCurrency: z.literal('BDT').optional(),
   timezone: z.literal('Asia/Dhaka').optional(),
+  coaPreset: z.string().trim().max(40).optional().nullable(),
+  autoActivateTaxPolicy: z.boolean().optional(),
 });
 
 const profilePatchSchema = profileSchema.partial();
@@ -146,7 +148,7 @@ export const companySetupRoutes: FastifyPluginAsync = async (app) => {
       if (params.organisationId !== auth.membership.organisationId) {
         throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
       }
-      const profile = parseInput(profileSchema, request.body);
+      const { coaPreset, autoActivateTaxPolicy, ...profile } = parseInput(profileSchema, request.body);
       const company = await createCompany(app.db, {
         organisationId: params.organisationId,
         membershipId: auth.membership.membershipId,
@@ -156,6 +158,8 @@ export const companySetupRoutes: FastifyPluginAsync = async (app) => {
         userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
         profile,
+        coaPreset,
+        autoActivateTaxPolicy,
       });
       reply.code(201);
       return { company, onboarding: await computeOnboarding(app.db, company.id) };

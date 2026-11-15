@@ -114,7 +114,7 @@ export function AuthLayout({
   return (
     <div className="ql-theme ql-auth min-h-screen bg-ql-paper px-4 py-6 text-ql-ink sm:px-6 lg:px-8">
       <div className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl flex-col">
-        <header className="flex items-center justify-between gap-4">
+        <header className="sticky top-3 z-20 flex items-center justify-between gap-4 rounded-2xl border border-ql-border/80 bg-ql-surface/80 px-4 py-2.5 shadow-ql-card backdrop-blur-xl">
           <Link
             to="/login"
             className="flex min-h-11 items-center gap-2.5 rounded-ql-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
@@ -167,15 +167,13 @@ export function AuthLayout({
         </header>
 
         <main className="flex flex-1 items-center justify-center py-8 lg:py-12">
-          <div className={`grid w-full gap-10 ${wide ? 'max-w-5xl' : 'max-w-4xl'} lg:grid-cols-[0.8fr_1.2fr] lg:items-center`}>
+          <div className={`ql-fluid-enter grid w-full gap-10 ${wide ? 'max-w-5xl' : 'max-w-4xl'} lg:grid-cols-[0.8fr_1.2fr] lg:items-center`}>
             <aside className="hidden lg:block">
               <div
                 className={
-                  ui.theme === 'LIGHT'
-                    ? 'ql-auth-panel'
-                    : ui.theme === 'DARK'
-                      ? 'rounded-ql border border-ql-border-strong bg-ql-surface-muted p-8 text-ql-ink shadow-panel'
-                      : 'rounded-ql border-2 border-ql-border-strong bg-ql-surface p-8 text-ql-ink shadow-panel'
+                  ui.theme === 'CONTRAST'
+                    ? 'rounded-ql border-2 border-ql-border-strong bg-ql-surface p-8 text-ql-ink shadow-panel'
+                    : 'ql-auth-panel'
                 }
               >
                 <FintuityMark size={44} title="" className="mb-6 opacity-95" />
@@ -230,7 +228,8 @@ export function AuthLayout({
             </aside>
 
             <div className={`w-full ${wide ? 'lg:max-w-2xl' : 'lg:max-w-md'} lg:justify-self-end`}>
-              <div className="relative overflow-hidden rounded-2xl border border-ql-border bg-ql-surface p-6 shadow-panel sm:p-8">
+              <div className="relative overflow-hidden rounded-2xl border border-ql-border bg-ql-surface p-6 pt-7 shadow-panel sm:p-8 sm:pt-9">
+                <div className="ql-brand-gradient absolute inset-x-0 top-0 h-1" aria-hidden="true" />
                 <div className="mb-6">
                   <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-ql-ink">
                     {title}

@@ -658,6 +658,9 @@ function PlatformPanel({ module, isBn }: { module: Module; isBn: boolean }) {
     >
       <div className="module-screen-heading">
         <div>
+          <span className="screen-eyebrow">
+            OVERVIEW / {(isBn ? module.titleBn : module.title).toUpperCase()}
+          </span>
           <h3>{isBn ? module.titleBn : module.title}</h3>
         </div>
         <div className="screen-live">
@@ -756,6 +759,10 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
     >
       <div className="section-container">
         <div className="max-w-3xl">
+          <Reveal className="section-kicker">
+            <span className="kicker-dot" />{' '}
+            {isBn ? 'সরাসরি প্রিভিউ · ইন্টারঅ্যাক্টিভ ওয়ার্কস্টেশন' : 'INTERACTIVE WORKSTATION SHOWCASE'}
+          </Reveal>
           <Reveal delay={0.06}>
             <h2
               id="workstation-heading"
@@ -1318,6 +1325,10 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
       <div className="section-container">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
           <div className="max-w-2xl">
+            <Reveal className="section-kicker">
+              <span className="kicker-dot" />{' '}
+              {isBn ? 'সংবিধিবদ্ধ ম্যাট্রিক্স' : 'BANGLADESH STATUTORY COVERAGE MATRIX'}
+            </Reveal>
             <Reveal delay={0.06}>
               <h2
                 id="matrix-heading"
@@ -1514,6 +1525,9 @@ function ComplianceSection({ isBn }: { isBn: boolean }) {
       </div>
       <div className="section-container compliance-container">
         <div className="compliance-intro">
+          <Reveal className="section-kicker">
+            <span className="kicker-dot" /> {isBn ? 'এনবিআর সম্মতি' : 'NBR COMPLIANCE'}
+          </Reveal>
           <Reveal delay={0.08}>
             <h2 id="compliance-heading">
               {isBn ? (
@@ -1805,6 +1819,9 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
           </div>
         ) : (
           <>
+            <span className="modal-eyebrow">
+              {isBn ? 'ডেমো ও পরিচিতি' : 'Request a walkthrough'}
+            </span>
             <h2 id="demo-modal-title">
               {isBn ? 'স্বচক্ষে দেখুন ফিনটুইটি।' : 'See clarity in action.'}
             </h2>
@@ -2059,6 +2076,17 @@ export default function LandingPage() {
       <main id="main-content">
         <section className="hero" aria-labelledby="hero-title">
           <div className="hero-inner">
+            <motion.div
+              className="hero-eyebrow"
+              initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, delay: 0.1 }}
+            >
+              <span className="eyebrow-line" />
+              {isBn
+                ? 'বাংলাদেশের ব্যবসার জন্য নির্মিত আধুনিক ফাইন্যান্স অপারেটিং সিস্টেম'
+                : 'THE BUSINESS PLATFORM BUILT FOR BANGLADESH'}
+            </motion.div>
             <div className="hero-content">
               <h1 id="hero-title">
                 <motion.span
@@ -2105,6 +2133,10 @@ export default function LandingPage() {
 
         <section className="vision-section" id="why" aria-labelledby="vision-heading">
           <div className="section-container vision-container">
+            <Reveal className="section-kicker">
+              <span className="kicker-dot" />{' '}
+              {isBn ? '৬টি মূল স্তম্ভ' : 'SIX CORE ENTERPRISE PILLARS'}
+            </Reveal>
             <Reveal delay={0.08}>
               <h2 id="vision-heading">
                 {isBn ? (
@@ -2146,9 +2178,12 @@ export default function LandingPage() {
                   className="flex flex-col justify-between rounded-xl border border-[#d6e4e5] bg-white p-6 shadow-sm transition-shadow hover:shadow-md"
                 >
                   <div>
-                    <div>
-                      <span className="font-mono text-[12px] font-extrabold tracking-widest text-[#007A70]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-extrabold tracking-widest text-[#007A70]">
                         {text(pillar.tag, locale)}
+                      </span>
+                      <span className="tabular-nums text-[12px] font-bold text-[#4f6779]">
+                        {pillar.number}
                       </span>
                     </div>
                     <h3 className="mt-3 text-[19px] font-bold leading-snug tracking-tight text-[#082d58]">
@@ -2175,6 +2210,10 @@ export default function LandingPage() {
         <section className="platform-section" id="platform" aria-labelledby="platform-heading">
           <div className="section-container platform-container">
             <div className="platform-intro">
+              <Reveal className="section-kicker section-kicker-light">
+                <span className="kicker-dot" />{' '}
+                {isBn ? 'একই সংযুক্ত প্ল্যাটফর্ম' : 'ONE CONNECTED PLATFORM'}
+              </Reveal>
               <Reveal delay={0.08}>
                 <h2 id="platform-heading">
                   {isBn ? (
@@ -2278,6 +2317,10 @@ export default function LandingPage() {
           </div>
           <div className="section-container local-container">
             <div className="local-intro">
+              <Reveal className="section-kicker">
+                <span className="kicker-dot" />{' '}
+                {isBn ? 'দেশীয় ভিত্তিতে তৈরি' : 'ROOTED HERE, READY FOR MORE'}
+              </Reveal>
               <Reveal delay={0.08}>
                 <h2 id="local-heading">
                   {isBn ? (
@@ -2305,6 +2348,7 @@ export default function LandingPage() {
             <div className="local-feature-list">
               {localFeatures.map((feature, index) => (
                 <Reveal className="local-feature" key={feature.number} delay={index * 0.09}>
+                  <span className="local-feature-number">{feature.number}</span>
                   <div>
                     <h3>{isBn ? feature.titleBn : feature.title}</h3>
                     <p>{isBn ? feature.copyBn : feature.copy}</p>
@@ -2319,6 +2363,9 @@ export default function LandingPage() {
         <section className="control-section" id="controls" aria-labelledby="control-heading">
           <div className="section-container control-container">
             <div className="control-copy">
+              <Reveal className="section-kicker">
+                <span className="kicker-dot" /> {isBn ? 'সহজাত নিয়ন্ত্রণ' : 'CONFIDENCE, BUILT IN'}
+              </Reveal>
               <Reveal delay={0.08}>
                 <h2 id="control-heading">
                   {isBn ? (
@@ -2437,6 +2484,9 @@ export default function LandingPage() {
         <section className="faq-section" id="faqs" aria-labelledby="faq-heading">
           <div className="section-container faq-container">
             <div className="faq-intro">
+              <Reveal className="section-kicker">
+                <span className="kicker-dot" /> {isBn ? 'জানা প্রয়োজন' : 'GOOD TO KNOW'}
+              </Reveal>
               <Reveal delay={0.08}>
                 <h2 id="faq-heading">
                   {isBn ? (
@@ -2501,6 +2551,10 @@ export default function LandingPage() {
         <section className="final-cta" id="contact" aria-labelledby="cta-heading">
           <div className="cta-ambient" aria-hidden="true" />
           <div className="section-container cta-container">
+            <Reveal className="section-kicker section-kicker-light">
+              <span className="kicker-dot" />{' '}
+              {isBn ? 'নতুন অধ্যায়ের সূচনা' : 'THE NEXT CHAPTER STARTS HERE'}
+            </Reveal>
             <Reveal delay={0.08}>
               <h2 id="cta-heading">
                 {isBn ? (

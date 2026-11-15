@@ -213,7 +213,7 @@ function ProductionShellContent() {
             onOpenPalette={() => setPaletteOpen(true)}
             menuTriggerRef={menuTriggerRef}
           />
-          <main id="main-content" className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-5 sm:px-5 lg:px-8">
+          <main id="main-content" className="ql-fluid-enter mx-auto w-full max-w-[1600px] flex-1 px-3 py-5 sm:px-5 lg:px-8">
             {main}
           </main>
           <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border/70 px-3 py-4 text-[12px] text-ql-ink-muted sm:px-5 lg:px-8">

@@ -896,7 +896,7 @@ export function AuditTimeline({
                   </span>
                 ) : null}
                 {ev.hash ? (
-                  <code className="rounded border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-mono text-[12px] text-ql-ink-muted">
+                  <code className="rounded border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-sans text-[12px] tabular-nums text-ql-ink-muted">
                     #{ev.hash.slice(0, 10)}
                   </code>
                 ) : null}
@@ -935,10 +935,10 @@ export function QrStampSvg({ value, size = 76, label, className = '' }: QrStampS
         className="flex flex-col items-center justify-center gap-1 rounded-ql-control border border-ql-border-strong bg-ql-surface px-2.5 py-2 text-center text-ql-ink"
       >
         <ShieldCheck size={Math.max(18, Math.round(size * 0.3))} aria-hidden="true" className="text-ql-brand" />
-        <code className="font-mono text-[12px] font-semibold leading-none text-ql-ink">{digest}</code>
+        <code className="font-sans text-[12px] font-semibold tabular-nums leading-none text-ql-ink">{digest}</code>
       </div>
       {label ? (
-        <span className="font-mono text-[12px] font-semibold tracking-tight text-ql-ink-muted">
+        <span className="font-sans text-[12px] font-semibold tabular-nums tracking-tight text-ql-ink-muted">
           {label}
         </span>
       ) : null}

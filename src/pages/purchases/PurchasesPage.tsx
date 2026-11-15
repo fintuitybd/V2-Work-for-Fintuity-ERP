@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CalendarClock, FilePlus2, FileText, Landmark, ReceiptText, ShieldCheck } from 'lucide-react';
 import { localized } from '../../core/i18n';
@@ -6,9 +6,18 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
 import { setupApi } from '../../setup/api';
 import { masterApi } from '../../masters/api';
-import type { PurchaseDocument, PurchaseDocumentType } from '../../purchases/api';
+import {
+  purchaseApi,
+  type PurchaseDocument,
+  type PurchaseDocumentSummary,
+  type PurchaseDocumentType,
+  type PurchasePaymentSummary,
+  type SupplierAdvance,
+  type WithholdingLiability,
+} from '../../purchases/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
+import { StagePipelineBar, toBigIntSafe, type PipelineStageItem } from '../../components/ui/WorkstationVisuals';
 import type { PurchaseRefs } from './purchasesRefs';
 import { PurchaseListPanel } from './PurchaseListPanel';
 import { PurchaseFormPanel } from './PurchaseFormPanel';
@@ -51,11 +60,91 @@ export default function PurchasesPage() {
   const [refs, setRefs] = useState<PurchaseRefs>(EMPTY_REFS);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [editingDocument, setEditingDocument] = useState<PurchaseDocument | null>(null);
-  const [newBillDocType] = useState<PurchaseDocumentType>('PURCHASE_BILL');
+  const [newBillDocType, setNewBillDocType] = useState<PurchaseDocumentType>('PURCHASE_BILL');
   const [paymentSeed, setPaymentSeed] = useState<{ partyId: string; documentId: string; key: number } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pipelineDocs, setPipelineDocs] = useState<PurchaseDocumentSummary[]>([]);
+  const [pipelinePayments, setPipelinePayments] = useState<PurchasePaymentSummary[]>([]);
+  const [pipelineWithholdings, setPipelineWithholdings] = useState<WithholdingLiability[]>([]);
+  const [pipelineAdvances, setPipelineAdvances] = useState<SupplierAdvance[]>([]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    void Promise.all([
+      purchaseApi.documents(companyId, { limit: 100 }).catch(() => ({ entries: [] as PurchaseDocumentSummary[] })),
+      purchaseApi.payments(companyId, { limit: 100 }).catch(() => ({ entries: [] as PurchasePaymentSummary[] })),
+      purchaseApi.withholdingLiabilities(companyId, { limit: 100 }).catch(() => ({ entries: [] as WithholdingLiability[] })),
+      purchaseApi.advances(companyId).catch(() => ({ advances: [] as SupplierAdvance[] })),
+    ]).then(([docsRes, payRes, whtRes, advRes]) => {
+      if (cancelled) return;
+      setPipelineDocs(docsRes.entries);
+      setPipelinePayments(payRes.entries);
+      setPipelineWithholdings(whtRes.entries);
+      setPipelineAdvances(advRes.advances);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, refreshKey]);
+
+  const pipelineStages = useMemo<PipelineStageItem[]>(() => {
+    const bills = pipelineDocs.filter(
+      (d) => (d.docType === 'PURCHASE_BILL' || d.docType === 'EXPENSE_VOUCHER') && d.status !== 'REVERSED',
+    );
+    const importBoes = pipelineDocs.filter((d) => d.docType === 'IMPORT_BOE' && d.status !== 'REVERSED');
+    const debitNotes = pipelineDocs.filter((d) => d.docType === 'DEBIT_NOTE' && d.status !== 'REVERSED');
+    const activePayments = pipelinePayments.filter((p) => p.status === 'POSTED');
+    const vdsItems = pipelineWithholdings.filter((w) => w.status === 'PENDING');
+    const openAdvances = pipelineAdvances.filter((a) => a.status === 'OPEN');
+
+    return [
+      {
+        key: 'BILLS',
+        labelEn: 'Local Bills & AP',
+        labelBn: 'স্থানীয় বিল ও প্রদেয়',
+        count: bills.length,
+        totalPoisha: bills.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
+      },
+      {
+        key: 'IMPORT_BOE',
+        labelEn: 'Import BoE',
+        labelBn: 'বিল অব এন্ট্রি (BoE)',
+        count: importBoes.length,
+        totalPoisha: importBoes.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
+      },
+      {
+        key: 'DEBIT_NOTES',
+        labelEn: 'Debit Notes (6.8)',
+        labelBn: 'ডেবিট নোট (৬.৮)',
+        count: debitNotes.length,
+        totalPoisha: debitNotes.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
+      },
+      {
+        key: 'PAYMENTS',
+        labelEn: 'Payments',
+        labelBn: 'পরিশোধ',
+        count: activePayments.length,
+        totalPoisha: activePayments.reduce((sum, p) => sum + toBigIntSafe(p.amountPoisha), 0n),
+      },
+      {
+        key: 'VDS_66',
+        labelEn: 'VDS 6.6 & TDS',
+        labelBn: 'ভিডিএস ৬.৬ ও টিডিএস',
+        count: vdsItems.length,
+        totalPoisha: vdsItems.reduce((sum, w) => sum + toBigIntSafe(w.amountPoisha), 0n),
+      },
+      {
+        key: 'ADVANCES',
+        labelEn: 'Advances (1140)',
+        labelBn: 'অগ্রিম (১১৪০)',
+        count: openAdvances.length,
+        totalPoisha: openAdvances.reduce((sum, a) => sum + toBigIntSafe(a.unappliedPoisha), 0n),
+      },
+    ];
+  }, [pipelineAdvances, pipelineDocs, pipelinePayments, pipelineWithholdings]);
 
   useEffect(() => {
     if (!requestedTab) return;
@@ -182,6 +271,7 @@ export default function PurchasesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
+        eyebrow={L('Procure to pay', 'ক্রয় থেকে পরিশোধ')}
         title={L('Purchases, bills & payables', 'ক্রয়, বিল ও প্রদেয়')}
         description={L(
           'Record supplier bills, expense vouchers, and imports with clear Bangladesh VAT rebate checks, TDS/VDS withholding, and automatic stock & payable updates on posting.',
@@ -211,6 +301,34 @@ export default function PurchasesPage() {
       />
 
       {error ? <ErrorBanner message={error} /> : null}
+
+      <StagePipelineBar
+        stages={pipelineStages}
+        activeStage={
+          tab === 'WITHHOLDING'
+            ? 'VDS_66'
+            : tab === 'NEW_BILL' && newBillDocType === 'IMPORT_BOE'
+              ? 'IMPORT_BOE'
+              : tab === 'NEW_BILL' && newBillDocType === 'DEBIT_NOTE'
+                ? 'DEBIT_NOTES'
+                : tab
+        }
+        onSelectStage={(stageKey) => {
+          if (stageKey === 'IMPORT_BOE') {
+            setNewBillDocType('IMPORT_BOE');
+            selectTab('NEW_BILL');
+          } else if (stageKey === 'DEBIT_NOTES') {
+            setNewBillDocType('DEBIT_NOTE');
+            selectTab('NEW_BILL');
+          } else if (stageKey === 'VDS_66') {
+            selectTab('WITHHOLDING');
+          } else {
+            setNewBillDocType('PURCHASE_BILL');
+            selectTab(stageKey as TabKey);
+          }
+        }}
+        locale={locale}
+      />
 
       <Notice
         message={

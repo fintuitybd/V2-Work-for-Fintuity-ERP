@@ -7,8 +7,10 @@ import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
+import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, newKey, statusChip, todayIso } from './bankingUi';
 
 export function TransfersPanel({
@@ -180,42 +182,86 @@ export function TransfersPanel({
         </div>
         {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <Field label={L('From account', 'উৎস হিসাব')} required>
-            <select className={INPUT_CLASS} value={fromBankAccountId} onChange={(event) => setFromBankAccountId(event.target.value)}>
-              <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
-              {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label={L('To account', 'গন্তব্য হিসাব')} required>
-            <select className={INPUT_CLASS} value={toBankAccountId} onChange={(event) => setToBankAccountId(event.target.value)}>
-              <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
-              {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label={L('Date', 'তারিখ')} required>
-            <input className={`${INPUT_CLASS} ql-num`} type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} />
-          </Field>
-          <Field label={L('Amount (BDT)', 'পরিমাণ (টাকা)')} required>
-            <input className={`${INPUT_CLASS} ql-num`} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
-          </Field>
-          <Field label={L('Reference', 'রেফারেন্স')} required>
-            <input className={INPUT_CLASS} value={reference} onChange={(event) => setReference(event.target.value)} maxLength={200} />
-          </Field>
-          <Field label={L('Narration', 'বিবরণ')}>
-            <input className={INPUT_CLASS} value={narration} onChange={(event) => setNarration(event.target.value)} maxLength={500} />
-          </Field>
-          <div className="self-end xl:col-span-2">
-            <button type="button" onClick={requestCreate} disabled={busy || !canPost} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
-              {busy ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <Plus size={15} aria-hidden="true" />}{' '}
+        <SpreadsheetGrid
+          locale={locale}
+          className="mt-4"
+          pasteHint={L('Press Enter in Narration or click Post transfer to record immediately', 'বিবরণের ঘরে Enter চাপুন বা স্থানান্তর পোস্ট করুন')}
+          toolbarRight={
+            <button type="button" onClick={requestCreate} disabled={busy || !canPost} className="ql-btn ql-btn-primary ql-btn-sm">
+              {busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Plus size={14} aria-hidden="true" />}{' '}
               {L('Post transfer', 'স্থানান্তর পোস্ট করুন')}
             </button>
-          </div>
-        </div>
+          }
+        >
+          <table className="ql-sheet w-full min-w-[960px]">
+            <thead>
+              <tr>
+                <th className="w-52">{L('From account', 'উৎস হিসাব')} *</th>
+                <th className="w-52">{L('To account', 'গন্তব্য হিসাব')} *</th>
+                <th className="w-32">{L('Date', 'তারিখ')} *</th>
+                <th className="w-32 text-right">{L('Amount (BDT)', 'পরিমাণ (টাকা)')} *</th>
+                <th className="w-40">{L('Reference', 'রেফারেন্স')} *</th>
+                <th className="min-w-[180px]">{L('Narration', 'বিবরণ')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <select className="ql-sheet-select" value={fromBankAccountId} onChange={(event) => setFromBankAccountId(event.target.value)}>
+                    <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
+                    {activeBanks.map((bank) => (
+                      <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <select className="ql-sheet-select" value={toBankAccountId} onChange={(event) => setToBankAccountId(event.target.value)}>
+                    <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
+                    {activeBanks.map((bank) => (
+                      <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <input className="ql-sheet-input ql-num" type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input ql-num text-right"
+                    value={amount}
+                    placeholder="0.00"
+                    onChange={(event) => setAmount(normalizeNumericPaste(event.target.value))}
+                    inputMode="decimal"
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    value={reference}
+                    placeholder="TXN-001"
+                    onChange={(event) => setReference(event.target.value)}
+                    maxLength={200}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    value={narration}
+                    placeholder={L('Internal cash sweep…', 'অভ্যন্তরীণ স্থানান্তর…')}
+                    onChange={(event) => setNarration(event.target.value)}
+                    maxLength={500}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !busy && canPost) {
+                        e.preventDefault();
+                        requestCreate();
+                      }
+                    }}
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
         {!canPost ? (
           <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Your role cannot post transfers.', 'আপনার ভূমিকার স্থানান্তর পোস্ট করার অনুমতি নেই।')}

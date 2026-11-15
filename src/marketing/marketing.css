@@ -742,7 +742,7 @@
 .compliance-step-node { position: relative; z-index: 1; flex: none; width: 30px; height: 30px; margin-top: 2px; border-radius: 50%; border: 2px solid #00b9a8; background: #ffffff; display: grid; place-items: center; box-shadow: 0 0 0 4px rgba(0, 185, 168, .08); }
 .compliance-step-dot { width: 8px; height: 8px; border-radius: 50%; background: #00b9a8; }
 .compliance-step-body { flex: 1; min-width: 0; padding-top: 2px; }
-.compliance-step-when { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .16em; color: #007A70; }
+.compliance-step-when { display: inline-block; font-family: "Manrope Variable", "Manrope", "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .14em; color: #007A70; }
 .compliance-step-what { margin: 4px 0 0; color: #193c55; font-size: 14px; font-weight: 650; line-height: 1.5; letter-spacing: -.015em; }
 
 .compliance-visual-wrap { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; }
@@ -758,12 +758,12 @@
 .mushak-stage:hover .mushak-card-center { transform: translate(-50%, -10px); }
 .mushak-card-header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1.5px solid #082d58; }
 .mushak-code { font-family: "Hind Siliguri", "Manrope", sans-serif; font-size: 14.5px; font-weight: 750; color: #082d58; line-height: 1.1; }
-.mushak-title { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; color: #637f95; }
+.mushak-title { font-family: "Manrope Variable", "Manrope", "Hind Siliguri", system-ui, sans-serif; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: #637f95; }
 .mushak-lines { margin-top: 11px; display: flex; flex-direction: column; gap: 7px; }
 .mushak-line { height: 5px; border-radius: 9999px; background: #e6eef0; }
 .mushak-card-meta { margin-top: 12px; padding-top: 9px; border-top: 1px dashed #d5e2e4; display: flex; align-items: center; justify-content: space-between; }
-.mushak-vat-tag { font-size: 9.5px; font-weight: 650; color: #5d778a; }
-.mushak-amount { font-family: "Manrope", ui-monospace, monospace; font-size: 12px; font-weight: 800; color: #082d58; letter-spacing: -.02em; }
+.mushak-vat-tag { font-size: 12px; font-weight: 650; color: #5d778a; }
+.mushak-amount { font-family: "Manrope Variable", "Manrope", system-ui, sans-serif; font-variant-numeric: tabular-nums lining-nums; font-size: 12px; font-weight: 800; color: #082d58; letter-spacing: -.02em; }
 .mushak-card-bottom { margin-top: 11px; display: flex; align-items: flex-end; justify-content: space-between; }
 .mushak-barcode { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
 .mushak-bar { width: 2px; background: #092e56; opacity: .75; }
@@ -771,7 +771,7 @@
 
 .nbr-stamp { position: absolute; left: 50%; top: 156px; z-index: 25; transform: translateX(-50%) rotate(-12deg); border: 2.5px solid rgba(217, 56, 62, .88); outline: 1.5px dashed rgba(217, 56, 62, .45); outline-offset: -5px; border-radius: 8px; padding: 7px 18px; background: rgba(255, 255, 255, .94); backdrop-filter: blur(6px); box-shadow: 0 12px 28px -6px rgba(217, 56, 62, .25); pointer-events: none; text-align: center; }
 .nbr-stamp-bangla { font-family: "Hind Siliguri", sans-serif; font-size: 19px; font-weight: 800; line-height: 1.05; color: #d9383e; letter-spacing: .04em; display: block; }
-.nbr-stamp-en { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .24em; color: rgba(217, 56, 62, .88); margin-top: 2px; display: block; }
+.nbr-stamp-en { font-family: "Manrope Variable", "Manrope", system-ui, sans-serif; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .18em; color: rgba(217, 56, 62, .88); margin-top: 2px; display: block; }
 
 .sro-update-chip { position: absolute; bottom: 12px; left: 50%; z-index: 20; transform: translateX(-50%); width: min(calc(100% - 24px), 325px); background: rgba(255, 255, 255, .95); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid #dce8e9; border-radius: 9px; padding: 10px 13px; box-shadow: 0 18px 45px -12px rgba(6, 43, 82, .22); display: flex; align-items: center; gap: 11px; }
 .sro-chip-icon { width: 32px; height: 32px; border-radius: 7px; background: rgba(0, 185, 168, .12); color: #007A70; display: grid; place-items: center; flex: none; }
@@ -791,8 +791,8 @@
 .local-intro h2 span { color: #007A70; }
 .local-intro p { max-width: 425px; margin: 0; color: #466360; font-size: 16.5px; line-height: 1.8; }
 .local-feature-list { border-top: 1px solid rgba(7, 71, 87, .2); margin-top: 7px; }
-.local-feature { display: grid; grid-template-columns: minmax(0,1fr) 25px; gap: 18px; align-items: start; padding: 28px 1px 31px; border-bottom: 1px solid rgba(7, 71, 87, .2); }
-.local-feature-number { padding-top: 7px; color: #007A70; font-size: 12px; font-weight: 800; }
+.local-feature { display: grid; grid-template-columns: 64px minmax(0,1fr) 25px; gap: 18px; align-items: start; padding: 28px 1px 31px; border-bottom: 1px solid rgba(7, 71, 87, .2); }
+.local-feature-number { padding-top: 7px; color: #007A70; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums lining-nums; }
 .local-feature h3 { margin: 0 0 9px; color: #123d5b; font-size: 22px; font-weight: 750; letter-spacing: -.048em; }
 .local-feature p { max-width: 390px; margin: 0; color: #466360; font-size: 13.5px; line-height: 1.7; }
 .local-feature > svg { color: #007A70; margin-top: 3px; }
@@ -1019,7 +1019,7 @@
   .local-intro h2 { font-size: clamp(52px, 10vw, 70px); }
   .local-intro p { font-size: 15px; }
   .local-symbol { right: -70px; bottom: -135px; font-size: 400px; }
-  .local-feature { padding: 24px 0 26px; gap: 10px; grid-template-columns: minmax(0,1fr) 22px; }
+  .local-feature { padding: 24px 0 26px; gap: 10px; grid-template-columns: 44px minmax(0,1fr) 22px; }
   .local-feature h3 { font-size: 20px; }
   .local-feature p { font-size: 13px; }
   .control-section { padding: 105px 0 110px; }

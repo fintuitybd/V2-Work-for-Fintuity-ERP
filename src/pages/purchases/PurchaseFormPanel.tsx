@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, CheckCircle2, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BookOpen, CheckCircle2, Plus, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
 import type { TaxCategory } from '../../core/types';
@@ -21,8 +21,20 @@ import {
   humanizeEnumLabel,
   poishaToWords,
 } from '../../components/ui/WorkstationVisuals';
-import { DataTableContainer } from '../../components/ui/DataTable';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
 import { EntityCombobox } from '../../components/ui/EntityCombobox';
+import {
+  SheetAutoChip,
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import {
+  computeDueDateFromTerms,
+  normalizeNumericPaste,
+  suggestCodingFromDescription,
+  suggestTaxCategoryFromHsCode,
+} from '../../core/automation/entryAutomation';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import {
   PURCHASE_TAX_SCENARIOS,
@@ -269,21 +281,46 @@ export function PurchaseFormPanel({
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
   };
 
+  const updateLineByIndex = useCallback((index: number, patch: Partial<FormLine>) => {
+    setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+  }, []);
+
+  const itemComboboxOptions = useMemo(
+    () =>
+      refs.items
+        .filter((entry) => entry.status === 'ACTIVE')
+        .map((entry) => ({
+          id: entry.id,
+          code: entry.sku,
+          label: entry.nameEn,
+          labelBn: entry.nameBn,
+          badge: entry.unit,
+        })),
+    [refs.items],
+  );
+
+  const defaultWarehouseId = useMemo(
+    () => refs.warehouses.find((w) => w.status === 'ACTIVE')?.id ?? '',
+    [refs.warehouses],
+  );
+
   const onItemChange = (key: string, itemId: string) => {
     const item = refs.items.find((entry) => entry.id === itemId);
     if (!item) {
       updateLine(key, { itemId, descriptionEn: '', unit: '', accountId: '', warehouseId: '' });
       return;
     }
+    const existingLine = lines.find((l) => l.key === key);
+    const coding = suggestCodingFromDescription(item.nameEn, lineAccounts, 'PURCHASE');
     updateLine(key, {
       itemId,
       descriptionEn: item.nameEn,
       unit: item.unit,
-      taxCategory: item.defaultTaxCategory,
+      taxCategory: item.defaultTaxCategory || suggestTaxCategoryFromHsCode(item.hsCode) || 'STANDARD_15',
       accountId: item.isStockItem
         ? item.inventoryAccountId ?? ''
-        : item.expenseAccountId ?? '',
-      warehouseId: item.isStockItem ? '' : '',
+        : (item.expenseAccountId ?? coding?.accountId ?? ''),
+      warehouseId: item.isStockItem ? (existingLine?.warehouseId || defaultWarehouseId) : '',
     });
   };
 
@@ -293,9 +330,67 @@ export function PurchaseFormPanel({
     const supplier = suppliers.find((entry) => entry.id === value);
     if (supplier) {
       setPaymentTermsDays(String(supplier.creditDays));
-      setDueDate(addDaysIso(docDate, supplier.creditDays));
+      setDueDate(computeDueDateFromTerms(docDate, supplier.creditDays));
+      setSupplierTinMissing(!supplier.tin);
     }
   };
+
+  const addMultipleLines = useCallback((count: number) => {
+    setLines((current) => [...current, ...Array.from({ length: count }, () => blankLine())]);
+  }, []);
+
+  const sheetNav = useSpreadsheetNavigation({
+    rowCount: lines.length,
+    onAddRow: addLine,
+    onFillDownCell: (fromRow, col) => {
+      const src = lines[fromRow];
+      if (!src) return;
+      if (col === 'unit') updateLineByIndex(fromRow + 1, { unit: src.unit });
+      else if (col === 'unitPrice') updateLineByIndex(fromRow + 1, { unitPrice: src.unitPrice });
+      else if (col === 'discount') updateLineByIndex(fromRow + 1, { discount: src.discount });
+      else if (col === 'tax') updateLineByIndex(fromRow + 1, { taxCategory: src.taxCategory });
+      else if (col === 'account') updateLineByIndex(fromRow + 1, { accountId: src.accountId });
+      else if (col === 'warehouse') updateLineByIndex(fromRow + 1, { warehouseId: src.warehouseId });
+    },
+    onPasteRows: (matrix, startRow) => {
+      setLines((current) => {
+        const next = [...current];
+        while (next.length < startRow + matrix.length) {
+          next.push(blankLine());
+        }
+        matrix.forEach((cols, offset) => {
+          const targetIdx = startRow + offset;
+          const existing = next[targetIdx]!;
+          const [col0, col1, col2, col3, col4, col5] = cols;
+          const matchedItem = col0
+            ? refs.items.find(
+                (it) =>
+                  it.status === 'ACTIVE' &&
+                  (it.sku.toLowerCase() === col0.trim().toLowerCase() ||
+                    it.nameEn.toLowerCase() === col0.trim().toLowerCase()),
+              )
+            : undefined;
+          const descriptionText = matchedItem ? matchedItem.nameEn : (col0?.trim() || existing.descriptionEn);
+          const coding = suggestCodingFromDescription(descriptionText, lineAccounts, 'PURCHASE');
+          next[targetIdx] = {
+            ...existing,
+            itemId: matchedItem?.id ?? existing.itemId,
+            descriptionEn: descriptionText,
+            quantity: col1 ? normalizeNumericPaste(col1) : existing.quantity,
+            unit: col2?.trim() || matchedItem?.unit || existing.unit,
+            unitPrice: col3 ? normalizeNumericPaste(col3) : existing.unitPrice,
+            discount: col4 ? normalizeNumericPaste(col4) : existing.discount,
+            taxCategory: col5?.trim().toUpperCase() || matchedItem?.defaultTaxCategory || coding?.taxCategory || existing.taxCategory,
+            accountId: matchedItem?.isStockItem
+              ? (matchedItem.inventoryAccountId ?? '')
+              : (existing.accountId || matchedItem?.expenseAccountId || coding?.accountId || ''),
+            warehouseId: matchedItem?.isStockItem ? (existing.warehouseId || defaultWarehouseId) : existing.warehouseId,
+          };
+        });
+        return next;
+      });
+    },
+  });
 
   const bdtToPoishaString = (bdtText: string): string => {
     const val = Math.max(0, Number(bdtText) || 0);
@@ -912,11 +1007,11 @@ export function PurchaseFormPanel({
               </Field>
               {selectedSupplier ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
-                  <span className="ql-badge ql-badge-neutral font-mono">
+                  <span className="ql-badge ql-badge-neutral ql-num">
                     BIN: {selectedSupplier.bin ?? L('Missing', 'অনুপস্থিত')}
                   </span>
                   <span
-                    className={`ql-badge font-mono ${
+                    className={`ql-badge ql-num ${
                       selectedSupplier.tin ? 'ql-badge-success' : 'ql-badge-warning'
                     }`}
                   >
@@ -936,7 +1031,18 @@ export function PurchaseFormPanel({
               </select>
             </Field>
             <Field label={L('Accounting date', 'হিসাব তারিখ')} required>
-              <input type="date" className={INPUT_CLASS} value={docDate} onChange={(event) => setDocDate(event.target.value)} />
+              <input
+                type="date"
+                className={INPUT_CLASS}
+                value={docDate}
+                onChange={(event) => {
+                  const nextDate = event.target.value;
+                  setDocDate(nextDate);
+                  if (nextDate) {
+                    setDueDate(computeDueDateFromTerms(nextDate, Number(paymentTermsDays) || 0));
+                  }
+                }}
+              />
             </Field>
             <Field label={L('Due date', 'পরিশোধের শেষ তারিখ')}>
               <input type="date" className={INPUT_CLASS} value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
@@ -959,7 +1065,11 @@ export function PurchaseFormPanel({
                 max={3650}
                 className={`${INPUT_CLASS} ql-num`}
                 value={paymentTermsDays}
-                onChange={(event) => setPaymentTermsDays(event.target.value)}
+                onChange={(event) => {
+                  const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
+                  setPaymentTermsDays(String(days));
+                  setDueDate(computeDueDateFromTerms(docDate, days));
+                }}
               />
             </Field>
             <Field
@@ -1171,7 +1281,7 @@ export function PurchaseFormPanel({
                 </Field>
                 <Field label={L('Mushak 6.8 Serial No.', 'মূসক ৬.৮ সিরিয়াল নম্বর')}>
                   <input
-                    className={`${INPUT_CLASS} font-mono`}
+                    className={`${INPUT_CLASS} ql-num`}
                     value={mushak68Number}
                     onChange={(ev) => setMushak68Number(ev.target.value)}
                     placeholder="M68-2026-0001"
@@ -1204,91 +1314,172 @@ export function PurchaseFormPanel({
             </label>
           </div>
 
-          <DataTableContainer>
-            <table className="ql-table min-w-[1000px] w-full text-[13px]">
+          <SpreadsheetGrid
+            locale={locale}
+            containerRef={sheetNav.containerRef}
+            title={L('Purchase Line Sheet', 'ক্রয় লাইন শিট')}
+            onAddRow={addLine}
+            addRowLabel={L('Add Line', 'নতুন সারি')}
+            onAddMultipleRows={addMultipleLines}
+            pasteHint={L(
+              'Paste from Excel: Item/Description | Qty | Unit | Price | Discount | Tax · Alt+D fills down · Enter adds row',
+              'এক্সেল পেস্ট: পণ্য/বিবরণ | পরিমাণ | একক | মূল্য | ছাড় | কর · Alt+D নিচে কপি · Enter নতুন সারি',
+            )}
+          >
+            <table className="ql-sheet min-w-[1140px] w-full text-[13px]">
               <caption className="sr-only">{L('Purchase line items', 'ক্রয় আইটেম সারি')}</caption>
               <thead>
                 <tr>
-                  <th scope="col">{L('Item / description', 'পণ্য / বিবরণ')}</th>
-                  <th scope="col">{L('Qty', 'পরিমাণ')}</th>
-                  <th scope="col">{L('Unit', 'একক')}</th>
-                  <th scope="col">{L('Unit price', 'একক মূল্য')}</th>
-                  <th scope="col">{L('Discount', 'ছাড়')}</th>
-                  <th scope="col">{L('Tax category', 'কর শ্রেণি')}</th>
-                  <th scope="col">{L('Inventory / expense account', 'মজুদ / ব্যয় হিসাব')}</th>
-                  <th scope="col">{L('Warehouse', 'গুদাম')}</th>
-                  <th scope="col"><span className="sr-only">{L('Remove line', 'সারি মুছুন')}</span></th>
+                  <th scope="col" className="w-9 text-center">#</th>
+                  <th scope="col" className="w-48 text-left">{L('Item / SKU', 'পণ্য / কোড')}</th>
+                  <th scope="col" className="min-w-[200px] text-left">{L('Description', 'বিবরণ')}</th>
+                  <th scope="col" className="w-24 text-right">{L('Qty', 'পরিমাণ')}</th>
+                  <th scope="col" className="w-20 text-left">{L('Unit', 'একক')}</th>
+                  <th scope="col" className="w-28 text-right">{L('Unit price', 'একক মূল্য')}</th>
+                  <th scope="col" className="w-24 text-right">{L('Discount', 'ছাড়')}</th>
+                  <th scope="col" className="w-40 text-left">{L('Tax category', 'কর শ্রেণি')}</th>
+                  <th scope="col" className="w-48 text-left">{L('Inventory / expense GL', 'মজুদ / ব্যয় খাতা')}</th>
+                  <th scope="col" className="w-36 text-left">{L('Warehouse', 'গুদাম')}</th>
+                  <th scope="col" className="w-28 text-right">{L('Net Total', 'নিট মোট')}</th>
+                  <th scope="col" className="w-10 text-center" />
                 </tr>
               </thead>
               <tbody>
                 {lines.map((line, index) => {
                   const item = refs.items.find((entry) => entry.id === line.itemId);
                   const stock = Boolean(item?.isStockItem);
+                  const lineNet = Math.max(
+                    0,
+                    (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0) - (Number(line.discount) || 0),
+                  );
+                  const suggestion =
+                    line.descriptionEn.trim().length >= 3
+                      ? suggestCodingFromDescription(line.descriptionEn, lineAccounts, 'PURCHASE')
+                      : null;
+                  const showSuggestionChip =
+                    !stock &&
+                    Boolean(suggestion) &&
+                    ((suggestion!.accountId && suggestion!.accountId !== line.accountId) ||
+                      (suggestion!.tdsNature && suggestion!.tdsNature !== 'NONE' && tdsNature === 'NONE'));
+
                   return (
-                    <tr key={line.key} className="bg-ql-surface-muted/40 align-top">
-                      <td className="min-w-[280px]">
-                        <select id={`purchase-line-item-${index}`} className={INPUT_CLASS} value={line.itemId} onChange={(event) => onItemChange(line.key, event.target.value)} aria-label={L('Item', 'পণ্য')}>
-                          <option value="">{L('No master item', 'কোনো মাস্টার পণ্য নয়')}</option>
-                          {refs.items
-                            .filter((entry) => entry.status === 'ACTIVE')
-                            .map((entry) => (
-                              <option key={entry.id} value={entry.id}>
-                                {entry.sku} — {entry.nameEn}
-                              </option>
-                            ))}
-                        </select>
-                        <input
-                          className={`${INPUT_CLASS} mt-2`}
-                          placeholder={L(`Line ${index + 1} description`, `সারি ${index + 1} বিবরণ`)}
-                          aria-label={L(`Line ${index + 1} description`, `সারি ${index + 1} বিবরণ`)}
-                          value={line.descriptionEn}
-                          onChange={(event) => updateLine(line.key, { descriptionEn: event.target.value })}
+                    <tr key={line.key}>
+                      <td className="ql-sheet-rownum">{index + 1}</td>
+                      <td>
+                        <EntityCombobox
+                          id={`purchase-line-item-${index}`}
+                          compact
+                          options={itemComboboxOptions}
+                          value={line.itemId}
+                          onChange={(nextItemId) => onItemChange(line.key, nextItemId)}
+                          allowClear
+                          placeholder={L('SKU / Item…', 'SKU / পণ্য…')}
+                          ariaLabel={L('Item', 'পণ্য')}
+                          data-sheet-row={index}
+                          data-sheet-col="item"
+                          onGridKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'item', e)}
                         />
                       </td>
-                      <td className="w-[110px]">
+                      <td>
+                        <div className="flex items-center gap-1 pr-1">
+                          <input
+                            className="ql-sheet-input"
+                            placeholder={L(`Line ${index + 1} description`, `সারি ${index + 1} বিবরণ`)}
+                            aria-label={L(`Line ${index + 1} description`, `সারি ${index + 1} বিবরণ`)}
+                            value={line.descriptionEn}
+                            onChange={(event) => {
+                              const val = event.target.value;
+                              const coding = suggestCodingFromDescription(val, lineAccounts, 'PURCHASE');
+                              updateLine(line.key, {
+                                descriptionEn: val,
+                                ...(!stock && !line.accountId && coding?.accountId
+                                  ? { accountId: coding.accountId }
+                                  : {}),
+                              });
+                            }}
+                            data-sheet-row={index}
+                            data-sheet-col="desc"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'desc', e)}
+                            onPaste={(e) => sheetNav.handleCellPaste(index, 'desc', e)}
+                          />
+                          {showSuggestionChip && suggestion ? (
+                            <SheetAutoChip
+                              label={suggestion.accountCode ?? suggestion.tdsNature ?? 'Auto'}
+                              title={L(
+                                'Apply suggested Expense GL & TDS/VAT rule',
+                                'প্রস্তাবিত ব্যয় খাতা ও টিডিএস/ভ্যাট নিয়ম প্রয়োগ করুন',
+                              )}
+                              onApply={() => {
+                                updateLine(line.key, {
+                                  ...(suggestion.accountId ? { accountId: suggestion.accountId } : {}),
+                                  ...(suggestion.taxCategory ? { taxCategory: suggestion.taxCategory } : {}),
+                                });
+                                if (suggestion.tdsNature && suggestion.tdsNature !== 'NONE') {
+                                  setTdsNature(suggestion.tdsNature as PurchaseTdsNature);
+                                }
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                      </td>
+                      <td>
                         <input
-                          className={`${INPUT_CLASS} ql-num`}
+                          className="ql-sheet-input ql-num text-right"
                           inputMode="decimal"
                           value={line.quantity}
-                          onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                          onChange={(event) => updateLine(line.key, { quantity: normalizeNumericPaste(event.target.value) })}
+                          data-sheet-row={index}
+                          data-sheet-col="qty"
+                          onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'qty', e)}
+                          onPaste={(e) => sheetNav.handleCellPaste(index, 'qty', e)}
                           aria-label={L('Quantity', 'পরিমাণ')}
                         />
                       </td>
-                      <td className="w-[90px]">
-                        <input className={INPUT_CLASS} value={line.unit} onChange={(event) => updateLine(line.key, { unit: event.target.value })} aria-label={L('Unit', 'একক')} />
-                      </td>
-                      <td className="w-[130px]">
+                      <td>
                         <input
-                          className={`${INPUT_CLASS} ql-num`}
+                          className="ql-sheet-input"
+                          value={line.unit}
+                          onChange={(event) => updateLine(line.key, { unit: event.target.value })}
+                          data-sheet-row={index}
+                          data-sheet-col="unit"
+                          onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'unit', e)}
+                          aria-label={L('Unit', 'একক')}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className="ql-sheet-input ql-num text-right"
                           inputMode="decimal"
                           value={line.unitPrice}
-                          onChange={(event) => updateLine(line.key, { unitPrice: event.target.value })}
+                          onChange={(event) => updateLine(line.key, { unitPrice: normalizeNumericPaste(event.target.value) })}
+                          data-sheet-row={index}
+                          data-sheet-col="unitPrice"
+                          onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'unitPrice', e)}
+                          onPaste={(e) => sheetNav.handleCellPaste(index, 'unitPrice', e)}
                           aria-label={L('Unit price', 'একক মূল্য')}
                         />
                       </td>
-                      <td className="w-[110px]">
+                      <td>
                         <input
-                          className={`${INPUT_CLASS} ql-num`}
+                          className="ql-sheet-input ql-num text-right"
                           inputMode="decimal"
                           value={line.discount}
-                          onChange={(event) => updateLine(line.key, { discount: event.target.value })}
+                          onChange={(event) => updateLine(line.key, { discount: normalizeNumericPaste(event.target.value) })}
+                          data-sheet-row={index}
+                          data-sheet-col="discount"
+                          onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'discount', e)}
+                          onPaste={(e) => sheetNav.handleCellPaste(index, 'discount', e)}
                           aria-label={L('Discount', 'ছাড়')}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                              e.preventDefault();
-                              addLine();
-                              requestAnimationFrame(() => {
-                                document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
-                              });
-                            }
-                          }}
                         />
                       </td>
-                      <td className="w-[190px]">
+                      <td>
                         <select
-                          className={INPUT_CLASS}
+                          className="ql-sheet-select"
                           value={line.taxCategory}
                           onChange={(event) => updateLine(line.key, { taxCategory: event.target.value })}
+                          data-sheet-row={index}
+                          data-sheet-col="tax"
+                          onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'tax', e)}
                           aria-label={L('Tax category', 'কর শ্রেণি')}
                         >
                           {TAX_CATEGORY_OPTIONS.map(([value, labelEn, labelBn]) => (
@@ -1298,52 +1489,35 @@ export function PurchaseFormPanel({
                           ))}
                         </select>
                       </td>
-                      <td className="min-w-[220px]">
+                      <td>
                         {stock ? (
-                          <div className="ql-input flex min-h-11 items-center text-[13px] text-ql-ink-soft">
-                            {item?.inventoryAccountCode ?? L('Missing inventory account', 'মজুদ হিসাব নেই')} — {item?.inventoryAccountName ?? L('Configure the item', 'পণ্য কনফিগার করুন')}
+                          <div className="ql-sheet-cell-pad text-[12px] text-ql-ink-soft">
+                            {item?.inventoryAccountCode ?? L('Missing', 'নেই')} · {item?.inventoryAccountName ?? L('Configure item', 'পণ্য সেটআপ')}
                           </div>
                         ) : (
-                          <select
-                            className={INPUT_CLASS}
+                          <AccountCombobox
+                            compact
+                            accounts={lineAccounts}
                             value={line.accountId}
-                            onChange={(event) => updateLine(line.key, { accountId: event.target.value })}
-                            aria-label={L('Inventory or expense account', 'মজুদ বা ব্যয় হিসাব')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                                e.preventDefault();
-                                addLine();
-                                requestAnimationFrame(() => {
-                                  document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
-                                });
-                              }
-                            }}
-                          >
-                            <option value="">{L('Choose expense / asset account', 'ব্যয় / সম্পদ হিসাব নির্বাচন করুন')}</option>
-                            {lineAccounts.map((account) => (
-                              <option key={account.id} value={account.id}>
-                                {account.code} — {account.nameEn}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(nextId) => updateLine(line.key, { accountId: nextId })}
+                            placeholder={L('Expense / Asset GL…', 'ব্যয় / সম্পদ খাতা…')}
+                            ariaLabel={L('Inventory or expense account', 'মজুদ বা ব্যয় হিসাব')}
+                            data-sheet-row={index}
+                            data-sheet-col="account"
+                            onGridKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'account', e)}
+                          />
                         )}
                       </td>
-                      <td className="w-[150px]">
+                      <td>
                         {stock ? (
                           <select
-                            className={INPUT_CLASS}
+                            className="ql-sheet-select"
                             value={line.warehouseId}
                             onChange={(event) => updateLine(line.key, { warehouseId: event.target.value })}
+                            data-sheet-row={index}
+                            data-sheet-col="warehouse"
+                            onKeyDown={(e) => sheetNav.handleCellKeyDown(index, 'warehouse', e)}
                             aria-label={L('Warehouse', 'গুদাম')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
-                                e.preventDefault();
-                                addLine();
-                                requestAnimationFrame(() => {
-                                  document.getElementById(`purchase-line-item-${index + 1}`)?.focus();
-                                });
-                              }
-                            }}
                           >
                             <option value="">{L('Choose warehouse', 'গুদাম নির্বাচন করুন')}</option>
                             {refs.warehouses
@@ -1355,25 +1529,25 @@ export function PurchaseFormPanel({
                               ))}
                           </select>
                         ) : (
-                          <span className="block px-1 py-3 text-[12px] text-ql-ink-muted">{L('No stock movement', 'মজুদ পরিবর্তন নেই')}</span>
+                          <span className="ql-sheet-cell-pad block text-[12px] text-ql-ink-muted">{L('No stock', 'স্টক নেই')}</span>
                         )}
                       </td>
-                      <td className="w-[48px]">
-                        <button
-                          type="button"
-                          className="ql-btn ql-btn-ghost min-h-10 px-2 text-ql-ink-muted"
-                          aria-label={L(`Remove line ${index + 1}`, `সারি ${index + 1} মুছুন`)}
+                      <td className="ql-sheet-cell-pad ql-num text-right font-semibold text-ql-ink">
+                        {lineNet.toFixed(2)}
+                      </td>
+                      <td className="text-center">
+                        <SheetRemoveButton
+                          label={L(`Remove line ${index + 1}`, `সারি ${index + 1} মুছুন`)}
+                          disabled={lines.length <= 1}
                           onClick={() => setLines((current) => (current.length === 1 ? current : current.filter((entry) => entry.key !== line.key)))}
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </DataTableContainer>
+          </SpreadsheetGrid>
 
           <div className="ql-card p-4 sm:p-5" data-testid="live-cash-split-card">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">

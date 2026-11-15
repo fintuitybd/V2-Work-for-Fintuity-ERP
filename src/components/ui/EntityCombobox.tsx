@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 
 export interface EntityComboboxOption {
@@ -23,12 +23,16 @@ export interface EntityComboboxProps {
   placeholder?: string;
   disabled?: boolean;
   allowClear?: boolean;
+  compact?: boolean;
   ariaLabel?: string;
   emptyMessage?: string;
   className?: string;
   inputClassName?: string;
   id?: string;
   'data-testid'?: string;
+  'data-sheet-row'?: number;
+  'data-sheet-col'?: number | string;
+  onGridKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }
 
 function getOptionKey(opt: EntityComboboxOption): string {
@@ -42,17 +46,22 @@ export function EntityCombobox({
   placeholder,
   disabled = false,
   allowClear = true,
+  compact = false,
   ariaLabel,
   emptyMessage,
   className = '',
   inputClassName = '',
   id,
   'data-testid': dataTestId,
+  'data-sheet-row': dataSheetRow,
+  'data-sheet-col': dataSheetCol,
+  onGridKeyDown,
 }: EntityComboboxProps) {
   const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [menuRect, setMenuRect] = useState<{ top: number; left: number; width: number; flipUp: boolean } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
@@ -103,6 +112,31 @@ export function EntityCombobox({
       ?.scrollIntoView({ block: 'nearest' });
   }, [highlightIdx, open]);
 
+  useEffect(() => {
+    if (!open || !compact) {
+      setMenuRect(null);
+      return;
+    }
+    const updatePosition = () => {
+      const rect = inputRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const flipUp = typeof window !== 'undefined' && window.innerHeight - rect.bottom < 220 && rect.top > 240;
+      setMenuRect({
+        top: flipUp ? rect.top - 4 : rect.bottom + 4,
+        left: Math.min(rect.left, Math.max(8, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 320)),
+        width: Math.max(rect.width, 300),
+        flipUp,
+      });
+    };
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [open, compact]);
+
   const selectOption = (opt: EntityComboboxOption) => {
     if (opt.disabled) return;
     onChange(getOptionKey(opt), opt);
@@ -138,7 +172,9 @@ export function EntityCombobox({
       }}
     >
       <div className="relative flex items-center">
-        <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 text-ql-ink-subtle" />
+        {!compact ? (
+          <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 text-ql-ink-subtle" />
+        ) : null}
         <input
           id={id}
           ref={inputRef}
@@ -149,6 +185,8 @@ export function EntityCombobox({
           aria-autocomplete="list"
           aria-activedescendant={activeOptionId}
           aria-label={ariaLabel ?? resolvedPlaceholder}
+          data-sheet-row={dataSheetRow}
+          data-sheet-col={dataSheetCol}
           disabled={disabled}
           value={displayValue}
           placeholder={resolvedPlaceholder}
@@ -165,10 +203,20 @@ export function EntityCombobox({
           }}
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown') {
+              if (!open && onGridKeyDown && !event.altKey) {
+                setOpen(true);
+                event.preventDefault();
+                setHighlightIdx(0);
+                return;
+              }
               event.preventDefault();
               setOpen(true);
               setHighlightIdx((idx) => (filtered.length === 0 ? 0 : Math.min(idx + 1, filtered.length - 1)));
             } else if (event.key === 'ArrowUp') {
+              if (!open && onGridKeyDown) {
+                onGridKeyDown(event);
+                return;
+              }
               event.preventDefault();
               setHighlightIdx((idx) => Math.max(0, idx - 1));
             } else if (event.key === 'Home' && open && filtered.length > 0) {
@@ -180,13 +228,21 @@ export function EntityCombobox({
             } else if (event.key === 'Enter' && open && filtered[highlightIdx]) {
               event.preventDefault();
               selectOption(filtered[highlightIdx]);
+              onGridKeyDown?.(event);
             } else if (event.key === 'Escape' && open) {
               event.preventDefault();
               setOpen(false);
               setQuery('');
+            } else if (onGridKeyDown && (!open || event.key === 'Tab' || event.altKey)) {
+              if (event.key === 'Tab') setOpen(false);
+              onGridKeyDown(event);
             }
           }}
-          className={`ql-input min-h-10 py-1.5 pl-9 ${selected && allowClear && !disabled ? 'pr-16' : 'pr-10'} text-[13.5px] ${inputClassName}`}
+          className={
+            compact
+              ? `ql-sheet-input ${selected && allowClear && !disabled ? 'pr-12' : 'pr-7'} ${inputClassName}`
+              : `ql-input min-h-10 py-1.5 pl-9 ${selected && allowClear && !disabled ? 'pr-16' : 'pr-10'} text-[13.5px] ${inputClassName}`
+          }
         />
         {selected && allowClear && !disabled ? (
           <button
@@ -198,7 +254,7 @@ export function EntityCombobox({
               setOpen(true);
               inputRef.current?.focus();
             }}
-            className="absolute right-8 grid h-7 w-7 place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            className={`absolute ${compact ? 'right-6 h-6 w-6' : 'right-8 h-7 w-7'} grid place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus`}
             aria-label={isBangla ? 'নির্বাচন মুছুন' : 'Clear selection'}
           >
             <X size={13} aria-hidden="true" />
@@ -214,7 +270,7 @@ export function EntityCombobox({
             setOpen((current) => !current);
             inputRef.current?.focus();
           }}
-          className="absolute right-1.5 grid h-7 w-7 place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:pointer-events-none"
+          className={`absolute ${compact ? 'right-0.5 h-6 w-6' : 'right-1.5 h-7 w-7'} grid place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:pointer-events-none`}
           aria-label={isBangla ? 'বিকল্প তালিকা দেখান বা লুকান' : 'Toggle options'}
         >
           <ChevronDown size={14} aria-hidden="true" />
@@ -227,7 +283,19 @@ export function EntityCombobox({
           ref={listRef}
           role="listbox"
           aria-label={ariaLabel ?? resolvedPlaceholder}
-          className="absolute z-40 mt-1 max-h-64 w-full overflow-y-auto rounded-ql-control border border-ql-border-strong bg-ql-surface p-1 shadow-ql-popover"
+          style={
+            compact && menuRect
+              ? {
+                  position: 'fixed',
+                  top: menuRect.flipUp ? undefined : menuRect.top,
+                  bottom: menuRect.flipUp && typeof window !== 'undefined' ? window.innerHeight - menuRect.top : undefined,
+                  left: menuRect.left,
+                  width: menuRect.width,
+                  zIndex: 70,
+                }
+              : undefined
+          }
+          className={`${compact && menuRect ? '' : 'absolute z-50 mt-1 w-full'} max-h-64 overflow-y-auto rounded-ql-control border border-ql-border-strong bg-ql-surface p-1 shadow-ql-popover`}
         >
           {filtered.length === 0 ? (
             <li role="presentation" className="px-3 py-2.5 text-[12.5px] text-ql-ink-muted">
@@ -272,7 +340,7 @@ export function EntityCombobox({
                     <div className="flex items-center gap-1.5 truncate">
                       {isSelected ? <Check size={13} aria-hidden="true" className="shrink-0 text-ql-brand" /> : null}
                       {opt.code ? (
-                        <span className="font-mono text-[12.5px] font-semibold text-ql-brand">{opt.code}</span>
+                        <span className="ql-num text-[12.5px] font-semibold text-ql-brand">{opt.code}</span>
                       ) : null}
                       {opt.code ? <span className="text-ql-ink-subtle" aria-hidden="true">—</span> : null}
                       <span className="truncate">{optionLabel}</span>

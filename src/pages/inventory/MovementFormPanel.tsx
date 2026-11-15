@@ -4,6 +4,13 @@ import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
+import {
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { dateToday, newIdempotencyKey, PoishaText } from '../ledger/ledgerUi';
 import { inventoryApi, type StockCommandResult, type StockCommandType } from '../../inventory/api';
@@ -51,20 +58,26 @@ const COMMAND_HINTS: Record<StockCommandType, [string, string]> = {
   ],
 };
 
-interface MovementFormState {
-  type: StockCommandType;
+interface MovementLineDraft {
+  localId: string;
   itemId: string;
-  warehouseId: string;
-  fromWarehouseId: string;
-  toWarehouseId: string;
-  date: string;
   quantity: string;
   unitCost: string;
   offsetAccountId: string;
   sourceRef: string;
   reason: string;
-  allowNegativeStock: boolean;
-  overrideReason: string;
+}
+
+function makeEmptyMovementLine(defaultOffsetAccountId = ''): MovementLineDraft {
+  return {
+    localId: newIdempotencyKey(),
+    itemId: '',
+    quantity: '',
+    unitCost: '',
+    offsetAccountId: defaultOffsetAccountId,
+    sourceRef: '',
+    reason: '',
+  };
 }
 
 export function MovementFormPanel({
@@ -82,69 +95,144 @@ export function MovementFormPanel({
 }) {
   const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
-  const [form, setForm] = useState<MovementFormState>({
-    type: 'GRN',
-    itemId: '',
-    warehouseId: '',
-    fromWarehouseId: '',
-    toWarehouseId: '',
-    date: dateToday(),
-    quantity: '',
-    unitCost: '',
-    offsetAccountId: '',
-    sourceRef: '',
-    reason: '',
-    allowNegativeStock: false,
-    overrideReason: '',
-  });
+  const stockItems = useMemo(() => refs.items.filter((item) => item.isStockItem && item.status === 'ACTIVE'), [refs.items]);
+  const activeWarehouses = useMemo(() => refs.warehouses.filter((warehouse) => warehouse.status === 'ACTIVE'), [refs.warehouses]);
+  const activeAccounts = useMemo(() => refs.accounts.filter((account) => account.isActive), [refs.accounts]);
+  const defaultOffsetAccountId = useMemo(
+    () =>
+      activeAccounts.find((a) => a.code === '2115' || a.code === '2110' || a.code === '5100')?.id ??
+      '',
+    [activeAccounts],
+  );
+
+  const [type, setType] = useState<StockCommandType>('GRN');
+  const [date, setDate] = useState(dateToday());
+  const [warehouseId, setWarehouseId] = useState('');
+  const [fromWarehouseId, setFromWarehouseId] = useState('');
+  const [toWarehouseId, setToWarehouseId] = useState('');
+  const [allowNegativeStock, setAllowNegativeStock] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [lines, setLines] = useState<MovementLineDraft[]>(() => [makeEmptyMovementLine()]);
   const [key, setKey] = useState(newIdempotencyKey);
   const [saving, setSaving] = useState(false);
   const [confirmNegativeOpen, setConfirmNegativeOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<StockCommandResult | null>(null);
 
-  const stockItems = useMemo(() => refs.items.filter((item) => item.isStockItem && item.status === 'ACTIVE'), [refs.items]);
-  const activeWarehouses = useMemo(() => refs.warehouses.filter((warehouse) => warehouse.status === 'ACTIVE'), [refs.warehouses]);
-  const activeAccounts = useMemo(() => refs.accounts.filter((account) => account.isActive), [refs.accounts]);
-  const isTransfer = form.type === 'TRANSFER';
-  const isReceipt = form.type === 'OPENING' || form.type === 'GRN';
-  const isAdjustment = form.type === 'ADJUSTMENT_IN' || form.type === 'ADJUSTMENT_OUT';
-  const needsOffset = form.type === 'OPENING' || form.type === 'GRN' || isAdjustment;
+  const isTransfer = type === 'TRANSFER';
+  const isReceipt = type === 'OPENING' || type === 'GRN';
+  const isAdjustment = type === 'ADJUSTMENT_IN' || type === 'ADJUSTMENT_OUT';
+  const needsOffset = type === 'OPENING' || type === 'GRN' || isAdjustment;
   const needsUnitCost = isReceipt;
   const needsReason = isAdjustment;
 
+  const updateLine = useCallback((idx: number, patch: Partial<MovementLineDraft>) => {
+    setLines((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+  }, []);
+
+  const addLine = useCallback(() => {
+    setLines((prev) => [...prev, makeEmptyMovementLine(defaultOffsetAccountId)]);
+  }, [defaultOffsetAccountId]);
+
+  const sheetNav = useSpreadsheetNavigation({
+    rowCount: lines.length,
+    onAddRow: addLine,
+    onFillDownCell: (fromRow, col) => {
+      const src = lines[fromRow];
+      if (!src) return;
+      if (col === 'unitCost') updateLine(fromRow + 1, { unitCost: src.unitCost });
+      else if (col === 'offset') updateLine(fromRow + 1, { offsetAccountId: src.offsetAccountId });
+      else if (col === 'sourceRef') updateLine(fromRow + 1, { sourceRef: src.sourceRef });
+      else if (col === 'reason') updateLine(fromRow + 1, { reason: src.reason });
+    },
+    onPasteRows: (matrix, startRow) => {
+      setLines((prev) => {
+        const next = [...prev];
+        while (next.length < startRow + matrix.length) {
+          next.push(makeEmptyMovementLine(defaultOffsetAccountId));
+        }
+        matrix.forEach((cols, offset) => {
+          const r = next[startRow + offset]!;
+          const [skuOrName, qty, cost, sourceRef, reason] = cols;
+          const matchedItem = skuOrName
+            ? stockItems.find(
+                (it) =>
+                  it.sku.toLowerCase() === skuOrName.trim().toLowerCase() ||
+                  it.nameEn.toLowerCase() === skuOrName.trim().toLowerCase(),
+              )
+            : undefined;
+          next[startRow + offset] = {
+            ...r,
+            itemId: matchedItem?.id ?? r.itemId,
+            quantity: qty ? normalizeNumericPaste(qty) : r.quantity,
+            unitCost: cost ? normalizeNumericPaste(cost) : r.unitCost,
+            sourceRef: sourceRef?.trim() || r.sourceRef,
+            reason: reason?.trim() || r.reason,
+          };
+        });
+        return next;
+      });
+    },
+  });
+
   const executeSubmit = async () => {
+    const activeRows = lines.filter((l) => l.itemId || l.quantity.trim());
+    if (activeRows.length === 0) {
+      setError(L('Enter at least one stock item and quantity.', 'কমপক্ষে একটি স্টক আইটেম এবং পরিমাণ লিখুন।'));
+      return;
+    }
+    for (const row of activeRows) {
+      if (!row.itemId || !row.quantity.trim()) {
+        setError(L('Each populated row requires both an item and a quantity.', 'প্রতিটি সারিতে আইটেম ও পরিমাণ উভয়ই আবশ্যক।'));
+        return;
+      }
+      if (needsOffset && !(row.offsetAccountId || defaultOffsetAccountId)) {
+        setError(L('Select the offset GL account for each row.', 'প্রতিটি সারির জন্য অফসেট জিএল হিসাব নির্বাচন করুন।'));
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
+    const postedMovements: StockCommandResult['movements'] = [];
+    let anyReplayed = false;
+    let lastCommandId = '';
+    const succeededIds = new Set<string>();
     try {
-      const payload = {
-        type: form.type,
-        itemId: form.itemId,
-        date: form.date,
-        quantity: form.quantity,
-        sourceRef: form.sourceRef || null,
-        ...(isTransfer
-          ? { fromWarehouseId: form.fromWarehouseId, toWarehouseId: form.toWarehouseId }
-          : { warehouseId: form.warehouseId }),
-        unitCost: form.unitCost || null,
-        offsetAccountId: needsOffset ? form.offsetAccountId : null,
-        allowNegativeStock: canOverride ? form.allowNegativeStock : false,
-        overrideReason: canOverride && form.allowNegativeStock ? form.overrideReason || null : null,
-        reason: form.reason || null,
-      };
-      const response = await inventoryApi.postCommand(companyId, payload, key);
-      setResult(response);
+      for (let i = 0; i < activeRows.length; i++) {
+        const row = activeRows[i]!;
+        const payload = {
+          type,
+          itemId: row.itemId,
+          date,
+          quantity: row.quantity,
+          sourceRef: row.sourceRef.trim() || null,
+          ...(isTransfer ? { fromWarehouseId, toWarehouseId } : { warehouseId }),
+          unitCost: row.unitCost.trim() || null,
+          offsetAccountId: needsOffset ? row.offsetAccountId || defaultOffsetAccountId : null,
+          allowNegativeStock: canOverride ? allowNegativeStock : false,
+          overrideReason: canOverride && allowNegativeStock ? overrideReason.trim() || null : null,
+          reason: row.reason.trim() || null,
+        };
+        const rowKey = activeRows.length === 1 ? key : `${key}-${i + 1}`;
+        const response = await inventoryApi.postCommand(companyId, payload, rowKey);
+        lastCommandId = response.commandId;
+        postedMovements.push(...response.movements);
+        anyReplayed = anyReplayed || response.replayed;
+        succeededIds.add(row.localId);
+      }
+      setResult({ commandId: lastCommandId, movements: postedMovements, replayed: anyReplayed });
       setKey(newIdempotencyKey());
-      setForm((current) => ({
-        ...current,
-        quantity: '',
-        unitCost: '',
-        sourceRef: '',
-        allowNegativeStock: false,
-        overrideReason: '',
-      }));
+      setAllowNegativeStock(false);
+      setOverrideReason('');
+      setLines([makeEmptyMovementLine(defaultOffsetAccountId)]);
       onRecorded();
     } catch (caught) {
+      if (succeededIds.size > 0) {
+        setLines((prev) => prev.filter((r) => !succeededIds.has(r.localId)));
+        setResult({ commandId: lastCommandId, movements: postedMovements, replayed: anyReplayed });
+        onRecorded();
+      }
       setError(apiErrorMessage(caught));
     } finally {
       setSaving(false);
@@ -156,7 +244,7 @@ export function MovementFormPanel({
       setError(L('DISPATCH_OR_RECEIVE_STOCK is required to record a stock movement.', 'স্টক মুভমেন্ট রেকর্ডে DISPATCH_OR_RECEIVE_STOCK প্রয়োজন।'));
       return;
     }
-    if (form.allowNegativeStock) {
+    if (allowNegativeStock) {
       setConfirmNegativeOpen(true);
       return;
     }
@@ -165,58 +253,45 @@ export function MovementFormPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card ql-card-pad">
+      <section className="ql-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-[19px] font-semibold text-ql-ink">{L('Record a stock movement', 'স্টক মুভমেন্ট রেকর্ড করুন')}</h2>
-            <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
-              {L(
-                'Each stock entry records who posted it, when, and its source document alongside the accounting journal. Past entries stay preserved in history—if something needs correcting, post a reversal or adjustment.',
-                'প্রতিটি স্টক এন্ট্রি হিসাবরক্ষণ জার্নালের পাশাপাশি কে, কখন এবং কোন উৎসে পোস্ট করেছেন তা সংরক্ষণ করে। পূর্বের এন্ট্রি ইতিহাসে সুরক্ষিত থাকে—সংশোধনের প্রয়োজন হলে রিভার্সাল বা সমন্বয় এন্ট্রি পোস্ট করুন।',
-              )}
+            <h2 className="text-[19px] font-semibold text-ql-ink">{L('Batch Stock Movements', 'ব্যাচ স্টক মুভমেন্ট এন্ট্রি')}</h2>
+            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
+              {L(...COMMAND_HINTS[type])}
             </p>
           </div>
-          <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-[12px] text-ql-ink-muted">
-            <p className="font-semibold text-ql-ink">{L('Precision', 'নির্ভুলতা')}</p>
-            <p>4 {L('decimal places', 'দশমিক স্থান')}</p>
-            <p>{L('Money: poisha', 'টাকা: পয়সা')}</p>
-          </div>
+          <span className="ql-badge ql-badge-neutral ql-num">
+            {L('4-decimal Qty · Poisha Costing', '৪-দশমিক পরিমাণ · পয়সা ব্যয়')}
+          </span>
         </div>
 
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label={L('Movement type', 'মুভমেন্টের ধরন')}>
             <select
               className={INPUT_CLASS}
-              value={form.type}
-              onChange={(event) => setForm({ ...form, type: event.target.value as StockCommandType })}
+              value={type}
+              onChange={(event) => setType(event.target.value as StockCommandType)}
             >
-              {(Object.keys(COMMAND_LABELS) as StockCommandType[]).map((type) => (
-                <option key={type} value={type}>{L(...COMMAND_LABELS[type])}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label={L('Item', 'আইটেম')} required>
-            <select className={INPUT_CLASS} value={form.itemId} onChange={(event) => setForm({ ...form, itemId: event.target.value })}>
-              <option value="">{L('Choose a stock item', 'স্টক আইটেম বেছে নিন')}</option>
-              {stockItems.map((item) => (
-                <option key={item.id} value={item.id}>{item.sku} · {item.nameEn}</option>
+              {(Object.keys(COMMAND_LABELS) as StockCommandType[]).map((cmd) => (
+                <option key={cmd} value={cmd}>{L(...COMMAND_LABELS[cmd])}</option>
               ))}
             </select>
           </Field>
           <Field label={L('Movement date', 'মুভমেন্টের তারিখ')} required>
-            <input className={INPUT_CLASS} type="date" value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} />
+            <input className={INPUT_CLASS} type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </Field>
 
           {isTransfer ? (
             <>
               <Field label={L('From warehouse', 'উৎস গুদাম')} required>
-                <select className={INPUT_CLASS} value={form.fromWarehouseId} onChange={(event) => setForm({ ...form, fromWarehouseId: event.target.value })}>
+                <select className={INPUT_CLASS} value={fromWarehouseId} onChange={(event) => setFromWarehouseId(event.target.value)}>
                   <option value="">{L('Choose source', 'উৎস বেছে নিন')}</option>
                   {activeWarehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} · {warehouse.nameEn}</option>)}
                 </select>
               </Field>
               <Field label={L('To warehouse', 'গন্তব্য গুদাম')} required>
-                <select className={INPUT_CLASS} value={form.toWarehouseId} onChange={(event) => setForm({ ...form, toWarehouseId: event.target.value })}>
+                <select className={INPUT_CLASS} value={toWarehouseId} onChange={(event) => setToWarehouseId(event.target.value)}>
                   <option value="">{L('Choose destination', 'গন্তব্য বেছে নিন')}</option>
                   {activeWarehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} · {warehouse.nameEn}</option>)}
                 </select>
@@ -224,78 +299,171 @@ export function MovementFormPanel({
             </>
           ) : (
             <Field label={L('Warehouse', 'গুদাম')} required>
-              <select className={INPUT_CLASS} value={form.warehouseId} onChange={(event) => setForm({ ...form, warehouseId: event.target.value })}>
+              <select className={INPUT_CLASS} value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
                 <option value="">{L('Choose a warehouse', 'গুদাম বেছে নিন')}</option>
                 {activeWarehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} · {warehouse.nameEn}</option>)}
               </select>
             </Field>
           )}
-
-          <Field label={L('Quantity', 'পরিমাণ')} required hint={L('Up to four decimals, for example 12.3456 kg.', 'সর্বোচ্চ চার দশমিক, যেমন ১২.৩৪৫৬ কেজি।')}>
-            <input className={INPUT_CLASS} inputMode="decimal" value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} />
-          </Field>
-
-          <Field label={L('Unit cost (BDT)', 'একক ব্যয় (টাকা)')} required={needsUnitCost} hint={needsUnitCost ? L('Required for opening stock and GRN.', 'উদ্বোধনী স্টক ও জিআরএন-এর জন্য আবশ্যক।') : L('Optional where the current weighted average can value the movement.', 'বর্তমান ভারিত গড়ে মূল্য নির্ধারণ সম্ভব হলে ঐচ্ছিক।')}>
-            <input className={INPUT_CLASS} inputMode="decimal" value={form.unitCost} onChange={(event) => setForm({ ...form, unitCost: event.target.value })} />
-          </Field>
-
-          {needsOffset ? (
-            <Field label={L('Other side of the journal', 'জার্নালের অপর পক্ষ')} required>
-              <select className={INPUT_CLASS} value={form.offsetAccountId} onChange={(event) => setForm({ ...form, offsetAccountId: event.target.value })}>
-                <option value="">{L('Choose an account', 'হিসাব বেছে নিন')}</option>
-                {activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.code} · {account.nameEn}</option>)}
-              </select>
-            </Field>
-          ) : null}
-
-          <Field label={L('Source reference', 'উৎস রেফারেন্স')} hint={L('GRN, challan, count sheet or transfer note.', 'জিআরএন, চালান, গণনা শীট বা স্থানান্তর নোট।')}>
-            <input className={INPUT_CLASS} value={form.sourceRef} onChange={(event) => setForm({ ...form, sourceRef: event.target.value })} maxLength={200} />
-          </Field>
-
-          <Field label={L('Reason', 'কারণ')} required={needsReason}>
-            <input className={INPUT_CLASS} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} maxLength={500} />
-          </Field>
         </div>
 
-        <div className="mt-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
-          <p className="text-[12px] leading-relaxed text-ql-ink-muted">{L(...COMMAND_HINTS[form.type])}</p>
-        </div>
+        <SpreadsheetGrid
+          locale={locale}
+          containerRef={sheetNav.containerRef}
+          onAddRow={addLine}
+          addRowLabel={L('Add Item Row', 'আইটেম সারি')}
+          onAddMultipleRows={(count) =>
+            setLines((prev) => [...prev, ...Array.from({ length: count }, () => makeEmptyMovementLine(defaultOffsetAccountId))])
+          }
+          pasteHint={L(
+            'Paste from Excel: SKU/Item | Qty | Unit Cost | Source Ref | Reason · Alt+D fills down · Enter adds row',
+            'এক্সেল পেস্ট: SKU/পণ্য | পরিমাণ | একক ব্যয় | উৎস রেফ | কারণ · Alt+D নিচে কপি · Enter নতুন সারি',
+          )}
+        >
+          <table className="ql-sheet w-full min-w-[960px]">
+            <thead>
+              <tr>
+                <th className="w-9 text-center">#</th>
+                <th className="min-w-[220px]">{L('Stock Item', 'স্টক আইটেম')} *</th>
+                <th className="w-28 text-right">{L('Quantity', 'পরিমাণ')} *</th>
+                <th className="w-32 text-right">
+                  {L('Unit Cost', 'একক ব্যয়')} {needsUnitCost ? '*' : ''}
+                </th>
+                {needsOffset ? <th className="min-w-[200px]">{L('Offset GL', 'অফসেট খাতা')} *</th> : null}
+                <th className="w-36">{L('Source Ref', 'উৎস রেফ')}</th>
+                <th className="min-w-[160px]">{L('Reason', 'কারণ')} {needsReason ? '*' : ''}</th>
+                <th className="w-10 text-center" />
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((row, idx) => (
+                <tr key={row.localId}>
+                  <td className="ql-sheet-rownum">{idx + 1}</td>
+                  <td>
+                    <select
+                      className="ql-sheet-select"
+                      value={row.itemId}
+                      onChange={(e) => updateLine(idx, { itemId: e.target.value })}
+                      data-sheet-row={idx}
+                      data-sheet-col="item"
+                      onKeyDown={(e) => sheetNav.handleCellKeyDown(idx, 'item', e)}
+                    >
+                      <option value="">{L('Choose stock item…', 'স্টক আইটেম…')}</option>
+                      {stockItems.map((item) => (
+                        <option key={item.id} value={item.id}>{item.sku} · {item.nameEn} ({item.unit})</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num text-right"
+                      inputMode="decimal"
+                      placeholder="0.0000"
+                      value={row.quantity}
+                      onChange={(e) => updateLine(idx, { quantity: normalizeNumericPaste(e.target.value) })}
+                      data-sheet-row={idx}
+                      data-sheet-col="qty"
+                      onKeyDown={(e) => sheetNav.handleCellKeyDown(idx, 'qty', e)}
+                      onPaste={(e) => sheetNav.handleCellPaste(idx, 'qty', e)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num text-right"
+                      inputMode="decimal"
+                      placeholder={needsUnitCost ? '0.00' : L('Auto Avg', 'স্বয়ংক্রিয় গড়')}
+                      value={row.unitCost}
+                      onChange={(e) => updateLine(idx, { unitCost: normalizeNumericPaste(e.target.value) })}
+                      data-sheet-row={idx}
+                      data-sheet-col="unitCost"
+                      onKeyDown={(e) => sheetNav.handleCellKeyDown(idx, 'unitCost', e)}
+                      onPaste={(e) => sheetNav.handleCellPaste(idx, 'unitCost', e)}
+                    />
+                  </td>
+                  {needsOffset ? (
+                    <td>
+                      <AccountCombobox
+                        compact
+                        accounts={activeAccounts}
+                        value={row.offsetAccountId || defaultOffsetAccountId}
+                        onChange={(nextId) => updateLine(idx, { offsetAccountId: nextId })}
+                        placeholder={L('Offset GL…', 'অফসেট খাতা…')}
+                        ariaLabel={L('Offset GL account', 'অফসেট জিএল হিসাব')}
+                        data-sheet-row={idx}
+                        data-sheet-col="offset"
+                        onGridKeyDown={(e) => sheetNav.handleCellKeyDown(idx, 'offset', e)}
+                      />
+                    </td>
+                  ) : null}
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      placeholder="GRN / Challan"
+                      value={row.sourceRef}
+                      onChange={(e) => updateLine(idx, { sourceRef: e.target.value })}
+                      maxLength={200}
+                      data-sheet-row={idx}
+                      data-sheet-col="sourceRef"
+                      onKeyDown={(e) => sheetNav.handleCellKeyDown(idx, 'sourceRef', e)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      placeholder={L('Adjustment note…', 'সমন্বয় নোট…')}
+                      value={row.reason}
+                      onChange={(e) => updateLine(idx, { reason: e.target.value })}
+                      maxLength={500}
+                      data-sheet-row={idx}
+                      data-sheet-col="reason"
+                      onKeyDown={(e) => sheetNav.handleCellKeyDown(idx, 'reason', e)}
+                    />
+                  </td>
+                  <td className="text-center">
+                    <SheetRemoveButton
+                      disabled={lines.length <= 1}
+                      label={L('Remove row', 'সারি মুছুন')}
+                      onClick={() => setLines((prev) => prev.filter((r) => r.localId !== row.localId))}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
 
         {canOverride ? (
-          <div className="mt-3 rounded-ql-control border border-ql-warning/35 bg-ql-warning-soft p-3">
+          <div className="rounded-ql-control border border-ql-warning/35 bg-ql-warning-soft p-3">
             <label className="flex items-start gap-2 text-[13px] font-medium text-ql-ink">
-              <input type="checkbox" className="mt-0.5" checked={form.allowNegativeStock} onChange={(event) => setForm({ ...form, allowNegativeStock: event.target.checked })} />
+              <input type="checkbox" className="mt-0.5" checked={allowNegativeStock} onChange={(event) => setAllowNegativeStock(event.target.checked)} />
               <span>
-                {L('Allow negative stock for this entry', 'এই এন্ট্রির জন্য নেতিবাচক স্টক অনুমোদন')}
-                <span className="mt-1 block text-[12px] font-normal leading-relaxed text-ql-ink-muted">
-                  {L('Available with controller override permission and a clear reason. The exception is saved on the entry for review.', 'নিয়ন্ত্রক ব্যতিক্রম অনুমতি ও স্পষ্ট কারণসহ এটি ব্যবহার করা যায়। ব্যতিক্রমটি পর্যালোচনার জন্য এন্ট্রিতে সংরক্ষিত থাকে।')}
-                </span>
+                {L('Allow negative stock exception for this batch', 'এই ব্যাচের জন্য নেতিবাচক স্টক ব্যতিক্রম অনুমোদন')}
               </span>
             </label>
-            {form.allowNegativeStock ? (
+            {allowNegativeStock ? (
               <input
                 aria-label={L('Override reason (required)', 'ওভাররাইডের কারণ (আবশ্যক)')}
                 className={`${INPUT_CLASS} mt-2`}
                 placeholder={L('Override reason (required)', 'ওভাররাইডের কারণ (আবশ্যক)')}
-                value={form.overrideReason}
-                onChange={(event) => setForm({ ...form, overrideReason: event.target.value })}
+                value={overrideReason}
+                onChange={(event) => setOverrideReason(event.target.value)}
                 maxLength={500}
               />
             ) : null}
           </div>
         ) : null}
 
-        {error ? <div className="mt-3"><ErrorBanner message={error} /></div> : null}
+        {error ? <ErrorBanner message={error} /> : null}
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void submit()} disabled={saving || !canDispatch} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
             <PackagePlus size={16} aria-hidden="true" />
-            {saving ? L('Recording…', 'রেকর্ড হচ্ছে…') : L('Record movement', 'মুভমেন্ট রেকর্ড')}
+            {saving ? L('Recording Batch…', 'ব্যাচ রেকর্ড হচ্ছে…') : L('Record Stock Batch', 'স্টক ব্যাচ রেকর্ড করুন')}
           </button>
           <button type="button" onClick={() => setKey(newIdempotencyKey())} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
             {L('New idempotency key', 'নতুন ইডেম্পোটেন্সি কী')}
           </button>
-          <span className="font-mono text-[12px] text-ql-ink-muted">Idempotency-Key: {key}</span>
+          <span className="ql-num text-[12px] text-ql-ink-muted">Idempotency-Key: {key}</span>
         </div>
       </section>
 
@@ -325,12 +493,12 @@ export function MovementFormPanel({
                 <tbody>
                   {result.movements.map((movement) => (
                     <tr key={movement.id}>
-                      <td><span className="font-mono">{movement.itemSku}</span> · {movement.warehouseCode}</td>
+                      <td><span className="ql-num">{movement.itemSku}</span> · {movement.warehouseCode}</td>
                       <td>{movementTypeLabel(movement.movementType, L)}</td>
                       <td className="ql-num text-right">{movement.quantity} {movement.unit}</td>
                       <td className="ql-num text-right"><PoishaText value={movement.valuePoisha} /></td>
                       <td className="ql-num text-right">{movement.balanceAfterQuantity}</td>
-                      <td className="font-mono text-[12px]">{movement.journalNumber ?? '—'}</td>
+                      <td className="ql-num text-[12px]">{movement.journalNumber ?? '—'}</td>
                     </tr>
                   ))}
                 </tbody>

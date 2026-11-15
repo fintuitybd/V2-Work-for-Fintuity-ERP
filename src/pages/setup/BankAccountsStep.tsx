@@ -3,11 +3,12 @@ import { CheckCircle2, Landmark, Loader2, Plus, Star } from 'lucide-react';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { localized, type Locale } from '../../core/i18n';
 import { bdtToPoisha, formatPoisha } from '../../core/money';
 import { setupApi, type BankAccount, type SetupAccount } from '../../setup/api';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, SELECT_CLASS } from './setupUi';
+import { apiErrorMessage, ErrorBanner, Notice } from './setupUi';
 
 function bankKindLabel(kind: string, locale: Locale): string {
   if (kind === 'BANK') return localized(locale, 'Bank', 'ব্যাংক');
@@ -203,142 +204,130 @@ export default function BankAccountsStep({
       />
 
       {canManage ? (
-        <form onSubmit={create} className="grid gap-3 rounded-2xl border border-ql-border bg-ql-surface-muted/60 p-4 md:grid-cols-3">
-          <Field label={localized(locale, 'Account name', 'হিসাবের নাম')} required>
-            <input
-              className={INPUT_CLASS}
-              value={form.name}
-              onChange={(event) => set('name', event.target.value)}
-              required
-              maxLength={120}
-              disabled={saving}
-            />
-          </Field>
-          <Field label={localized(locale, 'Kind', 'ধরন')} required>
-            <select
-              className={SELECT_CLASS}
-              value={form.kind}
-              onChange={(event) => set('kind', event.target.value)}
-              disabled={saving}
-            >
-              <option value="BANK">{localized(locale, 'Bank', 'ব্যাংক')}</option>
-              <option value="MFS">{localized(locale, 'Mobile financial service', 'মোবাইল ফিন্যান্সিয়াল সার্ভিস')}</option>
-              <option value="CASH">{localized(locale, 'Cash', 'নগদ')}</option>
-            </select>
-          </Field>
-          <Field
-            label={localized(locale, 'Provider', 'প্রতিষ্ঠান / সেবা প্রদানকারী')}
-            hint={localized(locale, 'Required for bank and MFS accounts.', 'ব্যাংক ও এমএফএস হিসাবের জন্য প্রযোজ্য।')}
-          >
-            <input
-              className={INPUT_CLASS}
-              value={form.provider}
-              onChange={(event) => set('provider', event.target.value)}
-              maxLength={120}
-              disabled={saving}
-            />
-          </Field>
-          <Field
-            label={localized(locale, 'Masked number', 'আংশিক নম্বর')}
-            required
-            hint={localized(
-              locale,
-              'Keep account numbers private by masking (example: •••• 4471).',
-              'হিসাব নম্বর গোপন রাখতে আংশিকভাবে লিখুন (যেমন: •••• ৪৪৭১)।',
-            )}
-          >
-            <input
-              className={`${INPUT_CLASS} font-mono`}
-              value={form.maskedNumber}
-              onChange={(event) => set('maskedNumber', event.target.value)}
-              maxLength={40}
-              disabled={saving}
-            />
-          </Field>
-          <Field label={localized(locale, 'Branch', 'শাখা')}>
-            <input
-              className={INPUT_CLASS}
-              value={form.branch}
-              onChange={(event) => set('branch', event.target.value)}
-              maxLength={120}
-              disabled={saving}
-            />
-          </Field>
-          <Field
-            label={localized(locale, 'GL account', 'জিএল হিসাব')}
-            required
-            hint={
-              glOptions.length === 0
-                ? localized(
-                    locale,
-                    'Add an active Bank & MFS asset account in your Chart of Accounts first.',
-                    'প্রথমে চার্ট অব অ্যাকাউন্টসে একটি সক্রিয় ব্যাংক ও এমএফএস সম্পদ হিসাব যুক্ত করুন।',
-                  )
-                : localized(
-                    locale,
-                    'Showing active Bank & MFS asset accounts.',
-                    'সক্রিয় ব্যাংক ও এমএফএস সম্পদ হিসাবগুলো দেখানো হচ্ছে।',
-                  )
-            }
-          >
-            <select
-              className={SELECT_CLASS}
-              value={form.glAccountId}
-              onChange={(event) => set('glAccountId', event.target.value)}
-              required
-              disabled={saving || glOptions.length === 0}
-            >
-              <option value="">{localized(locale, 'Choose GL account', 'জিএল হিসাব নির্বাচন করুন')}</option>
-              {glOptions.map((account) => {
-                const accountName = locale === 'bn-BD' && account.nameBn ? account.nameBn : account.nameEn;
-                return (
-                  <option key={account.id} value={account.id}>
-                    {account.code} — {accountName}
-                  </option>
-                );
-              })}
-            </select>
-          </Field>
-          <Field
-            label={localized(locale, 'Opening balance (BDT)', 'প্রারম্ভিক জের (টাকা)')}
-            hint={localized(
-              locale,
-              'Optional setup reference before posting opening balances.',
-              'প্রারম্ভিক ব্যালেন্স পোস্ট করার আগের ঐচ্ছিক সেটআপ তথ্য।',
-            )}
-          >
-            <input
-              className={`${INPUT_CLASS} ql-num`}
-              value={form.openingBalance}
-              onChange={(event) => set('openingBalance', event.target.value)}
-              inputMode="decimal"
-              disabled={saving}
-            />
-          </Field>
-          <label className="flex min-h-11 cursor-pointer items-center gap-2 self-end text-[13px] text-ql-ink">
-            <input
-              type="checkbox"
-              checked={form.isPrincipal}
-              onChange={(event) => set('isPrincipal', event.target.checked)}
-              disabled={saving}
-              className="h-4 w-4 rounded accent-ql-brand"
-            />
-            {localized(locale, 'Principal account', 'প্রধান হিসাব')}
-          </label>
-          <div className="self-end">
-            <button
-              type="submit"
-              disabled={saving || glOptions.length === 0}
-              className="ql-btn ql-btn-primary min-h-11 w-full text-[14px]"
-            >
-              {saving ? (
-                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Plus size={16} aria-hidden="true" />
-              )}
-              {localized(locale, 'Add account', 'হিসাব যোগ করুন')}
-            </button>
-          </div>
+        <form onSubmit={create}>
+          <SpreadsheetGrid title={localized(locale, 'Quick Add Bank / MFS / Cash Account', 'দ্রুত ব্যাংক / এমএফএস / নগদ হিসাব যোগ')} locale={locale}>
+            <table className="ql-sheet min-w-[980px]">
+              <caption className="sr-only">{localized(locale, 'Add bank account spreadsheet strip', 'ব্যাংক হিসাব যোগের স্প্রেডশিট')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="min-w-[160px]">{localized(locale, 'Account Name', 'হিসাবের নাম')} *</th>
+                  <th scope="col" className="w-28">{localized(locale, 'Kind', 'ধরন')} *</th>
+                  <th scope="col" className="w-36">{localized(locale, 'Provider', 'প্রতিষ্ঠান')}</th>
+                  <th scope="col" className="w-32">{localized(locale, 'Masked #', 'আংশিক নম্বর')} *</th>
+                  <th scope="col" className="w-32">{localized(locale, 'Branch', 'শাখা')}</th>
+                  <th scope="col" className="min-w-[180px]">{localized(locale, 'GL Account', 'জিএল হিসাব')} *</th>
+                  <th scope="col" className="ql-sheet-num w-32">{localized(locale, 'Opening Bal', 'প্রারম্ভিক জের')}</th>
+                  <th scope="col" className="w-20 text-center">{localized(locale, 'Principal', 'প্রধান')}</th>
+                  <th scope="col" className="w-28 text-center">{localized(locale, 'Action', 'কার্যক্রম')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      value={form.name}
+                      onChange={(e) => set('name', e.target.value)}
+                      required
+                      maxLength={120}
+                      disabled={saving}
+                      placeholder={localized(locale, 'BRAC Main CD…', 'ব্যাংক/ওয়ালেটের নাম…')}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      className="ql-sheet-select"
+                      value={form.kind}
+                      onChange={(e) => set('kind', e.target.value)}
+                      disabled={saving}
+                    >
+                      <option value="BANK">{localized(locale, 'Bank', 'ব্যাংক')}</option>
+                      <option value="MFS">{localized(locale, 'MFS', 'এমএফএস')}</option>
+                      <option value="CASH">{localized(locale, 'Cash', 'নগদ')}</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      value={form.provider}
+                      onChange={(e) => set('provider', e.target.value)}
+                      maxLength={120}
+                      disabled={saving}
+                      placeholder={localized(locale, 'BRAC / bKash', 'ব্র্যাক / বিকাশ')}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num"
+                      value={form.maskedNumber}
+                      onChange={(e) => set('maskedNumber', e.target.value)}
+                      maxLength={40}
+                      disabled={saving}
+                      placeholder="•••• 4471"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      value={form.branch}
+                      onChange={(e) => set('branch', e.target.value)}
+                      maxLength={120}
+                      disabled={saving}
+                      placeholder={localized(locale, 'Gulshan', 'গুলশান')}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      className="ql-sheet-select"
+                      value={form.glAccountId}
+                      onChange={(e) => set('glAccountId', e.target.value)}
+                      required
+                      disabled={saving || glOptions.length === 0}
+                    >
+                      <option value="">{localized(locale, 'Choose GL…', 'জিএল নির্বাচন…')}</option>
+                      {glOptions.map((account) => {
+                        const accountName = locale === 'bn-BD' && account.nameBn ? account.nameBn : account.nameEn;
+                        return (
+                          <option key={account.id} value={account.id}>
+                            {account.code} — {accountName}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num text-right font-semibold"
+                      value={form.openingBalance}
+                      onChange={(e) => set('openingBalance', e.target.value)}
+                      inputMode="decimal"
+                      disabled={saving}
+                    />
+                  </td>
+                  <td className="text-center">
+                    <input
+                      type="checkbox"
+                      checked={form.isPrincipal}
+                      onChange={(e) => set('isPrincipal', e.target.checked)}
+                      disabled={saving}
+                      aria-label={localized(locale, 'Principal account', 'প্রধান হিসাব')}
+                      className="h-4 w-4 rounded accent-ql-brand"
+                    />
+                  </td>
+                  <td className="ql-sheet-cell-pad text-center">
+                    <button
+                      type="submit"
+                      disabled={saving || glOptions.length === 0}
+                      className="ql-btn ql-btn-primary px-3 py-1.5 text-[12.5px]"
+                    >
+                      {saving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+                      {localized(locale, 'Add', 'যোগ করুন')}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </SpreadsheetGrid>
         </form>
       ) : (
         <Notice

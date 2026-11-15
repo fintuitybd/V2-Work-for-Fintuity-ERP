@@ -3,7 +3,10 @@ import { CheckCircle2, FileCheck2, Plus, Send, ShieldAlert } from 'lucide-react'
 import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
+import { SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { bankingApi, type PdcCheque, type PdcStatus } from '../../banking/api';
 import type { Party } from '../../masters/api';
 import type { BankAccount, SetupAccount } from '../../setup/api';
@@ -192,156 +195,166 @@ export function PdcChequesPanel({
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {canPost ? (
-        <form onSubmit={handleRegister} className="ql-card ql-card-pad space-y-4">
-          <div>
-            <h2 className="text-[18px] font-semibold text-ql-ink">
-              {L('Register Inbound or Outbound Cheque Instrument', 'ইনবাউন্ড বা আউটবাউন্ড চেক নিবন্ধন করুন')}
-            </h2>
-            <p className="mt-1 text-[13px] text-ql-ink-muted">
-              {L(
-                'Registers the cheque in the clearing subledger and posts the initial AR/AP clearing journal. Settlement to the bank GL occurs only when cleared on or after maturity date.',
-                'ক্লিয়ারিং সাবলেজারে চেক নিবন্ধন করে এবং প্রাথমিক এআর/এপি ক্লিয়ারিং জার্নাল পোস্ট করে। মেয়াদপূর্তির তারিখে বা পরে ক্লিয়ার হলেই কেবল ব্যাংক জিএলে নিষ্পত্তি হয়।',
-              )}
-            </p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label={L('Direction', 'ধরন')} required>
-              <select
-                value={direction}
-                onChange={(e) => {
-                  setDirection(e.target.value as 'INBOUND' | 'OUTBOUND');
-                  setPartyId('');
-                }}
-                className={INPUT_CLASS}
-                disabled={busy}
-              >
-                <option value="INBOUND">{L('Inbound (Customer Receipt)', 'ইনবাউন্ড (গ্রাহক রসিদ)')}</option>
-                <option value="OUTBOUND">{L('Outbound (Supplier Payment)', 'আউটবাউন্ড (সরবরাহকারী পরিশোধ)')}</option>
-              </select>
-            </Field>
-            <Field label={L('Cheque Number', 'চেক নম্বর')} required>
-              <input
-                value={chequeNumber}
-                onChange={(e) => setChequeNumber(e.target.value)}
-                className={`${INPUT_CLASS} font-mono`}
-                placeholder="e.g. CHQ-884920"
-                required
-                disabled={busy}
-              />
-            </Field>
-            <Field label={L('Issue / Receipt Date', 'ইস্যু / প্রাপ্তির তারিখ')} required>
-              <input
-                type="date"
-                value={issueOrReceiptDate}
-                onChange={(e) => setIssueOrReceiptDate(e.target.value)}
-                className={`${INPUT_CLASS} ql-num`}
-                required
-                disabled={busy}
-              />
-            </Field>
-            <Field label={L('Cheque Maturity Date', 'চেকের মেয়াদপূর্তির তারিখ')} required>
-              <input
-                type="date"
-                value={chequeDate}
-                onChange={(e) => setChequeDate(e.target.value)}
-                className={`${INPUT_CLASS} ql-num`}
-                required
-                disabled={busy}
-              />
-            </Field>
-            <Field label={L('Party (Customer / Supplier)', 'পক্ষ (গ্রাহক / সরবরাহকারী)')} required>
-              <select
-                value={partyId}
-                onChange={(e) => setPartyId(e.target.value)}
-                className={INPUT_CLASS}
-                required
-                disabled={busy}
-              >
-                <option value="">{L('Select party…', 'পক্ষ নির্বাচন করুন…')}</option>
-                {filteredParties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} — {p.nameEn}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={L('Amount (BDT)', 'পরিমাণ (টাকা)')} required>
-              <input
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className={`${INPUT_CLASS} ql-num`}
-                placeholder="0.00"
-                required
-                disabled={busy}
-              />
-            </Field>
-            <Field label={L('Target Bank Account', 'লক্ষ্য ব্যাংক হিসাব')} required>
-              <select
-                value={bankAccountId}
-                onChange={(e) => setBankAccountId(e.target.value)}
-                className={INPUT_CLASS}
-                required
-                disabled={busy}
-              >
-                {banks.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.glAccountCode})
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={L('Clearing GL Account (optional)', 'ক্লিয়ারিং জিএল হিসাব (ঐচ্ছিক)')}>
-              <select
-                value={clearingAccountId}
-                onChange={(e) => setClearingAccountId(e.target.value)}
-                className={INPUT_CLASS}
-                disabled={busy}
-              >
-                <option value="">{L('Auto-select clearing account', 'স্বয়ংক্রিয় ক্লিয়ারিং হিসাব')}</option>
-                {postableAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} — {a.nameEn}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={L('Drawer Bank Name', 'ড্রয়ার ব্যাংকের নাম')} required>
-              <input
-                value={drawerBankName}
-                onChange={(e) => setDrawerBankName(e.target.value)}
-                className={INPUT_CLASS}
-                placeholder="e.g. City Bank PLC"
-                required
-                disabled={busy}
-              />
-            </Field>
-            <Field label={L('Drawer Branch', 'ড্রয়ার শাখা')}>
-              <input
-                value={drawerBranchName}
-                onChange={(e) => setDrawerBranchName(e.target.value)}
-                className={INPUT_CLASS}
-                placeholder="e.g. Gulshan Avenue"
-                disabled={busy}
-              />
-            </Field>
-            <Field label={L('Routing Number', 'রাউটিং নম্বর')}>
-              <input
-                value={routingNumber}
-                onChange={(e) => setRoutingNumber(e.target.value)}
-                className={`${INPUT_CLASS} font-mono`}
-                placeholder="9-digit routing no"
-                disabled={busy}
-              />
-            </Field>
-          </div>
-
-          <div className="flex justify-end">
-            <button type="submit" disabled={busy} className="ql-btn ql-btn-primary min-h-10 text-[13px]">
-              <Plus size={15} aria-hidden="true" /> {busy ? L('Registering…', 'নিবন্ধন হচ্ছে…') : L('Register PDC Instrument', 'পিডিসি চেক নিবন্ধন করুন')}
-            </button>
-          </div>
+        <form onSubmit={handleRegister}>
+          <SpreadsheetGrid
+            locale={locale}
+            title={L('Quick Register PDC Instrument', 'দ্রুত পিডিসি চেক নিবন্ধন')}
+            subtitle={L(
+              'Registers the cheque in the clearing subledger and posts the initial AR/AP clearing journal. Settlement to the bank GL occurs upon clearing.',
+              'ক্লিয়ারিং সাবলেজারে চেক নিবন্ধন করে এবং প্রাথমিক এআর/এপি ক্লিয়ারিং জার্নাল পোস্ট করে। মেয়াদপূর্তিতে ক্লিয়ার হলেই ব্যাংক জিএলে নিষ্পত্তি হয়।',
+            )}
+            toolbarRight={
+              <button type="submit" disabled={busy} className="ql-btn ql-btn-primary ql-btn-sm">
+                <Plus size={14} aria-hidden="true" /> {busy ? L('Registering…', 'নিবন্ধন হচ্ছে…') : L('Register Cheque', 'চেক নিবন্ধন করুন')}
+              </button>
+            }
+          >
+            <table className="ql-sheet w-full min-w-[1160px]">
+              <thead>
+                <tr>
+                  <th className="w-36">{L('Direction', 'ধরন')} *</th>
+                  <th className="w-32">{L('Cheque No.', 'চেক নম্বর')} *</th>
+                  <th className="w-32">{L('Issue / Recv Date', 'প্রাপ্তি তারিখ')} *</th>
+                  <th className="w-32">{L('Maturity Date', 'মেয়াদপূর্তি')} *</th>
+                  <th className="w-44">{L('Party', 'পক্ষ')} *</th>
+                  <th className="w-28 text-right">{L('Amount (BDT)', 'পরিমাণ')} *</th>
+                  <th className="w-40">{L('Target Bank', 'ব্যাংক')} *</th>
+                  <th className="w-40">{L('Drawer Bank', 'ড্রয়ার ব্যাংক')} *</th>
+                  <th className="w-40">{L('Branch & Routing', 'শাখা ও রাউটিং')}</th>
+                  <th className="w-44">{L('Clearing GL (opt.)', 'ক্লিয়ারিং খাতা')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <select
+                      value={direction}
+                      onChange={(e) => {
+                        setDirection(e.target.value as 'INBOUND' | 'OUTBOUND');
+                        setPartyId('');
+                      }}
+                      className="ql-sheet-select"
+                      disabled={busy}
+                    >
+                      <option value="INBOUND">{L('Inbound (Receipt)', 'ইনবাউন্ড (রসিদ)')}</option>
+                      <option value="OUTBOUND">{L('Outbound (Payment)', 'আউটবাউন্ড (পরিশোধ)')}</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      value={chequeNumber}
+                      onChange={(e) => setChequeNumber(e.target.value)}
+                      className="ql-sheet-input ql-num"
+                      placeholder="CHQ-884920"
+                      required
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="date"
+                      value={issueOrReceiptDate}
+                      onChange={(e) => setIssueOrReceiptDate(e.target.value)}
+                      className="ql-sheet-input ql-num"
+                      required
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="date"
+                      value={chequeDate}
+                      onChange={(e) => setChequeDate(e.target.value)}
+                      className="ql-sheet-input ql-num"
+                      required
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      value={partyId}
+                      onChange={(e) => setPartyId(e.target.value)}
+                      className="ql-sheet-select"
+                      required
+                      disabled={busy}
+                    >
+                      <option value="">{L('Select party…', 'পক্ষ নির্বাচন…')}</option>
+                      {filteredParties.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} — {p.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(e) => setAmount(normalizeNumericPaste(e.target.value))}
+                      className="ql-sheet-input ql-num text-right"
+                      placeholder="0.00"
+                      required
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      value={bankAccountId}
+                      onChange={(e) => setBankAccountId(e.target.value)}
+                      className="ql-sheet-select"
+                      required
+                      disabled={busy}
+                    >
+                      {banks.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({b.glAccountCode})
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      value={drawerBankName}
+                      onChange={(e) => setDrawerBankName(e.target.value)}
+                      className="ql-sheet-input"
+                      placeholder="City Bank PLC"
+                      required
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <div className="flex flex-col">
+                      <input
+                        value={drawerBranchName}
+                        onChange={(e) => setDrawerBranchName(e.target.value)}
+                        className="ql-sheet-input text-[12px]"
+                        placeholder={L('Branch', 'শাখা')}
+                        disabled={busy}
+                      />
+                      <input
+                        value={routingNumber}
+                        onChange={(e) => setRoutingNumber(e.target.value)}
+                        className="ql-sheet-input ql-num border-t border-ql-border/50 text-[12px]"
+                        placeholder={L('9-digit routing', 'রাউটিং নম্বর')}
+                        disabled={busy}
+                      />
+                    </div>
+                  </td>
+                  <td>
+                    <AccountCombobox
+                      compact
+                      accounts={postableAccounts}
+                      value={clearingAccountId}
+                      onChange={setClearingAccountId}
+                      placeholder={L('Auto clearing GL', 'স্বয়ংক্রিয় ক্লিয়ারিং')}
+                      ariaLabel={L('Clearing GL Account', 'ক্লিয়ারিং জিএল হিসাব')}
+                      disabled={busy}
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </SpreadsheetGrid>
         </form>
       ) : null}
 

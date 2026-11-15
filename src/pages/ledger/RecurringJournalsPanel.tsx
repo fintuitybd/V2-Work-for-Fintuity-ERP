@@ -9,8 +9,10 @@ import {
   type RecurringScheduleKind,
   type RecurringTemplate,
 } from '../../ledger/api';
-import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
+import { SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, PoishaText } from './ledgerUi';
 
@@ -207,159 +209,139 @@ export function RecurringJournalsPanel({
         ) : null}
 
         {showCreate && canPost ? (
-          <form onSubmit={handleCreate} className="mt-5 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-4 sm:p-5">
-            <h3 className="text-[15px] font-bold text-ql-ink">
-              {L('Configure recurring or amortization schedule', 'পৌনঃপুনিক বা অ্যামর্টাইজেশন তফসিল তৈরি করুন')}
-            </h3>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Schedule name', 'তফসিলের নাম')} *
-                <input
-                  type="text"
-                  required
-                  value={nameEn}
-                  onChange={(e) => setNameEn(e.target.value)}
-                  placeholder="e.g. Annual Factory Fire Insurance Amortization"
-                  className={`${INPUT_CLASS} mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Schedule type', 'তফসিলের ধরন')} *
-                <select
-                  value={scheduleKind}
-                  onChange={(e) => {
-                    const next = e.target.value as RecurringScheduleKind;
-                    setScheduleKind(next);
-                    if (next === 'ACCRUAL_PROVISION') setAutoReverseNextPeriod(true);
-                  }}
-                  className="ql-select mt-1 min-h-10 w-full text-[13px]"
-                >
-                  <option value="PREPAYMENT_AMORTIZATION">{L('Prepayment Amortization (IAS 1)', 'অগ্রিম ব্যয় অ্যামর্টাইজেশন')}</option>
-                  <option value="ACCRUAL_PROVISION">{L('Month-End Accrual Provision', 'মাস-শেষ বকেয়া প্রভিশন')}</option>
-                  <option value="DEFERRED_REVENUE">{L('Deferred Revenue Recognition (IFRS 15)', 'অর্জিতব্য আয় সমন্বয় (IFRS 15)')}</option>
-                  <option value="RECURRING_JOURNAL">{L('Standing Recurring Journal', 'সাধারণ পৌনঃপুনিক জার্নাল')}</option>
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Frequency', 'পুনরাবৃত্তির হার')} *
-                <select
-                  value={frequency}
-                  onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}
-                  className="ql-select mt-1 min-h-10 w-full text-[13px]"
-                >
-                  <option value="MONTHLY">{L('Monthly', 'মাসিক')}</option>
-                  <option value="QUARTERLY">{L('Quarterly', 'ত্রৈমাসিক')}</option>
-                  <option value="ANNUAL">{L('Annual', 'বার্ষিক')}</option>
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('First installment date', 'প্রথম কিস্তির তারিখ')} *
-                <input
-                  type="date"
-                  required
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className={`${INPUT_CLASS} mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Total occurrences / periods', 'মোট কিস্তির সংখ্যা')} *
-                <input
-                  type="number"
-                  min={1}
-                  max={120}
-                  required
-                  value={totalOccurrences}
-                  onChange={(e) => setTotalOccurrences(Number(e.target.value) || 1)}
-                  className={`${INPUT_CLASS} mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Total contract / schedule amount (BDT)', 'মোট তফসিল মূল্য (টাকা)')} *
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  value={totalAmountBdt}
-                  onChange={(e) => setTotalAmountBdt(e.target.value)}
-                  placeholder="120000.00"
-                  className={`${INPUT_CLASS} mt-1 ql-num`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Debit GL account (e.g. Expense / Deferred Rev)', 'ডেবিট হিসাব')} *
-                <select
-                  required
-                  value={debitAccountId}
-                  onChange={(e) => setDebitAccountId(e.target.value)}
-                  className="ql-select mt-1 min-h-10 w-full text-[13px]"
-                >
-                  <option value="">{L('Select debit account…', 'ডেবিট হিসাব নির্বাচন করুন…')}</option>
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} · {acc.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Credit GL account (e.g. Prepaid Asset / Accrued Liab)', 'ক্রেডিট হিসাব')} *
-                <select
-                  required
-                  value={creditAccountId}
-                  onChange={(e) => setCreditAccountId(e.target.value)}
-                  className="ql-select mt-1 min-h-10 w-full text-[13px]"
-                >
-                  <option value="">{L('Select credit account…', 'ক্রেডিট হিসাব নির্বাচন করুন…')}</option>
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} · {acc.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Line memo / reference', 'বিবরণ / রেফারেন্স')}
-                <input
-                  type="text"
-                  value={memo}
-                  onChange={(e) => setMemo(e.target.value)}
-                  placeholder="Optional narration memo"
-                  className={`${INPUT_CLASS} mt-1`}
-                />
-              </label>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ql-ink-muted">
-                <input
-                  type="checkbox"
-                  checked={autoReverseNextPeriod}
-                  onChange={(e) => setAutoReverseNextPeriod(e.target.checked)}
-                  className="h-4 w-4 rounded border-ql-border text-ql-accent"
-                />
-                {L(
-                  'Auto-post reversing entry on the next period date (recommended for month-end accruals)',
-                  'পরবর্তী মেয়াদের শুরুতে স্বয়ংক্রিয় রিভার্সাল জার্নাল পোস্ট করুন (মাস-শেষ বকেয়ার জন্য প্রযোজ্য)',
-                )}
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreate(false)}
-                  className="ql-btn ql-btn-ghost min-h-10 text-[13px]"
-                >
-                  {L('Cancel', 'বাতিল')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="ql-btn ql-btn-primary min-h-10 text-[13px]"
-                >
-                  {submitting ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Create schedule', 'তফসিল সংরক্ষণ করুন')}
-                </button>
-              </div>
-            </div>
+          <form onSubmit={handleCreate} className="mt-5 space-y-3">
+            <SpreadsheetGrid
+              title={L('Quick Schedule Row Entry', 'দ্রুত তফসিল সারি এন্ট্রি')}
+              locale={locale}
+              toolbarRight={
+                <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ql-ink-soft">
+                  <input
+                    type="checkbox"
+                    checked={autoReverseNextPeriod}
+                    onChange={(e) => setAutoReverseNextPeriod(e.target.checked)}
+                    className="h-4 w-4 rounded accent-ql-accent"
+                  />
+                  {L('Auto-reverse next period', 'পরবর্তী মেয়াদে অটো-রিভার্সাল')}
+                </label>
+              }
+            >
+              <table className="ql-sheet min-w-[1160px]">
+                <caption className="sr-only">{L('Recurring journal schedule quick entry', 'পৌনঃপুনিক জার্নাল তফসিল এন্ট্রি')}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className="min-w-[200px]">{L('Schedule Name', 'তফসিলের নাম')} *</th>
+                    <th scope="col" className="w-44">{L('Type', 'ধরন')} *</th>
+                    <th scope="col" className="w-28">{L('Frequency', 'পুনরাবৃত্তি')} *</th>
+                    <th scope="col" className="w-36">{L('First Date', 'প্রথম তারিখ')} *</th>
+                    <th scope="col" className="ql-sheet-num w-20">{L('Runs', 'কিস্তি')} *</th>
+                    <th scope="col" className="ql-sheet-num w-32">{L('Total (BDT)', 'মোট (টাকা)')} *</th>
+                    <th scope="col" className="min-w-[200px]">{L('Debit Account', 'ডেবিট হিসাব')} *</th>
+                    <th scope="col" className="min-w-[200px]">{L('Credit Account', 'ক্রেডিট হিসাব')} *</th>
+                    <th scope="col" className="min-w-[140px]">{L('Memo', 'মেমো')}</th>
+                    <th scope="col" className="w-28 text-center">{L('Save', 'সংরক্ষণ')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <input
+                        type="text"
+                        required
+                        value={nameEn}
+                        onChange={(e) => setNameEn(e.target.value)}
+                        placeholder="Factory Rent Amortization"
+                        className="ql-sheet-input"
+                      />
+                    </td>
+                    <td>
+                      <select
+                        value={scheduleKind}
+                        onChange={(e) => {
+                          const next = e.target.value as RecurringScheduleKind;
+                          setScheduleKind(next);
+                          if (next === 'ACCRUAL_PROVISION') setAutoReverseNextPeriod(true);
+                        }}
+                        className="ql-sheet-select"
+                      >
+                        <option value="PREPAYMENT_AMORTIZATION">{L('Prepayment Amortization', 'অগ্রিম ব্যয়')}</option>
+                        <option value="ACCRUAL_PROVISION">{L('Month-End Accrual', 'মাস-শেষ বকেয়া')}</option>
+                        <option value="DEFERRED_REVENUE">{L('Deferred Revenue', 'অর্জিতব্য আয়')}</option>
+                        <option value="RECURRING_JOURNAL">{L('Standing Journal', 'পৌনঃপুনিক জার্নাল')}</option>
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        value={frequency}
+                        onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}
+                        className="ql-sheet-select"
+                      >
+                        <option value="MONTHLY">{L('Monthly', 'মাসিক')}</option>
+                        <option value="QUARTERLY">{L('Quarterly', 'ত্রৈমাসিক')}</option>
+                        <option value="ANNUAL">{L('Annual', 'বার্ষিক')}</option>
+                      </select>
+                    </td>
+                    <td>
+                      <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="ql-sheet-input ql-num" />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        required
+                        value={totalOccurrences}
+                        onChange={(e) => setTotalOccurrences(Number(e.target.value) || 1)}
+                        className="ql-sheet-input ql-num text-right"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={totalAmountBdt}
+                        onChange={(e) => setTotalAmountBdt(e.target.value)}
+                        placeholder="120000"
+                        className="ql-sheet-input ql-num text-right font-semibold"
+                      />
+                    </td>
+                    <td>
+                      <AccountCombobox
+                        compact
+                        accounts={accounts.filter((a) => a.isActive)}
+                        value={debitAccountId}
+                        onChange={setDebitAccountId}
+                        placeholder={L('Debit GL…', 'ডেবিট হিসাব…')}
+                      />
+                    </td>
+                    <td>
+                      <AccountCombobox
+                        compact
+                        accounts={accounts.filter((a) => a.isActive)}
+                        value={creditAccountId}
+                        onChange={setCreditAccountId}
+                        placeholder={L('Credit GL…', 'ক্রেডিট হিসাব…')}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        value={memo}
+                        onChange={(e) => setMemo(e.target.value)}
+                        placeholder={L('Memo…', 'মেমো…')}
+                        className="ql-sheet-input"
+                      />
+                    </td>
+                    <td className="ql-sheet-cell-pad text-center">
+                      <button type="submit" disabled={submitting} className="ql-btn ql-btn-primary px-3 py-1.5 text-[12.5px]">
+                        {submitting ? '…' : L('Save', 'সংরক্ষণ')}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </SpreadsheetGrid>
           </form>
         ) : null}
 

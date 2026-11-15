@@ -3,6 +3,8 @@ import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { ENTITY_TYPES, INDUSTRY_PACKS, REPORTING_FRAMEWORKS } from './constants.ts';
+import { preloadDefaultAccountsWithinTransaction, resolvePresetKey } from './defaultCoa.ts';
+import { activateTaxPoliciesWithinTransaction } from './taxRateService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -233,6 +235,8 @@ export async function createCompany(
     userAgent: string | null;
     requestId: string;
     profile: CompanyProfileInput;
+    coaPreset?: string | null;
+    autoActivateTaxPolicy?: boolean;
   },
 ): Promise<CompanyProfileDto> {
   const profile = validateProfile(input.profile);
@@ -316,6 +320,45 @@ export async function createCompany(
       userAgent: input.userAgent,
       requestId: input.requestId,
     });
+
+    const requestedPreset = input.coaPreset?.trim().toUpperCase();
+    if (requestedPreset && requestedPreset !== 'NONE') {
+      const preset = resolvePresetKey(requestedPreset, profile.industry);
+      const preloaded = await preloadDefaultAccountsWithinTransaction(client, {
+        companyId,
+        actorUserId: input.actorUserId,
+        preset,
+      });
+      await writeAuditEvent(client, {
+        organisationId: input.organisationId,
+        companyId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId,
+        action: 'accounts.preloaded_standard',
+        entityType: 'account',
+        entityId: companyId,
+        after: { preset, insertedCount: preloaded.insertedCount, skippedCount: preloaded.skippedCount },
+        reason: `Pre-loaded ${preset} Chart of Accounts on company creation.`,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        requestId: input.requestId,
+      });
+    }
+
+    if (input.autoActivateTaxPolicy === true) {
+      await activateTaxPoliciesWithinTransaction(client, {
+        companyId,
+        organisationId: input.organisationId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        requestId: input.requestId,
+        sourceReference: 'NBR Statutory Bundle · Auto-activated on company creation',
+        createMissingTaxAccounts: true,
+      });
+    }
+
     return getCompanyProfile(client, companyId);
   });
 }

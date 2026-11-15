@@ -30,6 +30,7 @@ import {
   type SalesDecisionState,
   type SalesTaxDecision,
 } from './tax.ts';
+import { getStoredTaxRateOverrides, type StoredTaxRateOverrides } from '../company/taxRateService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -890,10 +891,16 @@ async function prepareCreditLines(
   return lines;
 }
 
-function applyTax(lines: PreparedLine[], docDate: string, partyBin: string | null): SalesTaxDecision {
+function applyTax(
+  lines: PreparedLine[],
+  docDate: string,
+  partyBin: string | null,
+  overrides?: StoredTaxRateOverrides | null,
+): SalesTaxDecision {
   const decision = calculateSalesTax({
     docDate,
     partyBin,
+    overrides,
     lines: lines.map((line) => ({
       lineId: line.id,
       quantity: line.quantity,
@@ -1206,11 +1213,13 @@ export async function getSalesDocument(
         discountPoisha: BigInt(line.discount_poisha),
         taxCategory: line.tax_category,
       }));
+      const overrides = await getStoredTaxRateOverrides(database, companyId);
       taxPreview = taxDecisionJson(
         calculateSalesTax({
           docDate: formatDatabaseDate(row.doc_date),
           partyBin: row.party_bin,
           lines: prepared,
+          overrides,
         }),
       );
     } catch {
@@ -1475,7 +1484,8 @@ async function prepareDocument(
     paymentTermsDays = 0;
     dueDate = input.docDate;
   }
-  const decision = applyTax(lines, input.docDate, party.bin);
+  const overrides = await getStoredTaxRateOverrides(database, companyId);
+  const decision = applyTax(lines, input.docDate, party.bin, overrides);
   if (decision.grossPoisha <= 0n) {
     throw new AppError(400, 'SALES_ZERO_VALUE', 'A sales document must have a positive value.');
   }
@@ -2216,7 +2226,8 @@ export async function postSalesDocument(
       const stored = await rereadStoredCreditLines(client, input.companyId, input.documentId);
       lines = await prepareCreditLines(client, input.companyId, original.id, originalLines, stored.inputs, stored.ids);
     }
-    const decision = applyTax(lines, docDate, party.bin);
+    const overrides = await getStoredTaxRateOverrides(client, input.companyId);
+    const decision = applyTax(lines, docDate, party.bin, overrides);
     assertPostableSalesTax(decision);
     if (decision.grossPoisha <= 0n) {
       throw new AppError(409, 'SALES_ZERO_VALUE', 'The posted document must have a positive value.');

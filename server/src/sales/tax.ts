@@ -7,6 +7,7 @@ import { isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import { QUANTITY_SCALE } from '../master/constants.ts';
 import { divideRoundHalfUp } from '../inventory/quantity.ts';
+import { getStoredTaxRateOverrides, type StoredTaxRateOverrides } from '../company/taxRateService.ts';
 import { SALES_TAX_PACK, type SalesTaxCategory } from './taxPack.generated.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -89,7 +90,7 @@ export interface SalesTaxPolicyDto {
   requiresProfessionalReview: true;
 }
 
-function categoryConfig(category: string) {
+function categoryConfig(category: string, overrides?: StoredTaxRateOverrides | null) {
   if (!(category in SALES_TAX_PACK.categories)) {
     throw new AppError(
       400,
@@ -97,7 +98,15 @@ function categoryConfig(category: string) {
       `Tax category ${category} is not part of the configured sales rule pack.`,
     );
   }
-  return SALES_TAX_PACK.categories[category as SalesTaxCategory];
+  const base = SALES_TAX_PACK.categories[category as SalesTaxCategory];
+  const custom = overrides?.vatCategories?.[category];
+  if (!custom) return base;
+  return {
+    ...base,
+    rateBps: custom.rateBps,
+    citation: custom.citation ?? base.citation,
+    status: (custom.status ?? base.status) as typeof base.status,
+  };
 }
 
 function worstState(states: readonly SalesDecisionState[]): SalesDecisionState {
@@ -124,6 +133,7 @@ export function calculateSalesTax(input: {
   docDate: string;
   partyBin: string | null;
   lines: readonly SalesTaxLineInput[];
+  overrides?: StoredTaxRateOverrides | null;
 }): SalesTaxDecision {
   if (!isValidIsoDate(input.docDate)) {
     throw new AppError(400, 'INVALID_DATE', 'Use a real document date in YYYY-MM-DD format.');
@@ -150,7 +160,7 @@ export function calculateSalesTax(input: {
   const lines: SalesTaxLineDecision[] = [];
 
   for (const line of input.lines) {
-    const config = categoryConfig(line.taxCategory);
+    const config = categoryConfig(line.taxCategory, input.overrides);
     if (line.taxCategory === 'REVERSE_CHARGE') {
       throw new AppError(
         400,
@@ -315,15 +325,31 @@ export async function getSalesTaxPolicy(database: Queryable, companyId: string):
   } else if (!account) {
     blockingReason = 'The approved output VAT account is missing or inactive. Update the tax policy approval.';
   }
+  const overrides = await getStoredTaxRateOverrides(database, companyId);
+  const categories = Object.fromEntries(
+    Object.entries(SALES_TAX_PACK.categories).map(([key, base]) => {
+      const custom = overrides?.vatCategories?.[key];
+      if (!custom) return [key, base];
+      return [
+        key,
+        {
+          ...base,
+          rateBps: custom.rateBps,
+          citation: custom.citation ?? base.citation,
+          status: custom.status ?? base.status,
+        },
+      ];
+    }),
+  ) as unknown as typeof SALES_TAX_PACK.categories;
   return {
     pack: {
-      version: SALES_TAX_PACK.version,
-      titleEn: SALES_TAX_PACK.titleEn,
+      version: overrides?.version ?? SALES_TAX_PACK.version,
+      titleEn: overrides?.packTitle ?? SALES_TAX_PACK.titleEn,
       publishedAt: SALES_TAX_PACK.publishedAt,
-      effectiveFrom: SALES_TAX_PACK.effectiveFrom,
+      effectiveFrom: overrides?.effectiveFrom ?? SALES_TAX_PACK.effectiveFrom,
       reviewer: SALES_TAX_PACK.reviewer,
       reviewerStatus: SALES_TAX_PACK.reviewerStatus,
-      categories: SALES_TAX_PACK.categories,
+      categories,
     },
     approval: approval
       ? {

@@ -5,7 +5,10 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import { bankingApi, type PettyCashFund, type PettyCashVoucher } from '../../banking/api';
 import type { BankAccount, SetupAccount } from '../../setup/api';
 import { DataTableContainer } from '../../components/ui/DataTable';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { AccountCombobox } from '../../components/ui/AccountCombobox';
+import { SheetAutoChip, SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
+import { normalizeNumericPaste, suggestCodingFromDescription } from '../../core/automation/entryAutomation';
+import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { formatDate } from './bankingUi';
 
 export function PettyCashPanel({
@@ -170,193 +173,231 @@ export function PettyCashPanel({
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {canPost ? (
-          <form onSubmit={handleCreateFund} className="ql-card p-5 space-y-4">
-            <div>
-              <h3 className="text-base font-semibold text-ql-ink">
-                {L('Establish Petty Cash Imprest Fund', 'পেটি ক্যাশ ইমপ্রেস্ট তহবিল স্থাপন করুন')}
-              </h3>
-              <p className="mt-1 text-xs text-ql-ink-muted">
-                {L(
-                  'Enforces Income Tax Act 2023 s.30(m) single-voucher cash expenditure cap (default 50,000 BDT, statutory max 100,000 BDT).',
-                  'আয়কর আইন ২০২৩ ধারা ৩০(এম) অনুযায়ী একক ভাউচার নগদ ব্যয়ের সীমা কার্যকর করে।',
-                )}
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={L('Fund Name', 'তহবিলের নাম')} required>
-                <input
-                  value={fundName}
-                  onChange={(e) => setFundName(e.target.value)}
-                  className={INPUT_CLASS}
-                  placeholder={L('e.g. Dhaka HQ Office Float', 'যেমন: ঢাকা প্রধান কার্যালয় ফ্লোট')}
-                  required
-                  disabled={busy}
-                />
-              </Field>
-              <Field label={L('Petty Cash Asset GL Account', 'পেটি ক্যাশ অ্যাসেট জিএল হিসাব')} required>
-                <select
-                  value={glAccountId}
-                  onChange={(e) => setGlAccountId(e.target.value)}
-                  className={INPUT_CLASS}
-                  required
-                  disabled={busy}
-                >
-                  <option value="">{L('Select asset GL…', 'অ্যাসেট জিএল নির্বাচন…')}</option>
-                  {assetAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} — {a.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={L('Imprest Float Limit (BDT)', 'ইমপ্রেস্ট ফ্লোট সীমা (টাকা)')} required>
-                <input
-                  inputMode="decimal"
-                  value={imprestLimit}
-                  onChange={(e) => setImprestLimit(e.target.value)}
-                  className={`${INPUT_CLASS} ql-num`}
-                  required
-                  disabled={busy}
-                />
-              </Field>
-              <Field label={L('Max Single Voucher Cap (BDT)', 'সর্বোচ্চ একক ভাউচার সীমা (টাকা)')} required>
-                <input
-                  inputMode="decimal"
-                  value={maxVoucherLimit}
-                  onChange={(e) => setMaxVoucherLimit(e.target.value)}
-                  className={`${INPUT_CLASS} ql-num`}
-                  required
-                  disabled={busy}
-                />
-              </Field>
-              <Field label={L('Initial Funding Bank (optional)', 'প্রাথমিক অর্থায়ন ব্যাংক (ঐচ্ছিক)')}>
-                <select
-                  value={fundingBankAccountId}
-                  onChange={(e) => setFundingBankAccountId(e.target.value)}
-                  className={INPUT_CLASS}
-                  disabled={busy}
-                >
-                  <option value="">{L('Fund later via replenishment', 'পরে রিপ্লেনিশমেন্টের মাধ্যমে অর্থায়ন')}</option>
-                  {banks.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.glAccountCode})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={L('Funding Date', 'অর্থায়নের তারিখ')}>
-                <input
-                  type="date"
-                  value={fundingDate}
-                  onChange={(e) => setFundingDate(e.target.value)}
-                  className={`${INPUT_CLASS} ql-num`}
-                  disabled={busy || !fundingBankAccountId}
-                />
-              </Field>
-            </div>
-            <div className="flex justify-end">
-              <button type="submit" disabled={busy} className="ql-btn ql-btn-primary min-h-10 text-[13px]">
-                <Plus size={15} /> {L('Create Imprest Fund', 'ইমপ্রেস্ট তহবিল তৈরি করুন')}
-              </button>
-            </div>
+      <div className="space-y-4">
+        {canPost && funds.length > 0 ? (
+          <form onSubmit={handlePostVoucher}>
+            <SpreadsheetGrid
+              locale={locale}
+              title={L('Quick Petty Cash Expense Voucher', 'দ্রুত পেটি ক্যাশ ব্যয় ভাউচার')}
+              subtitle={L(
+                'Posts DR Expense / CR Petty Cash GL immediately and deducts from active imprest float.',
+                'তাৎক্ষণিকভাবে ডেবিট ব্যয় / ক্রেডিট পেটি ক্যাশ জিএল পোস্ট করে এবং ফ্লোট থেকে বিয়োগ করে।',
+              )}
+              toolbarRight={
+                <button type="submit" disabled={busy} className="ql-btn ql-btn-primary ql-btn-sm">
+                  <Banknote size={14} /> {L('Post Voucher', 'ভাউচার পোস্ট করুন')}
+                </button>
+              }
+            >
+              <table className="ql-sheet w-full min-w-[960px]">
+                <thead>
+                  <tr>
+                    <th className="w-52">{L('Petty Cash Fund', 'পেটি ক্যাশ তহবিল')} *</th>
+                    <th className="w-32">{L('Date', 'তারিখ')} *</th>
+                    <th className="w-40">{L('Payee', 'প্রাপক')} *</th>
+                    <th className="min-w-[210px]">{L('Expense Description', 'ব্যয়ের বিবরণ')} *</th>
+                    <th className="w-56">{L('Expense GL Account', 'ব্যয় জিএল হিসাব')} *</th>
+                    <th className="w-32 text-right">{L('Amount (BDT)', 'পরিমাণ')} *</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <select
+                        value={selectedFundId}
+                        onChange={(e) => setSelectedFundId(e.target.value)}
+                        className="ql-sheet-select"
+                        required
+                        disabled={busy}
+                      >
+                        {funds.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.nameEn} ({L('Avail', 'উপলব্ধ')}: {f.currentBalanceBdt})
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="date"
+                        value={voucherDate}
+                        onChange={(e) => setVoucherDate(e.target.value)}
+                        className="ql-sheet-input ql-num"
+                        required
+                        disabled={busy}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        value={payeeName}
+                        onChange={(e) => setPayeeName(e.target.value)}
+                        className="ql-sheet-input"
+                        placeholder={L('Courier / Tea Vendor', 'কুরিয়ার / বিক্রেতা')}
+                        required
+                        disabled={busy}
+                      />
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1 pr-1">
+                        <input
+                          value={descriptionEn}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDescriptionEn(val);
+                            if (!expenseAccountId) {
+                              const coding = suggestCodingFromDescription(val, expenseAccounts, 'PURCHASE');
+                              if (coding?.accountId) setExpenseAccountId(coding.accountId);
+                            }
+                          }}
+                          className="ql-sheet-input"
+                          placeholder={L('Dispatch of VAT return…', 'ভ্যাট রিটার্ন প্রেরণ…')}
+                          required
+                          disabled={busy}
+                        />
+                        {(() => {
+                          const s = suggestCodingFromDescription(descriptionEn, expenseAccounts, 'PURCHASE');
+                          return s?.accountId && s.accountId !== expenseAccountId ? (
+                            <SheetAutoChip
+                              label={s.accountCode ?? 'GL'}
+                              title={L('Apply suggested Expense GL', 'প্রস্তাবিত ব্যয় খাতা প্রয়োগ করুন')}
+                              onApply={() => setExpenseAccountId(s.accountId!)}
+                            />
+                          ) : null;
+                        })()}
+                      </div>
+                    </td>
+                    <td>
+                      <AccountCombobox
+                        compact
+                        accounts={expenseAccounts}
+                        value={expenseAccountId}
+                        onChange={setExpenseAccountId}
+                        placeholder={L('Expense GL…', 'ব্যয় খাতা…')}
+                        ariaLabel={L('Expense GL Account', 'ব্যয় জিএল হিসাব')}
+                        disabled={busy}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        inputMode="decimal"
+                        value={voucherAmount}
+                        onChange={(e) => setVoucherAmount(normalizeNumericPaste(e.target.value))}
+                        className="ql-sheet-input ql-num text-right"
+                        placeholder="0.00"
+                        required
+                        disabled={busy}
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </SpreadsheetGrid>
           </form>
         ) : null}
 
-        {canPost && funds.length > 0 ? (
-          <form onSubmit={handlePostVoucher} className="ql-card p-5 space-y-4">
-            <div>
-              <h3 className="text-base font-semibold text-ql-ink">
-                {L('Post Petty Cash Expense Voucher', 'পেটি ক্যাশ ব্যয় ভাউচার পোস্ট করুন')}
-              </h3>
-              <p className="mt-1 text-xs text-ql-ink-muted">
-                {L(
-                  'Posts DR Expense / CR Petty Cash GL immediately and deducts from the active imprest float.',
-                  'তাৎক্ষণিকভাবে ডেবিট ব্যয় / ক্রেডিট পেটি ক্যাশ জিএল পোস্ট করে এবং সক্রিয় ফ্লোট থেকে বিয়োগ করে।',
+        {canPost ? (
+          <details open={funds.length === 0}>
+            <summary className="cursor-pointer select-none text-[13px] font-medium text-ql-brand hover:underline">
+              {L('Establish New Petty Cash Imprest Fund (ITA 2023 s.30(m))', 'নতুন পেটি ক্যাশ ইমপ্রেস্ট তহবিল স্থাপন করুন')}
+            </summary>
+            <form onSubmit={handleCreateFund} className="mt-2">
+              <SpreadsheetGrid
+                locale={locale}
+                title={L('Establish Petty Cash Imprest Fund', 'পেটি ক্যাশ ইমপ্রেস্ট তহবিল')}
+                subtitle={L(
+                  'Enforces ITA 2023 s.30(m) single-voucher cash expenditure cap (default 50,000 BDT, max 100,000 BDT).',
+                  'আয়কর আইন ২০২৩ ধারা ৩০(এম) অনুযায়ী একক ভাউচার নগদ ব্যয়ের সীমা কার্যকর করে।',
                 )}
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={L('Petty Cash Fund', 'পেটি ক্যাশ তহবিল')} required>
-                <select
-                  value={selectedFundId}
-                  onChange={(e) => setSelectedFundId(e.target.value)}
-                  className={INPUT_CLASS}
-                  required
-                  disabled={busy}
-                >
-                  {funds.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.nameEn} ({L('Avail', 'উপলব্ধ')}: {f.currentBalanceBdt} BDT)
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={L('Voucher Date', 'ভাউচার তারিখ')} required>
-                <input
-                  type="date"
-                  value={voucherDate}
-                  onChange={(e) => setVoucherDate(e.target.value)}
-                  className={`${INPUT_CLASS} ql-num`}
-                  required
-                  disabled={busy}
-                />
-              </Field>
-              <Field label={L('Expense GL Account', 'ব্যয় জিএল হিসাব')} required>
-                <select
-                  value={expenseAccountId}
-                  onChange={(e) => setExpenseAccountId(e.target.value)}
-                  className={INPUT_CLASS}
-                  required
-                  disabled={busy}
-                >
-                  <option value="">{L('Select expense GL…', 'ব্যয় জিএল নির্বাচন…')}</option>
-                  {expenseAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} — {a.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={L('Amount (BDT)', 'পরিমাণ (টাকা)')} required>
-                <input
-                  inputMode="decimal"
-                  value={voucherAmount}
-                  onChange={(e) => setVoucherAmount(e.target.value)}
-                  className={`${INPUT_CLASS} ql-num`}
-                  placeholder="0.00"
-                  required
-                  disabled={busy}
-                />
-              </Field>
-              <Field label={L('Payee Name', 'প্রাপকের নাম')} required>
-                <input
-                  value={payeeName}
-                  onChange={(e) => setPayeeName(e.target.value)}
-                  className={INPUT_CLASS}
-                  placeholder={L('e.g. Office Courier / Tea Vendor', 'যেমন: অফিস কুরিয়ার / চা বিক্রেতা')}
-                  required
-                  disabled={busy}
-                />
-              </Field>
-              <Field label={L('Expense Description', 'ব্যয়ের বিবরণ')} required>
-                <input
-                  value={descriptionEn}
-                  onChange={(e) => setDescriptionEn(e.target.value)}
-                  className={INPUT_CLASS}
-                  placeholder={L('e.g. Dispatch of statutory VAT return', 'যেমন: বিধিবদ্ধ ভ্যাট রিটার্ন প্রেরণ')}
-                  required
-                  disabled={busy}
-                />
-              </Field>
-            </div>
-            <div className="flex justify-end">
-              <button type="submit" disabled={busy} className="ql-btn ql-btn-primary min-h-10 text-[13px]">
-                <Banknote size={15} /> {L('Post Petty Cash Voucher', 'পেটি ক্যাশ ভাউচার পোস্ট করুন')}
-              </button>
-            </div>
-          </form>
+                toolbarRight={
+                  <button type="submit" disabled={busy} className="ql-btn ql-btn-primary ql-btn-sm">
+                    <Plus size={14} /> {L('Create Fund', 'তহবিল তৈরি করুন')}
+                  </button>
+                }
+              >
+                <table className="ql-sheet w-full min-w-[960px]">
+                  <thead>
+                    <tr>
+                      <th className="min-w-[180px]">{L('Fund Name', 'তহবিলের নাম')} *</th>
+                      <th className="w-56">{L('Petty Cash Asset GL', 'পেটি ক্যাশ অ্যাসেট জিএল')} *</th>
+                      <th className="w-32 text-right">{L('Float Limit', 'ফ্লোট সীমা')} *</th>
+                      <th className="w-32 text-right">{L('Max Voucher', 'একক সীমা')} *</th>
+                      <th className="w-48">{L('Initial Bank (opt.)', 'অর্থায়ন ব্যাংক')}</th>
+                      <th className="w-32">{L('Funding Date', 'তারিখ')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <input
+                          value={fundName}
+                          onChange={(e) => setFundName(e.target.value)}
+                          className="ql-sheet-input"
+                          placeholder={L('Dhaka HQ Office Float', 'ঢাকা প্রধান কার্যালয়')}
+                          required
+                          disabled={busy}
+                        />
+                      </td>
+                      <td>
+                        <AccountCombobox
+                          compact
+                          accounts={assetAccounts}
+                          value={glAccountId}
+                          onChange={setGlAccountId}
+                          placeholder={L('Asset GL…', 'অ্যাসেট জিএল…')}
+                          ariaLabel={L('Petty Cash Asset GL Account', 'পেটি ক্যাশ অ্যাসেট জিএল হিসাব')}
+                          disabled={busy}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          inputMode="decimal"
+                          value={imprestLimit}
+                          onChange={(e) => setImprestLimit(normalizeNumericPaste(e.target.value))}
+                          className="ql-sheet-input ql-num text-right"
+                          required
+                          disabled={busy}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          inputMode="decimal"
+                          value={maxVoucherLimit}
+                          onChange={(e) => setMaxVoucherLimit(normalizeNumericPaste(e.target.value))}
+                          className="ql-sheet-input ql-num text-right"
+                          required
+                          disabled={busy}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          value={fundingBankAccountId}
+                          onChange={(e) => setFundingBankAccountId(e.target.value)}
+                          className="ql-sheet-select"
+                          disabled={busy}
+                        >
+                          <option value="">{L('Fund later…', 'পরে অর্থায়ন…')}</option>
+                          {banks.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name} ({b.glAccountCode})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          type="date"
+                          value={fundingDate}
+                          onChange={(e) => setFundingDate(e.target.value)}
+                          className="ql-sheet-input ql-num"
+                          disabled={busy || !fundingBankAccountId}
+                        />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </SpreadsheetGrid>
+            </form>
+          </details>
         ) : null}
       </div>
 

@@ -30,6 +30,7 @@ import {
   type PurchaseTaxDecision,
   type PurchaseTaxFacts,
 } from './tax.ts';
+import { getStoredTaxRateOverrides, type StoredTaxRateOverrides } from '../company/taxRateService.ts';
 import { PURCHASE_TAX_PACK, type PurchaseTdsNature } from './taxPack.generated.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -1041,9 +1042,14 @@ async function prepareLines(
   return lines;
 }
 
-function applyTax(lines: PreparedLine[], facts: PurchaseTaxFacts): PurchaseTaxDecision {
+function applyTax(
+  lines: PreparedLine[],
+  facts: PurchaseTaxFacts,
+  overrides?: StoredTaxRateOverrides | null,
+): PurchaseTaxDecision {
   const decision = calculatePurchaseTax({
     facts,
+    overrides,
     lines: lines.map((line) => ({
       lineId: line.id,
       quantity: line.quantity,
@@ -1236,7 +1242,8 @@ async function prepareDocument(
     tdsNature: input.docType === 'IMPORT_BOE' || input.docType === 'DEBIT_NOTE' ? 'NONE' : tdsNature,
     reverseChargeChallanHeld: Boolean(reverseChargeChallanReference),
   };
-  const decision = applyTax(lines, facts);
+  const overrides = await getStoredTaxRateOverrides(database, companyId);
+  const decision = applyTax(lines, facts, overrides);
   const assessableValuePoisha = parseMoney(input.assessableValue ?? '0', 'Assessable value');
   const cdPoisha = parseMoney(input.cd ?? '0', 'Customs duty (CD)');
   const rdPoisha = parseMoney(input.rd ?? '0', 'Regulatory duty (RD)');
@@ -2560,7 +2567,8 @@ export async function postPurchaseDocument(
       tdsNature: bill.tdsNature,
       reverseChargeChallanHeld: Boolean(bill.reverseChargeChallanReference),
     };
-    const decision = applyTax(lines, facts);
+    const overrides = await getStoredTaxRateOverrides(client, input.companyId);
+    const decision = applyTax(lines, facts, overrides);
     if (docType === 'IMPORT_BOE') {
       applyImportBoeToLinesAndDecision(lines, decision, {
         assessableValuePoisha: assessableValuePoisha > 0n ? assessableValuePoisha : decision.subtotalPoisha,

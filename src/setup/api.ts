@@ -201,6 +201,104 @@ export interface CompanyProfileInput {
   phone?: string | null;
   email?: string | null;
   reportingFramework: string;
+  coaPreset?: string | null;
+  autoActivateTaxPolicy?: boolean;
+}
+
+export type CoaPresetKey =
+  | 'STANDARD_BD'
+  | 'TRADING_DISTRIBUTION'
+  | 'SERVICES_IT'
+  | 'MANUFACTURING_RMG'
+  | 'ECOMMERCE_FCOMMERCE'
+  | 'PRACTICE_FIRM';
+
+export interface CoaPresetMetadata {
+  key: CoaPresetKey;
+  titleEn: string;
+  titleBn: string;
+  descriptionEn: string;
+  descriptionBn: string;
+  accountCount: number;
+}
+
+export interface SmartCoaPreviewRow {
+  rowNumber: number;
+  code: string;
+  nameEn: string;
+  nameBn: string | null;
+  accountType: string;
+  subCategory: string;
+  ifrsCategory: string;
+  controlSubledger: string;
+  parentCode: string | null;
+  taxMapping: Record<string, string>;
+  isActive: boolean;
+  action: 'INSERT' | 'UPDATE' | 'SKIP';
+}
+
+export interface SmartCoaImportResult {
+  dryRun: boolean;
+  mode: 'SKIP_EXISTING' | 'UPSERT' | 'FAIL_ON_DUPLICATE';
+  totalRows: number;
+  insertedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  errors: Array<{ rowNumber: number; code: string; message: string }>;
+  previewRows: SmartCoaPreviewRow[];
+  accounts?: SetupAccount[];
+  onboarding?: OnboardingStatus;
+}
+
+export interface BatchAccountRowInput {
+  id?: string | null;
+  code: string;
+  nameEn: string;
+  nameBn?: string | null;
+  accountType: string;
+  subCategory: string;
+  ifrsCategory: string;
+  parentId?: string | null;
+  controlSubledger: string;
+  taxMapping: Record<string, string>;
+  isActive: boolean;
+}
+
+export interface TaxScheduleRateItem {
+  kind: 'VAT' | 'VDS' | 'TDS';
+  code: string;
+  labelEn: string;
+  labelBn: string;
+  rateBps: number;
+  noTinRateBps?: number;
+  ruleId: string | null;
+  citation: string | null;
+  economicCode: string;
+  effectiveFrom: string | null;
+  status: string;
+  isCustomized: boolean;
+}
+
+export interface CompanyTaxRatesDto {
+  version: string;
+  packTitle: string;
+  source: 'BUILTIN_PACK' | 'NBR_LATEST_SYNC' | 'CUSTOM_IMPORT';
+  feedStatus: 'VERIFIED_STATUTORY_BUNDLE' | 'LIVE_FEED' | 'CUSTOM_UPLOAD';
+  sourceReference: string;
+  syncedAt: string | null;
+  effectiveFrom: string;
+  noTinUpscaleBps: number;
+  cashDisallowanceLimitPoisha: string;
+  rates: TaxScheduleRateItem[];
+  policiesReady: {
+    salesCanPost: boolean;
+    purchaseCanPost: boolean;
+    outputVatAccountCode: string | null;
+    inputVatAccountCode: string | null;
+    vdsAccountCode: string | null;
+    tdsAccountCode: string | null;
+    reverseChargeAccountCode: string | null;
+  };
 }
 
 export interface SetupAccountInput {
@@ -465,6 +563,90 @@ export const setupApi = {
       },
     });
   },
+  coaPresets: (companyId: string) =>
+    apiRequest<{ presets: CoaPresetMetadata[]; recommendedPreset: CoaPresetKey }>(
+      `/companies/${companyId}/coa/presets`,
+    ),
+  starterCoaTemplate: (companyId: string, preset?: CoaPresetKey) =>
+    apiRequest<{ filename: string; content: string }>(
+      `/companies/${companyId}/accounts/starter-template${preset ? `?preset=${encodeURIComponent(preset)}` : ''}`,
+    ),
+  preloadCoa: (
+    companyId: string,
+    input?: { preset?: CoaPresetKey | null; autoActivateTaxPolicy?: boolean },
+  ) =>
+    apiRequest<{
+      preset: CoaPresetKey;
+      presets: CoaPresetMetadata[];
+      insertedCount: number;
+      skippedCount: number;
+      taxActivated: { salesActivated: boolean; purchaseActivated: boolean; createdTaxAccounts: string[] };
+      accounts: SetupAccount[];
+      onboarding: OnboardingStatus;
+    }>(`/companies/${companyId}/accounts/preload`, {
+      method: 'POST',
+      body: input ?? {},
+    }),
+  smartImportCoa: (
+    companyId: string,
+    input: {
+      format: 'CSV' | 'TSV' | 'XLSX';
+      content?: string;
+      rows?: Array<Record<string, unknown>>;
+      mode?: 'SKIP_EXISTING' | 'UPSERT' | 'FAIL_ON_DUPLICATE';
+      dryRun?: boolean;
+      columnMap?: Partial<Record<string, string>>;
+    },
+  ) =>
+    apiRequest<SmartCoaImportResult>(`/companies/${companyId}/accounts/smart-import`, {
+      method: 'POST',
+      body: input,
+    }),
+  batchAccounts: (companyId: string, rows: BatchAccountRowInput[]) =>
+    apiRequest<{
+      createdCount: number;
+      updatedCount: number;
+      accounts: SetupAccount[];
+      onboarding: OnboardingStatus;
+    }>(`/companies/${companyId}/accounts/batch`, {
+      method: 'POST',
+      body: { rows },
+    }),
+  taxRates: (companyId: string) =>
+    apiRequest<{ taxRates: CompanyTaxRatesDto }>(`/companies/${companyId}/tax-rates`),
+  taxRatesTemplate: (companyId: string) =>
+    apiRequest<{ filename: string; content: string }>(`/companies/${companyId}/tax-rates/template`),
+  importLatestTaxRates: (companyId: string, input?: { createMissingTaxAccounts?: boolean }) =>
+    apiRequest<{
+      taxRates: CompanyTaxRatesDto;
+      activation: {
+        salesActivated: boolean;
+        purchaseActivated: boolean;
+        createdTaxAccounts: string[];
+      };
+    }>(`/companies/${companyId}/tax-rates/import-latest`, {
+      method: 'POST',
+      body: input ?? { createMissingTaxAccounts: true },
+    }),
+  importCustomTaxRates: (
+    companyId: string,
+    input: {
+      csvContent?: string;
+      sourceReference?: string;
+      autoActivatePolicies?: boolean;
+      rows?: Array<{
+        kind: 'VAT' | 'VDS' | 'TDS';
+        code: string;
+        ratePercent: string | number;
+        citation?: string | null;
+        status?: 'ACTIVE' | 'DEPRECATED';
+      }>;
+    },
+  ) =>
+    apiRequest<{ taxRates: CompanyTaxRatesDto; updatedCount: number }>(
+      `/companies/${companyId}/tax-rates/import`,
+      { method: 'POST', body: input },
+    ),
 };
 
 export const ENTITY_TYPE_OPTIONS = [

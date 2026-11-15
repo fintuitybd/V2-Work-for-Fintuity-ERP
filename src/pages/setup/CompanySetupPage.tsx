@@ -30,7 +30,7 @@ import {
 } from '../../setup/api';
 import CompanyProfileStep from './CompanyProfileStep';
 import FiscalYearStep from './FiscalYearStep';
-import ChartOfAccountsStep from './ChartOfAccountsStep';
+import { ChartOfAccountsStep } from './ChartOfAccountsStep';
 import OpeningBalancesStep from './OpeningBalancesStep';
 import BankAccountsStep from './BankAccountsStep';
 import CompanySettingsStep from './CompanySettingsStep';
@@ -61,6 +61,8 @@ const EMPTY_CREATE_FORM = {
   address: '',
   phone: '',
   email: '',
+  coaSetupMode: 'INDUSTRY_PACK' as 'INDUSTRY_PACK' | 'STANDARD_BD' | 'NONE',
+  autoActivateTaxPolicy: true,
 };
 
 export default function CompanySetupPage() {
@@ -477,7 +479,8 @@ function CreateCompanyPage({
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<unknown>(undefined);
 
-  const set = (key: keyof typeof form, value: string): void => setForm((current) => ({ ...current, [key]: value }));
+  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]): void =>
+    setForm((current) => ({ ...current, [key]: value }));
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -486,6 +489,12 @@ function CreateCompanyPage({
     setError(null);
     setDetails(undefined);
     try {
+      const resolvedPreset =
+        form.coaSetupMode === 'INDUSTRY_PACK'
+          ? form.industry
+          : form.coaSetupMode === 'STANDARD_BD'
+            ? 'STANDARD_BD'
+            : 'NONE';
       const result = await setupApi.createCompany(organisationId, {
         legalName: form.legalName,
         tradeName: form.tradeName || null,
@@ -498,6 +507,8 @@ function CreateCompanyPage({
         address: form.address,
         phone: form.phone || null,
         email: form.email || null,
+        coaPreset: resolvedPreset,
+        autoActivateTaxPolicy: form.autoActivateTaxPolicy && resolvedPreset !== 'NONE',
       });
       await auth.refresh();
       await auth.selectCompany(result.company.id);
@@ -605,6 +616,49 @@ function CreateCompanyPage({
               <Field label={L('Contact email', 'যোগাযোগের ইমেইল')}>
                 <input className={INPUT_CLASS} type="email" value={form.email} onChange={(event) => set('email', event.target.value)} maxLength={320} disabled={saving} />
               </Field>
+            </div>
+            <Field
+              label={L('Chart of Accounts starter pack', 'চার্ট অব অ্যাকাউন্টস স্টার্টার প্যাক')}
+              hint={L('You can edit any row or import your own CSV/XLSX later.', 'পরে যেকোনো সারি পরিবর্তন বা নিজস্ব CSV/XLSX ইমপোর্ট করতে পারবেন।')}
+            >
+              <select
+                className={SELECT_CLASS}
+                value={form.coaSetupMode}
+                onChange={(event) => set('coaSetupMode', event.target.value as 'INDUSTRY_PACK' | 'STANDARD_BD' | 'NONE')}
+                disabled={saving}
+              >
+                <option value="INDUSTRY_PACK">
+                  {L('Pre-load industry-tailored Bangladesh IFRS + Mushak COA (Recommended)', 'খাত-অনুযায়ী বাংলাদেশ IFRS + মূসক COA প্রিলোড (সুপারিশকৃত)')}
+                </option>
+                <option value="STANDARD_BD">
+                  {L('Pre-load Standard Core Bangladesh COA pack', 'স্ট্যান্ডার্ড বাংলাদেশ কোর COA প্রিলোড')}
+                </option>
+                <option value="NONE">
+                  {L('Start empty (I will import my own CSV/XLSX chart of accounts)', 'খালি শুরু করুন (আমি নিজস্ব CSV/XLSX ইমপোর্ট করব)')}
+                </option>
+              </select>
+            </Field>
+            <div className="flex items-end">
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-3 text-[13px] text-ql-ink">
+                <input
+                  type="checkbox"
+                  checked={form.autoActivateTaxPolicy && form.coaSetupMode !== 'NONE'}
+                  disabled={saving || form.coaSetupMode === 'NONE'}
+                  onChange={(event) => set('autoActivateTaxPolicy', event.target.checked)}
+                  className="mt-1 h-4 w-4 accent-ql-brand"
+                />
+                <span>
+                  <strong className="block font-semibold">
+                    {L('Auto-sync NBR Tax & VAT Rates (15%/7.5%/5% VAT, VDS & TDS)', 'সর্বশেষ এনবিআর কর ও ভ্যাট হার স্বয়ংক্রিয়ভাবে সক্রিয় করুন')}
+                  </strong>
+                  <span className="mt-0.5 block text-[12px] text-ql-ink-muted">
+                    {L(
+                      'Links 1140 Input VAT, 2120 Output VAT, 2130 VDS & 2140 TDS automatically so invoicing works immediately.',
+                      'ইনপুট/আউটপুট ভ্যাট, ভিডিএস ও টিডিএস হিসাব স্বয়ংক্রিয়ভাবে যুক্ত হয়ে তাৎক্ষণিক পোস্টিং প্রস্তুত থাকে।',
+                    )}
+                  </span>
+                </span>
+              </label>
             </div>
           </div>
           <Notice

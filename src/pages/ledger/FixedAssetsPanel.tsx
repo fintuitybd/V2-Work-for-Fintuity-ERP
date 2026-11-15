@@ -7,6 +7,7 @@ import {
   Landmark,
   Plus,
   RefreshCw,
+  Save,
   Scale,
   Search,
   ShieldCheck,
@@ -20,6 +21,13 @@ import {
 } from '../../core/money';
 import { Dialog } from '../../components/ui/Dialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  SheetAutoChip,
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { formatDate, dateToday } from './ledgerUi';
 import { apiErrorMessage, ErrorBanner, Field, Notice } from '../setup/setupUi';
 import type { FiscalPeriod, SetupAccount } from '../../setup/api';
@@ -79,6 +87,74 @@ const CATEGORY_STATUTORY_DEFAULTS: Record<
     codePrefix: 'FA-CMP',
   },
 };
+
+const ASSET_CATEGORY_GL_CODES: Record<FixedAssetCategory, { assetCodes: string[]; keyword: string }> = {
+  BUILDING: { assetCodes: ['1210', '1220', '1610', '1510'], keyword: 'building' },
+  PLANT_MACHINERY: { assetCodes: ['1230', '1220', '1610', '1510'], keyword: 'machinery' },
+  OFFICE_EQUIPMENT: { assetCodes: ['1240', '1230', '1610', '1510'], keyword: 'equipment' },
+  FURNITURE: { assetCodes: ['1250', '1240', '1610', '1510'], keyword: 'furniture' },
+  VEHICLES: { assetCodes: ['1260', '1250', '1610', '1510'], keyword: 'vehicle' },
+  COMPUTERS: { assetCodes: ['1270', '1240', '1610', '1510'], keyword: 'computer' },
+};
+
+function resolveCategoryGlAccounts(
+  category: FixedAssetCategory,
+  accounts: SetupAccount[],
+): { assetAccount: SetupAccount | undefined; accDepAccount: SetupAccount | undefined; depExpAccount: SetupAccount | undefined } {
+  const hint = ASSET_CATEGORY_GL_CODES[category];
+  const active = accounts.filter((a) => !a.isControl || a.accountType === 'ASSET');
+  const assetAccount =
+    hint.assetCodes.map((c) => accounts.find((a) => a.code === c)).find(Boolean) ||
+    accounts.find((a) => a.accountType === 'ASSET' && a.nameEn.toLowerCase().includes(hint.keyword)) ||
+    accounts.find((a) => a.accountType === 'ASSET' && (a.code.startsWith('12') || a.code.startsWith('15') || a.code.startsWith('16'))) ||
+    active[0];
+  const accDepAccount =
+    ['1299', '1619', '1520', '1590'].map((c) => accounts.find((a) => a.code === c)).find(Boolean) ||
+    accounts.find((a) => a.nameEn.toLowerCase().includes('accumulated') || a.nameEn.toLowerCase().includes('acc. dep')) ||
+    assetAccount;
+  const depExpAccount =
+    ['5410', '5400', '5810', '5420'].map((c) => accounts.find((a) => a.code === c)).find(Boolean) ||
+    accounts.find((a) => a.accountType === 'EXPENSE' && a.nameEn.toLowerCase().includes('depreciation')) ||
+    accounts.find((a) => a.accountType === 'EXPENSE') ||
+    accounts[0];
+  return { assetAccount, accDepAccount, depExpAccount };
+}
+
+interface BatchAssetRow {
+  localId: string;
+  assetCode: string;
+  nameEn: string;
+  assetCategory: FixedAssetCategory;
+  acquisitionDate: string;
+  originalCostBdt: string;
+  salvageValueBdt: string;
+  method: DepreciationMethod;
+}
+
+function makeEmptyBatchAssetRow(index: number, category: FixedAssetCategory = 'PLANT_MACHINERY'): BatchAssetRow {
+  const prefix = CATEGORY_STATUTORY_DEFAULTS[category].codePrefix;
+  return {
+    localId: `asset-row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    assetCode: `${prefix}-${String(101 + index).padStart(3, '0')}`,
+    nameEn: '',
+    assetCategory: category,
+    acquisitionDate: dateToday(),
+    originalCostBdt: '',
+    salvageValueBdt: '0.00',
+    method: 'STRAIGHT_LINE',
+  };
+}
+
+function normalizePastedAssetCategory(raw: string): FixedAssetCategory {
+  const upper = raw.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (upper in CATEGORY_STATUTORY_DEFAULTS) return upper as FixedAssetCategory;
+  if (upper.includes('BUILD')) return 'BUILDING';
+  if (upper.includes('VEHIC') || upper.includes('CAR') || upper.includes('TRUCK')) return 'VEHICLES';
+  if (upper.includes('COMP') || upper.includes('SERVER') || upper.includes('LAPTOP')) return 'COMPUTERS';
+  if (upper.includes('FURN')) return 'FURNITURE';
+  if (upper.includes('OFFICE') || upper.includes('EQUIP')) return 'OFFICE_EQUIPMENT';
+  return 'PLANT_MACHINERY';
+}
 
 // Compute deterministic IAS 16 monthly charge with final-month absorption
 function calculateMonthlyBookDepreciationPoisha(asset: FixedAsset): bigint {
@@ -179,6 +255,14 @@ export function FixedAssetsPanel({
   const [dispGainAccountId, setDispGainAccountId] = useState('');
   const [dispLossAccountId, setDispLossAccountId] = useState('');
   const [dispNotes, setDispNotes] = useState('');
+
+  // Inline Batch Fixed Asset Spreadsheet
+  const [showBatchSheet, setShowBatchSheet] = useState(false);
+  const [batchRows, setBatchRows] = useState<BatchAssetRow[]>(() => [
+    makeEmptyBatchAssetRow(0, 'PLANT_MACHINERY'),
+    makeEmptyBatchAssetRow(1, 'COMPUTERS'),
+  ]);
+  const [batchSaving, setBatchSaving] = useState(false);
 
   // Auto-find default accounts
   useEffect(() => {
@@ -353,6 +437,144 @@ export function FixedAssetsPanel({
       setError(apiErrorMessage(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const updateBatchRow = useCallback((idx: number, patch: Partial<BatchAssetRow>) => {
+    setBatchRows((prev) =>
+      prev.map((row, rowIdx) => {
+        if (rowIdx !== idx) return row;
+        const next = { ...row, ...patch };
+        if (patch.assetCategory && patch.assetCategory !== row.assetCategory) {
+          const oldPrefix = CATEGORY_STATUTORY_DEFAULTS[row.assetCategory].codePrefix;
+          const newPrefix = CATEGORY_STATUTORY_DEFAULTS[patch.assetCategory].codePrefix;
+          if (!row.assetCode.trim() || row.assetCode.startsWith(oldPrefix)) {
+            next.assetCode = `${newPrefix}-${String(101 + idx).padStart(3, '0')}`;
+          }
+        }
+        return next;
+      }),
+    );
+  }, []);
+
+  const addBatchRow = useCallback(() => {
+    setBatchRows((prev) => [...prev, makeEmptyBatchAssetRow(prev.length)]);
+  }, []);
+
+  const batchNav = useSpreadsheetNavigation({
+    rowCount: batchRows.length,
+    onAddRow: addBatchRow,
+    onFillDownCell: (fromRow, col) => {
+      const src = batchRows[fromRow];
+      if (!src) return;
+      if (col === 'category') {
+        updateBatchRow(fromRow + 1, { assetCategory: src.assetCategory });
+      } else if (col === 'acqDate') {
+        updateBatchRow(fromRow + 1, { acquisitionDate: src.acquisitionDate });
+      } else if (col === 'cost') {
+        updateBatchRow(fromRow + 1, { originalCostBdt: src.originalCostBdt });
+      } else if (col === 'salvage') {
+        updateBatchRow(fromRow + 1, { salvageValueBdt: src.salvageValueBdt });
+      } else if (col === 'method') {
+        updateBatchRow(fromRow + 1, { method: src.method });
+      }
+    },
+    onPasteRows: (matrix, startRow) => {
+      setBatchRows((prev) => {
+        const next = [...prev];
+        while (next.length < startRow + matrix.length) {
+          next.push(makeEmptyBatchAssetRow(next.length));
+        }
+        matrix.forEach((cols, offset) => {
+          const r = next[startRow + offset]!;
+          const [code, name, catRaw, acqDate, costRaw, salvageRaw] = cols;
+          const nextCat = catRaw ? normalizePastedAssetCategory(catRaw) : r.assetCategory;
+          next[startRow + offset] = {
+            ...r,
+            assetCode: code?.trim() || r.assetCode,
+            nameEn: name?.trim() || r.nameEn,
+            assetCategory: nextCat,
+            acquisitionDate: acqDate && /^\d{4}-\d{2}-\d{2}$/.test(acqDate.trim()) ? acqDate.trim() : r.acquisitionDate,
+            originalCostBdt: costRaw ? normalizeNumericPaste(costRaw) : r.originalCostBdt,
+            salvageValueBdt: salvageRaw ? normalizeNumericPaste(salvageRaw) : r.salvageValueBdt,
+          };
+        });
+        return next;
+      });
+    },
+  });
+
+  const handleSaveBatchAssets = async () => {
+    const partialRow = batchRows.find((r) => Boolean(r.nameEn.trim()) !== Boolean(r.originalCostBdt.trim()));
+    if (partialRow) {
+      setError(L(
+        `Enter both Asset Name and Original Cost for ${partialRow.assetCode || 'row'}.`,
+        `${partialRow.assetCode || 'সারি'}-এর নাম এবং ক্রয়মূল্য উভয়ই লিখুন।`,
+      ));
+      return;
+    }
+    const readyRows = batchRows.filter((r) => r.nameEn.trim() && r.originalCostBdt.trim());
+    if (readyRows.length === 0) {
+      setError(L('Enter at least one asset name and original cost.', 'কমপক্ষে একটি সম্পদের নাম ও ক্রয়মূল্য লিখুন।'));
+      return;
+    }
+    setBatchSaving(true);
+    setError(null);
+    const succeededIds = new Set<string>();
+    try {
+      for (const row of readyRows) {
+        const costPoisha = bdtToPoisha(row.originalCostBdt);
+        const salvagePoisha = bdtToPoisha(row.salvageValueBdt || '0');
+        if (costPoisha <= 0n) {
+          throw new Error(L(`Invalid cost for ${row.assetCode || row.nameEn}`, `${row.assetCode || row.nameEn}-এর ক্রয়মূল্য সঠিক নয়`));
+        }
+        if (salvagePoisha > costPoisha) {
+          throw new Error(L(`Salvage exceeds cost for ${row.assetCode}`, `${row.assetCode}-এর অবশেষ মূল্য ক্রয়মূল্যের চেয়ে বেশি`));
+        }
+        const defaults = CATEGORY_STATUTORY_DEFAULTS[row.assetCategory];
+        const gl = resolveCategoryGlAccounts(row.assetCategory, accounts);
+        if (!gl.assetAccount || !gl.accDepAccount || !gl.depExpAccount) {
+          throw new Error(L('Fixed asset GL accounts are missing from Chart of Accounts.', 'চার্ট অব অ্যাকাউন্টসে স্থায়ী সম্পদের খাতা নেই।'));
+        }
+        const annualRateBps = defaults.usefulLifeMonths > 0 ? Math.round(120000 / defaults.usefulLifeMonths) : 1000;
+        const res = await ledgerApi.createFixedAsset(companyId, {
+          assetCode: row.assetCode.trim(),
+          nameEn: row.nameEn.trim(),
+          nameBn: null,
+          assetCategory: row.assetCategory,
+          acquisitionDate: row.acquisitionDate,
+          originalCostBdt: row.originalCostBdt,
+          salvageValueBdt: row.salvageValueBdt || '0.00',
+          usefulLifeMonths: defaults.usefulLifeMonths,
+          depreciationMethod: row.method,
+          depreciationRateBps: annualRateBps,
+          taxWdvRateBps: defaults.taxWdvRateBps,
+          assetAccountId: gl.assetAccount.id,
+          accumulatedDepreciationAccountId: gl.accDepAccount.id,
+          depreciationExpenseAccountId: gl.depExpAccount.id,
+        });
+        if (res?.asset) {
+          setAssets((prev) => [res.asset, ...prev]);
+        }
+        succeededIds.add(row.localId);
+      }
+      setBatchRows([makeEmptyBatchAssetRow(assets.length + succeededIds.size)]);
+      setShowBatchSheet(false);
+      await loadAssets();
+      const msg = L(
+        `Registered ${succeededIds.size} fixed asset(s) with ITA 2023 tax WDV schedules.`,
+        `আয়কর আইন ২০২৩ কর ডব্লিউডিভিসহ ${succeededIds.size}টি স্থায়ী সম্পদ নিবন্ধিত হয়েছে।`,
+      );
+      setFeedback(msg);
+      onChanged?.(msg);
+    } catch (err) {
+      if (succeededIds.size > 0) {
+        setBatchRows((prev) => prev.filter((r) => !succeededIds.has(r.localId)));
+        await loadAssets();
+      }
+      setError(apiErrorMessage(err));
+    } finally {
+      setBatchSaving(false);
     }
   };
 
@@ -559,6 +781,18 @@ export function FixedAssetsPanel({
                   type="button"
                   onClick={() => {
                     setError(null);
+                    setShowBatchSheet((prev) => !prev);
+                  }}
+                  disabled={loading || busy}
+                  className={`ql-btn ql-btn-sm ${showBatchSheet ? 'ql-btn-primary' : 'ql-btn-secondary'}`}
+                >
+                  <Plus size={14} aria-hidden />
+                  {L('Batch Sheet Entry', 'স্প্রেডশিট ব্যাচ এন্ট্রি')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
                     handleCategoryChange('PLANT_MACHINERY');
                     setShowRegisterModal(true);
                   }}
@@ -566,7 +800,7 @@ export function FixedAssetsPanel({
                   className="ql-btn ql-btn-primary ql-btn-sm"
                 >
                   <Plus size={14} aria-hidden />
-                  {L('Register New Asset', 'নতুন সম্পদ নিবন্ধন')}
+                  {L('Detailed Asset Modal', 'একক বিস্তারিত নিবন্ধন')}
                 </button>
               </>
             ) : null}
@@ -657,6 +891,176 @@ export function FixedAssetsPanel({
           </div>
         </div>
       </section>
+
+      {canPost && showBatchSheet ? (
+        <SpreadsheetGrid
+          locale={locale}
+          containerRef={batchNav.containerRef}
+          title={L('Batch Fixed Asset Sheet', 'ব্যাচ স্থায়ী সম্পদ শিট')}
+          subtitle={L(
+            'ITA 2023 Third Schedule WDV rates and GL accounts (1210-1270 / 1299 / 5410) auto-fill from Category.',
+            'শ্রেণি নির্বাচন করলে আয়কর ২০২৩ তৃতীয় তফসিল হার ও খাতা স্বয়ংক্রিয়ভাবে পূর্ণ হয়।',
+          )}
+          onAddRow={addBatchRow}
+          addRowLabel={L('Add Asset Row', 'নতুন সারি')}
+          onAddMultipleRows={(count) =>
+            setBatchRows((prev) => [
+              ...prev,
+              ...Array.from({ length: count }, (_, i) => makeEmptyBatchAssetRow(prev.length + i)),
+            ])
+          }
+          pasteHint={L(
+            'Paste from Excel: Code | Asset Name | Category | YYYY-MM-DD | Cost | Salvage · Alt+D fills down',
+            'এক্সেল পেস্ট: কোড | নাম | শ্রেণি | তারিখ | ক্রয়মূল্য | অবশেষ · Alt+D নিচে কপি',
+          )}
+          toolbarRight={
+            <button
+              type="button"
+              onClick={() => void handleSaveBatchAssets()}
+              disabled={batchSaving || busy}
+              className="ql-btn ql-btn-primary ql-btn-sm"
+            >
+              <Save size={14} aria-hidden />
+              {batchSaving ? L('Saving Batch…', 'সংরক্ষণ হচ্ছে…') : L('Save Batch Assets', 'ব্যাচ সম্পদ সংরক্ষণ')}
+            </button>
+          }
+        >
+          <table className="ql-sheet min-w-[980px]">
+            <thead>
+              <tr>
+                <th className="w-9 text-center">#</th>
+                <th className="w-32">{L('Asset Code', 'সম্পদ কোড')}</th>
+                <th className="min-w-[200px]">{L('Asset Name (EN)', 'সম্পদের নাম')}</th>
+                <th className="w-52">{L('ITA 2023 Class', 'আয়কর ২০২৩ শ্রেণি')}</th>
+                <th className="w-32">{L('Acq. Date', 'তারিখ')}</th>
+                <th className="w-28">{L('Method', 'পদ্ধতি')}</th>
+                <th className="w-32 text-right">{L('Cost (BDT)', 'ক্রয়মূল্য')}</th>
+                <th className="w-28 text-right">{L('Salvage', 'অবশেষ')}</th>
+                <th className="w-36">{L('Auto WDV & GL', 'স্বয়ংক্রিয় হার ও খাতা')}</th>
+                <th className="w-10 text-center" />
+              </tr>
+            </thead>
+            <tbody>
+              {batchRows.map((row, idx) => {
+                const defaults = CATEGORY_STATUTORY_DEFAULTS[row.assetCategory];
+                const gl = resolveCategoryGlAccounts(row.assetCategory, accounts);
+                return (
+                  <tr key={row.localId}>
+                    <td className="ql-sheet-rownum">{idx + 1}</td>
+                    <td>
+                      <input
+                        type="text"
+                        value={row.assetCode}
+                        onChange={(e) => updateBatchRow(idx, { assetCode: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="code"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'code', e)}
+                        onPaste={(e) => batchNav.handleCellPaste(idx, 'code', e)}
+                        className="ql-sheet-input ql-num"
+                        placeholder="FA-PLM-101"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        value={row.nameEn}
+                        onChange={(e) => updateBatchRow(idx, { nameEn: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="name"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'name', e)}
+                        onPaste={(e) => batchNav.handleCellPaste(idx, 'name', e)}
+                        className="ql-sheet-input"
+                        placeholder={L('e.g. CNC Milling Unit', 'উদাহরণ: সিএনসি মেশিন')}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        value={row.assetCategory}
+                        onChange={(e) => updateBatchRow(idx, { assetCategory: e.target.value as FixedAssetCategory })}
+                        data-sheet-row={idx}
+                        data-sheet-col="category"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'category', e)}
+                        className="ql-sheet-select"
+                      >
+                        {Object.entries(CATEGORY_STATUTORY_DEFAULTS).map(([key, meta]) => (
+                          <option key={key} value={key}>
+                            {localized(locale, meta.labelEn, meta.labelBn)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="date"
+                        value={row.acquisitionDate}
+                        onChange={(e) => updateBatchRow(idx, { acquisitionDate: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="acqDate"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'acqDate', e)}
+                        className="ql-sheet-input ql-num"
+                      />
+                    </td>
+                    <td>
+                      <select
+                        value={row.method}
+                        onChange={(e) => updateBatchRow(idx, { method: e.target.value as DepreciationMethod })}
+                        data-sheet-row={idx}
+                        data-sheet-col="method"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'method', e)}
+                        className="ql-sheet-select"
+                      >
+                        <option value="STRAIGHT_LINE">{L('Straight Line', 'সরলরৈখিক')}</option>
+                        <option value="REDUCING_BALANCE">{L('Reducing Bal.', 'ক্রমহ্রাসমান')}</option>
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={row.originalCostBdt}
+                        onChange={(e) => updateBatchRow(idx, { originalCostBdt: normalizeNumericPaste(e.target.value) })}
+                        data-sheet-row={idx}
+                        data-sheet-col="cost"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'cost', e)}
+                        onPaste={(e) => batchNav.handleCellPaste(idx, 'cost', e)}
+                        className="ql-sheet-input ql-num text-right"
+                        placeholder="0.00"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={row.salvageValueBdt}
+                        onChange={(e) => updateBatchRow(idx, { salvageValueBdt: normalizeNumericPaste(e.target.value) })}
+                        data-sheet-row={idx}
+                        data-sheet-col="salvage"
+                        onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'salvage', e)}
+                        onPaste={(e) => batchNav.handleCellPaste(idx, 'salvage', e)}
+                        className="ql-sheet-input ql-num text-right"
+                        placeholder="0.00"
+                      />
+                    </td>
+                    <td className="ql-sheet-cell-pad text-[12px] text-ql-ink-muted">
+                      <SheetAutoChip
+                        label={`WDV ${bpsToPercent(defaults.taxWdvRateBps)} · ${gl.assetAccount?.code ?? '12xx'}`}
+                        title={`Asset ${gl.assetAccount?.code ?? ''} · AccDep ${gl.accDepAccount?.code ?? ''} · Exp ${gl.depExpAccount?.code ?? ''}`}
+                      />
+                    </td>
+                    <td className="text-center">
+                      <SheetRemoveButton
+                        onClick={() => setBatchRows((prev) => prev.filter((r) => r.localId !== row.localId))}
+                        disabled={batchRows.length <= 1}
+                        label={L('Remove row', 'সারি মুছুন')}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
+      ) : null}
 
       {/* Fixed Asset Register Table */}
       <DataTableContainer
@@ -753,7 +1157,7 @@ export function FixedAssetsPanel({
 
                 return (
                   <tr key={asset.id}>
-                    <td className="font-mono text-[12px] font-semibold text-ql-ink">
+                    <td className="ql-num text-[12px] font-semibold text-ql-ink">
                       {asset.assetCode}
                     </td>
                     <td>
@@ -901,7 +1305,7 @@ export function FixedAssetsPanel({
                   type="text"
                   value={regCode}
                   onChange={(e) => setRegCode(e.target.value)}
-                  className="ql-input font-mono text-[13px]"
+                  className="ql-input ql-num text-[13px]"
                   placeholder="FA-PLM-001"
                   required
                 />

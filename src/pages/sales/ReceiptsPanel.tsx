@@ -10,7 +10,13 @@ import {
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
 import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
+import { autoAllocateFifo, normalizeNumericPaste } from '../../core/automation/entryAutomation';
+import { bdtToPoisha } from '../../core/money';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import type { SalesRefs } from './salesRefs';
 import { EmptyState, SALES_INPUT, SALES_SELECT, StatusChip, formatDate, newIdempotencyKey, todayIso } from './salesUi';
@@ -402,19 +408,57 @@ export function ReceiptsPanel({
   const unapplied = Math.max(0, totalSettleable - totalCash);
 
   const autoAllocate = () => {
-    let remaining = totalSettleable;
+    const budgetPoisha =
+      bdtToPoisha(amount || '0') + bdtToPoisha(tdsDeducted || '0') + bdtToPoisha(vdsDeducted || '0');
+    if (budgetPoisha <= 0n) return;
+    const sorted = [...openInvoices].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.docDate.localeCompare(b.docDate));
+    const allocatedMap = autoAllocateFifo(
+      sorted.map((inv) => ({ id: inv.documentId, outstandingPoisha: inv.outstandingPoisha })),
+      budgetPoisha,
+    );
     setAllocations((current) => {
       const next = { ...current };
       for (const invoice of openInvoices) {
-        const open = moneyToNumber(invoice.outstandingBdt);
-        const allocate = Math.min(open, remaining);
-        next[invoice.documentId] = { amount: allocate > 0 ? allocate.toFixed(2) : '', writeOff: next[invoice.documentId]?.writeOff ?? '' };
-        remaining -= allocate;
-        if (remaining <= 0) break;
+        const allocatedPoisha = allocatedMap[invoice.documentId] ?? 0n;
+        next[invoice.documentId] = {
+          amount: allocatedPoisha > 0n ? formatBdtForInput(String(allocatedPoisha)) : '',
+          writeOff: next[invoice.documentId]?.writeOff ?? '',
+        };
       }
       return next;
     });
   };
+
+  const fillInvoiceRow = (invoice: OpenInvoice) => {
+    const invOpenPoisha = BigInt(invoice.outstandingPoisha);
+    const currentRowAlloc = bdtToPoisha(allocations[invoice.documentId]?.amount || '0');
+    const budgetPoisha =
+      bdtToPoisha(amount || '0') + bdtToPoisha(tdsDeducted || '0') + bdtToPoisha(vdsDeducted || '0');
+    if (budgetPoisha <= 0n) {
+      setAmount(invoice.outstandingBdt);
+      setAllocations((current) => ({
+        ...current,
+        [invoice.documentId]: {
+          amount: invoice.outstandingBdt,
+          writeOff: current[invoice.documentId]?.writeOff ?? '',
+        },
+      }));
+      return;
+    }
+    const unappliedPoisha = bdtToPoisha(unapplied.toFixed(2)) + currentRowAlloc;
+    const alloc = invOpenPoisha < unappliedPoisha ? invOpenPoisha : unappliedPoisha;
+    setAllocations((current) => ({
+      ...current,
+      [invoice.documentId]: {
+        amount: alloc > 0n ? formatBdtForInput(String(alloc)) : '',
+        writeOff: current[invoice.documentId]?.writeOff ?? '',
+      },
+    }));
+  };
+
+  const allocNav = useSpreadsheetNavigation({
+    rowCount: openInvoices.length,
+  });
 
   const resetForm = () => {
     setAmount('');
@@ -580,7 +624,7 @@ export function ReceiptsPanel({
             </label>
             <label className="block text-[12px] font-semibold text-ql-ink-soft">
               {L('AIT / VDS certificate no.', 'এআইটি / ভিডিএস সনদ নম্বর')}
-              <input value={aitCertificateNo} onChange={(event) => setAitCertificateNo(event.target.value)} maxLength={120} className={`${SALES_INPUT} mt-1 font-mono`} placeholder={L('e.g. AIT-2026-0091', 'যেমন AIT-2026-0091')} />
+              <input value={aitCertificateNo} onChange={(event) => setAitCertificateNo(event.target.value)} maxLength={120} className={`${SALES_INPUT} mt-1 ql-num`} placeholder={L('e.g. AIT-2026-0091', 'যেমন AIT-2026-0091')} />
             </label>
             <label className="block text-[12px] font-semibold text-ql-ink-soft">
               {L('Certificate date', 'সনদের তারিখ')}
@@ -626,50 +670,92 @@ export function ReceiptsPanel({
             ) : openInvoices.length === 0 ? (
               <div className="mt-2"><EmptyState title={L('No open invoices', 'কোনো খোলা চালান নেই')} hint={L('This receipt will remain entirely unapplied customer cash.', 'এই রিসিট সম্পূর্ণভাবে অব্যবহৃত গ্রাহক নগদ হিসেবে থাকবে।')} /></div>
             ) : (
-              <DataTableContainer className="mt-3">
-                <table className="ql-table w-full min-w-[760px] text-[13px]">
+              <SpreadsheetGrid
+                locale={locale}
+                containerRef={allocNav.containerRef}
+                className="mt-3"
+                pasteHint={L('Use Arrow Up/Down or Enter to move across allocation rows', 'সারিতে যেতে Arrow Up/Down বা Enter ব্যবহার করুন')}
+              >
+                <table className="ql-sheet w-full min-w-[820px] text-[13px]">
                   <caption className="sr-only">{L('Open invoices for allocation', 'বরাদ্দের জন্য খোলা চালান')}</caption>
                   <thead>
                     <tr>
+                      <th scope="col" className="w-9 text-center">#</th>
                       <th scope="col" className="text-left">{L('Invoice', 'চালান')}</th>
-                      <th scope="col" className="text-left">{L('Due', 'পরিশোধ')}</th>
-                      <th scope="col" className="text-right">{L('Open', 'খোলা')}</th>
-                      <th scope="col" className="text-right">{L('Settlement allocation', 'নিষ্পত্তি বরাদ্দ')}</th>
-                      <th scope="col" className="text-right">{L('Write-off', 'রাইট-অফ')}</th>
+                      <th scope="col" className="w-28 text-left">{L('Due', 'পরিশোধ')}</th>
+                      <th scope="col" className="w-28 text-right">{L('Open', 'খোলা')}</th>
+                      <th scope="col" className="w-40 text-right">{L('Settlement allocation', 'নিষ্পত্তি বরাদ্দ')}</th>
+                      <th scope="col" className="w-36 text-right">{L('Write-off', 'রাইট-অফ')}</th>
+                      <th scope="col" className="w-20 text-center">{L('Quick', 'দ্রুত')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {openInvoices.map((invoice) => (
+                    {openInvoices.map((invoice, idx) => (
                       <tr key={invoice.documentId}>
-                        <td>
+                        <td className="ql-sheet-rownum">{idx + 1}</td>
+                        <td className="ql-sheet-cell-pad">
                           <p className="font-semibold text-ql-ink">{invoice.documentNo ?? L('Draft', 'খসড়া')}</p>
-                          <p className="mt-0.5 text-[12px] text-ql-ink-muted">{formatDate(invoice.docDate)} · {invoice.statutorySerial ?? '—'}</p>
+                          <p className="text-[12px] text-ql-ink-muted">{formatDate(invoice.docDate)} · {invoice.statutorySerial ?? '—'}</p>
                         </td>
-                        <td>{formatDate(invoice.dueDate)}</td>
-                        <td className="ql-num text-right">{invoice.outstandingBdt}</td>
-                        <td className="w-[150px]">
+                        <td className="ql-sheet-cell-pad">{formatDate(invoice.dueDate)}</td>
+                        <td className="ql-sheet-cell-pad ql-num text-right font-medium text-ql-ink">{invoice.outstandingBdt}</td>
+                        <td>
                           <input
                             value={allocations[invoice.documentId]?.amount ?? ''}
-                            onChange={(event) => setAllocations((current) => ({ ...current, [invoice.documentId]: { amount: event.target.value, writeOff: current[invoice.documentId]?.writeOff ?? '' } }))}
+                            onChange={(event) =>
+                              setAllocations((current) => ({
+                                ...current,
+                                [invoice.documentId]: {
+                                  amount: normalizeNumericPaste(event.target.value),
+                                  writeOff: current[invoice.documentId]?.writeOff ?? '',
+                                },
+                              }))
+                            }
                             inputMode="decimal"
-                            className={`${SALES_INPUT} ql-num`}
+                            data-sheet-row={idx}
+                            data-sheet-col="amount"
+                            onKeyDown={(e) => allocNav.handleCellKeyDown(idx, 'amount', e)}
+                            className="ql-sheet-input ql-num text-right"
+                            placeholder="0.00"
                             aria-label={`${L('Cash allocation for', 'নগদ বরাদ্দ')} ${invoice.documentNo ?? invoice.documentId}`}
                           />
                         </td>
-                        <td className="w-[150px]">
+                        <td>
                           <input
                             value={allocations[invoice.documentId]?.writeOff ?? ''}
-                            onChange={(event) => setAllocations((current) => ({ ...current, [invoice.documentId]: { amount: current[invoice.documentId]?.amount ?? '', writeOff: event.target.value } }))}
+                            onChange={(event) =>
+                              setAllocations((current) => ({
+                                ...current,
+                                [invoice.documentId]: {
+                                  amount: current[invoice.documentId]?.amount ?? '',
+                                  writeOff: normalizeNumericPaste(event.target.value),
+                                },
+                              }))
+                            }
                             inputMode="decimal"
-                            className={`${SALES_INPUT} ql-num`}
+                            data-sheet-row={idx}
+                            data-sheet-col="writeOff"
+                            onKeyDown={(e) => allocNav.handleCellKeyDown(idx, 'writeOff', e)}
+                            className="ql-sheet-input ql-num text-right"
+                            placeholder="0.00"
                             aria-label={`${L('Write-off for', 'রাইট-অফ')} ${invoice.documentNo ?? invoice.documentId}`}
                           />
+                        </td>
+                        <td className="text-center">
+                          <button
+                            type="button"
+                            onClick={() => fillInvoiceRow(invoice)}
+                            className="ql-btn ql-btn-ghost px-2 py-1 text-[12px]"
+                            title={L('Fill open balance onto this invoice', 'এই চালানের পূর্ণ বকেয়া বসান')}
+                          >
+                            {L('Fill', 'পূর্ণ')}
+                          </button>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </DataTableContainer>
+              </SpreadsheetGrid>
             )}
           </div>
 
@@ -894,156 +980,164 @@ export function ReceiptsPanel({
         </div>
 
         {showCreateAdvance && canPost ? (
-          <form
-            onSubmit={handleCreateAdvance}
-            className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-4"
-          >
-            <h4 className="text-[14px] font-bold text-ql-ink">
-              {L('Receive Customer Advance (Unearned Revenue 2150)', 'গ্রাহক অগ্রিম গ্রহণ করুন (হিসাব ২১৫০)')}
-            </h4>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('Advance date', 'অগ্রিমের তারিখ')} *
-                <input
-                  type="date"
-                  required
-                  value={advDate}
-                  onChange={(e) => setAdvDate(e.target.value)}
-                  className={`${SALES_INPUT} mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('Customer', 'গ্রাহক')} *
-                <select
-                  required
-                  value={advPartyId}
-                  onChange={(e) => setAdvPartyId(e.target.value)}
-                  className={`${SALES_SELECT} mt-1`}
-                >
-                  <option value="">{L('Select customer…', 'গ্রাহক নির্বাচন করুন…')}</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} · {c.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('Bank / Cash / MFS account', 'ব্যাংক / নগদ হিসাব')} *
-                <select
-                  required
-                  value={advBankAccountId}
-                  onChange={(e) => setAdvBankAccountId(e.target.value)}
-                  className={`${SALES_SELECT} mt-1`}
-                >
-                  <option value="">{L('Select account…', 'হিসাব নির্বাচন করুন…')}</option>
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} · {b.glAccountCode}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('Unearned revenue GL (default 2150)', 'অনুপার্জিত রাজস্ব হিসাব (২১৫০)')}
-                <select
-                  value={advUnearnedAccountId}
-                  onChange={(e) => setAdvUnearnedAccountId(e.target.value)}
-                  className={`${SALES_SELECT} mt-1`}
-                >
-                  <option value="">{L('Auto-select 2150 Unearned Revenue', 'স্বয়ংক্রিয় (২১৫০ অনুপার্জিত রাজস্ব)')}</option>
-                  {liabilityAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} · {a.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('Gross advance amount (BDT)', 'মোট অগ্রিম পরিমাণ (টাকা)')} *
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  value={advGrossBdt}
-                  onChange={(e) => setAdvGrossBdt(e.target.value)}
-                  placeholder="50000.00"
-                  className={`${SALES_INPUT} ql-num mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('AIT / TDS deducted (BDT)', 'কর্তিত এআইটি / টিডিএস')}
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={advTdsBdt}
-                  onChange={(e) => setAdvTdsBdt(e.target.value)}
-                  placeholder="0.00"
-                  className={`${SALES_INPUT} ql-num mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('VDS deducted (BDT)', 'কর্তিত ভিডিএস')}
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={advVdsBdt}
-                  onChange={(e) => setAdvVdsBdt(e.target.value)}
-                  placeholder="0.00"
-                  className={`${SALES_INPUT} ql-num mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('AIT / VDS certificate no.', 'সনদ নম্বর')}
-                <input
-                  value={advCertNo}
-                  onChange={(e) => setAdvCertNo(e.target.value)}
-                  placeholder="AIT-2026-01"
-                  className={`${SALES_INPUT} mt-1 font-mono`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
-                {L('Bank reference', 'ব্যাংক রেফারেন্স')}
-                <input
-                  value={advRef}
-                  onChange={(e) => setAdvRef(e.target.value)}
-                  placeholder="EFTN / Cheque ref"
-                  className={`${SALES_INPUT} mt-1`}
-                />
-              </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft sm:col-span-3">
-                {L('Narration / contract reference', 'বিবরণ / চুক্তির রেফারেন্স')} *
-                <input
-                  required
-                  value={advNarration}
-                  onChange={(e) => setAdvNarration(e.target.value)}
-                  placeholder={L('Mobilization deposit against sales order', 'বিক্রয় আদেশের বিপরীতে অগ্রিম জমা')}
-                  className={`${SALES_INPUT} mt-1`}
-                />
-              </label>
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCreateAdvance(false)}
-                className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]"
-              >
-                {L('Cancel', 'বাতিল')}
-              </button>
-              <button
-                type="submit"
-                disabled={submittingAdvance}
-                className="ql-btn ql-btn-primary min-h-10 text-[12.5px]"
-              >
-                <Save size={14} />{' '}
-                {submittingAdvance
-                  ? L('Posting…', 'পোস্ট হচ্ছে…')
-                  : L('Post customer advance', 'গ্রাহক অগ্রিম পোস্ট করুন')}
-              </button>
-            </div>
+          <form onSubmit={handleCreateAdvance} className="mt-4 space-y-3">
+            <SpreadsheetGrid
+              locale={locale}
+              title={L('Receive Customer Advance (Unearned Revenue 2150)', 'গ্রাহক অগ্রিম গ্রহণ করুন (হিসাব ২১৫০)')}
+              toolbarRight={
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateAdvance(false)}
+                    className="ql-btn ql-btn-secondary ql-btn-sm"
+                  >
+                    {L('Cancel', 'বাতিল')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingAdvance}
+                    className="ql-btn ql-btn-primary ql-btn-sm"
+                  >
+                    <Save size={14} />{' '}
+                    {submittingAdvance
+                      ? L('Posting…', 'পোস্ট হচ্ছে…')
+                      : L('Post customer advance', 'গ্রাহক অগ্রিম পোস্ট করুন')}
+                  </button>
+                </div>
+              }
+            >
+              <table className="ql-sheet w-full min-w-[1040px]">
+                <thead>
+                  <tr>
+                    <th className="w-32">{L('Date', 'তারিখ')} *</th>
+                    <th className="w-48">{L('Customer', 'গ্রাহক')} *</th>
+                    <th className="w-48">{L('Bank / Cash GL', 'ব্যাংক / নগদ')} *</th>
+                    <th className="w-48">{L('Unearned GL', 'অনুপার্জিত খাতা')}</th>
+                    <th className="w-28 text-right">{L('Gross BDT', 'মোট টাকা')} *</th>
+                    <th className="w-24 text-right">{L('AIT / TDS', 'টিডিএস')}</th>
+                    <th className="w-24 text-right">{L('VDS', 'ভিডিএস')}</th>
+                    <th className="w-32">{L('Cert / Bank Ref', 'সনদ / ব্যাংক রেফ')}</th>
+                    <th className="min-w-[180px]">{L('Narration / Contract', 'বিবরণ')} *</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <input
+                        type="date"
+                        required
+                        value={advDate}
+                        onChange={(e) => setAdvDate(e.target.value)}
+                        className="ql-sheet-input"
+                      />
+                    </td>
+                    <td>
+                      <select
+                        required
+                        value={advPartyId}
+                        onChange={(e) => setAdvPartyId(e.target.value)}
+                        className="ql-sheet-select"
+                      >
+                        <option value="">{L('Select customer…', 'গ্রাহক…')}</option>
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.code} · {c.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        required
+                        value={advBankAccountId}
+                        onChange={(e) => setAdvBankAccountId(e.target.value)}
+                        className="ql-sheet-select"
+                      >
+                        <option value="">{L('Select account…', 'হিসাব…')}</option>
+                        {bankAccounts.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name} · {b.glAccountCode}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        value={advUnearnedAccountId}
+                        onChange={(e) => setAdvUnearnedAccountId(e.target.value)}
+                        className="ql-sheet-select"
+                      >
+                        <option value="">{L('Auto: 2150 Unearned Rev.', 'স্বয়ংক্রিয়: ২১৫০')}</option>
+                        {liabilityAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.code} · {a.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={advGrossBdt}
+                        onChange={(e) => setAdvGrossBdt(e.target.value)}
+                        placeholder="50000.00"
+                        className="ql-sheet-input ql-num text-right"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={advTdsBdt}
+                        onChange={(e) => setAdvTdsBdt(e.target.value)}
+                        placeholder="0.00"
+                        className="ql-sheet-input ql-num text-right"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={advVdsBdt}
+                        onChange={(e) => setAdvVdsBdt(e.target.value)}
+                        placeholder="0.00"
+                        className="ql-sheet-input ql-num text-right"
+                      />
+                    </td>
+                    <td>
+                      <div className="flex flex-col">
+                        <input
+                          value={advCertNo}
+                          onChange={(e) => setAdvCertNo(e.target.value)}
+                          placeholder="AIT-2026-01"
+                          className="ql-sheet-input ql-num"
+                        />
+                        <input
+                          value={advRef}
+                          onChange={(e) => setAdvRef(e.target.value)}
+                          placeholder="EFTN / Chq"
+                          className="ql-sheet-input border-t border-ql-border/50 text-[12px]"
+                        />
+                      </div>
+                    </td>
+                    <td>
+                      <input
+                        required
+                        value={advNarration}
+                        onChange={(e) => setAdvNarration(e.target.value)}
+                        placeholder={L('Mobilization deposit against SO', 'অগ্রিম জমা বিবরণ')}
+                        className="ql-sheet-input"
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </SpreadsheetGrid>
           </form>
         ) : null}
 

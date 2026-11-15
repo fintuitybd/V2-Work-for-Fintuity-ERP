@@ -207,3 +207,9 @@ npm run format:check
 
 For the public pages, also run Lighthouse/axe against the built site and check 360px, 768px and
 1440px with keyboard-only navigation. The phase report records the exact results.
+
+## 10. Authenticated App Shell & Anti-Slop Guardrails
+
+- **Quiet dark sidebar active state**: The persistent workspace rail (`#082a4e`) must NEVER render solid neon turquoise/teal active lozenge buttons (`bg-[#00B9A8]`) with black text or glowing box-shadows, decorative green jurisdiction pill badges beside the wordmark, pulsing status dots, or heavy blue internal borders. Active navigation items use the quiet translucent surface `bg-white/[0.09]` with white label text and a `3px` `#00bea9` left accent bar; dividers use `border-white/[0.09]`.
+- **Card surface craft & neutral elevation**: Interactive overview surfaces use `.ql-apple-card` (`border-radius: 18px`) with subtle neutral navy elevation (`--ql-shadow-card`, `--ql-shadow-card-hover`), never colored cyan hover glow shadows, generic bento-strip gradients, or 2–3px gradient bars tacked across the top edge of white cards.
+- **Workstation stage pipelines**: Transactional hubs (`/app/sales` and `/app/purchases`) keep `<StagePipelineBar />` above the tab strip to orient users across the order-to-cash and procure-to-pay lifecycles while preserving skeleton loading states (`>= 12px` text, unified `Plus Jakarta Sans Variable` / `Manrope Variable` with `tabular-nums lining-nums`, zero console/monospace fonts).

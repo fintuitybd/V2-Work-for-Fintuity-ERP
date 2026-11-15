@@ -75,17 +75,28 @@
 
     --ql-focus: 29 78 216;
 
-    --ql-radius-control: 8px;
-    --ql-radius-card: 14px;
-    --ql-radius-modal: 18px;
+    --ql-radius-control: 10px;
+    --ql-radius-card: 16px;
+    --ql-radius-modal: 20px;
 
-    --ql-shadow-card: 0 2px 6px rgba(6, 43, 82, 0.04), 0 14px 34px -14px rgba(6, 43, 82, 0.11);
-    --ql-shadow-popover: 0 24px 56px -16px rgba(6, 43, 82, 0.24), 0 2px 8px rgba(6, 43, 82, 0.08);
+    --ql-shadow-card:
+      0 1px 2px rgba(8, 45, 88, 0.03),
+      0 12px 32px -12px rgba(8, 45, 88, 0.08);
+    --ql-shadow-card-hover:
+      0 4px 12px rgba(8, 45, 88, 0.05),
+      0 20px 40px -16px rgba(8, 45, 88, 0.12);
+    --ql-shadow-popover:
+      0 28px 64px -16px rgba(6, 43, 82, 0.28),
+      0 4px 12px rgba(6, 43, 82, 0.09),
+      inset 0 1px 0 rgba(255, 255, 255, 0.55);
     --ql-shadow-panel: var(--ql-shadow-popover);
-    --ql-shadow-brand: 0 0 0 1px rgb(0 122 112 / 0.18), 0 12px 28px -10px rgba(8, 45, 88, 0.18);
+    --ql-shadow-brand:
+      0 0 0 1px rgb(0 185 168 / 0.22),
+      0 20px 48px -12px rgba(6, 43, 82, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
 
-    --ql-motion-fast: 120ms;
-    --ql-motion-base: 180ms;
+    --ql-motion-fast: 140ms;
+    --ql-motion-base: 220ms;
     --ql-range-fill: 50%;
 
     /* Full Fintuity Navy & Cool Slate ink ramp for tailwind ink-* utilities */
@@ -232,9 +243,9 @@
     caret-color: rgb(var(--ql-accent));
     background-color: rgb(var(--ql-paper));
     background-image:
-      radial-gradient(circle at 84% 9%, rgb(0 122 112 / 0.055) 0, transparent 36%),
-      radial-gradient(circle at 12% 0%, rgb(8 45 88 / 0.035) 0, transparent 42%),
-      linear-gradient(180deg, rgb(255 255 255 / 0.75), transparent 300px);
+      radial-gradient(circle at 86% 6%, rgb(0 185 168 / 0.075) 0, transparent 38%),
+      radial-gradient(circle at 12% 0%, rgb(8 45 88 / 0.05) 0, transparent 44%),
+      linear-gradient(180deg, rgb(255 255 255 / 0.85), transparent 340px);
     font-family:
       'Plus Jakarta Sans Variable',
       'Plus Jakarta Sans',
@@ -261,10 +272,25 @@
     min-height: 100vh;
   }
 
+  .dark {
+    --ql-shadow-card:
+      0 2px 6px rgba(0, 0, 0, 0.32),
+      0 16px 36px -14px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --ql-shadow-card-hover:
+      0 4px 12px rgba(0, 0, 0, 0.45),
+      0 20px 44px -14px rgba(0, 0, 0, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    --ql-shadow-popover:
+      0 28px 64px -16px rgba(0, 0, 0, 0.65),
+      0 4px 12px rgba(0, 0, 0, 0.35),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
   .dark body {
     background-image:
-      radial-gradient(1100px 640px at 8% -14%, rgb(0 122 112 / 0.14), transparent 60%),
-      radial-gradient(900px 560px at 96% -10%, rgb(8 45 88 / 0.24), transparent 58%);
+      radial-gradient(1100px 640px at 8% -14%, rgb(0 185 168 / 0.16), transparent 60%),
+      radial-gradient(960px 600px at 94% -10%, rgb(8 45 88 / 0.34), transparent 58%);
   }
 
   .hc body {
@@ -381,41 +407,30 @@
     line-height: 1.55 !important;
   }
 
-  /* Numeric & monetary figures use tabular lining Plus Jakarta Sans; code & IDs use JetBrains Mono. */
+  /* All numeric figures, dates, shortcuts & identifiers use unified Plus Jakarta Sans / Manrope with tabular lining numerals (zero console fonts). */
   time,
   .font-money,
   .ql-money,
   .ql-num,
   .numeric,
-  [data-money] {
-    font-family:
-      'Plus Jakarta Sans Variable',
-      'Plus Jakarta Sans',
-      'Manrope Variable',
-      'Manrope',
-      system-ui,
-      sans-serif;
-    font-variant-numeric: tabular-nums lining-nums;
-    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1, 'ss01' 1;
-    letter-spacing: -0.015em;
-  }
-
+  [data-money],
   code,
   kbd,
   samp,
   .font-mono,
   .ql-mono {
     font-family:
-      'JetBrains Mono Variable',
-      'JetBrains Mono',
-      ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      Monaco,
-      Consolas,
-      monospace;
+      'Plus Jakarta Sans Variable',
+      'Plus Jakarta Sans',
+      'Manrope Variable',
+      'Manrope',
+      'Hind Siliguri',
+      'Noto Sans Bengali',
+      system-ui,
+      sans-serif;
     font-variant-numeric: tabular-nums lining-nums;
-    font-feature-settings: 'tnum' 1, 'lnum' 1;
+    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1, 'ss01' 1;
+    letter-spacing: -0.012em;
   }
 
   .print-only {
@@ -479,7 +494,7 @@
   }
 
   .ql-card {
-    @apply relative rounded-ql border border-ql-border bg-ql-surface shadow-ql-card transition-colors duration-ql;
+    @apply relative rounded-ql border border-ql-border bg-ql-surface shadow-ql-card transition-[border-color,box-shadow] duration-ql;
   }
 
   .ql-card-interactive {
@@ -490,8 +505,9 @@
   }
 
   .ql-card-interactive:hover {
-    border-color: rgb(var(--ql-border-strong));
-    box-shadow: var(--ql-shadow-card);
+    transform: translateY(-2px);
+    border-color: rgb(var(--ql-accent) / 0.38);
+    box-shadow: var(--ql-shadow-card-hover);
   }
 
   .ql-card-header {
@@ -591,11 +607,24 @@
 
   .ql-btn-primary {
     @apply bg-ql-brand text-ql-brand-ink;
-    box-shadow: 0 1px 2px rgb(var(--ql-ink) / 0.14);
+    background-image: linear-gradient(
+      180deg,
+      rgb(var(--ql-brand-hover)) 0%,
+      rgb(var(--ql-brand)) 100%
+    );
+    box-shadow:
+      0 1px 2px rgba(6, 43, 82, 0.22),
+      0 8px 20px -6px rgba(8, 45, 88, 0.32),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
   }
 
   .ql-btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
     @apply bg-ql-brand-hover;
+    transform: translateY(-0.5px);
+    box-shadow:
+      0 2px 4px rgba(6, 43, 82, 0.24),
+      0 12px 24px -6px rgba(8, 45, 88, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.2);
   }
 
   .ql-btn-primary:active:not(:disabled):not([aria-disabled='true']) {
@@ -604,6 +633,13 @@
 
   .ql-btn-secondary {
     @apply border border-ql-border-strong bg-ql-surface text-ql-ink;
+    box-shadow:
+      0 1px 2px rgba(6, 43, 82, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  .ql-btn-secondary:hover:not(:disabled):not([aria-disabled='true']) {
+    @apply bg-ql-surface-muted/70;
   }
 
   .ql-btn-secondary:hover:not(:disabled):not([aria-disabled='true']) {
@@ -761,7 +797,8 @@
   }
 
   .ql-kbd {
-    @apply inline-flex min-w-[20px] items-center justify-center rounded-md border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-ql-mono text-[12px] font-medium leading-4 text-ql-ink-muted;
+    @apply inline-flex min-w-[20px] items-center justify-center rounded-md border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-ql-sans text-[12px] font-semibold leading-4 text-ql-ink-muted tabular-nums;
+    box-shadow: 0 1px 0 rgb(var(--ql-border-strong));
   }
 
   .ql-seg {
@@ -955,28 +992,51 @@
   .ql-brand-gradient {
     background-image: linear-gradient(
       135deg,
-      rgb(var(--ql-brand)) 0%,
-      rgb(var(--ql-brand-hover)) 60%,
-      rgb(var(--ql-accent)) 100%
+      #082d58 0%,
+      #0b4674 52%,
+      #008e82 100%
     );
   }
 
   .ql-auth-panel {
     position: relative;
     overflow: hidden;
-    border: 1px solid rgb(255 255 255 / 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: var(--ql-radius-card);
-    padding: 2rem;
+    padding: 2.25rem;
     color: #ffffff;
     background-image:
-      radial-gradient(circle at 85% 8%, rgb(0 122 112 / 0.42), transparent 36%),
-      linear-gradient(145deg, rgb(var(--ql-brand)) 0%, rgb(0 59 96) 62%, rgb(0 94 86) 100%);
+      radial-gradient(circle at 88% 8%, rgba(0, 185, 168, 0.36), transparent 40%),
+      radial-gradient(circle at 12% 94%, rgba(0, 122, 112, 0.24), transparent 44%),
+      linear-gradient(145deg, #061f3d 0%, #082d58 56%, #005852 100%);
     box-shadow: var(--ql-shadow-brand);
+  }
+
+  .ql-auth-panel::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+    background-size: 22px 22px;
+    mask-image: radial-gradient(circle at 75% 25%, black, transparent 78%);
+    pointer-events: none;
   }
 
   .ql-auth-panel > * {
     position: relative;
     z-index: 1;
+  }
+
+  .hc .ql-auth-panel {
+    background-image: none;
+    background-color: rgb(var(--ql-surface));
+    color: rgb(var(--ql-ink));
+    border: 2px solid rgb(var(--ql-border-strong));
+    box-shadow: none;
+  }
+
+  .hc .ql-auth-panel::before {
+    display: none;
   }
 
   .ql-auth-panel :is(h1, h2, h3, p, li) {
@@ -1128,6 +1188,169 @@
     align-self: start;
   }
 
+  /* Quiet Ledger Spreadsheet Entry Grid */
+  .ql-sheet-container {
+    border: 1px solid rgb(var(--ql-border));
+    border-radius: var(--ql-radius-card);
+    background-color: rgb(var(--ql-surface));
+    box-shadow: var(--ql-shadow-card);
+    overflow: hidden;
+  }
+
+  .ql-sheet-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+    padding: 0.625rem 0.875rem;
+    background-color: rgb(var(--ql-surface-muted) / 0.52);
+    border-bottom: 1px solid rgb(var(--ql-border));
+  }
+
+  .ql-sheet-wrap {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .ql-sheet {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .ql-sheet thead th {
+    background-color: rgb(var(--ql-surface-muted) / 0.72);
+    border-bottom: 1px solid rgb(var(--ql-border-strong) / 0.45);
+    border-right: 1px solid rgb(var(--ql-border) / 0.8);
+    padding: 0.5rem 0.625rem;
+    font-size: 12px;
+    font-weight: 700;
+    color: rgb(var(--ql-ink-muted));
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .ql-sheet thead th:last-child {
+    border-right: 0;
+  }
+
+  .ql-sheet thead th.ql-sheet-num {
+    text-align: right;
+  }
+
+  .ql-sheet tbody tr {
+    background-color: rgb(var(--ql-surface));
+    transition: background-color 80ms ease;
+  }
+
+  .ql-sheet tbody tr:hover {
+    background-color: rgb(var(--ql-surface-muted) / 0.35);
+  }
+
+  .ql-sheet tbody tr:focus-within {
+    background-color: rgb(var(--ql-brand-soft) / 0.22);
+  }
+
+  .ql-sheet tbody td {
+    border-bottom: 1px solid rgb(var(--ql-border) / 0.85);
+    border-right: 1px solid rgb(var(--ql-border) / 0.75);
+    padding: 0;
+    vertical-align: middle;
+  }
+
+  .ql-sheet tbody td:last-child {
+    border-right: 0;
+  }
+
+  .ql-sheet tbody td.ql-sheet-cell-pad {
+    padding: 0.4rem 0.625rem;
+  }
+
+  .ql-sheet tbody td.ql-sheet-rownum {
+    width: 2.5rem;
+    min-width: 2.5rem;
+    text-align: center;
+    padding: 0.35rem 0.25rem;
+    background-color: rgb(var(--ql-surface-muted) / 0.45);
+    color: rgb(var(--ql-ink-subtle));
+    font-size: 12px;
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .ql-sheet tbody td:focus-within:not(.ql-sheet-no-ring) {
+    box-shadow: inset 0 0 0 2px rgb(var(--ql-brand));
+    background-color: rgb(var(--ql-surface));
+    position: relative;
+    z-index: 1;
+  }
+
+  .ql-sheet-input,
+  .ql-sheet-select {
+    display: block;
+    width: 100%;
+    min-height: 2.375rem;
+    padding: 0.35rem 0.55rem;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    color: rgb(var(--ql-ink));
+    font-size: 13px;
+    line-height: 1.35;
+    outline: none;
+  }
+
+  .ql-sheet-input::placeholder {
+    color: rgb(var(--ql-ink-subtle));
+  }
+
+  .ql-sheet-input:disabled,
+  .ql-sheet-select:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .dark .ql-sheet-select option {
+    background-color: rgb(var(--ql-surface));
+    color: rgb(var(--ql-ink));
+  }
+
+  .ql-sheet tfoot td,
+  .ql-sheet tfoot th {
+    background-color: rgb(var(--ql-surface-muted) / 0.65);
+    border-top: 1.5px solid rgb(var(--ql-border-strong) / 0.45);
+    border-right: 1px solid rgb(var(--ql-border) / 0.5);
+    padding: 0.5rem 0.625rem;
+    font-size: 13px;
+    font-weight: 700;
+    color: rgb(var(--ql-ink));
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ql-sheet tfoot td:last-child,
+  .ql-sheet tfoot th:last-child {
+    border-right: 0;
+  }
+
+  .ql-sheet-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 0.875rem;
+    background-color: rgb(var(--ql-surface-muted) / 0.4);
+    border-top: 1px solid rgb(var(--ql-border));
+    font-size: 12px;
+    color: rgb(var(--ql-ink-muted));
+  }
+
+  .hc .ql-sheet tbody td:focus-within:not(.ql-sheet-no-ring) {
+    box-shadow: inset 0 0 0 2.5px #000000;
+  }
+
   .ql-mushak-paper {
     background-color: #ffffff;
     color: #082b52;
@@ -1145,11 +1368,38 @@
     box-shadow: var(--ql-shadow-card);
     transition:
       border-color var(--ql-motion-base) cubic-bezier(0.16, 1, 0.3, 1),
-      box-shadow var(--ql-motion-base) cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow var(--ql-motion-base) cubic-bezier(0.16, 1, 0.3, 1),
+      transform var(--ql-motion-base) cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .ql-apple-card:hover {
     border-color: rgb(var(--ql-border-strong));
+    box-shadow: var(--ql-shadow-card-hover);
+  }
+
+  @keyframes qlFluidEnter {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .ql-fluid-enter {
+    animation: qlFluidEnter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ql-fluid-enter {
+      animation: none;
+    }
+  }
+
+  [data-motion='OFF'] .ql-fluid-enter {
+    animation: none;
   }
 
   .ql-workflow-step {

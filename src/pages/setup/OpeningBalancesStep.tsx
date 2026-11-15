@@ -1,15 +1,17 @@
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Loader2, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { CheckCircle2, Loader2, Save, Scale, Send } from 'lucide-react';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { EntityCombobox, type EntityComboboxOption } from '../../components/ui/EntityCombobox';
+import { SheetRemoveButton, SpreadsheetGrid, useSpreadsheetNavigation } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { localized, type Locale } from '../../core/i18n';
 import { bdtToPoisha, formatCount, formatPoisha } from '../../core/money';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { setupApi, type FiscalPeriod, type OpeningBatch, type SetupAccount } from '../../setup/api';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, SELECT_CLASS } from './setupUi';
+import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
 
 interface EditorLine {
   key: string;
@@ -165,7 +167,8 @@ function BatchEditor({
     setLines((current) => current.map((line) => (line.key === key ? { ...line, [field]: value } : line)));
   };
 
-  const setAmount = (key: string, side: 'debit' | 'credit', value: string): void => {
+  const setAmount = (key: string, side: 'debit' | 'credit', rawValue: string): void => {
+    const value = rawValue.includes('৳') || rawValue.includes(',') ? normalizeNumericPaste(rawValue) : rawValue;
     setLines((current) =>
       current.map((line) => {
         if (line.key !== key) return line;
@@ -178,6 +181,86 @@ function BatchEditor({
       }),
     );
   };
+
+  const addOpeningRows = (count = 1): void =>
+    setLines((current) => [...current, ...Array.from({ length: count }, () => blankLine())]);
+
+  const autoBalanceOpening = (): void => {
+    setLines((current) => {
+      if (current.length < 2) return current;
+      const last = current.length - 1;
+      let deb = 0n;
+      let cr = 0n;
+      for (let i = 0; i < last; i++) {
+        deb += parseAmount(current[i]!.debit) ?? 0n;
+        cr += parseAmount(current[i]!.credit) ?? 0n;
+      }
+      const diff = deb - cr;
+      if (diff === 0n) return current;
+      const next = [...current];
+      const target = { ...next[last]! };
+      if (diff > 0n) {
+        target.debit = '';
+        target.credit = (Number(diff) / 100).toFixed(2);
+      } else {
+        target.debit = (Number(-diff) / 100).toFixed(2);
+        target.credit = '';
+      }
+      next[last] = target;
+      return next;
+    });
+  };
+
+  const handleOpeningPaste = (matrix: string[][], startRow: number, startColKey: string) => {
+    if (readOnly) return;
+    const cols = ['account', 'scheduleType', 'name', 'reference', 'debit', 'credit', 'memo'];
+    const offset = Math.max(0, cols.indexOf(startColKey));
+    setLines((current) => {
+      const next = [...current];
+      matrix.forEach((cells, rIdx) => {
+        const targetIdx = startRow + rIdx;
+        while (next.length <= targetIdx) next.push(blankLine());
+        const copy = { ...next[targetIdx]! };
+        cells.forEach((raw, cIdx) => {
+          const col = cols[offset + cIdx];
+          const val = raw.trim();
+          if (!col || !val) return;
+          if (col === 'account') {
+            const code = val.split(/[\s—-]+/)[0]?.trim().toLowerCase();
+            const found =
+              activeAccounts.find((a) => a.code.toLowerCase() === code || a.code.toLowerCase() === val.toLowerCase()) ??
+              activeAccounts.find((a) => a.nameEn.toLowerCase().includes(val.toLowerCase()));
+            if (found) copy.accountId = found.id;
+          } else if (col === 'scheduleType') {
+            const up = val.toUpperCase();
+            if (['ACCOUNT', 'PARTY', 'ITEM', 'FIXED_ASSET'].includes(up)) copy.scheduleType = up;
+          } else if (col === 'name') copy.name = val;
+          else if (col === 'reference') copy.reference = val;
+          else if (col === 'debit') {
+            const n = normalizeNumericPaste(val);
+            if (n) {
+              copy.debit = n;
+              if (Number(n) > 0) copy.credit = '';
+            }
+          } else if (col === 'credit') {
+            const n = normalizeNumericPaste(val);
+            if (n) {
+              copy.credit = n;
+              if (Number(n) > 0) copy.debit = '';
+            }
+          } else if (col === 'memo') copy.memo = val;
+        });
+        next[targetIdx] = copy;
+      });
+      return next;
+    });
+  };
+
+  const { containerRef: sheetContainerRef, handleCellKeyDown, handleCellPaste } = useSpreadsheetNavigation({
+    rowCount: lines.length,
+    onAddRow: canDraft ? () => addOpeningRows(1) : undefined,
+    onPasteRows: handleOpeningPaste,
+  });
 
   const payload = () => ({
     batchDate,
@@ -329,20 +412,36 @@ function BatchEditor({
         </Field>
       </div>
 
-      <DataTableContainer className="lg:overflow-visible" maxHeightClassName="lg:overflow-visible">
-        <table className="ql-table w-full text-left text-[12.5px]">
+      <SpreadsheetGrid
+        containerRef={sheetContainerRef}
+        locale={locale}
+        title={localized(locale, 'Opening Trial Balance Sheet', 'প্রারম্ভিক ট্রায়াল ব্যালেন্স স্প্রেডশিট')}
+        onAddRow={!readOnly ? () => addOpeningRows(1) : undefined}
+        onAddMultipleRows={!readOnly ? (n) => addOpeningRows(n) : undefined}
+        toolbarRight={
+          !readOnly && lines.length >= 2 ? (
+            <button type="button" onClick={autoBalanceOpening} className="ql-btn ql-btn-secondary px-2.5 py-1.5 text-[12.5px]">
+              <Scale size={13} aria-hidden="true" />
+              {localized(locale, 'Auto-balance last row', 'শেষ সারি সমান করুন')}
+            </button>
+          ) : null
+        }
+      >
+        <table className="ql-sheet min-w-[1080px]">
           <caption className="sr-only">
             {localized(locale, 'Opening balance journal lines', 'প্রারম্ভিক ব্যালেন্স জার্নাল সারিগুলো')}
           </caption>
           <thead>
             <tr>
-              <th scope="col" className="w-10">#</th>
-              <th scope="col" className="min-w-[240px]">{localized(locale, 'Account', 'হিসাব')}</th>
-              <th scope="col" className="min-w-[165px]">{localized(locale, 'Schedule', 'শিডিউল')}</th>
-              <th scope="col" className="w-36 text-right">{localized(locale, 'Debit (BDT)', 'ডেবিট (টাকা)')}</th>
-              <th scope="col" className="w-36 text-right">{localized(locale, 'Credit (BDT)', 'ক্রেডিট (টাকা)')}</th>
-              <th scope="col" className="min-w-[165px]">{localized(locale, 'Memo', 'মেমো')}</th>
-              <th scope="col" className="w-14 text-right">
+              <th scope="col" className="w-10 text-center">#</th>
+              <th scope="col" className="min-w-[230px]">{localized(locale, 'Account', 'হিসাব')}</th>
+              <th scope="col" className="w-36">{localized(locale, 'Schedule', 'শিডিউল')}</th>
+              <th scope="col" className="w-40">{localized(locale, 'Party / Item / Asset', 'পক্ষ / পণ্য / সম্পদ')}</th>
+              <th scope="col" className="w-32">{localized(locale, 'Ref / Due / Qty / Dep', 'রেফ / তারিখ / পরিমাণ')}</th>
+              <th scope="col" className="ql-sheet-num w-32">{localized(locale, 'Debit (BDT)', 'ডেবিট (টাকা)')}</th>
+              <th scope="col" className="ql-sheet-num w-32">{localized(locale, 'Credit (BDT)', 'ক্রেডিট (টাকা)')}</th>
+              <th scope="col" className="min-w-[140px]">{localized(locale, 'Memo', 'মেমো')}</th>
+              <th scope="col" className="w-12 text-center">
                 <span className="sr-only">{localized(locale, 'Actions', 'কার্যক্রম')}</span>
               </th>
             </tr>
@@ -350,189 +449,190 @@ function BatchEditor({
           <tbody>
             {lines.map((line, index) => {
               const lineNumLabel = formatCount(index + 1, numeralScript);
-              const nameFieldLabel =
-                line.scheduleType === 'FIXED_ASSET'
-                  ? localized(locale, 'Asset class', 'সম্পদের শ্রেণি')
-                  : line.scheduleType === 'ITEM'
-                    ? localized(locale, 'Item name', 'পণ্যের নাম')
-                    : localized(locale, 'Party name', 'পক্ষের নাম');
-
               return (
-                <Fragment key={line.key}>
-                  <tr className="align-top">
-                    <td className="ql-num pt-3 font-medium text-ql-ink-subtle">{lineNumLabel}</td>
-                    <td>
-                      <EntityCombobox
-                        options={accountOptions}
-                        value={line.accountId}
-                        onChange={(nextId) => setLine(line.key, 'accountId', nextId)}
-                        placeholder={localized(locale, 'Choose account…', 'হিসাব নির্বাচন করুন…')}
-                        emptyMessage={localized(locale, 'No matching active accounts', 'মিলে যাওয়া কোনো সক্রিয় হিসাব নেই')}
-                        disabled={busy}
-                        allowClear={!busy}
-                        ariaLabel={localized(locale, `Account for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর হিসাব`)}
-                      />
-                    </td>
-                    <td>
-                      <select
-                        className={SELECT_CLASS}
-                        value={line.scheduleType}
-                        onChange={(event) => setLine(line.key, 'scheduleType', event.target.value)}
-                        disabled={busy}
-                        aria-label={localized(locale, `Schedule type for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর শিডিউলের ধরন`)}
-                      >
-                        <option value="ACCOUNT">{localized(locale, 'Account balance', 'হিসাবের জের')}</option>
-                        <option value="PARTY">{localized(locale, 'Customer / supplier', 'গ্রাহক / সরবরাহকারী')}</option>
-                        <option value="ITEM">{localized(locale, 'Inventory item', 'ইনভেন্টরি পণ্য')}</option>
-                        <option value="FIXED_ASSET">{localized(locale, 'Fixed asset', 'স্থায়ী সম্পদ')}</option>
-                      </select>
-                    </td>
-                    <td>
+                <tr key={line.key}>
+                  <td className="ql-sheet-rownum">{lineNumLabel}</td>
+                  <td>
+                    <EntityCombobox
+                      compact
+                      options={accountOptions}
+                      value={line.accountId}
+                      onChange={(nextId) => setLine(line.key, 'accountId', nextId)}
+                      placeholder={localized(locale, 'Choose account…', 'হিসাব নির্বাচন করুন…')}
+                      emptyMessage={localized(locale, 'No matching active accounts', 'মিলে যাওয়া কোনো সক্রিয় হিসাব নেই')}
+                      disabled={busy}
+                      allowClear={!busy}
+                      data-sheet-row={index}
+                      data-sheet-col="account"
+                      onGridKeyDown={(e) => handleCellKeyDown(index, 'account', e)}
+                      ariaLabel={localized(locale, `Account for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর হিসাব`)}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      className="ql-sheet-select"
+                      value={line.scheduleType}
+                      onChange={(event) => setLine(line.key, 'scheduleType', event.target.value)}
+                      onKeyDown={(e) => handleCellKeyDown(index, 'scheduleType', e)}
+                      disabled={busy}
+                      data-sheet-row={index}
+                      data-sheet-col="scheduleType"
+                      aria-label={localized(locale, `Schedule type for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর শিডিউলের ধরন`)}
+                    >
+                      <option value="ACCOUNT">{localized(locale, 'Account', 'হিসাব')}</option>
+                      <option value="PARTY">{localized(locale, 'Party (AR/AP)', 'গ্রাহক / সরবরাহকারী')}</option>
+                      <option value="ITEM">{localized(locale, 'Inventory', 'ইনভেন্টরি পণ্য')}</option>
+                      <option value="FIXED_ASSET">{localized(locale, 'Fixed Asset', 'স্থায়ী সম্পদ')}</option>
+                    </select>
+                  </td>
+                  <td>
+                    {line.scheduleType === 'ACCOUNT' ? (
+                      <div className="px-2 text-[12px] text-ql-ink-subtle">—</div>
+                    ) : (
                       <input
-                        className={`${INPUT_CLASS} ql-num text-right`}
-                        value={line.debit}
-                        onChange={(event) => setAmount(line.key, 'debit', event.target.value)}
-                        inputMode="decimal"
-                        placeholder="0.00"
+                        className="ql-sheet-input"
+                        value={line.name}
+                        onChange={(e) => setLine(line.key, 'name', e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(index, 'name', e)}
+                        onPaste={(e) => handleCellPaste(index, 'name', e)}
                         disabled={busy}
-                        aria-label={localized(locale, `Debit (BDT) for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর ডেবিট (টাকা)`)}
+                        maxLength={200}
+                        placeholder={
+                          line.scheduleType === 'FIXED_ASSET'
+                            ? localized(locale, 'Asset class…', 'সম্পদ শ্রেণি…')
+                            : line.scheduleType === 'ITEM'
+                              ? localized(locale, 'Item name…', 'পণ্যের নাম…')
+                              : localized(locale, 'Party name…', 'পক্ষের নাম…')
+                        }
+                        data-sheet-row={index}
+                        data-sheet-col="name"
                       />
-                    </td>
-                    <td>
+                    )}
+                  </td>
+                  <td>
+                    {line.scheduleType === 'PARTY' ? (
                       <input
-                        className={`${INPUT_CLASS} ql-num text-right`}
-                        value={line.credit}
-                        onChange={(event) => setAmount(line.key, 'credit', event.target.value)}
-                        inputMode="decimal"
-                        placeholder="0.00"
+                        className="ql-sheet-input ql-num"
+                        type="date"
+                        value={line.dueDate}
+                        onChange={(e) => setLine(line.key, 'dueDate', e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(index, 'reference', e)}
                         disabled={busy}
-                        aria-label={localized(locale, `Credit (BDT) for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর ক্রেডিট (টাকা)`)}
+                        data-sheet-row={index}
+                        data-sheet-col="reference"
+                        title={localized(locale, 'Due date', 'নির্ধারিত তারিখ')}
                       />
-                    </td>
-                    <td>
+                    ) : line.scheduleType === 'ITEM' ? (
+                      <div className="flex divide-x divide-ql-border">
+                        <input
+                          className="ql-sheet-input ql-num w-1/2 text-right"
+                          value={line.quantity}
+                          onChange={(e) => setLine(line.key, 'quantity', e.target.value)}
+                          placeholder={localized(locale, 'Qty', 'সংখ্যা')}
+                          disabled={busy}
+                          data-sheet-row={index}
+                          data-sheet-col="reference"
+                        />
+                        <input
+                          className="ql-sheet-input ql-num w-1/2 text-right"
+                          value={line.unitCost}
+                          onChange={(e) => setLine(line.key, 'unitCost', e.target.value)}
+                          placeholder={localized(locale, 'Cost', 'দর')}
+                          disabled={busy}
+                        />
+                      </div>
+                    ) : line.scheduleType === 'FIXED_ASSET' ? (
+                      <div className="flex divide-x divide-ql-border">
+                        <input
+                          className="ql-sheet-input ql-num w-1/2 text-right"
+                          value={line.usefulLifeMonths}
+                          onChange={(e) => setLine(line.key, 'usefulLifeMonths', e.target.value)}
+                          placeholder={localized(locale, 'Mos', 'মাস')}
+                          disabled={busy}
+                          data-sheet-row={index}
+                          data-sheet-col="reference"
+                        />
+                        <input
+                          className="ql-sheet-input ql-num w-1/2 text-right"
+                          value={line.accumulatedDepreciation}
+                          onChange={(e) => setLine(line.key, 'accumulatedDepreciation', e.target.value)}
+                          placeholder={localized(locale, 'Dep', 'অবচয়')}
+                          disabled={busy}
+                        />
+                      </div>
+                    ) : (
                       <input
-                        className={INPUT_CLASS}
-                        value={line.memo}
-                        onChange={(event) => setLine(line.key, 'memo', event.target.value)}
-                        maxLength={500}
+                        className="ql-sheet-input"
+                        value={line.reference}
+                        onChange={(e) => setLine(line.key, 'reference', e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(index, 'reference', e)}
+                        placeholder={localized(locale, 'Ref…', 'রেফ…')}
                         disabled={busy}
-                        placeholder={localized(locale, 'Optional note', 'ঐচ্ছিক নোট')}
-                        aria-label={localized(locale, `Memo for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর মেমো`)}
+                        data-sheet-row={index}
+                        data-sheet-col="reference"
                       />
-                    </td>
-                    <td className="text-right">
-                      {!readOnly && lines.length > 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-ql-border bg-ql-surface text-ql-ink-muted transition hover:border-ql-danger/50 hover:text-ql-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-brand/40 sm:h-9 sm:w-9"
-                          aria-label={localized(locale, `Remove line ${lineNumLabel}`, `সারি ${lineNumLabel} মুছুন`)}
-                          title={localized(locale, 'Remove line', 'সারি মুছুন')}
-                        >
-                          <Trash2 size={15} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                  {line.scheduleType !== 'ACCOUNT' ? (
-                    <tr className="bg-ql-surface-muted/60">
-                      <td colSpan={7} className="border-t-0 px-4 py-3 sm:pl-12">
-                        <div className="grid gap-3 md:grid-cols-4">
-                          <Field label={nameFieldLabel} required>
-                            <input
-                              className={INPUT_CLASS}
-                              value={line.name}
-                              onChange={(event) => setLine(line.key, 'name', event.target.value)}
-                              disabled={busy}
-                              maxLength={200}
-                            />
-                          </Field>
-                          <Field label={localized(locale, 'Reference / document', 'সূত্র / নথি')}>
-                            <input
-                              className={INPUT_CLASS}
-                              value={line.reference}
-                              onChange={(event) => setLine(line.key, 'reference', event.target.value)}
-                              disabled={busy}
-                              maxLength={200}
-                            />
-                          </Field>
-                          {line.scheduleType === 'PARTY' ? (
-                            <Field label={localized(locale, 'Due date', 'নির্ধারিত তারিখ')}>
-                              <input
-                                className={`${INPUT_CLASS} ql-num`}
-                                type="date"
-                                value={line.dueDate}
-                                onChange={(event) => setLine(line.key, 'dueDate', event.target.value)}
-                                disabled={busy}
-                              />
-                            </Field>
-                          ) : null}
-                          {line.scheduleType === 'ITEM' ? (
-                            <>
-                              <Field label={localized(locale, 'Quantity', 'পরিমাণ')}>
-                                <input
-                                  className={`${INPUT_CLASS} ql-num`}
-                                  value={line.quantity}
-                                  onChange={(event) => setLine(line.key, 'quantity', event.target.value)}
-                                  inputMode="decimal"
-                                  disabled={busy}
-                                />
-                              </Field>
-                              <Field label={localized(locale, 'Unit cost (BDT)', 'একক মূল্য (টাকা)')}>
-                                <input
-                                  className={`${INPUT_CLASS} ql-num`}
-                                  value={line.unitCost}
-                                  onChange={(event) => setLine(line.key, 'unitCost', event.target.value)}
-                                  inputMode="decimal"
-                                  disabled={busy}
-                                />
-                              </Field>
-                            </>
-                          ) : null}
-                          {line.scheduleType === 'FIXED_ASSET' ? (
-                            <>
-                              <Field label={localized(locale, 'Useful life (months)', 'কার্যকর আয়ুষ্কাল (মাস)')}>
-                                <input
-                                  className={`${INPUT_CLASS} ql-num`}
-                                  value={line.usefulLifeMonths}
-                                  onChange={(event) => setLine(line.key, 'usefulLifeMonths', event.target.value)}
-                                  inputMode="numeric"
-                                  disabled={busy}
-                                />
-                              </Field>
-                              <Field label={localized(locale, 'Accumulated depreciation (BDT)', 'পুঞ্জীভূত অবচয় (টাকা)')}>
-                                <input
-                                  className={`${INPUT_CLASS} ql-num`}
-                                  value={line.accumulatedDepreciation}
-                                  onChange={(event) => setLine(line.key, 'accumulatedDepreciation', event.target.value)}
-                                  inputMode="decimal"
-                                  disabled={busy}
-                                />
-                              </Field>
-                            </>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  ) : null}
-                </Fragment>
+                    )}
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num text-right font-semibold"
+                      value={line.debit}
+                      onChange={(event) => setAmount(line.key, 'debit', event.target.value)}
+                      onKeyDown={(e) => handleCellKeyDown(index, 'debit', e)}
+                      onPaste={(e) => handleCellPaste(index, 'debit', e)}
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      disabled={busy}
+                      data-sheet-row={index}
+                      data-sheet-col="debit"
+                      aria-label={localized(locale, `Debit (BDT) for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর ডেবিট (টাকা)`)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num text-right font-semibold"
+                      value={line.credit}
+                      onChange={(event) => setAmount(line.key, 'credit', event.target.value)}
+                      onKeyDown={(e) => handleCellKeyDown(index, 'credit', e)}
+                      onPaste={(e) => handleCellPaste(index, 'credit', e)}
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      disabled={busy}
+                      data-sheet-row={index}
+                      data-sheet-col="credit"
+                      aria-label={localized(locale, `Credit (BDT) for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর ক্রেডিট (টাকা)`)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      value={line.memo}
+                      onChange={(event) => setLine(line.key, 'memo', event.target.value)}
+                      onKeyDown={(e) => handleCellKeyDown(index, 'memo', e)}
+                      onPaste={(e) => handleCellPaste(index, 'memo', e)}
+                      maxLength={500}
+                      disabled={busy}
+                      placeholder={localized(locale, 'Note…', 'নোট…')}
+                      data-sheet-row={index}
+                      data-sheet-col="memo"
+                      aria-label={localized(locale, `Memo for line ${lineNumLabel}`, `সারি ${lineNumLabel}-এর মেমো`)}
+                    />
+                  </td>
+                  <td className="ql-sheet-no-ring text-center">
+                    {!readOnly ? (
+                      <SheetRemoveButton
+                        disabled={lines.length <= 1}
+                        onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}
+                        label={localized(locale, `Remove line ${lineNumLabel}`, `সারি ${lineNumLabel} মুছুন`)}
+                      />
+                    ) : null}
+                  </td>
+                </tr>
               );
             })}
           </tbody>
         </table>
-      </DataTableContainer>
-
-      {!readOnly ? (
-        <button
-          type="button"
-          onClick={() => setLines((current) => [...current, blankLine()])}
-          disabled={saving || submitting}
-          className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
-        >
-          <Plus size={15} aria-hidden="true" />
-          {localized(locale, 'Add line', 'সারি যোগ করুন')}
-        </button>
-      ) : null}
+      </SpreadsheetGrid>
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
         <dl className="flex flex-wrap gap-x-6 gap-y-2 text-[13px]">

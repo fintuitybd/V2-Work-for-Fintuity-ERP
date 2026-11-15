@@ -16,7 +16,13 @@ import {
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
+import { autoAllocateFifo, normalizeNumericPaste } from '../../core/automation/entryAutomation';
+import { bdtToPoisha } from '../../core/money';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import type { PurchaseRefs } from './purchasesRefs';
 import { EmptyState, SectionCard, formatDate, newKey } from './purchasesUi';
@@ -144,6 +150,39 @@ export function PaymentsPanel({
     setPreview(null);
     setCashAmount('');
   }, [partyId, paymentDate, allocationAmounts]);
+
+  const [fifoBudgetBdt, setFifoBudgetBdt] = useState('');
+
+  const formatPoishaInput = (poisha: bigint): string => {
+    const whole = poisha / 100n;
+    const rem = poisha % 100n;
+    return `${whole}.${rem.toString().padStart(2, '0')}`;
+  };
+
+  const handleAutoAllocateFifo = (budgetOverrideBdt?: string) => {
+    if (openBills.length === 0) return;
+    const rawBudget = (budgetOverrideBdt ?? fifoBudgetBdt).trim();
+    const budgetPoisha = rawBudget ? bdtToPoisha(rawBudget) : null;
+    const sorted = [...openBills].sort(
+      (a, b) => a.dueDate.localeCompare(b.dueDate) || a.docDate.localeCompare(b.docDate),
+    );
+    const allocatedMap = autoAllocateFifo(
+      sorted.map((bill) => ({ id: bill.documentId, outstandingPoisha: bill.outstandingPoisha })),
+      budgetPoisha && budgetPoisha > 0n ? budgetPoisha : null,
+    );
+    const next: Record<string, string> = {};
+    for (const bill of openBills) {
+      const alloc = allocatedMap[bill.documentId] ?? 0n;
+      if (alloc > 0n) {
+        next[bill.documentId] = formatPoishaInput(alloc);
+      }
+    }
+    setAllocationAmounts(next);
+  };
+
+  const billAllocNav = useSpreadsheetNavigation({
+    rowCount: openBills.length,
+  });
 
   const selectedAllocations = () =>
     Object.entries(allocationAmounts)
@@ -783,46 +822,101 @@ export function PaymentsPanel({
         ) : null}
 
         {openBills.length > 0 ? (
-          <div className="mt-4">
-            <DataTableContainer>
-              <table className="ql-table w-full min-w-[850px] text-left text-[13px]">
-                <caption className="sr-only">{localized(locale, 'Open supplier bills for allocation', 'পরিশোধ বরাদ্দের জন্য বকেয়া বিল')}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{localized(locale, 'Bill', 'বিল')}</th>
-                    <th scope="col">{localized(locale, 'Due', 'পরিশোধের শেষ তারিখ')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'Outstanding', 'বকেয়া')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'Est. withholding', 'আনুমানিক উৎসে কর')}</th>
-                    <th scope="col">{localized(locale, 'Allocate BDT', 'বরাদ্দ (টাকা)')}</th>
+          <SpreadsheetGrid
+            locale={locale}
+            containerRef={billAllocNav.containerRef}
+            className="mt-4"
+            title={localized(locale, 'Bill Allocation Sheet (Oldest Due First)', 'বিল বরাদ্দ শিট (প্রাচীন বকেয়া আগে)')}
+            pasteHint={localized(
+              locale,
+              'Enter a budget and click Auto-Allocate FIFO, or click Fill per row · Arrow Up/Down navigates',
+              'বাজেট লিখে স্বয়ংক্রিয় এফআইএফও দিন বা সারি অনুযায়ী পূর্ণ চাপুন · Arrow Up/Down নেভিগেট করে',
+            )}
+            toolbarRight={
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={fifoBudgetBdt}
+                  onChange={(e) => setFifoBudgetBdt(normalizeNumericPaste(e.target.value))}
+                  placeholder={localized(locale, 'Target budget BDT (optional)', 'টার্গেট টাকা (ঐচ্ছিক)')}
+                  className="ql-input ql-num min-h-8 w-44 text-[12px]"
+                  aria-label={localized(locale, 'Target FIFO budget in BDT', 'টার্গেট বাজেট')}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAutoAllocateFifo()}
+                  className="ql-btn ql-btn-secondary ql-btn-sm"
+                >
+                  {fifoBudgetBdt.trim()
+                    ? localized(locale, 'Auto-Allocate FIFO', 'স্বয়ংক্রিয় এফআইএফও বরাদ্দ')
+                    : localized(locale, 'Fill All Open Bills', 'সকল বকেয়া পূর্ণ করুন')}
+                </button>
+              </div>
+            }
+          >
+            <table className="ql-sheet w-full min-w-[880px] text-left text-[13px]">
+              <caption className="sr-only">{localized(locale, 'Open supplier bills for allocation', 'পরিশোধ বরাদ্দের জন্য বকেয়া বিল')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="w-9 text-center">#</th>
+                  <th scope="col">{localized(locale, 'Bill', 'বিল')}</th>
+                  <th scope="col" className="w-28">{localized(locale, 'Due', 'পরিশোধের শেষ তারিখ')}</th>
+                  <th scope="col" className="w-32 text-right">{localized(locale, 'Outstanding', 'বকেয়া')}</th>
+                  <th scope="col" className="w-36 text-right">{localized(locale, 'Est. withholding', 'আনুমানিক উৎসে কর')}</th>
+                  <th scope="col" className="w-40 text-right">{localized(locale, 'Allocate BDT', 'বরাদ্দ (টাকা)')}</th>
+                  <th scope="col" className="w-20 text-center">{localized(locale, 'Quick', 'দ্রুত')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {openBills.map((bill, idx) => (
+                  <tr key={bill.documentId}>
+                    <td className="ql-sheet-rownum">{idx + 1}</td>
+                    <td className="ql-sheet-cell-pad">
+                      <p className="ql-num font-semibold text-ql-ink">{bill.documentNo ?? '—'}</p>
+                      <p className="text-[12px] text-ql-ink-muted">{bill.supplierInvoiceNo} · {humanizeEnumLabel(bill.docType, locale)}</p>
+                    </td>
+                    <td className="ql-sheet-cell-pad text-ql-ink-muted">{formatDate(bill.dueDate)}</td>
+                    <td className="ql-sheet-cell-pad ql-num text-right font-medium text-ql-ink">{bill.outstandingBdt}</td>
+                    <td className="ql-sheet-cell-pad ql-num text-right text-ql-ink-muted">{bill.expectedWithholdingBdt}</td>
+                    <td>
+                      <input
+                        className="ql-sheet-input ql-num text-right"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        data-sheet-row={idx}
+                        data-sheet-col="alloc"
+                        onKeyDown={(e) => billAllocNav.handleCellKeyDown(idx, 'alloc', e)}
+                        aria-label={`${localized(locale, 'Allocate BDT for', 'বরাদ্দ করুন')} ${bill.documentNo ?? bill.supplierInvoiceNo}`}
+                        value={allocationAmounts[bill.documentId] ?? ''}
+                        onChange={(event) =>
+                          setAllocationAmounts((current) => ({
+                            ...current,
+                            [bill.documentId]: normalizeNumericPaste(event.target.value),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="text-center">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAllocationAmounts((current) => ({
+                            ...current,
+                            [bill.documentId]: bill.outstandingBdt,
+                          }))
+                        }
+                        className="ql-btn ql-btn-ghost px-2 py-1 text-[12px]"
+                        title={localized(locale, 'Fill full open bill amount', 'সম্পূর্ণ বকেয়া বসান')}
+                      >
+                        {localized(locale, 'Fill', 'পূর্ণ')}
+                      </button>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {openBills.map((bill) => (
-                    <tr key={bill.documentId}>
-                      <td>
-                        <p className="font-mono font-medium text-ql-ink">{bill.documentNo ?? '—'}</p>
-                        <p className="text-[12px] text-ql-ink-muted">{bill.supplierInvoiceNo} · {humanizeEnumLabel(bill.docType, locale)}</p>
-                      </td>
-                      <td className="text-ql-ink-muted">{formatDate(bill.dueDate)}</td>
-                      <td className="ql-num text-right">{bill.outstandingBdt}</td>
-                      <td className="ql-num text-right text-ql-ink-muted">{bill.expectedWithholdingBdt}</td>
-                      <td className="w-[180px]">
-                        <input
-                          className={INPUT_CLASS}
-                          inputMode="decimal"
-                          aria-label={`${localized(locale, 'Allocate BDT for', 'বরাদ্দ করুন')} ${bill.documentNo ?? bill.supplierInvoiceNo}`}
-                          value={allocationAmounts[bill.documentId] ?? ''}
-                          onChange={(event) =>
-                            setAllocationAmounts((current) => ({ ...current, [bill.documentId]: event.target.value }))
-                          }
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </DataTableContainer>
-          </div>
+                ))}
+              </tbody>
+            </table>
+          </SpreadsheetGrid>
         ) : null}
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -852,7 +946,7 @@ export function PaymentsPanel({
                     </span>
                   ) : null;
                 })()}
-                <span className="ql-badge ql-badge-neutral font-mono text-[12px]">
+                <span className="ql-badge ql-badge-neutral ql-num text-[12px]">
                   {localized(locale, 'Economic Code: 1/1141/0010/0311', 'অর্থনৈতিক কোড: 1/1141/0010/0311')}
                 </span>
               </div>

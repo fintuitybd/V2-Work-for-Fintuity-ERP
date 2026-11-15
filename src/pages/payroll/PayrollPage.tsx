@@ -34,6 +34,7 @@ import {
 import { formatPoisha } from '../../core/money';
 import { Dialog } from '../../components/ui/Dialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { useSpreadsheetNavigation } from '../../components/ui/SpreadsheetGrid';
 import { PageHeader } from '../../shell/PageHeader';
 import { ErrorBanner } from '../setup/setupUi';
 import {
@@ -289,6 +290,10 @@ export default function PayrollPage() {
       isBalanced,
     };
   }, [composerLines]);
+
+  const salarySheetNav = useSpreadsheetNavigation({
+    rowCount: composerLines.length,
+  });
 
   // Handlers
   const handleSaveDraft = async () => {
@@ -1061,6 +1066,7 @@ export default function PayrollPage() {
           </div>
 
           {/* 3. High-Density Monthly Payroll Register Table */}
+          <div ref={salarySheetNav.containerRef}>
           <DataTableContainer
             header={
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1068,7 +1074,7 @@ export default function PayrollPage() {
                   {L('Monthly Salary Register & Adjustments', 'মাসিক বেতন রেজিস্টার ও সমন্বয়')}
                 </h2>
                 <span className="ql-num text-[12px] text-ql-ink-muted">
-                  {composerLines.length} {L('Workers Registered', 'জন কর্মী')} · {STANDARD_HOURS} {L('Monthly Statutory Hours', 'বিধিবদ্ধ ঘণ্টা')}
+                  {composerLines.length} {L('Workers Registered', 'জন কর্মী')} · {STANDARD_HOURS} {L('Monthly Statutory Hours', 'বিধিবদ্ধ ঘণ্টা')} · {L('Arrow Up/Down navigates OT & TDS', 'Arrow Up/Down দিয়ে ওটি ও টিডিএস সম্পাদনা করুন')}
                 </span>
               </div>
             }
@@ -1102,7 +1108,7 @@ export default function PayrollPage() {
                     </td>
                   </tr>
                 ) : (
-                  composerLines.map((line) => {
+                  composerLines.map((line, empIdx) => {
                     const emp = line.employee;
                     const classInfo = WORKER_CLASS_LABELS[emp.workerClassification];
                     const ChannelIcon = CHANNEL_ICONS[emp.paymentChannel];
@@ -1111,7 +1117,7 @@ export default function PayrollPage() {
                       <tr key={emp.id}>
                         <td>
                           <div className="font-semibold text-ql-ink">{emp.nameEn}</div>
-                          <div className="font-mono text-[12px] text-ql-ink-muted">
+                          <div className="ql-num text-[12px] text-ql-ink-muted">
                             {emp.employeeCode} {emp.etin ? `· TIN: ${emp.etin}` : ''}
                           </div>
                         </td>
@@ -1141,6 +1147,9 @@ export default function PayrollPage() {
                               const scaled = Math.round(val * 100);
                               setOtHoursMap((prev) => ({ ...prev, [emp.id]: scaled }));
                             }}
+                            data-sheet-row={empIdx}
+                            data-sheet-col="ot"
+                            onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'ot', e)}
                             className="ql-input ql-num w-20 py-1 px-2 text-right text-[13px]"
                           />
                         </td>
@@ -1177,6 +1186,9 @@ export default function PayrollPage() {
                               const poisha = (BigInt(Math.round(val * 100))).toString();
                               setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
                             }}
+                            data-sheet-row={empIdx}
+                            data-sheet-col="tds"
+                            onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'tds', e)}
                             className="ql-input ql-num w-24 py-1 px-2 text-right text-[13px] text-ql-danger"
                           />
                         </td>
@@ -1239,8 +1251,7 @@ export default function PayrollPage() {
               </tfoot>
             </table>
           </DataTableContainer>
-
-          {/* 4. Payout Channels, Salary TDS & WPPF Summary */}
+          </div>
           <div className="ql-card ql-card-pad grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
               <h3 className="text-[13px] font-semibold text-ql-ink">

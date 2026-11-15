@@ -6,6 +6,7 @@ import { withTransaction } from '../db/transaction.ts';
 import { isValidIsoDate } from '../company/dates.ts';
 import { digitsOnly, isValidBinDigits, isValidTinDigits, QUANTITY_SCALE } from '../master/constants.ts';
 import { divideRoundHalfUp } from '../inventory/quantity.ts';
+import { getStoredTaxRateOverrides, type StoredTaxRateOverrides } from '../company/taxRateService.ts';
 import { PURCHASE_TAX_PACK, type PurchaseTdsNature } from './taxPack.generated.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -128,7 +129,7 @@ export interface PurchaseTaxPolicyDto {
   requiresProfessionalReview: true;
 }
 
-function vatCategory(category: string) {
+function vatCategory(category: string, overrides?: StoredTaxRateOverrides | null) {
   if (!(category in PURCHASE_TAX_PACK.vatCategories)) {
     throw new AppError(
       400,
@@ -136,19 +137,43 @@ function vatCategory(category: string) {
       `Tax category ${category} is not part of the configured purchase rule pack.`,
     );
   }
-  return PURCHASE_TAX_PACK.vatCategories[category as keyof typeof PURCHASE_TAX_PACK.vatCategories];
+  const base = PURCHASE_TAX_PACK.vatCategories[category as keyof typeof PURCHASE_TAX_PACK.vatCategories];
+  const custom = overrides?.vatCategories?.[category];
+  if (!custom) return base;
+  return {
+    ...base,
+    rateBps: custom.rateBps,
+    citation: custom.citation ?? base.citation,
+    status: (custom.status ?? base.status) as typeof base.status,
+  };
 }
 
-function vdsCategory(category: string) {
+function vdsCategory(category: string, overrides?: StoredTaxRateOverrides | null) {
   if (!(category in PURCHASE_TAX_PACK.vdsRates)) return null;
-  return PURCHASE_TAX_PACK.vdsRates[category as keyof typeof PURCHASE_TAX_PACK.vdsRates];
+  const base = PURCHASE_TAX_PACK.vdsRates[category as keyof typeof PURCHASE_TAX_PACK.vdsRates];
+  const custom = overrides?.vdsRates?.[category];
+  if (!custom) return base;
+  return {
+    ...base,
+    rateBps: custom.rateBps,
+    citation: custom.citation ?? base.citation,
+    status: (custom.status ?? base.status) as typeof base.status,
+  };
 }
 
-function tdsNature(value: string) {
+function tdsNature(value: string, overrides?: StoredTaxRateOverrides | null) {
   if (!(value in PURCHASE_TAX_PACK.tdsRates)) {
     throw new AppError(400, 'PURCHASE_TDS_NATURE_INVALID', `TDS nature ${value} is not configured.`);
   }
-  return PURCHASE_TAX_PACK.tdsRates[value as PurchaseTdsNature];
+  const base = PURCHASE_TAX_PACK.tdsRates[value as PurchaseTdsNature];
+  const custom = overrides?.tdsRates?.[value];
+  if (!custom) return base;
+  return {
+    ...base,
+    rateBps: custom.rateBps,
+    citation: custom.citation ?? base.citation,
+    status: (custom.status ?? base.status) as typeof base.status,
+  };
 }
 
 function worstState(states: readonly PurchaseDecisionState[]): PurchaseDecisionState {
@@ -184,6 +209,7 @@ function applyRateBps(base: bigint, rateBps: number): bigint {
 export function calculatePurchaseTax(input: {
   facts: PurchaseTaxFacts;
   lines: readonly PurchaseTaxLineInput[];
+  overrides?: StoredTaxRateOverrides | null;
 }): PurchaseTaxDecision {
   const { facts } = input;
   if (!isValidIsoDate(facts.docDate)) {
@@ -218,7 +244,7 @@ export function calculatePurchaseTax(input: {
     warnings.push('The supplier Proof of Submission of Return (PSR under ITA 2023 s.264) is missing. The statutory TDS rate is upscaled by 50%.');
   }
 
-  const tdsConfig = tdsNature(facts.tdsNature);
+  const tdsConfig = tdsNature(facts.tdsNature, input.overrides);
   let tdsRateBps = 0;
   if (facts.tdsNature !== 'NONE') {
     if (!facts.isWithholdingEntity) {
@@ -242,7 +268,7 @@ export function calculatePurchaseTax(input: {
   const lines: PurchaseTaxLineDecision[] = [];
 
   const preliminary = input.lines.map((line, index) => {
-    const config = vatCategory(line.taxCategory);
+    const config = vatCategory(line.taxCategory, input.overrides);
     if (line.quantity <= 0n) {
       throw new AppError(400, 'PURCHASE_QUANTITY_INVALID', `Line ${index + 1} needs a positive quantity.`);
     }
@@ -332,7 +358,7 @@ export function calculatePurchaseTax(input: {
       }
     }
 
-    const vds = vdsCategory(line.taxCategory);
+    const vds = vdsCategory(line.taxCategory, input.overrides);
     const vdsRateBps = facts.vdsApplicable && facts.isWithholdingEntity && vds && vds.rateBps > 0 ? vds.rateBps : 0;
     const lineVds = applyRateBps(net, vdsRateBps);
     if (facts.vdsApplicable && facts.isWithholdingEntity && vdsRateBps === 0) {
@@ -617,17 +643,42 @@ export async function getPurchaseTaxPolicy(database: Queryable, companyId: strin
     const account = accounts.get(id);
     return { code: account?.code ?? '', name: account?.name_en ?? '' };
   };
+  const overrides = await getStoredTaxRateOverrides(database, companyId);
+  const applyOverrides = <T extends Record<string, Record<string, unknown>>>(
+    packMap: T,
+    overrideMap?: Record<string, { rateBps: number; citation: string | null; status: string }>,
+  ): T => {
+    if (!overrideMap) return packMap;
+    return Object.fromEntries(
+      Object.entries(packMap).map(([key, base]) => {
+        const custom = overrideMap[key];
+        if (!custom) return [key, base];
+        return [
+          key,
+          {
+            ...base,
+            rateBps: custom.rateBps,
+            citation: custom.citation ?? base.citation,
+            status: custom.status ?? base.status,
+          },
+        ];
+      }),
+    ) as unknown as T;
+  };
+  const vatCategories = applyOverrides(PURCHASE_TAX_PACK.vatCategories, overrides?.vatCategories);
+  const vdsRates = applyOverrides(PURCHASE_TAX_PACK.vdsRates, overrides?.vdsRates);
+  const tdsRates = applyOverrides(PURCHASE_TAX_PACK.tdsRates, overrides?.tdsRates);
   return {
     pack: {
-      version: PURCHASE_TAX_PACK.version,
-      titleEn: PURCHASE_TAX_PACK.titleEn,
+      version: overrides?.version ?? PURCHASE_TAX_PACK.version,
+      titleEn: overrides?.packTitle ?? PURCHASE_TAX_PACK.titleEn,
       publishedAt: PURCHASE_TAX_PACK.publishedAt,
-      effectiveFrom: PURCHASE_TAX_PACK.effectiveFrom,
+      effectiveFrom: overrides?.effectiveFrom ?? PURCHASE_TAX_PACK.effectiveFrom,
       reviewer: PURCHASE_TAX_PACK.reviewer,
       reviewerStatus: PURCHASE_TAX_PACK.reviewerStatus,
-      vatCategories: PURCHASE_TAX_PACK.vatCategories,
-      vdsRates: PURCHASE_TAX_PACK.vdsRates,
-      tdsRates: PURCHASE_TAX_PACK.tdsRates,
+      vatCategories,
+      vdsRates,
+      tdsRates,
     },
     approval: approval
       ? {

@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Plus, Save, Scale, Send, Trash2, UploadCloud } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Columns3, Save, Scale, Send, Sparkles, UploadCloud } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod, SetupAccount } from '../../setup/api';
 import { ledgerApi, type JournalDetail, type JournalInput } from '../../ledger/api';
 import { AccountCombobox } from '../../components/ui/AccountCombobox';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { SheetRemoveButton, SpreadsheetGrid, useSpreadsheetNavigation } from '../../components/ui/SpreadsheetGrid';
 import { BalanceBeamSvg, poishaToWords } from '../../components/ui/WorkstationVisuals';
+import { normalizeNumericPaste, suggestCodingFromDescription } from '../../core/automation/entryAutomation';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { dateToday, dateWithin, newIdempotencyKey, parseBdt, poishaToBdtString } from './ledgerUi';
 
@@ -101,6 +103,13 @@ export function JournalComposer({
   const [details, setDetails] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
   const [postKey] = useState(() => newIdempotencyKey());
+  const [showAnalysisCols, setShowAnalysisCols] = useState(() =>
+    Boolean(
+      initial?.lines.some(
+        (l) => l.partyReference || l.partyName || l.projectCode,
+      ),
+    ),
+  );
 
   const totals = useMemo(() => {
     let debit = 0n;
@@ -127,13 +136,109 @@ export function JournalComposer({
   }, [lines]);
 
   const setLine = <K extends keyof EditorLine>(key: string, field: K, value: EditorLine[K]): void => {
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, [field]: value } : line)));
+    setLines((current) =>
+      current.map((line) => {
+        if (line.key !== key) return line;
+        if (field === 'debit') {
+          const val = String(value);
+          const clean = val.includes('৳') || val.includes(',') ? normalizeNumericPaste(val) : val;
+          return { ...line, debit: clean, ...(clean.trim() && Number(clean) > 0 ? { credit: '' } : {}) };
+        }
+        if (field === 'credit') {
+          const val = String(value);
+          const clean = val.includes('৳') || val.includes(',') ? normalizeNumericPaste(val) : val;
+          return { ...line, credit: clean, ...(clean.trim() && Number(clean) > 0 ? { debit: '' } : {}) };
+        }
+        return { ...line, [field]: value };
+      }),
+    );
   };
 
-  const addLine = (): void => setLines((current) => [...current, blankLine()]);
+  const addLine = (count = 1): void =>
+    setLines((current) => [
+      ...current,
+      ...Array.from({ length: Math.min(count, Math.max(0, 2000 - current.length)) }, () => blankLine()),
+    ]);
   const removeLine = (key: string): void => {
     setLines((current) => (current.length <= 2 ? current : current.filter((line) => line.key !== key)));
   };
+
+  const narrationSuggestion = useMemo(
+    () => suggestCodingFromDescription(narration, activeAccounts, 'JOURNAL'),
+    [activeAccounts, narration],
+  );
+
+  const handlePasteJournalRows = (matrix: string[][], startRowIdx: number, startColKey: string) => {
+    const baseCols = showAnalysisCols
+      ? ['account', 'memo', 'costCenter', 'partyName', 'projectCode', 'debit', 'credit']
+      : ['account', 'memo', 'costCenter', 'debit', 'credit'];
+    const startCol = Math.max(0, baseCols.indexOf(startColKey));
+
+    setLines((current) => {
+      const next = [...current];
+      matrix.forEach((cells, rIdx) => {
+        const rowIdx = startRowIdx + rIdx;
+        while (next.length <= rowIdx && next.length < 2000) {
+          next.push(blankLine());
+        }
+        const target = next[rowIdx];
+        if (!target) return;
+        const copy = { ...target };
+
+        cells.forEach((rawCell, cIdx) => {
+          const col = baseCols[startCol + cIdx];
+          const val = rawCell.trim();
+          if (!col || !val) return;
+          if (col === 'account') {
+            const codeMatch = val.split(/[\s—-]+/)[0]?.trim().toLowerCase();
+            const matched =
+              activeAccounts.find((a) => a.code.toLowerCase() === codeMatch || a.code.toLowerCase() === val.toLowerCase()) ??
+              activeAccounts.find((a) => a.nameEn.toLowerCase().includes(val.toLowerCase()));
+            if (matched) copy.accountId = matched.id;
+          } else if (col === 'memo') {
+            copy.memo = val;
+          } else if (col === 'costCenter') {
+            copy.costCenter = val;
+          } else if (col === 'partyName') {
+            copy.partyName = val;
+          } else if (col === 'projectCode') {
+            copy.projectCode = val;
+          } else if (col === 'debit') {
+            const num = normalizeNumericPaste(val);
+            if (num) {
+              copy.debit = num;
+              if (Number(num) > 0) copy.credit = '';
+            }
+          } else if (col === 'credit') {
+            const num = normalizeNumericPaste(val);
+            if (num) {
+              copy.credit = num;
+              if (Number(num) > 0) copy.debit = '';
+            }
+          }
+        });
+        next[rowIdx] = copy;
+      });
+      return next;
+    });
+  };
+
+  const { containerRef: sheetContainerRef, handleCellKeyDown, handleCellPaste } = useSpreadsheetNavigation({
+    rowCount: lines.length,
+    onAddRow: lines.length < 2000 ? () => addLine(1) : undefined,
+    onPasteRows: handlePasteJournalRows,
+    onFillDownCell: (rowIdx, colKey) => {
+      if (rowIdx <= 0) return;
+      const above = lines[rowIdx - 1];
+      const current = lines[rowIdx];
+      if (!above || !current) return;
+      if (colKey === 'memo') setLine(current.key, 'memo', above.memo);
+      if (colKey === 'costCenter') setLine(current.key, 'costCenter', above.costCenter);
+      if (colKey === 'partyName') setLine(current.key, 'partyName', above.partyName);
+      if (colKey === 'projectCode') setLine(current.key, 'projectCode', above.projectCode);
+      if (colKey === 'account') setLine(current.key, 'accountId', above.accountId);
+    },
+  });
 
   const autoBalanceLastLine = (): void => {
     setLines((current) => {
@@ -161,8 +266,6 @@ export function JournalComposer({
     });
   };
 
-  const gridRef = useRef<HTMLDivElement | null>(null);
-
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent): void => {
       if (event.altKey && (event.key === 'b' || event.key === 'B')) {
@@ -176,49 +279,6 @@ export function JournalComposer({
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
-
-  const handleCellKeyDown = (
-    event: ReactKeyboardEvent<HTMLInputElement>,
-    rowIndex: number,
-    cellRole: 'debit' | 'credit',
-  ): void => {
-    const isLastRow = rowIndex === lines.length - 1;
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      if (cellRole === 'debit') {
-        const creditInput = gridRef.current?.querySelector<HTMLInputElement>(
-          `input[data-grid-cell="credit-${rowIndex}"]`,
-        );
-        creditInput?.focus();
-        return;
-      }
-      if (cellRole === 'credit') {
-        if (isLastRow && lines.length < 2000) {
-          addLine();
-          setTimeout(() => {
-            const nextDebit = gridRef.current?.querySelector<HTMLInputElement>(
-              `input[data-grid-cell="debit-${rowIndex + 1}"]`,
-            );
-            nextDebit?.focus();
-          }, 0);
-        } else {
-          const nextDebit = gridRef.current?.querySelector<HTMLInputElement>(
-            `input[data-grid-cell="debit-${rowIndex + 1}"]`,
-          );
-          nextDebit?.focus();
-        }
-      }
-    } else if (event.key === 'Tab' && !event.shiftKey && cellRole === 'credit' && isLastRow) {
-      const currentLine = lines[rowIndex];
-      if (
-        currentLine &&
-        (currentLine.accountId || currentLine.debit.trim() || currentLine.credit.trim()) &&
-        lines.length < 2000
-      ) {
-        addLine();
-      }
-    }
-  };
 
   const payload = (): JournalInput => ({
     date,
@@ -441,182 +501,244 @@ export function JournalComposer({
         </Field>
       </div>
 
-      <div className="mt-4">
-        <Field label={L('Narration', 'বিবরণ')} required>
-          <input
-            value={narration}
-            onChange={(event) => setNarration(event.target.value)}
-            className={INPUT_CLASS}
-            maxLength={500}
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <div className="min-w-[260px] flex-1">
+          <Field label={L('Narration', 'বিবরণ')} required>
+            <input
+              value={narration}
+              onChange={(event) => setNarration(event.target.value)}
+              className={INPUT_CLASS}
+              maxLength={500}
+              disabled={busy !== null}
+              placeholder={L('e.g. Office rent for November / Courier charges / Bank fee…', 'যেমন অফিস ভাড়া / কুরিয়ার / ব্যাংক চার্জ…')}
+            />
+          </Field>
+        </div>
+        {narrationSuggestion?.accountId ? (
+          <button
+            type="button"
             disabled={busy !== null}
-            placeholder={L('What is this journal for?', 'এই জার্নালটি কীসের জন্য?')}
-          />
-        </Field>
+            onClick={() => {
+              const firstEmpty = lines.find((l) => !l.accountId) ?? lines[0];
+              if (firstEmpty && narrationSuggestion.accountId) {
+                setLine(firstEmpty.key, 'accountId', narrationSuggestion.accountId);
+              }
+            }}
+            className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]"
+            title={locale === 'bn-BD' ? narrationSuggestion.reasonBn : narrationSuggestion.reasonEn}
+          >
+            <Sparkles size={14} className="text-ql-accent" aria-hidden="true" />
+            {L(
+              `Suggest GL ${narrationSuggestion.accountCode} (${narrationSuggestion.accountName})`,
+              `প্রস্তাবিত হিসাব ${narrationSuggestion.accountCode}`,
+            )}
+          </button>
+        ) : null}
       </div>
 
-      <div ref={gridRef} className="mt-5 space-y-2">
-        <div className="hidden gap-2 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ql-ink-subtle md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem]">
-          <span>{L('Account', 'হিসাব')}</span>
-          <span>{L('Cost Center / Dept', 'খরচ কেন্দ্র / বিভাগ')}</span>
-          <span>{L('Debit (BDT)', 'ডেবিট (টাকা)')}</span>
-          <span>{L('Credit (BDT)', 'ক্রেডিট (টাকা)')}</span>
-          <span className="sr-only">{L('Remove', 'সরান')}</span>
-        </div>
-        {lines.map((line, index) => (
-          <div key={line.key} className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
-            <div className="grid gap-2 md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem] md:items-start">
-              <div className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
-                  {L('Account', 'হিসাব')} {index + 1}
-                </span>
-                <AccountCombobox
-                  accounts={activeAccounts}
-                  value={line.accountId}
-                  onChange={(accountId) => setLine(line.key, 'accountId', accountId)}
-                  placeholder={L('Search code or account name…', 'কোড বা হিসাবের নাম খুঁজুন…')}
-                  disabled={busy !== null}
-                  ariaLabel={`${L('Account', 'হিসাব')} ${index + 1}`}
-                />
-              </div>
-              <label className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
-                  {L('Cost Center / Dept', 'খরচ কেন্দ্র / বিভাগ')} {index + 1}
-                </span>
-                <input
-                  value={line.costCenter}
-                  onChange={(event) => setLine(line.key, 'costCenter', event.target.value)}
-                  className={`${INPUT_CLASS} font-mono`}
-                  maxLength={120}
-                  disabled={busy !== null}
-                  placeholder={L('CC-HQ / DEPT', 'CC-HQ / বিভাগ')}
-                  data-testid={`journal-line-cost-center-${index}`}
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
-                  {L('Debit', 'ডেবিট')} {index + 1}
-                </span>
-                <input
-                  inputMode="decimal"
-                  data-grid-cell={`debit-${index}`}
-                  value={line.debit}
-                  onChange={(event) => setLine(line.key, 'debit', event.target.value)}
-                  onKeyDown={(event) => handleCellKeyDown(event, index, 'debit')}
-                  className={`${INPUT_CLASS} ql-num text-right`}
-                  placeholder="0.00"
-                  disabled={busy !== null}
-                  autoComplete="off"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
-                  {L('Credit', 'ক্রেডিট')} {index + 1}
-                </span>
-                <input
-                  inputMode="decimal"
-                  data-grid-cell={`credit-${index}`}
-                  value={line.credit}
-                  onChange={(event) => setLine(line.key, 'credit', event.target.value)}
-                  onKeyDown={(event) => handleCellKeyDown(event, index, 'credit')}
-                  className={`${INPUT_CLASS} ql-num text-right`}
-                  placeholder="0.00"
-                  disabled={busy !== null}
-                  autoComplete="off"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => removeLine(line.key)}
-                disabled={lines.length <= 2 || busy !== null}
-                className="mt-5 grid h-11 w-11 place-items-center rounded-lg border border-ql-border text-ql-ink-subtle transition hover:border-ql-danger hover:text-ql-danger disabled:cursor-not-allowed disabled:opacity-40 md:mt-0"
-                aria-label={`${L('Remove line', 'লাইন সরান')} ${index + 1}`}
-              >
-                <Trash2 size={15} />
-              </button>
-            </div>
-            <details className="mt-2">
-              <summary className="cursor-pointer text-[12px] font-semibold text-ql-accent">
-                {L('Analysis: party, cost centre, project, memo', 'বিশ্লেষণ: পক্ষ, খরচ কেন্দ্র, প্রকল্প, মেমো')}
-              </summary>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="block text-[12px] font-medium text-ql-ink-muted">
-                  {L('Party reference', 'পক্ষের রেফারেন্স')}
-                  <input
-                    value={line.partyReference}
-                    onChange={(event) => setLine(line.key, 'partyReference', event.target.value)}
-                    className={`${INPUT_CLASS} mt-1`}
-                    maxLength={200}
+      <SpreadsheetGrid
+        className="mt-5"
+        containerRef={sheetContainerRef}
+        locale={locale}
+        title={L('Journal Entry Sheet', 'জার্নাল এন্ট্রি স্প্রেডশিট')}
+        subtitle={L('Type or paste lines directly from Excel', 'সরাসরি টাইপ করুন বা এক্সেল থেকে পেস্ট করুন')}
+        onAddRow={busy === null && lines.length < 2000 ? () => addLine(1) : undefined}
+        onAddMultipleRows={busy === null && lines.length < 1995 ? (n) => addLine(n) : undefined}
+        toolbarRight={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAnalysisCols((v) => !v)}
+              className={`ql-btn px-2.5 py-1.5 text-[12.5px] ${showAnalysisCols ? 'ql-btn-primary' : 'ql-btn-secondary'}`}
+            >
+              <Columns3 size={13} aria-hidden="true" />
+              {showAnalysisCols ? L('Hide Analysis Cols', 'বিশ্লেষণ কলাম লুকান') : L('+ Party / Project Cols', '+ পক্ষ / প্রকল্প কলাম')}
+            </button>
+            <button
+              type="button"
+              onClick={autoBalanceLastLine}
+              disabled={busy !== null || lines.length < 2}
+              className="ql-btn ql-btn-secondary px-2.5 py-1.5 text-[12.5px]"
+              title={L('Auto-fill the final line to balance Debits and Credits (Alt+B)', 'ডেবিট ও ক্রেডিট সমান করতে শেষ লাইনটি পূরণ করুন (Alt+B)')}
+            >
+              <Scale size={13} aria-hidden="true" />
+              {L('Auto-balance (Alt+B)', 'অটো-ব্যালেন্স (Alt+B)')}
+            </button>
+          </div>
+        }
+      >
+        <table className="ql-sheet min-w-[820px]">
+          <caption className="sr-only">{L('Journal entry spreadsheet lines', 'জার্নাল এন্ট্রি স্প্রেডশিট সারি')}</caption>
+          <thead>
+            <tr>
+              <th scope="col" className="w-10 text-center">#</th>
+              <th scope="col" className="min-w-[260px]">{L('Account', 'হিসাব')}</th>
+              <th scope="col" className="min-w-[170px]">{L('Line Memo', 'লাইনের মেমো')}</th>
+              <th scope="col" className="w-32">{L('Cost Center', 'খরচ কেন্দ্র')}</th>
+              {showAnalysisCols ? (
+                <>
+                  <th scope="col" className="w-36">{L('Party Name', 'পক্ষের নাম')}</th>
+                  <th scope="col" className="w-28">{L('Party Ref', 'পক্ষ রেফ')}</th>
+                  <th scope="col" className="w-28">{L('Project', 'প্রকল্প')}</th>
+                </>
+              ) : null}
+              <th scope="col" className="ql-sheet-num w-36">{L('Debit (BDT)', 'ডেবিট (টাকা)')}</th>
+              <th scope="col" className="ql-sheet-num w-36">{L('Credit (BDT)', 'ক্রেডিট (টাকা)')}</th>
+              <th scope="col" className="w-12 text-center">
+                <span className="sr-only">{L('Remove', 'সরান')}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((line, index) => (
+              <tr key={line.key}>
+                <td className="ql-sheet-rownum">{index + 1}</td>
+                <td>
+                  <AccountCombobox
+                    compact
+                    accounts={activeAccounts}
+                    value={line.accountId}
+                    onChange={(accountId) => setLine(line.key, 'accountId', accountId)}
+                    placeholder={L('Code or account name…', 'কোড বা হিসাবের নাম…')}
                     disabled={busy !== null}
+                    ariaLabel={`${L('Account', 'হিসাব')} ${index + 1}`}
+                    data-sheet-row={index}
+                    data-sheet-col="account"
+                    onGridKeyDown={(e) => handleCellKeyDown(index, 'account', e)}
                   />
-                </label>
-                <label className="block text-[12px] font-medium text-ql-ink-muted">
-                  {L('Party name', 'পক্ষের নাম')}
+                </td>
+                <td>
                   <input
-                    value={line.partyName}
-                    onChange={(event) => setLine(line.key, 'partyName', event.target.value)}
-                    className={`${INPUT_CLASS} mt-1`}
-                    maxLength={200}
+                    value={line.memo}
+                    onChange={(e) => setLine(line.key, 'memo', e.target.value)}
+                    onKeyDown={(e) => handleCellKeyDown(index, 'memo', e)}
+                    onPaste={(e) => handleCellPaste(index, 'memo', e)}
+                    className="ql-sheet-input"
+                    maxLength={500}
                     disabled={busy !== null}
+                    placeholder={L('Line detail…', 'বিবরণ…')}
+                    data-sheet-row={index}
+                    data-sheet-col="memo"
+                    aria-label={`${L('Memo', 'মেমো')} ${index + 1}`}
                   />
-                </label>
-                <label className="block text-[12px] font-medium text-ql-ink-muted">
-                  {L('Cost centre', 'খরচ কেন্দ্র')}
+                </td>
+                <td>
                   <input
                     value={line.costCenter}
-                    onChange={(event) => setLine(line.key, 'costCenter', event.target.value)}
-                    className={`${INPUT_CLASS} mt-1`}
+                    onChange={(e) => setLine(line.key, 'costCenter', e.target.value)}
+                    onKeyDown={(e) => handleCellKeyDown(index, 'costCenter', e)}
+                    onPaste={(e) => handleCellPaste(index, 'costCenter', e)}
+                    className="ql-sheet-input"
                     maxLength={120}
                     disabled={busy !== null}
+                    placeholder="CC-HQ"
+                    data-sheet-row={index}
+                    data-sheet-col="costCenter"
+                    data-testid={`journal-line-cost-center-${index}`}
+                    aria-label={`${L('Cost Center', 'খরচ কেন্দ্র')} ${index + 1}`}
                   />
-                </label>
-                <label className="block text-[12px] font-medium text-ql-ink-muted">
-                  {L('Project', 'প্রকল্প')}
+                </td>
+                {showAnalysisCols ? (
+                  <>
+                    <td>
+                      <input
+                        value={line.partyName}
+                        onChange={(e) => setLine(line.key, 'partyName', e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(index, 'partyName', e)}
+                        onPaste={(e) => handleCellPaste(index, 'partyName', e)}
+                        className="ql-sheet-input"
+                        maxLength={200}
+                        disabled={busy !== null}
+                        placeholder={L('Party…', 'পক্ষ…')}
+                        data-sheet-row={index}
+                        data-sheet-col="partyName"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        value={line.partyReference}
+                        onChange={(e) => setLine(line.key, 'partyReference', e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(index, 'partyReference', e)}
+                        className="ql-sheet-input"
+                        maxLength={200}
+                        disabled={busy !== null}
+                        placeholder={L('Ref…', 'রেফ…')}
+                        data-sheet-row={index}
+                        data-sheet-col="partyReference"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        value={line.projectCode}
+                        onChange={(e) => setLine(line.key, 'projectCode', e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(index, 'projectCode', e)}
+                        onPaste={(e) => handleCellPaste(index, 'projectCode', e)}
+                        className="ql-sheet-input"
+                        maxLength={120}
+                        disabled={busy !== null}
+                        placeholder="PRJ"
+                        data-sheet-row={index}
+                        data-sheet-col="projectCode"
+                      />
+                    </td>
+                  </>
+                ) : null}
+                <td>
                   <input
-                    value={line.projectCode}
-                    onChange={(event) => setLine(line.key, 'projectCode', event.target.value)}
-                    className={`${INPUT_CLASS} mt-1`}
-                    maxLength={120}
+                    inputMode="decimal"
+                    data-sheet-row={index}
+                    data-sheet-col="debit"
+                    data-grid-cell={`debit-${index}`}
+                    value={line.debit}
+                    onChange={(e) => setLine(line.key, 'debit', e.target.value)}
+                    onKeyDown={(e) => handleCellKeyDown(index, 'debit', e)}
+                    onPaste={(e) => handleCellPaste(index, 'debit', e)}
+                    className="ql-sheet-input ql-num text-right font-semibold"
+                    placeholder="0.00"
                     disabled={busy !== null}
+                    autoComplete="off"
+                    aria-label={`${L('Debit', 'ডেবিট')} ${index + 1}`}
                   />
-                </label>
-              </div>
-              <label className="mt-2 block text-[12px] font-medium text-ql-ink-muted">
-                {L('Line memo', 'লাইনের মেমো')}
-                <input
-                  value={line.memo}
-                  onChange={(event) => setLine(line.key, 'memo', event.target.value)}
-                  className={`${INPUT_CLASS} mt-1`}
-                  maxLength={500}
-                  disabled={busy !== null}
-                />
-              </label>
-            </details>
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={addLine}
-          disabled={busy !== null || lines.length >= 2000}
-          className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
-          title={L('Append a new journal line (Alt+Enter)', 'নতুন জার্নাল লাইন যোগ করুন (Alt+Enter)')}
-        >
-          <Plus size={14} /> {L('Add line', 'লাইন যোগ করুন')}
-          <kbd className="ql-kbd ml-1">Alt+Enter</kbd>
-        </button>
-        <button
-          type="button"
-          onClick={autoBalanceLastLine}
-          disabled={busy !== null || lines.length < 2}
-          className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
-          title={L('Auto-fill the final line to balance Debits and Credits (Alt+B)', 'ডেবিট ও ক্রেডিট সমান করতে শেষ লাইনটি স্বয়ংক্রিয়ভাবে পূরণ করুন (Alt+B)')}
-        >
-          <Scale size={14} /> {L('Auto-balance last line', 'শেষ লাইন স্বয়ংক্রিয় ব্যালেন্স')}
-          <kbd className="ql-kbd ml-1">Alt+B</kbd>
-        </button>
-      </div>
+                </td>
+                <td>
+                  <input
+                    inputMode="decimal"
+                    data-sheet-row={index}
+                    data-sheet-col="credit"
+                    data-grid-cell={`credit-${index}`}
+                    value={line.credit}
+                    onChange={(e) => setLine(line.key, 'credit', e.target.value)}
+                    onKeyDown={(e) => handleCellKeyDown(index, 'credit', e)}
+                    onPaste={(e) => handleCellPaste(index, 'credit', e)}
+                    className="ql-sheet-input ql-num text-right font-semibold"
+                    placeholder="0.00"
+                    disabled={busy !== null}
+                    autoComplete="off"
+                    aria-label={`${L('Credit', 'ক্রেডিট')} ${index + 1}`}
+                  />
+                </td>
+                <td className="ql-sheet-no-ring text-center">
+                  <SheetRemoveButton
+                    onClick={() => removeLine(line.key)}
+                    disabled={lines.length <= 2 || busy !== null}
+                    label={`${L('Remove line', 'লাইন সরান')} ${index + 1}`}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colSpan={showAnalysisCols ? 7 : 4} className="text-right text-ql-ink-muted">
+                {L('Totals', 'মোট')}
+              </td>
+              <td className="text-right">{poishaToBdtString(totals.debit)}</td>
+              <td className="text-right">{poishaToBdtString(totals.credit)}</td>
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+      </SpreadsheetGrid>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <div className="space-y-3 rounded-xl border border-ql-border bg-ql-surface-muted p-4 text-[13px]">

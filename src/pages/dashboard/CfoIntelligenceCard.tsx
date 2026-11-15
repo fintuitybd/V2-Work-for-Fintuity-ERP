@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, Scale, TrendingUp } from 'lucide-react';
+import { ArrowRight, BarChart3, Scale, TrendingUp } from 'lucide-react';
 import type { BalanceSheetReport, ProfitAndLossReport } from '../../reports/api';
 import type { OverdueSummary, CashPosition } from './dashboardData';
 
@@ -69,24 +69,25 @@ export function CfoIntelligenceCard({
   return (
     <section
       aria-labelledby="cfo-intelligence-heading"
-      className="ql-card overflow-hidden"
+      className="ql-apple-card overflow-hidden p-5 sm:p-6"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 sm:px-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
+          <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold tracking-tight text-ql-accent">
+            <BarChart3 size={13} aria-hidden="true" />
+            {L('CFO & CFA Financial Intelligence', 'সিএফও ও সিএফএ আর্থিক বিশ্লেষণ')}
+          </p>
           <h2
             id="cfo-intelligence-heading"
-            className="text-[18px] font-bold tracking-[-0.025em] text-ql-ink"
+            className="mt-0.5 text-[18px] font-bold tracking-[-0.025em] text-ql-ink"
           >
             {L('Profitability margins, DuPont ROE & liquidity ratios', 'মুনাফার হার, ডুপন্ট আরওই এবং তারল্য অনুপাত')}
           </h2>
-          <p className="mt-1 text-[13px] text-ql-ink-muted">
-            {L('Financial overview and ITA 2023 s.163 minimum tax floor', 'আর্থিক বিশ্লেষণ ও আয়কর আইন ২০২৩ ধারা ১৬৩ ন্যূনতম কর')}
-          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <Link to="/app/reports?report=CFO_ANALYTICS" className="ql-btn ql-btn-sm ql-btn-primary">
-            {L('Open financial analysis', 'আর্থিক বিশ্লেষণ খুলুন')} <ArrowRight size={13} aria-hidden />
+            {L('Open CFO Studio', 'সিএফও স্টুডিও খুলুন')} <ArrowRight size={13} aria-hidden="true" />
           </Link>
           <Link to="/app/reports?report=CORPORATE_TAX" className="ql-btn ql-btn-sm ql-btn-secondary">
             {L('s.163 Tax Schedule', 'ধারা ১৬৩ কর তফসিল')}
@@ -94,10 +95,10 @@ export function CfoIntelligenceCard({
         </div>
       </div>
 
-      <div className="grid divide-y divide-ql-border border-t border-ql-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
-        <div className="p-4 sm:px-5">
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-ql-border bg-ql-surface-muted/35 p-3.5">
           <p className="text-[12px] font-semibold text-ql-ink-muted">{L('Gross & Operating Margin', 'মোট ও পরিচালন মার্জিন')}</p>
-          <p className="ql-num mt-1.5 text-[19px] font-bold text-ql-ink">
+          <p className="ql-money mt-1.5 text-[19px] font-bold text-ql-ink">
             {formatPct(grossProfit, revenue)} <span className="text-[13px] font-medium text-ql-ink-muted">/ {formatPct(operatingProfit, revenue)}</span>
           </p>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
@@ -105,9 +106,9 @@ export function CfoIntelligenceCard({
           </p>
         </div>
 
-        <div className="p-4 sm:px-5">
+        <div className="rounded-xl border border-ql-border bg-ql-surface-muted/35 p-3.5">
           <p className="text-[12px] font-semibold text-ql-ink-muted">{L('Net Margin & ROE', 'নিট মার্জিন ও আরওই')}</p>
-          <p className="ql-num mt-1.5 text-[19px] font-bold text-ql-ink">
+          <p className="ql-money mt-1.5 text-[19px] font-bold text-ql-ink">
             {formatPct(netProfit, revenue)} <span className="text-[13px] font-medium text-ql-ink-muted">/ {roePct}</span>
           </p>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
@@ -117,9 +118,9 @@ export function CfoIntelligenceCard({
           </p>
         </div>
 
-        <div className="p-4 sm:px-5">
+        <div className="rounded-xl border border-ql-border bg-ql-surface-muted/35 p-3.5">
           <p className="text-[12px] font-semibold text-ql-ink-muted">{L('Quick Liquidity & Net Working Capital', 'তারল্য ও কার্যকরী মূলধন')}</p>
-          <p className="ql-num mt-1.5 text-[19px] font-bold text-ql-ink">
+          <p className="ql-money mt-1.5 text-[19px] font-bold text-ql-ink">
             {formatRatio(liquidNumerator, liquidDenominator)}
           </p>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
@@ -127,9 +128,9 @@ export function CfoIntelligenceCard({
           </p>
         </div>
 
-        <div className="p-4 sm:px-5">
+        <div className="rounded-xl border border-ql-border bg-ql-surface-muted/35 p-3.5">
           <p className="text-[12px] font-semibold text-ql-ink-muted">{L('Debt / Equity & s.163 Floor', 'ঋণ/ইকুইটি ও ধারা ১৬৩ ফ্লোর')}</p>
-          <p className="ql-num mt-1.5 text-[19px] font-bold text-ql-ink">
+          <p className="ql-money mt-1.5 text-[19px] font-bold text-ql-ink">
             {formatRatio(totalLiabilities, totalEquity)}
           </p>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
@@ -138,16 +139,16 @@ export function CfoIntelligenceCard({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border bg-ql-surface-muted/40 px-5 py-2.5 text-[12px] text-ql-ink-muted sm:px-6">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ql-border/70 bg-ql-surface-muted/25 px-4 py-2.5 text-[12px] text-ql-ink-muted">
         <span className="inline-flex items-center gap-2">
-          <TrendingUp size={14} className="text-ql-ink-muted" aria-hidden />
+          <TrendingUp size={14} className="text-ql-accent" aria-hidden="true" />
           {L(
-            'DuPont 3-step breakdown, common-size vertical statements, and working capital days are available in Financial analysis.',
-            'ডুপন্ট ৩-ধাপ বিশ্লেষণ, কমন-সাইজ বিবরণী এবং কার্যকরী মূলধনের হিসাব আর্থিক বিশ্লেষণে পাবেন।',
+            'DuPont 3-step breakdown, common-size vertical statements, and working capital days are available inside CFO Studio.',
+            'ডুপন্ট ৩-ধাপ বিশ্লেষণ, কমন-সাইজ বিবরণী এবং ক্যাশ সাইকেল বিশ্লেষণ সিএফও স্টুডিওতে পাবেন।',
           )}
         </span>
         <span className="inline-flex items-center gap-1 font-medium text-ql-ink">
-          <Scale size={13} aria-hidden /> {L('Management accounts', 'ব্যবস্থাপনা হিসাব')}
+          <Scale size={13} aria-hidden="true" /> {L('Management accounts', 'ব্যবস্থাপনা হিসাব')}
         </span>
       </div>
     </section>

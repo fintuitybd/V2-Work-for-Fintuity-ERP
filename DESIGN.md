@@ -56,3 +56,8 @@
   - Standard ease: `cubic-bezier(0.16, 1, 0.3, 1)` (`--ql-motion-fast: 140ms`, `--ql-motion-base: 220ms`).
   - Route / page mount entrance: `.ql-fluid-enter` (`280ms` subtle opacity + `6px` vertical settle).
   - Full respect for `@media (prefers-reduced-motion: reduce)` and user preference `[data-motion='OFF']`.
+
+
+## Sidebar & Elevation Anti-Slop Rules
+- **Quiet dark sidebar active state**: The persistent workspace rail (`#082a4e`) must NEVER render solid neon turquoise active pills (`bg-[#00B9A8]`) with black text or glowing box-shadows, decorative `[BD]` green jurisdiction pills, pulsing status dots, or heavy blue borders. Active items use the quiet translucent surface `bg-white/[0.09]` with `3px` `#00bea9` left accent bar; dividers use `border-white/[0.09]`.
+- **Clean elevation without chrome decoration**: Interactive dashboard surfaces use `.ql-apple-card` (`18px` radius) with neutral navy shadows (`--ql-shadow-card`, `--ql-shadow-card-hover`), never colored cyan hover drop-shadows, stacked gradient top bars across white cards, or console/monospace typography.

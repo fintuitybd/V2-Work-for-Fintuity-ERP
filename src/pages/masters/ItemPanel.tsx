@@ -8,6 +8,13 @@ import { setupApi, type SetupAccount } from '../../setup/api';
 import { masterApi, type Item, type ItemWriteInput } from '../../masters/api';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  SheetAutoChip,
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import { suggestTaxCategoryFromHsCode } from '../../core/automation/entryAutomation';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 
@@ -121,6 +128,152 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
   const assetAccounts = accounts.filter((account) => account.isActive && account.accountType === 'ASSET');
   const expenseAccounts = accounts.filter((account) => account.isActive && account.accountType === 'EXPENSE');
 
+  const defaultInventoryAccountId =
+    assetAccounts.find((a) => a.code === '1310' || a.code === '1300')?.id ?? assetAccounts[0]?.id ?? '';
+  const defaultExpenseAccountId =
+    expenseAccounts.find((a) => a.code === '5100' || a.code === '5110')?.id ?? expenseAccounts[0]?.id ?? '';
+
+  interface BatchItemRow {
+    localId: string;
+    sku: string;
+    hsCode: string;
+    nameEn: string;
+    unit: string;
+    isStockItem: boolean;
+    defaultTaxCategory: TaxCategory;
+    inventoryAccountId: string;
+    expenseAccountId: string;
+  }
+
+  const makeEmptyBatchItem = useCallback(
+    (): BatchItemRow => ({
+      localId: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sku: '',
+      hsCode: '',
+      nameEn: '',
+      unit: 'pcs',
+      isStockItem: true,
+      defaultTaxCategory: 'STANDARD_15',
+      inventoryAccountId: defaultInventoryAccountId,
+      expenseAccountId: defaultExpenseAccountId,
+    }),
+    [defaultExpenseAccountId, defaultInventoryAccountId],
+  );
+
+  const [batchRows, setBatchRows] = useState<BatchItemRow[]>(() => [
+    {
+      localId: 'item-init-0',
+      sku: '',
+      hsCode: '',
+      nameEn: '',
+      unit: 'pcs',
+      isStockItem: true,
+      defaultTaxCategory: 'STANDARD_15',
+      inventoryAccountId: '',
+      expenseAccountId: '',
+    },
+  ]);
+  const [batchSaving, setBatchSaving] = useState(false);
+
+  useEffect(() => {
+    if (!defaultInventoryAccountId && !defaultExpenseAccountId) return;
+    setBatchRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        inventoryAccountId: row.inventoryAccountId || defaultInventoryAccountId,
+        expenseAccountId: row.expenseAccountId || defaultExpenseAccountId,
+      })),
+    );
+  }, [defaultInventoryAccountId, defaultExpenseAccountId]);
+
+  const updateBatchRow = useCallback((idx: number, patch: Partial<BatchItemRow>) => {
+    setBatchRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  }, []);
+
+  const itemSheetNav = useSpreadsheetNavigation({
+    rowCount: batchRows.length,
+    onAddRow: () => setBatchRows((prev) => [...prev, makeEmptyBatchItem()]),
+    onFillDownCell: (fromRow, col) => {
+      const src = batchRows[fromRow];
+      if (!src) return;
+      if (col === 'unit') updateBatchRow(fromRow + 1, { unit: src.unit });
+      else if (col === 'tax') updateBatchRow(fromRow + 1, { defaultTaxCategory: src.defaultTaxCategory });
+      else if (col === 'inv') updateBatchRow(fromRow + 1, { inventoryAccountId: src.inventoryAccountId });
+      else if (col === 'exp') updateBatchRow(fromRow + 1, { expenseAccountId: src.expenseAccountId });
+    },
+    onPasteRows: (matrix, startRow) => {
+      setBatchRows((prev) => {
+        const next = [...prev];
+        while (next.length < startRow + matrix.length) {
+          next.push(makeEmptyBatchItem());
+        }
+        matrix.forEach((cols, offset) => {
+          const existing = next[startRow + offset]!;
+          const [sku, hsCode, nameEn, unit, typeRaw, taxRaw] = cols;
+          const hs = hsCode?.trim() ?? existing.hsCode;
+          const hsSuggested = suggestTaxCategoryFromHsCode(hs);
+          const isStock = typeRaw ? !typeRaw.trim().toUpperCase().includes('SERV') && !typeRaw.trim().toUpperCase().includes('NON') : existing.isStockItem;
+          next[startRow + offset] = {
+            ...existing,
+            sku: sku?.trim() || existing.sku,
+            hsCode: hs,
+            nameEn: nameEn?.trim() || existing.nameEn,
+            unit: unit?.trim() || existing.unit,
+            isStockItem: isStock,
+            defaultTaxCategory: (taxRaw?.trim().toUpperCase() as TaxCategory) || hsSuggested || existing.defaultTaxCategory,
+          };
+        });
+        return next;
+      });
+    },
+  });
+
+  const saveBatchItems = async () => {
+    const partial = batchRows.find((r) => Boolean(r.sku.trim()) !== Boolean(r.nameEn.trim()));
+    if (partial) {
+      setError(L('Each populated row requires both SKU and English name.', 'প্রতিটি সারিতে এসকেইউ ও ইংরেজি নাম উভয়ই আবশ্যক।'));
+      return;
+    }
+    const ready = batchRows.filter((r) => r.sku.trim() && r.nameEn.trim());
+    if (ready.length === 0) {
+      setError(L('Enter at least one item SKU and name.', 'কমপক্ষে একটি আইটেমের এসকেইউ ও নাম লিখুন।'));
+      return;
+    }
+    setBatchSaving(true);
+    setError(null);
+    setNotice(null);
+    const createdIds = new Set<string>();
+    try {
+      for (const row of ready) {
+        await masterApi.createItem(companyId, {
+          sku: row.sku.trim(),
+          hsCode: row.hsCode.trim() || null,
+          nameEn: row.nameEn.trim(),
+          nameBn: null,
+          unit: row.unit.trim() || 'pcs',
+          unitBn: null,
+          isStockItem: row.isStockItem,
+          defaultTaxCategory: row.defaultTaxCategory,
+          inventoryAccountId: row.isStockItem ? (row.inventoryAccountId || defaultInventoryAccountId || null) : null,
+          expenseAccountId: row.expenseAccountId || defaultExpenseAccountId || null,
+        });
+        createdIds.add(row.localId);
+      }
+      setBatchRows([makeEmptyBatchItem()]);
+      setFormOpen(false);
+      setNotice(L(`Created ${createdIds.size} item(s).`, `${createdIds.size}টি আইটেম তৈরি হয়েছে।`));
+      await load();
+    } catch (caught) {
+      if (createdIds.size > 0) {
+        setBatchRows((prev) => prev.filter((r) => !createdIds.has(r.localId)));
+        await load();
+      }
+      setError(apiErrorMessage(caught));
+    } finally {
+      setBatchSaving(false);
+    }
+  };
+
   const save = async () => {
     if (!companyId) return;
     setSaving(true);
@@ -219,15 +372,214 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
-      {formOpen ? (
+      {formOpen && !editingId ? (
+        <SpreadsheetGrid
+          locale={locale}
+          containerRef={itemSheetNav.containerRef}
+          title={L('Batch Add Items / Services', 'স্প্রেডশিটে একসঙ্গে আইটেম যুক্ত করুন')}
+          subtitle={L(
+            'Enter HS Code (e.g. 5208 textile, 8471 IT, 3004 pharma) to auto-suggest statutory VAT rate.',
+            'এইচএস কোড লিখলে প্রযোজ্য ভ্যাট হার স্বয়ংক্রিয়ভাবে প্রস্তাবিত হয়।',
+          )}
+          onAddRow={() => setBatchRows((prev) => [...prev, makeEmptyBatchItem()])}
+          addRowLabel={L('Add Item Row', 'আইটেম সারি')}
+          onAddMultipleRows={(count) =>
+            setBatchRows((prev) => [...prev, ...Array.from({ length: count }, () => makeEmptyBatchItem())])
+          }
+          pasteHint={L(
+            'Paste from Excel: SKU | HS Code | Name (EN) | Unit | Type (STOCK/SERVICE) | Tax Category · Alt+D fills down',
+            'এক্সেল পেস্ট: SKU | HS Code | নাম | একক | ধরন | কর · Alt+D নিচে কপি',
+          )}
+          toolbarRight={
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary ql-btn-sm">
+                {L('Close', 'বন্ধ')}
+              </button>
+              <button
+                type="button"
+                disabled={batchSaving}
+                onClick={() => void saveBatchItems()}
+                className="ql-btn ql-btn-primary ql-btn-sm"
+              >
+                {batchSaving ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save Batch Items', 'ব্যাচ আইটেম সংরক্ষণ')}
+              </button>
+            </div>
+          }
+        >
+          <table className="ql-sheet w-full min-w-[1060px]">
+            <thead>
+              <tr>
+                <th className="w-9 text-center">#</th>
+                <th className="w-28">{L('SKU', 'এসকেইউ')} *</th>
+                <th className="w-28">{L('HS Code', 'এইচএস কোড')}</th>
+                <th className="min-w-[200px]">{L('English Name', 'ইংরেজি নাম')} *</th>
+                <th className="w-20">{L('Unit', 'একক')} *</th>
+                <th className="w-28">{L('Type', 'ধরন')}</th>
+                <th className="w-40">{L('Default VAT', 'ডিফল্ট ভ্যাট')}</th>
+                <th className="w-44">{L('Inventory GL', 'ইনভেন্টরি খাতা')}</th>
+                <th className="w-44">{L('Expense / COGS GL', 'ব্যয় খাতা')}</th>
+                <th className="w-10 text-center" />
+              </tr>
+            </thead>
+            <tbody>
+              {batchRows.map((row, idx) => {
+                const hsHint = suggestTaxCategoryFromHsCode(row.hsCode);
+                return (
+                  <tr key={row.localId}>
+                    <td className="ql-sheet-rownum">{idx + 1}</td>
+                    <td>
+                      <input
+                        className="ql-sheet-input ql-num"
+                        placeholder="SKU-001"
+                        maxLength={64}
+                        value={row.sku}
+                        onChange={(e) => updateBatchRow(idx, { sku: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="sku"
+                        onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'sku', e)}
+                        onPaste={(e) => itemSheetNav.handleCellPaste(idx, 'sku', e)}
+                      />
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1 pr-1">
+                        <input
+                          className="ql-sheet-input ql-num"
+                          placeholder="8471.30"
+                          maxLength={20}
+                          value={row.hsCode}
+                          onChange={(e) => {
+                            const hs = e.target.value;
+                            const autoTax = suggestTaxCategoryFromHsCode(hs);
+                            updateBatchRow(idx, {
+                              hsCode: hs,
+                              ...(autoTax ? { defaultTaxCategory: autoTax } : {}),
+                            });
+                          }}
+                          data-sheet-row={idx}
+                          data-sheet-col="hs"
+                          onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'hs', e)}
+                          onPaste={(e) => itemSheetNav.handleCellPaste(idx, 'hs', e)}
+                        />
+                        {hsHint && hsHint !== row.defaultTaxCategory ? (
+                          <SheetAutoChip
+                            label="VAT"
+                            title={L(`Apply suggested VAT category (${hsHint})`, `প্রস্তাবিত ভ্যাট (${hsHint}) প্রয়োগ করুন`)}
+                            onApply={() => updateBatchRow(idx, { defaultTaxCategory: hsHint })}
+                          />
+                        ) : null}
+                      </div>
+                    </td>
+                    <td>
+                      <input
+                        className="ql-sheet-input"
+                        placeholder={L('Item / product name', 'আইটেম বা সেবার নাম')}
+                        maxLength={200}
+                        value={row.nameEn}
+                        onChange={(e) => updateBatchRow(idx, { nameEn: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="name"
+                        onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'name', e)}
+                        onPaste={(e) => itemSheetNav.handleCellPaste(idx, 'name', e)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ql-sheet-input"
+                        placeholder="pcs"
+                        maxLength={20}
+                        value={row.unit}
+                        onChange={(e) => updateBatchRow(idx, { unit: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="unit"
+                        onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'unit', e)}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="ql-sheet-select"
+                        value={row.isStockItem ? 'STOCK' : 'SERVICE'}
+                        onChange={(e) => updateBatchRow(idx, { isStockItem: e.target.value === 'STOCK' })}
+                        data-sheet-row={idx}
+                        data-sheet-col="type"
+                        onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'type', e)}
+                      >
+                        <option value="STOCK">{L('Stock Item', 'স্টক পণ্য')}</option>
+                        <option value="SERVICE">{L('Service', 'সেবা')}</option>
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="ql-sheet-select"
+                        value={row.defaultTaxCategory}
+                        onChange={(e) => updateBatchRow(idx, { defaultTaxCategory: e.target.value as TaxCategory })}
+                        data-sheet-row={idx}
+                        data-sheet-col="tax"
+                        onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'tax', e)}
+                      >
+                        {TAX_ORDER.map((key) => <option key={key} value={key}>{L(...TAX_LABELS[key])}</option>)}
+                      </select>
+                    </td>
+                    <td>
+                      {row.isStockItem ? (
+                        <select
+                          className="ql-sheet-select"
+                          value={row.inventoryAccountId}
+                          onChange={(e) => updateBatchRow(idx, { inventoryAccountId: e.target.value })}
+                          data-sheet-row={idx}
+                          data-sheet-col="inv"
+                          onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'inv', e)}
+                        >
+                          <option value="">{L('Select asset GL…', 'অ্যাসেট…')}</option>
+                          {assetAccounts.map((account) => <option key={account.id} value={account.id}>{account.code} · {account.nameEn}</option>)}
+                        </select>
+                      ) : (
+                        <span className="ql-sheet-cell-pad block text-[12px] text-ql-ink-muted">—</span>
+                      )}
+                    </td>
+                    <td>
+                      <select
+                        className="ql-sheet-select"
+                        value={row.expenseAccountId}
+                        onChange={(e) => updateBatchRow(idx, { expenseAccountId: e.target.value })}
+                        data-sheet-row={idx}
+                        data-sheet-col="exp"
+                        onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'exp', e)}
+                      >
+                        <option value="">{L('Select expense GL…', 'ব্যয় খাতা…')}</option>
+                        {expenseAccounts.map((account) => <option key={account.id} value={account.id}>{account.code} · {account.nameEn}</option>)}
+                      </select>
+                    </td>
+                    <td className="text-center">
+                      <SheetRemoveButton
+                        disabled={batchRows.length <= 1}
+                        label={L('Remove row', 'সারি মুছুন')}
+                        onClick={() => setBatchRows((prev) => prev.filter((r) => r.localId !== row.localId))}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
+      ) : formOpen && editingId ? (
         <section className="ql-card p-4">
-          <h3 className="text-[15px] font-semibold text-ql-ink">{editingId ? L('Edit item', 'আইটেম সম্পাদনা') : L('New item', 'নতুন আইটেম')}</h3>
+          <h3 className="text-[15px] font-semibold text-ql-ink">{L('Edit item', 'আইটেম সম্পাদনা')}</h3>
           <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             <Field label="SKU" required>
               <input className={INPUT_CLASS} value={form.sku} onChange={(event) => setForm({ ...form, sku: event.target.value })} maxLength={64} />
             </Field>
-            <Field label={L('HS code', 'এইচএস কোড')} hint={L('Format only; not a classification claim.', 'শুধু ফরম্যাট; শ্রেণিবিন্যাসের দাবি নয়।')}>
-              <input className={INPUT_CLASS} value={form.hsCode} onChange={(event) => setForm({ ...form, hsCode: event.target.value })} maxLength={20} />
+            <Field label={L('HS code', 'এইচএস কোড')} hint={L('Auto-suggests statutory VAT category if matched.', 'সংশ্লিষ্ট হলে স্বয়ংক্রিয় ভ্যাট শ্রেণি প্রস্তাব করে।')}>
+              <input
+                className={INPUT_CLASS}
+                value={form.hsCode}
+                onChange={(event) => {
+                  const hs = event.target.value;
+                  const hsVat = suggestTaxCategoryFromHsCode(hs);
+                  setForm({ ...form, hsCode: hs, ...(hsVat ? { defaultTaxCategory: hsVat } : {}) });
+                }}
+                maxLength={20}
+              />
             </Field>
             <Field label={L('English name', 'ইংরেজি নাম')} required>
               <input className={INPUT_CLASS} value={form.nameEn} onChange={(event) => setForm({ ...form, nameEn: event.target.value })} maxLength={200} />
@@ -338,7 +690,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
               <tr><td colSpan={8} className="px-3 py-8 text-center text-[13px] text-ql-ink-muted">{L('No items found.', 'কোনো আইটেম পাওয়া যায়নি।')}</td></tr>
             ) : items.map((item) => (
               <tr key={item.id} className="align-top">
-                <td className="font-mono text-[12px] text-ql-ink">{item.sku}</td>
+                <td className="ql-num text-[12px] text-ql-ink">{item.sku}</td>
                 <td>
                   <p className="font-semibold text-ql-ink">{item.nameEn}</p>
                   {item.nameBn ? <p className="text-[12px] text-ql-ink-muted">{item.nameBn}</p> : null}
@@ -346,7 +698,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
                 <td>{item.unit}</td>
                 <td>{item.isStockItem ? L('Stock', 'স্টক') : L('Non-stock', 'স্টক নয়')}</td>
                 <td>{L(...TAX_LABELS[item.defaultTaxCategory as TaxCategory])}</td>
-                <td className="font-mono text-[12px] text-ql-ink-muted">
+                <td className="ql-num text-[12px] text-ql-ink-muted">
                   {item.inventoryAccountCode || '—'}<br />{item.expenseAccountCode || '—'}
                 </td>
                 <td><span className={item.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(item.status, locale)}</span></td>

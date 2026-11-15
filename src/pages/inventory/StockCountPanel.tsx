@@ -1,9 +1,15 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ClipboardList, Plus, RefreshCw, Scale, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, RefreshCw, Scale } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { inventoryApi, type ReorderAlert, type StockBalance, type StockCountSession } from '../../inventory/api';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  SheetRemoveButton,
+  SpreadsheetGrid,
+  useSpreadsheetNavigation,
+} from '../../components/ui/SpreadsheetGrid';
+import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import type { InventoryRefs } from './inventoryUi';
 
@@ -65,7 +71,13 @@ export function StockCountPanel({
   const [varianceAccountId, setVarianceAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<CountDraftLine[]>([{ itemId: '', countedQty: '0.0000', unitCostBdt: '' }]);
+  const [varianceOnly, setVarianceOnly] = useState(false);
   const [submittingCount, setSubmittingCount] = useState(false);
+
+  const countNav = useSpreadsheetNavigation({
+    rowCount: lines.length,
+    onAddRow: () => setLines((prev) => [...prev, { itemId: '', countedQty: '0.0000', unitCostBdt: '' }]),
+  });
 
   useEffect(() => {
     if (!warehouseId && activeWarehouses[0]) {
@@ -430,19 +442,60 @@ export function StockCountPanel({
             </label>
           </div>
 
-          <DataTableContainer>
-            <table className="ql-table w-full text-left text-xs">
+          <SpreadsheetGrid
+            locale={locale}
+            containerRef={countNav.containerRef}
+            onAddRow={() =>
+              setLines((prev) => [...prev, { itemId: '', countedQty: '0.0000', unitCostBdt: '' }])
+            }
+            addRowLabel={L('Add count line', 'সারি যোগ করুন')}
+            onAddMultipleRows={(count) =>
+              setLines((prev) => [
+                ...prev,
+                ...Array.from({ length: count }, () => ({ itemId: '', countedQty: '0.0000', unitCostBdt: '' })),
+              ])
+            }
+            pasteHint={L('Use Arrow Up/Down or Enter to advance down Counted Qty rows', 'গণনাকৃত পরিমাণে যেতে Arrow Up/Down বা Enter ব্যবহার করুন')}
+            toolbarLeft={
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLines((prev) =>
+                      prev.map((l) => {
+                        if (!l.itemId) return l;
+                        return { ...l, countedQty: systemQtyFor(l.itemId).qty };
+                      }),
+                    )
+                  }
+                  className="ql-btn ql-btn-secondary ql-btn-sm"
+                >
+                  {L('Fill All = System Qty', 'সিস্টেম পরিমাণ অনুযায়ী পূর্ণ')}
+                </button>
+                <label className="flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ql-ink-soft">
+                  <input
+                    type="checkbox"
+                    checked={varianceOnly}
+                    onChange={(e) => setVarianceOnly(e.target.checked)}
+                  />
+                  {L('Variance rows only', 'শুধু পার্থক্যযুক্ত সারি')}
+                </label>
+              </div>
+            }
+          >
+            <table className="ql-sheet w-full text-left text-[13px]">
               <caption className="sr-only">
                 {L('Physical stock count reconciliation lines', 'ভৌত স্টক গণনা সমন্বয় সারি')}
               </caption>
               <thead>
                 <tr>
+                  <th scope="col" className="w-9 text-center">#</th>
                   <th scope="col">{L('Item', 'আইটেম')}</th>
-                  <th scope="col" className="text-right">{L('System book qty', 'সিস্টেম পরিমাণ')}</th>
-                  <th scope="col" className="text-right">{L('Physical counted qty', 'ভৌত গণনাকৃত পরিমাণ')}</th>
-                  <th scope="col" className="text-right">{L('Variance qty', 'পার্থক্য')}</th>
-                  <th scope="col" className="text-right">{L('Fallback unit cost (BDT)', 'একক মূল্য (যদি শূন্য স্টক)')}</th>
-                  <th scope="col" className="text-right">{L('Remove', 'মুছুন')}</th>
+                  <th scope="col" className="w-32 text-right">{L('System book qty', 'সিস্টেম পরিমাণ')}</th>
+                  <th scope="col" className="w-36 text-right">{L('Physical counted qty', 'ভৌত গণনাকৃত পরিমাণ')}</th>
+                  <th scope="col" className="w-32 text-right">{L('Variance qty', 'পার্থক্য')}</th>
+                  <th scope="col" className="w-36 text-right">{L('Fallback unit cost (BDT)', 'একক মূল্য')}</th>
+                  <th scope="col" className="w-10 text-center" />
                 </tr>
               </thead>
               <tbody>
@@ -451,8 +504,10 @@ export function StockCountPanel({
                   const sysNum = Number.parseFloat(sys.qty) || 0;
                   const countedNum = Number.parseFloat(line.countedQty) || 0;
                   const diffNum = countedNum - sysNum;
+                  if (varianceOnly && Math.abs(diffNum) < 0.0001) return null;
                   return (
                     <tr key={index}>
+                      <td className="ql-sheet-rownum">{index + 1}</td>
                       <td>
                         <select
                           required
@@ -467,7 +522,10 @@ export function StockCountPanel({
                               ),
                             );
                           }}
-                          className="ql-input h-9 w-full text-xs"
+                          data-sheet-row={index}
+                          data-sheet-col="item"
+                          onKeyDown={(e) => countNav.handleCellKeyDown(index, 'item', e)}
+                          className="ql-sheet-select"
                         >
                           <option value="">{L('Select stock item…', 'স্টক আইটেম নির্বাচন করুন…')}</option>
                           {stockItems.map((item) => (
@@ -477,10 +535,10 @@ export function StockCountPanel({
                           ))}
                         </select>
                       </td>
-                      <td className="text-right ql-num text-ql-ink-muted">
+                      <td className="ql-sheet-cell-pad ql-num text-right text-ql-ink-muted">
                         {sys.qty}
                       </td>
-                      <td className="text-right">
+                      <td>
                         <input
                           type="text"
                           required
@@ -488,13 +546,16 @@ export function StockCountPanel({
                           value={line.countedQty}
                           onChange={(e) =>
                             setLines((prev) =>
-                              prev.map((entry, i) => (i === index ? { ...entry, countedQty: e.target.value } : entry)),
+                              prev.map((entry, i) => (i === index ? { ...entry, countedQty: normalizeNumericPaste(e.target.value) } : entry)),
                             )
                           }
-                          className="ql-input ql-num h-9 w-32 text-right text-xs"
+                          data-sheet-row={index}
+                          data-sheet-col="countedQty"
+                          onKeyDown={(e) => countNav.handleCellKeyDown(index, 'countedQty', e)}
+                          className="ql-sheet-input ql-num text-right"
                         />
                       </td>
-                      <td className="text-right ql-num font-semibold">
+                      <td className="ql-sheet-cell-pad ql-num text-right font-semibold">
                         <span
                           className={
                             diffNum > 0
@@ -508,7 +569,7 @@ export function StockCountPanel({
                           {diffNum.toFixed(4)}
                         </span>
                       </td>
-                      <td className="text-right">
+                      <td>
                         <input
                           type="text"
                           aria-label={L(`Fallback unit cost row ${index + 1}`, `একক মূল্য সারি ${index + 1}`)}
@@ -516,41 +577,30 @@ export function StockCountPanel({
                           placeholder={sys.weightedCostBdt}
                           onChange={(e) =>
                             setLines((prev) =>
-                              prev.map((entry, i) => (i === index ? { ...entry, unitCostBdt: e.target.value } : entry)),
+                              prev.map((entry, i) => (i === index ? { ...entry, unitCostBdt: normalizeNumericPaste(e.target.value) } : entry)),
                             )
                           }
-                          className="ql-input ql-num h-9 w-28 text-right text-xs"
+                          data-sheet-row={index}
+                          data-sheet-col="unitCost"
+                          onKeyDown={(e) => countNav.handleCellKeyDown(index, 'unitCost', e)}
+                          className="ql-sheet-input ql-num text-right"
                         />
                       </td>
-                      <td className="text-right">
-                        <button
-                          type="button"
+                      <td className="text-center">
+                        <SheetRemoveButton
                           disabled={lines.length <= 1}
                           onClick={() => setLines((prev) => prev.filter((_, i) => i !== index))}
-                          className="ql-btn ql-btn-secondary inline-flex min-h-9 min-w-9 items-center justify-center px-2 text-xs disabled:opacity-40"
-                          aria-label={L('Remove line', 'সারি মুছুন')}
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                        </button>
+                          label={L('Remove line', 'সারি মুছুন')}
+                        />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </DataTableContainer>
+          </SpreadsheetGrid>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                setLines((prev) => [...prev, { itemId: '', countedQty: '0.0000', unitCostBdt: '' }])
-              }
-              className="ql-btn ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 text-xs"
-            >
-              <Plus size={14} aria-hidden="true" />
-              {L('Add count line', 'সারি যোগ করুন')}
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-3">
 
             <button
               type="submit"

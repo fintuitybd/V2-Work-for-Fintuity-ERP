@@ -10,22 +10,20 @@ export interface PageBreadcrumb {
 export function PageHeader({
   title,
   description,
-  eyebrow: _eyebrow,
+  eyebrow,
   breadcrumbs,
   meta,
   actions,
 }: {
   title: ReactNode;
   description?: string;
-  /** @deprecated Eyebrows above page titles are omitted in Operate mode; retained for caller compatibility. */
   eyebrow?: string;
   breadcrumbs?: PageBreadcrumb[];
   meta?: ReactNode;
   actions?: ReactNode;
 }) {
-  void _eyebrow;
   return (
-    <header className="mb-7 border-b border-ql-border pb-6">
+    <header className="mb-7 border-b border-ql-border/80 pb-6">
       {breadcrumbs && breadcrumbs.length > 0 ? (
         <nav aria-label="Breadcrumb" className="mb-2.5">
           <ol className="flex flex-wrap items-center gap-1 text-[12.5px] font-semibold text-ql-ink-muted">
@@ -68,6 +66,12 @@ export function PageHeader({
       ) : null}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0 flex-1">
+          {eyebrow ? (
+            <p className="mb-1.5 inline-flex items-center gap-2 text-[12px] font-semibold tracking-tight text-ql-accent">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-ql-accent" aria-hidden="true" />
+              <span>{eyebrow}</span>
+            </p>
+          ) : null}
           <h1 className="text-balance text-[26px] font-bold leading-[1.1] tracking-[-0.035em] text-ql-ink sm:text-[31px]">
             {title}
           </h1>

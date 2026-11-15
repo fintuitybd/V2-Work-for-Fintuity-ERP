@@ -191,7 +191,7 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-ql-border bg-ql-surface">
+    <header className="sticky top-0 z-40 border-b border-ql-border/80 bg-ql-surface/85 backdrop-blur-xl supports-[backdrop-filter]:bg-ql-surface/75">
       <div className="flex min-h-[63px] items-center gap-2.5 px-3 sm:px-5 lg:px-8">
         <button
           ref={menuTriggerRef}

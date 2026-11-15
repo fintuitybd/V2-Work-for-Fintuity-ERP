@@ -159,28 +159,26 @@ export function AppSidebar({
     <aside
       ref={asideRef}
       aria-label={L('Main navigation', 'প্রধান নেভিগেশন')}
-      className={`fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col border-r border-ql-border bg-ql-surface text-ql-ink shadow-ql-popover transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none ${
+      className={`fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col border-r border-[#0f3966] bg-[#082a4e] text-[#9db4c7] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
         rail ? 'lg:w-[76px]' : 'lg:w-[272px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
     >
       <div
-        className={`flex min-h-[63px] items-center gap-2.5 border-b border-ql-border px-4 py-3 ${
+        className={`flex min-h-[63px] items-center gap-3 border-b border-white/[0.09] px-4 py-3 ${
           rail ? 'lg:flex-col lg:justify-center lg:gap-2 lg:px-2 lg:py-3' : ''
         }`}
       >
         {rail ? (
-          <FintuityMark size={34} title="" />
+          <FintuityMark size={34} title="" className="fintuity-mark-glow" />
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <FintuityMark size={34} title="" className="shrink-0" />
+            <FintuityMark size={34} title="" className="shrink-0 shadow-[0_6px_18px_rgba(0,185,168,0.22)]" />
             <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-1 text-[18px] font-bold leading-none tracking-[-0.03em] text-ql-ink">
+              <div className="flex items-baseline gap-0.5 text-[19px] font-extrabold leading-none tracking-[-0.045em] text-white">
                 <span>Fintuity</span>
-                <span className="rounded border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-mono text-[12px] font-semibold text-ql-ink-muted">
-                  BD
-                </span>
+                <span className="text-[#04c2b1]">.</span>
               </div>
-              <p className="mt-1 truncate text-[12px] font-medium leading-4 text-ql-ink-muted">
+              <p className="mt-1 truncate text-[12px] font-medium leading-4 text-[#88a8c0]">
                 {L('Accounting & tax workspace', 'হিসাব ও কর কার্যস্থান')}
               </p>
             </div>
@@ -195,7 +193,7 @@ export function AppSidebar({
               : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')
           }
           aria-pressed={rail}
-          className="hidden h-10 w-10 shrink-0 place-items-center rounded-ql-control text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:grid"
+          className="hidden h-10 w-10 shrink-0 place-items-center rounded-lg text-[#9db4c7] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] lg:grid"
         >
           {rail ? <PanelLeftOpen size={17} aria-hidden="true" /> : <PanelLeftClose size={17} aria-hidden="true" />}
         </button>
@@ -204,22 +202,22 @@ export function AppSidebar({
           type="button"
           onClick={dismissDrawer}
           aria-label={L('Close navigation', 'নেভিগেশন বন্ধ করুন')}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-ql-control text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:hidden"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[#9db4c7] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] lg:hidden"
         >
           <X size={20} aria-hidden="true" />
         </button>
       </div>
 
-      <div className={`border-b border-ql-border px-3.5 py-3 ${rail ? 'lg:hidden' : ''}`}>
+      <div className={`border-b border-white/[0.09] px-3.5 py-3 ${rail ? 'lg:hidden' : ''}`}>
         <label className="block">
-          <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">
+          <span className="mb-1.5 block text-[12px] font-semibold tracking-tight text-[#88a8c0]">
             {L('Active company', 'সক্রিয় কোম্পানি')}
           </span>
           {auth.companies.length > 1 ? (
             <select
               value={company?.id ?? ''}
               onChange={(event) => void changeCompany(event.target.value)}
-              className="ql-input min-h-10 cursor-pointer py-1.5 text-[13px] font-semibold"
+              className="w-full min-h-10 cursor-pointer rounded-[9px] border border-white/[0.14] bg-white/[0.06] py-2 pl-3 pr-8 text-[13px] font-semibold text-white outline-none transition hover:border-white/[0.24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] [&>option]:bg-[#082a4e] [&>option]:text-white"
               aria-label={L('Switch company', 'কোম্পানি পরিবর্তন করুন')}
             >
               {auth.companies.map((entry) => (
@@ -229,20 +227,20 @@ export function AppSidebar({
               ))}
             </select>
           ) : (
-            <p className="truncate rounded-ql-control border border-ql-border bg-ql-surface-muted/60 px-2.5 py-2 text-[13px] font-semibold text-ql-ink">
+            <p className="truncate rounded-[9px] border border-white/[0.12] bg-white/[0.05] px-3 py-2 text-[13px] font-semibold text-white">
               {company?.legalName ?? L('No company access', 'কোম্পানি প্রবেশাধিকার নেই')}
             </p>
           )}
         </label>
         {company && branches.length > 0 ? (
           <label className="mt-2.5 block">
-            <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted">
+            <span className="mb-1 block text-[12px] font-semibold tracking-tight text-[#88a8c0]">
               {L('Default branch for new documents', 'নতুন নথির ডিফল্ট শাখা')}
             </span>
             <select
               value={defaultBranchId ?? ''}
               onChange={(event) => setDefaultBranchId(event.target.value || null)}
-              className="ql-input min-h-10 cursor-pointer py-1.5 text-[12.5px] font-medium"
+              className="w-full min-h-10 cursor-pointer rounded-[9px] border border-white/[0.14] bg-white/[0.06] py-1.5 pl-3 pr-8 text-[12.5px] font-semibold text-[#e2f1f8] outline-none transition hover:border-white/[0.24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] [&>option]:bg-[#082a4e] [&>option]:text-white"
               aria-label={L('Default branch for new documents', 'নতুন নথির ডিফল্ট শাখা')}
             >
               <option value="">{L('No default branch', 'কোনো ডিফল্ট শাখা নেই')}</option>
@@ -252,7 +250,7 @@ export function AppSidebar({
                 </option>
               ))}
             </select>
-            <span className="mt-1 block text-[12px] leading-4 text-ql-ink-muted">
+            <span className="mt-1 block text-[12px] leading-4 text-[#88a8c0]">
               {L(
                 'Used automatically on new drafts.',
                 'নতুন খসড়ায় স্বয়ংক্রিয়ভাবে ব্যবহৃত হয়।',
@@ -261,11 +259,11 @@ export function AppSidebar({
           </label>
         ) : null}
         {company && role ? (
-          <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-ql-ink-muted">
-            <ShieldCheck size={14} aria-hidden="true" className="shrink-0 text-ql-accent" />
-            <span className="font-semibold text-ql-ink">{L(role.label_en, role.label_bn)}</span>
+          <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-[#9db4c7]">
+            <ShieldCheck size={14} aria-hidden="true" className="shrink-0 text-[#2ed3bf]" />
+            <span className="font-semibold text-[#e6f4f1]">{L(role.label_en, role.label_bn)}</span>
             {company.explicitScope ? (
-              <span className="text-ql-ink-subtle">· {L('active workspace', 'সক্রিয় কার্যস্থান')}</span>
+              <span className="text-[#88a8c0]">· {L('active workspace', 'সক্রিয় কার্যস্থান')}</span>
             ) : null}
           </p>
         ) : null}
@@ -275,17 +273,19 @@ export function AppSidebar({
         <button
           type="button"
           onClick={onOpenPalette}
-          className={`flex min-h-10 w-full items-center gap-2.5 rounded-ql-control border border-ql-border bg-ql-surface-muted/60 px-3 text-left text-[13px] font-medium text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+          className={`flex min-h-10 w-full items-center gap-2.5 rounded-[9px] border border-white/[0.12] bg-white/[0.05] px-3 py-2 text-left text-[12.5px] font-medium text-[#b4cadb] transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] ${
             rail ? 'lg:justify-center lg:px-0' : ''
           }`}
         >
-          <Search size={15} aria-hidden="true" className="shrink-0 text-ql-accent" />
+          <Search size={14} aria-hidden="true" className="shrink-0 text-[#2ed3bf]" />
           <span className="sr-only">{L('Search or jump to', 'খুঁজুন বা যান')}</span>
           <span className={`flex-1 truncate ${rail ? 'lg:hidden' : ''}`} aria-hidden="true">
             {L('Search or jump to…', 'খুঁজুন বা যান…')}
           </span>
           <kbd
-            className={`ql-kbd ${rail ? 'lg:hidden' : ''}`}
+            className={`rounded border border-white/[0.16] bg-white/[0.08] px-1.5 py-0.5 font-sans text-[12px] font-semibold leading-4 text-[#cfe2ef] tabular-nums ${
+              rail ? 'lg:hidden' : ''
+            }`}
             aria-hidden="true"
           >
             ⌘K
@@ -300,7 +300,7 @@ export function AppSidebar({
         {grouped.map(({ group, items }) => (
           <div key={group.key} className="mb-3">
             <p
-              className={`px-2.5 pb-1.5 pt-2.5 text-[12px] font-semibold text-ql-ink-muted ${
+              className={`px-3 pb-1 pt-2.5 text-[12px] font-semibold tracking-tight text-[#7f9fb8] ${
                 rail ? 'lg:sr-only' : ''
               }`}
             >
@@ -324,15 +324,15 @@ export function AppSidebar({
       </nav>
 
       <div
-        className={`border-t border-ql-border bg-ql-surface-muted/40 px-4 py-3 text-[12px] leading-5 text-ql-ink-muted ${
+        className={`border-t border-white/[0.09] px-4 py-3 text-[12px] leading-5 text-[#88a8c0] ${
           rail ? 'lg:hidden' : ''
         }`}
       >
-        <p className="flex items-center gap-2 font-semibold text-ql-ink">
-          <ShieldCheck size={14} aria-hidden="true" className="shrink-0 text-ql-accent" />
+        <p className="flex items-center gap-2 font-semibold text-white">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[#10b981]" aria-hidden="true" />
           {L('Live ledger synced', 'লাইভ খতিয়ান সংযুক্ত')}
         </p>
-        <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+        <p className="mt-0.5 text-[12px] text-[#88a8c0]">
           {L(
             'NBR VAT & ITA 2023 rules ready',
             'এনবিআর ভ্যাট ও আয়কর ২০২৩ প্রস্তুত',
@@ -342,10 +342,10 @@ export function AppSidebar({
 
       {rail ? (
         <div
-          className="hidden border-t border-ql-border bg-ql-surface-muted/40 py-3 lg:flex lg:justify-center"
+          className="hidden border-t border-white/[0.09] py-3 lg:flex lg:justify-center"
           title={L('Live ledger synced · NBR VAT & ITA 2023 rules ready', 'লাইভ খতিয়ান সংযুক্ত')}
         >
-          <ShieldCheck size={16} aria-hidden="true" className="text-ql-accent" />
+          <span className="h-2 w-2 rounded-full bg-[#10b981]" aria-hidden="true" />
         </div>
       ) : null}
     </aside>
@@ -372,18 +372,24 @@ function NavLinkItem({
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       title={rail ? label : undefined}
-      className={`flex min-h-10 items-center gap-2.5 rounded-ql-control px-3 py-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+      className={`relative flex min-h-10 items-center gap-2.5 rounded-[9px] px-3 text-[13px] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] ${
         active
-          ? 'bg-ql-brand font-semibold text-ql-brand-ink'
-          : 'font-medium text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink'
+          ? 'bg-white/[0.09] font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+          : 'font-medium text-[#9db4c7] hover:bg-white/[0.05] hover:text-white'
       } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
     >
+      {active && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-[#00bea9]"
+        />
+      )}
       <Icon
         size={17}
         aria-hidden="true"
-        className={`shrink-0 ${active ? 'text-ql-brand-ink' : 'text-ql-ink-subtle'}`}
+        className={`shrink-0 transition-colors ${active ? 'text-[#2ed3bf]' : 'text-[#7da0ba]'}`}
       />
-      <span className={rail ? 'lg:sr-only' : 'truncate'}>{label}</span>
+      <span className={rail ? 'lg:sr-only' : 'truncate tracking-[-0.01em]'}>{label}</span>
     </Link>
   );
 }
