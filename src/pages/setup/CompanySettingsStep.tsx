@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Loader2, Save } from 'lucide-react';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { NbrTaxScheduleSection } from '../../components/tax/NbrTaxScheduleSection';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import {
@@ -156,7 +157,10 @@ export default function CompanySettingsStep({
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <div className="space-y-6">
+      <NbrTaxScheduleSection companyId={companyId} canManage={canManage} onSynced={() => onChanged()} />
+
+      <form onSubmit={submit} className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ql-ink">
@@ -300,7 +304,7 @@ export default function CompanySettingsStep({
                       <td className="font-medium text-ql-ink">{docName}</td>
                       <td>
                         <input
-                          className={`${INPUT_CLASS} font-mono`}
+                          className={`${INPUT_CLASS} ql-num`}
                           value={sequence.prefix}
                           onChange={(event) => setSequence(sequence.docType, 'prefix', event.target.value)}
                           maxLength={20}
@@ -343,6 +347,7 @@ export default function CompanySettingsStep({
           {L('Save company settings', 'কোম্পানি সেটিংস সংরক্ষণ করুন')}
         </button>
       ) : null}
-    </form>
+      </form>
+    </div>
   );
 }

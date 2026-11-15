@@ -11,7 +11,7 @@ import { localized, type Locale } from '../../core/i18n';
 import { bdtToPoisha, formatCount, formatPoisha } from '../../core/money';
 import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { setupApi, type FiscalPeriod, type OpeningBatch, type SetupAccount } from '../../setup/api';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
+import { apiErrorMessage, ErrorBanner, Notice } from './setupUi';
 
 interface EditorLine {
   key: string;
@@ -365,51 +365,56 @@ function BatchEditor({
       {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
-      <div className="grid gap-3 rounded-2xl border border-ql-border bg-ql-surface-muted/60 p-4 md:grid-cols-3">
-        <Field
-          label={localized(locale, 'Opening-balance date', 'প্রারম্ভিক ব্যালেন্সের তারিখ')}
-          required
-          hint={localized(
-            locale,
-            'The date must fall inside a configured OPEN period.',
-            'তারিখটি অবশ্যই একটি খোলা (OPEN) হিসাবকালের মধ্যে হতে হবে।',
-          )}
-        >
+      <div className="ql-sheet-meta md:grid-cols-3">
+        <div className="ql-sheet-meta-cell">
+          <label htmlFor="ob-date" className="ql-sheet-meta-label">
+            {localized(locale, 'Opening-balance date', 'প্রারম্ভিক ব্যালেন্সের তারিখ')} *
+          </label>
           <input
-            className={`${INPUT_CLASS} ql-num`}
+            id="ob-date"
+            className="ql-num"
             type="date"
             value={batchDate}
             onChange={(event) => setBatchDate(event.target.value)}
             disabled={busy}
+            title={localized(
+              locale,
+              'The date must fall inside a configured OPEN period.',
+              'তারিখটি অবশ্যই একটি খোলা (OPEN) হিসাবকালের মধ্যে হতে হবে।',
+            )}
           />
-        </Field>
-        <Field
-          label={localized(locale, 'Evidence reference', 'প্রমাণ সূত্র / রেফারেন্স')}
-          required
-          hint={localized(
-            locale,
-            'Board resolution, signed schedule, bank confirmation or audit reference.',
-            'বোর্ড রেজোলিউশন, স্বাক্ষরিত বিবরণী, ব্যাংক কনফার্মেশন বা অডিট রেফারেন্স।',
-          )}
-        >
+        </div>
+        <div className="ql-sheet-meta-cell">
+          <label htmlFor="ob-ref" className="ql-sheet-meta-label">
+            {localized(locale, 'Evidence reference', 'প্রমাণ সূত্র / রেফারেন্স')} *
+          </label>
           <input
-            className={INPUT_CLASS}
+            id="ob-ref"
             value={evidenceReference}
             onChange={(event) => setEvidenceReference(event.target.value)}
             maxLength={200}
             disabled={busy}
             placeholder={localized(locale, 'Example: Board resolution 2025-01', 'যেমন: বোর্ড রেজোলিউশন ২০২৫-০১')}
+            title={localized(
+              locale,
+              'Board resolution, signed schedule, bank confirmation or audit reference.',
+              'বোর্ড রেজোলিউশন, স্বাক্ষরিত বিবরণী, ব্যাংক কনফার্মেশন বা অডিট রেফারেন্স।',
+            )}
           />
-        </Field>
-        <Field label={localized(locale, 'Evidence note', 'প্রমাণ সংক্রান্ত নোট')}>
+        </div>
+        <div className="ql-sheet-meta-cell">
+          <label htmlFor="ob-note" className="ql-sheet-meta-label">
+            {localized(locale, 'Evidence note', 'প্রমাণ সংক্রান্ত নোট')}
+          </label>
           <input
-            className={INPUT_CLASS}
+            id="ob-note"
             value={evidenceNote}
             onChange={(event) => setEvidenceNote(event.target.value)}
             maxLength={1000}
             disabled={busy}
+            placeholder={localized(locale, 'Optional note', 'ঐচ্ছিক নোট')}
           />
-        </Field>
+        </div>
       </div>
 
       <SpreadsheetGrid
@@ -808,7 +813,7 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
         {batch.journalNumber ? (
           <p className="mt-2 text-[12px] text-ql-ink-muted">
             {localized(locale, 'Posted journal:', 'পোস্টকৃত জার্নাল:')}{' '}
-            <span className="font-mono text-ql-ink">{batch.journalNumber}</span>
+            <span className="ql-num text-ql-ink">{batch.journalNumber}</span>
           </p>
         ) : null}
       </div>
@@ -830,7 +835,7 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
             {batch.lines.map((line) => (
               <tr key={line.id}>
                 <td>
-                  <span className="font-mono text-ql-ink">{line.accountCode}</span>
+                  <span className="ql-num text-ql-ink">{line.accountCode}</span>
                   <span className="ml-2 text-ql-ink-muted">{line.accountName}</span>
                 </td>
                 <td className="text-ql-ink-muted">

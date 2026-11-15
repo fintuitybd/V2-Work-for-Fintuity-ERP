@@ -13,6 +13,7 @@ import {
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 
 export function BranchPanel() {
@@ -133,23 +134,94 @@ export function BranchPanel() {
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {formOpen ? (
-        <section className="ql-card p-4">
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <Field label={L('Code', 'কোড')} required><input className={INPUT_CLASS} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} maxLength={32} /></Field>
-            <Field label={L('English name', 'ইংরেজি নাম')} required><input className={INPUT_CLASS} value={form.nameEn} onChange={(event) => setForm({ ...form, nameEn: event.target.value })} maxLength={200} /></Field>
-            <Field label={L('Bangla name', 'বাংলা নাম')}><input className={INPUT_CLASS} value={form.nameBn} onChange={(event) => setForm({ ...form, nameBn: event.target.value })} maxLength={200} /></Field>
-            <Field label={L('BIN', 'বিআইএন')} hint={L('Format check only.', 'শুধু ফরম্যাট যাচাই।')}><input className={INPUT_CLASS} value={form.bin} onChange={(event) => setForm({ ...form, bin: event.target.value })} maxLength={32} /></Field>
-            <Field label={L('Address', 'ঠিকানা')}><input className={INPUT_CLASS} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} maxLength={500} /></Field>
-            <label className="flex items-center gap-2 self-end pb-2 text-[13px] font-medium text-ql-ink">
-              <input type="checkbox" checked={form.isPrincipal} onChange={(event) => setForm({ ...form, isPrincipal: event.target.checked })} />
-              {L('Principal branch', 'প্রধান শাখা')}
-            </label>
-          </div>
-          <div className="mt-3 flex gap-2">
-            <button type="button" onClick={() => void save()} className="ql-btn ql-btn-primary min-h-10 text-[13px]">{L('Save branch', 'শাখা সংরক্ষণ')}</button>
-            <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">{L('Cancel', 'বাতিল')}</button>
-          </div>
-        </section>
+        <SpreadsheetGrid
+          locale={locale}
+          title={editingId ? L('Edit Branch Row', 'শাখা সম্পাদনা') : L('New Branch Entry Sheet', 'নতুন শাখা এন্ট্রি শিট')}
+          subtitle={L('Enter branch code, names, BIN and address inline', 'কোড, নাম, বিআইএন ও ঠিকানা এক সারিতে লিখুন')}
+          toolbarRight={
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => void save()} className="ql-btn ql-btn-primary px-3 py-1.5 text-[12.5px]">
+                {L('Save branch', 'শাখা সংরক্ষণ')}
+              </button>
+              <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {L('Cancel', 'বাতিল')}
+              </button>
+            </div>
+          }
+        >
+          <table className="ql-sheet min-w-[920px]">
+            <thead>
+              <tr>
+                <th style={{ width: '110px' }}>{L('Code *', 'কোড *')}</th>
+                <th style={{ minWidth: '180px' }}>{L('English name *', 'ইংরেজি নাম *')}</th>
+                <th style={{ minWidth: '170px' }}>{L('Bangla name', 'বাংলা নাম')}</th>
+                <th style={{ width: '150px' }}>{L('BIN', 'বিআইএন')}</th>
+                <th style={{ minWidth: '210px' }}>{L('Address', 'ঠিকানা')}</th>
+                <th className="text-center" style={{ width: '100px' }}>{L('Principal', 'প্রধান')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <input
+                    className="ql-sheet-input ql-num"
+                    aria-label={L('Code', 'কোড')}
+                    value={form.code}
+                    onChange={(event) => setForm({ ...form, code: event.target.value })}
+                    maxLength={32}
+                    placeholder="DHK-01"
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    aria-label={L('English name', 'ইংরেজি নাম')}
+                    value={form.nameEn}
+                    onChange={(event) => setForm({ ...form, nameEn: event.target.value })}
+                    maxLength={200}
+                    placeholder={L('Dhaka Head Office', 'ঢাকা প্রধান কার্যালয়')}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    aria-label={L('Bangla name', 'বাংলা নাম')}
+                    value={form.nameBn}
+                    onChange={(event) => setForm({ ...form, nameBn: event.target.value })}
+                    maxLength={200}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input ql-num"
+                    aria-label={L('BIN', 'বিআইএন')}
+                    value={form.bin}
+                    onChange={(event) => setForm({ ...form, bin: event.target.value })}
+                    maxLength={32}
+                    placeholder="13-digit BIN"
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    aria-label={L('Address', 'ঠিকানা')}
+                    value={form.address}
+                    onChange={(event) => setForm({ ...form, address: event.target.value })}
+                    maxLength={500}
+                  />
+                </td>
+                <td className="text-center">
+                  <input
+                    type="checkbox"
+                    aria-label={L('Principal branch', 'প্রধান শাখা')}
+                    checked={form.isPrincipal}
+                    onChange={(event) => setForm({ ...form, isPrincipal: event.target.checked })}
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
       ) : null}
       <DataTableContainer
         header={
@@ -187,9 +259,9 @@ export function BranchPanel() {
               <tr><td colSpan={6} className="px-3 py-8 text-center text-[13px] text-ql-ink-muted">{L('No branches found.', 'কোনো শাখা পাওয়া যায়নি।')}</td></tr>
             ) : branches.map((branch) => (
               <tr key={branch.id}>
-                <td className="font-mono text-[12px] text-ql-ink">{branch.code}</td>
+                <td className="ql-num text-[12px] text-ql-ink">{branch.code}</td>
                 <td><p className="font-semibold text-ql-ink">{branch.nameEn}</p>{branch.nameBn ? <p className="text-[12px] text-ql-ink-muted">{branch.nameBn}</p> : null}</td>
-                <td className="font-mono text-[12px] text-ql-ink-muted">{branch.bin || '—'}</td>
+                <td className="ql-num text-[12px] text-ql-ink-muted">{branch.bin || '—'}</td>
                 <td>{branch.isPrincipal ? L('Yes', 'হ্যাঁ') : '—'}</td>
                 <td><span className={branch.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(branch.status, locale)}</span></td>
                 <td>
@@ -364,24 +436,86 @@ export function WarehousePanel() {
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {formOpen ? (
-        <section className="ql-card p-4">
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <Field label={L('Branch', 'শাখা')}>
-              <select className={INPUT_CLASS} value={form.branchId} onChange={(event) => setForm({ ...form, branchId: event.target.value })}>
-                <option value="">{L('Unmapped (optional)', 'শাখা ছাড়া (ঐচ্ছিক)')}</option>
-                {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.nameEn}</option>)}
-              </select>
-            </Field>
-            <Field label={L('Code', 'কোড')} required><input className={INPUT_CLASS} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} maxLength={32} /></Field>
-            <Field label={L('English name', 'ইংরেজি নাম')} required><input className={INPUT_CLASS} value={form.nameEn} onChange={(event) => setForm({ ...form, nameEn: event.target.value })} maxLength={200} /></Field>
-            <Field label={L('Bangla name', 'বাংলা নাম')}><input className={INPUT_CLASS} value={form.nameBn} onChange={(event) => setForm({ ...form, nameBn: event.target.value })} maxLength={200} /></Field>
-            <Field label={L('Address', 'ঠিকানা')}><input className={INPUT_CLASS} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} maxLength={500} /></Field>
-          </div>
-          <div className="mt-3 flex gap-2">
-            <button type="button" onClick={() => void save()} className="ql-btn ql-btn-primary min-h-10 text-[13px]">{L('Save warehouse', 'গুদাম সংরক্ষণ')}</button>
-            <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">{L('Cancel', 'বাতিল')}</button>
-          </div>
-        </section>
+        <SpreadsheetGrid
+          locale={locale}
+          title={editingId ? L('Edit Warehouse Row', 'গুদাম সম্পাদনা') : L('New Warehouse Entry Sheet', 'নতুন গুদাম এন্ট্রি শিট')}
+          subtitle={L('Map warehouse code, branch and address in one sheet row', 'গুদাম কোড, শাখা ও ঠিকানা এক সারিতে লিখুন')}
+          toolbarRight={
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => void save()} className="ql-btn ql-btn-primary px-3 py-1.5 text-[12.5px]">
+                {L('Save warehouse', 'গুদাম সংরক্ষণ')}
+              </button>
+              <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary px-3 py-1.5 text-[12.5px]">
+                {L('Cancel', 'বাতিল')}
+              </button>
+            </div>
+          }
+        >
+          <table className="ql-sheet min-w-[880px]">
+            <thead>
+              <tr>
+                <th style={{ width: '190px' }}>{L('Branch', 'শাখা')}</th>
+                <th style={{ width: '110px' }}>{L('Code *', 'কোড *')}</th>
+                <th style={{ minWidth: '180px' }}>{L('English name *', 'ইংরেজি নাম *')}</th>
+                <th style={{ minWidth: '160px' }}>{L('Bangla name', 'বাংলা নাম')}</th>
+                <th style={{ minWidth: '210px' }}>{L('Address', 'ঠিকানা')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <select
+                    className="ql-sheet-select"
+                    aria-label={L('Branch', 'শাখা')}
+                    value={form.branchId}
+                    onChange={(event) => setForm({ ...form, branchId: event.target.value })}
+                  >
+                    <option value="">{L('Unmapped (optional)', 'শাখা ছাড়া (ঐচ্ছিক)')}</option>
+                    {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.nameEn}</option>)}
+                  </select>
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input ql-num"
+                    aria-label={L('Code', 'কোড')}
+                    value={form.code}
+                    onChange={(event) => setForm({ ...form, code: event.target.value })}
+                    maxLength={32}
+                    placeholder="WH-01"
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    aria-label={L('English name', 'ইংরেজি নাম')}
+                    value={form.nameEn}
+                    onChange={(event) => setForm({ ...form, nameEn: event.target.value })}
+                    maxLength={200}
+                    placeholder={L('Central Store', 'কেন্দ্রীয় গুদাম')}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    aria-label={L('Bangla name', 'বাংলা নাম')}
+                    value={form.nameBn}
+                    onChange={(event) => setForm({ ...form, nameBn: event.target.value })}
+                    maxLength={200}
+                  />
+                </td>
+                <td>
+                  <input
+                    className="ql-sheet-input"
+                    aria-label={L('Address', 'ঠিকানা')}
+                    value={form.address}
+                    onChange={(event) => setForm({ ...form, address: event.target.value })}
+                    maxLength={500}
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </SpreadsheetGrid>
       ) : null}
       <DataTableContainer
         header={
@@ -415,7 +549,7 @@ export function WarehousePanel() {
               <tr><td colSpan={5} className="px-3 py-8 text-center text-[13px] text-ql-ink-muted">{L('No warehouses found.', 'কোনো গুদাম পাওয়া যায়নি।')}</td></tr>
             ) : warehouses.map((warehouse) => (
               <tr key={warehouse.id}>
-                <td className="font-mono text-[12px] text-ql-ink">{warehouse.code}</td>
+                <td className="ql-num text-[12px] text-ql-ink">{warehouse.code}</td>
                 <td><p className="font-semibold text-ql-ink">{warehouse.nameEn}</p>{warehouse.nameBn ? <p className="text-[12px] text-ql-ink-muted">{warehouse.nameBn}</p> : null}</td>
                 <td>{warehouse.branchCode ? `${warehouse.branchCode} · ${warehouse.branchName}` : '—'}</td>
                 <td><span className={warehouse.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(warehouse.status, locale)}</span></td>

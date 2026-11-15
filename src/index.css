@@ -1347,6 +1347,53 @@
     color: rgb(var(--ql-ink-muted));
   }
 
+  .ql-sheet-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    border: 1px solid rgb(var(--ql-border));
+    border-radius: var(--ql-radius-card);
+    background-color: rgb(var(--ql-surface));
+    box-shadow: var(--ql-shadow-card);
+    overflow: hidden;
+  }
+
+  .ql-sheet-meta-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 0.45rem 0.65rem;
+    border-right: 1px solid rgb(var(--ql-border) / 0.75);
+    border-bottom: 1px solid rgb(var(--ql-border) / 0.75);
+    background-color: rgb(var(--ql-surface));
+    transition: background-color var(--ql-motion-fast) ease, box-shadow var(--ql-motion-fast) ease;
+  }
+
+  .ql-sheet-meta-cell:focus-within {
+    background-color: rgb(var(--ql-brand-soft) / 0.14);
+    box-shadow: inset 0 0 0 2px rgb(var(--ql-accent));
+  }
+
+  .ql-sheet-meta-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: rgb(var(--ql-ink-muted));
+    margin-bottom: 0.15rem;
+  }
+
+  .ql-sheet-meta-cell :is(input, select) {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    padding: 0.15rem 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgb(var(--ql-ink));
+    outline: none;
+  }
+
   .hc .ql-sheet tbody td:focus-within:not(.ql-sheet-no-ring) {
     box-shadow: inset 0 0 0 2.5px #000000;
   }

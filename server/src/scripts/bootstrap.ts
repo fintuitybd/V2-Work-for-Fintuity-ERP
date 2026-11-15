@@ -9,6 +9,8 @@ import { writeAuditEvent } from '../auth/audit.ts';
 import { createEmailSender } from '../auth/email.ts';
 import { assertPasswordPolicy, hashPassword } from '../auth/password.ts';
 import { generateToken, hashToken, normaliseEmail } from '../auth/tokens.ts';
+import { preloadDefaultAccountsWithinTransaction } from '../company/defaultCoa.ts';
+import { activateTaxPoliciesWithinTransaction } from '../company/taxRateService.ts';
 
 function usage(): string {
   return [
@@ -165,6 +167,18 @@ async function main(): Promise<void> {
            VALUES ($1, $2, $3, 'ACTIVE')`,
           [organisationId, companyId, membershipId],
         );
+        await preloadDefaultAccountsWithinTransaction(client, {
+          companyId,
+          actorUserId: owner.userId,
+          preset: 'STANDARD_BD',
+        });
+        await activateTaxPoliciesWithinTransaction(client, {
+          companyId,
+          organisationId,
+          actorUserId: owner.userId,
+          sourceReference: 'Bootstrap company preload + statutory NBR tax baseline',
+          createMissingTaxAccounts: true,
+        });
       }
 
       if (owner.needsPasswordSetup) {

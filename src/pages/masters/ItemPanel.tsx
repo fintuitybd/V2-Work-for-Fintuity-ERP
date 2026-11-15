@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -76,6 +76,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
 
   const [formOpen, setFormOpen] = useState(false);
+  const didAutoOpenRef = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<ItemFormState>(emptyItemForm);
   const [saving, setSaving] = useState(false);
@@ -106,12 +107,24 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
       });
       setItems(result.items);
       setTotal(result.total);
+      if (
+        result.items.length === 0 &&
+        !search.trim() &&
+        !includeInactive &&
+        !stockOnly &&
+        page === 1 &&
+        canManage &&
+        !didAutoOpenRef.current
+      ) {
+        didAutoOpenRef.current = true;
+        setFormOpen(true);
+      }
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, includeInactive, stockOnly, page]);
+  }, [companyId, search, includeInactive, stockOnly, page, canManage]);
 
   useEffect(() => {
     void load();
@@ -160,9 +173,9 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
     [defaultExpenseAccountId, defaultInventoryAccountId],
   );
 
-  const [batchRows, setBatchRows] = useState<BatchItemRow[]>(() => [
-    {
-      localId: 'item-init-0',
+  const [batchRows, setBatchRows] = useState<BatchItemRow[]>(() =>
+    [0, 1, 2].map((idx) => ({
+      localId: `item-init-${idx}`,
       sku: '',
       hsCode: '',
       nameEn: '',
@@ -171,8 +184,8 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
       defaultTaxCategory: 'STANDARD_15',
       inventoryAccountId: '',
       expenseAccountId: '',
-    },
-  ]);
+    })),
+  );
   const [batchSaving, setBatchSaving] = useState(false);
 
   useEffect(() => {
@@ -259,7 +272,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
         });
         createdIds.add(row.localId);
       }
-      setBatchRows([makeEmptyBatchItem()]);
+      setBatchRows([makeEmptyBatchItem(), makeEmptyBatchItem(), makeEmptyBatchItem()]);
       setFormOpen(false);
       setNotice(L(`Created ${createdIds.size} item(s).`, `${createdIds.size}টি আইটেম তৈরি হয়েছে।`));
       await load();

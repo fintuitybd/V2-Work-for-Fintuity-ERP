@@ -40,7 +40,7 @@ import {
   type SalesScenarioId,
   type SalesTaxScenario,
 } from '../shared/bdTaxScenarios';
-import { SALES_INPUT, SALES_SELECT, addDaysIso, newIdempotencyKey, todayIso } from './salesUi';
+import { SALES_INPUT, addDaysIso, newIdempotencyKey, todayIso } from './salesUi';
 import type { SalesRefs } from './salesRefs';
 
 interface FormLine {
@@ -954,16 +954,17 @@ export function InvoiceFormPanel({
       <div className="ql-workbench-split mt-5">
         {/* Left Pane: Form & Line Items Grid */}
         <div className="min-w-0 space-y-5">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="ql-sheet-meta sm:grid-cols-2 xl:grid-cols-4">
             {isCredit ? (
-              <label className="block xl:col-span-2">
-                <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Original posted invoice', 'মূল পোস্টকৃত চালান')} <span className="text-ql-danger">*</span></span>
+              <div className="ql-sheet-meta-cell xl:col-span-2">
+                <label htmlFor="invoice-original" className="ql-sheet-meta-label">
+                  {L('Original posted invoice', 'মূল পোস্টকৃত চালান')} *
+                </label>
                 <select
                   id="invoice-original"
                   value={originalDocumentId}
                   onChange={(event) => void loadOriginal(event.target.value)}
                   disabled={Boolean(initialDocument) || loadingOriginal}
-                  className={SALES_SELECT}
                   aria-invalid={showErrors && fieldErrors.has('original') || undefined}
                   aria-describedby={showErrors && fieldErrors.has('original') ? 'invoice-original-error' : undefined}
                 >
@@ -980,14 +981,15 @@ export function InvoiceFormPanel({
                 {showErrors && fieldErrors.has('original') ? (
                   <span id="invoice-original-error" className="ql-field-error">{fieldErrors.get('original')}</span>
                 ) : null}
-              </label>
+              </div>
             ) : null}
-            <div className="block xl:col-span-2">
-              <label htmlFor="invoice-party" className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">
-                {L('Customer', 'গ্রাহক')} <span className="text-ql-danger">*</span>
+            <div className="ql-sheet-meta-cell xl:col-span-2">
+              <label htmlFor="invoice-party" className="ql-sheet-meta-label">
+                {L('Customer', 'গ্রাহক')} *
               </label>
               <EntityCombobox
                 id="invoice-party"
+                compact
                 options={customerComboboxOptions}
                 value={partyId}
                 onChange={onCustomerChange}
@@ -996,7 +998,7 @@ export function InvoiceFormPanel({
                 ariaLabel={L('Customer', 'গ্রাহক')}
               />
               {selectedCustomer ? (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
                   <span className="ql-badge ql-badge-neutral ql-num">
                     BIN: {selectedCustomer.bin ?? L('Unregistered', 'অনিবন্ধিত')}
                   </span>
@@ -1017,19 +1019,25 @@ export function InvoiceFormPanel({
                 <span id="invoice-party-error" className="ql-field-error">{fieldErrors.get('party')}</span>
               ) : null}
             </div>
-            <label className="block">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Branch', 'শাখা')}</span>
-              <select value={branchId} onChange={(event) => setBranchId(event.target.value)} className={SALES_SELECT}>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="invoice-branch" className="ql-sheet-meta-label">
+                {L('Branch', 'শাখা')}
+              </label>
+              <select id="invoice-branch" value={branchId} onChange={(event) => setBranchId(event.target.value)}>
                 <option value="">{L('No branch', 'শাখা নেই')}</option>
                 {refs.branches.filter((branch) => branch.status === 'ACTIVE').map((branch) => (
                   <option key={branch.id} value={branch.id}>{branch.code} · {branch.nameEn}</option>
                 ))}
               </select>
-            </label>
-            <label className="block">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Document date', 'ডকুমেন্ট তারিখ')} <span className="text-ql-danger">*</span></span>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="invoice-doc-date" className="ql-sheet-meta-label">
+                {L('Document date', 'ডকুমেন্ট তারিখ')} *
+              </label>
               <input
+                id="invoice-doc-date"
                 type="date"
+                className="ql-num"
                 value={docDate}
                 onChange={(event) => {
                   const nextDocDate = event.target.value;
@@ -1038,33 +1046,45 @@ export function InvoiceFormPanel({
                     setDueDate(computeDueDateFromTerms(nextDocDate, Number(paymentTermsDays) || 0));
                   }
                 }}
-                className={SALES_INPUT}
               />
-            </label>
+            </div>
             {!isCredit ? (
               <>
-                <label className="block">
-                  <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Due date', 'পরিশোধের তারিখ')}</span>
-                  <input type="date" value={dueDate} min={docDate} onChange={(event) => setDueDate(event.target.value)} className={SALES_INPUT} />
-                </label>
-                <label className="block">
-                  <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Payment terms (days)', 'পরিশোধের শর্ত (দিন)')}</span>
-                  <input type="number" min={0} max={3650} value={paymentTermsDays} onChange={(event) => {
-                    const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
-                    setPaymentTermsDays(String(days));
-                    setDueDate(addDaysIso(docDate, days));
-                  }} className={SALES_INPUT} />
-                </label>
+                <div className="ql-sheet-meta-cell">
+                  <label htmlFor="invoice-due-date" className="ql-sheet-meta-label">
+                    {L('Due date', 'পরিশোধের তারিখ')}
+                  </label>
+                  <input id="invoice-due-date" type="date" className="ql-num" value={dueDate} min={docDate} onChange={(event) => setDueDate(event.target.value)} />
+                </div>
+                <div className="ql-sheet-meta-cell">
+                  <label htmlFor="invoice-terms" className="ql-sheet-meta-label">
+                    {L('Payment terms (days)', 'পরিশোধের শর্ত (দিন)')}
+                  </label>
+                  <input
+                    id="invoice-terms"
+                    type="number"
+                    min={0}
+                    max={3650}
+                    className="ql-num"
+                    value={paymentTermsDays}
+                    onChange={(event) => {
+                      const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
+                      setPaymentTermsDays(String(days));
+                      setDueDate(addDaysIso(docDate, days));
+                    }}
+                  />
+                </div>
               </>
             ) : (
-              <label className="block xl:col-span-2">
-                <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Credit reason', 'ক্রেডিটের কারণ')} <span className="text-ql-danger">*</span></span>
+              <div className="ql-sheet-meta-cell xl:col-span-2">
+                <label htmlFor="invoice-credit-reason" className="ql-sheet-meta-label">
+                  {L('Credit reason', 'ক্রেডিটের কারণ')} *
+                </label>
                 <input
                   id="invoice-credit-reason"
                   value={creditReason}
                   onChange={(event) => setCreditReason(event.target.value)}
                   maxLength={500}
-                  className={SALES_INPUT}
                   placeholder={L('Damaged goods, price adjustment, return…', 'নষ্ট পণ্য, মূল্য সমন্বয়, ফেরত…')}
                   aria-invalid={showErrors && fieldErrors.has('creditReason') || undefined}
                   aria-describedby={showErrors && fieldErrors.has('creditReason') ? 'invoice-credit-reason-error' : undefined}
@@ -1072,27 +1092,37 @@ export function InvoiceFormPanel({
                 {showErrors && fieldErrors.has('creditReason') ? (
                   <span id="invoice-credit-reason-error" className="ql-field-error">{fieldErrors.get('creditReason')}</span>
                 ) : null}
-              </label>
+              </div>
             )}
-            <label className="block xl:col-span-2">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Narration', 'বিবরণ')} <span className="text-ql-danger">*</span></span>
+            <div className="ql-sheet-meta-cell xl:col-span-2">
+              <label htmlFor="invoice-narration" className="ql-sheet-meta-label">
+                {L('Narration', 'বিবরণ')} *
+              </label>
               <input
                 id="invoice-narration"
                 value={narrationEn}
                 onChange={(event) => setNarrationEn(event.target.value)}
                 maxLength={500}
-                className={SALES_INPUT}
+                placeholder={L('Description of supply or note…', 'সরবরাহের বিবরণ…')}
                 aria-invalid={showErrors && fieldErrors.has('narration') || undefined}
                 aria-describedby={showErrors && fieldErrors.has('narration') ? 'invoice-narration-error' : undefined}
               />
               {showErrors && fieldErrors.has('narration') ? (
                 <span id="invoice-narration-error" className="ql-field-error">{fieldErrors.get('narration')}</span>
               ) : null}
-            </label>
-            <label className="block xl:col-span-2">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}</span>
-              <input value={attachmentReference} onChange={(event) => setAttachmentReference(event.target.value)} maxLength={500} className={SALES_INPUT} placeholder={L('Delivery note, return slip or file reference', 'ডেলিভারি নোট, ফেরত স্লিপ বা ফাইলের রেফারেন্স')} />
-            </label>
+            </div>
+            <div className="ql-sheet-meta-cell xl:col-span-2">
+              <label htmlFor="invoice-ref" className="ql-sheet-meta-label">
+                {L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}
+              </label>
+              <input
+                id="invoice-ref"
+                value={attachmentReference}
+                onChange={(event) => setAttachmentReference(event.target.value)}
+                maxLength={500}
+                placeholder={L('Delivery note, return slip or file reference', 'ডেলিভারি নোট, ফেরত স্লিপ বা ফাইলের রেফারেন্স')}
+              />
+            </div>
           </div>
 
           {/* Credit Limit Override Guard */}

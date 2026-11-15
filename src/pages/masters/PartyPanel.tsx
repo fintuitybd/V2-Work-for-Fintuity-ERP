@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Search, UserMinus, UserPlus } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -109,6 +109,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
+  const didAutoOpenRef = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<PartyFormState>(emptyPartyForm);
   const [saving, setSaving] = useState(false);
@@ -154,12 +155,24 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
       });
       setParties(result.parties);
       setTotal(result.total);
+      if (
+        result.parties.length === 0 &&
+        !search.trim() &&
+        type === 'ALL' &&
+        !includeInactive &&
+        page === 1 &&
+        canManage &&
+        !didAutoOpenRef.current
+      ) {
+        didAutoOpenRef.current = true;
+        setFormOpen(true);
+      }
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, type, includeInactive, page]);
+  }, [companyId, search, type, includeInactive, page, canManage]);
 
   useEffect(() => {
     void load();
@@ -335,9 +348,9 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
     [],
   );
 
-  const [batchParties, setBatchParties] = useState<BatchPartyRow[]>(() => [
-    {
-      localId: 'party-init-0',
+  const [batchParties, setBatchParties] = useState<BatchPartyRow[]>(() =>
+    [0, 1, 2].map((idx) => ({
+      localId: `party-init-${idx}`,
       code: '',
       nameEn: '',
       type: 'CUSTOMER',
@@ -347,8 +360,8 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
       creditLimit: '0',
       phone: '',
       isWithholdingBuyer: false,
-    },
-  ]);
+    })),
+  );
   const [batchSaving, setBatchSaving] = useState(false);
 
   const updateBatchParty = useCallback((idx: number, patch: Partial<BatchPartyRow>) => {
@@ -435,7 +448,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
         });
         createdIds.add(row.localId);
       }
-      setBatchParties([makeEmptyBatchParty()]);
+      setBatchParties([makeEmptyBatchParty(), makeEmptyBatchParty(), makeEmptyBatchParty()]);
       setFormOpen(false);
       setNotice(L(`Created ${createdIds.size} party profile(s).`, `${createdIds.size}টি পক্ষ তৈরি হয়েছে।`));
       await load();

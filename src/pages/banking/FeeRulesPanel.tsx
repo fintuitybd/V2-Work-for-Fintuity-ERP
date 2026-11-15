@@ -7,8 +7,9 @@ import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { formatDate, statusChip, todayIso } from './bankingUi';
 
 function percentToBps(value: string): number | null {
@@ -190,44 +191,120 @@ export function FeeRulesPanel({
         {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
 
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <Field label={L('Bank / MFS account', 'ব্যাংক / এমএফএস হিসাব')} required>
-            <select className={INPUT_CLASS} value={bankAccountId} onChange={(event) => setBankAccountId(event.target.value)}>
-              <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
-              {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label={L('Rate (%)', 'হার (%)')} hint={L('Use 0 if the fee is fixed only.', 'শুধু নির্দিষ্ট ফি হলে 0 ব্যবহার করুন।')}>
-            <input className={`${INPUT_CLASS} ql-num`} value={ratePercent} onChange={(event) => setRatePercent(event.target.value)} inputMode="decimal" placeholder="1.50" />
-          </Field>
-          <Field label={L('Fixed fee (BDT)', 'নির্দিষ্ট ফি (টাকা)')}>
-            <input className={`${INPUT_CLASS} ql-num`} value={fixedPoisha} onChange={(event) => setFixedPoisha(event.target.value)} inputMode="decimal" />
-          </Field>
-          <Field label={L('Fee expense account', 'ফি ব্যয় হিসাব')} required>
-            <select className={INPUT_CLASS} value={feeAccountId} onChange={(event) => setFeeAccountId(event.target.value)}>
-              <option value="">{L('Choose expense account', 'ব্যয় হিসাব নির্বাচন করুন')}</option>
-              {expenseAccounts.map((account) => (
-                <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label={L('Policy / contract reference', 'নীতি / চুক্তি রেফারেন্স')} required>
-            <input className={INPUT_CLASS} value={policyReference} onChange={(event) => setPolicyReference(event.target.value)} maxLength={500} />
-          </Field>
-          <Field label={L('Effective from', 'কার্যকর শুরু')} required>
-            <input className={`${INPUT_CLASS} ql-num`} type="date" value={effectiveFrom} onChange={(event) => setEffectiveFrom(event.target.value)} />
-          </Field>
-          <Field label={L('Effective to', 'কার্যকর শেষ')}>
-            <input className={`${INPUT_CLASS} ql-num`} type="date" value={effectiveTo} onChange={(event) => setEffectiveTo(event.target.value)} />
-          </Field>
-          <div className="self-end">
-            <button type="button" onClick={() => void create()} disabled={busy} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
-              {busy ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <Plus size={15} aria-hidden="true" />}{' '}
-              {L('Create fee rule', 'ফি নিয়ম তৈরি করুন')}
-            </button>
-          </div>
+        <div className="mt-4">
+          <SpreadsheetGrid
+            locale={locale}
+            title={L('Fee Rule Entry Sheet', 'ফি নিয়ম এন্ট্রি শিট')}
+            subtitle={L(
+              'Enter bank/MFS tariff parameters inline across one spreadsheet row',
+              'এক সারিতে ব্যাংক/এমএফএস ট্যারিফ ও ব্যয় হিসাব লিখুন',
+            )}
+            toolbarRight={
+              <button type="button" onClick={() => void create()} disabled={busy} className="ql-btn ql-btn-primary px-3 py-1.5 text-[12.5px]">
+                {busy ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Plus size={14} aria-hidden="true" />}{' '}
+                {L('Create fee rule', 'ফি নিয়ম তৈরি করুন')}
+              </button>
+            }
+          >
+            <table className="ql-sheet min-w-[1040px]">
+              <thead>
+                <tr>
+                  <th style={{ width: '210px' }}>{L('Bank / MFS account *', 'ব্যাংক / এমএফএস হিসাব *')}</th>
+                  <th className="text-right" style={{ width: '92px' }}>{L('Rate (%)', 'হার (%)')}</th>
+                  <th className="text-right" style={{ width: '108px' }}>{L('Fixed (BDT)', 'নির্দিষ্ট ফি')}</th>
+                  <th style={{ width: '210px' }}>{L('Fee expense GL *', 'ফি ব্যয় হিসাব *')}</th>
+                  <th style={{ minWidth: '170px' }}>{L('Policy / contract ref *', 'নীতি / চুক্তি রেফারেন্স *')}</th>
+                  <th style={{ width: '132px' }}>{L('From *', 'শুরু *')}</th>
+                  <th style={{ width: '132px' }}>{L('To', 'শেষ')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <select
+                      className="ql-sheet-select"
+                      aria-label={L('Bank / MFS account', 'ব্যাংক / এমএফএস হিসাব')}
+                      value={bankAccountId}
+                      onChange={(event) => setBankAccountId(event.target.value)}
+                      disabled={busy}
+                    >
+                      <option value="">{L('Choose account…', 'নির্বাচন…')}</option>
+                      {activeBanks.map((bank) => (
+                        <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-sheet-num"
+                      aria-label={L('Rate (%)', 'হার (%)')}
+                      value={ratePercent}
+                      onChange={(event) => setRatePercent(event.target.value)}
+                      inputMode="decimal"
+                      placeholder="1.50"
+                      disabled={busy}
+                      title={L('Use 0 if the fee is fixed only.', 'শুধু নির্দিষ্ট ফি হলে 0 ব্যবহার করুন।')}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-sheet-num"
+                      aria-label={L('Fixed fee (BDT)', 'নির্দিষ্ট ফি (টাকা)')}
+                      value={fixedPoisha}
+                      onChange={(event) => setFixedPoisha(event.target.value)}
+                      inputMode="decimal"
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      className="ql-sheet-select"
+                      aria-label={L('Fee expense account', 'ফি ব্যয় হিসাব')}
+                      value={feeAccountId}
+                      onChange={(event) => setFeeAccountId(event.target.value)}
+                      disabled={busy}
+                    >
+                      <option value="">{L('Choose expense GL…', 'ব্যয় হিসাব…')}</option>
+                      {expenseAccounts.map((account) => (
+                        <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input"
+                      aria-label={L('Policy / contract reference', 'নীতি / চুক্তি রেফারেন্স')}
+                      value={policyReference}
+                      onChange={(event) => setPolicyReference(event.target.value)}
+                      maxLength={500}
+                      placeholder={L('Tariff / contract ref', 'ট্যারিফ / চুক্তি রেফারেন্স')}
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num"
+                      aria-label={L('Effective from', 'কার্যকর শুরু')}
+                      type="date"
+                      value={effectiveFrom}
+                      onChange={(event) => setEffectiveFrom(event.target.value)}
+                      disabled={busy}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="ql-sheet-input ql-num"
+                      aria-label={L('Effective to', 'কার্যকর শেষ')}
+                      type="date"
+                      value={effectiveTo}
+                      onChange={(event) => setEffectiveTo(event.target.value)}
+                      disabled={busy}
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </SpreadsheetGrid>
         </div>
         {expenseAccounts.length === 0 ? (
           <div className="mt-3">

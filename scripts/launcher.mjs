@@ -472,16 +472,34 @@ in the application settings once logged in.
   logSuccess(`Credentials saved to ${c.bold}LOGIN_CREDENTIALS.txt${c.reset}`);
 }
 
+function getLatestMtimeMs(targetPath) {
+  if (!fs.existsSync(targetPath)) return 0;
+  const stat = fs.statSync(targetPath);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let newest = stat.mtimeMs;
+  for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+    const childMtime = getLatestMtimeMs(path.join(targetPath, entry.name));
+    if (childMtime > newest) newest = childMtime;
+  }
+  return newest;
+}
+
 // Step 4: Build Server
 async function buildServer() {
   logStep(4, 6, 'Verifying server compilation...');
   const serverDistIndex = path.join(rootDir, 'server', 'dist', 'index.js');
-  if (fs.existsSync(serverDistIndex)) {
-    logSuccess('Server build is already present.');
+  const distMtime = fs.existsSync(serverDistIndex) ? fs.statSync(serverDistIndex).mtimeMs : 0;
+  const srcMtime = Math.max(
+    getLatestMtimeMs(path.join(rootDir, 'server', 'src')),
+    getLatestMtimeMs(path.join(rootDir, 'server', 'package.json')),
+    getLatestMtimeMs(path.join(rootDir, 'server', 'tsconfig.build.json')),
+  );
+  if (distMtime > 0 && srcMtime <= distMtime) {
+    logSuccess('Server build is up to date.');
     return;
   }
 
-  logWarn('Compiling server backend...');
+  logWarn(distMtime > 0 ? 'Server source changed — recompiling server backend...' : 'Compiling server backend...');
   return new Promise((resolve, reject) => {
     const isWindows = process.platform === 'win32';
     const npmCmd = isWindows ? 'npm.cmd' : 'npm';
@@ -514,12 +532,20 @@ async function checkPorts() {
     logWarn(`Port 3000 or 3001 is in use. Stopping any conflicting processes...`);
     if (process.platform === 'win32') {
       try {
-        const out = execSync('powershell -Command "Get-NetTCPConnection -LocalPort 3000, 3001 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique"', {
-          encoding: 'utf8',
-        });
-        const pids = out.split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
+        const out = execSync('netstat -ano -p tcp', { encoding: 'utf8' });
+        const pids = new Set();
+        for (const line of out.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed.includes('LISTENING')) continue;
+          const parts = trimmed.split(/\s+/);
+          const localAddr = parts[1] ?? '';
+          const pid = parts[parts.length - 1] ?? '';
+          if ((localAddr.endsWith(':3000') || localAddr.endsWith(':3001')) && /^[1-9]\d*$/.test(pid)) {
+            pids.add(pid);
+          }
+        }
         for (const pid of pids) {
-          if (pid && pid !== '0' && pid !== String(process.pid)) {
+          if (pid !== String(process.pid)) {
             try {
               execSync(`taskkill /pid ${pid} /F /T`, { stdio: 'ignore' });
             } catch {

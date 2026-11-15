@@ -993,20 +993,22 @@ export function PurchaseFormPanel({
       <div className="ql-workbench-split mt-5">
         {/* Left Pane: Form & Line Items */}
         <div className="min-w-0 space-y-5">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="xl:col-span-2">
-              <Field label={L('Supplier', 'সরবরাহকারী')} required>
-                <EntityCombobox
-                  id="purchase-party"
-                  options={supplierComboboxOptions}
-                  value={partyId}
-                  onChange={(nextId) => onSupplierChange(nextId)}
-                  placeholder={L('Search supplier name, BIN, e-TIN, or code…', 'সরবরাহকারীর নাম, বিআইএন, ই-টিআইএন বা কোড লিখুন…')}
-                  ariaLabel={L('Supplier', 'সরবরাহকারী')}
-                />
-              </Field>
+          <div className="ql-sheet-meta sm:grid-cols-2 xl:grid-cols-4">
+            <div className="ql-sheet-meta-cell xl:col-span-2">
+              <label htmlFor="purchase-party" className="ql-sheet-meta-label">
+                {L('Supplier', 'সরবরাহকারী')} *
+              </label>
+              <EntityCombobox
+                id="purchase-party"
+                compact
+                options={supplierComboboxOptions}
+                value={partyId}
+                onChange={(nextId) => onSupplierChange(nextId)}
+                placeholder={L('Search supplier name, BIN, e-TIN, or code…', 'সরবরাহকারীর নাম, বিআইএন, ই-টিআইএন বা কোড লিখুন…')}
+                ariaLabel={L('Supplier', 'সরবরাহকারী')}
+              />
               {selectedSupplier ? (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
                   <span className="ql-badge ql-badge-neutral ql-num">
                     BIN: {selectedSupplier.bin ?? L('Missing', 'অনুপস্থিত')}
                   </span>
@@ -1020,8 +1022,11 @@ export function PurchaseFormPanel({
                 </div>
               ) : null}
             </div>
-            <Field label={L('Branch', 'শাখা')}>
-              <select className={INPUT_CLASS} value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-branch" className="ql-sheet-meta-label">
+                {L('Branch', 'শাখা')}
+              </label>
+              <select id="purchase-branch" value={branchId} onChange={(event) => setBranchId(event.target.value)}>
                 <option value="">{L('No branch', 'শাখা নেই')}</option>
                 {refs.branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
@@ -1029,11 +1034,15 @@ export function PurchaseFormPanel({
                   </option>
                 ))}
               </select>
-            </Field>
-            <Field label={L('Accounting date', 'হিসাব তারিখ')} required>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-doc-date" className="ql-sheet-meta-label">
+                {L('Accounting date', 'হিসাব তারিখ')} *
+              </label>
               <input
+                id="purchase-doc-date"
                 type="date"
-                className={INPUT_CLASS}
+                className="ql-num"
                 value={docDate}
                 onChange={(event) => {
                   const nextDate = event.target.value;
@@ -1043,27 +1052,41 @@ export function PurchaseFormPanel({
                   }
                 }}
               />
-            </Field>
-            <Field label={L('Due date', 'পরিশোধের শেষ তারিখ')}>
-              <input type="date" className={INPUT_CLASS} value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
-            </Field>
-            <Field label={L('Supplier invoice / receipt no.', 'সরবরাহকারী চালান / রসিদ নম্বর')} required>
-              <input className={INPUT_CLASS} value={supplierInvoiceNo} onChange={(event) => setSupplierInvoiceNo(event.target.value)} />
-            </Field>
-            <Field label={L('Supplier invoice date', 'সরবরাহকারী চালান তারিখ')} required>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-due-date" className="ql-sheet-meta-label">
+                {L('Due date', 'পরিশোধের শেষ তারিখ')}
+              </label>
+              <input id="purchase-due-date" type="date" className="ql-num" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-sup-inv-no" className="ql-sheet-meta-label">
+                {L('Supplier invoice / receipt no.', 'সরবরাহকারী চালান / রসিদ নম্বর')} *
+              </label>
+              <input id="purchase-sup-inv-no" value={supplierInvoiceNo} onChange={(event) => setSupplierInvoiceNo(event.target.value)} />
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-sup-inv-date" className="ql-sheet-meta-label">
+                {L('Supplier invoice date', 'সরবরাহকারী চালান তারিখ')} *
+              </label>
               <input
+                id="purchase-sup-inv-date"
                 type="date"
-                className={INPUT_CLASS}
+                className="ql-num"
                 value={supplierInvoiceDate}
                 onChange={(event) => setSupplierInvoiceDate(event.target.value)}
               />
-            </Field>
-            <Field label={L('Payment terms (days)', 'পরিশোধ শর্ত (দিন)')}>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-terms" className="ql-sheet-meta-label">
+                {L('Payment terms (days)', 'পরিশোধ শর্ত (দিন)')}
+              </label>
               <input
+                id="purchase-terms"
                 type="number"
                 min={0}
                 max={3650}
-                className={`${INPUT_CLASS} ql-num`}
+                className="ql-num"
                 value={paymentTermsDays}
                 onChange={(event) => {
                   const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
@@ -1071,15 +1094,16 @@ export function PurchaseFormPanel({
                   setDueDate(computeDueDateFromTerms(docDate, days));
                 }}
               />
-            </Field>
-            <Field
-              label={L('Declared payment method', 'ঘোষিত পরিশোধ মাধ্যম')}
-              hint={L('Cash above BDT 1,00,000 disallows input VAT under the s.46 guard.', '১,০০,০০০ টাকার বেশি নগদে ধারা ৪৬ অনুযায়ী ইনপুট ভ্যাট অনুমোদিত নয়।')}
-            >
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-pay-method" className="ql-sheet-meta-label">
+                {L('Declared payment method', 'ঘোষিত পরিশোধ মাধ্যম')}
+              </label>
               <select
-                className={INPUT_CLASS}
+                id="purchase-pay-method"
                 value={paymentMethod}
                 onChange={(event) => setPaymentMethod(event.target.value as PurchasePaymentMethod)}
+                title={L('Cash above BDT 1,00,000 disallows input VAT under the s.46 guard.', '১,০০,০০০ টাকার বেশি নগদে ধারা ৪৬ অনুযায়ী ইনপুট ভ্যাট অনুমোদিত নয়।')}
               >
                 {PAYMENT_METHODS.map(([value, labelEn, labelBn]) => (
                   <option key={value} value={value}>
@@ -1087,59 +1111,49 @@ export function PurchaseFormPanel({
                   </option>
                 ))}
               </select>
-            </Field>
-            <Field
-              label={L('Supplier Mushak 6.3 serial', 'সরবরাহকারী মূসক ৬.৩ সিরিয়াল')}
-              hint={L(
-                'Enter the serial from the supplier’s Mushak 6.3 invoice if provided.',
-                'সরবরাহকারী মূসক ৬.৩ চালান দিলে তার সিরিয়াল লিখুন।',
-              )}
-            >
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-m63-serial" className="ql-sheet-meta-label">
+                {L('Supplier Mushak 6.3 serial', 'সরবরাহকারী মূসক ৬.৩ সিরিয়াল')}
+              </label>
               <input
+                id="purchase-m63-serial"
                 ref={mushak63InputRef}
-                className={INPUT_CLASS}
                 value={supplierMushak63Serial}
                 onChange={(event) => setSupplierMushak63Serial(event.target.value)}
+                title={L('Enter the serial from the supplier’s Mushak 6.3 invoice if provided.', 'সরবরাহকারী মূসক ৬.৩ চালান দিলে তার সিরিয়াল লিখুন।')}
               />
-            </Field>
-            <Field label={L('Mushak 6.3 issue date', 'মূসক ৬.৩ ইস্যু তারিখ')}>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-m63-date" className="ql-sheet-meta-label">
+                {L('Mushak 6.3 issue date', 'মূসক ৬.৩ ইস্যু তারিখ')}
+              </label>
               <input
+                id="purchase-m63-date"
                 type="date"
-                className={INPUT_CLASS}
+                className="ql-num"
                 value={supplierMushak63Date}
                 onChange={(event) => setSupplierMushak63Date(event.target.value)}
               />
-            </Field>
-            <Field
-              label={L('Reverse-charge challan reference', 'রিভার্স-চার্জ চালান নম্বর')}
-              hint={L(
-                'For imported services only; required to claim self-assessed VAT credit.',
-                'শুধু আমদানিকৃত সেবার ক্ষেত্রে; ভ্যাট রেয়াত পেতে চালান নম্বর আবশ্যক।',
-              )}
-            >
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-rc-challan" className="ql-sheet-meta-label">
+                {L('Reverse-charge challan ref', 'রিভার্স-চার্জ চালান নম্বর')}
+              </label>
               <input
+                id="purchase-rc-challan"
                 ref={reverseChallanInputRef}
-                className={INPUT_CLASS}
                 value={reverseChargeChallanReference}
                 onChange={(event) => setReverseChargeChallanReference(event.target.value)}
+                title={L('For imported services only; required to claim self-assessed VAT credit.', 'শুধু আমদানিকৃত সেবার ক্ষেত্রে; ভ্যাট রেয়াত পেতে চালান নম্বর আবশ্যক।')}
               />
-            </Field>
-            <Field
-              label={L('Attachment reference', 'সংযুক্তি রেফারেন্স')}
-              hint={L(
-                'Optional voucher number, folder link, or physical file reference.',
-                'ঐচ্ছিক ভাউচার নম্বর বা নথির রেফারেন্স।',
-              )}
-            >
-              <input
-                className={INPUT_CLASS}
-                value={attachmentReference}
-                onChange={(event) => setAttachmentReference(event.target.value)}
-              />
-            </Field>
-            <Field label={L('TDS nature', 'টিডিএস প্রকৃতি')}>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-tds-nature" className="ql-sheet-meta-label">
+                {L('TDS nature', 'টিডিএস প্রকৃতি')}
+              </label>
               <select
-                className={INPUT_CLASS}
+                id="purchase-tds-nature"
                 value={tdsNature}
                 onChange={(event) => setTdsNature(event.target.value as PurchaseTdsNature)}
               >
@@ -1149,10 +1163,29 @@ export function PurchaseFormPanel({
                   </option>
                 ))}
               </select>
-            </Field>
-            <Field label={L('Narration', 'বিবরণ')} required>
-              <input className={INPUT_CLASS} value={narrationEn} onChange={(event) => setNarrationEn(event.target.value)} />
-            </Field>
+            </div>
+            <div className="ql-sheet-meta-cell">
+              <label htmlFor="purchase-attachment" className="ql-sheet-meta-label">
+                {L('Attachment reference', 'সংযুক্তি রেফারেন্স')}
+              </label>
+              <input
+                id="purchase-attachment"
+                value={attachmentReference}
+                onChange={(event) => setAttachmentReference(event.target.value)}
+                placeholder={L('Voucher / file ref', 'ভাউচার / ফাইল রেফারেন্স')}
+              />
+            </div>
+            <div className="ql-sheet-meta-cell sm:col-span-2 xl:col-span-2">
+              <label htmlFor="purchase-narration" className="ql-sheet-meta-label">
+                {L('Narration', 'বিবরণ')} *
+              </label>
+              <input
+                id="purchase-narration"
+                value={narrationEn}
+                onChange={(event) => setNarrationEn(event.target.value)}
+                placeholder={L('Purpose or summary of purchase…', 'ক্রয়ের উদ্দেশ্য বা বিবরণ…')}
+              />
+            </div>
           </div>
 
           {/* Conditional Import Bill of Entry (IMPORT_BOE) Section */}
@@ -1168,7 +1201,7 @@ export function PurchaseFormPanel({
                     'কাস্টমস বিল অব এন্ট্রি (BoE) ল্যান্ডেড কস্ট ও রেয়াত নির্ধারণ',
                   )}
                 </h3>
-                <span className="ql-badge ql-badge-brand font-mono text-[12px]">
+                <span className="ql-badge ql-badge-brand ql-num text-[12px]">
                   CD + RD + SD → Inventory 1310 · Import VAT + AT → Input Rebate 1140 · AIT → 1150
                 </span>
               </div>
