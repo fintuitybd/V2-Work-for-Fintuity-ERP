@@ -58,6 +58,7 @@ import {
 } from '../../reports/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
+import { Dialog } from '../../components/ui/Dialog';
 import { ReportAmount, CheckList, ExceptionList, SectionTable, TemplateBadge, ReportEmpty } from './reportUi';
 import { ReportPrintModal } from './ReportPrintModal';
 import { JournalEvidenceModal } from './JournalEvidenceModal';
@@ -152,8 +153,8 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; 
   { key: 'MUSHAK_6_8', en: 'Mushak 6.8 debit notes', bn: 'মূসক ৬.৮ ডেবিট নোট', icon: FileText, pillar: 'MUSHAK' },
   { key: 'MUSHAK_6_10', en: 'Mushak 6.10 (>200k)', bn: 'মূসক ৬.১০ (>২ লাখ)', icon: ScrollText, pillar: 'MUSHAK' },
   { key: 'WITHHOLDING_REGISTER', en: 'VDS/TDS register', bn: 'ভিডিএস/টিডিএস রেজিস্টার', icon: ScrollText, pillar: 'MUSHAK' },
-  // Pillar 4: CFO & CFA Technical Analytics
-  { key: 'CFO_ANALYTICS', en: 'CFO & CFA Studio', bn: 'সিএফও ও সিএফএ স্টুডিও', icon: Activity, pillar: 'ANALYTICS' },
+  // Pillar 4: Financial Analysis & Audit
+  { key: 'CFO_ANALYTICS', en: 'Financial Ratios & Analysis', bn: 'আর্থিক অনুপাত ও বিশ্লেষণ', icon: Activity, pillar: 'ANALYTICS' },
   { key: 'JOURNAL_LISTING', en: 'Journal listing', bn: 'জার্নাল তালিকা', icon: BookOpen, pillar: 'ANALYTICS' },
 ];
 
@@ -642,8 +643,7 @@ export default function ReportsPage() {
     return (
       <div className="space-y-4">
         <header className="ql-card p-4 sm:p-6">
-          <p className="ql-kicker">{L('Management reporting', 'ব্যবস্থাপনা প্রতিবেদন')}</p>
-          <h1 className="mt-1 text-[27px] font-semibold leading-tight tracking-[-0.03em] text-ink-900">
+          <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.03em] text-ql-ink">
             {L('Reports, VAT registers and financial statements', 'রিপোর্ট, ভ্যাট রেজিস্টার ও আর্থিক বিবরণী')}
           </h1>
           <span className="ql-badge ql-badge-warn mt-3 inline-flex">{L('Management accounts — unaudited', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়')}</span>
@@ -663,11 +663,10 @@ export default function ReportsPage() {
     return (
       <div className="space-y-4">
         <header className="ql-card p-4 sm:p-6">
-          <p className="ql-kicker">{L('Management reporting', 'ব্যবস্থাপনা প্রতিবেদন')}</p>
-          <h1 className="mt-1 text-[27px] font-semibold leading-tight tracking-[-0.03em] text-ink-900">
+          <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.03em] text-ql-ink">
             {L('Reports, VAT registers and financial statements', 'রিপোর্ট, ভ্যাট রেজিস্টার ও আর্থিক বিবরণী')}
           </h1>
-          <p className="mt-2 max-w-4xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-2 max-w-4xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Prepared from posted journals and posted documents. Management accounts — unaudited; statutory return workbenches compile ready-to-review filing schedules.',
               'পোস্টকৃত জার্নাল ও ডকুমেন্ট থেকে প্রস্তুত। ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়; সংবিধিবদ্ধ রিটার্ন ওয়ার্কবেঞ্চে পর্যালোচনার উপযোগী তালিকা সংকলিত হয়।',
@@ -675,7 +674,19 @@ export default function ReportsPage() {
           </p>
           <span className="ql-badge ql-badge-warn mt-3 inline-flex">{L('Management accounts — unaudited', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়')}</span>
         </header>
-        <Notice message={L('Loading report definitions and periods…', 'রিপোর্ট সংজ্ঞা ও সময়কাল লোড হচ্ছে…')} tone="info" />
+        <div
+          className="ql-card p-4 sm:p-6 space-y-3"
+          aria-busy="true"
+          aria-label={L('Loading report definitions and periods…', 'রিপোর্ট সংজ্ঞা ও সময়কাল লোড হচ্ছে…')}
+        >
+          <div className="ql-skeleton h-5 w-48" />
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -687,7 +698,6 @@ export default function ReportsPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Management reporting', 'ব্যবস্থাপনা প্রতিবেদন')}
         title={L('Reports, VAT registers and financial statements', 'রিপোর্ট, ভ্যাট রেজিস্টার ও আর্থিক বিবরণী')}
         description={L(
           'Prepared from posted journals and posted documents for the selected company, branch and period. Management accounts — unaudited; statutory return workbenches compile ready-to-review schedules.',
@@ -701,7 +711,7 @@ export default function ReportsPage() {
         }
       />
 
-      {/* 4 Apple-Grade Report Pillars */}
+      {/* Report Pillars */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="tablist" aria-label={L('Report pillars', 'রিপোর্ট বিভাগসমূহ')}>
         {PILLARS.map((pillar) => {
           const Icon = pillar.icon;
@@ -721,23 +731,27 @@ export default function ReportsPage() {
                   setPage(1);
                 }
               }}
-              className="ql-workflow-step ql-apple-card text-left"
+              className={`ql-card p-3.5 text-left transition-colors ${
+                active
+                  ? 'border-ql-brand bg-ql-brand-soft/35'
+                  : 'hover:border-ql-border-strong'
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="ql-scenario-chip">
-                  <Icon size={12} /> {TABS.filter((entry) => entry.pillar === pillar.key).length} {L('views', 'টি ভিউ')}
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ql-ink-muted">
+                  <Icon size={13} /> {TABS.filter((entry) => entry.pillar === pillar.key).length} {L('views', 'টি ভিউ')}
                 </span>
                 {active ? (
-                  <span className="ql-badge ql-badge-brand text-[10px]">
-                    <CheckCircle2 size={11} /> {L('Active', 'সক্রিয়')}
+                  <span className="ql-badge ql-badge-brand text-[12px]">
+                    <CheckCircle2 size={12} /> {L('Active', 'সক্রিয়')}
                   </span>
                 ) : null}
               </div>
-              <div className="mt-2.5">
-                <p className="text-[14px] font-extrabold tracking-[-0.02em] text-ql-ink">
+              <div className="mt-2">
+                <p className="text-[14px] font-semibold tracking-[-0.02em] text-ql-ink">
                   {L(pillar.en, pillar.bn)}
                 </p>
-                <p className="mt-0.5 text-[11.5px] text-ql-ink-muted">
+                <p className="mt-0.5 text-[12px] text-ql-ink-muted">
                   {L(pillar.subtitleEn, pillar.subtitleBn)}
                 </p>
               </div>
@@ -747,7 +761,7 @@ export default function ReportsPage() {
       </div>
 
       {/* Sub-navigation within active Pillar */}
-      <div className="ql-apple-card flex flex-wrap items-center gap-1.5 p-2.5" aria-label={L('Reports in active pillar', 'সক্রিয় বিভাগের রিপোর্টসমূহ')}>
+      <div className="ql-card flex flex-wrap items-center gap-1.5 p-2.5" aria-label={L('Reports in active pillar', 'সক্রিয় বিভাগের রিপোর্টসমূহ')}>
         {pillarTabs.map((entry) => {
           const Icon = entry.icon;
           const active = tab === entry.key;
@@ -771,7 +785,7 @@ export default function ReportsPage() {
 
       <section className="ql-card p-4 sm:p-6">
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('Branch scope', 'শাখার পরিসর')}
             <select value={branchId} onChange={(event) => { setBranchId(event.target.value); setPage(1); }} className="ql-select mt-1 min-h-11 w-full text-[13px]">
               <option value="">{L('All branches', 'সব শাখা')}</option>
@@ -781,7 +795,7 @@ export default function ReportsPage() {
               ))}
             </select>
           </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('Accounting period', 'হিসাবকাল')}
             <select value={periodId} onChange={(event) => { setPeriodId(event.target.value); setPage(1); }} className="ql-select mt-1 min-h-11 w-full text-[13px]">
               {catalog.periods.map((period) => (
@@ -789,7 +803,7 @@ export default function ReportsPage() {
               ))}
             </select>
           </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('Range preset', 'পরিসরের ধরন')}
             <select value={preset} onChange={(event) => { setPreset(event.target.value as Preset); setPage(1); }} className="ql-select mt-1 min-h-11 w-full text-[13px]">
               {(['MONTH', 'QUARTER', 'YTD', 'YEAR', 'CUSTOM'] as Preset[]).map((entry) => (
@@ -797,7 +811,7 @@ export default function ReportsPage() {
               ))}
             </select>
           </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('Comparative', 'তুলনামূলক')}
             <select value={comparativePeriodId} onChange={(event) => setComparativePeriodId(event.target.value)} className="ql-select mt-1 min-h-11 w-full text-[13px]">
               <option value="">{L('No comparative', 'তুলনামূলক নয়')}</option>
@@ -806,42 +820,37 @@ export default function ReportsPage() {
               ))}
             </select>
           </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('From', 'থেকে')}
             <input type="date" value={from} onChange={(event) => { setPreset('CUSTOM'); setFrom(event.target.value); setPage(1); }} className={`${INPUT_CLASS} mt-1`} />
           </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('To', 'পর্যন্ত')}
             <input type="date" value={to} onChange={(event) => { setPreset('CUSTOM'); setTo(event.target.value); setPage(1); }} className={`${INPUT_CLASS} mt-1`} />
           </label>
         </div>
 
+        {AS_OF_TABS.has(tab) ? (
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
+              {L('As-of date', 'তারিখ অনুযায়ী')}
+              <input type="date" value={asOf} onChange={(event) => setAsOf(event.target.value)} className={`${INPUT_CLASS} mt-1`} />
+            </label>
+          </div>
+        ) : null}
+
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void loadReport()} disabled={loadingReport} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
             <RefreshCw size={14} className={loadingReport ? 'animate-spin' : ''} /> {L('Apply scope', 'পরিসর প্রয়োগ')}
           </button>
-          <span className="text-[12px] text-ink-500">
+          <span className="text-[12px] text-ql-ink-muted">
             {L('The report uses the selected period, comparative and branch scope. No fixed date is applied.', 'রিপোর্ট নির্বাচিত সময়কাল, তুলনামূলক ও শাখার পরিসর ব্যবহার করে। কোনো নির্দিষ্ট তারিখ প্রয়োগ হয় না।')}
           </span>
         </div>
 
-        {AS_OF_TABS.has(tab) ? (
-          <div className="mt-2 grid gap-2 sm:grid-cols-3">
-            <label className="block text-[12px] font-semibold text-ink-600">
-              {L('As-of date', 'তারিখ অনুযায়ী')}
-              <input type="date" value={asOf} onChange={(event) => setAsOf(event.target.value)} className={`${INPUT_CLASS} mt-1`} />
-            </label>
-            <div className="flex items-end">
-              <button type="button" onClick={() => void loadReport()} disabled={loadingReport} className="ql-btn ql-btn-secondary min-h-11 w-full text-[13px]">
-                <RefreshCw size={14} className={loadingReport ? 'animate-spin' : ''} /> {L('Apply scope', 'পরিসর প্রয়োগ')}
-              </button>
-            </div>
-          </div>
-        ) : null}
-
         {tab === 'GENERAL_LEDGER' ? (
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <label className="block text-[12px] font-semibold text-ink-600">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Account', 'হিসাব')}
               <select value={glAccountId} onChange={(event) => setGlAccountId(event.target.value)} className="ql-select mt-1 min-h-11 w-full text-[13px]">
                 {accounts.map((account) => (
@@ -860,7 +869,22 @@ export default function ReportsPage() {
 
       {!WORKBENCH_TABS.has(tab) && reportError ? <ErrorBanner message={reportError} /> : null}
       {!WORKBENCH_TABS.has(tab) && statusMessage ? <Notice message={statusMessage} tone="info" /> : null}
-      {!WORKBENCH_TABS.has(tab) && loadingReport ? <Notice message={L('Loading the report from posted journals…', 'পোস্টকৃত জার্নাল থেকে রিপোর্ট লোড হচ্ছে…')} tone="info" /> : null}
+      {!WORKBENCH_TABS.has(tab) && loadingReport ? (
+        <div
+          className="ql-card p-4 sm:p-6 space-y-3"
+          aria-busy="true"
+          aria-label={L('Loading the report from posted journals…', 'পোস্টকৃত জার্নাল থেকে রিপোর্ট লোড হচ্ছে…')}
+        >
+          <div className="ql-skeleton h-5 w-56" />
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+          </div>
+          <div className="ql-skeleton h-40 w-full" />
+        </div>
+      ) : null}
 
       {tab === 'SECTION_177_RETURN' ? (
         <WithholdingReturnPage />
@@ -875,7 +899,7 @@ export default function ReportsPage() {
           experienceMode={experienceMode}
         />
       ) : tab === 'CFO_ANALYTICS' ? (
-        <CfoAnalyticsStudio
+        <CfoAnalyticsOverview
           companyId={companyId}
           companyName={catalog.company.legalName}
           branchId={branchId}
@@ -901,10 +925,10 @@ export default function ReportsPage() {
                   {report.canExport ? L('Export checks passed', 'রপ্তানি পরীক্ষা উত্তীর্ণ') : L('Export blocked', 'রপ্তানি বন্ধ')}
                 </span>
               </div>
-              <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.025em] text-ink-900">
+              <h2 className="mt-2 text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
                 {localized(locale, report.titleEn, report.titleBn)}
               </h2>
-              <p className="mt-1 text-[12px] text-ink-500">
+              <p className="mt-1 text-[12px] text-ql-ink-muted">
                 {report.scope.companyName}
                 {report.scope.branchName ? ` · ${report.scope.branchName}` : report.scope.branchScope === 'UNASSIGNED' ? ` · ${L('Unassigned', 'অনির্ধারিত')}` : ` · ${L('All branches', 'সব শাখা')}`}
                 {' · '}{localized(locale, report.scope.labelEn, report.scope.labelBn)}
@@ -925,9 +949,9 @@ export default function ReportsPage() {
           </div>
 
           {!canExport ? (
-            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/60 p-3 text-[12px] text-rose-900">
+            <div role="alert" className="mt-3 rounded-xl border border-ql-danger/35 bg-ql-danger-soft p-3 text-[12px] text-ql-ink">
               <p className="flex items-start gap-1.5 font-semibold">
-                <TriangleAlert size={13} className="mt-0.5" />
+                <TriangleAlert size={13} className="mt-0.5 shrink-0 text-ql-danger" />
                 {L('Export is blocked until every blocking control check passes.', 'প্রতিটি বাধ্যতামূলক নিয়ন্ত্রণ পরীক্ষা উত্তীর্ণ না হওয়া পর্যন্ত রপ্তানি বন্ধ থাকে।')}
               </p>
               <ul className="mt-1 list-disc pl-5">
@@ -944,20 +968,20 @@ export default function ReportsPage() {
 
           {tab === 'CORPORATE_TAX' ? (
             <div
-              className="mt-4 space-y-3 rounded-xl border border-line bg-surface-2/40 p-4"
+              className="mt-4 space-y-3 rounded-xl border border-ql-border bg-ql-surface-muted/40 p-4"
               data-testid="corporate-tax-workbench-controls"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="ql-kicker">
-                    {L('Income Tax Act 2023 · Section 163', 'আয়কর আইন ২০২৩ · ধারা ১৬৩')}
-                  </p>
-                  <h3 className="text-[15px] font-semibold text-ink-900">
+                  <h3 className="text-[15px] font-semibold text-ql-ink">
                     {L(
                       'ITA 2023 Corporate Tax & Section 163 Minimum Tax Schedule',
                       'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল',
                     )}
                   </h3>
+                  <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+                    {L('Income Tax Act 2023 · Section 163', 'আয়কর আইন ২০২৩ · ধারা ১৬৩')}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -971,7 +995,7 @@ export default function ReportsPage() {
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                <label className="block text-[12px] font-semibold text-ink-600 lg:col-span-2">
+                <label className="block text-[12px] font-semibold text-ql-ink-muted lg:col-span-2">
                   {L('Entity Tax Profile (Finance Act)', 'করদাতা প্রতিষ্ঠানের শ্রেণি')}
                   <select
                     value={taxEntityProfile}
@@ -1001,7 +1025,7 @@ export default function ReportsPage() {
                     </option>
                   </select>
                 </label>
-                <label className="block text-[12px] font-semibold text-ink-600">
+                <label className="block text-[12px] font-semibold text-ql-ink-muted">
                   {L('Sec 55(m) Cash > 50k (BDT)', 'ধারা ৫৫(এম) নগদ > ৫০ হাজার')}
                   <input
                     type="number"
@@ -1009,10 +1033,10 @@ export default function ReportsPage() {
                     step="1000"
                     value={cashOver50kBdt}
                     onChange={(event) => setCashOver50kBdt(event.target.value)}
-                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                    className={`${INPUT_CLASS} mt-1 ql-num`}
                   />
                 </label>
-                <label className="block text-[12px] font-semibold text-ink-600">
+                <label className="block text-[12px] font-semibold text-ql-ink-muted">
                   {L('Sec 55(d) Excess Perquisites', 'ধারা ৫৫(ডি) অতিরিক্ত পারকুইজিট')}
                   <input
                     type="number"
@@ -1020,10 +1044,10 @@ export default function ReportsPage() {
                     step="1000"
                     value={excessPerquisitesBdt}
                     onChange={(event) => setExcessPerquisitesBdt(event.target.value)}
-                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                    className={`${INPUT_CLASS} mt-1 ql-num`}
                   />
                 </label>
-                <label className="block text-[12px] font-semibold text-ink-600">
+                <label className="block text-[12px] font-semibold text-ql-ink-muted">
                   {L('IAS 16 Book Depreciation', 'আইএএস ১৬ হিসাবগত অবচয়')}
                   <input
                     type="number"
@@ -1031,10 +1055,10 @@ export default function ReportsPage() {
                     step="1000"
                     value={ias16BookDepBdt}
                     onChange={(event) => setIas16BookDepBdt(event.target.value)}
-                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                    className={`${INPUT_CLASS} mt-1 ql-num`}
                   />
                 </label>
-                <label className="block text-[12px] font-semibold text-ink-600">
+                <label className="block text-[12px] font-semibold text-ql-ink-muted">
                   {L('3rd Schedule Tax Dep.', '৩য় তফসিল কর অবচয়')}
                   <input
                     type="number"
@@ -1042,12 +1066,12 @@ export default function ReportsPage() {
                     step="1000"
                     value={thirdSchedTaxDepBdt}
                     onChange={(event) => setThirdSchedTaxDepBdt(event.target.value)}
-                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                    className={`${INPUT_CLASS} mt-1 ql-num`}
                   />
                 </label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <label className="block text-[12px] font-semibold text-ink-600">
+                <label className="block text-[12px] font-semibold text-ql-ink-muted">
                   {L(
                     'Sec 163(2) Source AIT Settled Floor (BDT)',
                     'ধারা ১৬৩(২) উৎসে কর্তিত অগ্রিম আয়কর ফ্লোর (টাকা)',
@@ -1058,10 +1082,10 @@ export default function ReportsPage() {
                     step="1000"
                     value={aitSettledFloorBdt}
                     onChange={(event) => setAitSettledFloorBdt(event.target.value)}
-                    className={`${INPUT_CLASS} mt-1 font-mono`}
+                    className={`${INPUT_CLASS} mt-1 ql-num`}
                   />
                 </label>
-                <div className="flex items-center rounded-lg border border-line/70 bg-surface px-3 py-2 text-[12px] text-ink-600 lg:col-span-2">
+                <div className="flex items-center rounded-lg border border-ql-border bg-ql-surface px-3 py-2 text-[12px] text-ql-ink-muted lg:col-span-2">
                   {L(
                     'Section 163 Minimum Tax Rule: Final corporate tax liability is the HIGHER of (1) Regular Tax on Assessable Income, (2) 0.60% Minimum Tax on Gross Receipts u/s 163(5), or (3) AIT Settled Floor u/s 163(2).',
                     'ধারা ১৬৩ ন্যূনতম কর বিধান: চূড়ান্ত কর্পোরেট কর দায় হবে (১) নিয়মিত কর, (২) ধারা ১৬৩(৫) অনুযায়ী মোট প্রাপ্তির ০.৬০% ন্যূনতম কর, অথবা (৩) ধারা ১৬৩(২) উৎসে কর্তিত এআইটি ফ্লোর-এর মধ্যে সর্বোচ্চটি।',
@@ -1089,7 +1113,7 @@ export default function ReportsPage() {
             />
           </div>
 
-          <p className="mt-5 border-t border-line pt-3 text-[12px] leading-relaxed text-ink-500">
+          <p className="mt-5 border-t border-ql-border pt-3 text-[12px] leading-relaxed text-ql-ink-muted">
             {report.template.labelEn === 'Management accounts — unaudited'
               ? L('Management accounts — unaudited. Prepared for internal financial oversight and professional tax review.', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়। অভ্যন্তরীণ আর্থিক তদারকি ও পেশাদার কর পর্যালোচনার জন্য প্রস্তুত।')
               : L(report.template.labelEn, report.template.labelBn)}
@@ -1161,14 +1185,14 @@ function ReportBody({
     const statement = report as ProfitAndLossReport | BalanceSheetReport | CashFlowReport;
     return (
       <div className="space-y-3">
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x xl:grid-cols-4 xl:divide-y-0">
           {statementTotals(tab, statement, locale).map((entry) => (
-            <div key={entry.labelEn} className="rounded-xl border border-line bg-surface-2/30 p-3">
-              <p className="text-[12px] text-ink-400">{L(entry.labelEn, entry.labelBn)}</p>
-              <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{money(BigInt(entry.value))}</p>
+            <div key={entry.labelEn} className="p-3.5">
+              <dt className="text-[12px] text-ql-ink-muted">{L(entry.labelEn, entry.labelBn)}</dt>
+              <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{money(BigInt(entry.value))}</dd>
             </div>
           ))}
-        </div>
+        </dl>
         {statement.sections.map((section) => (
           <SectionTable
             key={section.key}
@@ -1182,11 +1206,11 @@ function ReportBody({
           />
         ))}
         {tab === 'CASH_FLOW' ? (
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3 text-[12px] text-ink-600">
-            {L('Opening cash', 'প্রারম্ভিক নগদ')}: {money(BigInt((statement as CashFlowReport).openingCashPoisha))} ·{' '}
-            {L('Net change', 'নিট পরিবর্তন')}: {money(BigInt((statement as CashFlowReport).netChangePoisha))} ·{' '}
-            {L('Closing cash', 'সমাপনী নগদ')}: {money(BigInt((statement as CashFlowReport).closingCashPoisha))}
-            <span className="ml-2 text-ink-400">{L('Cash accounts', 'নগদ হিসাব')}: {(statement as CashFlowReport).cashAccountCodes.join(', ') || L('none configured', 'কনফিগার করা নেই')}</span>
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-[12px] text-ql-ink">
+            {L('Opening cash', 'প্রারম্ভিক নগদ')}: <span className="ql-num">{money(BigInt((statement as CashFlowReport).openingCashPoisha))}</span> ·{' '}
+            {L('Net change', 'নিট পরিবর্তন')}: <span className="ql-num">{money(BigInt((statement as CashFlowReport).netChangePoisha))}</span> ·{' '}
+            {L('Closing cash', 'সমাপনী নগদ')}: <span className="ql-num">{money(BigInt((statement as CashFlowReport).closingCashPoisha))}</span>
+            <span className="ml-2 text-ql-ink-muted">{L('Cash accounts', 'নগদ হিসাব')}: {(statement as CashFlowReport).cashAccountCodes.join(', ') || L('none configured', 'কনফিগার করা নেই')}</span>
           </div>
         ) : null}
       </div>
@@ -1227,29 +1251,29 @@ function ReportBody({
         <div className="md:hidden space-y-3">
           {equity.rows.map((row) => (
             <div key={row.key} className={`ql-card p-3 text-[12px] space-y-1.5 ${row.kind === 'CLOSING' ? 'border-ql-brand font-semibold' : ''}`}>
-              <p className="font-semibold text-ink-900">{L(row.labelEn, row.labelBn)}</p>
-              <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
-                <div><span className="text-ink-400">{L('Share Cap:', 'মূলধন:')} </span><span className="ql-mono"><ReportAmount value={row.shareCapitalPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Retained:', 'মুনাফা:')} </span><span className="ql-mono"><ReportAmount value={row.retainedEarningsPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Reserves:', 'সঞ্চিতি:')} </span><span className="ql-mono"><ReportAmount value={row.reservesPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Total:', 'মোট:')} </span><span className="ql-mono font-bold"><ReportAmount value={row.totalPoisha} money={money} /></span></div>
+              <p className="font-semibold text-ql-ink">{L(row.labelEn, row.labelBn)}</p>
+              <div className="grid grid-cols-2 gap-1.5 pt-1 text-[12px]">
+                <div><span className="text-ql-ink-muted">{L('Share Cap:', 'মূলধন:')} </span><span className="ql-num"><ReportAmount value={row.shareCapitalPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Retained:', 'মুনাফা:')} </span><span className="ql-num"><ReportAmount value={row.retainedEarningsPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Reserves:', 'সঞ্চিতি:')} </span><span className="ql-num"><ReportAmount value={row.reservesPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Total:', 'মোট:')} </span><span className="ql-num font-bold"><ReportAmount value={row.totalPoisha} money={money} /></span></div>
               </div>
             </div>
           ))}
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x xl:grid-cols-4 xl:divide-y-0">
           {[
             [L('Opening equity', 'প্রারম্ভিক ইকুইটি'), equity.openingEquityPoisha],
             [L('Profit for period', 'সময়কালের মুনাফা'), equity.profitForPeriodPoisha],
             [L('Owner/other movements', 'মালিক/অন্যান্য চলাচল'), equity.ownerMovementsPoisha],
             [L('Closing equity', 'সমাপনী ইকুইটি'), equity.closingEquityPoisha],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-xl border border-line bg-surface-2/30 p-3">
-              <p className="text-[12px] text-ink-400">{label}</p>
-              <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{money(BigInt(value))}</p>
+            <div key={label} className="p-3.5">
+              <dt className="text-[12px] text-ql-ink-muted">{label}</dt>
+              <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{money(BigInt(value))}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       </div>
     );
   }
@@ -1276,9 +1300,9 @@ function ReportBody({
             <tbody>
               {trial.trialBalance.rows.map((row) => (
                 <tr key={row.accountId}>
-                  <td className="font-mono text-ink-500">{row.accountCode}</td>
+                  <td className="font-mono text-ql-ink-muted">{row.accountCode}</td>
                   <td>
-                    <button type="button" onClick={() => onDrillAccount(row.accountId)} className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline">
+                    <button type="button" onClick={() => onDrillAccount(row.accountId)} className="text-left font-medium text-ql-ink hover:text-ql-brand hover:underline">
                       {localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}
                     </button>
                   </td>
@@ -1293,13 +1317,13 @@ function ReportBody({
             </tbody>
             <tfoot>
               <tr className="font-semibold">
-                <td colSpan={2} className="text-right text-[12px] uppercase tracking-[0.04em] text-ink-500">{L('Totals', 'মোট')}</td>
-                <td className="text-right">{money(BigInt(trial.trialBalance.totals.openingDebitPoisha))}</td>
-                <td className="text-right">{money(BigInt(trial.trialBalance.totals.openingCreditPoisha))}</td>
-                <td className="text-right">{money(BigInt(trial.trialBalance.totals.periodDebitPoisha))}</td>
-                <td className="text-right">{money(BigInt(trial.trialBalance.totals.periodCreditPoisha))}</td>
-                <td className="text-right">{money(BigInt(trial.trialBalance.totals.closingDebitPoisha))}</td>
-                <td className="text-right">{money(BigInt(trial.trialBalance.totals.closingCreditPoisha))}</td>
+                <td colSpan={2} className="text-right text-[12px] uppercase tracking-[0.04em] text-ql-ink-muted">{L('Totals', 'মোট')}</td>
+                <td className="text-right ql-num">{money(BigInt(trial.trialBalance.totals.openingDebitPoisha))}</td>
+                <td className="text-right ql-num">{money(BigInt(trial.trialBalance.totals.openingCreditPoisha))}</td>
+                <td className="text-right ql-num">{money(BigInt(trial.trialBalance.totals.periodDebitPoisha))}</td>
+                <td className="text-right ql-num">{money(BigInt(trial.trialBalance.totals.periodCreditPoisha))}</td>
+                <td className="text-right ql-num">{money(BigInt(trial.trialBalance.totals.closingDebitPoisha))}</td>
+                <td className="text-right ql-num">{money(BigInt(trial.trialBalance.totals.closingCreditPoisha))}</td>
               </tr>
             </tfoot>
           </table>
@@ -1308,18 +1332,18 @@ function ReportBody({
           {trial.trialBalance.rows.map((row) => (
             <div key={row.accountId} className="ql-card p-3 text-[12px] space-y-1.5">
               <div className="flex items-start justify-between gap-2">
-                <span className="font-mono text-ink-500 font-semibold">{row.accountCode}</span>
-                <button type="button" onClick={() => onDrillAccount(row.accountId)} className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline flex-1">
+                <span className="font-mono text-ql-ink-muted font-semibold">{row.accountCode}</span>
+                <button type="button" onClick={() => onDrillAccount(row.accountId)} className="text-left font-medium text-ql-ink hover:text-ql-brand hover:underline flex-1">
                   {localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-1 text-[11px] pt-1 border-t border-line/60">
-                <div><span className="text-ink-400">{L('Op Dr:', 'উদ্বো ডে:')} </span><span className="ql-mono"><ReportAmount value={row.openingDebitPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Op Cr:', 'উদ্বো ক্রে:')} </span><span className="ql-mono"><ReportAmount value={row.openingCreditPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Period Dr:', 'মেয়াদ ডে:')} </span><span className="ql-mono"><ReportAmount value={row.periodDebitPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Period Cr:', 'মেয়াদ ক্রে:')} </span><span className="ql-mono"><ReportAmount value={row.periodCreditPoisha} money={money} /></span></div>
-                <div className="font-semibold"><span className="text-ink-500">{L('Close Dr:', 'সমাপনী ডে:')} </span><span className="ql-mono"><ReportAmount value={row.closingDebitPoisha} money={money} /></span></div>
-                <div className="font-semibold"><span className="text-ink-500">{L('Close Cr:', 'সমাপনী ক্রে:')} </span><span className="ql-mono"><ReportAmount value={row.closingCreditPoisha} money={money} /></span></div>
+              <div className="grid grid-cols-2 gap-1 text-[12px] pt-1 border-t border-ql-border">
+                <div><span className="text-ql-ink-muted">{L('Op Dr:', 'উদ্বো ডে:')} </span><span className="ql-num"><ReportAmount value={row.openingDebitPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Op Cr:', 'উদ্বো ক্রে:')} </span><span className="ql-num"><ReportAmount value={row.openingCreditPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Period Dr:', 'মেয়াদ ডে:')} </span><span className="ql-num"><ReportAmount value={row.periodDebitPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Period Cr:', 'মেয়াদ ক্রে:')} </span><span className="ql-num"><ReportAmount value={row.periodCreditPoisha} money={money} /></span></div>
+                <div className="font-semibold"><span className="text-ql-ink-muted">{L('Close Dr:', 'সমাপনী ডে:')} </span><span className="ql-num"><ReportAmount value={row.closingDebitPoisha} money={money} /></span></div>
+                <div className="font-semibold"><span className="text-ql-ink-muted">{L('Close Cr:', 'সমাপনী ক্রে:')} </span><span className="ql-num"><ReportAmount value={row.closingCreditPoisha} money={money} /></span></div>
               </div>
             </div>
           ))}
@@ -1332,9 +1356,9 @@ function ReportBody({
     const ledger = report as GeneralLedgerReport;
     return (
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/30 p-3 text-[12px]">
-          <span>{ledger.accountCode} — {localized(locale, ledger.accountNameEn, ledger.accountNameBn ?? ledger.accountNameEn)}</span>
-          <span>{L('Opening', 'উদ্বোধনী')}: {money(BigInt(ledger.openingNetPoisha))} · {L('Closing', 'সমাপনী')}: {money(BigInt(ledger.closingNetPoisha))}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-[12px] text-ql-ink">
+          <span><span className="font-mono">{ledger.accountCode}</span> — {localized(locale, ledger.accountNameEn, ledger.accountNameBn ?? ledger.accountNameEn)}</span>
+          <span className="ql-num">{L('Opening', 'উদ্বোধনী')}: {money(BigInt(ledger.openingNetPoisha))} · {L('Closing', 'সমাপনী')}: {money(BigInt(ledger.closingNetPoisha))}</span>
         </div>
         <div className="hidden md:block overflow-x-auto">
           <table className="ql-table w-full min-w-[900px] text-[12px]">
@@ -1351,21 +1375,21 @@ function ReportBody({
             </thead>
             <tbody>
               {ledger.lines.length === 0 ? (
-                <tr><td colSpan={6} className="text-center text-ink-500">{L('No posted lines in this range.', 'এই পরিসরে কোনো পোস্টকৃত লাইন নেই।')}</td></tr>
+                <tr><td colSpan={6} className="text-center text-ql-ink-muted">{L('No posted lines in this range.', 'এই পরিসরে কোনো পোস্টকৃত লাইন নেই।')}</td></tr>
               ) : ledger.lines.map((line) => (
                 <tr key={`${line.journalId}-${line.lineNo}`}>
-                  <td>{formatLedgerDate(line.postingDate, locale)}</td>
+                  <td className="ql-num">{formatLedgerDate(line.postingDate, locale)}</td>
                   <td>
-                    <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-brand-bright hover:underline">
+                    <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-ql-brand hover:underline">
                       {line.journalNumber ?? line.journalId.slice(0, 8)}
                     </button>
-                    {line.reversalJournalNumber ? <span className="ml-1 text-[12px] text-rose-600">→ {line.reversalJournalNumber}</span> : null}
-                    <p className="mt-0.5 text-[12px] text-ink-400">{line.status} · {line.sourceModule}</p>
+                    {line.reversalJournalNumber ? <span className="ml-1 font-mono text-[12px] text-ql-danger">→ {line.reversalJournalNumber}</span> : null}
+                    <p className="mt-0.5 text-[12px] text-ql-ink-muted">{humanizeEnumLabel(line.status, locale)} · {humanizeEnumLabel(line.sourceModule, locale)}</p>
                   </td>
                   <td>{line.narration}</td>
                   <td className="text-right"><ReportAmount value={line.debitPoisha} money={money} /></td>
                   <td className="text-right"><ReportAmount value={line.creditPoisha} money={money} /></td>
-                  <td className="text-right font-money tabular-nums">{money(BigInt(line.runningNetPoisha))}</td>
+                  <td className="text-right ql-num">{money(BigInt(line.runningNetPoisha))}</td>
                 </tr>
               ))}
             </tbody>
@@ -1373,26 +1397,26 @@ function ReportBody({
         </div>
         <div className="md:hidden space-y-3">
           {ledger.lines.length === 0 ? (
-            <div className="ql-card p-3 text-center text-ink-500 text-[12px]">{L('No posted lines in this range.', 'এই পরিসরে কোনো পোস্টকৃত লাইন নেই।')}</div>
+            <div className="ql-card p-3 text-center text-ql-ink-muted text-[12px]">{L('No posted lines in this range.', 'এই পরিসরে কোনো পোস্টকৃত লাইন নেই।')}</div>
           ) : ledger.lines.map((line) => (
             <div key={`${line.journalId}-${line.lineNo}`} className="ql-card p-3 text-[12px] space-y-1.5">
-              <div className="flex items-center justify-between border-b border-line/60 pb-1">
-                <span className="font-mono text-[11px] text-ink-500">{formatLedgerDate(line.postingDate, locale)}</span>
-                <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-brand-bright hover:underline text-[12px]">
+              <div className="flex items-center justify-between border-b border-ql-border pb-1">
+                <span className="ql-num text-[12px] text-ql-ink-muted">{formatLedgerDate(line.postingDate, locale)}</span>
+                <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-ql-brand hover:underline text-[12px]">
                   #{line.journalNumber ?? line.journalId.slice(0, 8)}
                 </button>
               </div>
-              <p className="text-ink-900">{line.narration}</p>
-              <div className="grid grid-cols-3 gap-1 pt-1 text-[11px]">
-                <div><span className="text-ink-400">{L('Dr:', 'ডে:')} </span><span className="ql-mono"><ReportAmount value={line.debitPoisha} money={money} /></span></div>
-                <div><span className="text-ink-400">{L('Cr:', 'ক্রে:')} </span><span className="ql-mono"><ReportAmount value={line.creditPoisha} money={money} /></span></div>
-                <div className="text-right font-semibold"><span className="text-ink-400">{L('Run:', 'চলমান:')} </span><span className="ql-mono">{money(BigInt(line.runningNetPoisha))}</span></div>
+              <p className="text-ql-ink">{line.narration}</p>
+              <div className="grid grid-cols-3 gap-1 pt-1 text-[12px]">
+                <div><span className="text-ql-ink-muted">{L('Dr:', 'ডে:')} </span><span className="ql-num"><ReportAmount value={line.debitPoisha} money={money} /></span></div>
+                <div><span className="text-ql-ink-muted">{L('Cr:', 'ক্রে:')} </span><span className="ql-num"><ReportAmount value={line.creditPoisha} money={money} /></span></div>
+                <div className="text-right font-semibold"><span className="text-ql-ink-muted">{L('Run:', 'চলমান:')} </span><span className="ql-num">{money(BigInt(line.runningNetPoisha))}</span></div>
               </div>
             </div>
           ))}
         </div>
-        <p className="text-[12px] text-ink-500">{L('Open the journal from the ledger workspace to see its audit trail and source document.', 'অডিট ট্রেইল ও উৎস ডকুমেন্ট দেখতে লেজার ওয়ার্কস্পেস থেকে জার্নাল খুলুন।')}</p>
-        <p className="text-[12px] text-ink-400">{accounts.length} {L('accounts available for drill-down', 'হিসাব ড্রিল-ডাউনের জন্য উপলব্ধ')}</p>
+        <p className="text-[12px] text-ql-ink-muted">{L('Open the journal from the ledger workspace to see its audit trail and source document.', 'অডিট ট্রেইল ও উৎস ডকুমেন্ট দেখতে লেজার ওয়ার্কস্পেস থেকে জার্নাল খুলুন।')}</p>
+        <p className="text-[12px] text-ql-ink-muted">{accounts.length} {L('accounts available for drill-down', 'হিসাব ড্রিল-ডাউনের জন্য উপলব্ধ')}</p>
       </div>
     );
   }
@@ -1402,16 +1426,16 @@ function ReportBody({
     const rows = ageing.ageing.rows as Array<Record<string, unknown>>;
     return (
       <div className="space-y-3">
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x xl:grid-cols-4 xl:divide-y-0">
           {Object.entries(ageing.ageing.totals).map(([key, value]) => (
-            <div key={key} className="rounded-xl border border-line bg-surface-2/30 p-3">
-              <p className="text-[12px] text-ink-400">{key.replaceAll('_', ' ')}</p>
-              <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{money(BigInt(value))}</p>
+            <div key={key} className="p-3.5">
+              <dt className="text-[12px] text-ql-ink-muted">{key.replaceAll('_', ' ')}</dt>
+              <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{money(BigInt(value))}</dd>
             </div>
           ))}
-        </div>
-        <div className="rounded-xl border border-line bg-surface-2/30 p-3 text-[12px] text-ink-600">
-          {L('Control proof', 'নিয়ন্ত্রণ প্রমাণ')}: {ageing.ageing.proof.controlAccountCode} {ageing.ageing.proof.controlAccountName} · {L('GL', 'জিএল')} {money(BigInt(ageing.ageing.proof.glBalancePoisha))} · {L('Subledger', 'সাবলেজার')} {money(BigInt(ageing.ageing.proof.subledgerPoisha))} · {L('Difference', 'পার্থক্য')} {money(BigInt(ageing.ageing.proof.differencePoisha))}
+        </dl>
+        <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-[12px] text-ql-ink">
+          {L('Control proof', 'নিয়ন্ত্রণ প্রমাণ')}: <span className="font-mono">{ageing.ageing.proof.controlAccountCode}</span> {ageing.ageing.proof.controlAccountName} · {L('GL', 'জিএল')} <span className="ql-num">{money(BigInt(ageing.ageing.proof.glBalancePoisha))}</span> · {L('Subledger', 'সাবলেজার')} <span className="ql-num">{money(BigInt(ageing.ageing.proof.subledgerPoisha))}</span> · {L('Difference', 'পার্থক্য')} <span className="ql-num">{money(BigInt(ageing.ageing.proof.differencePoisha))}</span>
         </div>
         <div className="hidden md:block overflow-x-auto">
           <table className="ql-table w-full min-w-[1000px] text-[12px]">
@@ -1428,15 +1452,15 @@ function ReportBody({
             </thead>
             <tbody>
               {rows.length === 0 ? (
-                <tr><td colSpan={6} className="text-center text-ink-500">{L('No open items at this date.', 'এই তারিখে কোনো খোলা আইটেম নেই।')}</td></tr>
+                <tr><td colSpan={6} className="text-center text-ql-ink-muted">{L('No open items at this date.', 'এই তারিখে কোনো খোলা আইটেম নেই।')}</td></tr>
               ) : rows.map((row) => (
                 <tr key={String(row.documentId)}>
                   <td className="font-mono">{String(row.documentNo ?? row.supplierInvoiceNo ?? '—')}</td>
                   <td>{String(row.partyNameEn ?? '')}</td>
-                  <td>{String(row.dueDate ?? '')}</td>
+                  <td className="ql-num">{String(row.dueDate ?? '')}</td>
                   <td className="text-right"><ReportAmount value={String(row.outstandingPoisha ?? '0')} money={money} /></td>
                   <td>{String(row.bucket ?? '')}</td>
-                  <td className="text-right">{String(row.daysOverdue ?? '')}</td>
+                  <td className="text-right ql-num">{String(row.daysOverdue ?? '')}</td>
                 </tr>
               ))}
             </tbody>
@@ -1444,17 +1468,17 @@ function ReportBody({
         </div>
         <div className="md:hidden space-y-3">
           {rows.length === 0 ? (
-            <div className="ql-card p-3 text-center text-ink-500 text-[12px]">{L('No open items at this date.', 'এই তারিখে কোনো খোলা আইটেম নেই।')}</div>
+            <div className="ql-card p-3 text-center text-ql-ink-muted text-[12px]">{L('No open items at this date.', 'এই তারিখে কোনো খোলা আইটেম নেই।')}</div>
           ) : rows.map((row) => (
             <div key={String(row.documentId)} className="ql-card p-3 text-[12px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-mono font-semibold text-ink-900">{String(row.documentNo ?? row.supplierInvoiceNo ?? '—')}</span>
-                <span className="ql-badge ql-badge-neutral text-[10px]">{String(row.bucket ?? '')}</span>
+                <span className="font-mono font-semibold text-ql-ink">{String(row.documentNo ?? row.supplierInvoiceNo ?? '—')}</span>
+                <span className="ql-badge ql-badge-neutral text-[12px]">{String(row.bucket ?? '')}</span>
               </div>
-              <p className="font-medium text-ink-800">{String(row.partyNameEn ?? '')}</p>
-              <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
-                <span className="text-ink-400">{L('Due:', 'পরিশোধ:')} {String(row.dueDate ?? '')} ({String(row.daysOverdue ?? '0')}d)</span>
-                <span className="ql-mono font-bold text-ink-900"><ReportAmount value={String(row.outstandingPoisha ?? '0')} money={money} /></span>
+              <p className="font-medium text-ql-ink">{String(row.partyNameEn ?? '')}</p>
+              <div className="flex items-center justify-between pt-1 border-t border-ql-border text-[12px]">
+                <span className="ql-num text-ql-ink-muted">{L('Due:', 'পরিশোধ:')} {String(row.dueDate ?? '')} ({String(row.daysOverdue ?? '0')}d)</span>
+                <span className="ql-num font-bold text-ql-ink"><ReportAmount value={String(row.outstandingPoisha ?? '0')} money={money} /></span>
               </div>
             </div>
           ))}
@@ -1467,10 +1491,10 @@ function ReportBody({
     const stock = report as StockValuation;
     return (
       <div className="space-y-3">
-        <div className="rounded-xl border border-line bg-surface-2/30 p-3 text-[12px] text-ink-600">
-          {L('Total stock value', 'মোট স্টক মূল্য')}: <span className="font-money font-semibold text-ink-900">{money(BigInt(stock.totalValuePoisha))}</span>
-          {' · '}{L('Inventory GL', 'ইনভেন্টরি জিএল')}: {money(BigInt(String(stock.glProof.inventoryGlPoisha ?? '0')))}
-          {' · '}{L('Difference', 'পার্থক্য')}: {money(BigInt(String(stock.glProof.differencePoisha ?? '0')))}
+        <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-[12px] text-ql-ink">
+          {L('Total stock value', 'মোট স্টক মূল্য')}: <span className="ql-num font-semibold text-ql-ink">{money(BigInt(stock.totalValuePoisha))}</span>
+          {' · '}{L('Inventory GL', 'ইনভেন্টরি জিএল')}: <span className="ql-num">{money(BigInt(String(stock.glProof.inventoryGlPoisha ?? '0')))}</span>
+          {' · '}{L('Difference', 'পার্থক্য')}: <span className="ql-num">{money(BigInt(String(stock.glProof.differencePoisha ?? '0')))}</span>
         </div>
         <div className="hidden md:block overflow-x-auto">
           <table className="ql-table w-full min-w-[950px] text-[12px]">
@@ -1490,8 +1514,8 @@ function ReportBody({
                 <tr key={`${row.itemId}-${row.warehouseId}`}>
                   <td className="font-mono">{row.sku}</td>
                   <td>{localized(locale, row.itemNameEn, row.itemNameBn ?? row.itemNameEn)}</td>
-                  <td>{row.warehouseCode}</td>
-                  <td className="text-right font-mono">{row.quantity}</td>
+                  <td className="font-mono">{row.warehouseCode}</td>
+                  <td className="text-right ql-num">{row.quantity}</td>
                   <td className="text-right"><ReportAmount value={row.valuePoisha} money={money} /></td>
                   <td className="text-right"><ReportAmount value={row.weightedUnitCostPoisha} money={money} /></td>
                 </tr>
@@ -1503,14 +1527,14 @@ function ReportBody({
           {stock.rows.map((row) => (
             <div key={`${row.itemId}-${row.warehouseId}`} className="ql-card p-3 text-[12px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-ink-500">{row.sku}</span>
-                <span className="font-mono text-[11px] text-ink-600">{row.warehouseCode}</span>
+                <span className="font-mono text-ql-ink-muted">{row.sku}</span>
+                <span className="font-mono text-[12px] text-ql-ink-muted">{row.warehouseCode}</span>
               </div>
-              <p className="font-semibold text-ink-900">{localized(locale, row.itemNameEn, row.itemNameBn ?? row.itemNameEn)}</p>
-              <div className="grid grid-cols-3 gap-1 pt-1 border-t border-line/60 text-[11px]">
-                <div><span className="text-ink-400">{L('Qty:', 'পরিমাণ:')} </span><span className="ql-mono font-bold">{row.quantity}</span></div>
-                <div><span className="text-ink-400">{L('Rate:', 'দর:')} </span><span className="ql-mono"><ReportAmount value={row.weightedUnitCostPoisha} money={money} /></span></div>
-                <div className="text-right font-semibold"><span className="text-ink-400">{L('Val:', 'মূল্য:')} </span><span className="ql-mono text-ink-900"><ReportAmount value={row.valuePoisha} money={money} /></span></div>
+              <p className="font-semibold text-ql-ink">{localized(locale, row.itemNameEn, row.itemNameBn ?? row.itemNameEn)}</p>
+              <div className="grid grid-cols-3 gap-1 pt-1 border-t border-ql-border text-[12px]">
+                <div><span className="text-ql-ink-muted">{L('Qty:', 'পরিমাণ:')} </span><span className="ql-num font-bold">{row.quantity}</span></div>
+                <div><span className="text-ql-ink-muted">{L('Rate:', 'দর:')} </span><span className="ql-num"><ReportAmount value={row.weightedUnitCostPoisha} money={money} /></span></div>
+                <div className="text-right font-semibold"><span className="text-ql-ink-muted">{L('Val:', 'মূল্য:')} </span><span className="ql-num text-ql-ink"><ReportAmount value={row.valuePoisha} money={money} /></span></div>
               </div>
             </div>
           ))}
@@ -1525,18 +1549,18 @@ function ReportBody({
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
           <span className="ql-badge ql-badge-neutral">{register.lineCount} {L('lines', 'লাইন')}</span>
-          <span className="ql-badge ql-badge-warn">{L('Base', 'বেস')} {money(BigInt(register.totals.basePoisha ?? '0'))}</span>
+          <span className="ql-badge ql-badge-warn">{L('Base', 'বেস')} <span className="ql-num">{money(BigInt(register.totals.basePoisha ?? '0'))}</span></span>
           {register.direction === 'SALES' ? (
-            <span className="ql-badge ql-badge-neutral">{L('SD', 'এসডি')} {money(BigInt(register.totals.sdPoisha ?? '0'))}</span>
+            <span className="ql-badge ql-badge-neutral">{L('SD', 'এসডি')} <span className="ql-num">{money(BigInt(register.totals.sdPoisha ?? '0'))}</span></span>
           ) : null}
-          <span className="ql-badge ql-badge-warn">{L('VAT', 'ভ্যাট')} {money(BigInt(register.totals.vatPoisha ?? '0'))}</span>
+          <span className="ql-badge ql-badge-warn">{L('VAT', 'ভ্যাট')} <span className="ql-num">{money(BigInt(register.totals.vatPoisha ?? '0'))}</span></span>
           {register.direction === 'PURCHASES' ? (
             <>
-              <span className="ql-badge ql-badge-success">{L('Claimable', 'দাবিযোগ্য')} {money(BigInt(register.totals.claimablePoisha ?? '0'))}</span>
-              <span className="ql-badge ql-badge-danger">{L('Disallowed', 'বাতিল')} {money(BigInt(register.totals.disallowedPoisha ?? '0'))}</span>
+              <span className="ql-badge ql-badge-success">{L('Claimable', 'দাবিযোগ্য')} <span className="ql-num">{money(BigInt(register.totals.claimablePoisha ?? '0'))}</span></span>
+              <span className="ql-badge ql-badge-danger">{L('Disallowed', 'বাতিল')} <span className="ql-num">{money(BigInt(register.totals.disallowedPoisha ?? '0'))}</span></span>
             </>
           ) : (
-            <span className="ql-badge ql-badge-neutral">{L('Credit notes', 'ক্রেডিট নোট')} {money(BigInt(register.totals.creditNoteVatPoisha ?? '0'))}</span>
+            <span className="ql-badge ql-badge-neutral">{L('Credit notes', 'ক্রেডিট নোট')} <span className="ql-num">{money(BigInt(register.totals.creditNoteVatPoisha ?? '0'))}</span></span>
           )}
         </div>
         <div className="hidden md:block overflow-x-auto">
@@ -1559,23 +1583,23 @@ function ReportBody({
             </thead>
             <tbody>
               {register.rows.length === 0 ? (
-                <tr><td colSpan={11} className="text-center text-ink-500">{L('No posted register lines in this period.', 'এই সময়কালে কোনো পোস্টকৃত রেজিস্টার লাইন নেই।')}</td></tr>
+                <tr><td colSpan={11} className="text-center text-ql-ink-muted">{L('No posted register lines in this period.', 'এই সময়কালে কোনো পোস্টকৃত রেজিস্টার লাইন নেই।')}</td></tr>
               ) : register.rows.map((row) => (
                 <tr key={`${row.documentId}-${row.lineNo}`}>
-                  <td>{formatDate(row.documentDate, locale)}</td>
+                  <td className="ql-num">{formatDate(row.documentDate, locale)}</td>
                   <td>
                     <p className="font-mono font-semibold">{row.documentNo ?? '—'}</p>
-                    <p className="text-[12px] text-ink-400">{humanizeEnumLabel(row.documentType, locale)}</p>
+                    <p className="text-[12px] text-ql-ink-muted">{humanizeEnumLabel(row.documentType, locale)}</p>
                   </td>
                   <td className="font-mono text-[12px]">{row.statutorySerial ?? '—'}</td>
                   <td>
                     {row.partyNameEn}
-                    <p className="font-mono text-[12px] text-ink-400">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p>
+                    <p className="font-mono text-[12px] text-ql-ink-muted">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p>
                   </td>
                   <td>{row.description}</td>
-                  <td className="text-right font-mono tabular-nums">{row.quantity ?? '1'} {row.unit ?? ''}</td>
+                  <td className="text-right ql-num">{row.quantity ?? '1'} {row.unit ?? ''}</td>
                   <td>{humanizeEnumLabel(row.taxCategory, locale)}</td>
-                  <td className="text-right font-mono tabular-nums">{(row.rateBps / 100).toFixed(2)}%</td>
+                  <td className="text-right ql-num">{(row.rateBps / 100).toFixed(2)}%</td>
                   <td className="text-right"><ReportAmount value={row.basePoisha} money={money} /></td>
                   <td className="text-right"><ReportAmount value={row.sdPoisha ?? '0'} money={money} /></td>
                   <td className="text-right"><ReportAmount value={row.vatPoisha} money={money} /></td>
@@ -1586,18 +1610,18 @@ function ReportBody({
         </div>
         <div className="md:hidden space-y-3">
           {register.rows.length === 0 ? (
-            <div className="ql-card p-3 text-center text-ink-500 text-[12px]">{L('No posted register lines in this period.', 'এই সময়কালে কোনো পোস্টকৃত রেজিস্টার লাইন নেই।')}</div>
+            <div className="ql-card p-3 text-center text-ql-ink-muted text-[12px]">{L('No posted register lines in this period.', 'এই সময়কালে কোনো পোস্টকৃত রেজিস্টার লাইন নেই।')}</div>
           ) : register.rows.map((row) => (
             <div key={`${row.documentId}-${row.lineNo}`} className="ql-card p-3 text-[12px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-mono font-semibold text-ink-900">{row.documentNo ?? '—'}</span>
-                <span className="text-ink-400 text-[11px]">{formatDate(row.documentDate, locale)}</span>
+                <span className="font-mono font-semibold text-ql-ink">{row.documentNo ?? '—'}</span>
+                <span className="ql-num text-ql-ink-muted text-[12px]">{formatDate(row.documentDate, locale)}</span>
               </div>
-              <p className="text-ink-800">{row.partyNameEn}</p>
-              <p className="text-[11px] text-ink-500">{humanizeEnumLabel(row.taxCategory, locale)} · {(row.rateBps / 100).toFixed(2)}%</p>
-              <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
-                <span>{L('Base:', 'বেস:')} <span className="ql-mono font-medium"><ReportAmount value={row.basePoisha} money={money} /></span></span>
-                <span>{L('VAT:', 'ভ্যাট:')} <span className="ql-mono font-bold text-ink-900"><ReportAmount value={row.vatPoisha} money={money} /></span></span>
+              <p className="text-ql-ink">{row.partyNameEn}</p>
+              <p className="text-[12px] text-ql-ink-muted">{humanizeEnumLabel(row.taxCategory, locale)} · <span className="ql-num">{(row.rateBps / 100).toFixed(2)}%</span></p>
+              <div className="flex items-center justify-between pt-1 border-t border-ql-border text-[12px]">
+                <span>{L('Base:', 'বেস:')} <span className="ql-num font-medium"><ReportAmount value={row.basePoisha} money={money} /></span></span>
+                <span>{L('VAT:', 'ভ্যাট:')} <span className="ql-num font-bold text-ql-ink"><ReportAmount value={row.vatPoisha} money={money} /></span></span>
               </div>
             </div>
           ))}
@@ -1622,8 +1646,8 @@ function ReportBody({
                   {register.summaryByCategory.map((row) => (
                     <tr key={`${row.taxCategory}-${row.rateBps}`}>
                       <td>{humanizeEnumLabel(String(row.taxCategory), locale)}</td>
-                      <td className="text-right font-mono">{(Number(row.rateBps) / 100).toFixed(2)}%</td>
-                      <td className="text-right">{String(row.lineCount)}</td>
+                      <td className="text-right ql-num">{(Number(row.rateBps) / 100).toFixed(2)}%</td>
+                      <td className="text-right ql-num">{String(row.lineCount)}</td>
                       <td className="text-right"><ReportAmount value={String(row.basePoisha)} money={money} /></td>
                       <td className="text-right"><ReportAmount value={String(row.vatPoisha)} money={money} /></td>
                       <td className="text-right"><ReportAmount value={String(row.claimablePoisha)} money={money} /></td>
@@ -1637,21 +1661,21 @@ function ReportBody({
               {register.summaryByCategory.map((row) => (
                 <div key={`${row.taxCategory}-${row.rateBps}`} className="ql-card p-3 text-[12px] space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-ink-900">{humanizeEnumLabel(String(row.taxCategory), locale)}</span>
-                    <span className="font-mono text-ink-600">{(Number(row.rateBps) / 100).toFixed(2)}% ({String(row.lineCount)} lines)</span>
+                    <span className="font-semibold text-ql-ink">{humanizeEnumLabel(String(row.taxCategory), locale)}</span>
+                    <span className="ql-num text-ql-ink-muted">{(Number(row.rateBps) / 100).toFixed(2)}% ({String(row.lineCount)} {L('lines', 'লাইন')})</span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1 pt-1 border-t border-line/60 text-[11px]">
-                    <div><span className="text-ink-400">{L('Base:', 'বেস:')} </span><span className="ql-mono"><ReportAmount value={String(row.basePoisha)} money={money} /></span></div>
-                    <div><span className="text-ink-400">{L('VAT:', 'ভ্যাট:')} </span><span className="ql-mono font-bold"><ReportAmount value={String(row.vatPoisha)} money={money} /></span></div>
-                    <div><span className="text-ink-400">{L('Claim:', 'দাবিযোগ্য:')} </span><span className="ql-mono text-emerald-600"><ReportAmount value={String(row.claimablePoisha)} money={money} /></span></div>
-                    <div><span className="text-ink-400">{L('Disallow:', 'বাতিল:')} </span><span className="ql-mono text-rose-600"><ReportAmount value={String(row.disallowedPoisha)} money={money} /></span></div>
+                  <div className="grid grid-cols-2 gap-1 pt-1 border-t border-ql-border text-[12px]">
+                    <div><span className="text-ql-ink-muted">{L('Base:', 'বেস:')} </span><span className="ql-num"><ReportAmount value={String(row.basePoisha)} money={money} /></span></div>
+                    <div><span className="text-ql-ink-muted">{L('VAT:', 'ভ্যাট:')} </span><span className="ql-num font-bold"><ReportAmount value={String(row.vatPoisha)} money={money} /></span></div>
+                    <div><span className="text-ql-ink-muted">{L('Claim:', 'দাবিযোগ্য:')} </span><span className="ql-num text-ql-success"><ReportAmount value={String(row.claimablePoisha)} money={money} /></span></div>
+                    <div><span className="text-ql-ink-muted">{L('Disallow:', 'বাতিল:')} </span><span className="ql-num text-ql-danger"><ReportAmount value={String(row.disallowedPoisha)} money={money} /></span></div>
                   </div>
                 </div>
               ))}
             </div>
           </>
         ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
           <span>{L('Page', 'পৃষ্ঠা')} {register.page}</span>
           <div className="flex gap-1.5">
             <button type="button" onClick={() => onPage(Math.max(1, page - 1))} disabled={page <= 1} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">{L('Previous', 'পূর্ববর্তী')}</button>
@@ -1666,11 +1690,11 @@ function ReportBody({
     const vat = report as VatReturnDraft;
     return (
       <div className="space-y-3">
-        <div className="ql-apple-card flex flex-wrap items-center justify-between gap-2 p-4">
+        <div className="ql-card flex flex-wrap items-center justify-between gap-2 p-4">
           <div>
-            <p className="text-[13px] font-bold uppercase tracking-[0.08em] text-ql-ink">
+            <h3 className="text-[15px] font-semibold text-ql-ink">
               {L('Mushak 9.1 Filing Schedule', 'মূসক ৯.১ রিটার্ন তফসিল')}
-            </p>
+            </h3>
             <p className="mt-1 text-[12px] text-ql-ink-muted">
               {L(
                 'Internal Mushak 9.1 filing schedule compiled for tax review and export prior to NBR portal submission.',
@@ -1682,44 +1706,44 @@ function ReportBody({
             {vat.filing.status === 'DRAFT' ? L('Internal Filing Draft', 'অভ্যন্তরীণ খসড়া') : humanizeEnumLabel(vat.filing.status ?? vat.filing.watermark, locale)}
           </span>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x xl:grid-cols-4 xl:divide-y-0">
           {[
             [L('Output VAT', 'আউটপুট ভ্যাট'), vat.totals.outputVatPoisha],
             [L('Input VAT claimable', 'দাবিযোগ্য ইনপুট ভ্যাট'), vat.totals.inputVatClaimablePoisha],
             [L('Net payable', 'নিট প্রদেয়'), vat.totals.netPayablePoisha],
             [L('Excess input c/f', 'অতিরিক্ত ইনপুট বহন'), vat.totals.excessInputCarriedForwardPoisha],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-xl border border-line bg-surface-2/30 p-3">
-              <p className="text-[12px] text-ink-400">{label}</p>
-              <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{money(BigInt(value))}</p>
+            <div key={label} className="p-3.5">
+              <dt className="text-[12px] text-ql-ink-muted">{label}</dt>
+              <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{money(BigInt(value))}</dd>
             </div>
           ))}
-        </div>
+        </dl>
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {vat.parts.map((part) => (
-            <div key={part.part} className="rounded-xl border border-line bg-surface-2/20 p-3">
-              <p className="text-[12px] font-semibold text-ink-900">{part.part}. {localized(locale, part.titleEn, part.titleBn)}</p>
+            <div key={part.part} className="rounded-xl border border-ql-border bg-ql-surface-muted/25 p-3">
+              <p className="text-[12px] font-semibold text-ql-ink">{part.part}. {localized(locale, part.titleEn, part.titleBn)}</p>
               <dl className="mt-1 space-y-1">
                 {part.rows.map((row) => (
                   <div key={`${part.part}:${row.labelEn}`} className="flex items-start justify-between gap-2 text-[12px]">
-                    <dt className="text-ink-500">{localized(locale, row.labelEn, row.labelBn)}</dt>
-                    <dd className="font-money shrink-0 text-ink-800">{row.amountPoisha !== '0' ? money(BigInt(row.amountPoisha)) : row.note ?? '—'}</dd>
+                    <dt className="text-ql-ink-muted">{localized(locale, row.labelEn, row.labelBn)}</dt>
+                    <dd className="ql-num shrink-0 text-ql-ink">{row.amountPoisha !== '0' ? money(BigInt(row.amountPoisha)) : row.note ?? '—'}</dd>
                   </div>
                 ))}
               </dl>
-              <p className="mt-2 text-right font-money text-[12px] font-semibold text-ink-900">{money(BigInt(part.totalPoisha))}</p>
+              <p className="mt-2 text-right ql-num text-[12px] font-semibold text-ql-ink">{money(BigInt(part.totalPoisha))}</p>
             </div>
           ))}
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3 text-[12px]">
-            <p className="font-semibold text-ink-900">{L('GL proof', 'জিএল প্রমাণ')}</p>
-            <p className="mt-1">{L('Output register', 'আউটপুট রেজিস্টার')}: {money(BigInt(String(vat.glProof.outputVatRegisterPoisha ?? '0')))} · {L('GL', 'জিএল')}: {money(BigInt(String(vat.glProof.outputVatGlPoisha ?? '0')))} · {L('Variance', 'পার্থক্য')}: {money(BigInt(String(vat.glProof.outputVatDifferencePoisha ?? '0')))}</p>
-            <p className="mt-1">{L('Input register', 'ইনপুট রেজিস্টার')}: {money(BigInt(String(vat.glProof.inputVatRegisterPoisha ?? '0')))} · {L('GL', 'জিএল')}: {money(BigInt(String(vat.glProof.inputVatGlPoisha ?? '0')))} · {L('Variance', 'পার্থক্য')}: {money(BigInt(String(vat.glProof.inputVatDifferencePoisha ?? '0')))}</p>
-            <p className="mt-1 text-ink-400">{L('Mapping source', 'ম্যাপিং উৎস')}: {humanizeEnumLabel(String(vat.glProof.mappingSource ?? 'UNMAPPED'), locale)}</p>
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-[12px] text-ql-ink">
+            <p className="font-semibold text-ql-ink">{L('GL proof', 'জিএল প্রমাণ')}</p>
+            <p className="mt-1">{L('Output register', 'আউটপুট রেজিস্টার')}: <span className="ql-num">{money(BigInt(String(vat.glProof.outputVatRegisterPoisha ?? '0')))}</span> · {L('GL', 'জিএল')}: <span className="ql-num">{money(BigInt(String(vat.glProof.outputVatGlPoisha ?? '0')))}</span> · {L('Variance', 'পার্থক্য')}: <span className="ql-num">{money(BigInt(String(vat.glProof.outputVatDifferencePoisha ?? '0')))}</span></p>
+            <p className="mt-1">{L('Input register', 'ইনপুট রেজিস্টার')}: <span className="ql-num">{money(BigInt(String(vat.glProof.inputVatRegisterPoisha ?? '0')))}</span> · {L('GL', 'জিএল')}: <span className="ql-num">{money(BigInt(String(vat.glProof.inputVatGlPoisha ?? '0')))}</span> · {L('Variance', 'পার্থক্য')}: <span className="ql-num">{money(BigInt(String(vat.glProof.inputVatDifferencePoisha ?? '0')))}</span></p>
+            <p className="mt-1 text-ql-ink-muted">{L('Mapping source', 'ম্যাপিং উৎস')}: {humanizeEnumLabel(String(vat.glProof.mappingSource ?? 'UNMAPPED'), locale)}</p>
           </div>
           <div className="space-y-2">
-            <p className="text-[12px] font-semibold text-ink-900">{L('Exceptions', 'ব্যতিক্রম')}</p>
+            <p className="text-[12px] font-semibold text-ql-ink">{L('Exceptions', 'ব্যতিক্রম')}</p>
             <ExceptionList exceptions={vat.exceptions} locale={locale} />
           </div>
         </div>
@@ -1736,7 +1760,7 @@ function ReportBody({
         <div className="flex flex-wrap gap-2">
           {withholding.totals.map((entry) => (
             <span key={`${entry.taxType}-${entry.status}`} className="ql-badge ql-badge-neutral">
-              {formatTaxBadge(entry.taxType)} · {humanizeEnumLabel(entry.status, locale)} · {entry.count} · {money(BigInt(entry.amountPoisha))}
+              {formatTaxBadge(entry.taxType)} · {humanizeEnumLabel(entry.status, locale)} · <span className="ql-num">{entry.count}</span> · <span className="ql-num">{money(BigInt(entry.amountPoisha))}</span>
             </span>
           ))}
         </div>
@@ -1758,18 +1782,18 @@ function ReportBody({
             </thead>
             <tbody>
               {withholding.rows.length === 0 ? (
-                <tr><td colSpan={9} className="text-center text-ink-500">{L('No withholding liabilities in this period.', 'এই সময়কালে কোনো উৎসে কর দায় নেই।')}</td></tr>
+                <tr><td colSpan={9} className="text-center text-ql-ink-muted">{L('No withholding liabilities in this period.', 'এই সময়কালে কোনো উৎসে কর দায় নেই।')}</td></tr>
               ) : withholding.rows.map((row) => (
                 <tr key={String(row.liabilityId)}>
                   <td>{formatTaxBadge(String(row.taxType))}</td>
                   <td>{humanizeEnumLabel(String(row.status), locale)}</td>
-                  <td>{String(row.taxPeriod)}</td>
+                  <td className="ql-num">{String(row.taxPeriod)}</td>
                   <td>{String(row.partyNameEn)}</td>
                   <td className="font-mono">{String(row.billNo ?? row.paymentNumber ?? '—')}</td>
                   <td className="text-right"><ReportAmount value={String(row.basePoisha)} money={money} /></td>
-                  <td className="text-right font-mono">{(Number(row.rateBps) / 100).toFixed(2)}%</td>
+                  <td className="text-right ql-num">{(Number(row.rateBps) / 100).toFixed(2)}%</td>
                   <td className="text-right"><ReportAmount value={String(row.amountPoisha)} money={money} /></td>
-                  <td>{String(row.challanNumber ?? '—')}</td>
+                  <td className="font-mono">{String(row.challanNumber ?? '—')}</td>
                 </tr>
               ))}
             </tbody>
@@ -1777,23 +1801,23 @@ function ReportBody({
         </div>
         <div className="md:hidden space-y-3">
           {withholding.rows.length === 0 ? (
-            <div className="ql-card p-3 text-center text-ink-500 text-[12px]">{L('No withholding liabilities in this period.', 'এই সময়কালে কোনো উৎসে কর দায় নেই।')}</div>
+            <div className="ql-card p-3 text-center text-ql-ink-muted text-[12px]">{L('No withholding liabilities in this period.', 'এই সময়কালে কোনো উৎসে কর দায় নেই।')}</div>
           ) : withholding.rows.map((row) => (
             <div key={String(row.liabilityId)} className="ql-card p-3 text-[12px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink-900">{formatTaxBadge(String(row.taxType))} · {humanizeEnumLabel(String(row.status), locale)}</span>
-                <span className="font-mono text-[11px] text-ink-500">{String(row.taxPeriod)}</span>
+                <span className="font-semibold text-ql-ink">{formatTaxBadge(String(row.taxType))} · {humanizeEnumLabel(String(row.status), locale)}</span>
+                <span className="ql-num text-[12px] text-ql-ink-muted">{String(row.taxPeriod)}</span>
               </div>
-              <p className="text-ink-800">{String(row.partyNameEn)}</p>
-              <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
-                <span>{L('Base:', 'বেস:')} <span className="ql-mono"><ReportAmount value={String(row.basePoisha)} money={money} /></span> ({(Number(row.rateBps) / 100).toFixed(2)}%)</span>
-                <span>{L('Amount:', 'পরিমাণ:')} <span className="ql-mono font-bold text-ink-900"><ReportAmount value={String(row.amountPoisha)} money={money} /></span></span>
+              <p className="text-ql-ink">{String(row.partyNameEn)}</p>
+              <div className="flex items-center justify-between pt-1 border-t border-ql-border text-[12px]">
+                <span>{L('Base:', 'বেস:')} <span className="ql-num"><ReportAmount value={String(row.basePoisha)} money={money} /></span> (<span className="ql-num">{(Number(row.rateBps) / 100).toFixed(2)}%</span>)</span>
+                <span>{L('Amount:', 'পরিমাণ:')} <span className="ql-num font-bold text-ql-ink"><ReportAmount value={String(row.amountPoisha)} money={money} /></span></span>
               </div>
             </div>
           ))}
         </div>
         {withholding.deposits.length > 0 ? (
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3 text-[12px] text-ink-600">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-[12px] text-ql-ink-muted">
             {L('Treasury challans in the period', 'সময়কালের কোষাগার চালান')}: {withholding.deposits.map((entry) => `${entry.challanNumber} (${entry.depositDate}) ${money(BigInt(entry.totalPoisha))}`).join(' · ')}
           </div>
         ) : null}
@@ -1825,10 +1849,10 @@ function ReportBody({
                 <tr key={entry.id}>
                   <td className="font-mono">
                     {entry.journalNumber ?? '—'}
-                    {entry.reversalJournalNumber ? <span className="ml-1 text-rose-600">→ {entry.reversalJournalNumber}</span> : null}
+                    {entry.reversalJournalNumber ? <span className="ml-1 text-ql-danger">→ {entry.reversalJournalNumber}</span> : null}
                   </td>
-                  <td>{formatDate(entry.postingDate, locale)}</td>
-                  <td>{entry.branchCode ?? L('Unassigned', 'অনির্ধারিত')}</td>
+                  <td className="ql-num">{formatDate(entry.postingDate, locale)}</td>
+                  <td className="font-mono">{entry.branchCode ?? L('Unassigned', 'অনির্ধারিত')}</td>
                   <td>{humanizeEnumLabel(entry.sourceModule, locale)}{entry.sourceDocRef ? ` · ${entry.sourceDocRef}` : ''}</td>
                   <td>{entry.narrationEn}</td>
                   <td>{humanizeEnumLabel(entry.status, locale)}</td>
@@ -1843,23 +1867,23 @@ function ReportBody({
           {listing.entries.map((entry) => (
             <div key={entry.id} className="ql-card p-3 text-[12px] space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-mono font-bold text-brand-bright">#{entry.journalNumber ?? '—'}</span>
-                <span className="text-ink-400 text-[11px]">{formatDate(entry.postingDate, locale)}</span>
+                <span className="font-mono font-bold text-ql-brand">#{entry.journalNumber ?? '—'}</span>
+                <span className="ql-num text-ql-ink-muted text-[12px]">{formatDate(entry.postingDate, locale)}</span>
               </div>
-              <p className="text-ink-800">{entry.narrationEn}</p>
-              <div className="flex items-center justify-between text-[11px] text-ink-500">
+              <p className="text-ql-ink">{entry.narrationEn}</p>
+              <div className="flex items-center justify-between text-[12px] text-ql-ink-muted">
                 <span>{humanizeEnumLabel(entry.sourceModule, locale)}{entry.sourceDocRef ? ` · ${entry.sourceDocRef}` : ''}</span>
-                <span className="ql-badge ql-badge-neutral text-[10px]">{humanizeEnumLabel(entry.status, locale)}</span>
+                <span className="ql-badge ql-badge-neutral text-[12px]">{humanizeEnumLabel(entry.status, locale)}</span>
               </div>
-              <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
-                <span>{L('Dr:', 'ডে:')} <span className="ql-mono font-medium"><ReportAmount value={entry.totalDebitPoisha} money={money} /></span></span>
-                <span>{L('Cr:', 'ক্রে:')} <span className="ql-mono font-medium"><ReportAmount value={entry.totalCreditPoisha} money={money} /></span></span>
+              <div className="flex items-center justify-between pt-1 border-t border-ql-border text-[12px]">
+                <span>{L('Dr:', 'ডে:')} <span className="ql-num font-medium"><ReportAmount value={entry.totalDebitPoisha} money={money} /></span></span>
+                <span>{L('Cr:', 'ক্রে:')} <span className="ql-num font-medium"><ReportAmount value={entry.totalCreditPoisha} money={money} /></span></span>
               </div>
             </div>
           ))}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-500">
-          <span>{L('Showing', 'দেখানো হচ্ছে')} {listing.entries.length} / {listing.total}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+          <span>{L('Showing', 'দেখানো হচ্ছে')} <span className="ql-num">{listing.entries.length} / {listing.total}</span></span>
           <div className="flex gap-1.5">
             <button type="button" onClick={() => onPage(Math.max(1, page - 1))} disabled={page <= 1} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">{L('Previous', 'পূর্ববর্তী')}</button>
             <button type="button" onClick={() => onPage(page + 1)} disabled={listing.entries.length < listing.limit} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">{L('Next', 'পরবর্তী')}</button>
@@ -1874,8 +1898,8 @@ function ReportBody({
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
-          <span className="ql-badge ql-badge-neutral">{m65.lineCount} {L('transfer challan(s)', 'স্থানান্তর চালান')}</span>
-          <span className="ql-badge ql-badge-brand">{L('Total transfer value', 'মোট স্থানান্তর মূল্য')} {money(BigInt(m65.totalValuePoisha ?? '0'))}</span>
+          <span className="ql-badge ql-badge-neutral"><span className="ql-num">{m65.lineCount}</span> {L('transfer challan(s)', 'স্থানান্তর চালান')}</span>
+          <span className="ql-badge ql-badge-brand">{L('Total transfer value', 'মোট স্থানান্তর মূল্য')} <span className="ql-num">{money(BigInt(m65.totalValuePoisha ?? '0'))}</span></span>
         </div>
         <div className="overflow-x-auto">
           <table className="ql-table w-full min-w-[900px] text-[12px]">
@@ -1893,13 +1917,13 @@ function ReportBody({
             </thead>
             <tbody>
               {m65.rows.length === 0 ? (
-                <tr><td colSpan={7} className="text-center text-ink-500">{L('No Mushak 6.5 branch transfers in this period.', 'এই সময়কালে কোনো মূসক ৬.৫ শাখা স্থানান্তর নেই।')}</td></tr>
+                <tr><td colSpan={7} className="text-center text-ql-ink-muted">{L('No Mushak 6.5 branch transfers in this period.', 'এই সময়কালে কোনো মূসক ৬.৫ শাখা স্থানান্তর নেই।')}</td></tr>
               ) : m65.rows.map((row) => (
                 <tr key={row.id}>
-                  <td className="font-mono font-semibold text-ink-900">{row.mushak65Serial}</td>
-                  <td>{formatDate(row.transferDate, locale)}</td>
-                  <td>{row.sourceWarehouseCode} — {row.sourceWarehouseName}</td>
-                  <td>{row.destinationWarehouseCode} — {row.destinationWarehouseName}</td>
+                  <td className="font-mono font-semibold text-ql-ink">{row.mushak65Serial}</td>
+                  <td className="ql-num">{formatDate(row.transferDate, locale)}</td>
+                  <td><span className="font-mono">{row.sourceWarehouseCode}</span> — {row.sourceWarehouseName}</td>
+                  <td><span className="font-mono">{row.destinationWarehouseCode}</span> — {row.destinationWarehouseName}</td>
                   <td className="font-mono">{row.vehicleNo ?? '—'}</td>
                   <td>{row.notes ?? '—'}</td>
                   <td className="text-right"><ReportAmount value={row.totalValuePoisha} money={money} /></td>
@@ -1917,9 +1941,9 @@ function ReportBody({
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
-          <span className="ql-badge ql-badge-neutral">{m68.lineCount} {L('debit note(s)', 'ডেবিট নোট')}</span>
-          <span className="ql-badge ql-badge-warn">{L('Base', 'বেস')} {money(BigInt(m68.totalBasePoisha ?? '0'))}</span>
-          <span className="ql-badge ql-badge-danger">{L('Input VAT reversed', 'ইনপুট ভ্যাট সমন্বয়')} {money(BigInt(m68.totalVatPoisha ?? '0'))}</span>
+          <span className="ql-badge ql-badge-neutral"><span className="ql-num">{m68.lineCount}</span> {L('debit note(s)', 'ডেবিট নোট')}</span>
+          <span className="ql-badge ql-badge-warn">{L('Base', 'বেস')} <span className="ql-num">{money(BigInt(m68.totalBasePoisha ?? '0'))}</span></span>
+          <span className="ql-badge ql-badge-danger">{L('Input VAT reversed', 'ইনপুট ভ্যাট সমন্বয়')} <span className="ql-num">{money(BigInt(m68.totalVatPoisha ?? '0'))}</span></span>
         </div>
         <div className="overflow-x-auto">
           <table className="ql-table w-full min-w-[950px] text-[12px]">
@@ -1937,14 +1961,14 @@ function ReportBody({
             </thead>
             <tbody>
               {m68.rows.length === 0 ? (
-                <tr><td colSpan={7} className="text-center text-ink-500">{L('No supplier debit notes (Mushak 6.8) in this period.', 'এই সময়কালে কোনো সরবরাহকারী ডেবিট নোট (মূসক ৬.৮) নেই।')}</td></tr>
+                <tr><td colSpan={7} className="text-center text-ql-ink-muted">{L('No supplier debit notes (Mushak 6.8) in this period.', 'এই সময়কালে কোনো সরবরাহকারী ডেবিট নোট (মূসক ৬.৮) নেই।')}</td></tr>
               ) : m68.rows.map((row) => (
                 <tr key={row.documentId}>
-                  <td className="font-mono font-semibold text-ink-900">{row.debitNoteSerial}</td>
-                  <td>{formatDate(row.returnDate, locale)}</td>
+                  <td className="font-mono font-semibold text-ql-ink">{row.debitNoteSerial}</td>
+                  <td className="ql-num">{formatDate(row.returnDate, locale)}</td>
                   <td>
                     {row.partyNameEn}
-                    <p className="font-mono text-[11px] text-ink-400">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p>
+                    <p className="font-mono text-[12px] text-ql-ink-muted">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p>
                   </td>
                   <td className="font-mono">{row.originalInvoiceNo} {row.originalMushak63Serial ? `· ${row.originalMushak63Serial}` : ''}</td>
                   <td>{row.reason}</td>
@@ -1965,10 +1989,10 @@ function ReportBody({
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          <span className="ql-badge ql-badge-neutral">{m610.purchasesOver200k.length} {L('purchases > BDT 200k', 'ক্রয় > ২ লাখ টাকা')} ({money(BigInt(m610.totalPurchaseValuePoisha ?? '0'))})</span>
-          <span className="ql-badge ql-badge-neutral">{m610.salesOver200k.length} {L('sales > BDT 200k', 'বিক্রয় > ২ লাখ টাকা')} ({money(BigInt(m610.totalSalesValuePoisha ?? '0'))})</span>
+          <span className="ql-badge ql-badge-neutral"><span className="ql-num">{m610.purchasesOver200k.length}</span> {L('purchases > BDT 200k', 'ক্রয় > ২ লাখ টাকা')} (<span className="ql-num">{money(BigInt(m610.totalPurchaseValuePoisha ?? '0'))}</span>)</span>
+          <span className="ql-badge ql-badge-neutral"><span className="ql-num">{m610.salesOver200k.length}</span> {L('sales > BDT 200k', 'বিক্রয় > ২ লাখ টাকা')} (<span className="ql-num">{money(BigInt(m610.totalSalesValuePoisha ?? '0'))}</span>)</span>
           {m610.unregisteredCount > 0 ? (
-            <span className="ql-badge ql-badge-warning">{m610.unregisteredCount} {L('without counterparty BIN', 'বিআইএন বিহীন পক্ষ')}</span>
+            <span className="ql-badge ql-badge-warning"><span className="ql-num">{m610.unregisteredCount}</span> {L('without counterparty BIN', 'বিআইএন বিহীন পক্ষ')}</span>
           ) : null}
         </div>
         <div className="overflow-x-auto">
@@ -1987,7 +2011,7 @@ function ReportBody({
             </thead>
             <tbody>
               {allRows.length === 0 ? (
-                <tr><td colSpan={7} className="text-center text-ink-500">{L('No purchase or sales challans exceeding BDT 200,000 in this period.', 'এই সময়কালে ২,০০,০০০ টাকার অধিক কোনো ক্রয় বা বিক্রয় চালান নেই।')}</td></tr>
+                <tr><td colSpan={7} className="text-center text-ql-ink-muted">{L('No purchase or sales challans exceeding BDT 200,000 in this period.', 'এই সময়কালে ২,০০,০০০ টাকার অধিক কোনো ক্রয় বা বিক্রয় চালান নেই।')}</td></tr>
               ) : allRows.map((row) => (
                 <tr key={`${row.direction}-${row.documentId}`}>
                   <td>
@@ -1995,11 +2019,11 @@ function ReportBody({
                       {row.direction === 'PURCHASE' ? L('Part Ka (Purchase)', 'অংশ-ক (ক্রয়)') : L('Part Kha (Sale)', 'অংশ-খ (বিক্রয়)')}
                     </span>
                   </td>
-                  <td className="font-mono font-semibold text-ink-900">{row.challanSerial ?? row.documentNo ?? '—'}</td>
-                  <td>{formatDate(row.issueDate, locale)}</td>
+                  <td className="font-mono font-semibold text-ql-ink">{row.challanSerial ?? row.documentNo ?? '—'}</td>
+                  <td className="ql-num">{formatDate(row.issueDate, locale)}</td>
                   <td>
                     {row.counterpartyName}
-                    {row.counterpartyAddress ? <p className="text-[11px] text-ink-400">{row.counterpartyAddress}</p> : null}
+                    {row.counterpartyAddress ? <p className="text-[12px] text-ql-ink-muted">{row.counterpartyAddress}</p> : null}
                   </td>
                   <td className="font-mono">
                     {row.counterpartyBin ? (
@@ -2026,18 +2050,18 @@ function ReportBody({
       <div className="space-y-3" data-testid="mushak-6-2-1-register">
         <div className="flex flex-wrap gap-2">
           <span className="ql-badge ql-badge-neutral">
-            {rows.length} {L('combined trading entries', 'সমন্বিত ট্রেডিং এন্ট্রি')}
+            <span className="ql-num">{rows.length}</span> {L('combined trading entries', 'সমন্বিত ট্রেডিং এন্ট্রি')}
           </span>
           <span className="ql-badge ql-badge-neutral">
             {L('Purchases (Part Ka)', 'মোট ক্রয়')}{' '}
-            {money(BigInt(m621.totalPurchaseValuePoisha ?? '0'))}
+            <span className="ql-num">{money(BigInt(m621.totalPurchaseValuePoisha ?? '0'))}</span>
           </span>
           <span className="ql-badge ql-badge-brand">
             {L('Supplies / Sales (Part Kha)', 'মোট সরবরাহ / বিক্রয়')}{' '}
-            {money(BigInt(m621.totalSalesValuePoisha ?? '0'))}
+            <span className="ql-num">{money(BigInt(m621.totalSalesValuePoisha ?? '0'))}</span>
           </span>
           <span className="ql-badge ql-badge-warn">
-            {L('Total VAT', 'মোট মূসক')} {money(BigInt(m621.totalVatPoisha ?? '0'))}
+            {L('Total VAT', 'মোট মূসক')} <span className="ql-num">{money(BigInt(m621.totalVatPoisha ?? '0'))}</span>
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -2064,7 +2088,7 @@ function ReportBody({
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center text-ink-500">
+                  <td colSpan={9} className="text-center text-ql-ink-muted">
                     {L(
                       'No Mushak 6.2.1 trading register movements in this period.',
                       'এই সময়কালে মূসক ৬.২.১ ট্রেডিং রেজিস্টারে কোনো লেনদেন নেই।',
@@ -2074,21 +2098,21 @@ function ReportBody({
               ) : (
                 rows.map((row, idx) => (
                   <tr key={row.id ?? `${row.sku ?? idx}-${idx}`}>
-                    <td>{formatDate(row.date ?? row.documentDate ?? '', locale)}</td>
+                    <td className="ql-num">{formatDate(row.date ?? row.documentDate ?? '', locale)}</td>
                     <td>
-                      <p className="font-mono font-semibold text-ink-900">
+                      <p className="font-mono font-semibold text-ql-ink">
                         {row.challanSerial ?? row.sku ?? '—'}
                       </p>
-                      <p className="text-[11px] text-ink-500">
+                      <p className="text-[12px] text-ql-ink-muted">
                         {row.itemNameEn ?? row.description ?? ''}
                       </p>
                     </td>
-                    <td className="text-right font-mono">{row.openingQty}</td>
-                    <td className="text-right font-mono">{row.purchaseQty}</td>
+                    <td className="text-right ql-num">{row.openingQty}</td>
+                    <td className="text-right ql-num">{row.purchaseQty}</td>
                     <td className="text-right">
                       <ReportAmount value={row.purchaseValuePoisha} money={money} />
                     </td>
-                    <td className="text-right font-mono">{row.salesQty ?? row.supplyQty ?? '0'}</td>
+                    <td className="text-right ql-num">{row.salesQty ?? row.supplyQty ?? '0'}</td>
                     <td className="text-right">
                       <ReportAmount
                         value={row.salesValuePoisha ?? row.supplyValuePoisha ?? '0'}
@@ -2098,7 +2122,7 @@ function ReportBody({
                     <td className="text-right">
                       <ReportAmount value={row.vatPoisha} money={money} />
                     </td>
-                    <td className="text-right font-mono font-semibold">{row.closingQty}</td>
+                    <td className="text-right ql-num font-semibold">{row.closingQty}</td>
                   </tr>
                 ))
               )}
@@ -2118,40 +2142,40 @@ function ReportBody({
 
     return (
       <div className="space-y-4" data-testid="corporate-tax-schedule-view">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3">
-            <p className="text-[12px] text-ink-400">
+        <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x xl:grid-cols-4 xl:divide-y-0 overflow-hidden">
+          <div className="p-3.5">
+            <dt className="text-[12px] text-ql-ink-muted">
               {L('Accounting Profit Before Tax', 'হিসাবগত করপূর্ব মুনাফা')}
-            </p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">
+            </dt>
+            <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">
               {money(BigInt(corp.accountingProfitPoisha ?? '0'))}
-            </p>
+            </dd>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3">
-            <p className="text-[12px] text-ink-400">
+          <div className="p-3.5">
+            <dt className="text-[12px] text-ql-ink-muted">
               {L('Assessable Taxable Income', 'করযোগ্য ব্যবসায়িক আয়')}
-            </p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">
+            </dt>
+            <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">
               {money(BigInt(corp.taxableIncomePoisha ?? '0'))}
-            </p>
+            </dd>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3">
-            <p className="text-[12px] text-ink-400">
+          <div className="p-3.5">
+            <dt className="text-[12px] text-ql-ink-muted">
               {L('Sec 163(5) Minimum Tax (0.60%)', 'ধারা ১৬৩(৫) ন্যূনতম কর (০.৬০%)')}
-            </p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-amber-700">
+            </dt>
+            <dd className="ql-num mt-1 text-[16px] font-semibold text-ql-warning">
               {money(minTurnoverTax)}
-            </p>
+            </dd>
           </div>
-          <div className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-3">
-            <p className="text-[12px] font-semibold text-emerald-800">
+          <div className="bg-ql-success-soft/45 p-3.5">
+            <dt className="text-[12px] font-semibold text-ql-success">
               {L('Binding Statutory Tax Provision', 'চূড়ান্ত সংবিধিবদ্ধ কর দায়')}
-            </p>
-            <p className="mt-1 font-money text-[17px] font-extrabold text-emerald-950">
+            </dt>
+            <dd className="ql-num mt-1 text-[17px] font-semibold text-ql-ink">
               {money(finalTax)}
-            </p>
+            </dd>
           </div>
-        </div>
+        </dl>
 
         <div className="overflow-x-auto">
           <table className="ql-table w-full min-w-[850px] text-[12.5px]">
@@ -2176,14 +2200,14 @@ function ReportBody({
             </thead>
             <tbody>
               <tr>
-                <td className="font-semibold text-ink-900">
+                <td className="font-semibold text-ql-ink">
                   {L(
                     'Accounting Profit Before Tax (per Profit & Loss)',
                     'হিসাবগত করপূর্ব মুনাফা (লাভ-ক্ষতি বিবরণী অনুযায়ী)',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">ITA 2023 Part IV</td>
-                <td className="text-right font-mono font-semibold">
+                <td className="font-mono text-ql-ink-muted">ITA 2023 Part IV</td>
+                <td className="text-right ql-num font-semibold">
                   {money(BigInt(corp.accountingProfitPoisha ?? '0'))}
                 </td>
               </tr>
@@ -2194,8 +2218,8 @@ function ReportBody({
                     'যোগ: ধারা ৫৫(এম) ৫০,০০০ টাকার অধিক নগদ পরিশোধ (ব্যাংকিং চ্যানেল বহির্ভূত)',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">Section 55(m)</td>
-                <td className="text-right font-mono text-rose-700">
+                <td className="font-mono text-ql-ink-muted">Section 55(m)</td>
+                <td className="text-right ql-num text-ql-danger">
                   +{money(BigInt(corp.cashPaymentsOver50kPoisha ?? '0'))}
                 </td>
               </tr>
@@ -2206,8 +2230,8 @@ function ReportBody({
                     'যোগ: ধারা ৫৫(ডি) অতিরিক্ত পারকুইজিট ও ধারা ৫৬ অননুমোদিত ব্যয়',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">Section 55(d) / 56</td>
-                <td className="text-right font-mono text-rose-700">
+                <td className="font-mono text-ql-ink-muted">Section 55(d) / 56</td>
+                <td className="text-right ql-num text-ql-danger">
                   +{money(BigInt(corp.excessPerquisitesPoisha ?? '0'))}
                 </td>
               </tr>
@@ -2218,8 +2242,8 @@ function ReportBody({
                     'যোগ: আইএএস ১৬ হিসাবগত অবচয় (৩য় তফসিল বিবেচনার জন্য যোগ)',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">IAS 16 Add-back</td>
-                <td className="text-right font-mono text-rose-700">
+                <td className="font-mono text-ql-ink-muted">IAS 16 Add-back</td>
+                <td className="text-right ql-num text-ql-danger">
                   +{money(BigInt(corp.bookDepreciationPoisha ?? '0'))}
                 </td>
               </tr>
@@ -2230,27 +2254,27 @@ function ReportBody({
                     'বাদ: ৩য় তফসিল সংবিধিবদ্ধ কর অবচয় ভাতা',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">3rd Schedule</td>
-                <td className="text-right font-mono text-emerald-700">
+                <td className="font-mono text-ql-ink-muted">3rd Schedule</td>
+                <td className="text-right ql-num text-ql-success">
                   -{money(BigInt(corp.taxDepreciation3rdSchedulePoisha ?? corp.admissibleDeductionsPoisha ?? '0'))}
                 </td>
               </tr>
-              <tr className="bg-surface-2/60 font-bold">
+              <tr className="bg-ql-surface-muted/60 font-semibold">
                 <td>
                   {L('Assessable Taxable Business Income', 'মোট করযোগ্য ব্যবসায়িক আয়')}
                 </td>
                 <td className="font-mono">Net Assessable</td>
-                <td className="text-right font-mono">
+                <td className="text-right ql-num">
                   {money(BigInt(corp.taxableIncomePoisha ?? '0'))}
                 </td>
               </tr>
               <tr>
                 <td>
                   {L('1. Regular Corporate Tax on Assessable Income', '১. করযোগ্য আয়ের ওপর নিয়মিত কর্পোরেট কর')}{' '}
-                  ({((corp.taxRateBps ?? 2750) / 100).toFixed(1)}%)
+                  (<span className="ql-num">{((corp.taxRateBps ?? 2750) / 100).toFixed(1)}%</span>)
                 </td>
-                <td className="font-mono text-ink-500">{corp.entityProfile}</td>
-                <td className="text-right font-mono font-semibold">{money(regularTax)}</td>
+                <td className="font-mono text-ql-ink-muted">{corp.entityProfile}</td>
+                <td className="text-right ql-num font-semibold">{money(regularTax)}</td>
               </tr>
               <tr>
                 <td>
@@ -2259,8 +2283,8 @@ function ReportBody({
                     '২. ধারা ১৬৩(৫) ন্যূনতম কর ফ্লোর (মোট প্রাপ্তি / টার্নওভারের ওপর ০.৬০%)',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">Section 163(5)</td>
-                <td className="text-right font-mono font-semibold">{money(minTurnoverTax)}</td>
+                <td className="font-mono text-ql-ink-muted">Section 163(5)</td>
+                <td className="text-right ql-num font-semibold">{money(minTurnoverTax)}</td>
               </tr>
               <tr>
                 <td>
@@ -2269,10 +2293,10 @@ function ReportBody({
                     '৩. ধারা ১৬৩(২) উৎসে কর্তিত অগ্রিম আয়কর (AIT) ন্যূনতম কর ফ্লোর',
                   )}
                 </td>
-                <td className="font-mono text-ink-500">Section 163(2)</td>
-                <td className="text-right font-mono font-semibold">{money(minAitTax)}</td>
+                <td className="font-mono text-ql-ink-muted">Section 163(2)</td>
+                <td className="text-right ql-num font-semibold">{money(minAitTax)}</td>
               </tr>
-              <tr className="bg-emerald-50/70 font-extrabold text-emerald-950">
+              <tr className="bg-ql-success-soft font-semibold text-ql-ink">
                 <td>
                   {L(
                     'Final Statutory Tax Provision — Higher of (1), (2), or (3)',
@@ -2280,7 +2304,7 @@ function ReportBody({
                   )}
                 </td>
                 <td className="font-mono">{humanizeEnumLabel(corp.effectiveTaxBasis ?? 'Section 163', locale)}</td>
-                <td className="text-right font-mono">{money(finalTax)}</td>
+                <td className="text-right ql-num">{money(finalTax)}</td>
               </tr>
             </tbody>
           </table>
@@ -2708,15 +2732,14 @@ function QuarterlyTaxReturnWorkbench({
 
   return (
     <div className="space-y-4">
-      <section className="ql-apple-card p-4 sm:p-6">
+      <section className="ql-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="ql-kicker">{L('Quarterly Withholding & AIT Return (ITA 2023 / Mushak)', 'ত্রৈমাসিক উৎসে কর ও এআইটি রিটার্ন')}</p>
-            <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
+            <h2 className="text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
               {L(`FY ${fyStartYear}-${fyStartYear + 1} · ${quarterDef.en}`, `অর্থবছর ${fyStartYear}-${fyStartYear + 1} · ${quarterDef.bn}`)}
             </h2>
             <p className="mt-1 text-[12px] text-ql-ink-muted">
-              {companyName} · {from} {L('to', 'থেকে')} {to}
+              {companyName} · <span className="ql-num">{from}</span> {L('to', 'থেকে')} <span className="ql-num">{to}</span>
               {experienceMode === 'guided'
                 ? L(' · Compiles TDS, VDS (Mushak 6.6), challan deposits, and supplier TIN/BIN readiness for quarterly filing.', ' · ত্রৈমাসিক দাখিলের জন্য টিডিএস, ভিডিএস, চালান ও সরবরাহকারীর ই-টিন/বিআইএন প্রস্তুতি যাচাই করে।')
                 : null}
@@ -2738,7 +2761,12 @@ function QuarterlyTaxReturnWorkbench({
             >
               <Printer size={15} /> {L('Print Summary', 'সারসংক্ষেপ প্রিন্ট')}
             </button>
-            <button type="button" className="ql-btn ql-btn-ghost min-h-10 text-[13px]" onClick={() => void loadQuarterly()}>
+            <button
+              type="button"
+              className="ql-btn ql-btn-ghost min-h-10 text-[13px]"
+              onClick={() => void loadQuarterly()}
+              aria-label={L('Refresh quarterly return', 'ত্রৈমাসিক রিটার্ন রিফ্রেশ করুন')}
+            >
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
           </div>
@@ -2746,7 +2774,7 @@ function QuarterlyTaxReturnWorkbench({
 
         <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <span className="mb-1.5 block text-[12px] font-semibold text-ink-700">{L('Bangladesh Fiscal Quarter', 'বাংলাদেশ অর্থবছরের ত্রৈমাসিক')}</span>
+            <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">{L('Bangladesh Fiscal Quarter', 'বাংলাদেশ অর্থবছরের ত্রৈমাসিক')}</span>
             <div className="ql-pill-switch">
               {BD_QUARTERS.map((q) => (
                 <button
@@ -2754,6 +2782,7 @@ function QuarterlyTaxReturnWorkbench({
                   type="button"
                   className="ql-pill-option"
                   data-active={quarter === q.id}
+                  aria-pressed={quarter === q.id}
                   onClick={() => setQuarter(q.id)}
                 >
                   {L(q.en, q.bn)}
@@ -2763,7 +2792,7 @@ function QuarterlyTaxReturnWorkbench({
           </div>
 
           <label className="block">
-            <span className="mb-1 block text-[12px] font-semibold text-ink-700">{L('Fiscal year', 'অর্থবছর')}</span>
+            <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted">{L('Fiscal year', 'অর্থবছর')}</span>
             <select
               className={INPUT_CLASS}
               value={fyStartYear}
@@ -2778,67 +2807,83 @@ function QuarterlyTaxReturnWorkbench({
       </section>
 
       {error ? <ErrorBanner message={error} /> : null}
-      {loading ? <Notice message={L('Compiling quarterly withholding registers and VAT returns…', 'ত্রৈমাসিক উৎসে কর রেজিস্টার ও ভ্যাট রিটার্ন সংকলন হচ্ছে…')} tone="info" /> : null}
-
-      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Quarterly Gross Payments', 'ত্রৈমাসিক মোট পরিশোধ')}</p>
-          <p className="mt-1.5 font-mono text-[19px] font-bold text-ql-ink">{money(metrics.grossPayments)}</p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">{lines.length} {L('transactions', 'টি লেনদেন')}</p>
+      {loading ? (
+        <div
+          className="ql-card p-4 sm:p-6 space-y-3"
+          aria-busy="true"
+          aria-label={L('Compiling quarterly withholding registers and VAT returns…', 'ত্রৈমাসিক উৎসে কর রেজিস্টার ও ভ্যাট রিটার্ন সংকলন হচ্ছে…')}
+        >
+          <div className="ql-skeleton h-5 w-64" />
+          <div className="grid gap-3 sm:grid-cols-5">
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+          </div>
         </div>
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('TDS Deducted (ITA 2023)', 'কর্তিত টিডিএস (আয়কর ২০২৩)')}</p>
-          <p className="mt-1.5 font-mono text-[19px] font-bold text-ql-ink">{money(metrics.tdsDeducted)}</p>
+      ) : null}
+
+      <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x lg:grid-cols-5 lg:divide-y-0">
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Quarterly Gross Payments', 'ত্রৈমাসিক মোট পরিশোধ')}</dt>
+          <dd className="ql-num mt-1.5 text-[19px] font-semibold text-ql-ink">{money(metrics.grossPayments)}</dd>
+          <p className="mt-1 text-[12px] text-ql-ink-muted"><span className="ql-num">{lines.length}</span> {L('transactions', 'টি লেনদেন')}</p>
+        </div>
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('TDS Deducted (ITA 2023)', 'কর্তিত টিডিএস (আয়কর ২০২৩)')}</dt>
+          <dd className="ql-num mt-1.5 text-[19px] font-semibold text-ql-ink">{money(metrics.tdsDeducted)}</dd>
           <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Income tax at source', 'উৎসে আয়কর')}</p>
         </div>
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('VDS Deducted (Mushak 6.6)', 'কর্তিত ভিডিএস (মূসক ৬.৬)')}</p>
-          <p className="mt-1.5 font-mono text-[19px] font-bold text-ql-ink">{money(metrics.vdsDeducted)}</p>
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('VDS Deducted (Mushak 6.6)', 'কর্তিত ভিডিএস (মূসক ৬.৬)')}</dt>
+          <dd className="ql-num mt-1.5 text-[19px] font-semibold text-ql-ink">{money(metrics.vdsDeducted)}</dd>
           <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Source & reverse-charge VAT', 'উৎসে ও রিভার্স-চার্জ ভ্যাট')}</p>
         </div>
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-emerald-600 dark:text-emerald-400">{L('Deposited via Challans', 'চালানে জমাকৃত')}</p>
-          <p className="mt-1.5 font-mono text-[19px] font-bold text-emerald-700 dark:text-emerald-300">{money(metrics.depositedTotal)}</p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">{withholding?.deposits.length ?? 0} {L('challan(s)', 'টি চালান')}</p>
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-success">{L('Deposited via Challans', 'চালানে জমাকৃত')}</dt>
+          <dd className="ql-num mt-1.5 text-[19px] font-semibold text-ql-success">{money(metrics.depositedTotal)}</dd>
+          <p className="mt-1 text-[12px] text-ql-ink-muted"><span className="ql-num">{withholding?.deposits.length ?? 0}</span> {L('challan(s)', 'টি চালান')}</p>
         </div>
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-amber-600 dark:text-amber-400">{L('Outstanding Balance', 'বকেয়া জমা')}</p>
-          <p className="mt-1.5 font-mono text-[19px] font-bold text-amber-700 dark:text-amber-300">{money(metrics.outstandingTotal)}</p>
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-warning">{L('Outstanding Balance', 'বকেয়া জমা')}</dt>
+          <dd className="ql-num mt-1.5 text-[19px] font-semibold text-ql-warning">{money(metrics.outstandingTotal)}</dd>
           <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Pending treasury deposit', 'ট্রেজারি জমার অপেক্ষায়')}</p>
         </div>
-      </div>
+      </dl>
 
       {/* ITA 2023 & VDS Section Breakdown */}
       <section className="ql-card p-4 sm:p-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[16px] font-semibold text-ink-900">{L('Withholding Breakdown by Section & Economic Code', 'ধারা ও অর্থনৈতিক কোড অনুযায়ী উৎসে কর বিভাজন')}</h3>
-            <p className="text-[12px] text-ink-500">{L('Aggregated quarterly TDS & VDS schedules aligned to ITA 2023 and Mushak 6.6', 'আয়কর আইন ২০২৩ এবং মূসক ৬.৬ অনুযায়ী ত্রৈমাসিক টিডিএস ও ভিডিএস সারসংক্ষেপ')}</p>
+            <h3 className="text-[16px] font-semibold text-ql-ink">{L('Withholding Breakdown by Section & Economic Code', 'ধারা ও অর্থনৈতিক কোড অনুযায়ী উৎসে কর বিভাজন')}</h3>
+            <p className="text-[12px] text-ql-ink-muted">{L('Aggregated quarterly TDS & VDS schedules aligned to ITA 2023 and Mushak 6.6', 'আয়কর আইন ২০২৩ এবং মূসক ৬.৬ অনুযায়ী ত্রৈমাসিক টিডিএস ও ভিডিএস সারসংক্ষেপ')}</p>
           </div>
           {vatDraft ? (
             <span className="ql-badge ql-badge-neutral">
-              {L('Mushak 9.1 Net VAT', 'মূসক ৯.১ নিট ভ্যাট')}: {money(BigInt(vatDraft.totals.netPayablePoisha ?? '0'))}
+              {L('Mushak 9.1 Net VAT', 'মূসক ৯.১ নিট ভ্যাট')}: <span className="ql-num">{money(BigInt(vatDraft.totals.netPayablePoisha ?? '0'))}</span>
             </span>
           ) : null}
         </div>
         <div className="overflow-x-auto">
           <table className="ql-table w-full min-w-[820px] text-[12px]">
+            <caption className="sr-only">{L('Withholding breakdown by section and economic code', 'ধারা ও অর্থনৈতিক কোড অনুযায়ী উৎসে কর বিভাজন')}</caption>
             <thead>
               <tr>
-                <th className="text-left">{L('Tax Type', 'করের ধরন')}</th>
-                <th className="text-left">{L('ITA 2023 / VAT Section', 'আয়কর / ভ্যাট ধারা')}</th>
-                <th className="text-left">{L('Economic Code', 'অর্থনৈতিক কোড')}</th>
-                <th className="text-right">{L('Items', 'সংখ্যা')}</th>
-                <th className="text-right">{L('Gross Base', 'মোট ভিত্তি')}</th>
-                <th className="text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
-                <th className="text-right">{L('Deposited', 'জমাকৃত')}</th>
-                <th className="text-right">{L('Outstanding', 'বকেয়া')}</th>
+                <th scope="col" className="text-left">{L('Tax Type', 'করের ধরন')}</th>
+                <th scope="col" className="text-left">{L('ITA 2023 / VAT Section', 'আয়কর / ভ্যাট ধারা')}</th>
+                <th scope="col" className="text-left">{L('Economic Code', 'অর্থনৈতিক কোড')}</th>
+                <th scope="col" className="text-right">{L('Items', 'সংখ্যা')}</th>
+                <th scope="col" className="text-right">{L('Gross Base', 'মোট ভিত্তি')}</th>
+                <th scope="col" className="text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
+                <th scope="col" className="text-right">{L('Deposited', 'জমাকৃত')}</th>
+                <th scope="col" className="text-right">{L('Outstanding', 'বকেয়া')}</th>
               </tr>
             </thead>
             <tbody>
               {sectionBreakdown.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-ink-500">
+                  <td colSpan={8} className="py-6 text-center text-ql-ink-muted">
                     {L('No withholding activity recorded in this quarter.', 'এই ত্রৈমাসিকে কোনো উৎসে কর লেনদেন পাওয়া যায়নি।')}
                   </td>
                 </tr>
@@ -2847,11 +2892,11 @@ function QuarterlyTaxReturnWorkbench({
                   <td className="font-semibold">{sec.taxType === 'REVERSE_CHARGE' ? humanizeEnumLabel('REVERSE_CHARGE', locale) : sec.taxType}</td>
                   <td>{sec.sectionLabel}</td>
                   <td className="font-mono">{sec.economicCode}</td>
-                  <td className="text-right font-mono">{sec.count}</td>
-                  <td className="text-right font-mono">{money(sec.basePoisha, { symbol: false })}</td>
-                  <td className="text-right font-mono font-semibold">{money(sec.withheldPoisha, { symbol: false })}</td>
-                  <td className="text-right font-mono text-emerald-700 dark:text-emerald-300">{money(sec.depositedPoisha, { symbol: false })}</td>
-                  <td className="text-right font-mono text-amber-700 dark:text-amber-300">{money(sec.pendingPoisha, { symbol: false })}</td>
+                  <td className="text-right ql-num">{sec.count}</td>
+                  <td className="text-right ql-num">{money(sec.basePoisha, { symbol: false })}</td>
+                  <td className="text-right ql-num font-semibold">{money(sec.withheldPoisha, { symbol: false })}</td>
+                  <td className="text-right ql-num text-ql-success">{money(sec.depositedPoisha, { symbol: false })}</td>
+                  <td className="text-right ql-num text-ql-warning">{money(sec.pendingPoisha, { symbol: false })}</td>
                 </tr>
               ))}
             </tbody>
@@ -2863,8 +2908,8 @@ function QuarterlyTaxReturnWorkbench({
       <section className="ql-card p-4 sm:p-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[16px] font-semibold text-ink-900">{L('Supplier TIN / BIN Filing Readiness Audit', 'সরবরাহকারীর ই-টিন / বিআইএন দাখিল প্রস্তুতি অডিট')}</h3>
-            <p className="text-[12px] text-ink-500">
+            <h3 className="text-[16px] font-semibold text-ql-ink">{L('Supplier TIN / BIN Filing Readiness Audit', 'সরবরাহকারীর ই-টিন / বিআইএন দাখিল প্রস্তুতি অডিট')}</h3>
+            <p className="text-[12px] text-ql-ink-muted">
               {L(
                 'Verify 12-digit e-TIN (ITA s.134 penalty check) and 13-digit VAT BIN before filing quarterly returns.',
                 'ত্রৈমাসিক রিটার্ন দাখিলের পূর্বে ১২-অঙ্কের ই-টিন (ধারা ১৩৪ জরিমানা প্রতিরোধ) ও ১৩-অঙ্কের ভ্যাট বিআইএন যাচাই করুন।',
@@ -2886,21 +2931,22 @@ function QuarterlyTaxReturnWorkbench({
         </div>
         <div className="overflow-x-auto">
           <table className="ql-table w-full min-w-[820px] text-[12px]">
+            <caption className="sr-only">{L('Supplier TIN and BIN filing readiness audit', 'সরবরাহকারীর ই-টিন ও বিআইএন দাখিল প্রস্তুতি অডিট')}</caption>
             <thead>
               <tr>
-                <th className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
-                <th className="text-left">{L('12-Digit e-TIN', '১২-অঙ্কের ই-টিন')}</th>
-                <th className="text-left">{L('13-Digit BIN', '১৩-অঙ্কের বিআইএন')}</th>
-                <th className="text-right">{L('Txns', 'লেনদেন')}</th>
-                <th className="text-right">{L('Gross Payments', 'মোট পরিশোধ')}</th>
-                <th className="text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
-                <th className="text-left">{L('Filing Readiness', 'দাখিল প্রস্তুতি')}</th>
+                <th scope="col" className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
+                <th scope="col" className="text-left">{L('12-Digit e-TIN', '১২-অঙ্কের ই-টিন')}</th>
+                <th scope="col" className="text-left">{L('13-Digit BIN', '১৩-অঙ্কের বিআইএন')}</th>
+                <th scope="col" className="text-right">{L('Txns', 'লেনদেন')}</th>
+                <th scope="col" className="text-right">{L('Gross Payments', 'মোট পরিশোধ')}</th>
+                <th scope="col" className="text-right">{L('Tax Withheld', 'কর্তিত কর')}</th>
+                <th scope="col" className="text-left">{L('Filing Readiness', 'দাখিল প্রস্তুতি')}</th>
               </tr>
             </thead>
             <tbody>
               {supplierAudit.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-ink-500">
+                  <td colSpan={7} className="py-6 text-center text-ql-ink-muted">
                     {L('No supplier withholding transactions in this quarter.', 'এই ত্রৈমাসিকে কোনো সরবরাহকারীর উৎসে কর লেনদেন নেই।')}
                   </td>
                 </tr>
@@ -2910,14 +2956,14 @@ function QuarterlyTaxReturnWorkbench({
                 return (
                   <tr key={sup.key}>
                     <td>
-                      <p className="font-semibold text-ink-900">{sup.partyName}</p>
-                      {sup.partyCode ? <p className="font-mono text-[11px] text-ink-400">{sup.partyCode}</p> : null}
+                      <p className="font-semibold text-ql-ink">{sup.partyName}</p>
+                      {sup.partyCode ? <p className="font-mono text-[12px] text-ql-ink-muted">{sup.partyCode}</p> : null}
                     </td>
                     <td className="font-mono">{sup.tin || <span className="ql-badge ql-badge-danger">{L('e-TIN Needed', 'ই-টিন প্রয়োজন')}</span>}</td>
                     <td className="font-mono">{sup.bin || <span className="ql-badge ql-badge-warn">{L('BIN Needed', 'বিআইএন প্রয়োজন')}</span>}</td>
-                    <td className="text-right font-mono">{sup.txnCount}</td>
-                    <td className="text-right font-mono">{money(sup.grossPoisha, { symbol: false })}</td>
-                    <td className="text-right font-mono font-semibold">{money(sup.withheldPoisha, { symbol: false })}</td>
+                    <td className="text-right ql-num">{sup.txnCount}</td>
+                    <td className="text-right ql-num">{money(sup.grossPoisha, { symbol: false })}</td>
+                    <td className="text-right ql-num font-semibold">{money(sup.withheldPoisha, { symbol: false })}</td>
                     <td>
                       {tinOk && binOk ? (
                         <span className="ql-badge ql-badge-success">{L('Ready for Filing', 'দাখিলের জন্য প্রস্তুত')}</span>
@@ -2935,57 +2981,71 @@ function QuarterlyTaxReturnWorkbench({
         </div>
       </section>
 
-      {printOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm overflow-y-auto">
-          <div className="w-full max-w-3xl rounded-xl bg-white p-8 text-black shadow-2xl space-y-5 my-8">
-            <div className="flex items-center justify-between border-b border-gray-300 pb-3">
-              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-gray-500">
-                {L('Quarterly Withholding & AIT Return Summary', 'ত্রৈমাসিক উৎসে কর ও এআইটি রিটার্ন সারসংক্ষেপ')}
-              </span>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => window.print()} className="ql-btn ql-btn-primary min-h-9 px-3 text-[12px]">
-                  <Printer size={13} /> {L('Print / Save PDF', 'প্রিন্ট / পিডিএফ')}
-                </button>
-                <button type="button" onClick={() => setPrintOpen(false)} className="ql-btn ql-btn-ghost min-h-9 px-2 text-gray-600">
-                  {L('Close', 'বন্ধ')}
-                </button>
-              </div>
+      <Dialog
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        size="xl"
+        maxWidth="48rem"
+        title={L('Quarterly Withholding & AIT Return Summary', 'ত্রৈমাসিক উৎসে কর ও এআইটি রিটার্ন সারসংক্ষেপ')}
+        description={`${companyName} · FY ${fyStartYear}-${fyStartYear + 1} · ${L(quarterDef.en, quarterDef.bn)} (${from} – ${to})`}
+        closeLabel={L('Close', 'বন্ধ')}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button type="button" onClick={() => setPrintOpen(false)} className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12.5px]">
+              {L('Close', 'বন্ধ')}
+            </button>
+            <button type="button" onClick={() => window.print()} className="ql-btn ql-btn-primary min-h-10 px-3.5 text-[12.5px]">
+              <Printer size={14} /> {L('Print / Save PDF', 'প্রিন্ট / পিডিএফ')}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <dl className="ql-card grid grid-cols-2 divide-y divide-ql-border sm:grid-cols-4 sm:divide-x sm:divide-y-0 text-[12px]">
+            <div className="p-3">
+              <dt className="text-ql-ink-muted">{L('Gross Payments', 'মোট পরিশোধ')}</dt>
+              <dd className="ql-num mt-0.5 font-semibold text-ql-ink">{money(metrics.grossPayments)}</dd>
             </div>
-            <div>
-              <h3 className="text-[18px] font-bold">{companyName}</h3>
-              <p className="text-[12px] text-gray-600">FY {fyStartYear}-{fyStartYear + 1} · {quarterDef.en} ({from} to {to})</p>
+            <div className="p-3">
+              <dt className="text-ql-ink-muted">{L('TDS Deducted', 'কর্তিত টিডিএস')}</dt>
+              <dd className="ql-num mt-0.5 font-semibold text-ql-ink">{money(metrics.tdsDeducted)}</dd>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
-              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">Gross Payments</div><div className="font-mono font-bold">{money(metrics.grossPayments)}</div></div>
-              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">TDS Deducted</div><div className="font-mono font-bold">{money(metrics.tdsDeducted)}</div></div>
-              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">VDS Deducted</div><div className="font-mono font-bold">{money(metrics.vdsDeducted)}</div></div>
-              <div className="border border-gray-200 p-2.5 rounded"><div className="text-gray-500">Deposited</div><div className="font-mono font-bold">{money(metrics.depositedTotal)}</div></div>
+            <div className="p-3">
+              <dt className="text-ql-ink-muted">{L('VDS Deducted', 'কর্তিত ভিডিএস')}</dt>
+              <dd className="ql-num mt-0.5 font-semibold text-ql-ink">{money(metrics.vdsDeducted)}</dd>
             </div>
-            <table className="w-full border border-gray-300 text-[11px] text-left">
-              <thead className="bg-gray-100 border-b border-gray-300">
+            <div className="p-3">
+              <dt className="text-ql-ink-muted">{L('Deposited', 'জমাকৃত')}</dt>
+              <dd className="ql-num mt-0.5 font-semibold text-ql-ink">{money(metrics.depositedTotal)}</dd>
+            </div>
+          </dl>
+          <div className="overflow-x-auto">
+            <table className="ql-table w-full min-w-[540px] text-[12px]">
+              <caption className="sr-only">{L('Quarterly withholding return breakdown by tax section', 'ধারা অনুযায়ী ত্রৈমাসিক উৎসে কর বিভাজন')}</caption>
+              <thead>
                 <tr>
-                  <th className="p-2">Tax</th>
-                  <th className="p-2">Section / Schedule</th>
-                  <th className="p-2">Economic Code</th>
-                  <th className="p-2 text-right">Base (BDT)</th>
-                  <th className="p-2 text-right">Withheld (BDT)</th>
+                  <th scope="col" className="text-left">{L('Tax', 'কর')}</th>
+                  <th scope="col" className="text-left">{L('Section / Schedule', 'ধারা / তফসিল')}</th>
+                  <th scope="col" className="text-left">{L('Economic Code', 'অর্থনৈতিক কোড')}</th>
+                  <th scope="col" className="text-right">{L('Base (BDT)', 'ভিত্তি (টাকা)')}</th>
+                  <th scope="col" className="text-right">{L('Withheld (BDT)', 'কর্তিত কর (টাকা)')}</th>
                 </tr>
               </thead>
               <tbody>
                 {sectionBreakdown.map((sec) => (
-                  <tr key={sec.key} className="border-b border-gray-200">
-                    <td className="p-2 font-semibold">{sec.taxType}</td>
-                    <td className="p-2">{sec.sectionLabel}</td>
-                    <td className="p-2 font-mono">{sec.economicCode}</td>
-                    <td className="p-2 text-right font-mono">{poishaToBdtPlain(sec.basePoisha)}</td>
-                    <td className="p-2 text-right font-mono font-semibold">{poishaToBdtPlain(sec.withheldPoisha)}</td>
+                  <tr key={sec.key}>
+                    <td className="font-semibold">{sec.taxType}</td>
+                    <td>{sec.sectionLabel}</td>
+                    <td className="font-mono">{sec.economicCode}</td>
+                    <td className="text-right ql-num">{poishaToBdtPlain(sec.basePoisha)}</td>
+                    <td className="text-right ql-num font-semibold">{poishaToBdtPlain(sec.withheldPoisha)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </div>
-      ) : null}
+      </Dialog>
     </div>
   );
 }
@@ -3004,7 +3064,7 @@ function pctFormat(numerator: number, denominator: number): string {
   return `${val.toFixed(1)}%`;
 }
 
-function CfoAnalyticsStudio({
+function CfoAnalyticsOverview({
   companyId,
   companyName,
   branchId,
@@ -3246,111 +3306,124 @@ function CfoAnalyticsStudio({
 
   const commonSizePnl = useMemo(
     () => [
-      { label: L('Revenue', 'রাজস্ব'), poisha: analytics.revP, barTone: 'bg-ql-accent' },
-      { label: L('Cost of Goods Sold (COGS)', 'বিক্রিত পণ্যের ব্যয়'), poisha: analytics.cogsP, barTone: 'bg-amber-500' },
-      { label: L('Gross Profit', 'মোট মুনাফা'), poisha: analytics.gpP, barTone: 'bg-emerald-500' },
-      { label: L('Operating Expenses', 'পরিচালন ব্যয়'), poisha: analytics.opexP, barTone: 'bg-slate-400' },
-      { label: L('Operating Profit (EBIT)', 'পরিচালন মুনাফা (EBIT)'), poisha: analytics.ebitP, barTone: 'bg-sky-500' },
-      { label: L('Net Profit for Period', 'নিট মুনাফা'), poisha: analytics.niP, barTone: 'bg-emerald-600' },
+      { label: L('Revenue', 'রাজস্ব'), poisha: analytics.revP, barTone: 'bg-ql-brand' },
+      { label: L('Cost of Goods Sold (COGS)', 'বিক্রিত পণ্যের ব্যয়'), poisha: analytics.cogsP, barTone: 'bg-ql-warning' },
+      { label: L('Gross Profit', 'মোট মুনাফা'), poisha: analytics.gpP, barTone: 'bg-ql-success' },
+      { label: L('Operating Expenses', 'পরিচালন ব্যয়'), poisha: analytics.opexP, barTone: 'bg-ql-ink-muted' },
+      { label: L('Operating Profit (EBIT)', 'পরিচালন মুনাফা (EBIT)'), poisha: analytics.ebitP, barTone: 'bg-ql-info' },
+      { label: L('Net Profit for Period', 'নিট মুনাফা'), poisha: analytics.niP, barTone: 'bg-ql-success' },
     ],
     [analytics, L],
   );
 
   const commonSizeBs = useMemo(
     () => [
-      { label: L('Cash & Bank Equivalents', 'নগদ ও ব্যাংক স্থিতি'), poisha: analytics.cashP, barTone: 'bg-emerald-500' },
-      { label: L('Accounts Receivable', 'প্রাপ্য হিসাব'), poisha: analytics.arTotalP, barTone: 'bg-sky-500' },
-      { label: L('Inventory / Stock', 'মজুদ পণ্য'), poisha: analytics.inventoryP, barTone: 'bg-amber-500' },
-      { label: L('Fixed / Non-Current Assets', 'স্থায়ী সম্পদ'), poisha: analytics.fixedAssetsP, barTone: 'bg-indigo-500' },
-      { label: L('Accounts Payable & Current Liab.', 'প্রদেয় ও চলতি দায়'), poisha: analytics.currLiabP, barTone: 'bg-rose-500' },
-      { label: L('Non-Current Liabilities', 'দীর্ঘমেয়াদী দায়'), poisha: analytics.nonCurrLiabP, barTone: 'bg-orange-500' },
-      { label: L('Shareholders’ Equity', 'মালিকানাস্বত্ব / ইকুইটি'), poisha: analytics.equityP, barTone: 'bg-ql-accent' },
+      { label: L('Cash & Bank Equivalents', 'নগদ ও ব্যাংক স্থিতি'), poisha: analytics.cashP, barTone: 'bg-ql-success' },
+      { label: L('Accounts Receivable', 'প্রাপ্য হিসাব'), poisha: analytics.arTotalP, barTone: 'bg-ql-info' },
+      { label: L('Inventory / Stock', 'মজুদ পণ্য'), poisha: analytics.inventoryP, barTone: 'bg-ql-warning' },
+      { label: L('Fixed / Non-Current Assets', 'স্থায়ী সম্পদ'), poisha: analytics.fixedAssetsP, barTone: 'bg-ql-brand' },
+      { label: L('Accounts Payable & Current Liab.', 'প্রদেয় ও চলতি দায়'), poisha: analytics.currLiabP, barTone: 'bg-ql-danger' },
+      { label: L('Non-Current Liabilities', 'দীর্ঘমেয়াদী দায়'), poisha: analytics.nonCurrLiabP, barTone: 'bg-ql-accent' },
+      { label: L('Shareholders’ Equity', 'মালিকানাস্বত্ব / ইকুইটি'), poisha: analytics.equityP, barTone: 'bg-ql-brand' },
     ],
     [analytics, L],
   );
 
   return (
     <div className="space-y-4">
-      <section className="ql-apple-card p-4 sm:p-6">
+      <section className="ql-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="ql-kicker">{L('Institutional CFA & CFO Studio', 'সিএফও ও সিএফএ বিশ্লেষণ স্টুডিও')}</p>
-            <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
+            <h2 className="text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
               {L('Financial Structure, Liquidity, DuPont & Tax Efficiency', 'আর্থিক কাঠামো, তারল্য, ডুপন্ট আরওই ও কর দক্ষতা')}
             </h2>
             <p className="mt-1 text-[12px] text-ql-ink-muted">
-              {companyName} · {periodLabel} ({analytics.periodDays} {L('day window', 'দিনের হিসাব')})
+              {companyName} · {periodLabel} (<span className="ql-num">{analytics.periodDays}</span> {L('day window', 'দিনের হিসাব')})
               {experienceMode === 'guided'
                 ? L(' · Live ratios translated into plain business takeaways from posted general ledger and VAT filings.', ' · পোস্টকৃত সাধারণ খতিয়ান ও ভ্যাট রিটার্ন থেকে সহজ ব্যবসায়িক বিশ্লেষণ।')
                 : null}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="ql-scenario-chip">
+            <span className="ql-badge ql-badge-neutral">
               <Layers size={12} /> {L('Live 5-Statement Feed', '৫-বিবরণী লাইভ ফিড')}
             </span>
             <button type="button" className="ql-btn ql-btn-secondary min-h-10 text-[13px]" onClick={() => void loadAnalytics()}>
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {L('Refresh Studio', 'রিফ্রেশ')}
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {L('Refresh analysis', 'বিশ্লেষণ রিফ্রেশ')}
             </button>
           </div>
         </div>
       </section>
 
       {error ? <ErrorBanner message={error} /> : null}
-      {loading ? <Notice message={L('Running P&L, Balance Sheet, AR/AP Ageing, and Mushak 9.1 analytics…', 'আয়-ব্যয়, স্থিতিপত্র, এজিং ও মূসক ৯.১ বিশ্লেষণ চলছে…')} tone="info" /> : null}
+      {loading ? (
+        <div
+          className="ql-card p-4 sm:p-6 space-y-3"
+          aria-busy="true"
+          aria-label={L('Running P&L, Balance Sheet, AR/AP Ageing, and Mushak 9.1 analytics…', 'আয়-ব্যয়, স্থিতিপত্র, এজিং ও মূসক ৯.১ বিশ্লেষণ চলছে…')}
+        >
+          <div className="ql-skeleton h-5 w-64" />
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+            <div className="ql-skeleton h-16" />
+          </div>
+        </div>
+      ) : null}
 
       {/* Ratio & Liquidity KPI Dashboard */}
-      <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Margins (Gross / EBITDA / Net)', 'মুনাফার হার (মোট / EBITDA / নিট)')}</p>
-          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+      <dl className="ql-card grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0">
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Margins (Gross / EBITDA / Net)', 'মুনাফার হার (মোট / EBITDA / নিট)')}</dt>
+          <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">
             {pctFormat(Number(analytics.gpP), analytics.revN)} · {pctFormat(Number(analytics.ebitdaP), analytics.revN)} · {pctFormat(Number(analytics.niP), analytics.revN)}
-          </p>
+          </dd>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
-            {L('Operating (EBIT)', 'পরিচালন')}: {pctFormat(Number(analytics.ebitP), analytics.revN)}
+            {L('Operating (EBIT)', 'পরিচালন')}: <span className="ql-num">{pctFormat(Number(analytics.ebitP), analytics.revN)}</span>
           </p>
         </div>
 
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Liquidity (Current / Quick)', 'তারল্য (চলতি / দ্রুত অনুপাত)')}</p>
-          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Liquidity (Current / Quick)', 'তারল্য (চলতি / দ্রুত অনুপাত)')}</dt>
+          <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">
             {ratioFormat(analytics.caN, analytics.clN)} <span className="text-ql-ink-muted">/</span> {ratioFormat(analytics.quickAssetsN, analytics.clN)}
-          </p>
+          </dd>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
-            {L('Working Capital', 'কার্যকরী মূলধন')}: {money(analytics.currAssetsP - analytics.currLiabP)}
+            {L('Working Capital', 'কার্যকরী মূলধন')}: <span className="ql-num">{money(analytics.currAssetsP - analytics.currLiabP)}</span>
           </p>
         </div>
 
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Leverage (Debt-to-Equity)', 'ঋণ-ইকুইটি অনুপাত')}</p>
-          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Leverage (Debt-to-Equity)', 'ঋণ-ইকুইটি অনুপাত')}</dt>
+          <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">
             {ratioFormat(analytics.liabN, analytics.equityN)}
-          </p>
+          </dd>
           <p className="mt-1 text-[12px] text-ql-ink-muted">
-            {L('Total Liabilities', 'মোট দায়')}: {money(analytics.totalLiabP)}
+            {L('Total Liabilities', 'মোট দায়')}: <span className="ql-num">{money(analytics.totalLiabP)}</span>
           </p>
         </div>
 
-        <div className="ql-apple-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ql-ink-muted">{L('Cash Conversion Cycle', 'নগদ রূপান্তর চক্র')}</p>
-          <p className="mt-1.5 font-mono text-[18px] font-bold text-ql-ink">
+        <div className="p-4">
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Cash Conversion Cycle', 'নগদ রূপান্তর চক্র')}</dt>
+          <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">
             {analytics.ccc !== null ? `${analytics.ccc.toFixed(0)} ${L('days', 'দিন')}` : '—'}
-          </p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">
+          </dd>
+          <p className="ql-num mt-1 text-[12px] text-ql-ink-muted">
             DSO {analytics.dso !== null ? `${analytics.dso.toFixed(0)}d` : '—'} · DIO {analytics.dio !== null ? `${analytics.dio.toFixed(0)}d` : '—'} · DPO {analytics.dpo !== null ? `${analytics.dpo.toFixed(0)}d` : '—'}
           </p>
         </div>
-      </section>
+      </dl>
 
       {/* Common-Size P&L & Balance Sheet */}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="ql-card p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-[15px] font-semibold text-ink-900">{L('Common-Size Income Statement', 'কমন-সাইজ আয় বিবরণী')}</h3>
-              <p className="text-[12px] text-ink-500">{L('All lines indexed to Revenue = 100.0%', 'মোট রাজস্বকে ১০০% ধরে শতকরা বিশ্লেষণ')}</p>
+              <h3 className="text-[15px] font-semibold text-ql-ink">{L('Common-Size Income Statement', 'কমন-সাইজ আয় বিবরণী')}</h3>
+              <p className="text-[12px] text-ql-ink-muted">{L('All lines indexed to Revenue = 100.0%', 'মোট রাজস্বকে ১০০% ধরে শতকরা বিশ্লেষণ')}</p>
             </div>
-            <span className="ql-badge ql-badge-neutral font-mono">{money(analytics.revP)}</span>
+            <span className="ql-badge ql-badge-neutral ql-num">{money(analytics.revP)}</span>
           </div>
           <div className="space-y-2.5">
             {commonSizePnl.map((row) => {
@@ -3359,12 +3432,12 @@ function CfoAnalyticsStudio({
               return (
                 <div key={row.label} className="space-y-1">
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="font-medium text-ink-800">{row.label}</span>
-                    <span className="font-mono text-ink-700">
-                      {money(row.poisha)} · <strong className="text-ink-900">{pct !== null ? `${pct.toFixed(1)}%` : '—'}</strong>
+                    <span className="font-medium text-ql-ink">{row.label}</span>
+                    <span className="ql-num text-ql-ink-muted">
+                      {money(row.poisha)} · <strong className="text-ql-ink">{pct !== null ? `${pct.toFixed(1)}%` : '—'}</strong>
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-ql-surface-muted">
                     <div className={`h-full rounded-full ${row.barTone}`} style={{ width: `${width}%` }} />
                   </div>
                 </div>
@@ -3376,10 +3449,10 @@ function CfoAnalyticsStudio({
         <section className="ql-card p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-[15px] font-semibold text-ink-900">{L('Common-Size Balance Sheet', 'কমন-সাইজ আর্থিক অবস্থান বিবরণী')}</h3>
-              <p className="text-[12px] text-ink-500">{L('Asset, liability & equity mix as % of Total Assets', 'মোট সম্পদের শতাংশ হিসেবে সম্পদ, দায় ও ইকুইটি কাঠামো')}</p>
+              <h3 className="text-[15px] font-semibold text-ql-ink">{L('Common-Size Balance Sheet', 'কমন-সাইজ আর্থিক অবস্থান বিবরণী')}</h3>
+              <p className="text-[12px] text-ql-ink-muted">{L('Asset, liability & equity mix as % of Total Assets', 'মোট সম্পদের শতাংশ হিসেবে সম্পদ, দায় ও ইকুইটি কাঠামো')}</p>
             </div>
-            <span className="ql-badge ql-badge-neutral font-mono">{money(analytics.totalAssetsP)}</span>
+            <span className="ql-badge ql-badge-neutral ql-num">{money(analytics.totalAssetsP)}</span>
           </div>
           <div className="space-y-2.5">
             {commonSizeBs.map((row) => {
@@ -3388,12 +3461,12 @@ function CfoAnalyticsStudio({
               return (
                 <div key={row.label} className="space-y-1">
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="font-medium text-ink-800">{row.label}</span>
-                    <span className="font-mono text-ink-700">
-                      {money(row.poisha)} · <strong className="text-ink-900">{pct !== null ? `${pct.toFixed(1)}%` : '—'}</strong>
+                    <span className="font-medium text-ql-ink">{row.label}</span>
+                    <span className="ql-num text-ql-ink-muted">
+                      {money(row.poisha)} · <strong className="text-ql-ink">{pct !== null ? `${pct.toFixed(1)}%` : '—'}</strong>
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-ql-surface-muted">
                     <div className={`h-full rounded-full ${row.barTone}`} style={{ width: `${width}%` }} />
                   </div>
                 </div>
@@ -3404,85 +3477,89 @@ function CfoAnalyticsStudio({
       </div>
 
       {/* DuPont 3-Step ROE Decomposition */}
-      <section className="ql-apple-card p-4 sm:p-6 space-y-3">
+      <section className="ql-card p-4 sm:p-6 space-y-3">
         <div>
-          <p className="ql-kicker">{L('DuPont 3-Step ROE Decomposition', 'ডুপন্ট ৩-ধাপ আরওই (ROE) বিশ্লেষণ')}</p>
-          <h3 className="mt-1 text-[16px] font-semibold text-ql-ink">
-            {L('ROE = Net Profit Margin × Asset Turnover × Equity Multiplier', 'ROE = নিট মুনাফার হার × সম্পদ আবর্তন × ইকুইটি গুণক')}
+          <h3 className="text-[16px] font-semibold text-ql-ink">
+            {L('DuPont 3-Step ROE Decomposition', 'ডুপন্ট ৩-ধাপ আরওই (ROE) বিশ্লেষণ')}
           </h3>
+          <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+            {L('ROE = Net Profit Margin × Asset Turnover × Equity Multiplier', 'ROE = নিট মুনাফার হার × সম্পদ আবর্তন × ইকুইটি গুণক')}
+          </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('1. Net Profit Margin', '১. নিট মুনাফার হার')}</p>
-            <p className="mt-1.5 font-mono text-[20px] font-bold text-ink-900">
+        <dl className="grid divide-y divide-ql-border rounded-xl border border-ql-border sm:grid-cols-4 sm:divide-x sm:divide-y-0 overflow-hidden">
+          <div className="bg-ql-surface-muted/35 p-3.5">
+            <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Net Profit Margin', 'নিট মুনাফার হার')}</dt>
+            <dd className="ql-num mt-1.5 text-[20px] font-semibold text-ql-ink">
               {analytics.npm !== null ? `${(analytics.npm * 100).toFixed(2)}%` : '—'}
-            </p>
-            <p className="mt-1 text-[11px] text-ink-500">{L('Net Income / Revenue', 'নিট মুনাফা / রাজস্ব')}</p>
+            </dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Net Income / Revenue', 'নিট মুনাফা / রাজস্ব')}</p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('2. Asset Turnover', '২. সম্পদ আবর্তন')}</p>
-            <p className="mt-1.5 font-mono text-[20px] font-bold text-ink-900">
+          <div className="bg-ql-surface-muted/35 p-3.5">
+            <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Asset Turnover', 'সম্পদ আবর্তন')}</dt>
+            <dd className="ql-num mt-1.5 text-[20px] font-semibold text-ql-ink">
               {analytics.assetTurnover !== null ? `${analytics.assetTurnover.toFixed(2)}×` : '—'}
-            </p>
-            <p className="mt-1 text-[11px] text-ink-500">{L('Revenue / Total Assets', 'রাজস্ব / মোট সম্পদ')}</p>
+            </dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Revenue / Total Assets', 'রাজস্ব / মোট সম্পদ')}</p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('3. Equity Multiplier', '৩. ইকুইটি গুণক')}</p>
-            <p className="mt-1.5 font-mono text-[20px] font-bold text-ink-900">
+          <div className="bg-ql-surface-muted/35 p-3.5">
+            <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Equity Multiplier', 'ইকুইটি গুণক')}</dt>
+            <dd className="ql-num mt-1.5 text-[20px] font-semibold text-ql-ink">
               {analytics.eqMultiplier !== null ? `${analytics.eqMultiplier.toFixed(2)}×` : '—'}
-            </p>
-            <p className="mt-1 text-[11px] text-ink-500">{L('Total Assets / Equity', 'মোট সম্পদ / ইকুইটি')}</p>
+            </dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Total Assets / Equity', 'মোট সম্পদ / ইকুইটি')}</p>
           </div>
-          <div className="rounded-xl border border-ql-accent/30 bg-ql-brand-soft/40 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ql-accent">{L('Resulting Return on Equity', 'নীট ইকুইটি আয় (ROE)')}</p>
-            <p className="mt-1.5 font-mono text-[22px] font-extrabold text-ql-ink">
+          <div className="bg-ql-brand-soft/35 p-3.5">
+            <dt className="text-[12px] font-semibold text-ql-brand">{L('Resulting Return on Equity', 'নীট ইকুইটি আয় (ROE)')}</dt>
+            <dd className="ql-num mt-1.5 text-[22px] font-bold text-ql-ink">
               {analytics.dupontRoe !== null ? `${(analytics.dupontRoe * 100).toFixed(2)}%` : '—'}
-            </p>
-            <p className="mt-1 text-[11px] text-ql-ink-muted">
+            </dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
               {analytics.dupontRoe !== null ? L('Period return on book equity', 'বই ইকুইটির ওপর সাময়িক আয়') : L('Requires positive Revenue, Assets & Equity', 'ধনাত্মক রাজস্ব, সম্পদ ও ইকুইটি প্রয়োজন')}
             </p>
           </div>
-        </div>
+        </dl>
       </section>
 
       {/* Bangladesh Tax & VAT Cash Efficiency Bridge */}
       <section className="ql-card p-4 sm:p-6 space-y-3">
         <div>
-          <p className="ql-kicker">{L('Bangladesh Tax & VAT Cash Efficiency Bridge', 'বাংলাদেশ কর ও ভ্যাট নগদ দক্ষতা সেতু')}</p>
-          <h3 className="mt-1 text-[16px] font-semibold text-ink-900">
+          <h3 className="text-[16px] font-semibold text-ql-ink">
             {L('ITA 2023 Sec 163 Floor vs Book Tax & Mushak 9.1 Input VAT Capture', 'আয়কর ২০২৩ ধারা ১৬৩ ন্যূনতম কর ফ্লোর ও মূসক ৯.১ ইনপুট ভ্যাট রিবেট দক্ষতা')}
           </h3>
+          <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+            {L('Bangladesh Tax & VAT Cash Efficiency Bridge', 'বাংলাদেশ কর ও ভ্যাট নগদ দক্ষতা বিশ্লেষণ')}
+          </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('Statutory vs Effective Book Tax Rate', 'সংবিধিবদ্ধ বনাম কার্যকর কর হার')}</p>
-            <p className="mt-1.5 font-mono text-[18px] font-bold text-ink-900">
-              27.5% <span className="text-ink-400">vs</span>{' '}
+        <dl className="grid divide-y divide-ql-border rounded-xl border border-ql-border sm:grid-cols-3 sm:divide-x sm:divide-y-0 overflow-hidden">
+          <div className="bg-ql-surface-muted/35 p-3.5">
+            <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Statutory vs Effective Book Tax Rate', 'সংবিধিবদ্ধ বনাম কার্যকর কর হার')}</dt>
+            <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">
+              27.5% <span className="text-ql-ink-muted">vs</span>{' '}
               {analytics.pbtP > 0n ? pctFormat(Number(analytics.taxP), Number(analytics.pbtP)) : '—'}
-            </p>
-            <p className="mt-1 text-[12px] text-ink-500">
-              {L('Book tax provision', 'হিসাবকৃত কর সঞ্চিতি')}: {money(analytics.taxP)}
+            </dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
+              {L('Book tax provision', 'হিসাবকৃত কর সঞ্চিতি')}: <span className="ql-num">{money(analytics.taxP)}</span>
             </p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('ITA s.163(5) 0.60% Turnover Floor', 'ধারা ১৬৩(৫) ০.৬০% ন্যূনতম কর ফ্লোর')}</p>
-            <p className="mt-1.5 font-mono text-[18px] font-bold text-ink-900">{money(analytics.sec163FloorP)}</p>
-            <p className="mt-1 text-[12px] text-ink-500">
+          <div className="bg-ql-surface-muted/35 p-3.5">
+            <dt className="text-[12px] font-medium text-ql-ink-muted">{L('ITA s.163(5) 0.60% Turnover Floor', 'ধারা ১৬৩(৫) ০.৬০% ন্যূনতম কর ফ্লোর')}</dt>
+            <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">{money(analytics.sec163FloorP)}</dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
               {analytics.sec163FloorP > analytics.taxP && analytics.revP > 0n
                 ? L('Minimum turnover tax floor exceeds book tax', 'ন্যূনতম টার্নওভার কর হিসাবকৃত করের চেয়ে বেশি')
                 : L('Within regular corporate tax band', 'নিয়মিত কর্পোরেট কর সীমার মধ্যে')}
             </p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/30 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">{L('Input VAT Rebate Capture Rate', 'ইনপুট ভ্যাট রিবেট অর্জন হার')}</p>
-            <p className="mt-1.5 font-mono text-[18px] font-bold text-emerald-700 dark:text-emerald-300">
+          <div className="bg-ql-surface-muted/35 p-3.5">
+            <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Input VAT Rebate Capture Rate', 'ইনপুট ভ্যাট রিবেট অর্জন হার')}</dt>
+            <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-success">
               {pctFormat(Number(analytics.claimedInputVatP), Number(analytics.totalInputVatP))}
-            </p>
-            <p className="mt-1 text-[12px] text-ink-500">
-              {L('Claimable', 'দাবিযোগ্য')}: {money(analytics.claimedInputVatP)} · {L('Blocked', 'বাতিল')}: {money(analytics.blockedInputVatP)}
+            </dd>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
+              {L('Claimable', 'দাবিযোগ্য')}: <span className="ql-num">{money(analytics.claimedInputVatP)}</span> · {L('Blocked', 'বাতিল')}: <span className="ql-num">{money(analytics.blockedInputVatP)}</span>
             </p>
           </div>
-        </div>
+        </dl>
       </section>
     </div>
   );

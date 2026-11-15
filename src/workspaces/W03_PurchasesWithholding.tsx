@@ -8,7 +8,7 @@
 // P2P lifecycle follows blueprint §4.2: purchase order → GRN received → bill posted after the
 // 3-way match → settled with VDS/TDS withheld at source.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowRight,
@@ -35,7 +35,6 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Split,
   Stamp,
   Truck,
@@ -126,7 +125,7 @@ const STAGE_META: Record<PurchaseStage, StageMeta> = {
     nextBn: 'জিআরএন গ্রহণ',
     next: 'GRN_RECEIVED',
     permission: 'DISPATCH_OR_RECEIVE_STOCK',
-    tone: 'bg-ink-100 text-ink-600 ring-ink-200',
+    tone: 'bg-ql-surface-muted text-ql-ink-muted ring-ql-border',
   },
   GRN_RECEIVED: {
     labelEn: 'GRN received',
@@ -135,7 +134,7 @@ const STAGE_META: Record<PurchaseStage, StageMeta> = {
     nextBn: 'যাচাই ও এপি-তে বিল পোস্ট',
     next: 'BILL_POSTED',
     permission: 'POST_TO_GL',
-    tone: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+    tone: 'bg-ql-info-soft text-ql-info ring-ql-info/25',
   },
   BILL_POSTED: {
     labelEn: 'Bill posted · 3-way',
@@ -144,7 +143,7 @@ const STAGE_META: Record<PurchaseStage, StageMeta> = {
     nextBn: 'সরবরাহকারীকে পরিশোধ ও ভিডিএস/টিডিএস কর্তন',
     next: 'SETTLED',
     permission: 'POST_TO_GL',
-    tone: 'bg-vault-100 text-vault-800 ring-vault-200',
+    tone: 'bg-ql-brand-soft text-ql-brand ring-ql-brand/25',
   },
   SETTLED: {
     labelEn: 'Settled & withheld',
@@ -153,7 +152,7 @@ const STAGE_META: Record<PurchaseStage, StageMeta> = {
     nextBn: 'ট্রেজারি চালান সারিতে যান',
     next: null,
     permission: 'POST_TO_GL',
-    tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+    tone: 'bg-ql-success-soft text-ql-success ring-ql-success/25',
   },
 };
 
@@ -301,7 +300,7 @@ function entryMatchOk(entry: PurchaseEntry): boolean {
 function StageBadge({ stage, isBn }: { stage: PurchaseStage; isBn: boolean }) {
   const meta = STAGE_META[stage];
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${meta.tone}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${meta.tone}`}>
       {isBn ? meta.labelBn : meta.labelEn}
     </span>
   );
@@ -314,7 +313,7 @@ function StageProgress({ stage }: { stage: PurchaseStage }) {
       {[0, 1, 2, 3].map((index) => (
         <span
           key={index}
-          className={`h-1 w-4 rounded-full ${index < current ? 'bg-emerald-400' : index === current ? 'bg-vault-600' : 'bg-ink-200'}`}
+          className={`h-1 w-4 rounded-full ${index < current ? 'bg-ql-success' : index === current ? 'bg-ql-brand' : 'bg-ql-border'}`}
         />
       ))}
     </span>
@@ -324,7 +323,7 @@ function StageProgress({ stage }: { stage: PurchaseStage }) {
 function StockBadge({ item, quantity, isBn }: { item: SeedItem | undefined; quantity: number; isBn: boolean }) {
   if (!item || item.is_stock_item === false) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-ink-100 px-1.5 py-0.5 text-[8.5px] font-semibold text-ink-500">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-surface-muted px-1.5 py-0.5 text-xs font-semibold text-ql-ink-muted">
         <Boxes size={9} /> {isBn ? 'সেবা' : 'Service'}
       </span>
     );
@@ -332,20 +331,20 @@ function StockBadge({ item, quantity, isBn }: { item: SeedItem | undefined; quan
   const onHand = item.qty_on_hand ?? 0;
   if (onHand <= 0) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[8.5px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-danger-soft px-1.5 py-0.5 text-xs font-semibold text-ql-danger ring-1 ring-inset ring-rose-200">
         <CircleAlert size={9} /> {isBn ? 'স্টক নেই' : 'Out of stock'}
       </span>
     );
   }
   if (onHand < quantity) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8.5px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-amber-200">
         <Warehouse size={9} /> {isBn ? `${onHand} স্টকে` : `${onHand} on hand`}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[8.5px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-emerald-200">
       <Warehouse size={9} /> {isBn ? `${onHand} স্টকে` : `${onHand} in stock`}
     </span>
   );
@@ -356,7 +355,7 @@ function CostBadge({ item, money, isBn }: { item: SeedItem | undefined; money: M
   const cost = item.unit_cost_poisha;
   if (cost === undefined) return null;
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-vault-50 px-1.5 py-0.5 text-[8.5px] font-semibold text-vault-700 ring-1 ring-inset ring-vault-100">
+    <span className="inline-flex items-center gap-1 rounded-full bg-ql-brand-soft px-1.5 py-0.5 text-xs font-semibold text-ql-brand ring-1 ring-inset ring-ql-brand/20">
       <ShieldCheck size={9} /> {isBn ? 'ওয়েটেড ব্যয়' : 'Wtd. cost'} {money(cost, { symbol: false })}
     </span>
   );
@@ -378,20 +377,20 @@ function Metric({
 }: {
   label: string;
   value: string;
-  tone?: 'ink' | 'emerald' | 'indigo' | 'violet' | 'gold' | 'rose';
+  tone?: 'ink' | 'emerald' | 'info' | 'accent' | 'gold' | 'rose';
 }) {
   const tones: Record<string, string> = {
-    ink: 'text-ink-900',
-    emerald: 'text-emerald-700',
-    indigo: 'text-indigo-700',
-    violet: 'text-violet-700',
-    gold: 'text-gold-700',
-    rose: 'text-rose-700',
+    ink: 'text-ql-ink',
+    emerald: 'text-ql-success',
+    info: 'text-ql-info',
+    accent: 'text-ql-accent',
+    gold: 'text-ql-warning',
+    rose: 'text-ql-danger',
   };
   return (
     <div className="flex items-baseline justify-between gap-2">
-      <dt className="text-ink-500">{label}</dt>
-      <dd className={`font-money text-[11px] font-semibold ${tones[tone]}`}>{value}</dd>
+      <dt className="text-ql-ink-muted">{label}</dt>
+      <dd className={`font-money text-xs font-semibold ${tones[tone]}`}>{value}</dd>
     </div>
   );
 }
@@ -399,7 +398,7 @@ function Metric({
 function MatchPill({ stage, ok, isBn }: { stage: PurchaseStage; ok: boolean; isBn: boolean }) {
   if (stage === 'PURCHASE_ORDER') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-ink-100 px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-[0.08em] text-ink-500">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-surface-muted px-1.5 py-0.5 text-xs font-bold uppercase tracking-[0.08em] text-ql-ink-muted">
         <FileText size={9} /> {isBn ? 'পিও ইস্যু' : 'PO issued'}
       </span>
     );
@@ -407,8 +406,8 @@ function MatchPill({ stage, ok, isBn }: { stage: PurchaseStage; ok: boolean; isB
   if (stage === 'GRN_RECEIVED') {
     return (
       <span
-        className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${
-          ok ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-700 ring-amber-200'
+        className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${
+          ok ? 'bg-ql-success-soft text-ql-success ring-ql-success/25' : 'bg-ql-warning-soft text-ql-warning ring-ql-warning/25'
         }`}
       >
         <Truck size={9} /> {isBn ? 'পিও = জিআরএন' : 'PO = GRN'}
@@ -417,8 +416,8 @@ function MatchPill({ stage, ok, isBn }: { stage: PurchaseStage; ok: boolean; isB
   }
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${
-        ok ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-rose-200'
+      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${
+        ok ? 'bg-ql-success-soft text-ql-success ring-ql-success/25' : 'bg-ql-danger-soft text-ql-danger ring-ql-danger/25'
       }`}
     >
       {ok ? <CheckCheck size={9} /> : <FileWarning size={9} />} {isBn ? (ok ? 'পিও = জিআরএন = বিল' : 'ভ্যারিয়েন্স') : ok ? 'PO = GRN = Bill' : 'Variance'}
@@ -466,11 +465,11 @@ function PurchaseLineEditor({
   const totalBase = lines.reduce((total, line) => total + lineValuePoisha(line), 0n);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-surface-2/60 px-3 py-2">
+    <section className="overflow-hidden rounded-2xl border border-ql-border bg-ql-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border/70 bg-ql-surface-muted px-3 py-2">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-500">{isBn ? 'লাইন আইটেম' : 'Line items'}</p>
-          <p className="text-[9.5px] text-ink-400">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ql-ink-muted">{isBn ? 'লাইন আইটেম' : 'Line items'}</p>
+          <p className="text-xs text-ql-ink-subtle">
             {isBn
               ? 'স্টক, ওয়েটেড-এভারেজ ব্যয় এবং পিও মূল্যের তুলনা প্রতি লাইনে দেখানো হচ্ছে।'
               : 'Live stock, weighted-average cost and the PO-price comparison sit on every line.'}
@@ -478,12 +477,12 @@ function PurchaseLineEditor({
         </div>
         <div className="flex items-center gap-1.5">
           {onNewItem ? (
-            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 !text-[10px]" onClick={onNewItem}>
+            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 !text-xs" onClick={onNewItem}>
               <PackagePlus size={12} /> {isBn ? 'নতুন আইটেম' : '+ New Item'}
             </button>
           ) : null}
           {!readOnly ? (
-            <button type="button" className="ql-btn ql-btn-secondary !px-2.5 !py-1 !text-[10.5px]" onClick={() => onChange([...lines, newDraftLine()])}>
+            <button type="button" className="ql-btn ql-btn-secondary !px-2.5 !py-1 !text-xs" onClick={() => onChange([...lines, newDraftLine()])}>
               <Plus size={12} /> {isBn ? 'লাইন' : 'Add line'}
             </button>
           ) : null}
@@ -513,18 +512,18 @@ function PurchaseLineEditor({
               const priceDelta = poPrice !== undefined && billPrice > poPrice ? billPrice - poPrice : 0n;
               return (
                 <tr key={line.id} className="align-top">
-                  <td className="pt-3 font-mono text-[9.5px] text-ink-400">{String(index + 1).padStart(2, '0')}</td>
+                  <td className="pt-3 font-mono text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
                   <td className="space-y-1 py-2">
                     {readOnly ? (
                       <>
-                        <p className="text-[11px] font-semibold text-ink-900">{isBn ? line.description_bn : line.description_en}</p>
-                        <p className="font-mono text-[9px] text-ink-400">
+                        <p className="text-xs font-semibold text-ql-ink">{isBn ? line.description_bn : line.description_en}</p>
+                        <p className="font-mono text-xs text-ql-ink-subtle">
                           {line.sku} · HS {line.hs_code || '—'}
                         </p>
                       </>
                     ) : (
                       <>
-                        <select className="ql-input !py-1 text-[10.5px]" value={line.item_id} onChange={(event) => selectItem(line, event.target.value)}>
+                        <select className="ql-input !py-1 text-xs" value={line.item_id} onChange={(event) => selectItem(line, event.target.value)}>
                           <option value="CUSTOM">{isBn ? 'কাস্টম বিবরণ' : 'Custom description'}</option>
                           {items.map((entry) => (
                             <option key={entry.id} value={entry.id}>
@@ -533,7 +532,7 @@ function PurchaseLineEditor({
                           ))}
                         </select>
                         <input
-                          className="ql-input !py-1 text-[10.5px]"
+                          className="ql-input !py-1 text-xs"
                           value={isBn ? line.description_bn : line.description_en}
                           onChange={(event) => update(line.id, isBn ? { description_bn: event.target.value } : { description_en: event.target.value })}
                           placeholder={isBn ? 'বিবরণ' : 'Description'}
@@ -543,13 +542,13 @@ function PurchaseLineEditor({
                   </td>
                   <td className="py-2 text-right">
                     {readOnly ? (
-                      <span className="font-money text-[11px] font-semibold text-ink-800">{line.quantity}</span>
+                      <span className="font-money text-xs font-semibold text-ql-ink">{line.quantity}</span>
                     ) : (
                       <input
                         type="number"
                         min={1}
                         step={1}
-                        className="ql-input !py-1 text-right font-money text-[11px]"
+                        className="ql-input !py-1 text-right font-money text-xs"
                         value={line.quantity}
                         onChange={(event) => update(line.id, { quantity: Math.max(1, Number(event.target.value) || 1) })}
                       />
@@ -557,18 +556,18 @@ function PurchaseLineEditor({
                   </td>
                   <td className="py-2 text-right">
                     {readOnly ? (
-                      <span className="font-money text-[11px] text-ink-700">{money(parseBdt(line.unit_price_text))}</span>
+                      <span className="font-money text-xs text-ql-ink-muted">{money(parseBdt(line.unit_price_text))}</span>
                     ) : (
                       <input
-                        className="ql-input !py-1 text-right font-money text-[11px]"
+                        className="ql-input !py-1 text-right font-money text-xs"
                         value={line.unit_price_text}
                         onChange={(event) => update(line.id, { unit_price_text: event.target.value })}
                       />
                     )}
                   </td>
-                  <td className="py-2 text-right font-money text-[11px] font-semibold text-ink-900">
+                  <td className="py-2 text-right font-money text-xs font-semibold text-ql-ink">
                     {money(value, { symbol: false })}
-                    <span className="block text-[8.5px] font-normal text-ink-400">{isBn ? line.unit_bn : line.unit_en}</span>
+                    <span className="block text-xs font-normal text-ql-ink-subtle">{isBn ? line.unit_bn : line.unit_en}</span>
                   </td>
                   <td className="space-y-1 py-2">
                     <StockBadge item={item} quantity={line.quantity} isBn={isBn} />
@@ -577,21 +576,21 @@ function PurchaseLineEditor({
                     </div>
                     {poPrice !== undefined ? (
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[8.5px] font-semibold ring-1 ring-inset ${
-                          priceDelta > 0n ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-vault-50 text-vault-700 ring-vault-100'
+                        className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${
+                          priceDelta > 0n ? 'bg-ql-danger-soft text-ql-danger ring-ql-danger/25' : 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20'
                         }`}
                       >
                         {isBn ? 'পিও' : 'PO'} {money(poPrice, { symbol: false })}
-                        {priceDelta > 0n ? ` · +${money(priceDelta, { symbol: false })}` : ' ✓'}
+                        {priceDelta > 0n ? ` · +${money(priceDelta, { symbol: false })}` : (isBn ? ' · মিল' : ' · matched')}
                       </span>
                     ) : null}
                   </td>
                   <td className="py-2">
                     {readOnly ? (
-                      <span className="text-[10px] text-ink-500">{categoryLabel(line.tax_category, isBn)}</span>
+                      <span className="text-xs text-ql-ink-muted">{categoryLabel(line.tax_category, isBn)}</span>
                     ) : (
                       <select
-                        className="ql-input !py-1 text-[10px]"
+                        className="ql-input !py-1 text-xs"
                         value={line.tax_category}
                         onChange={(event) => update(line.id, { tax_category: event.target.value as TaxCategory })}
                       >
@@ -609,7 +608,7 @@ function PurchaseLineEditor({
                         type="button"
                         disabled={lines.length === 1}
                         onClick={() => onChange(lines.filter((entry) => entry.id !== line.id))}
-                        className="rounded-lg p-1 text-ink-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+                        className="rounded-lg p-1 text-ql-ink-subtle transition hover:bg-ql-danger-soft hover:text-ql-danger disabled:opacity-30"
                         title={isBn ? 'লাইন মুছুন' : 'Remove line'}
                       >
                         <X size={13} />
@@ -621,12 +620,12 @@ function PurchaseLineEditor({
             })}
           </tbody>
           <tfoot>
-            <tr className="bg-ink-50/70">
-              <td colSpan={4} className="px-3 py-2 text-right text-[9.5px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+            <tr className="bg-ql-surface-muted">
+              <td colSpan={4} className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-muted">
                 {isBn ? 'মোট' : 'Totals'}
               </td>
-              <td className="px-3 py-2 text-right font-money text-[11px] font-semibold text-ink-900">{money(totalBase, { symbol: false })}</td>
-              <td colSpan={readOnly ? 2 : 3} className="px-3 py-2 text-[9.5px] text-ink-400">
+              <td className="px-3 py-2 text-right font-money text-xs font-semibold text-ql-ink">{money(totalBase, { symbol: false })}</td>
+              <td colSpan={readOnly ? 2 : 3} className="px-3 py-2 text-xs text-ql-ink-subtle">
                 {isBn ? 'রিসিটে ওয়েটেড এভারেজ' : 'Weighted average on receipt'}
               </td>
             </tr>
@@ -697,6 +696,8 @@ export default function W03_PurchasesWithholding() {
   const [draftSeq, setDraftSeq] = useState(1);
   const [drafts, setDrafts] = useState<PurchaseEntry[]>([]);
   const [workbench, setWorkbench] = useState<WorkbenchState | null>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerTitleId = useId();
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   const [query, setQuery] = useState('');
@@ -956,17 +957,44 @@ export default function W03_PurchasesWithholding() {
   }, [activeDoc, activeTaxInput, advisorInput, activeDecision, decision]);
 
   useEffect(() => {
-    if (!workbench) return;
-    if (masterTab) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setWorkbench(null);
-    };
+    if (!workbench || masterTab) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const focusSelector = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const timer = window.setTimeout(() => {
+      const target = drawerRef.current?.querySelectorAll<HTMLElement>(focusSelector)?.[0] ?? drawerRef.current;
+      target?.focus();
+    }, 0);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setWorkbench(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(drawerRef.current?.querySelectorAll<HTMLElement>(focusSelector) ?? []);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        drawerRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      window.clearTimeout(timer);
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      if (previousFocus?.isConnected) previousFocus.focus();
     };
   }, [workbench, masterTab]);
 
@@ -1314,7 +1342,7 @@ export default function W03_PurchasesWithholding() {
       labelBn: 'পেশাগত পরামর্শ (ভিডিএস + টিডিএস)',
       hintEn: 'Rahman & Chowdhury · 15% VDS + 10% TDS on the same base',
       hintBn: 'রহমান অ্যান্ড চৌধুরী · একই ভিত্তিতে ১৫% ভিডিএস + ১০% টিডিএস',
-      tone: 'indigo',
+      tone: 'info',
     },
     {
       id: 'missing-tin',
@@ -1338,7 +1366,7 @@ export default function W03_PurchasesWithholding() {
       labelBn: 'মেটা / গুগল আমদানি ডিজিটাল সেবা',
       hintEn: 'Reverse-charge VAT 15% · self-assessed challan',
       hintBn: 'রিভার্স-চার্জ ভ্যাট ১৫% · স্ব-নির্ধারিত চালান',
-      tone: 'violet',
+      tone: 'accent',
     },
   ];
 
@@ -1509,19 +1537,19 @@ export default function W03_PurchasesWithholding() {
         }
         actions={
           <>
-            <label className="text-[12px] font-semibold text-ink-600">
+            <label className="text-xs font-semibold text-ql-ink-muted">
               <span className="sr-only">{L('VAT period', 'ভ্যাট সময়কাল')}</span>
               <select
                 value={PERIOD_CODE}
                 onChange={(event) => setStatementPeriodCode(event.target.value)}
-                className="ql-select min-h-9 text-[12px]"
+                className="ql-select min-h-9 text-xs"
               >
                 {periods.map((period) => (
                   <option key={period.code} value={period.code}>{period.code} — {period.status}</option>
                 ))}
               </select>
             </label>
-            <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-[11px]" onClick={() => setPrintReturnOpen(true)}>
+            <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-xs" onClick={() => setPrintReturnOpen(true)}>
               <Printer size={13} /> {L('Internal VAT draft', 'অভ্যন্তরীণ ভ্যাট খসড়া')}
             </button>
             <button
@@ -1537,7 +1565,7 @@ export default function W03_PurchasesWithholding() {
         }
       />
 
-      <div className="mx-1 mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-[12px] leading-relaxed text-amber-900 dark:text-amber-100">
+      <div className="mx-1 mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-100">
         <p className="font-semibold">
           {L('Synthetic demo only — this screen is not the server-backed purchase ledger.', 'শুধুমাত্র সিন্থেটিক ডেমো — এই স্ক্রিনটি সার্ভার-ভিত্তিক ক্রয় লেজার নয়।')}
         </p>
@@ -1552,24 +1580,23 @@ export default function W03_PurchasesWithholding() {
       <main className="space-y-4">
         {/* ZONE A — pipeline stage bar + filters */}
         <section className="ql-card overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-surface-2/60 px-4 py-2.5 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border/70 bg-ql-surface-muted px-4 py-2.5 sm:px-5">
             <div className="flex items-center gap-2">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-500">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-ql-ink-muted">
                 {L('Procure-to-pay pipeline', 'প্রকিউর-টু-পে পাইপলাইন')}
               </p>
             </div>
-            <div className="flex items-center gap-2 text-[10px] text-ink-400">
+            <div className="flex items-center gap-2 text-xs text-ql-ink-subtle">
               <span>
                 {entries.length} {L('documents', 'দলিল')}
               </span>
-              <span className="text-ink-300">·</span>
+              <span className="text-ql-ink-subtle">·</span>
               <span>
-                {L('Open AP', 'খোলা প্রদেয়')} <span className="font-money font-semibold text-ink-700">{money(openPayable)}</span>
+                {L('Open AP', 'খোলা প্রদেয়')} <span className="font-money font-semibold text-ql-ink-muted">{money(openPayable)}</span>
               </span>
-              <span className="text-ink-300">·</span>
+              <span className="text-ql-ink-subtle">·</span>
               <span>
-                {L('s.46 disallowed', 'ধারা ৪৬ বাতিল')} <span className="font-money font-semibold text-rose-600">{money(totals.disallowed)}</span>
+                {L('s.46 disallowed', 'ধারা ৪৬ বাতিল')} <span className="font-money font-semibold text-ql-danger">{money(totals.disallowed)}</span>
               </span>
             </div>
           </div>
@@ -1585,11 +1612,11 @@ export default function W03_PurchasesWithholding() {
                   onClick={() => setStageTab(tab.id)}
                   aria-pressed={active}
                   className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition ${
-                    active ? 'border-vault-800 bg-vault-900 text-white shadow-lift' : 'border-line bg-surface text-ink-600 hover:border-vault-300 hover:bg-vault-50/60'
+                    active ? 'border-ql-brand bg-ql-brand text-ql-brand-ink shadow-ql-card' : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:border-ql-border-strong hover:bg-ql-surface-muted'
                   }`}
                 >
-                  <span className={`text-[11px] font-semibold ${active ? 'text-white' : 'text-ink-700'}`}>{isBn ? tab.labelBn : tab.labelEn}</span>
-                  <span className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold ${active ? 'bg-white/15 text-white' : 'bg-ink-100 text-ink-500'}`}>
+                  <span className={`text-xs font-semibold ${active ? 'text-ql-brand-ink' : 'text-ql-ink-muted'}`}>{isBn ? tab.labelBn : tab.labelEn}</span>
+                  <span className={`rounded-full px-1.5 py-0.5 font-mono text-xs font-semibold ${active ? 'bg-ql-brand-ink/15 text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
                     {count}
                   </span>
                 </button>
@@ -1597,13 +1624,13 @@ export default function W03_PurchasesWithholding() {
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-line/70 bg-surface-2/40 px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 border-t border-ql-border/70 bg-ql-surface-muted/70 px-4 py-2.5">
             <label className="relative min-w-[220px] flex-1 sm:max-w-[360px]">
-              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ql-ink-subtle" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className="ql-input !py-1.5 pl-8 text-[11.5px]"
+                className="ql-input !py-1.5 pl-8 text-xs"
                 placeholder={L('Search by bill, supplier, TIN or BIN…', 'বিল, সরবরাহকারী, টিআইএন বা বিআইএন দিয়ে খুঁজুন…')}
                 aria-label={L('Search purchase documents', 'ক্রয় দলিল খুঁজুন')}
               />
@@ -1611,7 +1638,7 @@ export default function W03_PurchasesWithholding() {
             <select
               value={lifecycleFilter}
               onChange={(event) => setLifecycleFilter(event.target.value as LifecycleFilter)}
-              className="ql-input w-auto !py-1.5 !text-[10.5px]"
+              className="ql-input w-auto !py-1.5 !text-xs"
               aria-label={L('Status filter', 'অবস্থা ফিল্টার')}
             >
               {LIFECYCLE_FILTERS.map((filter) => (
@@ -1623,7 +1650,7 @@ export default function W03_PurchasesWithholding() {
             <select
               value={dateWindow}
               onChange={(event) => setDateWindow(event.target.value as DateWindow)}
-              className="ql-input w-auto !py-1.5 !text-[10.5px]"
+              className="ql-input w-auto !py-1.5 !text-xs"
               aria-label={L('Date filter', 'তারিখ ফিল্টার')}
             >
               <option value="ALL">{L('All dates', 'সব তারিখ')}</option>
@@ -1631,10 +1658,10 @@ export default function W03_PurchasesWithholding() {
               <option value="30">{L('Last 30 days', 'শেষ ৩০ দিন')}</option>
               <option value="90">{L('Last 90 days', 'শেষ ৯০ দিন')}</option>
             </select>
-            <span className="hidden text-[10px] text-ink-400 lg:inline">
+            <span className="hidden text-xs text-ql-ink-subtle lg:inline">
               {filteredEntries.length}/{entries.length} {L('shown', 'দেখানো')}
             </span>
-            <button type="button" className="ql-btn ql-btn-secondary ml-auto !py-1.5 !text-[10.5px]" onClick={exportCsv}>
+            <button type="button" className="ql-btn ql-btn-secondary ml-auto !py-1.5 !text-xs" onClick={exportCsv}>
               <Download size={12} /> {L('Export', 'রপ্তানি')}
             </button>
           </div>
@@ -1644,13 +1671,13 @@ export default function W03_PurchasesWithholding() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="ql-kicker flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                 <Layers size={12} /> {L('Commercial master data', 'বাণিজ্যিক মাস্টার ডেটা')}
               </p>
-              <h2 className="mt-1 text-base font-semibold text-ink-900">
+              <h2 className="mt-1 text-base font-semibold text-ql-ink">
                 {L('Mushak 6.1 — vendor documents by P2P stage', 'মূসক ৬.১ — পিটুপি ধাপে সরবরাহকারী দলিল')}
               </h2>
-              <p className="mt-0.5 text-[10px] text-ink-400">
+              <p className="mt-0.5 text-xs text-ql-ink-subtle">
                 {L('Click any row to open the focused workbench. The 3-way pill shows whether PO, GRN and bill agree on quantity and price.', 'যেকোনো সারিতে ক্লিক করে ওয়ার্কবেঞ্চ খুলুন। থ্রি-ওয়ে পিল দেখায় পিও, জিআরএন ও বিল পরিমাণ ও মূল্যে মিলেছে কি না।')}
               </p>
             </div>
@@ -1691,30 +1718,30 @@ export default function W03_PurchasesWithholding() {
                     <tr key={doc.id} className="cursor-pointer" onClick={() => openDoc(doc.id)}>
                       <td>
                         <div className="flex items-start gap-2">
-                          <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gold-50 text-gold-700 ring-1 ring-inset ring-gold-200">
+                          <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-ql-warning-soft text-ql-warning ring-1 ring-inset ring-ql-warning/25">
                             {entry.stage === 'SETTLED' ? <CheckCheck size={13} /> : entry.stage === 'GRN_RECEIVED' ? <Truck size={13} /> : <FileText size={13} />}
                           </span>
                           <div className="min-w-0">
-                            <p className="text-[11.5px] font-semibold text-ink-900">{doc.doc_number}</p>
-                            <p className="text-[9px] uppercase tracking-wide text-ink-400">
+                            <p className="text-xs font-semibold text-ql-ink">{doc.doc_number}</p>
+                            <p className="text-xs uppercase tracking-wide text-ql-ink-subtle">
                               {doc.doc_type.replaceAll('_', ' ')}
                               {doc.reverse_charge ? ` · ${L('RC', 'আরসি')}` : ''}
                               {doc.payment_method === 'CASH' ? ` · ${L('CASH', 'নগদ')}` : ''}
                             </p>
-                            <p className="mt-0.5 font-mono text-[9px] text-vault-700">{doc.mushak_serial ?? '—'}</p>
+                            <p className="mt-0.5 font-mono text-xs text-ql-brand">{doc.mushak_serial ?? '—'}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="whitespace-nowrap text-[10.5px]">{formatDate(doc.doc_date, locale)}</td>
+                      <td className="whitespace-nowrap text-xs">{formatDate(doc.doc_date, locale)}</td>
                       <td>
-                        <p className="text-[11px] font-medium text-ink-800">{doc.party_name_en}</p>
-                        <p className={`font-mono text-[9px] ${doc.party_tin ? 'text-ink-400' : 'font-semibold text-rose-600'}`}>
+                        <p className="text-xs font-medium text-ql-ink">{doc.party_name_en}</p>
+                        <p className={`font-mono text-xs ${doc.party_tin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
                           {doc.party_tin ? `${L('TIN', 'টিআইএন')} ${doc.party_tin}` : L('Missing TIN — TDS +50%', 'টিআইএন নেই — টিডিএস +৫০%')}
                         </p>
                       </td>
                       <td>
                         <MatchPill stage={entry.stage} ok={matchOk} isBn={isBn} />
-                        <p className="mt-0.5 font-mono text-[8.5px] text-ink-400">
+                        <p className="mt-0.5 font-mono text-xs text-ql-ink-subtle">
                           {entry.stage === 'BILL_POSTED' || entry.stage === 'SETTLED'
                             ? `${entry.poQty}/${entry.grnQty}/${entry.doc.lines.reduce((total, line) => total + line.quantity, 0)}`
                             : `${entry.poQty}/${entry.grnQty || '—'}`}
@@ -1726,18 +1753,18 @@ export default function W03_PurchasesWithholding() {
                       </td>
                       <td>
                         {stockLine && stockItem ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-vault-50 px-1.5 py-0.5 text-[8.5px] font-semibold text-vault-700 ring-1 ring-inset ring-vault-100">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-ql-brand-soft px-1.5 py-0.5 text-xs font-semibold text-ql-brand ring-1 ring-inset ring-ql-brand/20">
                             <Warehouse size={9} /> {stockItem.qty_on_hand ?? 0} {L('on hand', 'স্টকে')}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-ink-100 px-1.5 py-0.5 text-[8.5px] font-semibold text-ink-500">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-ql-surface-muted px-1.5 py-0.5 text-xs font-semibold text-ql-ink-muted">
                             <Boxes size={9} /> {L('Service', 'সেবা')}
                           </span>
                         )}
                       </td>
                       <td className="text-right">
-                        <p className="font-money text-[11px] font-semibold text-ink-900">{money(doc.net_payable_poisha)}</p>
-                        <p className="font-money text-[9px] text-ink-400">
+                        <p className="font-money text-xs font-semibold text-ql-ink">{money(doc.net_payable_poisha)}</p>
+                        <p className="font-money text-xs text-ql-ink-subtle">
                           {L('VAT', 'ভ্যাট')} {money(doc.vat_poisha, { symbol: false })}
                           {doc.tax_disallowed_poisha > 0n ? ` · s.46 −${money(doc.tax_disallowed_poisha, { symbol: false })}` : ''}
                         </p>
@@ -1745,7 +1772,7 @@ export default function W03_PurchasesWithholding() {
                       <td className="text-right">
                         <button
                           type="button"
-                          className={`ql-btn !px-2.5 !py-1 !text-[10px] ${entry.stage === 'SETTLED' ? 'ql-btn-ghost' : 'ql-btn-secondary'}`}
+                          className={`ql-btn !px-2.5 !py-1 !text-xs ${entry.stage === 'SETTLED' ? 'ql-btn-ghost' : 'ql-btn-secondary'}`}
                           onClick={(event) => {
                             event.stopPropagation();
                             quickAction(entry);
@@ -1769,11 +1796,11 @@ export default function W03_PurchasesWithholding() {
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
-                        <span className="grid h-10 w-10 place-items-center rounded-xl bg-ink-100 text-ink-400">
+                        <span className="grid h-10 w-10 place-items-center rounded-xl bg-ql-surface-muted text-ql-ink-subtle">
                           <ReceiptText size={18} />
                         </span>
-                        <p className="text-xs font-semibold text-ink-600">{L('No purchase document matches these filters.', 'এই ফিল্টারে কোনো ক্রয় দলিল মেলেনি।')}</p>
-                        <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-[11px]" onClick={openCreate} disabled={!canDraft}>
+                        <p className="text-xs font-semibold text-ql-ink-muted">{L('No purchase document matches these filters.', 'এই ফিল্টারে কোনো ক্রয় দলিল মেলেনি।')}</p>
+                        <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-xs" onClick={openCreate} disabled={!canDraft}>
                           <Plus size={13} /> {L('Create the first purchase document', 'প্রথম ক্রয় দলিল তৈরি করুন')}
                         </button>
                       </div>
@@ -1784,7 +1811,7 @@ export default function W03_PurchasesWithholding() {
             </table>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-4 py-2.5 text-[10px] text-ink-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border/70 px-4 py-2.5 text-xs text-ql-ink-muted">
             <span className="flex items-center gap-1.5">
               <ShieldCheck size={12} /> {L('3-way match: bill qty ≤ GRN qty ≤ PO qty and bill price ≤ PO price. Variances need OVERRIDE_3WAY_VARIANCE.', 'থ্রি-ওয়ে ম্যাচ: বিল পরিমাণ ≤ জিআরএন ≤ পিও এবং বিল মূল্য ≤ পিও মূল্য। ভ্যারিয়েন্সে OVERRIDE_3WAY_VARIANCE প্রয়োজন।')}
             </span>
@@ -1799,23 +1826,25 @@ export default function W03_PurchasesWithholding() {
       {drawerOpen
         ? createPortal(
             <div
-              className="fixed inset-0 z-[75] flex justify-end bg-ink-950/55 backdrop-blur-sm"
+              ref={drawerRef}
+              tabIndex={-1}
+              className="fixed inset-0 z-[75] flex justify-end bg-black/55 outline-none"
               role="dialog"
               aria-modal="true"
-              aria-label={L('Purchase document workbench', 'ক্রয় দলিল ওয়ার্কবেঞ্চ')}
+              aria-labelledby={drawerTitleId}
               onClick={(event) => {
                 if (event.target === event.currentTarget) closeWorkbench();
               }}
             >
-              <aside className="flex h-full w-full max-w-[1240px] animate-rise flex-col border-l border-line bg-canvas shadow-panel" onClick={(event) => event.stopPropagation()}>
-                <header className="shrink-0 border-b border-line bg-surface px-4 py-3 sm:px-5">
+              <aside className="flex h-full w-full max-w-[1240px] animate-rise flex-col border-l border-ql-border bg-ql-paper shadow-ql-popover" onClick={(event) => event.stopPropagation()}>
+                <header className="shrink-0 border-b border-ql-border bg-ql-surface px-4 py-3 sm:px-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-3">
-                      <span className="brand-gradient grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white shadow-lift ring-1 ring-white/25">
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ql-brand text-ql-brand-ink shadow-ql-card">
                         {mode === 'create' ? <FileText size={18} /> : activeStage === 'SETTLED' ? <CheckCheck size={18} /> : <Truck size={18} />}
                       </span>
                       <div className="min-w-0">
-                        <p className="ql-kicker">
+                        <p className="text-xs font-semibold text-ql-ink-muted">
                           {L(
                             mode === 'create'
                               ? 'Zone C · New purchase document'
@@ -1833,7 +1862,7 @@ export default function W03_PurchasesWithholding() {
                                   : 'জোন সি · দলিল ফাইল',
                           )}
                         </p>
-                        <h2 className="mt-0.5 truncate text-base font-semibold tracking-tight text-ink-900">
+                        <h2 id={drawerTitleId} className="mt-0.5 truncate text-base font-semibold tracking-tight text-ql-ink">
                           {mode === 'create' ? L('Purchase order / vendor bill composer', 'ক্রয় অর্ডার / সরবরাহকারী বিল কম্পোজার') : activeDoc?.doc_number}
                         </h2>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -1861,7 +1890,7 @@ export default function W03_PurchasesWithholding() {
                                 <button
                                   type="button"
                                   onClick={fillSample}
-                                  className="text-[9.5px] font-semibold text-vault-700 underline decoration-dotted underline-offset-2 transition hover:text-vault-900"
+                                  className="text-xs font-semibold text-ql-brand underline decoration-dotted underline-offset-2 transition hover:text-ql-brand-hover"
                                 >
                                   {L('Fill sample data', 'নমুনা ডেটা')}
                                 </button>
@@ -1871,7 +1900,7 @@ export default function W03_PurchasesWithholding() {
                             <>
                               <StageBadge stage={activeStage} isBn={isBn} />
                               <StatusPill status={displayStatus(activeDoc as TaxAnnotatedDoc, journals)} />
-                              <span className="ql-badge ql-badge-neutral !text-[9px]">
+                              <span className="ql-badge ql-badge-neutral !text-xs">
                                 {L('Supplier', 'সরবরাহকারী')} {activeDoc?.party_name_en}
                               </span>
                             </>
@@ -1880,28 +1909,28 @@ export default function W03_PurchasesWithholding() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={`hidden items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ring-1 ring-inset sm:inline-flex ${isAuditor ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-vault-50 text-vault-700 ring-vault-100'}`}>
+                      <span className={`hidden items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ring-1 ring-inset sm:inline-flex ${isAuditor ? 'bg-ql-danger-soft text-ql-danger ring-ql-danger/25' : 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20'}`}>
                         <ShieldCheck size={9} /> {isAuditor ? L('Read-Only Auditor Mode', 'শুধুমাত্র পাঠযোগ্য অডিটর মোড') : currentUser.role}
                       </span>
-                      <button type="button" onClick={closeWorkbench} className="rounded-xl border border-line bg-surface-2 p-1.5 text-ink-500 transition hover:text-ink-900" aria-label={L('Close workbench', 'ওয়ার্কবেঞ্চ বন্ধ')}>
+                      <button type="button" onClick={closeWorkbench} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-ql-border bg-ql-surface-muted text-ql-ink-muted transition hover:text-ql-ink sm:h-9 sm:w-9" aria-label={L('Close workbench', 'ওয়ার্কবেঞ্চ বন্ধ')}>
                         <X size={16} />
                       </button>
                     </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 overflow-hidden rounded-xl border border-line sm:grid-cols-4">
+                  <div className="mt-3 grid grid-cols-2 overflow-hidden rounded-xl border border-ql-border sm:grid-cols-4">
                     {PURCHASE_STEPS.map((step, index) => {
                       const current = index === stepCurrent;
                       const done = index < stepCurrent;
                       return (
-                        <div key={step.key} className={`relative border-t-2 px-2.5 py-2 ${current ? 'border-vault-600 bg-vault-50/70' : done ? 'border-emerald-400 bg-emerald-50/40' : 'border-line bg-surface'}`}>
+                        <div key={step.key} className={`relative border-t-2 px-2.5 py-2 ${current ? 'border-ql-brand bg-ql-brand-soft/60' : done ? 'border-ql-success/40 bg-ql-success-soft/60' : 'border-ql-border bg-ql-surface'}`}>
                           <div className="flex items-center gap-1.5">
-                            <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-bold ${done ? 'bg-emerald-500 text-white' : current ? 'bg-vault-800 text-white' : 'bg-ink-100 text-ink-500'}`}>
+                            <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs font-bold ${done ? 'bg-ql-success text-ql-brand-ink' : current ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
                               {done ? <Check size={11} /> : index + 1}
                             </span>
-                            <p className={`truncate text-[10px] font-semibold ${current ? 'text-vault-900' : 'text-ink-700'}`}>{isBn ? step.labelBn : step.labelEn}</p>
+                            <p className={`truncate text-xs font-semibold ${current ? 'text-ql-ink' : 'text-ql-ink-muted'}`}>{isBn ? step.labelBn : step.labelEn}</p>
                           </div>
-                          <p className="mt-1 truncate pl-6 text-[8.5px] leading-snug text-ink-400">{isBn ? step.hintBn : step.hintEn}</p>
+                          <p className="mt-1 truncate pl-6 text-xs leading-snug text-ql-ink-subtle">{isBn ? step.hintBn : step.hintEn}</p>
                         </div>
                       );
                     })}
@@ -1928,10 +1957,10 @@ export default function W03_PurchasesWithholding() {
                                       setWithholdVds(false);
                                     }
                                   }}
-                                  className={`rounded-xl border px-2.5 py-2 text-left transition ${docType === kind.id ? 'border-vault-400 bg-vault-50' : 'border-line bg-surface hover:border-vault-200'}`}
+                                  className={`rounded-xl border px-2.5 py-2 text-left transition ${docType === kind.id ? 'border-ql-brand bg-ql-brand-soft' : 'border-ql-border bg-ql-surface hover:border-ql-border-strong'}`}
                                 >
-                                  <span className="block text-[10.5px] font-semibold text-ink-800">{isBn ? kind.bn : kind.en}</span>
-                                  <span className="mt-0.5 block text-[9px] text-ink-400">{isBn ? kind.hintBn : kind.hintEn}</span>
+                                  <span className="block text-xs font-semibold text-ql-ink">{isBn ? kind.bn : kind.en}</span>
+                                  <span className="mt-0.5 block text-xs text-ql-ink-subtle">{isBn ? kind.hintBn : kind.hintEn}</span>
                                 </button>
                               ))}
                             </div>
@@ -1939,7 +1968,7 @@ export default function W03_PurchasesWithholding() {
                           <div className="sm:col-span-2">
                             <div className="flex items-end gap-1.5">
                               <Field label={L('Supplier', 'সরবরাহকারী')} className="min-w-0 flex-1">
-                                <select className="ql-input !py-1.5 text-[11px]" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
+                                <select className="ql-input !py-1.5 text-xs" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
                                   <option value="">{L('Select supplier…', 'সরবরাহকারী নির্বাচন…')}</option>
                                   {suppliers.map((party) => (
                                     <option key={party.id} value={party.id}>
@@ -1948,16 +1977,16 @@ export default function W03_PurchasesWithholding() {
                                   ))}
                                 </select>
                               </Field>
-                              <button type="button" className="ql-btn ql-btn-secondary shrink-0 !px-2 !py-1.5 !text-[9.5px]" onClick={() => setMasterTab('parties')}>
+                              <button type="button" className="ql-btn ql-btn-secondary shrink-0 !px-2 !py-1.5 !text-xs" onClick={() => setMasterTab('parties')}>
                                 <UserPlus size={11} /> {L('New Supplier', 'নতুন সরবরাহকারী')}
                               </button>
                             </div>
                           </div>
                           <Field label={L('Bill date', 'বিলের তারিখ')}>
-                            <input type="date" className="ql-input !py-1.5 text-[11px]" value={docDate} onChange={(event) => setDocDate(event.target.value)} />
+                            <input type="date" className="ql-input !py-1.5 text-xs" value={docDate} onChange={(event) => setDocDate(event.target.value)} />
                           </Field>
                           <Field label={L('Payment method', 'পরিশোধ পদ্ধতি')}>
-                            <select className="ql-input !py-1.5 text-[11px]" value={paymentChoice} onChange={(event) => setPaymentChoice(event.target.value)}>
+                            <select className="ql-input !py-1.5 text-xs" value={paymentChoice} onChange={(event) => setPaymentChoice(event.target.value)}>
                               {PAYMENT_RAILS.map((option) => (
                                 <option key={option.id} value={option.id}>
                                   {isBn ? option.labelBn : option.labelEn} · {option.channel}
@@ -1967,7 +1996,7 @@ export default function W03_PurchasesWithholding() {
                           </Field>
                           <Field label={L('TDS nature', 'টিডিএস প্রকৃতি')}>
                             <select
-                              className="ql-input !py-1.5 text-[11px]"
+                              className="ql-input !py-1.5 text-xs"
                               value={isImported ? 'NONE' : tdsNature}
                               disabled={isImported}
                               onChange={(event) => setTdsNature(event.target.value as TdsNature)}
@@ -1982,7 +2011,7 @@ export default function W03_PurchasesWithholding() {
                           </Field>
                           <Field label={L('VAT category', 'ভ্যাট শ্রেণি')}>
                             <select
-                              className="ql-input !py-1.5 text-[11px]"
+                              className="ql-input !py-1.5 text-xs"
                               value={isImported ? 'REVERSE_CHARGE' : category}
                               disabled={isImported}
                               onChange={(event) => setCategory(event.target.value as TaxCategory)}
@@ -1995,13 +2024,13 @@ export default function W03_PurchasesWithholding() {
                             </select>
                           </Field>
                           <Field label={L('Vehicle no.', 'যানবাহন নং')}>
-                            <input className="ql-input !py-1.5 font-mono text-[10.5px]" value={vehicleNo} onChange={(event) => setVehicleNo(event.target.value)} />
+                            <input className="ql-input !py-1.5 font-mono text-xs" value={vehicleNo} onChange={(event) => setVehicleNo(event.target.value)} />
                           </Field>
                           <Field label={L('Destination', 'গন্তব্য')}>
-                            <input className="ql-input !py-1.5 text-[11px]" value={destination} onChange={(event) => setDestination(event.target.value)} />
+                            <input className="ql-input !py-1.5 text-xs" value={destination} onChange={(event) => setDestination(event.target.value)} />
                           </Field>
                           <Field label={L('Narration', 'বিবরণ')} className="sm:col-span-2">
-                            <input className="ql-input !py-1.5 text-[11px]" value={narration} onChange={(event) => setNarration(event.target.value)} />
+                            <input className="ql-input !py-1.5 text-xs" value={narration} onChange={(event) => setNarration(event.target.value)} />
                           </Field>
                         </div>
 
@@ -2011,15 +2040,15 @@ export default function W03_PurchasesWithholding() {
                             role="switch"
                             aria-checked={missingTin}
                             onClick={() => setMissingTin((value) => !value)}
-                            className={`rounded-xl border px-3 py-2 text-left transition ${missingTin ? 'border-rose-300 bg-rose-50' : 'border-line bg-surface hover:border-vault-200'}`}
+                            className={`rounded-xl border px-3 py-2 text-left transition ${missingTin ? 'border-rose-300 bg-ql-danger-soft' : 'border-ql-border bg-ql-surface hover:border-ql-border-strong'}`}
                           >
                             <span className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-semibold text-ink-800">{L('Missing e-TIN · +50% TDS', 'ই-টিআইএন নেই · +৫০% টিডিএস')}</span>
-                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${missingTin ? 'bg-rose-500' : 'bg-ink-300'}`}>
-                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${missingTin ? 'left-[18px]' : 'left-0.5'}`} />
+                              <span className="text-xs font-semibold text-ql-ink">{L('Missing e-TIN · +50% TDS', 'ই-টিআইএন নেই · +৫০% টিডিএস')}</span>
+                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${missingTin ? 'bg-ql-danger-soft0' : 'bg-ql-border-strong'}`}>
+                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-ql-surface shadow-sm transition-all ${missingTin ? 'left-[18px]' : 'left-0.5'}`} />
                               </span>
                             </span>
-                            <span className="mt-0.5 block text-[8.5px] text-ink-400">{L('3% → 4.5% or 10% → 15% automatically', '৩% → ৪.৫% বা ১০% → ১৫% স্বয়ংক্রিয়')}</span>
+                            <span className="mt-0.5 block text-xs text-ql-ink-subtle">{L('3% → 4.5% or 10% → 15% automatically', '৩% → ৪.৫% বা ১০% → ১৫% স্বয়ংক্রিয়')}</span>
                           </button>
                           <button
                             type="button"
@@ -2027,15 +2056,15 @@ export default function W03_PurchasesWithholding() {
                             aria-checked={withholdVds}
                             disabled={isImported}
                             onClick={() => setWithholdVds((value) => !value)}
-                            className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${withholdVds && !isImported ? 'border-violet-300 bg-violet-50' : 'border-line bg-surface'}`}
+                            className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${withholdVds && !isImported ? 'border-ql-accent/40 bg-ql-accent-soft' : 'border-ql-border bg-ql-surface'}`}
                           >
                             <span className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-semibold text-ink-800">{L('Withhold VDS', 'ভিডিএস কর্তন')}</span>
-                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${withholdVds && !isImported ? 'bg-violet-500' : 'bg-ink-300'}`}>
-                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${withholdVds && !isImported ? 'left-[18px]' : 'left-0.5'}`} />
+                              <span className="text-xs font-semibold text-ql-ink">{L('Withhold VDS', 'ভিডিএস কর্তন')}</span>
+                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${withholdVds && !isImported ? 'bg-ql-accent' : 'bg-ql-border-strong'}`}>
+                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-ql-surface shadow-sm transition-all ${withholdVds && !isImported ? 'left-[18px]' : 'left-0.5'}`} />
                               </span>
                             </span>
-                            <span className="mt-0.5 block text-[8.5px] text-ink-400">{L('Deposit through Mushak 6.6', 'মূসক ৬.৬-এ জমা')}</span>
+                            <span className="mt-0.5 block text-xs text-ql-ink-subtle">{L('Deposit through Mushak 6.6', 'মূসক ৬.৬-এ জমা')}</span>
                           </button>
                           <button
                             type="button"
@@ -2043,15 +2072,15 @@ export default function W03_PurchasesWithholding() {
                             aria-checked={sd}
                             disabled={isImported}
                             onClick={() => setSd((value) => !value)}
-                            className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${sd && !isImported ? 'border-gold-300 bg-gold-50' : 'border-line bg-surface'}`}
+                            className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${sd && !isImported ? 'border-ql-warning/40 bg-ql-warning-soft' : 'border-ql-border bg-ql-surface'}`}
                           >
                             <span className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-semibold text-ink-800">{L('Supplementary duty', 'সম্পূরক শুল্ক')}</span>
-                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${sd && !isImported ? 'bg-gold-500' : 'bg-ink-300'}`}>
-                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${sd && !isImported ? 'left-[18px]' : 'left-0.5'}`} />
+                              <span className="text-xs font-semibold text-ql-ink">{L('Supplementary duty', 'সম্পূরক শুল্ক')}</span>
+                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${sd && !isImported ? 'bg-ql-warning' : 'bg-ql-border-strong'}`}>
+                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-ql-surface shadow-sm transition-all ${sd && !isImported ? 'left-[18px]' : 'left-0.5'}`} />
                               </span>
                             </span>
-                            <span className="mt-0.5 block text-[8.5px] text-ink-400">{L('Second Schedule 20%', 'দ্বিতীয় তফসিল ২০%')}</span>
+                            <span className="mt-0.5 block text-xs text-ql-ink-subtle">{L('Second Schedule 20%', 'দ্বিতীয় তফসিল ২০%')}</span>
                           </button>
                           <button
                             type="button"
@@ -2059,24 +2088,24 @@ export default function W03_PurchasesWithholding() {
                             aria-checked={challanHeld}
                             disabled={!isImported}
                             onClick={() => setChallanHeld((value) => !value)}
-                            className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${challanHeld && isImported ? 'border-emerald-300 bg-emerald-50' : 'border-line bg-surface'}`}
+                            className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${challanHeld && isImported ? 'border-ql-success/40 bg-ql-success-soft' : 'border-ql-border bg-ql-surface'}`}
                           >
                             <span className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-semibold text-ink-800">{L('RC challan held', 'আরসি চালান সংরক্ষিত')}</span>
-                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${challanHeld && isImported ? 'bg-emerald-500' : 'bg-ink-300'}`}>
-                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${challanHeld && isImported ? 'left-[18px]' : 'left-0.5'}`} />
+                              <span className="text-xs font-semibold text-ql-ink">{L('RC challan held', 'আরসি চালান সংরক্ষিত')}</span>
+                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${challanHeld && isImported ? 'bg-ql-success' : 'bg-ql-border-strong'}`}>
+                                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-ql-surface shadow-sm transition-all ${challanHeld && isImported ? 'left-[18px]' : 'left-0.5'}`} />
                               </span>
                             </span>
-                            <span className="mt-0.5 block text-[8.5px] text-ink-400">{L('Reverse-charge evidence', 'রিভার্স-চার্জ প্রমাণ')}</span>
+                            <span className="mt-0.5 block text-xs text-ql-ink-subtle">{L('Reverse-charge evidence', 'রিভার্স-চার্জ প্রমাণ')}</span>
                           </button>
                         </div>
 
                         {cashRisk ? (
-                          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5">
-                            <p className="flex items-center gap-1.5 text-[10.5px] font-semibold text-rose-700">
+                          <div className="rounded-xl border border-ql-danger/30 bg-ql-danger-soft px-3 py-2.5">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-danger">
                               <ShieldAlert size={13} /> {L('Section 46 cash-payment input VAT disallowance', 'ধারা ৪৬ নগদ পরিশোধ ইনপুট ভ্যাট বাতিল')}
                             </p>
-                            <p className="mt-0.5 text-[9.5px] text-rose-700">
+                            <p className="mt-0.5 text-xs text-ql-danger">
                               {L('Cash payment', 'নগদ পরিশোধ')} {money(decision.gross_poisha)} {L('exceeds the cap', 'সীমা ছাড়িয়েছে')} {money(cashLimit)}. {L('Unclaimable input VAT', 'অদাবিযোগ্য ইনপুট ভ্যাট')}:{' '}
                               <span className="font-money font-semibold">{money(decision.input_credit.disallowed_poisha)}</span> — {L('capitalised into cost.', 'ব্যয়ে মূলধনায়িত।')}
                             </p>
@@ -2085,89 +2114,89 @@ export default function W03_PurchasesWithholding() {
                       </>
                     ) : activeDoc ? (
                       <>
-                        <div className="rounded-2xl border border-line bg-surface p-3.5">
+                        <div className="rounded-2xl border border-ql-border bg-ql-surface p-3.5">
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-ink-400">{L('Supplier', 'সরবরাহকারী')}</p>
-                              <p className="mt-0.5 truncate text-[13px] font-semibold text-ink-900">{activeDoc.party_name_en}</p>
-                              <p className={`font-mono text-[9.5px] ${activeDoc.party_tin ? 'text-ink-400' : 'font-semibold text-rose-600'}`}>
+                              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ql-ink-subtle">{L('Supplier', 'সরবরাহকারী')}</p>
+                              <p className="mt-0.5 truncate text-[13px] font-semibold text-ql-ink">{activeDoc.party_name_en}</p>
+                              <p className={`font-mono text-xs ${activeDoc.party_tin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
                                 {L('BIN', 'বিআইএন')} {activeDoc.party_bin ?? '—'} · {L('e-TIN', 'ই-টিআইএন')} {activeDoc.party_tin ?? L('missing', 'নেই')}
                               </p>
                             </div>
                             <div className="text-right">
-                              <p className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-ink-400">{L('Gross payable', 'মোট প্রদেয়')}</p>
-                              <p className="font-money text-[15px] font-semibold text-ink-900">{money(activeDoc.gross_poisha)}</p>
-                              <p className="text-[9px] text-ink-400">
+                              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ql-ink-subtle">{L('Gross payable', 'মোট প্রদেয়')}</p>
+                              <p className="font-money text-[15px] font-semibold text-ql-ink">{money(activeDoc.gross_poisha)}</p>
+                              <p className="text-xs text-ql-ink-subtle">
                                 {L('Net to supplier', 'সরবরাহকারীকে নিট')} {money(activeDoc.net_payable_poisha)}
                               </p>
                             </div>
                           </div>
-                          <dl className="mt-2.5 grid gap-1.5 text-[10px] sm:grid-cols-2">
+                          <dl className="mt-2.5 grid gap-1.5 text-xs sm:grid-cols-2">
                             <div className="flex justify-between gap-2">
-                              <dt className="text-ink-400">{L('Bill date', 'বিলের তারিখ')}</dt>
-                              <dd className="text-ink-700">{formatDate(activeDoc.doc_date, locale)}</dd>
+                              <dt className="text-ql-ink-subtle">{L('Bill date', 'বিলের তারিখ')}</dt>
+                              <dd className="text-ql-ink-muted">{formatDate(activeDoc.doc_date, locale)}</dd>
                             </div>
                             <div className="flex justify-between gap-2">
-                              <dt className="text-ink-400">{L('Payment', 'পরিশোধ')}</dt>
-                              <dd className="text-ink-700">{activeDoc.payment_method} · {activeDoc.payment_channel ?? '—'}</dd>
+                              <dt className="text-ql-ink-subtle">{L('Payment', 'পরিশোধ')}</dt>
+                              <dd className="text-ql-ink-muted">{activeDoc.payment_method} · {activeDoc.payment_channel ?? '—'}</dd>
                             </div>
                             <div className="flex justify-between gap-2 sm:col-span-2">
-                              <dt className="text-ink-400">{L('Narration', 'বিবরণ')}</dt>
-                              <dd className="max-w-[70%] truncate text-right text-ink-700">{activeDoc.narration_en}</dd>
+                              <dt className="text-ql-ink-subtle">{L('Narration', 'বিবরণ')}</dt>
+                              <dd className="max-w-[70%] truncate text-right text-ql-ink-muted">{activeDoc.narration_en}</dd>
                             </div>
                           </dl>
                         </div>
 
                         {threeWayRelevant ? (
-                          <section className="rounded-2xl border border-line bg-surface">
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-surface-2/60 px-3 py-2">
-                              <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+                          <section className="rounded-2xl border border-ql-border bg-ql-surface">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border/70 bg-ql-surface-muted px-3 py-2">
+                              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-muted">
                                 <ClipboardCheck size={12} /> {L('3-Way Match verification', 'থ্রি-ওয়ে ম্যাচ যাচাই')}
                               </p>
-                              <span className={`ql-badge !text-[9px] ${threeWayOk ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                              <span className={`ql-badge !text-xs ${threeWayOk ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                                 {threeWayOk ? L('PO = GRN = Bill', 'পিও = জিআরএন = বিল') : L('Variance', 'ভ্যারিয়েন্স')}
                               </span>
                             </div>
                             <div className="grid gap-2 p-3 sm:grid-cols-3">
                               {[
-                                { id: 'PO', label: L('Purchase order', 'ক্রয় অর্ডার'), qty: activePoQty, hint: L('Agreed quantity', 'সম্মত পরিমাণ'), tone: 'border-ink-200 bg-ink-50' },
-                                { id: 'GRN', label: L('Goods receipt', 'মাল গ্রহণ'), qty: activeGrnQty, hint: L('Actually received', 'প্রকৃতপক্ষে গৃহীত'), tone: 'border-indigo-200 bg-indigo-50' },
-                                { id: 'BILL', label: L('Vendor bill', 'সরবরাহকারী বিল'), qty: billQty, hint: L('Billed quantity', 'বিলকৃত পরিমাণ'), tone: 'border-vault-200 bg-vault-50' },
+                                { id: 'PO', label: L('Purchase order', 'ক্রয় অর্ডার'), qty: activePoQty, hint: L('Agreed quantity', 'সম্মত পরিমাণ'), tone: 'border-ql-border bg-ql-surface-muted' },
+                                { id: 'GRN', label: L('Goods receipt', 'মাল গ্রহণ'), qty: activeGrnQty, hint: L('Actually received', 'প্রকৃতপক্ষে গৃহীত'), tone: 'border-ql-info/30 bg-ql-info-soft' },
+                                { id: 'BILL', label: L('Vendor bill', 'সরবরাহকারী বিল'), qty: billQty, hint: L('Billed quantity', 'বিলকৃত পরিমাণ'), tone: 'border-ql-brand/30 bg-ql-brand-soft' },
                               ].map((cell) => (
                                 <div key={cell.id} className={`rounded-xl border px-2.5 py-2 ${cell.tone}`}>
-                                  <p className="text-[8.5px] font-bold uppercase tracking-[0.12em] text-ink-500">{cell.id}</p>
-                                  <p className="mt-0.5 font-money text-[15px] font-semibold text-ink-900">{cell.qty}</p>
-                                  <p className="text-[8.5px] text-ink-400">{cell.hint}</p>
+                                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-ql-ink-muted">{cell.id}</p>
+                                  <p className="mt-0.5 font-money text-[15px] font-semibold text-ql-ink">{cell.qty}</p>
+                                  <p className="text-xs text-ql-ink-subtle">{cell.hint}</p>
                                 </div>
                               ))}
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 border-t border-line/70 px-3 py-2">
-                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${qtyMatch ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-rose-200'}`}>
+                            <div className="flex flex-wrap items-center gap-2 border-t border-ql-border/70 px-3 py-2">
+                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset ${qtyMatch ? 'bg-ql-success-soft text-ql-success ring-ql-success/25' : 'bg-ql-danger-soft text-ql-danger ring-ql-danger/25'}`}>
                                 {qtyMatch ? <CheckCheck size={10} /> : <FileWarning size={10} />} {L('Bill qty ≤ GRN qty ≤ PO qty', 'বিল ≤ জিআরএন ≤ পিও')}
                               </span>
-                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold ring-1 ring-inset ${priceMatch ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-rose-200'}`}>
+                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset ${priceMatch ? 'bg-ql-success-soft text-ql-success ring-ql-success/25' : 'bg-ql-danger-soft text-ql-danger ring-ql-danger/25'}`}>
                                 {priceMatch ? <CheckCheck size={10} /> : <FileWarning size={10} />} {L('Bill price ≤ PO price', 'বিল মূল্য ≤ পিও মূল্য')}
                               </span>
                               {priceVariance > 0n ? (
-                                <span className="text-[9px] font-semibold text-rose-600">
+                                <span className="text-xs font-semibold text-ql-danger">
                                   {L('Price variance', 'মূল্য ভ্যারিয়েন্স')} {money(priceVariance)}
                                 </span>
                               ) : null}
                             </div>
                             {mode === 'review' && activeStage === 'GRN_RECEIVED' && activeEntry ? (
-                              <div className="flex flex-wrap items-center gap-2 border-t border-line/70 bg-surface-2/40 px-3 py-2">
-                                <label className="flex items-center gap-1.5 text-[9.5px] font-semibold text-ink-500">
+                              <div className="flex flex-wrap items-center gap-2 border-t border-ql-border/70 bg-ql-surface-muted/70 px-3 py-2">
+                                <label className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink-muted">
                                   {L('Received qty (GRN)', 'গৃহীত পরিমাণ (জিআরএন)')}
                                   <input
                                     type="number"
                                     min={0}
                                     step={1}
-                                    className="ql-input w-20 !py-1 text-right font-money text-[11px]"
+                                    className="ql-input w-20 !py-1 text-right font-money text-xs"
                                     value={activeEntry.grnQty}
                                     onChange={(event) => updateGrnQty(activeEntry, Number(event.target.value) || 0)}
                                   />
                                 </label>
-                                <span className="text-[9px] text-ink-400">
+                                <span className="text-xs text-ql-ink-subtle">
                                   {L('A GRN below the billed quantity blocks posting until a CONTROLLER overrides.', 'বিলকৃত পরিমাণের কম জিআরএন পোস্টিং আটকায়, কন্ট্রোলার ওভাররাইড না করা পর্যন্ত।')}
                                 </span>
                               </div>
@@ -2176,32 +2205,32 @@ export default function W03_PurchasesWithholding() {
                         ) : null}
 
                         {activeStage === 'PURCHASE_ORDER' ? (
-                          <div className="rounded-xl border border-line bg-surface-2/50 px-3 py-2.5">
-                            <p className="flex items-center gap-1.5 text-[10.5px] font-semibold text-ink-700">
+                          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/50 px-3 py-2.5">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink-muted">
                               <FileText size={13} /> {L('PO commitment — no stock or GL impact yet', 'পিও অঙ্গীকার — এখনো স্টক বা জিএল প্রভাব নেই')}
                             </p>
-                            <p className="mt-0.5 text-[9.5px] leading-relaxed text-ink-500">
+                            <p className="mt-0.5 text-xs leading-relaxed text-ql-ink-muted">
                               {L('Receiving the GRN carries the agreed quantity and price into the 3-way match. The bill posting applies the weighted-average receipt and the AP journal.', 'জিআরএন গ্রহণে সম্মত পরিমাণ ও মূল্য থ্রি-ওয়ে ম্যাচে যায়। বিল পোস্টিং ওয়েটেড-এভারেজ গ্রহণ ও এপি খতিয়ান প্রয়োগ করে।')}
                             </p>
                           </div>
                         ) : null}
 
                         {mode === 'settle' && activeDoc ? (
-                          <div className="rounded-xl border border-line bg-surface">
-                            <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-surface-2/60 px-3 py-2">
-                              <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+                          <div className="rounded-xl border border-ql-border bg-ql-surface">
+                            <div className="flex items-center justify-between gap-2 border-b border-ql-border/70 bg-ql-surface-muted px-3 py-2">
+                              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-muted">
                                 <Split size={12} /> {L('Payment split preview', 'পরিশোধ বিভাজন প্রাকদর্শন')}
                               </p>
-                              <span className="ql-badge ql-badge-neutral !text-[9px]">{activeBankCode}</span>
+                              <span className="ql-badge ql-badge-neutral !text-xs">{activeBankCode}</span>
                             </div>
-                            <dl className="space-y-1 px-3 py-2.5 text-[10.5px]">
+                            <dl className="space-y-1 px-3 py-2.5 text-xs">
                               <Metric label={`Dr 2110 ${L('Trade payable', 'বাণিজ্যিক প্রদেয়')}`} value={money(activeDoc.gross_poisha)} />
-                              {activeDoc.vds_poisha > 0n ? <Metric label={`Cr 2130 ${L('VDS withheld', 'ভিডিএস কর্তিত')}`} value={money(activeDoc.vds_poisha)} tone="violet" /> : null}
+                              {activeDoc.vds_poisha > 0n ? <Metric label={`Cr 2130 ${L('VDS withheld', 'ভিডিএস কর্তিত')}`} value={money(activeDoc.vds_poisha)} tone="accent" /> : null}
                               {activeDoc.tds_poisha > 0n ? <Metric label={`Cr 2140 ${L('TDS withheld', 'টিডিএস কর্তিত')}`} value={money(activeDoc.tds_poisha)} tone="gold" /> : null}
                               <Metric label={`Cr ${activeBankCode} ${L('Paid to supplier', 'সরবরাহকারীকে প্রদত্ত')}`} value={money(activeDoc.net_payable_poisha)} tone="emerald" />
                             </dl>
                             {activePaymentJournal ? (
-                              <p className="border-t border-line/70 px-3 py-2 text-[9.5px] text-emerald-700">
+                              <p className="border-t border-ql-border/70 px-3 py-2 text-xs text-ql-success">
                                 {L('Payment already posted', 'পরিশোধ ইতিমধ্যে পোস্টেড')} · {activePaymentJournal.journal_number}
                               </p>
                             ) : null}
@@ -2210,10 +2239,10 @@ export default function W03_PurchasesWithholding() {
 
                         {activeStage === 'SETTLED' && activeDoc ? (
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-                            <p className="flex items-center gap-1.5 text-[10.5px] font-semibold text-emerald-800">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                               <CircleCheck size={13} /> {L('Supplier paid, VDS/TDS withheld', 'সরবরাহকারী পরিশোধিত, ভিডিএস/টিডিএস কর্তিত')}
                             </p>
-                            <p className="mt-0.5 text-[9.5px] text-emerald-700">
+                            <p className="mt-0.5 text-xs text-ql-success">
                               {activePaymentJournal ? `${activePaymentJournal.journal_number} · ${formatDate(activePaymentJournal.posting_date, locale)}` : `${L('Settled', 'নিষ্পত্তি')} ${formatDate(activeDoc.doc_date, locale)}`}
                               {activeDoc.vds_poisha > 0n ? ` · ${L('VDS 6.6', 'ভিডিএস ৬.৬')} ${money(activeDoc.vds_poisha)}` : ''}
                               {activeDoc.tds_poisha > 0n ? ` · ${L('TDS', 'টিডিএস')} ${money(activeDoc.tds_poisha)}` : ''}
@@ -2235,133 +2264,133 @@ export default function W03_PurchasesWithholding() {
                     />
 
                     {mode === 'create' ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/40 px-3 py-2 text-[10px]">
-                        <span className="flex items-center gap-1.5 text-ink-500">
-                          <Sparkles size={12} /> {L('Projected weighted-average receipt', 'প্রাক্কলিত ওয়েটেড-এভারেজ গ্রহণ')}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ql-border bg-ql-surface-muted/70 px-3 py-2 text-xs">
+                        <span className="flex items-center gap-1.5 text-ql-ink-muted">
+                          <Boxes size={13} className="text-ql-brand" /> {L('Projected weighted-average receipt', 'প্রাক্কলিত ওয়েটেড-এভারেজ গ্রহণ')}
                           {projectedStockItem ? (
-                            <span className="font-money font-semibold text-ink-800">
+                            <span className="font-money font-semibold text-ql-ink">
                               {activeStockItem?.qty_on_hand ?? 0} → {projectedStockItem.qty_on_hand ?? 0}
                             </span>
                           ) : (
-                            <span className="font-semibold text-ink-500">{L('No stock impact', 'স্টক প্রভাব নেই')}</span>
+                            <span className="font-semibold text-ql-ink-muted">{L('No stock impact', 'স্টক প্রভাব নেই')}</span>
                           )}
                         </span>
-                        <span className="text-ink-400">
-                          {L('Treasury', 'কোষাগার')} <span className="font-money text-gold-700">{money(decision.treasury_payable_poisha)}</span>
+                        <span className="text-ql-ink-subtle">
+                          {L('Treasury', 'কোষাগার')} <span className="font-money text-ql-warning">{money(decision.treasury_payable_poisha)}</span>
                         </span>
                       </div>
                     ) : null}
                   </div>
 
                   {/* RIGHT 35% — tax summary, s.46 check, TDS penalty, payment split */}
-                  <aside className="space-y-3 border-t border-line bg-surface-2/25 p-4 sm:p-5 xl:border-l xl:border-t-0">
-                    <section className="rounded-2xl border border-line bg-surface p-3.5">
+                  <aside className="space-y-3 border-t border-ql-border bg-ql-surface-muted/50 p-4 sm:p-5 xl:border-l xl:border-t-0">
+                    <section className="rounded-2xl border border-ql-border bg-ql-surface p-3.5">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="ql-kicker flex items-center gap-1.5">
+                        <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                           <Split size={12} /> {L('Compact tax summary', 'সংক্ষিপ্ত কর সারাংশ')}
                         </p>
-                        <span className={`ql-badge ${decisionTone} !text-[9px]`}>{activeDecision.decision.replaceAll('_', ' ')}</span>
+                        <span className={`ql-badge ${decisionTone} !text-xs`}>{activeDecision.decision.replaceAll('_', ' ')}</span>
                       </div>
-                      <dl className="mt-2.5 space-y-1.5 text-[10.5px]">
+                      <dl className="mt-2.5 space-y-1.5 text-xs">
                         <Metric label={L('Taxable base', 'করযোগ্য ভিত্তি')} value={money(activeDecision.base_poisha)} />
-                        <Metric label={L('Input VAT', 'ইনপুট ভ্যাট')} value={money(activeDecision.vat_poisha)} tone="indigo" />
+                        <Metric label={L('Input VAT', 'ইনপুট ভ্যাট')} value={money(activeDecision.vat_poisha)} tone="info" />
                         {activeDecision.sd_poisha !== 0n ? <Metric label={L('Supplementary duty', 'সম্পূরক শুল্ক')} value={money(activeDecision.sd_poisha)} tone="gold" /> : null}
                         <Metric label={L('Gross bill', 'মোট বিল')} value={money(activeDecision.gross_poisha)} />
-                        <Metric label={L('VDS withheld', 'ভিডিএস কর্তিত')} value={money(activeDecision.vds_poisha)} tone="violet" />
+                        <Metric label={L('VDS withheld', 'ভিডিএস কর্তিত')} value={money(activeDecision.vds_poisha)} tone="accent" />
                         <Metric label={L('TDS withheld', 'টিডিএস কর্তিত')} value={money(activeDecision.tds_poisha)} tone="gold" />
                         <Metric label={L('Paid to supplier', 'সরবরাহকারীকে প্রদত্ত')} value={money(activeDecision.net_payable_poisha)} tone="emerald" />
                         <Metric label={L('Treasury payable', 'কোষাগারে প্রদেয়')} value={money(activeDecision.treasury_payable_poisha)} />
                       </dl>
-                      <p className="ql-hint mt-2.5 text-[9.5px]">
+                      <p className="ql-hint mt-2.5 text-xs">
                         {L('VAT rate', 'ভ্যাট হার')} {formatPercentBps(activeDecision.vat_bps, 'latin')} · {L('VDS', 'ভিডিএস')}{' '}
                         {formatPercentBps(activeDecision.vds_bps, 'latin')} · {L('TDS', 'টিডিএস')} {formatPercentBps(activeDecision.tds_bps, 'latin')} · {activeDecision.rule_pack_version}
                       </p>
                     </section>
 
-                    <section className="rounded-2xl border border-line bg-surface p-3.5">
+                    <section className="rounded-2xl border border-ql-border bg-ql-surface p-3.5">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="ql-kicker flex items-center gap-1.5">
+                        <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                           <ShieldCheck size={12} /> {L('s.46 input VAT rebate check', 'ধারা ৪৬ ইনপুট ভ্যাট রিবেট যাচাই')}
                         </p>
-                        <span className={`ql-badge !text-[9px] ${inputCredit.eligible ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                        <span className={`ql-badge !text-xs ${inputCredit.eligible ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                           {inputCredit.eligible ? L('Eligible', 'যোগ্য') : L('Disallowed', 'বাতিল')}
                         </span>
                       </div>
                       <dl className="mt-2 grid grid-cols-2 gap-2">
-                        <div className="rounded-lg bg-vault-50 px-2 py-1.5">
-                          <dt className="text-[8.5px] font-semibold uppercase tracking-[0.1em] text-vault-700">{L('Claimable', 'দাবিযোগ্য')}</dt>
-                          <dd className="font-money text-[11px] font-semibold text-vault-900">{money(inputCredit.claimable_poisha)}</dd>
+                        <div className="rounded-lg bg-ql-brand-soft px-2 py-1.5">
+                          <dt className="text-xs font-semibold uppercase tracking-[0.1em] text-ql-brand">{L('Claimable', 'দাবিযোগ্য')}</dt>
+                          <dd className="font-money text-xs font-semibold text-ql-ink">{money(inputCredit.claimable_poisha)}</dd>
                         </div>
-                        <div className="rounded-lg bg-rose-50 px-2 py-1.5">
-                          <dt className="text-[8.5px] font-semibold uppercase tracking-[0.1em] text-rose-700">{L('Disallowed', 'বাতিল')}</dt>
-                          <dd className="font-money text-[11px] font-semibold text-rose-800">{money(inputCredit.disallowed_poisha)}</dd>
+                        <div className="rounded-lg bg-ql-danger-soft px-2 py-1.5">
+                          <dt className="text-xs font-semibold uppercase tracking-[0.1em] text-ql-danger">{L('Disallowed', 'বাতিল')}</dt>
+                          <dd className="font-money text-xs font-semibold text-ql-danger">{money(inputCredit.disallowed_poisha)}</dd>
                         </div>
                       </dl>
                       <ul className="mt-2 space-y-1">
                         {s46Checks.map((check) => (
-                          <li key={check.id} className="flex items-start justify-between gap-2 text-[9.5px]">
+                          <li key={check.id} className="flex items-start justify-between gap-2 text-xs">
                             <span className="flex min-w-0 items-start gap-1.5">
-                              {check.ok ? <CircleCheck size={11} className="mt-0.5 shrink-0 text-emerald-500" /> : <CircleAlert size={11} className="mt-0.5 shrink-0 text-rose-500" />}
-                              <span className={check.ok ? 'text-ink-600' : 'font-semibold text-rose-700'}>{check.label}</span>
+                              {check.ok ? <CircleCheck size={11} className="mt-0.5 shrink-0 text-ql-success" /> : <CircleAlert size={11} className="mt-0.5 shrink-0 text-ql-danger" />}
+                              <span className={check.ok ? 'text-ql-ink-muted' : 'font-semibold text-ql-danger'}>{check.label}</span>
                             </span>
-                            <span className="shrink-0 font-mono text-[8.5px] text-ink-400">{check.detail}</span>
+                            <span className="shrink-0 font-mono text-xs text-ql-ink-subtle">{check.detail}</span>
                           </li>
                         ))}
                       </ul>
                       {inputCredit.reason_labels_en.length > 0 ? (
-                        <p className="mt-2 rounded-lg bg-rose-50 px-2 py-1.5 text-[8.5px] leading-relaxed text-rose-700">
+                        <p className="mt-2 rounded-lg bg-ql-danger-soft px-2 py-1.5 text-xs leading-relaxed text-ql-danger">
                           {isBn ? inputCredit.reason_labels_bn.join(' · ') : inputCredit.reason_labels_en.join(' · ')}
                         </p>
                       ) : null}
                     </section>
 
                     {penaltyActive ? (
-                      <section className={`rounded-2xl border p-3.5 ${penaltyDelta > 0n ? 'border-rose-200 bg-rose-50/70' : 'border-amber-200 bg-amber-50/70'}`}>
+                      <section className={`rounded-2xl border p-3.5 ${penaltyDelta > 0n ? 'border-ql-danger/30 bg-ql-danger-soft' : 'border-ql-warning/30 bg-ql-warning-soft'}`}>
                         <div className="flex items-center justify-between gap-2">
-                          <p className={`ql-kicker flex items-center gap-1.5 ${penaltyDelta > 0n ? 'text-rose-700' : 'text-amber-700'}`}>
+                          <p className={`text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5 ${penaltyDelta > 0n ? 'text-ql-danger' : 'text-ql-warning'}`}>
                             <FileWarning size={12} /> {L('Missing e-TIN · +50% TDS', 'ই-টিআইএন নেই · +৫০% টিডিএস')}
                           </p>
-                          <span className="ql-badge ql-badge-danger !text-[9px]">{L('Penalty', 'জরিমানা')}</span>
+                          <span className="ql-badge ql-badge-danger !text-xs">{L('Penalty', 'জরিমানা')}</span>
                         </div>
-                        <p className="mt-1.5 text-[10px] leading-relaxed text-ink-600">
+                        <p className="mt-1.5 text-xs leading-relaxed text-ql-ink-muted">
                           {L('Without a valid 12-digit e-TIN the TDS rate is upscaled by 50%.', 'বৈধ ১২-সংখ্যার ই-টিআইএন ছাড়া টিডিএস হার ৫০% বৃদ্ধি পায়।')}
                         </p>
-                        <div className="mt-2 flex items-baseline gap-2 font-money text-[11px]">
-                          <span className="text-ink-400 line-through">{formatPercentBps(activeTdsWithoutPenalty.tds_bps, 'latin')}</span>
-                          <ArrowRight size={11} className="text-ink-300" />
-                          <span className="font-semibold text-rose-700">{formatPercentBps(activeDecision.tds_bps, 'latin')}</span>
-                          <span className="ml-auto font-semibold text-ink-900">{money(activeDecision.tds_poisha)}</span>
+                        <div className="mt-2 flex items-baseline gap-2 font-money text-xs">
+                          <span className="text-ql-ink-subtle line-through">{formatPercentBps(activeTdsWithoutPenalty.tds_bps, 'latin')}</span>
+                          <ArrowRight size={11} className="text-ql-ink-subtle" />
+                          <span className="font-semibold text-ql-danger">{formatPercentBps(activeDecision.tds_bps, 'latin')}</span>
+                          <span className="ml-auto font-semibold text-ql-ink">{money(activeDecision.tds_poisha)}</span>
                         </div>
                         {penaltyDelta > 0n ? (
-                          <p className="mt-1 text-[9px] font-semibold text-rose-700">
+                          <p className="mt-1 text-xs font-semibold text-ql-danger">
                             {L('Extra withholding', 'অতিরিক্ত কর্তন')} +{money(penaltyDelta)}
                           </p>
                         ) : (
-                          <p className="mt-1 text-[9px] text-amber-700">{L('Supplier master has no e-TIN — obtain it before payment to release the penalty.', 'সরবরাহকারী মাস্টারে ই-টিআইএন নেই — জরিমানা এড়াতে পরিশোধের আগে সংগ্রহ করুন।')}</p>
+                          <p className="mt-1 text-xs text-ql-warning">{L('Supplier master has no e-TIN — obtain it before payment to release the penalty.', 'সরবরাহকারী মাস্টারে ই-টিআইএন নেই — জরিমানা এড়াতে পরিশোধের আগে সংগ্রহ করুন।')}</p>
                         )}
                       </section>
                     ) : null}
 
-                    <section className="rounded-2xl border border-line bg-surface p-3.5">
-                      <p className="ql-kicker flex items-center gap-1.5">
+                    <section className="rounded-2xl border border-ql-border bg-ql-surface p-3.5">
+                      <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                         <HandCoins size={12} /> {L('Payment split at settlement', 'নিষ্পত্তিতে পরিশোধ বিভাজন')}
                       </p>
-                      <dl className="mt-2 space-y-1.5 text-[10px]">
+                      <dl className="mt-2 space-y-1.5 text-xs">
                         <Metric label={`Dr 2110 ${L('Payable', 'প্রদেয়')}`} value={money(activeDecision.gross_poisha)} />
-                        {activeDecision.vds_poisha > 0n ? <Metric label={`Cr 2130 ${L('VDS', 'ভিডিএস')}`} value={money(activeDecision.vds_poisha)} tone="violet" /> : null}
+                        {activeDecision.vds_poisha > 0n ? <Metric label={`Cr 2130 ${L('VDS', 'ভিডিএস')}`} value={money(activeDecision.vds_poisha)} tone="accent" /> : null}
                         {activeDecision.tds_poisha > 0n ? <Metric label={`Cr 2140 ${L('TDS', 'টিডিএস')}`} value={money(activeDecision.tds_poisha)} tone="gold" /> : null}
                         <Metric label={`Cr ${activeBankCode} ${L('Supplier', 'সরবরাহকারী')}`} value={money(activeDecision.net_payable_poisha)} tone="emerald" />
                       </dl>
-                      <p className="ql-hint mt-2 text-[9px]">
+                      <p className="ql-hint mt-2 text-xs">
                         {L('Credits to 2130/2140 become pending Mushak 6.6 and TDS treasury challans in Workspace 04.', '২১৩০/২১৪০ ক্রেডিট ওয়ার্কস্পেস ০৪-এ অপেক্ষমাণ মূসক ৬.৬ ও টিডিএস ট্রেজারি চালান হয়।')}
                       </p>
                     </section>
 
-                    <section className="rounded-2xl border border-line bg-surface p-3.5">
-                      <p className="ql-kicker flex items-center gap-1.5">
+                    <section className="rounded-2xl border border-ql-border bg-ql-surface p-3.5">
+                      <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                         <Warehouse size={12} /> {L('Weighted-average receipt', 'ওয়েটেড-এভারেজ গ্রহণ')}
                       </p>
-                      <dl className="mt-2 space-y-1.5 text-[10px]">
+                      <dl className="mt-2 space-y-1.5 text-xs">
                         <Metric
                           label={L('On hand', 'স্টকে')}
                           value={`${activeStockItem?.qty_on_hand ?? 0} → ${projectedStockItem?.qty_on_hand ?? activeStockItem?.qty_on_hand ?? 0}`}
@@ -2369,27 +2398,27 @@ export default function W03_PurchasesWithholding() {
                         <Metric
                           label={L('Unit cost', 'একক ব্যয়')}
                           value={`${money(activeStockItem?.unit_cost_poisha ?? 0n, { symbol: false })} → ${money(projectedStockItem?.unit_cost_poisha ?? activeStockItem?.unit_cost_poisha ?? 0n, { symbol: false })}`}
-                          tone="indigo"
+                          tone="info"
                         />
                         <Metric label={L('Received qty', 'গৃহীত পরিমাণ')} value={String(activeReceipt.total_received_qty)} />
                       </dl>
-                      <p className="ql-hint mt-2 text-[9px]">
+                      <p className="ql-hint mt-2 text-xs">
                         {L('Disallowed s.46 VAT is capitalised into the per-unit cost before the weighted average is struck.', 'বাতিল ধারা ৪৬ ভ্যাট ওয়েটেড এভারেজের আগে একক ব্যয়ে মূলধনায়িত হয়।')}
                       </p>
                     </section>
 
-                    <details className="group rounded-2xl border border-line bg-surface p-3.5">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[10.5px] font-semibold text-ink-700">
+                    <details className="group rounded-2xl border border-ql-border bg-ql-surface p-3.5">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-ql-ink-muted">
                         <span className="flex items-center gap-1.5">
                           <FileText size={12} /> {L('Tax rules & journal preview', 'কর নিয়ম ও খতিয়ান প্রাকদর্শন')}
                         </span>
-                        <ChevronRight size={13} className="text-ink-400 transition group-open:rotate-90" />
+                        <ChevronRight size={13} className="text-ql-ink-subtle transition group-open:rotate-90" />
                       </summary>
                       <div className="mt-2.5 space-y-2">
-                        <ul className="space-y-1 text-[9.5px] leading-relaxed text-ink-500">
+                        <ul className="space-y-1 text-xs leading-relaxed text-ql-ink-muted">
                           {activeDecision.explanations_en.slice(0, 3).map((explanation) => (
                             <li key={explanation} className="flex gap-1.5">
-                              <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-vault-400" />
+                              <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-ql-brand/60" />
                               <span>{isBn ? activeDecision.explanations_bn[activeDecision.explanations_en.indexOf(explanation)] ?? explanation : explanation}</span>
                             </li>
                           ))}
@@ -2397,14 +2426,14 @@ export default function W03_PurchasesWithholding() {
                         <div className="space-y-2">
                           {journalPreview.groups.map((group) => (
                             <div key={group.id}>
-                              <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-400">{isBn ? group.title_bn : group.title_en}</p>
+                              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-subtle">{isBn ? group.title_bn : group.title_en}</p>
                               <div className="mt-1 space-y-0.5">
                                 {group.lines.map((line) => (
-                                  <div key={`${group.id}-${line.line_no}`} className="flex items-baseline justify-between gap-2 rounded bg-surface-2 px-1.5 py-1 font-mono text-[8.5px]">
-                                    <span className="truncate text-ink-600">
+                                  <div key={`${group.id}-${line.line_no}`} className="flex items-baseline justify-between gap-2 rounded bg-ql-surface-muted px-1.5 py-1 font-mono text-xs">
+                                    <span className="truncate text-ql-ink-muted">
                                       {line.account_code} {line.account_name_en}
                                     </span>
-                                    <span className={`shrink-0 ${line.debit_poisha > 0n ? 'text-emerald-700' : 'text-rose-600'}`}>
+                                    <span className={`shrink-0 ${line.debit_poisha > 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
                                       {line.debit_poisha > 0n ? `Dr ${money(line.debit_poisha, { symbol: false })}` : `Cr ${money(line.credit_poisha, { symbol: false })}`}
                                     </span>
                                   </div>
@@ -2416,35 +2445,35 @@ export default function W03_PurchasesWithholding() {
                       </div>
                     </details>
 
-                    <section className="rounded-2xl border border-line bg-surface p-3.5">
-                      <p className="ql-kicker flex items-center gap-1.5">
+                    <section className="rounded-2xl border border-ql-border bg-ql-surface p-3.5">
+                      <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                         <ShieldCheck size={12} /> {L('Controls', 'নিয়ন্ত্রণ')}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-1">
-                        <span className={`ql-badge !text-[9px] ${canDraft ? 'ql-badge-success' : 'ql-badge-neutral'}`}>CREATE_COMMERCIAL_DRAFT</span>
-                        <span className={`ql-badge !text-[9px] ${canStock ? 'ql-badge-success' : 'ql-badge-neutral'}`}>DISPATCH_OR_RECEIVE</span>
-                        <span className={`ql-badge !text-[9px] ${canPost ? 'ql-badge-success' : 'ql-badge-neutral'}`}>POST_TO_GL</span>
-                        <span className={`ql-badge !text-[9px] ${canOverride ? 'ql-badge-success' : 'ql-badge-neutral'}`}>OVERRIDE_3WAY</span>
+                        <span className={`ql-badge !text-xs ${canDraft ? 'ql-badge-success' : 'ql-badge-neutral'}`}>CREATE_COMMERCIAL_DRAFT</span>
+                        <span className={`ql-badge !text-xs ${canStock ? 'ql-badge-success' : 'ql-badge-neutral'}`}>DISPATCH_OR_RECEIVE</span>
+                        <span className={`ql-badge !text-xs ${canPost ? 'ql-badge-success' : 'ql-badge-neutral'}`}>POST_TO_GL</span>
+                        <span className={`ql-badge !text-xs ${canOverride ? 'ql-badge-success' : 'ql-badge-neutral'}`}>OVERRIDE_3WAY</span>
                       </div>
                     </section>
                   </aside>
                 </div>
 
-                <footer className="shrink-0 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur sm:px-5">
+                <footer className="shrink-0 border-t border-ql-border bg-ql-surface px-4 py-3 sm:px-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       {feedback ? (
-                        <div className={`flex items-start gap-1.5 text-[10px] font-semibold ${feedback.tone === 'success' ? 'text-emerald-700' : feedback.tone === 'error' ? 'text-rose-700' : 'text-vault-700'}`}>
-                          {feedback.tone === 'success' ? <CircleCheck size={12} className="mt-0.5 shrink-0" /> : feedback.tone === 'error' ? <ShieldAlert size={12} className="mt-0.5 shrink-0" /> : <Sparkles size={12} className="mt-0.5 shrink-0" />}
+                        <div className={`flex items-start gap-1.5 text-xs font-semibold ${feedback.tone === 'success' ? 'text-ql-success' : feedback.tone === 'error' ? 'text-ql-danger' : 'text-ql-brand'}`}>
+                          {feedback.tone === 'success' ? <CircleCheck size={12} className="mt-0.5 shrink-0" /> : feedback.tone === 'error' ? <ShieldAlert size={12} className="mt-0.5 shrink-0" /> : <CircleCheck size={13} className="mt-0.5 shrink-0" />}
                           <span className="truncate">{feedback.text}</span>
                         </div>
                       ) : (
-                        <p className="text-[9.5px] text-ink-400">
+                        <p className="text-xs text-ql-ink-subtle">
                           {L('Signed in as', 'সাইন ইন')} {currentUser.full_name} · {currentUser.role}
                           {isAuditor ? ` · ${L('Read-Only Auditor Mode', 'শুধুমাত্র পাঠযোগ্য অডিটর মোড')}` : ''}
                         </p>
                       )}
-                      <p className="text-[9.5px] text-ink-400">
+                      <p className="text-xs text-ql-ink-subtle">
                         {L(
                           'Role-checked footer — GRN needs DISPATCH_OR_RECEIVE_STOCK; bill and payment need POST_TO_GL; variance overrides need OVERRIDE_3WAY_VARIANCE.',
                           'ভূমিকা-যাচাইকৃত ফুটার — জিআরএনে DISPATCH_OR_RECEIVE_STOCK; বিল ও পরিশোধে POST_TO_GL; ভ্যারিয়েন্স ওভাররাইডে OVERRIDE_3WAY_VARIANCE।',
@@ -2452,17 +2481,17 @@ export default function W03_PurchasesWithholding() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      <button type="button" className="ql-btn ql-btn-ghost !py-1.5 !text-[10.5px]" onClick={closeWorkbench}>
+                      <button type="button" className="ql-btn ql-btn-ghost !py-1.5 !text-xs" onClick={closeWorkbench}>
                         {L('Close', 'বন্ধ')}
                       </button>
                       {mode === 'create' ? (
                         <>
-                          <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-[10.5px]" onClick={savePurchaseOrder} disabled={!canDraft} title={isAuditor ? 'Read-Only Auditor Mode' : undefined}>
+                          <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-xs" onClick={savePurchaseOrder} disabled={!canDraft} title={isAuditor ? 'Read-Only Auditor Mode' : undefined}>
                             <FileText size={13} /> {L('Save as Purchase Order', 'ক্রয় অর্ডার হিসেবে সংরক্ষণ')}
                           </button>
                           <button
                             type="button"
-                            className="ql-btn ql-btn-primary !py-1.5 !text-[10.5px]"
+                            className="ql-btn ql-btn-primary !py-1.5 !text-xs"
                             onClick={() => postBill(false)}
                             disabled={!canPost}
                             title={isAuditor ? 'Read-Only Auditor Mode' : !canPost ? 'POST_TO_GL required' : undefined}
@@ -2474,7 +2503,7 @@ export default function W03_PurchasesWithholding() {
                       {mode === 'review' && activeEntry ? (
                         <button
                           type="button"
-                          className="ql-btn ql-btn-primary !py-1.5 !text-[10.5px]"
+                          className="ql-btn ql-btn-primary !py-1.5 !text-xs"
                           onClick={() => advanceEntry(activeEntry)}
                           disabled={activeStage === 'PURCHASE_ORDER' ? !canStock : !canPost || (!entryMatchOk(activeEntry) && !canOverride)}
                           title={isAuditor ? 'Read-Only Auditor Mode' : !canPost && activeStage !== 'PURCHASE_ORDER' ? 'POST_TO_GL required' : undefined}
@@ -2493,12 +2522,12 @@ export default function W03_PurchasesWithholding() {
                       ) : null}
                       {mode === 'settle' && activeDoc ? (
                         <>
-                          <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-[10.5px]" onClick={() => openLens(activeDoc)}>
+                          <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-xs" onClick={() => openLens(activeDoc)}>
                             <Eye size={13} /> {L('Ledger Lens', 'লেজার লেন্স')}
                           </button>
                           <button
                             type="button"
-                            className="ql-btn ql-btn-primary !py-1.5 !text-[10.5px]"
+                            className="ql-btn ql-btn-primary !py-1.5 !text-xs"
                             onClick={() => paySupplier(activeDoc)}
                             disabled={!canPost || Boolean(activePaymentJournal)}
                             title={isAuditor ? 'Read-Only Auditor Mode' : !canPost ? 'POST_TO_GL required' : undefined}
@@ -2509,17 +2538,17 @@ export default function W03_PurchasesWithholding() {
                       ) : null}
                       {mode === 'view' && activeDoc ? (
                         <>
-                          <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-[10.5px]" onClick={() => setPrintReturnOpen(true)}>
+                          <button type="button" className="ql-btn ql-btn-secondary !py-1.5 !text-xs" onClick={() => setPrintReturnOpen(true)}>
                             <Printer size={13} /> {L('Print A4 9.1', 'এ৪ ৯.১ প্রিন্ট')}
                           </button>
                           {activeDoc.status !== 'DRAFT' && canReverse ? (
-                            <button type="button" className="ql-btn ql-btn-ghost !py-1.5 !text-[10.5px] text-rose-600" onClick={() => openLens(activeDoc, 'REVERSAL')}>
+                            <button type="button" className="ql-btn ql-btn-ghost !py-1.5 !text-xs text-ql-danger" onClick={() => openLens(activeDoc, 'REVERSAL')}>
                               <RotateCcw size={13} /> {L('Reverse', 'রিভার্স')}
                             </button>
                           ) : null}
                           <button
                             type="button"
-                            className="ql-btn ql-btn-primary !py-1.5 !text-[10.5px]"
+                            className="ql-btn ql-btn-primary !py-1.5 !text-xs"
                             onClick={() =>
                               setFeedback({
                                 tone: 'info',

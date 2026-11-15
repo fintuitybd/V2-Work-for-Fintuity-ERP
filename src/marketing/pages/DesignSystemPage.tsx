@@ -14,7 +14,7 @@ const colours = [
   { name: 'ql-ink-muted', className: 'bg-ql-ink-muted', note: 'Secondary text' },
   { name: 'ql-brand', className: 'bg-ql-brand', note: 'Primary action / brand' },
   { name: 'ql-brand-soft', className: 'bg-ql-brand-soft', note: 'Brand tint' },
-  { name: 'ql-accent', className: 'bg-ql-accent', note: 'Attention / due dates' },
+  { name: 'ql-accent', className: 'bg-ql-accent', note: '#007A70 · Accessible accent / interactive teal' },
   { name: 'ql-success', className: 'bg-ql-success', note: 'Posted / balanced' },
   { name: 'ql-warning', className: 'bg-ql-warning', note: 'Pending / attention' },
   { name: 'ql-danger', className: 'bg-ql-danger', note: 'Error / overdue' },
@@ -44,8 +44,7 @@ export default function DesignSystemPage() {
     <div className="mkt-container mkt-section">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-2xl">
-          <p className="ql-eyebrow">{t(l('Internal design system', 'অভ্যন্তরীণ ডিজাইন সিস্টেম'))}</p>
-          <h1 className="mkt-h1 mt-4 text-ql-ink">Quiet Ledger</h1>
+          <h1 className="mkt-h1 text-ql-ink">Quiet Ledger</h1>
           <p className="mkt-lead mt-4">
             {t(
               l(
@@ -72,7 +71,7 @@ export default function DesignSystemPage() {
         </div>
       </Section>
 
-      <Section title={t(l('Typography', 'টাইপোগ্রাফি'))} description={t(l('Inter and Noto Sans Bengali are self-hosted. Working text never drops below 12px.', 'ইন্টার ও নোটো সান্স বাংলা স্ব-হোস্টেড। কার্যকরী লেখা ১২ পিক্সেলের নিচে নয়।'))}>
+      <Section title={t(l('Typography', 'টাইপোগ্রাফি'))} description={t(l('Plus Jakarta Sans Variable, Manrope Variable, and Hind Siliguri are configured for UI, Bangla, and tabular lining numerals (zero console fonts). Working text never drops below 12px.', 'Plus Jakarta Sans Variable, Manrope Variable এবং Hind Siliguri ইউআই, বাংলা ও ট্যাবুলার সংখ্যার জন্য নির্ধারিত। কার্যকরী লেখা ১২ পিক্সেলের নিচে নয়।'))}>
         <div className="space-y-5 rounded-ql border border-ql-border bg-ql-surface p-5">
           <div>
             <p className="text-[37px] font-semibold leading-[1.05] tracking-[-0.04em] text-ql-ink">

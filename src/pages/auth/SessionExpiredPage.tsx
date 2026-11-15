@@ -22,11 +22,11 @@ export default function SessionExpiredPage() {
         'For financial data, sessions expire after a period of inactivity or at the absolute session limit. Sign in again to continue.',
         'আর্থিক তথ্যের নিরাপত্তায় নির্দিষ্ট সময় নিষ্ক্রিয় থাকলে বা সর্বোচ্চ সেশন সীমায় পৌঁছালে সেশন শেষ হয়। চালিয়ে যেতে আবার সাইন ইন করুন।',
       )}
-      footer={<Link to="/login" className="font-semibold text-ql-brand hover:underline">{ui.L('Return to sign in', 'সাইন ইনে ফিরে যান')}</Link>}
+      footer={<Link to="/login" className="ql-link font-semibold">{ui.L('Return to sign in', 'সাইন ইনে ফিরে যান')}</Link>}
     >
       <div className="space-y-4">
         <div className="flex items-start gap-3 rounded-ql border border-ql-border bg-ql-surface-muted p-4 text-[13px] leading-relaxed text-ql-ink-muted">
-          <Clock3 size={18} className="mt-0.5 shrink-0 text-ql-brand" />
+          <Clock3 size={18} className="mt-0.5 shrink-0 text-ql-brand" aria-hidden="true" />
           <p>
             {ui.L(
               'Nothing was posted while the session was expired. Any unsaved form data may be lost; reload the page after signing in.',
@@ -35,7 +35,7 @@ export default function SessionExpiredPage() {
           </p>
         </div>
         <Link to={loginUrl} className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]">
-          <LogIn size={16} /> {ui.L('Sign in again', 'আবার সাইন ইন করুন')}
+          <LogIn size={16} aria-hidden="true" /> {ui.L('Sign in again', 'আবার সাইন ইন করুন')}
         </Link>
       </div>
     </AuthLayout>

@@ -4,6 +4,7 @@ import type { PurchaseDocumentStatus, PurchaseDocumentSummary, PurchaseDocumentT
 import { purchaseApi } from '../../purchases/api';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
 import { ColumnPicker, SavedViews, loadVisibleColumns, saveVisibleColumns } from '../tables/TableControls';
 import { EmptyState, SectionCard, docTypeLabel, formatDate, statusChip } from './purchasesUi';
@@ -35,19 +36,20 @@ export function PurchaseListPanel({
   );
   const limit = 25;
   const { locale } = usePreferences();
-  const columnLabels = useMemo<Record<ColumnKey, string>>(() => {
-    const bn = locale === 'bn-BD';
-    return {
-      document: bn ? 'ডকুমেন্ট' : 'Document',
-      supplier: bn ? 'সরবরাহকারী' : 'Supplier',
-      supplierInvoice: bn ? 'সরবরাহকারীর চালান' : 'Supplier invoice',
-      date: bn ? 'তারিখ' : 'Date',
-      due: bn ? 'পরিশোধ' : 'Due',
-      gross: bn ? 'মোট বিডিটি' : 'Gross BDT',
-      outstanding: bn ? 'বাকি' : 'Outstanding',
-      status: bn ? 'স্ট্যাটাস' : 'Status',
-    };
-  }, [locale]);
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+  const columnLabels = useMemo<Record<ColumnKey, string>>(
+    () => ({
+      document: L('Document', 'ডকুমেন্ট'),
+      supplier: L('Supplier', 'সরবরাহকারী'),
+      supplierInvoice: L('Supplier invoice', 'সরবরাহকারীর চালান'),
+      date: L('Date', 'তারিখ'),
+      due: L('Due', 'পরিশোধ'),
+      gross: L('Gross BDT', 'মোট বিডিটি'),
+      outstanding: L('Outstanding', 'বাকি'),
+      status: L('Status', 'স্ট্যাটাস'),
+    }),
+    [L],
+  );
   const visibleSet = useMemo(() => new Set(visibleColumns), [visibleColumns]);
   const currentViewState = useMemo(() => ({ type, status, search }), [search, status, type]);
 
@@ -76,48 +78,63 @@ export function PurchaseListPanel({
     void load();
   }, [load, refreshKey]);
 
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / limit));
+
   return (
     <SectionCard
-      title="Bills & payables"
-      kicker="Posted documents drive the AP subledger"
+      title={L('Bills & payables', 'বিল ও প্রদেয়')}
       action={
         <div className="flex flex-wrap gap-2">
           <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => onCreate('EXPENSE_VOUCHER')}>
-            <FileText size={15} /> Expense voucher
+            <FileText size={15} /> {L('Expense voucher', 'ব্যয় ভাউচার')}
           </button>
           <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" onClick={() => onCreate('PURCHASE_BILL')}>
-            <FileText size={15} /> New supplier bill
+            <FileText size={15} /> {L('New supplier bill', 'নতুন সরবরাহকারী বিল')}
           </button>
         </div>
       }
     >
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <label className="relative block">
-          <Search size={15} className="pointer-events-none absolute left-3 top-3.5 text-ink-400" />
+          <span className="sr-only">{L('Search purchase documents', 'ক্রয় ডকুমেন্ট খুঁজুন')}</span>
+          <Search size={15} className="pointer-events-none absolute left-3 top-3.5 text-ql-ink-muted" />
           <input
             className={`${INPUT_CLASS} pl-9`}
-            placeholder="Document, supplier invoice or supplier"
+            placeholder={L('Document, supplier invoice or supplier', 'ডকুমেন্ট, সরবরাহকারীর চালান বা সরবরাহকারী')}
             value={search}
             onChange={(event) => { setSearch(event.target.value); setOffset(0); }}
           />
         </label>
-        <select className={INPUT_CLASS} value={type} onChange={(event) => { setType(event.target.value as '' | PurchaseDocumentType); setOffset(0); }}>
-          <option value="">All document types</option>
-          <option value="PURCHASE_BILL">Supplier bills</option>
-          <option value="EXPENSE_VOUCHER">Expense vouchers</option>
+        <select
+          className={INPUT_CLASS}
+          value={type}
+          aria-label={L('Filter by document type', 'ডকুমেন্টের ধরন অনুযায়ী ফিল্টার')}
+          onChange={(event) => { setType(event.target.value as '' | PurchaseDocumentType); setOffset(0); }}
+        >
+          <option value="">{L('All document types', 'সব ধরনের ডকুমেন্ট')}</option>
+          <option value="PURCHASE_BILL">{L('Supplier bills', 'সরবরাহকারী বিল')}</option>
+          <option value="IMPORT_BOE">{L('Import BoE', 'আমদানি বিওই')}</option>
+          <option value="DEBIT_NOTE">{L('Debit notes', 'ডেবিট নোট')}</option>
+          <option value="EXPENSE_VOUCHER">{L('Expense vouchers', 'ব্যয় ভাউচার')}</option>
         </select>
-        <select className={INPUT_CLASS} value={status} onChange={(event) => { setStatus(event.target.value as '' | PurchaseDocumentStatus); setOffset(0); }}>
-          <option value="">All statuses</option>
-          <option value="DRAFT">Draft</option>
-          <option value="POSTED">Posted</option>
-          <option value="REVERSED">Reversed</option>
+        <select
+          className={INPUT_CLASS}
+          value={status}
+          aria-label={L('Filter by status', 'স্ট্যাটাস অনুযায়ী ফিল্টার')}
+          onChange={(event) => { setStatus(event.target.value as '' | PurchaseDocumentStatus); setOffset(0); }}
+        >
+          <option value="">{L('All statuses', 'সব স্ট্যাটাস')}</option>
+          <option value="DRAFT">{L('Draft', 'খসড়া')}</option>
+          <option value="POSTED">{L('Posted', 'পোস্টেড')}</option>
+          <option value="REVERSED">{L('Reversed', 'বাতিল')}</option>
         </select>
-        <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()}>
-          <RefreshCw size={15} /> Refresh
+        <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void load()} disabled={loading}>
+          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> {L('Refresh', 'রিফ্রেশ')}
         </button>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ql-border pt-3">
         <SavedViews
           storageKey="purchase-documents"
           currentState={currentViewState}
@@ -140,73 +157,93 @@ export function PurchaseListPanel({
 
       {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
 
-      <div className="mt-4 overflow-x-auto">
-        {loading ? (
-          <p className="py-8 text-center text-[13px] text-ink-500">Loading purchase documents…</p>
+      <div className="mt-4">
+        {loading && entries.length === 0 ? (
+          <div className="space-y-2.5" aria-busy="true" aria-label={L('Loading purchase documents', 'ক্রয় ডকুমেন্ট লোড হচ্ছে')}>
+            <div className="ql-skeleton h-10 w-full rounded-ql-control" />
+            <div className="ql-skeleton h-12 w-full rounded-ql-control" />
+            <div className="ql-skeleton h-12 w-full rounded-ql-control" />
+          </div>
         ) : entries.length === 0 ? (
           <EmptyState
-            title={localized(locale, 'No purchase documents match', 'কোনো ক্রয় ডকুমেন্ট পাওয়া যায়নি')}
-            hint={localized(
-              locale,
+            title={L('No purchase documents match', 'কোনো ক্রয় ডকুমেন্ট পাওয়া যায়নি')}
+            hint={L(
               'Create a supplier bill or expense voucher to get started. Saved drafts remain available here for review before posting.',
               'শুরু করতে একটি সরবরাহকারী বিল বা ব্যয় ভাউচার তৈরি করুন। সংরক্ষিত খসড়া পোস্ট করার আগে এখানে পর্যালোচনা করা যায়।',
             )}
           />
         ) : (
-          <table className="w-full min-w-[900px] text-left text-[13px]">
-            <thead className="text-[12px] uppercase tracking-[0.08em] text-ink-400">
-              <tr>
-                {visibleSet.has('document') ? <th className="px-2 py-2">{columnLabels.document}</th> : null}
-                {visibleSet.has('supplier') ? <th className="px-2 py-2">{columnLabels.supplier}</th> : null}
-                {visibleSet.has('supplierInvoice') ? <th className="px-2 py-2">{columnLabels.supplierInvoice}</th> : null}
-                {visibleSet.has('date') ? <th className="px-2 py-2">{columnLabels.date}</th> : null}
-                {visibleSet.has('due') ? <th className="px-2 py-2">{columnLabels.due}</th> : null}
-                {visibleSet.has('gross') ? <th className="px-2 py-2 text-right">{columnLabels.gross}</th> : null}
-                {visibleSet.has('outstanding') ? <th className="px-2 py-2 text-right">{columnLabels.outstanding}</th> : null}
-                {visibleSet.has('status') ? <th className="px-2 py-2">{columnLabels.status}</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => (
-                <tr
-                  key={entry.id}
-                  className="cursor-pointer border-t border-line/70 hover:bg-surface-2/50"
-                  onClick={() => onSelect(entry.id)}
-                >
-                  {visibleSet.has('document') ? (
-                    <td className="px-2 py-3">
-                      <p className="font-semibold text-ink-900">
-                        {entry.documentNo ?? localized(locale, 'Draft', 'খসড়া')}
-                      </p>
-                      <p className="text-[12px] text-ink-400">{docTypeLabel(entry.docType, locale)}</p>
-                    </td>
-                  ) : null}
-                  {visibleSet.has('supplier') ? (
-                    <td className="px-2 py-3">
-                      <p className="font-medium text-ink-800">{entry.partyNameEn}</p>
-                      <p className="text-[12px] text-ink-400">{entry.partyCode}</p>
-                      {entry.supplierTinMissing ? (
-                        <span className="mt-1 inline-flex items-center gap-1 text-[12px] text-amber-700 dark:text-amber-300">
-                          <AlertTriangle size={12} /> e-TIN missing
-                        </span>
-                      ) : null}
-                    </td>
-                  ) : null}
-                  {visibleSet.has('supplierInvoice') ? <td className="px-2 py-3 text-ink-600">{entry.supplierInvoiceNo}</td> : null}
-                  {visibleSet.has('date') ? <td className="px-2 py-3 text-ink-600">{formatDate(entry.docDate)}</td> : null}
-                  {visibleSet.has('due') ? <td className="px-2 py-3 text-ink-600">{formatDate(entry.dueDate)}</td> : null}
-                  {visibleSet.has('gross') ? <td className="px-2 py-3 text-right font-mono text-ink-800">{entry.grossBdt}</td> : null}
-                  {visibleSet.has('outstanding') ? <td className="px-2 py-3 text-right font-mono text-ink-800">{entry.outstandingBdt ?? '—'}</td> : null}
-                  {visibleSet.has('status') ? <td className="px-2 py-3">{statusChip(entry.status)}</td> : null}
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[900px] text-[13px]">
+              <caption className="sr-only">{L('Purchase documents and supplier bills', 'ক্রয় ডকুমেন্ট ও সরবরাহকারী বিল')}</caption>
+              <thead>
+                <tr>
+                  {visibleSet.has('document') ? <th scope="col" className="text-left">{columnLabels.document}</th> : null}
+                  {visibleSet.has('supplier') ? <th scope="col" className="text-left">{columnLabels.supplier}</th> : null}
+                  {visibleSet.has('supplierInvoice') ? <th scope="col" className="text-left">{columnLabels.supplierInvoice}</th> : null}
+                  {visibleSet.has('date') ? <th scope="col" className="text-left">{columnLabels.date}</th> : null}
+                  {visibleSet.has('due') ? <th scope="col" className="text-left">{columnLabels.due}</th> : null}
+                  {visibleSet.has('gross') ? <th scope="col" className="text-right">{columnLabels.gross}</th> : null}
+                  {visibleSet.has('outstanding') ? <th scope="col" className="text-right">{columnLabels.outstanding}</th> : null}
+                  {visibleSet.has('status') ? <th scope="col" className="text-left">{columnLabels.status}</th> : null}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {entries.map((entry) => (
+                  <tr
+                    key={entry.id}
+                    tabIndex={0}
+                    onClick={() => onSelect(entry.id)}
+                    onKeyDown={(event) => {
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault();
+                        onSelect(entry.id);
+                      }
+                    }}
+                    className="cursor-pointer transition-colors hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-accent/40"
+                  >
+                    {visibleSet.has('document') ? (
+                      <td>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelect(entry.id);
+                          }}
+                          className="text-left font-semibold text-ql-accent underline-offset-2 hover:underline"
+                        >
+                          {entry.documentNo ?? L('Draft', 'খসড়া')}
+                        </button>
+                        <p className="mt-0.5 text-[12px] text-ql-ink-muted">{docTypeLabel(entry.docType, locale)}</p>
+                      </td>
+                    ) : null}
+                    {visibleSet.has('supplier') ? (
+                      <td>
+                        <p className="font-medium text-ql-ink">{entry.partyNameEn}</p>
+                        <p className="mt-0.5 font-mono text-[12px] text-ql-ink-muted">{entry.partyCode}</p>
+                        {entry.supplierTinMissing ? (
+                          <span className="mt-1 inline-flex items-center gap-1 text-[12px] text-ql-warning">
+                            <AlertTriangle size={12} /> {L('e-TIN missing', 'ই-টিআইএন অনুপস্থিত')}
+                          </span>
+                        ) : null}
+                      </td>
+                    ) : null}
+                    {visibleSet.has('supplierInvoice') ? <td className="font-mono text-[12px] text-ql-ink-soft">{entry.supplierInvoiceNo}</td> : null}
+                    {visibleSet.has('date') ? <td className="whitespace-nowrap text-ql-ink-soft">{formatDate(entry.docDate)}</td> : null}
+                    {visibleSet.has('due') ? <td className="whitespace-nowrap text-ql-ink-soft">{formatDate(entry.dueDate)}</td> : null}
+                    {visibleSet.has('gross') ? <td className="ql-num text-right text-ql-ink">{entry.grossBdt}</td> : null}
+                    {visibleSet.has('outstanding') ? <td className="ql-num text-right text-ql-ink">{entry.outstandingBdt ?? '—'}</td> : null}
+                    {visibleSet.has('status') ? <td>{statusChip(entry.status)}</td> : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </DataTableContainer>
         )}
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12px] text-ink-500">
-          {total} document(s) · page {Math.floor(offset / limit) + 1}/{Math.max(1, Math.ceil(total / limit))}
+        <p className="text-[12px] text-ql-ink-muted">
+          {total} {L('document(s)', 'ডকুমেন্ট')} · {L('page', 'পৃষ্ঠা')} {page}/{pages}
         </p>
         {total > limit ? (
           <div className="flex items-center gap-2">
@@ -216,7 +253,7 @@ export function PurchaseListPanel({
               disabled={offset === 0}
               onClick={() => setOffset(Math.max(0, offset - limit))}
             >
-              Previous
+              {L('Previous', 'পূর্ববর্তী')}
             </button>
             <button
               type="button"
@@ -224,7 +261,7 @@ export function PurchaseListPanel({
               disabled={offset + limit >= total}
               onClick={() => setOffset(offset + limit)}
             >
-              Next
+              {L('Next', 'পরবর্তী')}
             </button>
           </div>
         ) : null}

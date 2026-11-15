@@ -13,6 +13,8 @@ import {
   type PartyWriteInput,
 } from '../../masters/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 
 const PARTY_TYPE_LABELS: Record<PartyType, [string, string]> = {
@@ -104,6 +106,14 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<PartyFormState>(emptyPartyForm);
   const [saving, setSaving] = useState(false);
+
+  const [statusTarget, setStatusTarget] = useState<Party | null>(null);
+  const [statusReason, setStatusReason] = useState('');
+  const [statusReasonError, setStatusReasonError] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<PartyOpeningItem | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelReasonError, setCancelReasonError] = useState<string | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
 
   const [openingParty, setOpeningParty] = useState<Party | null>(null);
   const [openingItems, setOpeningItems] = useState<PartyOpeningItem[]>([]);
@@ -203,25 +213,34 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
     }
   };
 
-  const changeStatus = async (party: Party) => {
-    const deactivating = party.status === 'ACTIVE';
-    const consequence = deactivating
-      ? L(
-          `Deactivate ${party.code} — ${party.nameEn}? It stays in history and on existing documents but cannot be used for new entries.`,
-          `${party.code} — ${party.nameEn} নিষ্ক্রিয় করবেন? এটি ইতিহাসে থাকবে কিন্তু নতুন এন্ট্রিতে ব্যবহার করা যাবে না।`,
-        )
-      : L(`Reactivate ${party.code} — ${party.nameEn}?`, `${party.code} — ${party.nameEn} পুনরায় সক্রিয় করবেন?`);
-    if (!window.confirm(consequence)) return;
-    const reason = window.prompt(L('Reason (3–500 characters)', 'কারণ (৩–৫০০ অক্ষর)'));
-    if (!reason || reason.trim().length < 3) return;
+  const changeStatus = (party: Party) => {
+    setStatusTarget(party);
+    setStatusReason('');
+    setStatusReasonError(null);
+  };
+
+  const executeStatusChange = async () => {
+    if (!statusTarget) return;
+    const trimmed = statusReason.trim();
+    if (trimmed.length < 3 || trimmed.length > 500) {
+      setStatusReasonError(L('Enter a reason between 3 and 500 characters.', '৩ থেকে ৫০০ অক্ষরের মধ্যে একটি কারণ লিখুন।'));
+      return;
+    }
+    const deactivating = statusTarget.status === 'ACTIVE';
+    setConfirmLoading(true);
     setError(null);
     try {
-      if (deactivating) await masterApi.deactivateParty(companyId, party.id, reason.trim());
-      else await masterApi.reactivateParty(companyId, party.id, reason.trim());
+      if (deactivating) await masterApi.deactivateParty(companyId, statusTarget.id, trimmed);
+      else await masterApi.reactivateParty(companyId, statusTarget.id, trimmed);
       setNotice(deactivating ? L('Party deactivated.', 'পক্ষ নিষ্ক্রিয় হয়েছে।') : L('Party reactivated.', 'পক্ষ পুনরায় সক্রিয় হয়েছে।'));
+      setStatusTarget(null);
+      setStatusReason('');
       await load();
     } catch (caught) {
       setError(apiErrorMessage(caught));
+      setStatusTarget(null);
+    } finally {
+      setConfirmLoading(false);
     }
   };
 
@@ -252,16 +271,32 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
     }
   };
 
-  const cancelOpeningItem = async (item: PartyOpeningItem) => {
+  const cancelOpeningItem = (item: PartyOpeningItem) => {
     if (!openingParty) return;
-    if (!window.confirm(L('Cancel this opening item? It remains in history and cannot be reused for new allocations.', 'এই উদ্বোধনী আইটেম বাতিল করবেন? এটি ইতিহাসে থাকবে এবং নতুন বরাদ্দে ব্যবহার করা যাবে না।'))) return;
-    const reason = window.prompt(L('Cancellation reason (3–500 characters)', 'বাতিলের কারণ (৩–৫০০ অক্ষর)'));
-    if (!reason || reason.trim().length < 3) return;
+    setCancelTarget(item);
+    setCancelReason('');
+    setCancelReasonError(null);
+  };
+
+  const executeCancelOpeningItem = async () => {
+    if (!openingParty || !cancelTarget) return;
+    const trimmed = cancelReason.trim();
+    if (trimmed.length < 3 || trimmed.length > 500) {
+      setCancelReasonError(L('Enter a cancellation reason between 3 and 500 characters.', '৩ থেকে ৫০০ অক্ষরের মধ্যে বাতিলের কারণ লিখুন।'));
+      return;
+    }
+    setConfirmLoading(true);
+    setError(null);
     try {
-      await masterApi.cancelOpeningItem(companyId, openingParty.id, item.id, reason.trim());
+      await masterApi.cancelOpeningItem(companyId, openingParty.id, cancelTarget.id, trimmed);
+      setCancelTarget(null);
+      setCancelReason('');
       await openOpeningItems(openingParty);
     } catch (caught) {
       setError(apiErrorMessage(caught));
+      setCancelTarget(null);
+    } finally {
+      setConfirmLoading(false);
     }
   };
 
@@ -269,8 +304,8 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-[20px] font-semibold text-ink-900">{L('Parties', 'পক্ষ')}</h2>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+          <h2 className="text-[20px] font-semibold text-ql-ink">{L('Parties', 'পক্ষ')}</h2>
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Customers and suppliers are archived instead of deleted so past invoices and ledgers stay complete. Enter BIN or TIN if registered.',
               'গ্রাহক ও সরবরাহকারীদের মুছে না ফেলে নিষ্ক্রিয় করা হয় যাতে পূর্বের চালান ও খতিয়ান অক্ষুণ্ণ থাকে। নিবন্ধিত থাকলে বিআইএন বা টিআইএন লিখুন।',
@@ -285,7 +320,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
               setForm(emptyPartyForm());
               setFormOpen((open) => !open);
             }}
-            className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-ink-900 px-3 text-[13px] font-semibold text-white"
+            className="ql-btn ql-btn-primary min-h-10 text-[13px]"
           >
             <Plus size={15} />
             {L('New party', 'নতুন পক্ষ')}
@@ -297,8 +332,8 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {formOpen ? (
-        <section className="rounded-2xl border border-line bg-surface p-4 shadow-sm">
-          <h3 className="text-[15px] font-semibold text-ink-900">
+        <section className="ql-card p-4">
+          <h3 className="text-[15px] font-semibold text-ql-ink">
             {editingId ? L('Edit party', 'পক্ষ সম্পাদনা') : L('New party', 'নতুন পক্ষ')}
           </h3>
           <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -328,7 +363,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
               <input className={INPUT_CLASS} type="number" min={0} max={3650} value={form.creditDays} onChange={(event) => setForm({ ...form, creditDays: event.target.value })} />
             </Field>
             <Field label={L('Credit limit (BDT)', 'ক্রেডিট সীমা (টাকা)')}>
-              <input className={INPUT_CLASS} inputMode="decimal" value={form.creditLimit} onChange={(event) => setForm({ ...form, creditLimit: event.target.value })} />
+              <input className={`${INPUT_CLASS} ql-num`} inputMode="decimal" value={form.creditLimit} onChange={(event) => setForm({ ...form, creditLimit: event.target.value })} />
             </Field>
             <Field label={L('Phone', 'ফোন')}>
               <input className={INPUT_CLASS} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} maxLength={32} />
@@ -344,199 +379,328 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
             </Field>
           </div>
           <div className="mt-3 flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700">
+            <label className="flex items-center gap-2 text-[13px] font-medium text-ql-ink">
               <input type="checkbox" checked={form.isWithholdingBuyer} onChange={(event) => setForm({ ...form, isWithholdingBuyer: event.target.checked })} />
               {L('Withholding buyer', 'উৎসে কর কাটার ক্রেতা')}
             </label>
-            <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700">
+            <label className="flex items-center gap-2 text-[13px] font-medium text-ql-ink">
               <input type="checkbox" checked={form.isGovernment} onChange={(event) => setForm({ ...form, isGovernment: event.target.checked })} />
               {L('Government entity', 'সরকারি প্রতিষ্ঠান')}
             </label>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={() => void save()} disabled={saving} className="min-h-10 rounded-xl bg-ink-900 px-4 text-[13px] font-semibold text-white disabled:opacity-50">
+            <button type="button" onClick={() => void save()} disabled={saving} className="ql-btn ql-btn-primary min-h-10 text-[13px]">
               {saving ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save party', 'পক্ষ সংরক্ষণ')}
             </button>
-            <button type="button" onClick={() => setFormOpen(false)} className="min-h-10 rounded-xl border border-line px-4 text-[13px] font-semibold text-ink-700">
+            <button type="button" onClick={() => setFormOpen(false)} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
               {L('Cancel', 'বাতিল')}
             </button>
           </div>
         </section>
       ) : null}
 
-      <section className="rounded-2xl border border-line bg-surface shadow-sm">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-          <label className="relative min-w-[220px] flex-1">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-            <input
-              className={`${INPUT_CLASS} pl-9`}
-              placeholder={L('Search code, name, BIN or TIN', 'কোড, নাম, বিআইএন বা টিআইএন খুঁজুন')}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-            />
-          </label>
-          <select
-            className={`${INPUT_CLASS} w-auto`}
-            value={type}
-            onChange={(event) => {
-              setType(event.target.value as PartyType | 'ALL');
-              setPage(1);
-            }}
-          >
-            <option value="ALL">{L('All types', 'সব ধরন')}</option>
-            {(Object.keys(PARTY_TYPE_LABELS) as PartyType[]).map((key) => (
-              <option key={key} value={key}>{L(...PARTY_TYPE_LABELS[key])}</option>
-            ))}
-          </select>
-          <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700">
-            <input
-              type="checkbox"
-              checked={includeInactive}
-              onChange={(event) => {
-                setIncludeInactive(event.target.checked);
-                setPage(1);
-              }}
-            />
-            {L('Include inactive', 'নিষ্ক্রিয় সহ')}
-          </label>
-          <button type="button" onClick={() => void load()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-line px-3 text-[13px] font-semibold text-ink-700">
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            {L('Refresh', 'রিফ্রেশ')}
-          </button>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left">
-            <thead className="bg-surface-2/60 text-[12px] uppercase tracking-[0.06em] text-ink-500">
-              <tr>
-                <th className="px-3 py-2">{L('Code', 'কোড')}</th>
-                <th className="px-3 py-2">{L('Name', 'নাম')}</th>
-                <th className="px-3 py-2">{L('Type', 'ধরন')}</th>
-                <th className="px-3 py-2">{L('BIN / TIN', 'বিআইএন / টিআইএন')}</th>
-                <th className="px-3 py-2 text-right">{L('Credit', 'ক্রেডিট')}</th>
-                <th className="px-3 py-2">{L('Status', 'অবস্থা')}</th>
-                <th className="px-3 py-2 text-right">{L('Actions', 'কার্যক্রম')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line/70 text-[13px] text-ink-800">
-              {parties.length === 0 ? (
-                <tr><td colSpan={7} className="px-3 py-8 text-center text-[13px] text-ink-400">{loading ? L('Loading…', 'লোড হচ্ছে…') : L('No parties found.', 'কোনো পক্ষ পাওয়া যায়নি।')}</td></tr>
-              ) : parties.map((party) => (
-                <tr key={party.id} className="align-top">
-                  <td className="px-3 py-2 font-mono text-[12px]">{party.code}</td>
-                  <td className="px-3 py-2">
-                    <p className="font-semibold">{party.nameEn}</p>
-                    {party.nameBn ? <p className="text-[12px] text-ink-500">{party.nameBn}</p> : null}
-                  </td>
-                  <td className="px-3 py-2">{L(...PARTY_TYPE_LABELS[party.type])}</td>
-                  <td className="px-3 py-2 font-mono text-[12px]">{party.bin || '—'}<br />{party.tin || '—'}</td>
-                  <td className="px-3 py-2 text-right font-mono text-[12px]">{party.creditDays}d · {party.creditLimitBdt}</td>
-                  <td className="px-3 py-2">
-                    <span className={party.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(party.status, locale)}</span>
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      <button type="button" onClick={() => void openOpeningItems(party)} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-700">
-                        {L('Opening items', 'উদ্বোধনী আইটেম')}
-                      </button>
-                      {canManage ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(party.id);
-                            setForm(formFromParty(party));
-                            setFormOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-700"
-                        >
-                          <Pencil size={12} /> {L('Edit', 'সম্পাদনা')}
-                        </button>
-                      ) : null}
-                      {canManage ? (
-                        <button
-                          type="button"
-                          onClick={() => void changeStatus(party)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-700"
-                        >
-                          {party.status === 'ACTIVE' ? <UserMinus size={12} /> : <UserPlus size={12} />}
-                          {party.status === 'ACTIVE' ? L('Deactivate', 'নিষ্ক্রিয়') : L('Reactivate', 'সক্রিয়')}
-                        </button>
-                      ) : null}
-                    </div>
+      <DataTableContainer
+        header={
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative min-w-[220px] flex-1">
+              <span className="sr-only">{L('Search code, name, BIN or TIN', 'কোড, নাম, বিআইএন বা টিআইএন খুঁজুন')}</span>
+              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ql-ink-subtle" />
+              <input
+                className={`${INPUT_CLASS} pl-9`}
+                placeholder={L('Search code, name, BIN or TIN', 'কোড, নাম, বিআইএন বা টিআইএন খুঁজুন')}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </label>
+            <label className="block">
+              <span className="sr-only">{L('Party type', 'পক্ষের ধরন')}</span>
+              <select
+                className={`${INPUT_CLASS} w-auto`}
+                value={type}
+                onChange={(event) => {
+                  setType(event.target.value as PartyType | 'ALL');
+                  setPage(1);
+                }}
+              >
+                <option value="ALL">{L('All types', 'সব ধরন')}</option>
+                {(Object.keys(PARTY_TYPE_LABELS) as PartyType[]).map((key) => (
+                  <option key={key} value={key}>{L(...PARTY_TYPE_LABELS[key])}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-[13px] font-medium text-ql-ink">
+              <input
+                type="checkbox"
+                checked={includeInactive}
+                onChange={(event) => {
+                  setIncludeInactive(event.target.checked);
+                  setPage(1);
+                }}
+              />
+              {L('Include inactive', 'নিষ্ক্রিয় সহ')}
+            </label>
+            <button type="button" onClick={() => void load()} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              {L('Refresh', 'রিফ্রেশ')}
+            </button>
+          </div>
+        }
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+            <span>{L(`${total} parties`, `${total} পক্ষ`)}</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} className="ql-btn ql-btn-ghost ql-btn-sm disabled:opacity-40">{L('Previous', 'পূর্ববর্তী')}</button>
+              <span className="ql-num">{page} / {Math.max(1, Math.ceil(total / pageSize))}</span>
+              <button type="button" disabled={page >= Math.ceil(total / pageSize)} onClick={() => setPage((value) => value + 1)} className="ql-btn ql-btn-ghost ql-btn-sm disabled:opacity-40">{L('Next', 'পরবর্তী')}</button>
+            </div>
+          </div>
+        }
+      >
+        <table className="ql-table w-full min-w-[860px] text-left text-[13px]">
+          <caption className="sr-only">{L('Parties directory', 'পক্ষ তালিকা')}</caption>
+          <thead>
+            <tr>
+              <th scope="col" className="text-left">{L('Code', 'কোড')}</th>
+              <th scope="col" className="text-left">{L('Name', 'নাম')}</th>
+              <th scope="col" className="text-left">{L('Type', 'ধরন')}</th>
+              <th scope="col" className="text-left">{L('BIN / TIN', 'বিআইএন / টিআইএন')}</th>
+              <th scope="col" className="text-right">{L('Credit', 'ক্রেডিট')}</th>
+              <th scope="col" className="text-left">{L('Status', 'অবস্থা')}</th>
+              <th scope="col" className="text-right">{L('Actions', 'কার্যক্রম')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading && parties.length === 0 ? (
+              Array.from({ length: 4 }).map((_, idx) => (
+                <tr key={`skeleton-${idx}`}>
+                  <td colSpan={7} className="py-3">
+                    <div className="ql-skeleton h-5 w-full" />
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2 text-[12px] text-ink-500">
-          <span>{L(`${total} parties`, `${total} পক্ষ`)}</span>
-          <div className="flex items-center gap-2">
-            <button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} className="rounded-lg border border-line px-2 py-1 font-semibold disabled:opacity-40">{L('Previous', 'পূর্ববর্তী')}</button>
-            <span>{page} / {Math.max(1, Math.ceil(total / pageSize))}</span>
-            <button type="button" disabled={page >= Math.ceil(total / pageSize)} onClick={() => setPage((value) => value + 1)} className="rounded-lg border border-line px-2 py-1 font-semibold disabled:opacity-40">{L('Next', 'পরবর্তী')}</button>
-          </div>
-        </div>
-      </section>
+              ))
+            ) : parties.length === 0 ? (
+              <tr><td colSpan={7} className="px-3 py-8 text-center text-[13px] text-ql-ink-muted">{L('No parties found.', 'কোনো পক্ষ পাওয়া যায়নি।')}</td></tr>
+            ) : parties.map((party) => (
+              <tr key={party.id} className="align-top">
+                <td className="font-mono text-[12px] text-ql-ink">{party.code}</td>
+                <td>
+                  <p className="font-semibold text-ql-ink">{party.nameEn}</p>
+                  {party.nameBn ? <p className="text-[12px] text-ql-ink-muted">{party.nameBn}</p> : null}
+                </td>
+                <td>{L(...PARTY_TYPE_LABELS[party.type])}</td>
+                <td className="font-mono text-[12px] text-ql-ink-muted">{party.bin || '—'}<br />{party.tin || '—'}</td>
+                <td className="text-right ql-num text-[12px] text-ql-ink">{party.creditDays}d · {party.creditLimitBdt}</td>
+                <td>
+                  <span className={party.status === 'ACTIVE' ? 'ql-badge ql-badge-success' : 'ql-badge ql-badge-neutral'}>{humanizeEnumLabel(party.status, locale)}</span>
+                </td>
+                <td>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    <button type="button" onClick={() => void openOpeningItems(party)} className="ql-btn ql-btn-secondary ql-btn-sm">
+                      {L('Opening items', 'উদ্বোধনী আইটেম')}
+                    </button>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(party.id);
+                          setForm(formFromParty(party));
+                          setFormOpen(true);
+                        }}
+                        className="ql-btn ql-btn-secondary ql-btn-sm"
+                      >
+                        <Pencil size={12} /> {L('Edit', 'সম্পাদনা')}
+                      </button>
+                    ) : null}
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() => changeStatus(party)}
+                        className="ql-btn ql-btn-secondary ql-btn-sm"
+                      >
+                        {party.status === 'ACTIVE' ? <UserMinus size={12} /> : <UserPlus size={12} />}
+                        {party.status === 'ACTIVE' ? L('Deactivate', 'নিষ্ক্রিয়') : L('Reactivate', 'সক্রিয়')}
+                      </button>
+                    ) : null}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </DataTableContainer>
 
       {openingParty ? (
-        <section className="rounded-2xl border border-line bg-surface p-4 shadow-sm">
+        <section className="ql-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-[15px] font-semibold text-ink-900">{L('Opening items', 'উদ্বোধনী আইটেম')} · {openingParty.code}</h3>
-              <p className="mt-1 text-[12px] text-ink-500">
+              <h3 className="text-[15px] font-semibold text-ql-ink">{L('Opening items', 'উদ্বোধনী আইটেম')} · {openingParty.code}</h3>
+              <p className="mt-1 text-[12px] text-ql-ink-muted">
                 {L('These are AR/AP schedules. They do not post to the GL; include them in the approved opening-balance batch.', 'এগুলো এআর/এপি সিডিউল। এগুলো জিএল-এ পোস্ট হয় না; অনুমোদিত উদ্বোধনী ব্যালেন্স ব্যাচে অন্তর্ভুক্ত করুন।')}
               </p>
             </div>
-            <button type="button" onClick={() => setOpeningParty(null)} className="min-h-9 rounded-lg border border-line px-3 text-[12px] font-semibold text-ink-700">{L('Close', 'বন্ধ')}</button>
+            <button type="button" onClick={() => setOpeningParty(null)} className="ql-btn ql-btn-secondary ql-btn-sm">{L('Close', 'বন্ধ')}</button>
           </div>
           <div className="mt-3 grid gap-2 md:grid-cols-6">
-            <select className={INPUT_CLASS} value={openingForm.documentType} onChange={(event) => setOpeningForm({ ...openingForm, documentType: event.target.value as PartyOpeningDocumentType })}>
-              {(Object.keys(OPENING_TYPE_LABELS) as PartyOpeningDocumentType[]).map((key) => (
-                <option key={key} value={key}>{L(...OPENING_TYPE_LABELS[key])}</option>
-              ))}
-            </select>
-            <input className={INPUT_CLASS} placeholder={L('Document no.', 'নথি নং')} value={openingForm.documentNo} onChange={(event) => setOpeningForm({ ...openingForm, documentNo: event.target.value })} />
-            <input className={INPUT_CLASS} type="date" value={openingForm.dueDate} onChange={(event) => setOpeningForm({ ...openingForm, dueDate: event.target.value })} />
-            <input className={INPUT_CLASS} inputMode="decimal" placeholder={L('Amount BDT', 'টাকা')} value={openingForm.amount} onChange={(event) => setOpeningForm({ ...openingForm, amount: event.target.value })} />
-            <input className={INPUT_CLASS} inputMode="decimal" placeholder={L('Base BDT', 'ভিত্তি টাকা')} value={openingForm.base} onChange={(event) => setOpeningForm({ ...openingForm, base: event.target.value })} />
-            <button type="button" onClick={() => void createOpeningItem()} disabled={!canManage || openingLoading} className="min-h-11 rounded-xl bg-ink-900 px-3 text-[13px] font-semibold text-white disabled:opacity-50">{L('Add', 'যোগ')}</button>
+            <label className="block">
+              <span className="sr-only">{L('Document type', 'নথির ধরন')}</span>
+              <select className={INPUT_CLASS} value={openingForm.documentType} onChange={(event) => setOpeningForm({ ...openingForm, documentType: event.target.value as PartyOpeningDocumentType })}>
+                {(Object.keys(OPENING_TYPE_LABELS) as PartyOpeningDocumentType[]).map((key) => (
+                  <option key={key} value={key}>{L(...OPENING_TYPE_LABELS[key])}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="sr-only">{L('Document number', 'নথি নং')}</span>
+              <input className={INPUT_CLASS} placeholder={L('Document no.', 'নথি নং')} value={openingForm.documentNo} onChange={(event) => setOpeningForm({ ...openingForm, documentNo: event.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sr-only">{L('Due date', 'মেয়াদের তারিখ')}</span>
+              <input className={INPUT_CLASS} type="date" value={openingForm.dueDate} onChange={(event) => setOpeningForm({ ...openingForm, dueDate: event.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sr-only">{L('Amount BDT', 'টাকা')}</span>
+              <input className={`${INPUT_CLASS} ql-num`} inputMode="decimal" placeholder={L('Amount BDT', 'টাকা')} value={openingForm.amount} onChange={(event) => setOpeningForm({ ...openingForm, amount: event.target.value })} />
+            </label>
+            <label className="block">
+              <span className="sr-only">{L('Base BDT', 'ভিত্তি টাকা')}</span>
+              <input className={`${INPUT_CLASS} ql-num`} inputMode="decimal" placeholder={L('Base BDT', 'ভিত্তি টাকা')} value={openingForm.base} onChange={(event) => setOpeningForm({ ...openingForm, base: event.target.value })} />
+            </label>
+            <button type="button" onClick={() => void createOpeningItem()} disabled={!canManage || openingLoading} className="ql-btn ql-btn-primary min-h-11 text-[13px]">{L('Add', 'যোগ')}</button>
           </div>
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-[13px]">
-              <thead className="text-[12px] uppercase tracking-[0.06em] text-ink-500">
+          <DataTableContainer className="mt-3">
+            <table className="ql-table w-full min-w-[720px] text-left text-[13px]">
+              <caption className="sr-only">{L('Party opening items', 'পক্ষের উদ্বোধনী আইটেম')}</caption>
+              <thead>
                 <tr>
-                  <th className="px-2 py-2">{L('Document', 'নথি')}</th>
-                  <th className="px-2 py-2">{L('Due', 'মেয়াদ')}</th>
-                  <th className="px-2 py-2 text-right">{L('Amount', 'পরিমাণ')}</th>
-                  <th className="px-2 py-2">{L('Status', 'অবস্থা')}</th>
-                  <th className="px-2 py-2 text-right">{L('Action', 'কার্যক্রম')}</th>
+                  <th scope="col">{L('Document', 'নথি')}</th>
+                  <th scope="col">{L('Due', 'মেয়াদ')}</th>
+                  <th scope="col" className="text-right">{L('Amount', 'পরিমাণ')}</th>
+                  <th scope="col">{L('Status', 'অবস্থা')}</th>
+                  <th scope="col" className="text-right">{L('Action', 'কার্যক্রম')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/70">
-                {openingItems.length === 0 ? (
-                  <tr><td colSpan={5} className="px-2 py-4 text-center text-[12px] text-ink-400">{openingLoading ? L('Loading…', 'লোড হচ্ছে…') : L('No opening items.', 'কোনো উদ্বোধনী আইটেম নেই।')}</td></tr>
+              <tbody>
+                {openingLoading && openingItems.length === 0 ? (
+                  Array.from({ length: 2 }).map((_, idx) => (
+                    <tr key={`skeleton-${idx}`}>
+                      <td colSpan={5} className="py-3">
+                        <div className="ql-skeleton h-5 w-full" />
+                      </td>
+                    </tr>
+                  ))
+                ) : openingItems.length === 0 ? (
+                  <tr><td colSpan={5} className="px-2 py-4 text-center text-[12px] text-ql-ink-muted">{L('No opening items.', 'কোনো উদ্বোধনী আইটেম নেই।')}</td></tr>
                 ) : openingItems.map((item) => (
                   <tr key={item.id}>
-                    <td className="px-2 py-2"><span className="font-mono text-[12px]">{item.documentNo}</span><br /><span className="text-[12px] text-ink-500">{L(...OPENING_TYPE_LABELS[item.documentType])}</span></td>
-                    <td className="px-2 py-2 font-mono text-[12px]">{item.dueDate}</td>
-                    <td className="px-2 py-2 text-right font-mono text-[12px]">{item.amountBdt}</td>
-                    <td className="px-2 py-2">{humanizeEnumLabel(item.status, locale)}</td>
-                    <td className="px-2 py-2 text-right">
+                    <td><span className="font-mono text-[12px] text-ql-ink">{item.documentNo}</span><br /><span className="text-[12px] text-ql-ink-muted">{L(...OPENING_TYPE_LABELS[item.documentType])}</span></td>
+                    <td className="ql-num text-[12px] text-ql-ink-muted">{item.dueDate}</td>
+                    <td className="text-right ql-num text-[12px] text-ql-ink">{item.amountBdt}</td>
+                    <td>{humanizeEnumLabel(item.status, locale)}</td>
+                    <td className="text-right">
                       {item.status === 'OPEN' && canManage ? (
-                        <button type="button" onClick={() => void cancelOpeningItem(item)} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-700">{L('Cancel', 'বাতিল')}</button>
+                        <button type="button" onClick={() => cancelOpeningItem(item)} className="ql-btn ql-btn-secondary ql-btn-sm">{L('Cancel', 'বাতিল')}</button>
                       ) : null}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         </section>
       ) : null}
+
+      <ConfirmDialog
+        open={statusTarget !== null}
+        onCancel={() => {
+          setStatusTarget(null);
+          setStatusReason('');
+          setStatusReasonError(null);
+        }}
+        onConfirm={() => void executeStatusChange()}
+        locale={locale}
+        loading={confirmLoading}
+        confirmDisabled={statusReason.trim().length < 3}
+        tone={statusTarget?.status === 'ACTIVE' ? 'danger' : 'brand'}
+        title={
+          statusTarget?.status === 'ACTIVE'
+            ? L('Deactivate party?', 'পক্ষ নিষ্ক্রিয় করবেন?')
+            : L('Reactivate party?', 'পক্ষ পুনরায় সক্রিয় করবেন?')
+        }
+        description={
+          statusTarget
+            ? statusTarget.status === 'ACTIVE'
+              ? L(
+                  `Deactivate ${statusTarget.code} — ${statusTarget.nameEn}? It stays in history and on existing documents but cannot be used for new entries.`,
+                  `${statusTarget.code} — ${statusTarget.nameEn} নিষ্ক্রিয় করবেন? এটি ইতিহাসে থাকবে কিন্তু নতুন এন্ট্রিতে ব্যবহার করা যাবে না।`,
+                )
+              : L(`Reactivate ${statusTarget.code} — ${statusTarget.nameEn}?`, `${statusTarget.code} — ${statusTarget.nameEn} পুনরায় সক্রিয় করবেন?`)
+            : undefined
+        }
+        confirmLabel={statusTarget?.status === 'ACTIVE' ? L('Deactivate', 'নিষ্ক্রিয়') : L('Reactivate', 'সক্রিয়')}
+      >
+        <Field
+          label={L('Reason (3–500 characters)', 'কারণ (৩–৫০০ অক্ষর)')}
+          required
+        >
+          <textarea
+            rows={2}
+            value={statusReason}
+            onChange={(event) => {
+              setStatusReason(event.target.value);
+              if (statusReasonError) setStatusReasonError(null);
+            }}
+            className={INPUT_CLASS}
+            maxLength={500}
+            placeholder={L('State why this party status is changing…', 'কেন এই পক্ষের অবস্থা পরিবর্তন হচ্ছে লিখুন…')}
+          />
+          {statusReasonError ? (
+            <p role="alert" className="mt-1 text-[12px] font-medium text-ql-danger">{statusReasonError}</p>
+          ) : null}
+        </Field>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={cancelTarget !== null}
+        onCancel={() => {
+          setCancelTarget(null);
+          setCancelReason('');
+          setCancelReasonError(null);
+        }}
+        onConfirm={() => void executeCancelOpeningItem()}
+        locale={locale}
+        loading={confirmLoading}
+        confirmDisabled={cancelReason.trim().length < 3}
+        tone="danger"
+        title={L('Cancel opening item?', 'উদ্বোধনী আইটেম বাতিল করবেন?')}
+        description={L(
+          'Cancel this opening item? It remains in history and cannot be reused for new allocations.',
+          'এই উদ্বোধনী আইটেম বাতিল করবেন? এটি ইতিহাসে থাকবে এবং নতুন বরাদ্দে ব্যবহার করা যাবে না।',
+        )}
+        confirmLabel={L('Cancel item', 'আইটেম বাতিল')}
+      >
+        <Field
+          label={L('Cancellation reason (3–500 characters)', 'বাতিলের কারণ (৩–৫০০ অক্ষর)')}
+          required
+        >
+          <textarea
+            rows={2}
+            value={cancelReason}
+            onChange={(event) => {
+              setCancelReason(event.target.value);
+              if (cancelReasonError) setCancelReasonError(null);
+            }}
+            className={INPUT_CLASS}
+            maxLength={500}
+            placeholder={L('Enter cancellation reason…', 'বাতিলের কারণ লিখুন…')}
+          />
+          {cancelReasonError ? (
+            <p role="alert" className="mt-1 text-[12px] font-medium text-ql-danger">{cancelReasonError}</p>
+          ) : null}
+        </Field>
+      </ConfirmDialog>
     </div>
   );
 }

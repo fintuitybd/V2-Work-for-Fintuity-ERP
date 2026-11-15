@@ -8,6 +8,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { RequireAuth } from './auth/guards';
 import { FintuityLoader } from './components/brand/FintuityBrand';
+import { loadStoredPreferences } from './core/storage/preferences';
 import LoginPage from './pages/auth/LoginPage';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
@@ -19,9 +20,10 @@ import type { WorkspaceKey } from './workspaces/registry';
 const ErpShell = lazy(() => import('./ErpShell'));
 
 function AppLoading() {
+  const locale = loadStoredPreferences().locale === 'bn-BD' ? 'bn-BD' : 'en-BD';
   return (
     <div className="ql-theme flex min-h-screen items-center justify-center bg-ql-paper px-6 text-ql-ink">
-      <FintuityLoader size={48} label="Loading workspace…" labelBn="কার্যস্থান লোড হচ্ছে…" />
+      <FintuityLoader size={48} locale={locale} label="Loading workspace…" labelBn="কার্যস্থান লোড হচ্ছে…" />
     </div>
   );
 }

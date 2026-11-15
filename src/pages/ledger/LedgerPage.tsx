@@ -9,6 +9,7 @@ import { setupApi, type FiscalPeriod, type SetupAccount } from '../../setup/api'
 import { masterApi } from '../../masters/api';
 import { ledgerApi, type JournalDetail as JournalDetailType, type JournalSummary } from '../../ledger/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { PageHeader } from '../../shell/PageHeader';
 import { JournalComposer } from './JournalComposer';
 import { JournalDetail } from './JournalDetail';
@@ -99,11 +100,10 @@ function JournalListPanel({
     <section className="ql-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{L('General journal', 'সাধারণ জার্নাল')}</p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
+          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
             {L('Journal listing', 'জার্নাল তালিকা')}
           </h2>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Every journal is shown with its source, actor, status and reversal link. Posted journals are read-only.',
               'প্রতিটি জার্নাল তার উৎস, সম্পাদক, স্ট্যাটাস ও রিভার্সাল লিংকসহ দেখানো হয়। পোস্ট করা জার্নাল শুধু পাঠযোগ্য।',
@@ -118,7 +118,7 @@ function JournalListPanel({
       </div>
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-muted">
           {L('Status', 'স্ট্যাটাস')}
           <select value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }} className="ql-select mt-1 min-h-11 w-full text-[13px]">
             <option value="">{L('All statuses', 'সব স্ট্যাটাস')}</option>
@@ -129,11 +129,11 @@ function JournalListPanel({
             <option value="REVERSED">{L('Reversed', 'বাতিল')}</option>
           </select>
         </label>
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-muted">
           {L('From', 'থেকে')}
           <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setOffset(0); }} className={`${INPUT_CLASS} mt-1`} />
         </label>
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-muted">
           {L('To', 'পর্যন্ত')}
           <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setOffset(0); }} className={`${INPUT_CLASS} mt-1`} />
         </label>
@@ -146,7 +146,7 @@ function JournalListPanel({
 
       {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
 
-      <div className="mt-4 overflow-x-auto">
+      <DataTableContainer className="mt-4">
         <table className="ql-table w-full min-w-[900px] text-[13px]">
           <caption className="sr-only">{L('Journal entries', 'জার্নাল এন্ট্রি')}</caption>
           <thead>
@@ -162,10 +162,18 @@ function JournalListPanel({
             </tr>
           </thead>
           <tbody>
-            {entries.length === 0 ? (
+            {loading && entries.length === 0 ? (
+              Array.from({ length: 4 }).map((_, idx) => (
+                <tr key={`skeleton-${idx}`}>
+                  <td colSpan={8} className="py-3">
+                    <div className="ql-skeleton h-5 w-full" />
+                  </td>
+                </tr>
+              ))
+            ) : entries.length === 0 ? (
               <tr>
-                <td colSpan={8} className="text-center text-ink-500">
-                  {loading ? L('Loading journals…', 'জার্নাল লোড হচ্ছে…') : L('No journals match these filters.', 'এই ফিল্টারে কোনো জার্নাল নেই।')}
+                <td colSpan={8} className="text-center text-ql-ink-muted">
+                  {L('No journals match these filters.', 'এই ফিল্টারে কোনো জার্নাল নেই।')}
                 </td>
               </tr>
             ) : (
@@ -175,28 +183,28 @@ function JournalListPanel({
                     <button type="button" onClick={() => onOpen(journal.id)} className="font-mono font-bold text-ql-accent hover:underline">
                       {journal.journalNumber ?? L('Draft', 'খসড়া')}
                     </button>
-                    {journal.reversalJournalNumber ? <span className="ml-1 text-[12px] text-rose-600">→ {journal.reversalJournalNumber}</span> : null}
+                    {journal.reversalJournalNumber ? <span className="ml-1 text-[12px] text-ql-danger">→ {journal.reversalJournalNumber}</span> : null}
                   </td>
                   <td>{formatDate(journal.postingDate, locale)}</td>
                   <td className="max-w-[280px]">
                     <button type="button" onClick={() => onOpen(journal.id)} className="truncate text-left font-medium text-ql-ink hover:text-ql-accent hover:underline">
                       {journal.narrationEn}
                     </button>
-                    {journal.sourceDocRef ? <span className="ml-1 text-[12px] text-ink-400">{journal.sourceDocRef}</span> : null}
+                    {journal.sourceDocRef ? <span className="ml-1 text-[12px] text-ql-ink-subtle">{journal.sourceDocRef}</span> : null}
                   </td>
-                  <td className="text-ink-500">{sourceText(journal.sourceModule)}</td>
+                  <td className="text-ql-ink-muted">{sourceText(journal.sourceModule)}</td>
                   <td><StatusChip status={journal.status} /></td>
                   <td className="text-right"><PoishaText value={journal.totalDebitPoisha} /></td>
                   <td className="text-right"><PoishaText value={journal.totalCreditPoisha} /></td>
-                  <td className="text-ink-500">{journal.createdByName}</td>
+                  <td className="text-ql-ink-muted">{journal.createdByName}</td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
-      </div>
+      </DataTableContainer>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-500">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
         <span>
           {L('Showing', 'দেখানো হচ্ছে')} {entries.length === 0 ? 0 : offset + 1}–{offset + entries.length} {L('of', 'এর মধ্যে')} {total}
         </span>
@@ -338,8 +346,8 @@ export default function LedgerPage() {
   if (!company) {
     return (
       <section className="ql-card p-6">
-        <h1 className="text-[22px] font-semibold text-ink-900">{L('No company selected', 'কোনো কোম্পানি নির্বাচিত নয়')}</h1>
-        <p className="mt-2 text-[14px] text-ink-500">
+        <h1 className="text-[22px] font-semibold text-ql-ink">{L('No company selected', 'কোনো কোম্পানি নির্বাচিত নয়')}</h1>
+        <p className="mt-2 text-[14px] text-ql-ink-muted">
           {L('Choose a company before opening the ledger.', 'লেজার খোলার আগে একটি কোম্পানি নির্বাচন করুন।')}
         </p>
       </section>
@@ -349,7 +357,6 @@ export default function LedgerPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('General ledger', 'সাধারণ লেজার')}
         title={L('General ledger', 'সাধারণ লেজার')}
         description={L(
           'Journals, reversals, opening balances, and your trial balance stay synchronized together. Posted entries remain safely preserved in history and can be corrected cleanly with a linked reversal.',
@@ -428,7 +435,11 @@ export default function LedgerPage() {
       {tab === 'JOURNALS' ? (
         selectedJournalId ? (
           detailLoading ? (
-            <Notice message={L('Loading journal…', 'জার্নাল লোড হচ্ছে…')} />
+            <section className="ql-card space-y-3 p-6" role="status" aria-label={L('Loading journal…', 'জার্নাল লোড হচ্ছে…')}>
+              <div className="ql-skeleton h-6 w-48" />
+              <div className="ql-skeleton h-4 w-full" />
+              <div className="ql-skeleton h-24 w-full" />
+            </section>
           ) : detailError ? (
             <ErrorBanner message={detailError} />
           ) : selectedJournal ? (

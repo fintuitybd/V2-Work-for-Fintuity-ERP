@@ -1,17 +1,15 @@
-import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Keyboard,
   Lock,
   Scale,
   ShieldCheck,
   UserCheck,
-  X,
 } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { formatPoisha } from '../../core/money';
+import { Dialog } from './Dialog';
 
 export function humanizeEnumLabel(raw: string | null | undefined, locale: WorkstationLocale = 'en-BD'): string {
   if (!raw) return '—';
@@ -87,17 +85,12 @@ export function formatPoishaBdt(
   options?: { symbol?: boolean; sign?: boolean },
 ): string {
   const raw = toBigIntSafe(poisha);
-  const negative = raw < 0n;
-  const abs = negative ? -raw : raw;
-  const whole = abs / 100n;
-  const frac = abs % 100n;
-  const formattedWhole = Number(whole).toLocaleString(locale === 'bn-BD' ? 'bn-BD' : 'en-IN');
-  const formattedFrac = Number(frac)
-    .toLocaleString(locale === 'bn-BD' ? 'bn-BD' : 'en-IN', { minimumIntegerDigits: 2 })
-    .padStart(2, locale === 'bn-BD' ? '০' : '0');
-  const symbol = options?.symbol === false ? '' : '৳';
-  const signPrefix = negative ? '-' : options?.sign && raw > 0n ? '+' : '';
-  return `${signPrefix}${symbol}${formattedWhole}.${formattedFrac}`;
+  return formatPoisha(raw, {
+    locale,
+    grouping: 'LAKH_CRORE',
+    showSymbol: options?.symbol !== false,
+    showSign: Boolean(options?.sign && raw > 0n),
+  });
 }
 
 const EN_ONES = [
@@ -360,12 +353,12 @@ export function BalanceBeamSvg({
 
   const angle = isEmpty ? 0 : isBalanced ? 0 : diff > 0n ? -8 : 8;
   const strokeColor = isEmpty
-    ? '#64748b'
+    ? 'rgb(var(--ql-ink-muted))'
     : isBalanced
-      ? '#10b981'
+      ? 'rgb(var(--ql-success))'
       : absDiff > 100000n
-        ? '#e11d48'
-        : '#d97706';
+        ? 'rgb(var(--ql-danger))'
+        : 'rgb(var(--ql-warning))';
 
   return (
     <div
@@ -374,23 +367,23 @@ export function BalanceBeamSvg({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <Scale size={14} className="text-ql-brand" />
-          <span className="text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+          <Scale size={15} aria-hidden="true" className="text-ql-brand" />
+          <span className="text-[13px] font-semibold text-ql-ink">
             {L('Double-Entry Equilibrium', 'ডাবল-এন্ট্রি ভারসাম্য')}
           </span>
         </div>
         {isEmpty ? (
-          <span className="ql-badge ql-badge-neutral text-[11px]">
+          <span className="ql-badge ql-badge-neutral text-[12px]">
             {L('Draft · 0.00', 'খসড়া · ০.০০')}
           </span>
         ) : isBalanced ? (
-          <span className="ql-badge ql-badge-success text-[11px]">
-            <CheckCircle2 size={12} />
+          <span className="ql-badge ql-badge-success text-[12px]">
+            <CheckCircle2 size={12} aria-hidden="true" />
             {L('Balanced', 'ভারসাম্যপূর্ণ')}
           </span>
         ) : (
-          <span className="ql-badge ql-badge-danger text-[11px]">
-            <AlertTriangle size={12} />
+          <span className="ql-badge ql-badge-danger text-[12px]">
+            <AlertTriangle size={12} aria-hidden="true" />
             {L('Out of balance', 'ভারসাম্যহীন')}
           </span>
         )}
@@ -482,29 +475,29 @@ export function BalanceBeamSvg({
         </svg>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 border-t border-ql-border pt-2.5 text-[12px]">
+      <div className="grid grid-cols-2 gap-2 border-t border-ql-border pt-2.5 text-[12.5px]">
         <div>
-          <span className="block text-[11px] font-semibold text-ql-ink-muted">
+          <span className="block text-[12px] font-medium text-ql-ink-muted">
             {L('Total Debit (Dr)', 'মোট ডেবিট')}
           </span>
-          <span className="ql-mono font-bold text-ql-ink">{formatPoishaBdt(debit, locale)}</span>
+          <span className="tabular-nums font-bold text-ql-ink">{formatPoishaBdt(debit, locale)}</span>
         </div>
         <div className="text-right">
-          <span className="block text-[11px] font-semibold text-ql-ink-muted">
+          <span className="block text-[12px] font-medium text-ql-ink-muted">
             {L('Total Credit (Cr)', 'মোট ক্রেডিট')}
           </span>
-          <span className="ql-mono font-bold text-ql-ink">{formatPoishaBdt(credit, locale)}</span>
+          <span className="tabular-nums font-bold text-ql-ink">{formatPoishaBdt(credit, locale)}</span>
         </div>
       </div>
 
       {!isEmpty && !isBalanced ? (
-        <div className="mt-2 flex items-center justify-between rounded-lg bg-ql-danger-soft px-2.5 py-1.5 text-[11.5px] font-semibold text-ql-danger">
+        <div className="mt-2 flex items-center justify-between rounded-lg bg-ql-danger-soft px-2.5 py-1.5 text-[12px] font-semibold text-ql-danger">
           <span>
             {diff > 0n
               ? L('Variance (Debit heavy)', 'পার্থক্য (ডেবিট বেশি)')
               : L('Variance (Credit heavy)', 'পার্থক্য (ক্রেডিট বেশি)')}
           </span>
-          <span className="ql-mono font-extrabold">{formatPoishaBdt(absDiff, locale)}</span>
+          <span className="tabular-nums font-bold">{formatPoishaBdt(absDiff, locale)}</span>
         </div>
       ) : null}
     </div>
@@ -548,10 +541,10 @@ export function TaxWaterfallBar({
       data-testid="workstation-tax-waterfall"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+        <span className="text-[13px] font-semibold text-ql-ink">
           {L('NBR Tax Waterfall', 'এনবিআর কর বিভাজন')}
         </span>
-        <span className="ql-mono text-[13px] font-extrabold text-ql-ink">
+        <span className="tabular-nums text-[13.5px] font-bold text-ql-ink">
           {formatPoishaBdt(gross, locale)}
         </span>
       </div>
@@ -563,62 +556,62 @@ export function TaxWaterfallBar({
         aria-label={L('Proportional tax breakdown bar', 'আনুপাতিক কর বিভাজন বার')}
       >
         <div
-          className="h-full bg-[#082d58] transition-all duration-300"
+          className="h-full bg-ql-brand transition-all duration-300"
           style={{ width: `${netPct}%` }}
           title={L('Assessable Base', 'করযোগ্য ভিত্তি')}
         />
         {sd > 0n ? (
           <div
-            className="h-full bg-amber-500 transition-all duration-300"
+            className="h-full bg-ql-warning transition-all duration-300"
             style={{ width: `${sdPct}%` }}
             title={L('Supplementary Duty (SD)', 'সম্পূরক শুল্ক')}
           />
         ) : null}
         {vat > 0n ? (
           <div
-            className="h-full bg-[#00b9a8] transition-all duration-300"
+            className="h-full bg-ql-accent transition-all duration-300"
             style={{ width: `${vatPct}%` }}
             title={L('VAT (Mushak)', 'মূসক / ভ্যাট')}
           />
         ) : null}
       </div>
 
-      <dl className="mt-3 space-y-1.5 text-[12px]">
+      <dl className="mt-3 space-y-1.5 text-[12.5px]">
         <div className="flex items-center justify-between">
           <dt className="flex items-center gap-2 text-ql-ink-muted">
-            <span className="h-2 w-2 rounded-full bg-[#082d58]" />
+            <span className="h-2 w-2 rounded-full bg-ql-brand" aria-hidden="true" />
             {L('Assessable Base', 'করযোগ্য মূল্য')}
           </dt>
-          <dd className="ql-mono font-semibold text-ql-ink">{formatPoishaBdt(net, locale)}</dd>
+          <dd className="tabular-nums font-semibold text-ql-ink">{formatPoishaBdt(net, locale)}</dd>
         </div>
         {sd > 0n ? (
           <div className="flex items-center justify-between">
             <dt className="flex items-center gap-2 text-ql-ink-muted">
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              <span className="h-2 w-2 rounded-full bg-ql-warning" aria-hidden="true" />
               {L('Supplementary Duty (SD)', 'সম্পূরক শুল্ক (SD)')}
             </dt>
-            <dd className="ql-mono font-semibold text-ql-ink">{formatPoishaBdt(sd, locale)}</dd>
+            <dd className="tabular-nums font-semibold text-ql-ink">{formatPoishaBdt(sd, locale)}</dd>
           </div>
         ) : null}
         <div className="flex items-center justify-between">
           <dt className="flex items-center gap-2 text-ql-ink-muted">
-            <span className="h-2 w-2 rounded-full bg-[#00b9a8]" />
+            <span className="h-2 w-2 rounded-full bg-ql-accent" aria-hidden="true" />
             {L('Output / Input VAT', 'ভ্যাট (মূসক)')}
           </dt>
-          <dd className="ql-mono font-semibold text-ql-ink">{formatPoishaBdt(vat, locale)}</dd>
+          <dd className="tabular-nums font-semibold text-ql-ink">{formatPoishaBdt(vat, locale)}</dd>
         </div>
         {wht > 0n ? (
-          <div className="flex items-center justify-between text-amber-700 dark:text-amber-300">
+          <div className="flex items-center justify-between text-ql-warning">
             <dt className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-rose-500" />
+              <span className="h-2 w-2 rounded-full bg-ql-danger" aria-hidden="true" />
               {L('Less: VDS / TDS Withholding', 'বাদ: উৎস কর (VDS / TDS)')}
             </dt>
-            <dd className="ql-mono font-semibold">-{formatPoishaBdt(wht, locale)}</dd>
+            <dd className="tabular-nums font-semibold">-{formatPoishaBdt(wht, locale)}</dd>
           </div>
         ) : null}
         <div className="flex items-center justify-between border-t border-ql-border pt-1.5 font-bold text-ql-ink">
           <dt>{L('Net Settlement', 'নিট নিষ্পত্তি')}</dt>
-          <dd className="ql-mono text-[13px]">{formatPoishaBdt(netSettlement, locale)}</dd>
+          <dd className="tabular-nums text-[13px]">{formatPoishaBdt(netSettlement, locale)}</dd>
         </div>
       </dl>
     </div>
@@ -668,14 +661,14 @@ export function CreditLimitBar({
       data-testid="workstation-credit-limit"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+        <span className="truncate text-[13px] font-semibold text-ql-ink">
           {partyName
             ? `${L('Credit Exposure', 'ক্রেডিট ঝুঁকি')} · ${partyName}`
             : L('Counterparty Credit Limit', 'গ্রাহক ক্রেডিট সীমা')}
         </span>
         {hasLimit ? (
           <span
-            className={`ql-badge text-[11px] ${
+            className={`ql-badge text-[12px] ${
               isBreached
                 ? 'ql-badge-danger'
                 : isWarning
@@ -686,7 +679,7 @@ export function CreditLimitBar({
             {utilizationPct}%
           </span>
         ) : (
-          <span className="ql-badge ql-badge-neutral text-[11px]">
+          <span className="ql-badge ql-badge-neutral text-[12px]">
             {L('No limit cap', 'সীমা নির্ধারিত নয়')}
           </span>
         )}
@@ -696,14 +689,14 @@ export function CreditLimitBar({
         <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-ql-surface-muted">
           <div
             className={`h-full transition-all duration-300 ${
-              isBreached ? 'bg-rose-600' : isWarning ? 'bg-amber-500' : 'bg-[#082d58]'
+              isBreached ? 'bg-ql-danger' : isWarning ? 'bg-ql-warning' : 'bg-ql-brand'
             }`}
             style={{ width: `${currentBarPct}%` }}
             title={L('Existing Exposure', 'বর্তমান বকেয়া')}
           />
           <div
             className={`h-full transition-all duration-300 ${
-              isBreached ? 'bg-rose-400' : 'bg-[#00b9a8]'
+              isBreached ? 'bg-ql-danger/70' : 'bg-ql-accent'
             }`}
             style={{ width: `${docBarPct}%` }}
             title={L('This Document', 'চলতি ডকুমেন্ট')}
@@ -711,29 +704,29 @@ export function CreditLimitBar({
         </div>
       ) : null}
 
-      <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11.5px]">
+      <div className="mt-2.5 grid grid-cols-3 gap-2 text-[12px]">
         <div>
           <span className="block text-ql-ink-muted">{L('Current AR', 'বর্তমান বকেয়া')}</span>
-          <span className="ql-mono font-semibold text-ql-ink">{formatPoishaBdt(current, locale)}</span>
+          <span className="tabular-nums font-semibold text-ql-ink">{formatPoishaBdt(current, locale)}</span>
         </div>
         <div>
           <span className="block text-ql-ink-muted">{L('+ Document', '+ চলতি বিল')}</span>
-          <span className="ql-mono font-semibold text-ql-ink">{formatPoishaBdt(doc, locale)}</span>
+          <span className="tabular-nums font-semibold text-ql-ink">{formatPoishaBdt(doc, locale)}</span>
         </div>
         <div className="text-right">
           <span className="block text-ql-ink-muted">{L('Credit Cap', 'ক্রেডিট সীমা')}</span>
-          <span className="ql-mono font-bold text-ql-ink">
+          <span className="tabular-nums font-bold text-ql-ink">
             {hasLimit ? formatPoishaBdt(limit, locale) : L('Open', 'উন্মুক্ত')}
           </span>
         </div>
       </div>
 
       {isBreached ? (
-        <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-ql-danger-soft px-2.5 py-1.5 text-[11.5px] font-semibold text-ql-danger">
-          <AlertTriangle size={13} className="shrink-0" />
+        <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-ql-danger-soft px-2.5 py-1.5 text-[12px] font-semibold text-ql-danger">
+          <AlertTriangle size={13} aria-hidden="true" className="shrink-0" />
           <span>
             {L('Exceeds credit limit by ', 'ক্রেডিট সীমা অতিক্রম: ')}
-            <strong className="ql-mono">{formatPoishaBdt(projected - limit, locale)}</strong>
+            <strong className="tabular-nums">{formatPoishaBdt(projected - limit, locale)}</strong>
           </span>
         </p>
       ) : null}
@@ -779,20 +772,21 @@ export function StagePipelineBar({
             type="button"
             onClick={() => onSelectStage?.(stage.key)}
             data-active={isActive ? 'true' : 'false'}
-            className={`group flex min-h-9 flex-1 min-w-[140px] items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left transition-all ${
+            aria-pressed={isActive}
+            className={`group flex min-h-10 flex-1 min-w-[140px] items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left transition-all ${
               isActive
-                ? 'border-ql-brand bg-ql-brand text-white shadow-sm'
+                ? 'border-ql-brand bg-ql-brand text-ql-brand-ink shadow-sm'
                 : 'border-transparent bg-ql-surface-muted/60 text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface'
             }`}
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-[12.5px] font-semibold leading-tight">{label}</span>
+                <span className="truncate text-[13px] font-semibold leading-tight">{label}</span>
               </div>
               {stage.totalPoisha !== undefined ? (
                 <span
-                  className={`ql-mono mt-0.5 block text-[11.5px] font-medium ${
-                    isActive ? 'text-white/85' : 'text-ql-ink-muted'
+                  className={`tabular-nums mt-0.5 block text-[12px] font-medium ${
+                    isActive ? 'text-ql-brand-ink/85' : 'text-ql-ink-muted'
                   }`}
                 >
                   {formatPoishaBdt(stage.totalPoisha, locale)}
@@ -800,10 +794,10 @@ export function StagePipelineBar({
               ) : null}
             </div>
             <span
-              className={`ql-mono shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold leading-none ${
+              className={`tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold leading-none ${
                 isActive
-                  ? 'bg-white/20 text-white'
-                  : 'bg-ql-surface text-ql-ink-muted border border-ql-border'
+                  ? 'bg-ql-brand-ink/15 text-ql-brand-ink'
+                  : 'border border-ql-border bg-ql-surface text-ql-ink-muted'
               }`}
             >
               {stage.count}
@@ -855,12 +849,12 @@ export function AuditTimeline({
       data-testid="workstation-audit-timeline"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
-          <ShieldCheck size={14} className="text-ql-accent" />
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ql-ink">
+          <ShieldCheck size={15} aria-hidden="true" className="text-ql-accent" />
           {L('Tamper-Evident Audit Chain', 'অপরিবর্তনীয় অডিট চেইন')}
         </span>
-        <span className="ql-badge ql-badge-brand text-[11px]">
-          <Lock size={11} /> SHA-256
+        <span className="ql-badge ql-badge-brand text-[12px]">
+          <Lock size={11} aria-hidden="true" /> SHA-256
         </span>
       </div>
 
@@ -873,35 +867,36 @@ export function AuditTimeline({
           return (
             <li key={ev.id} className="relative text-[12.5px]">
               <span
+                aria-hidden="true"
                 className={`absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-ql-surface ${
                   ev.tone === 'emerald'
-                    ? 'bg-emerald-500'
+                    ? 'bg-ql-success'
                     : ev.tone === 'rose'
-                      ? 'bg-rose-500'
+                      ? 'bg-ql-danger'
                       : ev.tone === 'amber'
-                        ? 'bg-amber-500'
+                        ? 'bg-ql-warning'
                         : 'bg-ql-brand'
                 }`}
               />
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="font-bold text-ql-ink">{action}</span>
-                <span className="ql-mono flex items-center gap-1 text-[11px] text-ql-ink-muted">
-                  <Clock size={11} />
+                <span className="tabular-nums flex items-center gap-1 text-[12px] text-ql-ink-muted">
+                  <Clock size={11} aria-hidden="true" />
                   {ev.timestamp}
                 </span>
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] text-ql-ink-muted">
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-ql-ink-muted">
                 <span className="inline-flex items-center gap-1 font-medium text-ql-ink">
-                  <UserCheck size={12} className="text-ql-accent" />
+                  <UserCheck size={12} aria-hidden="true" className="text-ql-accent" />
                   {ev.actorName}
                 </span>
                 {ev.actorRole ? (
-                  <span className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[10.5px] font-semibold">
+                  <span className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[12px] font-semibold">
                     {ev.actorRole}
                   </span>
                 ) : null}
                 {ev.hash ? (
-                  <code className="rounded border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-mono text-[10.5px] text-ql-ink-muted">
+                  <code className="rounded border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-mono text-[12px] text-ql-ink-muted">
                     #{ev.hash.slice(0, 10)}
                   </code>
                 ) : null}
@@ -922,73 +917,28 @@ export interface QrStampSvgProps {
   className?: string;
 }
 
-function hashSeed(input: string, idx: number): number {
-  let h = 2166136261 ^ idx;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
 /**
- * Deterministic 21x21 QR-style SVG verification stamp for statutory Mushak and accounting vouchers.
+ * Voucher integrity reference seal showing the deterministic verification digest.
+ * Replaces synthetic QR grids so statutory documents never impersonate an external QR verifier.
  */
 export function QrStampSvg({ value, size = 76, label, className = '' }: QrStampSvgProps) {
-  const grid = 21;
-  const cells: Array<{ r: number; c: number }> = [];
-
-  const isFinder = (r: number, c: number, topR: number, leftC: number): boolean => {
-    const dr = r - topR;
-    const dc = c - leftC;
-    if (dr < 0 || dr > 6 || dc < 0 || dc > 6) return false;
-    if (dr === 0 || dr === 6 || dc === 0 || dc === 6) return true;
-    if (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4) return true;
-    return false;
-  };
-
-  const inFinderZone = (r: number, c: number): boolean =>
-    (r <= 7 && c <= 7) || (r <= 7 && c >= grid - 8) || (r >= grid - 8 && c <= 7);
-
-  for (let r = 0; r < grid; r += 1) {
-    for (let c = 0; c < grid; c += 1) {
-      if (inFinderZone(r, c)) {
-        if (
-          isFinder(r, c, 0, 0) ||
-          isFinder(r, c, 0, grid - 7) ||
-          isFinder(r, c, grid - 7, 0)
-        ) {
-          cells.push({ r, c });
-        }
-      } else if (r === 6 || c === 6) {
-        if ((r + c) % 2 === 0) cells.push({ r, c });
-      } else {
-        const bit = hashSeed(value || 'FINTUITY-ERP', r * grid + c) & 1;
-        if (bit === 1) cells.push({ r, c });
-      }
-    }
-  }
-
+  const digest = (value || 'FINTUITY-ERP').trim().slice(0, 14);
   return (
     <div
       className={`inline-flex flex-col items-center gap-1 ${className}`}
       data-testid="workstation-qr-stamp"
     >
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${grid + 2} ${grid + 2}`}
+      <div
         role="img"
-        aria-label={label ?? 'Verification QR stamp'}
-        className="rounded border border-black/25 bg-white p-0.5"
+        aria-label={label ? `${label} (${digest})` : `Verification seal ${digest}`}
+        style={{ minWidth: size, minHeight: size }}
+        className="flex flex-col items-center justify-center gap-1 rounded-ql-control border border-ql-border-strong bg-ql-surface px-2.5 py-2 text-center text-ql-ink"
       >
-        <rect width={grid + 2} height={grid + 2} fill="#ffffff" />
-        {cells.map(({ r, c }) => (
-          <rect key={`${r}-${c}`} x={c + 1} y={r + 1} width={1} height={1} fill="#082d58" />
-        ))}
-      </svg>
+        <ShieldCheck size={Math.max(18, Math.round(size * 0.3))} aria-hidden="true" className="text-ql-brand" />
+        <code className="font-mono text-[12px] font-semibold leading-none text-ql-ink">{digest}</code>
+      </div>
       {label ? (
-        <span className="font-mono text-[9pt] font-semibold tracking-tight text-black/80">
+        <span className="font-mono text-[12px] font-semibold tracking-tight text-ql-ink-muted">
           {label}
         </span>
       ) : null}
@@ -1008,20 +958,6 @@ export function ShortcutLegendModal({
   locale = 'en-BD',
 }: ShortcutLegendModalProps) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
 
   const shortcuts = [
     {
@@ -1061,78 +997,48 @@ export function ShortcutLegendModal({
     },
   ];
 
-  const modal = (
-    <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-ql-ink/55 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="ql-shortcut-legend-title"
-      data-testid="shortcut-legend-modal"
-      onClick={onClose}
-    >
-      <div
-        className="ql-card w-full max-w-lg overflow-hidden border border-ql-border bg-ql-surface shadow-ql-popover"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-ql-border px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-lg bg-ql-brand-soft text-ql-brand">
-              <Keyboard size={18} />
-            </span>
-            <div>
-              <h2 id="ql-shortcut-legend-title" className="text-[16px] font-bold text-ql-ink">
-                {L('Workstation Keyboard Shortcuts', 'ওয়ার্কস্টেশন কীবোর্ড শর্টকাট')}
-              </h2>
-              <p className="text-[12px] text-ql-ink-muted">
-                {L(
-                  'Move faster across bills, invoices, journals, and tax returns',
-                  'বিল, চালান, জার্নাল ও কর রিটার্নে দ্রুত কাজ করুন',
-                )}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink"
-            aria-label={L('Close', 'বন্ধ করুন')}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="divide-y divide-ql-border px-5 py-2">
-          {shortcuts.map((item) => (
-            <div
-              key={item.keys.join('+')}
-              className="flex items-center justify-between gap-4 py-2.5 text-[13px]"
-            >
-              <span className="text-ql-ink">{L(item.en, item.bn)}</span>
-              <span className="flex shrink-0 items-center gap-1">
-                {item.keys.map((k) => (
-                  <kbd key={k} className="ql-kbd">
-                    {k}
-                  </kbd>
-                ))}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between border-t border-ql-border bg-ql-surface-muted/60 px-5 py-3 text-[12px] text-ql-ink-muted">
-          <span>
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="md"
+      title={L('Workstation Keyboard Shortcuts', 'ওয়ার্কস্টেশন কীবোর্ড শর্টকাট')}
+      description={L(
+        'Move faster across bills, invoices, journals, and tax returns',
+        'বিল, চালান, জার্নাল ও কর রিটার্নে দ্রুত কাজ করুন',
+      )}
+      closeLabel={L('Close', 'বন্ধ করুন')}
+      footer={
+        <div className="flex w-full items-center justify-between gap-3">
+          <span className="text-[12px] text-ql-ink-muted">
             {L(
               'Press ? anywhere to open or close this guide.',
               'যেকোনো সময় ? চেপে এই নির্দেশিকা দেখুন।',
             )}
           </span>
-          <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary ql-btn-sm">
+          <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary min-h-10 px-4">
             {L('Done', 'ঠিক আছে')}
           </button>
         </div>
+      }
+    >
+      <div className="divide-y divide-ql-border" data-testid="shortcut-legend-modal">
+        {shortcuts.map((item) => (
+          <div
+            key={item.keys.join('+')}
+            className="flex items-center justify-between gap-4 py-2.5 text-[13.5px]"
+          >
+            <span className="text-ql-ink">{L(item.en, item.bn)}</span>
+            <span className="flex shrink-0 items-center gap-1">
+              {item.keys.map((k) => (
+                <kbd key={k} className="ql-kbd">
+                  {k}
+                </kbd>
+              ))}
+            </span>
+          </div>
+        ))}
       </div>
-    </div>
+    </Dialog>
   );
-
-  return createPortal(modal, document.body);
 }

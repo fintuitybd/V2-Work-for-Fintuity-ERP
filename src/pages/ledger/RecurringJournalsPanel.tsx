@@ -10,6 +10,7 @@ import {
   type RecurringTemplate,
 } from '../../ledger/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, PoishaText } from './ledgerUi';
 
@@ -147,8 +148,8 @@ export function RecurringJournalsPanel({
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="ql-stat-card">
-          <p className="ql-kicker">{L('Active schedules', 'সক্রিয় তফসিল')}</p>
-          <p className="mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">
+          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Active schedules', 'সক্রিয় তফসিল')}</p>
+          <p className="mt-1.5 ql-num text-[24px] font-bold tracking-tight text-ql-ink">
             {templates.filter((t) => t.status === 'ACTIVE').length}
           </p>
           <p className="mt-0.5 text-[12px] text-ql-ink-muted">
@@ -156,8 +157,8 @@ export function RecurringJournalsPanel({
           </p>
         </div>
         <div className="ql-stat-card">
-          <p className="ql-kicker">{L('Recognized to date', 'এ পর্যন্ত সমন্বিত')}</p>
-          <p className="mt-1.5 text-[24px] font-bold tracking-tight text-emerald-700">
+          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Recognized to date', 'এ পর্যন্ত সমন্বিত')}</p>
+          <p className="mt-1.5 ql-num text-[24px] font-bold tracking-tight text-ql-success">
             <PoishaText value={totalRecognizedPoisha.toString()} />
           </p>
           <p className="mt-0.5 text-[12px] text-ql-ink-muted">
@@ -165,8 +166,8 @@ export function RecurringJournalsPanel({
           </p>
         </div>
         <div className="ql-stat-card">
-          <p className="ql-kicker">{L('Unamortized balance', 'অসমন্বিত উদ্বৃত্ত')}</p>
-          <p className="mt-1.5 text-[24px] font-bold tracking-tight text-ql-accent">
+          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Unamortized balance', 'অসমন্বিত উদ্বৃত্ত')}</p>
+          <p className="mt-1.5 ql-num text-[24px] font-bold tracking-tight text-ql-accent">
             <PoishaText value={totalUnamortizedPoisha.toString()} />
           </p>
           <p className="mt-0.5 text-[12px] text-ql-ink-muted">
@@ -178,8 +179,7 @@ export function RecurringJournalsPanel({
       <section className="ql-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="ql-kicker">{L('IFRS accrual & amortization engine', 'IFRS বকেয়া ও অ্যামর্টাইজেশন ইঞ্জিন')}</p>
-            <h2 className="mt-1 text-[20px] font-bold tracking-[-0.025em] text-ql-ink">
+            <h2 className="text-[20px] font-bold tracking-[-0.025em] text-ql-ink">
               {L('Recurring journals, prepayments & month-end accruals', 'পৌনঃপুনিক জার্নাল, অগ্রিম ব্যয় ও মাস-শেষ বকেয়া')}
             </h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
@@ -212,7 +212,7 @@ export function RecurringJournalsPanel({
               {L('Configure recurring or amortization schedule', 'পৌনঃপুনিক বা অ্যামর্টাইজেশন তফসিল তৈরি করুন')}
             </h3>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Schedule name', 'তফসিলের নাম')} *
                 <input
                   type="text"
@@ -223,7 +223,7 @@ export function RecurringJournalsPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Schedule type', 'তফসিলের ধরন')} *
                 <select
                   value={scheduleKind}
@@ -240,7 +240,7 @@ export function RecurringJournalsPanel({
                   <option value="RECURRING_JOURNAL">{L('Standing Recurring Journal', 'সাধারণ পৌনঃপুনিক জার্নাল')}</option>
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Frequency', 'পুনরাবৃত্তির হার')} *
                 <select
                   value={frequency}
@@ -252,7 +252,7 @@ export function RecurringJournalsPanel({
                   <option value="ANNUAL">{L('Annual', 'বার্ষিক')}</option>
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('First installment date', 'প্রথম কিস্তির তারিখ')} *
                 <input
                   type="date"
@@ -262,7 +262,7 @@ export function RecurringJournalsPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Total occurrences / periods', 'মোট কিস্তির সংখ্যা')} *
                 <input
                   type="number"
@@ -274,7 +274,7 @@ export function RecurringJournalsPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Total contract / schedule amount (BDT)', 'মোট তফসিল মূল্য (টাকা)')} *
                 <input
                   type="number"
@@ -284,10 +284,10 @@ export function RecurringJournalsPanel({
                   value={totalAmountBdt}
                   onChange={(e) => setTotalAmountBdt(e.target.value)}
                   placeholder="120000.00"
-                  className={`${INPUT_CLASS} mt-1`}
+                  className={`${INPUT_CLASS} mt-1 ql-num`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Debit GL account (e.g. Expense / Deferred Rev)', 'ডেবিট হিসাব')} *
                 <select
                   required
@@ -303,7 +303,7 @@ export function RecurringJournalsPanel({
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Credit GL account (e.g. Prepaid Asset / Accrued Liab)', 'ক্রেডিট হিসাব')} *
                 <select
                   required
@@ -319,7 +319,7 @@ export function RecurringJournalsPanel({
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Line memo / reference', 'বিবরণ / রেফারেন্স')}
                 <input
                   type="text"
@@ -331,7 +331,7 @@ export function RecurringJournalsPanel({
               </label>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ql-ink-soft">
+              <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ql-ink-muted">
                 <input
                   type="checkbox"
                   checked={autoReverseNextPeriod}
@@ -363,31 +363,38 @@ export function RecurringJournalsPanel({
           </form>
         ) : null}
 
-        <div className="mt-5 overflow-x-auto">
+        <DataTableContainer className="mt-5">
           <table className="ql-table w-full min-w-[960px] text-[13px]">
+            <caption className="sr-only">{L('Recurring journal and amortization schedules', 'পৌনঃপুনিক জার্নাল ও অ্যামর্টাইজেশন তফসিল')}</caption>
             <thead>
               <tr>
-                <th className="text-left">{L('Code & Name', 'কোড ও নাম')}</th>
-                <th className="text-left">{L('Kind', 'ধরন')}</th>
-                <th className="text-left">{L('Accounts (Dr / Cr)', 'হিসাব (ডেবিট / ক্রেডিট)')}</th>
-                <th className="text-left">{L('Progress', 'অগ্রগতি')}</th>
-                <th className="text-left">{L('Next Run', 'পরবর্তী তারিখ')}</th>
-                <th className="text-right">{L('Installment', 'কিস্তির পরিমাণ')}</th>
-                <th className="text-right">{L('Unamortized', 'অসমন্বিত ব্যালেন্স')}</th>
-                <th className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
-                <th className="text-right">{L('Actions', 'কার্যক্রম')}</th>
+                <th scope="col" className="text-left">{L('Code & Name', 'কোড ও নাম')}</th>
+                <th scope="col" className="text-left">{L('Kind', 'ধরন')}</th>
+                <th scope="col" className="text-left">{L('Accounts (Dr / Cr)', 'হিসাব (ডেবিট / ক্রেডিট)')}</th>
+                <th scope="col" className="text-left">{L('Progress', 'অগ্রগতি')}</th>
+                <th scope="col" className="text-left">{L('Next Run', 'পরবর্তী তারিখ')}</th>
+                <th scope="col" className="text-right">{L('Installment', 'কিস্তির পরিমাণ')}</th>
+                <th scope="col" className="text-right">{L('Unamortized', 'অসমন্বিত ব্যালেন্স')}</th>
+                <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
+                <th scope="col" className="text-right">{L('Actions', 'কার্যক্রম')}</th>
               </tr>
             </thead>
             <tbody>
-              {templates.length === 0 ? (
+              {loading && templates.length === 0 ? (
+                Array.from({ length: 3 }).map((_, idx) => (
+                  <tr key={`skeleton-${idx}`}>
+                    <td colSpan={9} className="py-3">
+                      <div className="ql-skeleton h-5 w-full" />
+                    </td>
+                  </tr>
+                ))
+              ) : templates.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-ql-ink-muted">
-                    {loading
-                      ? L('Loading schedules…', 'তফসিল লোড হচ্ছে…')
-                      : L(
-                          'No recurring journal or amortization schedules configured yet.',
-                          'এখনো কোনো পৌনঃপুনিক বা অ্যামর্টাইজেশন তফসিল তৈরি করা হয়নি।',
-                        )}
+                    {L(
+                      'No recurring journal or amortization schedules configured yet.',
+                      'এখনো কোনো পৌনঃপুনিক বা অ্যামর্টাইজেশন তফসিল তৈরি করা হয়নি।',
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -400,14 +407,14 @@ export function RecurringJournalsPanel({
                         <div className="font-mono text-[12px] font-bold text-ql-accent">{item.templateCode}</div>
                         <div className="font-semibold text-ql-ink">{item.nameEn}</div>
                         {item.autoReverseNextPeriod ? (
-                          <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
-                            <RotateCcw size={11} /> {L('Auto-reversing accrual', 'স্বয়ংক্রিয় রিভার্সাল')}
+                          <span className="mt-0.5 inline-flex items-center gap-1 text-[12px] font-semibold text-ql-warning">
+                            <RotateCcw size={12} /> {L('Auto-reversing accrual', 'স্বয়ংক্রিয় রিভার্সাল')}
                           </span>
                         ) : null}
                       </td>
                       <td>
                         <span className="ql-badge ql-badge-neutral">{kindLabel(item.scheduleKind)}</span>
-                        <div className="mt-0.5 text-[11.5px] text-ql-ink-muted">{humanizeEnumLabel(item.frequency, locale)}</div>
+                        <div className="mt-0.5 text-[12px] text-ql-ink-muted">{humanizeEnumLabel(item.frequency, locale)}</div>
                       </td>
                       <td className="text-[12px]">
                         <div className="font-medium text-ql-ink">
@@ -418,10 +425,10 @@ export function RecurringJournalsPanel({
                         </div>
                       </td>
                       <td>
-                        <div className="font-semibold text-ql-ink">
+                        <div className="ql-num font-semibold text-ql-ink">
                           {item.completedOccurrences} / {item.totalOccurrences}
                         </div>
-                        <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">
+                        <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full border border-ql-border bg-ql-surface-muted">
                           <div
                             className="h-full bg-ql-accent transition-all"
                             style={{
@@ -480,7 +487,7 @@ export function RecurringJournalsPanel({
               )}
             </tbody>
           </table>
-        </div>
+        </DataTableContainer>
       </section>
     </div>
   );

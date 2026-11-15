@@ -38,7 +38,7 @@ export default function VerifyEmailPage() {
       ui={ui}
       title={ui.L('Verify your email', 'আপনার ইমেইল যাচাই করুন')}
       subtitle={ui.L('Confirm that this address belongs to you. The link can be used once.', 'নিশ্চিত করুন এই ঠিকানাটি আপনার। লিংকটি একবারই ব্যবহার করা যাবে।')}
-      footer={<Link to="/app" className="font-semibold text-ql-brand hover:underline">{ui.L('Continue to Fintuity Accounting Suite', 'ফিনটুইটি অ্যাকাউন্টিং স্যুটে এগিয়ে যান')}</Link>}
+      footer={<Link to="/app" className="ql-link font-semibold">{ui.L('Continue to Fintuity Accounting Suite', 'ফিনটুইটি অ্যাকাউন্টিং স্যুটে এগিয়ে যান')}</Link>}
     >
       {message ? <AuthSuccess message={message} /> : null}
       {error ? <AuthError message={error} /> : null}
@@ -49,7 +49,7 @@ export default function VerifyEmailPage() {
           disabled={pending}
           className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]"
         >
-          {pending ? <Loader2 size={16} className="animate-spin" /> : <BadgeCheck size={16} />}
+          {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <BadgeCheck size={16} aria-hidden="true" />}
           {ui.L('Verify this email', 'এই ইমেইল যাচাই করুন')}
         </button>
       ) : null}

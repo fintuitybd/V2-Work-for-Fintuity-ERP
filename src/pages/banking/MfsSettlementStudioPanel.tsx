@@ -3,16 +3,17 @@ import {
   CheckCircle2,
   FileCheck2,
   Layers,
-  Loader2,
   Plus,
   RefreshCw,
+  Send,
   ShieldCheck,
   Smartphone,
-  Sparkles,
 } from 'lucide-react';
 import { bankingApi, type MfsWebhookEvent, type PgwBatchReconciliationResult } from '../../banking/api';
-import { usePreferences } from '../../preferences/AppPreferences';
+import { DataTableContainer } from '../../components/ui/DataTable';
+import { Dialog } from '../../components/ui/Dialog';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, todayIso } from './bankingUi';
 
@@ -27,7 +28,9 @@ export function MfsSettlementStudioPanel({
   refreshKey: number;
   onChanged: () => void;
 }) {
-  const { money } = usePreferences();
+  const { locale, money } = usePreferences();
+  const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
+
   const [events, setEvents] = useState<MfsWebhookEvent[]>([]);
   const [providerFilter, setProviderFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(false);
@@ -118,7 +121,7 @@ export function MfsSettlementStudioPanel({
   const handleSimulateWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!simTrxId.trim() || !simAmount.trim()) {
-      setError('Please provide transaction ID and amount.');
+      setError(L('Please provide transaction ID and amount.', 'অনুগ্রহ করে ট্রানজেকশন আইডি এবং পরিমাণ প্রদান করুন।'));
       return;
     }
     setBusy(true);
@@ -137,7 +140,10 @@ export function MfsSettlementStudioPanel({
 
       const res = await bankingApi.simulateMfsWebhook(companyId, simProvider.toLowerCase(), payload);
       setNotice(
-        `Webhook processed! ${simProvider} ${res.event.externalTrxId} settled. Net BDT ${res.event.netSettledBdt} into Account 1120, MDR BDT ${res.event.mdrFeeBdt} into Account 5190.`,
+        L(
+          `Webhook processed! ${simProvider} ${res.event.externalTrxId} settled. Net BDT ${res.event.netSettledBdt} into Account 1120, MDR BDT ${res.event.mdrFeeBdt} into Account 5190.`,
+          `ওয়েবহুক সম্পন্ন হয়েছে! ${simProvider} ${res.event.externalTrxId} সমন্বয় হয়েছে। নিট ${res.event.netSettledBdt} টাকা অ্যাকাউন্ট ১১২০-তে এবং এমডিআর ${res.event.mdrFeeBdt} টাকা অ্যাকাউন্ট ৫১৯০-তে পোস্ট হয়েছে।`,
+        ),
       );
       setShowSimulateModal(false);
       setSimTrxId(`TRX${Date.now().toString().slice(-8)}`);
@@ -161,10 +167,16 @@ export function MfsSettlementStudioPanel({
       try {
         parsedTransactions = JSON.parse(batchTransactionsText);
         if (!Array.isArray(parsedTransactions) || parsedTransactions.length === 0) {
-          throw new Error('Transactions must be a non-empty JSON array.');
+          throw new Error(L('Transactions must be a non-empty JSON array.', 'লেনদেন অবশ্যই একটি অ-খালি JSON অ্যারে হতে হবে।'));
         }
       } catch (err) {
-        throw new Error(`Invalid JSON in transactions list: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+        throw new Error(
+          L(
+            `Invalid JSON in transactions list: ${err instanceof Error ? err.message : String(err)}`,
+            `লেনদেনের তালিকায় অবৈধ JSON: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+          { cause: err },
+        );
       }
 
       const res = await bankingApi.reconcilePgwBatch(companyId, {
@@ -176,7 +188,10 @@ export function MfsSettlementStudioPanel({
 
       setBatchResult(res.result);
       setNotice(
-        `PGW Batch reconciled! ${res.result.reconciledCount} transactions posted with MDR fee split, ${res.result.replayedCount} replayed.`,
+        L(
+          `PGW Batch reconciled! ${res.result.reconciledCount} transactions posted with MDR fee split, ${res.result.replayedCount} replayed.`,
+          `পিজিডব্লিউ ব্যাচ সমন্বয় সম্পন্ন! এমডিআর ফি বিভাজনসহ ${res.result.reconciledCount}টি লেনদেন পোস্ট হয়েছে, ${res.result.replayedCount}টি রিপ্লে হয়েছে।`,
+        ),
       );
       await loadEvents();
       onChanged();
@@ -190,31 +205,15 @@ export function MfsSettlementStudioPanel({
   const providerBadge = (provider: string) => {
     switch (provider) {
       case 'BKASH':
-        return (
-          <span className="inline-flex items-center gap-1 rounded-md bg-pink-100 px-2 py-0.5 text-[11px] font-bold text-pink-700">
-            bKash
-          </span>
-        );
+        return <span className="ql-badge ql-badge-brand">bKash</span>;
       case 'NAGAD':
-        return (
-          <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700">
-            Nagad
-          </span>
-        );
+        return <span className="ql-badge ql-badge-warning">Nagad</span>;
       case 'SSLCOMMERZ':
-        return (
-          <span className="inline-flex items-center gap-1 rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
-            SSLCommerz
-          </span>
-        );
+        return <span className="ql-badge ql-badge-info">SSLCommerz</span>;
       case 'AAMARPAY':
-        return (
-          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-            AamarPay
-          </span>
-        );
+        return <span className="ql-badge ql-badge-success">AamarPay</span>;
       default:
-        return <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(provider)}</span>;
+        return <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(provider, locale)}</span>;
     }
   };
 
@@ -226,82 +225,101 @@ export function MfsSettlementStudioPanel({
       {/* Metric Cards Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="ql-card p-4">
-          <p className="text-[12px] font-semibold text-ink-500">Gross Collections</p>
-          <p className="mt-1 font-mono text-[22px] font-bold text-ink-900">{totals.grossBdt}</p>
-          <p className="mt-1 text-[11px] text-ink-400">Total customer collections processed</p>
+          <p className="text-xs font-semibold text-ql-ink-muted">
+            {L('Gross Collections', 'মোট সংগ্রহ')}
+          </p>
+          <p className="ql-num mt-1 text-[22px] font-bold text-ql-ink">{totals.grossBdt}</p>
+          <p className="mt-1 text-xs text-ql-ink-muted">
+            {L('Total customer collections processed', 'প্রক্রিয়াকৃত মোট গ্রাহক সংগ্রহ')}
+          </p>
         </div>
         <div className="ql-card p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-[12px] font-semibold text-amber-700">MDR Fee Expense (5190)</p>
-            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-              IFRS 18 Opex
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-ql-warning">
+              {L('MDR Fee Expense (5190)', 'এমডিআর ফি ব্যয় (৫১৯০)')}
+            </p>
+            <span className="ql-badge ql-badge-warning text-xs">
+              {L('IFRS 18 Opex', 'IFRS 18 অপেক্স')}
             </span>
           </div>
-          <p className="mt-1 font-mono text-[22px] font-bold text-amber-700">{totals.mdrBdt}</p>
-          <p className="mt-1 text-[11px] text-ink-400">Merchant gateway deduction</p>
+          <p className="ql-num mt-1 text-[22px] font-bold text-ql-warning">{totals.mdrBdt}</p>
+          <p className="mt-1 text-xs text-ql-ink-muted">
+            {L('Merchant gateway deduction', 'মার্চেন্ট গেটওয়ে কর্তন')}
+          </p>
         </div>
         <div className="ql-card p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-[12px] font-semibold text-emerald-700">Net Settled (1120)</p>
-            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-              MFS Wallet
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-ql-success">
+              {L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}
+            </p>
+            <span className="ql-badge ql-badge-success text-xs">
+              {L('MFS Wallet', 'এমএফএস ওয়ালেট')}
             </span>
           </div>
-          <p className="mt-1 font-mono text-[22px] font-bold text-emerald-700">{totals.netBdt}</p>
-          <p className="mt-1 text-[11px] text-ink-400">Deposited to merchant wallets</p>
+          <p className="ql-num mt-1 text-[22px] font-bold text-ql-success">{totals.netBdt}</p>
+          <p className="mt-1 text-xs text-ql-ink-muted">
+            {L('Deposited to merchant wallets', 'মার্চেন্ট ওয়ালেটে জমা')}
+          </p>
         </div>
         <div className="ql-card p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-[12px] font-semibold text-brand">HMAC-SHA256 Authenticated</p>
-            <ShieldCheck size={16} className="text-brand" />
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-ql-brand">
+              {L('HMAC-SHA256 Authenticated', 'HMAC-SHA256 যাচাইকৃত')}
+            </p>
+            <ShieldCheck size={16} className="text-ql-brand" />
           </div>
-          <p className="mt-1 font-mono text-[22px] font-bold text-brand">{totals.count}</p>
-          <p className="mt-1 text-[11px] text-ink-400">Verified webhook transactions</p>
+          <p className="ql-num mt-1 text-[22px] font-bold text-ql-brand">{totals.count}</p>
+          <p className="mt-1 text-xs text-ql-ink-muted">
+            {L('Verified webhook transactions', 'যাচাইকৃত ওয়েবহুক লেনদেন')}
+          </p>
         </div>
       </div>
 
-      {/* Studio Workbench Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3">
-        <div className="flex items-center gap-2">
-          <Smartphone size={16} className="text-ink-600" />
-          <span className="text-[13px] font-semibold text-ink-900">Provider Filter:</span>
+      {/* Settlement Workspace Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ql-border bg-ql-surface p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Smartphone size={16} className="text-ql-ink-secondary" />
+          <label htmlFor="mfs-provider-filter" className="text-[13px] font-semibold text-ql-ink">
+            {L('Provider Filter:', 'প্রোভাইডার ফিল্টার:')}
+          </label>
           <select
+            id="mfs-provider-filter"
             className="ql-select text-[13px]"
             value={providerFilter}
             onChange={(e) => setProviderFilter(e.target.value)}
           >
-            <option value="ALL">All Providers</option>
-            <option value="BKASH">bKash Merchant</option>
-            <option value="NAGAD">Nagad Merchant</option>
-            <option value="SSLCOMMERZ">SSLCommerz PGW</option>
-            <option value="AAMARPAY">AamarPay PGW</option>
+            <option value="ALL">{L('All Providers', 'সকল প্রোভাইডার')}</option>
+            <option value="BKASH">{L('bKash Merchant', 'বিকাশ মার্চেন্ট')}</option>
+            <option value="NAGAD">{L('Nagad Merchant', 'নগদ মার্চেন্ট')}</option>
+            <option value="SSLCOMMERZ">{L('SSLCommerz PGW', 'SSLCommerz পিজিডব্লিউ')}</option>
+            <option value="AAMARPAY">{L('AamarPay PGW', 'AamarPay পিজিডব্লিউ')}</option>
           </select>
           <button
             type="button"
-            className="ql-btn ql-btn-secondary text-[12px]"
+            className="ql-btn ql-btn-secondary min-h-9 text-xs"
             onClick={loadEvents}
             disabled={loading}
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> {L('Refresh', 'রিফ্রেশ')}
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canPost ? (
             <>
               <button
                 type="button"
-                className="ql-btn ql-btn-secondary text-[13px]"
+                className="ql-btn ql-btn-secondary min-h-9 text-[13px]"
                 onClick={() => setShowBatchModal(true)}
               >
-                <Layers size={14} /> PGW Batch Settlement
+                <Layers size={14} /> {L('PGW Batch Settlement', 'পিজিডব্লিউ ব্যাচ নিষ্পত্তি')}
               </button>
               <button
                 type="button"
-                className="ql-btn ql-btn-primary text-[13px]"
+                className="ql-btn ql-btn-primary min-h-9 text-[13px]"
                 onClick={() => setShowSimulateModal(true)}
               >
-                <Plus size={14} /> Ingest / Test Webhook
+                <Plus size={14} /> {L('Ingest / Test Webhook', 'ওয়েবহুক ইনজেস্ট / পরীক্ষা')}
               </button>
             </>
           ) : null}
@@ -312,335 +330,353 @@ export function MfsSettlementStudioPanel({
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">Settlement Evidence Ledger</p>
-            <h2 className="mt-0.5 text-[18px] font-semibold text-ink-900">MFS & Payment Gateway Collections</h2>
+            <h2 className="text-base font-semibold text-ql-ink">
+              {L('MFS & Payment Gateway Collections', 'এমএফএস ও পেমেন্ট গেটওয়ে সংগ্রহ')}
+            </h2>
           </div>
-          <span className="text-[12px] text-ink-500">{events.length} transactions recorded</span>
+          <span className="ql-num text-xs text-ql-ink-muted">
+            {L(`${events.length} transactions recorded`, `${events.length}টি লেনদেন নথিভুক্ত`)}
+          </span>
         </div>
 
-        {events.length === 0 ? (
-          <div className="p-8 text-center text-ink-400">
-            {loading ? (
-              <div className="flex items-center justify-center gap-2">
-                <Loader2 size={16} className="animate-spin" /> Loading transactions…
-              </div>
-            ) : (
-              <p>No webhook collections recorded yet. Webhooks from bKash & Nagad will automatically post here.</p>
-            )}
+        {loading && events.length === 0 ? (
+          <div className="space-y-3 p-6" aria-busy="true" aria-label={L('Loading transactions', 'লেনদেন লোড হচ্ছে')}>
+            <div className="ql-skeleton h-9 w-full" />
+            <div className="ql-skeleton h-9 w-5/6" />
+            <div className="ql-skeleton h-9 w-4/5" />
+          </div>
+        ) : events.length === 0 ? (
+          <div className="p-8 text-center text-sm text-ql-ink-muted">
+            <p>
+              {L(
+                'No webhook collections recorded yet. Webhooks from bKash & Nagad will automatically post here.',
+                'এখনও কোনো ওয়েবহুক সংগ্রহ নথিভুক্ত হয়নি। বিকাশ ও নগদ থেকে ওয়েবহুক স্বয়ংক্রিয়ভাবে এখানে পোস্ট হবে।',
+              )}
+            </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-[12px]">
-              <thead className="bg-surface-2/60 text-ink-500">
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[960px] text-left text-xs">
+              <caption className="sr-only">
+                {L('MFS and payment gateway settlement webhook ledger', 'এমএফএস ও পেমেন্ট গেটওয়ে নিষ্পত্তি ওয়েবহুক তালিকা')}
+              </caption>
+              <thead>
                 <tr>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Provider</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">External Trx ID</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Invoice / Reference</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-semibold">Gross (BDT)</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-semibold">MDR Fee (5190)</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-semibold">Net Settled (1120)</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">HMAC Auth</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">GL Posting</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Processed At</th>
+                  <th scope="col">{L('Provider', 'প্রোভাইডার')}</th>
+                  <th scope="col">{L('External Trx ID', 'বাহ্যিক ট্রানজেকশন আইডি')}</th>
+                  <th scope="col">{L('Invoice / Reference', 'ইনভয়েস / রেফারেন্স')}</th>
+                  <th scope="col" className="text-right">{L('Gross (BDT)', 'মোট (টাকা)')}</th>
+                  <th scope="col" className="text-right">{L('MDR Fee (5190)', 'এমডিআর ফি (৫১৯০)')}</th>
+                  <th scope="col" className="text-right">{L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}</th>
+                  <th scope="col">{L('HMAC Auth', 'HMAC যাচাই')}</th>
+                  <th scope="col">{L('GL Posting', 'জিএল পোস্টিং')}</th>
+                  <th scope="col">{L('Processed At', 'প্রক্রিয়াকরণের সময়')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60">
+              <tbody>
                 {events.map((event) => (
-                  <tr key={event.id} className="hover:bg-surface-2/30">
-                    <td className="px-3 py-2.5">{providerBadge(event.provider)}</td>
-                    <td className="px-3 py-2.5 font-mono text-ink-900">{event.externalTrxId}</td>
-                    <td className="px-3 py-2.5">
+                  <tr key={event.id}>
+                    <td>{providerBadge(event.provider)}</td>
+                    <td className="font-mono text-ql-ink">{event.externalTrxId}</td>
+                    <td>
                       {event.invoiceNumber ? (
                         <div>
-                          <span className="font-semibold text-ink-900">{event.invoiceNumber}</span>
+                          <span className="font-semibold text-ql-ink">{event.invoiceNumber}</span>
                           {event.customerName ? (
-                            <span className="block text-[11px] text-ink-500">{event.customerName}</span>
+                            <span className="block text-xs text-ql-ink-muted">{event.customerName}</span>
                           ) : null}
                         </div>
                       ) : (
-                        <span className="text-ink-400">Direct wallet deposit</span>
+                        <span className="text-ql-ink-muted">
+                          {L('Direct wallet deposit', 'সরাসরি ওয়ালেট জমা')}
+                        </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-medium text-ink-900">
+                    <td className="ql-num text-right font-medium text-ql-ink">
                       {event.grossAmountBdt}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-amber-700">
+                    <td className="ql-num text-right text-ql-warning">
                       <span className="font-semibold">{event.mdrFeeBdt}</span>
-                      <span className="ml-1 text-[10px] text-ink-400">({event.mdrFeeBps} bps)</span>
+                      <span className="ml-1 text-xs text-ql-ink-muted">({event.mdrFeeBps} bps)</span>
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-700">
+                    <td className="ql-num text-right font-semibold text-ql-success">
                       {event.netSettledBdt}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td>
                       {event.signatureVerified ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                          <CheckCircle2 size={13} /> Verified
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-ql-success">
+                          <CheckCircle2 size={13} /> {L('Verified', 'যাচাইকৃত')}
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-amber-600">
-                          Unverified
+                        <span className="inline-flex items-center gap-1 text-xs text-ql-warning">
+                          {L('Unverified', 'অযাচাইকৃত')}
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td>
                       {event.journalId ? (
-                        <span className="ql-badge ql-badge-neutral font-mono text-[11px]">3-Line Journal</span>
+                        <span className="ql-badge ql-badge-neutral text-xs">
+                          {L('3-Line Journal', '৩-লাইনের জার্নাল')}
+                        </span>
                       ) : (
-                        <span className="text-ink-400">—</span>
+                        <span className="text-ql-ink-muted">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-[11px] text-ink-500">
+                    <td className="ql-num text-xs text-ql-ink-muted">
                       {formatDate(event.processedAt)}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         )}
       </section>
 
       {/* Modal: Simulate / Test Ingest MFS Webhook */}
-      {showSimulateModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="ql-card w-full max-w-lg p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <div>
-                <h3 className="text-[18px] font-semibold text-ink-900">Test / Ingest MFS Webhook</h3>
-                <p className="text-[12px] text-ink-500">Simulate incoming webhook with HMAC-SHA256 signature</p>
-              </div>
-              <button
-                type="button"
-                className="text-ink-400 hover:text-ink-700"
-                onClick={() => setShowSimulateModal(false)}
-              >
-                ✕
-              </button>
-            </div>
+      <Dialog
+        open={showSimulateModal}
+        onClose={() => setShowSimulateModal(false)}
+        title={L('Test / Ingest MFS Webhook', 'এমএফএস ওয়েবহুক পরীক্ষা / ইনজেস্ট')}
+        description={L(
+          'Simulate incoming webhook with HMAC-SHA256 signature',
+          'HMAC-SHA256 স্বাক্ষরসহ আগত ওয়েবহুক সিমুলেট করুন',
+        )}
+        size="lg"
+        closeLabel={L('Close dialog', 'ডায়ালগ বন্ধ করুন')}
+        footer={
+          <>
+            <button
+              type="button"
+              className="ql-btn ql-btn-secondary min-h-9"
+              onClick={() => setShowSimulateModal(false)}
+            >
+              {L('Cancel', 'বাতিল')}
+            </button>
+            <button
+              type="submit"
+              form="mfs-simulate-form"
+              className="ql-btn ql-btn-primary min-h-9"
+              disabled={busy}
+            >
+              <Send size={14} /> {L('Post Webhook', 'ওয়েবহুক পোস্ট করুন')}
+            </button>
+          </>
+        }
+      >
+        <form id="mfs-simulate-form" onSubmit={handleSimulateWebhook} className="space-y-4">
+          <Field label={L('MFS Provider', 'এমএফএস প্রোভাইডার')}>
+            <select
+              className={INPUT_CLASS}
+              value={simProvider}
+              onChange={(e) => setSimProvider(e.target.value as 'BKASH' | 'NAGAD' | 'SSLCOMMERZ' | 'AAMARPAY')}
+            >
+              <option value="BKASH">{L('bKash Merchant', 'বিকাশ মার্চেন্ট')}</option>
+              <option value="NAGAD">{L('Nagad Merchant', 'নগদ মার্চেন্ট')}</option>
+              <option value="SSLCOMMERZ">{L('SSLCommerz Gateway', 'SSLCommerz গেটওয়ে')}</option>
+              <option value="AAMARPAY">{L('AamarPay Gateway', 'AamarPay গেটওয়ে')}</option>
+            </select>
+          </Field>
 
-            <form onSubmit={handleSimulateWebhook} className="mt-4 space-y-4">
-              <Field label="MFS Provider">
-                <select
-                  className={INPUT_CLASS}
-                  value={simProvider}
-                  onChange={(e) => setSimProvider(e.target.value as any)}
-                >
-                  <option value="BKASH">bKash Merchant</option>
-                  <option value="NAGAD">Nagad Merchant</option>
-                  <option value="SSLCOMMERZ">SSLCommerz Gateway</option>
-                  <option value="AAMARPAY">AamarPay Gateway</option>
-                </select>
-              </Field>
+          <Field label={L('External Transaction ID (TrxID)', 'বাহ্যিক ট্রানজেকশন আইডি (TrxID)')}>
+            <input
+              type="text"
+              className={`${INPUT_CLASS} font-mono`}
+              value={simTrxId}
+              onChange={(e) => setSimTrxId(e.target.value)}
+              placeholder="e.g. 9M248SDF8"
+              required
+            />
+          </Field>
 
-              <Field label="External Transaction ID (TrxID)">
-                <input
-                  type="text"
-                  className={INPUT_CLASS}
-                  value={simTrxId}
-                  onChange={(e) => setSimTrxId(e.target.value)}
-                  placeholder="e.g. 9M248SDF8"
-                  required
-                />
-              </Field>
+          <Field label={L('Target Sales Invoice ID (Optional)', 'লক্ষ্য বিক্রয় ইনভয়েস আইডি (ঐচ্ছিক)')}>
+            <input
+              type="text"
+              className={`${INPUT_CLASS} font-mono`}
+              value={simInvoiceId}
+              onChange={(e) => setSimInvoiceId(e.target.value)}
+              placeholder={L('UUID of posted sales invoice to settle', 'সমন্বয়ের জন্য পোস্টকৃত বিক্রয় ইনভয়েসের UUID')}
+            />
+          </Field>
 
-              <Field label="Target Sales Invoice ID (Optional)">
-                <input
-                  type="text"
-                  className={INPUT_CLASS}
-                  value={simInvoiceId}
-                  onChange={(e) => setSimInvoiceId(e.target.value)}
-                  placeholder="UUID of posted sales invoice to settle"
-                />
-              </Field>
-
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Gross Amount (BDT)">
-                  <input
-                    type="number"
-                    step="0.01"
-                    className={INPUT_CLASS}
-                    value={simAmount}
-                    onChange={(e) => setSimAmount(e.target.value)}
-                    required
-                  />
-                </Field>
-                <Field label="MDR Fee (Basis Points)">
-                  <input
-                    type="number"
-                    className={INPUT_CLASS}
-                    value={simMdrBps}
-                    onChange={(e) => setSimMdrBps(e.target.value)}
-                    placeholder="150 for 1.5%"
-                    required
-                  />
-                </Field>
-              </div>
-
-              {/* Waterfall Calculation Preview Card */}
-              <div className="rounded-xl border border-line bg-surface-2/40 p-3 text-[12px]">
-                <p className="font-semibold text-ink-700">Live Settlement Split:</p>
-                <div className="mt-2 space-y-1 font-mono">
-                  <div className="flex justify-between">
-                    <span className="text-ink-600">Gross AR Settled (1210):</span>
-                    <span className="font-semibold text-ink-900">BDT {simPreview.gross}</span>
-                  </div>
-                  <div className="flex justify-between text-amber-700">
-                    <span>- MDR Charge (5190 @ {simPreview.bps} bps):</span>
-                    <span className="font-semibold">BDT {simPreview.mdr}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-line pt-1 text-emerald-700">
-                    <span className="font-bold">= Net Wallet Settled (1120):</span>
-                    <span className="font-bold">BDT {simPreview.net}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  className="ql-btn ql-btn-secondary"
-                  onClick={() => setShowSimulateModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="ql-btn ql-btn-primary"
-                  disabled={busy}
-                >
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Post Webhook
-                </button>
-              </div>
-            </form>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={L('Gross Amount (BDT)', 'মোট পরিমাণ (টাকা)')}>
+              <input
+                type="number"
+                step="0.01"
+                className={`${INPUT_CLASS} ql-num`}
+                value={simAmount}
+                onChange={(e) => setSimAmount(e.target.value)}
+                required
+              />
+            </Field>
+            <Field label={L('MDR Fee (Basis Points)', 'এমডিআর ফি (বেসিস পয়েন্ট)')}>
+              <input
+                type="number"
+                className={`${INPUT_CLASS} ql-num`}
+                value={simMdrBps}
+                onChange={(e) => setSimMdrBps(e.target.value)}
+                placeholder="150 for 1.5%"
+                required
+              />
+            </Field>
           </div>
-        </div>
-      ) : null}
+
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-xs">
+            <p className="font-semibold text-ql-ink">
+              {L('Live Settlement Split:', 'তাৎক্ষণিক নিষ্পত্তি বিভাজন:')}
+            </p>
+            <div className="mt-2 space-y-1">
+              <div className="flex justify-between gap-2">
+                <span className="text-ql-ink-secondary">
+                  {L('Gross AR Settled (1210):', 'মোট প্রাপ্য সমন্বয় (১২১০):')}
+                </span>
+                <span className="ql-num font-semibold text-ql-ink">BDT {simPreview.gross}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-ql-warning">
+                <span>
+                  {L(`- MDR Charge (5190 @ ${simPreview.bps} bps):`, `- এমডিআর চার্জ (৫১৯০ @ ${simPreview.bps} bps):`)}
+                </span>
+                <span className="ql-num font-semibold">BDT {simPreview.mdr}</span>
+              </div>
+              <div className="flex justify-between gap-2 border-t border-ql-border pt-1 text-ql-success">
+                <span className="font-bold">
+                  {L('= Net Wallet Settled (1120):', '= নিট ওয়ালেট জমা (১১২০):')}
+                </span>
+                <span className="ql-num font-bold">BDT {simPreview.net}</span>
+              </div>
+            </div>
+          </div>
+        </form>
+      </Dialog>
 
       {/* Modal: PGW Batch Settlement Reconciliation */}
-      {showBatchModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="ql-card w-full max-w-2xl p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <div>
-                <h3 className="text-[18px] font-semibold text-ink-900">SSLCommerz / AamarPay Batch Reconciliation</h3>
-                <p className="text-[12px] text-ink-500">Reconcile gateway settlement batch with automatic MDR fee split</p>
-              </div>
+      <Dialog
+        open={showBatchModal}
+        onClose={() => {
+          setShowBatchModal(false);
+          setBatchResult(null);
+        }}
+        title={L('SSLCommerz / AamarPay Batch Reconciliation', 'SSLCommerz / AamarPay ব্যাচ সমন্বয়')}
+        description={L(
+          'Reconcile gateway settlement batch with automatic MDR fee split',
+          'স্বয়ংক্রিয় এমডিআর ফি বিভাজনসহ গেটওয়ে সেটেলমেন্ট ব্যাচ সমন্বয় করুন',
+        )}
+        size="2xl"
+        closeLabel={L('Close dialog', 'ডায়ালগ বন্ধ করুন')}
+        footer={
+          batchResult ? (
+            <button
+              type="button"
+              className="ql-btn ql-btn-primary min-h-9"
+              onClick={() => {
+                setShowBatchModal(false);
+                setBatchResult(null);
+              }}
+            >
+              {L('Done', 'সম্পন্ন')}
+            </button>
+          ) : (
+            <>
               <button
                 type="button"
-                className="text-ink-400 hover:text-ink-700"
+                className="ql-btn ql-btn-secondary min-h-9"
                 onClick={() => {
                   setShowBatchModal(false);
                   setBatchResult(null);
                 }}
               >
-                ✕
+                {L('Cancel', 'বাতিল')}
               </button>
+              <button
+                type="submit"
+                form="mfs-batch-form"
+                className="ql-btn ql-btn-primary min-h-9"
+                disabled={busy}
+              >
+                <FileCheck2 size={14} /> {L('Run Batch Reconciliation', 'ব্যাচ সমন্বয় চালান')}
+              </button>
+            </>
+          )
+        }
+      >
+        {batchResult ? (
+          <div className="rounded-xl border border-ql-success/30 bg-ql-success-soft/30 p-4">
+            <div className="flex items-center gap-2 text-ql-success">
+              <CheckCircle2 size={18} />
+              <span className="font-bold">
+                {L('Batch Reconciled Successfully', 'ব্যাচ সফলভাবে সমন্বয় হয়েছে')}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+              <div>
+                <p className="text-ql-ink-muted">{L('Batch Reference', 'ব্যাচ রেফারেন্স')}</p>
+                <p className="font-mono font-bold text-ql-ink">{batchResult.batchReference}</p>
+              </div>
+              <div>
+                <p className="text-ql-ink-muted">{L('Gross Total', 'সর্বমোট')}</p>
+                <p className="ql-num font-bold text-ql-ink">BDT {batchResult.totalGrossBdt}</p>
+              </div>
+              <div>
+                <p className="text-ql-ink-muted">{L('MDR Fees (5190)', 'এমডিআর ফি (৫১৯০)')}</p>
+                <p className="ql-num font-bold text-ql-warning">BDT {batchResult.totalMdrFeeBdt}</p>
+              </div>
+              <div>
+                <p className="text-ql-ink-muted">{L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}</p>
+                <p className="ql-num font-bold text-ql-success">BDT {batchResult.totalNetSettledBdt}</p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <form id="mfs-batch-form" onSubmit={handleRunBatchReconcile} className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Field label={L('Gateway Provider', 'গেটওয়ে প্রোভাইডার')}>
+                <select
+                  className={INPUT_CLASS}
+                  value={batchProvider}
+                  onChange={(e) => setBatchProvider(e.target.value as 'SSLCOMMERZ' | 'AAMARPAY')}
+                >
+                  <option value="SSLCOMMERZ">SSLCommerz</option>
+                  <option value="AAMARPAY">AamarPay</option>
+                </select>
+              </Field>
+              <Field label={L('Batch Reference', 'ব্যাচ রেফারেন্স')}>
+                <input
+                  type="text"
+                  className={`${INPUT_CLASS} font-mono`}
+                  value={batchRef}
+                  onChange={(e) => setBatchRef(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label={L('Settlement Date', 'নিষ্পত্তির তারিখ')}>
+                <input
+                  type="date"
+                  className={`${INPUT_CLASS} ql-num`}
+                  value={batchDate}
+                  onChange={(e) => setBatchDate(e.target.value)}
+                  required
+                />
+              </Field>
             </div>
 
-            {batchResult ? (
-              <div className="mt-4 space-y-4">
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4">
-                  <div className="flex items-center gap-2 text-emerald-800">
-                    <CheckCircle2 size={18} />
-                    <span className="font-bold">Batch Reconciled Successfully!</span>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
-                    <div>
-                      <p className="text-ink-500">Batch Reference</p>
-                      <p className="font-mono font-bold text-ink-900">{batchResult.batchReference}</p>
-                    </div>
-                    <div>
-                      <p className="text-ink-500">Gross Total</p>
-                      <p className="font-mono font-bold text-ink-900">BDT {batchResult.totalGrossBdt}</p>
-                    </div>
-                    <div>
-                      <p className="text-ink-500">MDR Fees (5190)</p>
-                      <p className="font-mono font-bold text-amber-700">BDT {batchResult.totalMdrFeeBdt}</p>
-                    </div>
-                    <div>
-                      <p className="text-ink-500">Net Settled (1120)</p>
-                      <p className="font-mono font-bold text-emerald-700">BDT {batchResult.totalNetSettledBdt}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    className="ql-btn ql-btn-primary"
-                    onClick={() => {
-                      setShowBatchModal(false);
-                      setBatchResult(null);
-                    }}
-                  >
-                    Done
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleRunBatchReconcile} className="mt-4 space-y-4">
-                <div className="grid grid-cols-3 gap-3">
-                  <Field label="Gateway Provider">
-                    <select
-                      className={INPUT_CLASS}
-                      value={batchProvider}
-                      onChange={(e) => setBatchProvider(e.target.value as any)}
-                    >
-                      <option value="SSLCOMMERZ">SSLCommerz</option>
-                      <option value="AAMARPAY">AamarPay</option>
-                    </select>
-                  </Field>
-                  <Field label="Batch Reference">
-                    <input
-                      type="text"
-                      className={INPUT_CLASS}
-                      value={batchRef}
-                      onChange={(e) => setBatchRef(e.target.value)}
-                      required
-                    />
-                  </Field>
-                  <Field label="Settlement Date">
-                    <input
-                      type="date"
-                      className={INPUT_CLASS}
-                      value={batchDate}
-                      onChange={(e) => setBatchDate(e.target.value)}
-                      required
-                    />
-                  </Field>
-                </div>
-
-                <Field label="Transactions JSON Array (externalTrxId, amount, mdrFeeBps, invoiceId)">
-                  <textarea
-                    rows={8}
-                    className={`${INPUT_CLASS} font-mono text-[12px]`}
-                    value={batchTransactionsText}
-                    onChange={(e) => setBatchTransactionsText(e.target.value)}
-                    required
-                  />
-                </Field>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    className="ql-btn ql-btn-secondary"
-                    onClick={() => setShowBatchModal(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="ql-btn ql-btn-primary"
-                    disabled={busy}
-                  >
-                    {busy ? <Loader2 size={14} className="animate-spin" /> : <FileCheck2 size={14} />} Run Batch Reconciliation
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      ) : null}
+            <Field
+              label={L(
+                'Transactions JSON Array (externalTrxId, amount, mdrFeeBps, invoiceId)',
+                'লেনদেন JSON অ্যারে (externalTrxId, amount, mdrFeeBps, invoiceId)',
+              )}
+            >
+              <textarea
+                rows={8}
+                className={`${INPUT_CLASS} font-mono text-xs`}
+                value={batchTransactionsText}
+                onChange={(e) => setBatchTransactionsText(e.target.value)}
+                required
+              />
+            </Field>
+          </form>
+        )}
+      </Dialog>
     </div>
   );
 }

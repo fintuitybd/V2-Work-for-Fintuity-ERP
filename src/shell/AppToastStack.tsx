@@ -4,36 +4,32 @@ import type { ToastMessage } from '../core/types';
 
 const TONE: Record<
   ToastMessage['tone'],
-  { icon: typeof CheckCircle2; ring: string; bar: string; iconClass: string; label: string; labelBn: string }
+  { icon: typeof CheckCircle2; ring: string; iconClass: string; label: string; labelBn: string }
 > = {
   success: {
     icon: CheckCircle2,
-    ring: 'border-ql-success/30',
-    bar: 'bg-ql-success',
+    ring: 'border-ql-success/40',
     iconClass: 'text-ql-success',
     label: 'Success',
     labelBn: 'সফল',
   },
   warning: {
     icon: TriangleAlert,
-    ring: 'border-ql-warning/35',
-    bar: 'bg-ql-warning',
+    ring: 'border-ql-warning/40',
     iconClass: 'text-ql-warning',
     label: 'Attention',
     labelBn: 'মনোযোগ',
   },
   error: {
     icon: CircleAlert,
-    ring: 'border-ql-danger/35',
-    bar: 'bg-ql-danger',
+    ring: 'border-ql-danger/40',
     iconClass: 'text-ql-danger',
     label: 'Error',
     labelBn: 'ত্রুটি',
   },
   info: {
     icon: Info,
-    ring: 'border-ql-border',
-    bar: 'bg-ql-info',
+    ring: 'border-ql-border-strong',
     iconClass: 'text-ql-info',
     label: 'Notice',
     labelBn: 'বিজ্ঞপ্তি',
@@ -57,10 +53,9 @@ export function AppToastStack() {
           <div
             key={toast.id}
             role="status"
-            className={`pointer-events-auto relative flex items-start gap-2.5 overflow-hidden rounded-ql border bg-ql-surface px-4 py-3 shadow-ql-popover ${tone.ring}`}
+            className={`pointer-events-auto flex items-start gap-2.5 rounded-ql-card border bg-ql-surface px-4 py-3 shadow-ql-popover ${tone.ring}`}
           >
-            <span className={`absolute inset-y-0 left-0 w-[3px] ${tone.bar}`} aria-hidden />
-            <Icon size={17} className={`mt-0.5 shrink-0 ${tone.iconClass}`} aria-hidden />
+            <Icon size={17} className={`mt-0.5 shrink-0 ${tone.iconClass}`} aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-semibold leading-5 text-ql-ink">{toast.title}</p>
               {toast.message ? <p className="mt-0.5 text-[13px] leading-5 text-ql-ink-muted">{toast.message}</p> : null}
@@ -69,10 +64,10 @@ export function AppToastStack() {
             <button
               type="button"
               onClick={() => dismissToast(toast.id)}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
               aria-label={L('Dismiss notification', 'বিজ্ঞপ্তি বন্ধ করুন')}
             >
-              <X size={16} aria-hidden />
+              <X size={16} aria-hidden="true" />
             </button>
           </div>
         );

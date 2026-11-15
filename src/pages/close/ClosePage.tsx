@@ -16,6 +16,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { setupApi, type FiscalPeriod, type FiscalYear, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { PageHeader } from '../../shell/PageHeader';
 import {
@@ -46,8 +47,8 @@ function downloadText(text: string, filename: string): void {
 }
 
 function checkTone(check: CloseCheck): string {
-  if (!check.applicable) return 'border-ink-200 bg-ink-50 text-ink-600';
-  return check.passed ? 'border-emerald-300 bg-emerald-50/60 text-emerald-900' : 'border-amber-300 bg-amber-50/70 text-amber-900';
+  if (!check.applicable) return 'border-ql-border bg-ql-surface-muted text-ql-ink-muted';
+  return check.passed ? 'border-ql-success/35 bg-ql-success-soft text-ql-ink' : 'border-ql-warning/35 bg-ql-warning-soft text-ql-ink';
 }
 
 function checkLabel(check: CloseCheck, isBn: boolean): string {
@@ -87,6 +88,7 @@ export default function ClosePage() {
   const [fiscalYears, setFiscalYears] = useState<FiscalYear[]>([]);
   const [selectedFiscalYearId, setSelectedFiscalYearId] = useState('');
   const [yearEndReason, setYearEndReason] = useState('');
+  const [yearEndConfirmOpen, setYearEndConfirmOpen] = useState(false);
   const [yearEndResult, setYearEndResult] = useState<FiscalYearCloseResult | null>(null);
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
   const [periodId, setPeriodId] = useState('');
@@ -331,16 +333,13 @@ export default function ClosePage() {
   const executeYearEndClose = () => {
     const fyId = selectedFiscalYearId || selectedPeriod?.fiscalYearId || '';
     if (!fyId) return;
-    if (
-      !window.confirm(
-        L(
-          'Execute Year-End Close for this Fiscal Year?\n\nThis zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year.',
-          'এই অর্থবছরের জন্য বর্ষসমাপনী (Year-End Close) সম্পন্ন করবেন?\n\nএটি সকল আয় ও ব্যয় হিসাব শূন্য করে সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করবে এবং অর্থবছর লক করবে।',
-        ),
-      )
-    ) {
-      return;
-    }
+    setYearEndConfirmOpen(true);
+  };
+
+  const confirmYearEndClose = () => {
+    const fyId = selectedFiscalYearId || selectedPeriod?.fiscalYearId || '';
+    if (!fyId) return;
+    setYearEndConfirmOpen(false);
     void runAction(
       async () => {
         const res = await closeApi.closeFiscalYear(
@@ -373,37 +372,59 @@ export default function ClosePage() {
   }
 
   if (loading) {
-    return <p className="py-8 text-center text-[13px] text-ink-500">{L('Loading close controls…', 'সমাপনী নিয়ন্ত্রণ লোড হচ্ছে…')}</p>;
+    return (
+      <div className="space-y-5" aria-busy="true" aria-live="polite">
+        <span className="sr-only">{L('Loading close controls…', 'সমাপনী নিয়ন্ত্রণ লোড হচ্ছে…')}</span>
+        <div className="space-y-2">
+          <div className="ql-skeleton h-7 w-64" />
+          <div className="ql-skeleton h-4 w-96 max-w-full" />
+        </div>
+        <div className="ql-card ql-card-pad space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="ql-skeleton h-12" />
+            <div className="ql-skeleton h-12" />
+            <div className="ql-skeleton h-12" />
+            <div className="ql-skeleton h-12" />
+          </div>
+          <div className="ql-skeleton h-11 w-48" />
+        </div>
+        <div className="ql-card ql-card-pad space-y-3">
+          <div className="ql-skeleton h-5 w-44" />
+          <div className="ql-skeleton h-12 w-full" />
+          <div className="ql-skeleton h-12 w-full" />
+          <div className="ql-skeleton h-12 w-full" />
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-5">
+      <PageHeader
+        title={L('Month-end close checklist', 'মাস-শেষ সমাপনী চেকলিস্ট')}
+        description={L(
+          'Work through each readiness check at your own pace, attach close pack evidence, and send to a reviewer to finalize the period. If an adjustment comes up later, an authorized reviewer can reopen the period with a brief note.',
+          'প্রতিটি প্রস্তুতি যাচাই ধাপে ধাপে পর্যালোচনা করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং হিসাবকাল চূড়ান্ত করতে পর্যালোচকের কাছে পাঠান। পরবর্তীতে কোনো সমন্বয়ের প্রয়োজন হলে অনুমোদিত ব্যবহারকারী কারণসহ হিসাবকাল পুনরায় খুলতে পারবেন।',
+        )}
+        meta={
+          <>
+            {selectedPeriod ? (
+              <span className={`ql-badge ${selectedPeriod.status === 'LOCKED' ? 'ql-badge-danger' : selectedPeriod.status === 'CLOSED' ? 'ql-badge-warning' : 'ql-badge-success'}`}>
+                {selectedPeriod.status === 'LOCKED' ? <Lock size={12} aria-hidden /> : <LockOpen size={12} aria-hidden />}
+                {selectedPeriod.code} · {humanizeEnumLabel(selectedPeriod.status, locale)}
+              </span>
+            ) : null}
+            {selectedRun ? <span className={statusChip(selectedRun.status)}>{humanizeEnumLabel(selectedRun.status, locale)}</span> : null}
+          </>
+        }
+      />
+
       <section className="ql-card p-4 sm:p-6">
-        <PageHeader
-          eyebrow={L('Month-end close', 'মাস-শেষ সমাপনী')}
-          title={L('Month-end close checklist', 'মাস-শেষ সমাপনী চেকলিস্ট')}
-          description={L(
-            'Work through each readiness check at your own pace, attach close pack evidence, and send to a reviewer to finalize the period. If an adjustment comes up later, an authorized reviewer can reopen the period with a brief note.',
-            'প্রতিটি প্রস্তুতি যাচাই ধাপে ধাপে পর্যালোচনা করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং হিসাবকাল চূড়ান্ত করতে পর্যালোচকের কাছে পাঠান। পরবর্তীতে কোনো সমন্বয়ের প্রয়োজন হলে অনুমোদিত ব্যবহারকারী কারণসহ হিসাবকাল পুনরায় খুলতে পারবেন।',
-          )}
-          meta={
-            <>
-              {selectedPeriod ? (
-                <span className={`ql-badge ${selectedPeriod.status === 'LOCKED' ? 'ql-badge-danger' : selectedPeriod.status === 'CLOSED' ? 'ql-badge-warning' : 'ql-badge-success'}`}>
-                  {selectedPeriod.status === 'LOCKED' ? <Lock size={12} aria-hidden /> : <LockOpen size={12} aria-hidden />}
-                  {selectedPeriod.code} · {humanizeEnumLabel(selectedPeriod.status, locale)}
-                </span>
-              ) : null}
-              {selectedRun ? <span className={statusChip(selectedRun.status)}>{humanizeEnumLabel(selectedRun.status, locale)}</span> : null}
-            </>
-          }
-        />
+        {error ? <div className="mb-4"><ErrorBanner message={error} /></div> : null}
+        {notice ? <div className="mb-4"><Notice message={notice} tone="success" /></div> : null}
 
-        {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
-        {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="block text-[12px] font-bold text-ql-ink-muted">
+        <div className="grid gap-4 lg:grid-cols-[minmax(220px,1fr)_2fr] lg:items-end">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('Accounting period', 'হিসাবকাল')}
             <select className={`${INPUT_CLASS} mt-1`} value={periodId} onChange={(event) => setPeriodId(event.target.value)}>
               {periods.map((period) => (
@@ -411,18 +432,20 @@ export default function ClosePage() {
               ))}
             </select>
           </label>
-          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
-            <p className="ql-kicker">{L('Checks passed', 'উত্তীর্ণ নিয়ন্ত্রণ')}</p>
-            <p className="font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] text-ql-ink">{passedCount} / {activeChecks.filter((check) => check.applicable).length}</p>
-          </div>
-          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
-            <p className="ql-kicker">{L('Items needing attention', 'মনোযোগ প্রয়োজন')}</p>
-            <p className={`font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] ${failedChecks.length ? 'text-amber-600' : 'text-ql-success'}`}>{failedChecks.length}</p>
-          </div>
-          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/60 px-4 py-3">
-            <p className="ql-kicker">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</p>
-            <p className={`font-money mt-1.5 text-[20px] font-extrabold tracking-[-0.03em] ${suspenseItems.length ? 'text-rose-600' : 'text-ql-success'}`}>{suspenseItems.length}</p>
-          </div>
+          <dl className="grid grid-cols-1 divide-y divide-ql-border border-t border-ql-border pt-3 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:border-t-0 sm:pt-0">
+            <div className="py-2 sm:px-4 sm:py-0 sm:first:pl-0">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Checks passed', 'উত্তীর্ণ নিয়ন্ত্রণ')}</dt>
+              <dd className="ql-num mt-1 text-[20px] font-extrabold tracking-[-0.03em] text-ql-ink">{passedCount} / {activeChecks.filter((check) => check.applicable).length}</dd>
+            </div>
+            <div className="py-2 sm:px-4 sm:py-0">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Items needing attention', 'মনোযোগ প্রয়োজন')}</dt>
+              <dd className={`ql-num mt-1 text-[20px] font-extrabold tracking-[-0.03em] ${failedChecks.length ? 'text-ql-warning' : 'text-ql-success'}`}>{failedChecks.length}</dd>
+            </div>
+            <div className="py-2 sm:px-4 sm:py-0">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</dt>
+              <dd className={`ql-num mt-1 text-[20px] font-extrabold tracking-[-0.03em] ${suspenseItems.length ? 'text-ql-danger' : 'text-ql-success'}`}>{suspenseItems.length}</dd>
+            </div>
+          </dl>
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
@@ -446,7 +469,7 @@ export default function ClosePage() {
               <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={busy} onClick={() => setDecisionOpen('APPROVE')}>
                 <CheckCircle2 size={15} /> {L('Approve and lock', 'অনুমোদন ও লক')}
               </button>
-              <button type="button" className="ql-btn ql-btn-secondary min-h-11 border-rose-500/30 text-[13px] text-rose-700" disabled={busy} onClick={() => setDecisionOpen('REJECT')}>
+              <button type="button" className="ql-btn ql-btn-secondary min-h-11 border-ql-danger/35 text-[13px] text-ql-danger" disabled={busy} onClick={() => setDecisionOpen('REJECT')}>
                 <XCircle size={15} /> {L('Reject', 'প্রত্যাখ্যান')}
               </button>
             </>
@@ -464,12 +487,12 @@ export default function ClosePage() {
         </div>
 
         {selectedRun?.status === 'DRAFT' ? (
-          <div className="mt-4 grid gap-3 rounded-xl border border-line bg-surface-2/40 p-3 md:grid-cols-2">
-            <label className="block text-[12px] font-semibold text-ink-600">
+          <div className="mt-4 grid gap-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-3 md:grid-cols-2">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Evidence reference (required)', 'প্রমাণের রেফারেন্স (আবশ্যক)')}
               <input className={`${INPUT_CLASS} mt-1`} value={evidenceReference} maxLength={500} onChange={(event) => setEvidenceReference(event.target.value)} placeholder={L('Signed close file or board pack reference', 'স্বাক্ষরিত সমাপনী ফাইল বা বোর্ড প্যাক রেফারেন্স')} />
             </label>
-            <label className="block text-[12px] font-semibold text-ink-600">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Evidence note', 'প্রমাণের নোট')}
               <input className={`${INPUT_CLASS} mt-1`} value={evidenceNote} maxLength={2000} onChange={(event) => setEvidenceNote(event.target.value)} />
             </label>
@@ -477,14 +500,14 @@ export default function ClosePage() {
         ) : null}
 
         {decisionOpen ? (
-          <div className="mt-4 rounded-xl border border-line bg-surface-2/50 p-3">
-            <p className="text-[13px] font-semibold text-ink-900">
+          <div className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-3">
+            <p className="text-[13px] font-semibold text-ql-ink">
               {decisionOpen === 'APPROVE' ? L('Approve this close and lock the period', 'এই সমাপনী অনুমোদন করে হিসাবকাল লক করুন') : L('Reject this close', 'এই সমাপনী প্রত্যাখ্যান করুন')}
             </p>
-            <p className="mt-1 text-[12px] text-ink-600">
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
               {L('The checker must be different from the maker and submitter. The reason is stored in the audit log.', 'চেকার মেকার ও জমাদানকারীর থেকে ভিন্ন হতে হবে। কারণ অডিট লগে সংরক্ষিত হবে।')}
             </p>
-            <label className="mt-2 block text-[12px] font-semibold text-ink-600">
+            <label className="mt-2 block text-[12px] font-semibold text-ql-ink-muted">
               {L('Decision reason', 'সিদ্ধান্তের কারণ')}
               <textarea className={`${INPUT_CLASS} mt-1 min-h-20`} value={decisionReason} maxLength={500} onChange={(event) => setDecisionReason(event.target.value)} />
             </label>
@@ -498,12 +521,12 @@ export default function ClosePage() {
         ) : null}
 
         {reopenOpen ? (
-          <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-            <p className="text-[13px] font-semibold text-amber-900">{L('Reopen a closed or locked period', 'বন্ধ বা লক করা হিসাবকাল পুনরায় খুলুন')}</p>
-            <p className="mt-1 text-[12px] text-amber-900/80">
+          <div className="mt-4 rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-3 text-ql-ink">
+            <p className="text-[13px] font-semibold text-ql-ink">{L('Reopen a closed or locked period', 'বন্ধ বা লক করা হিসাবকাল পুনরায় খুলুন')}</p>
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
               {L('New entries will be accepted again, while the prior close approval and your reopen note remain saved in history.', 'নতুন পোস্টিং আবার গ্রহণ করা হবে, এবং পূর্ববর্তী সমাপনী অনুমোদন ও পুনরায় খোলার কারণ ইতিহাসে সংরক্ষিত থাকবে।')}
             </p>
-            <label className="mt-2 block text-[12px] font-semibold text-amber-900">
+            <label className="mt-2 block text-[12px] font-semibold text-ql-ink">
               {L('Reopen reason', 'পুনরায় খোলার কারণ')}
               <textarea className={`${INPUT_CLASS} mt-1 min-h-20`} value={reopenReason} maxLength={500} onChange={(event) => setReopenReason(event.target.value)} />
             </label>
@@ -518,30 +541,29 @@ export default function ClosePage() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">{L('Monthly close checklist', 'মাসিক সমাপনী চেকলিস্ট')}</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{L('Readiness checks', 'প্রস্তুতি যাচাই')}</h2>
+            <h2 className="text-[18px] font-semibold text-ql-ink">{L('Readiness checks', 'প্রস্তুতি যাচাই')}</h2>
           </div>
           {selectedRun ? (
-            <span className="text-[12px] text-ink-500">
+            <span className="text-[12px] text-ql-ink-muted">
               {L('Prepared', 'প্রস্তুত')} {selectedRun.preparedByName} · {formatInstant(selectedRun.preparedAt)}
             </span>
           ) : null}
         </div>
         {!selectedRun ? (
-          <p className="px-5 py-8 text-center text-[13px] text-ink-500">{L('No close run exists for this period. Prepare one to evaluate the controls.', 'এই হিসাবকালের কোনো সমাপনী রান নেই। নিয়ন্ত্রণ মূল্যায়নের জন্য একটি প্রস্তুত করুন।')}</p>
+          <p className="px-5 py-8 text-center text-[13px] text-ql-ink-muted">{L('No close run exists for this period. Prepare one to evaluate the controls.', 'এই হিসাবকালের কোনো সমাপনী রান নেই। নিয়ন্ত্রণ মূল্যায়নের জন্য একটি প্রস্তুত করুন।')}</p>
         ) : (
-          <div className="divide-y divide-ink-100">
+          <div className="divide-y divide-ql-border">
             {selectedRun.checks.map((check) => (
               <div key={check.key} className={`flex flex-wrap items-start justify-between gap-3 px-4 py-3 ${checkTone(check)}`}>
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] font-semibold">{isBn ? check.labelBn : check.labelEn}</p>
-                  <p className="mt-0.5 text-[12px] leading-relaxed opacity-80">{isBn ? check.detailBn : check.detailEn}</p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-ql-ink-muted">{isBn ? check.detailBn : check.detailEn}</p>
                   {check.differencePoisha && check.differencePoisha !== '0' ? (
-                    <p className="font-money mt-1 text-[12px] font-semibold">{L('Difference', 'পার্থক্য')}: {check.differencePoisha} poisha</p>
+                    <p className="ql-num mt-1 text-[12px] font-semibold">{L('Difference', 'পার্থক্য')}: {check.differencePoisha} poisha</p>
                   ) : null}
                 </div>
                 <span className="inline-flex items-center gap-1 text-[12px] font-semibold">
-                  {check.applicable ? check.passed ? <CheckCircle2 size={14} /> : <CircleAlert size={14} /> : <CircleAlert size={14} />}
+                  {check.applicable ? check.passed ? <CheckCircle2 size={14} aria-hidden /> : <CircleAlert size={14} aria-hidden /> : <CircleAlert size={14} aria-hidden />}
                   {checkLabel(check, isBn)}
                 </span>
               </div>
@@ -549,12 +571,12 @@ export default function ClosePage() {
           </div>
         )}
         {selectedRun && selectedRun.exceptions.length > 0 ? (
-          <div className="border-t border-ink-100 bg-amber-50/50 px-4 py-3">
-            <p className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-900"><TriangleAlert size={13} /> {L('Exceptions', 'ব্যতিক্রম')}</p>
+          <div className="border-t border-ql-border bg-ql-warning-soft px-4 py-3 text-ql-ink">
+            <p className="flex items-center gap-1.5 text-[12px] font-semibold text-ql-ink"><TriangleAlert size={13} aria-hidden /> {L('Exceptions', 'ব্যতিক্রম')}</p>
             <ul className="mt-1 space-y-1">
               {selectedRun.exceptions.map((exception) => (
-                <li key={exception.code} className="text-[12px] leading-relaxed text-amber-900/85">
-                  <span className="font-mono font-semibold">{exception.code}</span> · {isBn ? exception.messageBn : exception.messageEn}
+                <li key={exception.code} className="text-[12px] leading-relaxed text-ql-ink-muted">
+                  <span className="font-mono font-semibold text-ql-ink">{exception.code}</span> · {isBn ? exception.messageBn : exception.messageEn}
                 </li>
               ))}
             </ul>
@@ -565,8 +587,7 @@ export default function ClosePage() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">{L('Suspense control', 'সাসপেন্স নিয়ন্ত্রণ')}</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</h2>
+            <h2 className="text-[18px] font-semibold text-ql-ink">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</h2>
             <p className="ql-hint mt-1">
               {L('Choose the right clearing account, add a short note and supporting reference, and route to a teammate to review—keeping suspense balances clean.', 'সঠিক হিসাব নির্বাচন করুন, সংক্ষিপ্ত কারণ ও প্রমাণ সূত্র যোগ করুন এবং সহকর্মীর পর্যালোচনার জন্য পাঠান—এতে সাসপেন্স হিসাব পরিষ্কার থাকে।')}
             </p>
@@ -574,40 +595,41 @@ export default function ClosePage() {
           <span className={`ql-badge ${suspenseItems.length ? 'ql-badge-warn' : 'ql-badge-success'}`}>{suspenseItems.length} {L('items', 'আইটেম')}</span>
         </div>
         {suspenseAccounts.length === 0 ? (
-          <p className="px-5 py-6 text-[13px] text-ink-500">
+          <p className="px-5 py-6 text-[13px] text-ql-ink-muted">
             {L('No active suspense clearing account is set up yet. Tag a liability or clearing account with the Suspense control role in your Chart of Accounts.', 'এখনও কোনো সক্রিয় সাসপেন্স নিষ্পত্তি হিসাব নির্ধারিত নেই। হিসাবের চার্টে উপযুক্ত হিসাবকে সাসপেন্স নিয়ন্ত্রণ হিসেবে চিহ্নিত করুন।')}
           </p>
         ) : suspenseItems.length === 0 ? (
-          <p className="px-5 py-6 text-[13px] text-emerald-800">{L('Suspense account is clear.', 'সাসপেন্স হিসাব পরিষ্কার।')}</p>
+          <p className="px-5 py-6 text-[13px] text-ql-success">{L('Suspense account is clear.', 'সাসপেন্স হিসাব পরিষ্কার।')}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="ql-table min-w-[900px]">
+              <caption className="sr-only">{L('Open suspense items', 'খোলা সাসপেন্স আইটেম')}</caption>
               <thead>
                 <tr>
-                  <th>{L('Journal', 'জার্নাল')}</th>
-                  <th>{L('Date', 'তারিখ')}</th>
-                  <th>{L('Narration', 'বিবরণ')}</th>
-                  <th>{L('Owner', 'দায়িত্বপ্রাপ্ত')}</th>
-                  <th className="text-right">{L('Age', 'বয়স')}</th>
-                  <th className="text-right">{L('Amount', 'পরিমাণ')}</th>
-                  <th className="text-right">{L('Action', 'কার্যক্রম')}</th>
+                  <th scope="col">{L('Journal', 'জার্নাল')}</th>
+                  <th scope="col">{L('Date', 'তারিখ')}</th>
+                  <th scope="col">{L('Narration', 'বিবরণ')}</th>
+                  <th scope="col">{L('Owner', 'দায়িত্বপ্রাপ্ত')}</th>
+                  <th scope="col" className="text-right">{L('Age', 'বয়স')}</th>
+                  <th scope="col" className="text-right">{L('Amount', 'পরিমাণ')}</th>
+                  <th scope="col" className="text-right">{L('Action', 'কার্যক্রম')}</th>
                 </tr>
               </thead>
               <tbody>
                 {suspenseItems.map((item) => (
                   <tr key={item.lineId}>
-                    <td className="font-mono text-[12px] font-semibold text-vault-700">{item.journalNumber ?? item.journalId.slice(0, 8)}</td>
-                    <td className="text-[12px] text-ink-600">{item.postingDate}</td>
-                    <td className="max-w-[280px] text-[12px] text-ink-800">{item.narration}</td>
-                    <td className="text-[12px] text-ink-600">{item.createdByName ?? '—'}</td>
-                    <td className="text-right text-[12px]">{item.ageDays}d</td>
-                    <td className="font-money text-right text-[12px] font-semibold text-ink-900">{item.amountBdt} BDT</td>
+                    <td className="font-mono text-[12px] font-semibold text-ql-brand">{item.journalNumber ?? item.journalId.slice(0, 8)}</td>
+                    <td className="ql-num text-[12px] text-ql-ink-muted">{item.postingDate}</td>
+                    <td className="max-w-[280px] text-[12px] text-ql-ink">{item.narration}</td>
+                    <td className="text-[12px] text-ql-ink-muted">{item.createdByName ?? '—'}</td>
+                    <td className="ql-num text-right text-[12px]">{item.ageDays}d</td>
+                    <td className="ql-num text-right text-[12px] font-semibold text-ql-ink">{item.amountBdt} BDT</td>
                     <td className="text-right">
                       {canPrepare ? (
-                        <button type="button" className="text-[12px] font-semibold text-vault-700" onClick={() => { setResolveItem(item); setResolveTarget(''); setResolveReason(''); setResolveAttachment(''); }}>
+                        <button type="button" className="ql-btn ql-btn-ghost min-h-9 px-2 text-[12px] font-semibold text-ql-brand" onClick={() => { setResolveItem(item); setResolveTarget(''); setResolveReason(''); setResolveAttachment(''); }}>
                           {L('Resolve', 'নিষ্পত্তি')}
                         </button>
-                      ) : <span className="text-[12px] text-ink-400">—</span>}
+                      ) : <span className="text-[12px] text-ql-ink-subtle">—</span>}
                     </td>
                   </tr>
                 ))}
@@ -617,12 +639,12 @@ export default function ClosePage() {
         )}
 
         {resolveItem ? (
-          <div className="border-t border-ink-100 bg-surface-2/40 px-4 py-4">
-            <p className="text-[13px] font-semibold text-ink-900">
-              {L('Resolve suspense line', 'সাসপেন্স লাইন নিষ্পত্তি')} · {resolveItem.amountBdt} BDT · {resolveItem.journalNumber ?? resolveItem.journalId.slice(0, 8)}
+          <div className="border-t border-ql-border bg-ql-surface-muted/60 px-4 py-4">
+            <p className="text-[13px] font-semibold text-ql-ink">
+              {L('Resolve suspense line', 'সাসপেন্স লাইন নিষ্পত্তি')} · <span className="ql-num">{resolveItem.amountBdt} BDT</span> · <span className="font-mono">{resolveItem.journalNumber ?? resolveItem.journalId.slice(0, 8)}</span>
             </p>
             <div className="mt-2 grid gap-3 md:grid-cols-3">
-              <label className="block text-[12px] font-semibold text-ink-600">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Target account', 'লক্ষ্য হিসাব')}
                 <select className={`${INPUT_CLASS} mt-1`} value={resolveTarget} onChange={(event) => setResolveTarget(event.target.value)}>
                   <option value="">{L('Choose an account', 'হিসাব নির্বাচন করুন')}</option>
@@ -631,11 +653,11 @@ export default function ClosePage() {
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ink-600">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Reason', 'কারণ')}
                 <input className={`${INPUT_CLASS} mt-1`} value={resolveReason} maxLength={500} onChange={(event) => setResolveReason(event.target.value)} />
               </label>
-              <label className="block text-[12px] font-semibold text-ink-600">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Attachment reference', 'সংযুক্তির রেফারেন্স')}
                 <input className={`${INPUT_CLASS} mt-1`} value={resolveAttachment} maxLength={500} onChange={(event) => setResolveAttachment(event.target.value)} />
               </label>
@@ -650,19 +672,20 @@ export default function ClosePage() {
         ) : null}
 
         {suspenseRequests.length > 0 ? (
-          <div className="border-t border-ink-100 px-4 py-3">
-            <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-500">{L('Resolution history', 'নিষ্পত্তির ইতিহাস')}</p>
+          <div className="border-t border-ql-border px-4 py-3">
+            <p className="text-[12px] font-semibold text-ql-ink-muted">{L('Resolution history', 'নিষ্পত্তির ইতিহাস')}</p>
             <div className="mt-2 overflow-x-auto">
               <table className="ql-table min-w-[920px]">
+                <caption className="sr-only">{L('Resolution history', 'নিষ্পত্তির ইতিহাস')}</caption>
                 <thead>
                   <tr>
-                    <th>{L('Journal', 'জার্নাল')}</th>
-                    <th>{L('Target', 'লক্ষ্য')}</th>
-                    <th className="text-right">{L('Amount', 'পরিমাণ')}</th>
-                    <th>{L('Requested by', 'অনুরোধকারী')}</th>
-                    <th>{L('Status', 'অবস্থা')}</th>
-                    <th>{L('Decision', 'সিদ্ধান্ত')}</th>
-                    <th className="text-right">{L('Action', 'কার্যক্রম')}</th>
+                    <th scope="col">{L('Journal', 'জার্নাল')}</th>
+                    <th scope="col">{L('Target', 'লক্ষ্য')}</th>
+                    <th scope="col" className="text-right">{L('Amount', 'পরিমাণ')}</th>
+                    <th scope="col">{L('Requested by', 'অনুরোধকারী')}</th>
+                    <th scope="col">{L('Status', 'অবস্থা')}</th>
+                    <th scope="col">{L('Decision', 'সিদ্ধান্ত')}</th>
+                    <th scope="col" className="text-right">{L('Action', 'কার্যক্রম')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -670,17 +693,17 @@ export default function ClosePage() {
                     <tr key={request.id}>
                       <td className="font-mono text-[12px]">{request.sourceJournalNumber ?? request.sourceJournalId.slice(0, 8)}</td>
                       <td className="text-[12px]">{request.targetAccountCode} — {request.targetAccountName}</td>
-                      <td className="font-money text-right text-[12px]">{request.amountBdt} BDT</td>
+                      <td className="ql-num text-right text-[12px]">{request.amountBdt} BDT</td>
                       <td className="text-[12px]">{request.requestedByName}</td>
                       <td className="text-[12px] font-semibold">{humanizeEnumLabel(request.status, locale)}</td>
-                      <td className="text-[12px] text-ink-600">{request.decisionReason ?? '—'}</td>
+                      <td className="text-[12px] text-ql-ink-muted">{request.decisionReason ?? '—'}</td>
                       <td className="text-right">
                         {canApprove && request.status === 'PENDING' ? (
                           <div className="flex justify-end gap-1.5">
-                            <button type="button" className="text-[12px] font-semibold text-emerald-700" onClick={() => { setSuspenseDecision({ id: request.id, action: 'APPROVE' }); setSuspenseDecisionReason(''); }}>{L('Approve', 'অনুমোদন')}</button>
-                            <button type="button" className="text-[12px] font-semibold text-rose-700" onClick={() => { setSuspenseDecision({ id: request.id, action: 'REJECT' }); setSuspenseDecisionReason(''); }}>{L('Reject', 'প্রত্যাখ্যান')}</button>
+                            <button type="button" className="ql-btn ql-btn-ghost min-h-9 px-2 text-[12px] font-semibold text-ql-success" onClick={() => { setSuspenseDecision({ id: request.id, action: 'APPROVE' }); setSuspenseDecisionReason(''); }}>{L('Approve', 'অনুমোদন')}</button>
+                            <button type="button" className="ql-btn ql-btn-ghost min-h-9 px-2 text-[12px] font-semibold text-ql-danger" onClick={() => { setSuspenseDecision({ id: request.id, action: 'REJECT' }); setSuspenseDecisionReason(''); }}>{L('Reject', 'প্রত্যাখ্যান')}</button>
                           </div>
-                        ) : <span className="text-[12px] text-ink-400">—</span>}
+                        ) : <span className="text-[12px] text-ql-ink-subtle">—</span>}
                       </td>
                     </tr>
                   ))}
@@ -691,11 +714,11 @@ export default function ClosePage() {
         ) : null}
 
         {suspenseDecision ? (
-          <div className="border-t border-ink-100 bg-surface-2/40 px-4 py-4">
-            <p className="text-[13px] font-semibold text-ink-900">
+          <div className="border-t border-ql-border bg-ql-surface-muted/60 px-4 py-4">
+            <p className="text-[13px] font-semibold text-ql-ink">
               {suspenseDecision.action === 'APPROVE' ? L('Approve and post suspense resolution', 'সাসপেন্স নিষ্পত্তি অনুমোদন ও পোস্ট') : L('Reject suspense resolution', 'সাসপেন্স নিষ্পত্তি প্রত্যাখ্যান')}
             </p>
-            <label className="mt-2 block text-[12px] font-semibold text-ink-600">
+            <label className="mt-2 block text-[12px] font-semibold text-ql-ink-muted">
               {L('Decision reason', 'সিদ্ধান্তের কারণ')}
               <textarea className={`${INPUT_CLASS} mt-1 min-h-20`} value={suspenseDecisionReason} maxLength={500} onChange={(event) => setSuspenseDecisionReason(event.target.value)} />
             </label>
@@ -711,23 +734,22 @@ export default function ClosePage() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="ql-kicker">{L('Close evidence', 'সমাপনী প্রমাণ')}</p>
-              <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{L('Maker, checker and history', 'মেকার, চেকার ও ইতিহাস')}</h2>
+              <h2 className="text-[18px] font-semibold text-ql-ink">{L('Maker, checker and history', 'মেকার, চেকার ও ইতিহাস')}</h2>
             </div>
-            <span className="text-[12px] text-ink-500">{L('Snapshot', 'স্ন্যাপশট')} {selectedRun.snapshotHash?.slice(0, 12) ?? '—'}</span>
+            <span className="text-[12px] text-ql-ink-muted">{L('Snapshot', 'স্ন্যাপশট')} <span className="font-mono">{selectedRun.snapshotHash?.slice(0, 12) ?? '—'}</span></span>
           </div>
-          <div className="grid gap-3 border-t border-ink-100 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div><p className="ql-kicker">{L('Maker', 'মেকার')}</p><p className="mt-0.5 text-[13px] font-semibold">{selectedRun.preparedByName}</p><p className="text-[12px] text-ink-500">{formatInstant(selectedRun.preparedAt)}</p></div>
-            <div><p className="ql-kicker">{L('Submitter', 'জমাদানকারী')}</p><p className="mt-0.5 text-[13px] font-semibold">{selectedRun.submittedByName ?? '—'}</p><p className="text-[12px] text-ink-500">{formatInstant(selectedRun.submittedAt)}</p></div>
-            <div><p className="ql-kicker">{L('Checker', 'চেকার')}</p><p className="mt-0.5 text-[13px] font-semibold">{selectedRun.decidedByName ?? '—'}</p><p className="text-[12px] text-ink-500">{formatInstant(selectedRun.decidedAt)}</p></div>
-            <div><p className="ql-kicker">{L('Evidence', 'প্রমাণ')}</p><p className="mt-0.5 text-[13px] font-semibold">{selectedRun.evidenceReference || '—'}</p><p className="text-[12px] text-ink-500">{selectedRun.evidenceNote ?? ''}</p></div>
-          </div>
-          <div className="border-t border-ink-100 px-4 py-3">
+          <dl className="grid gap-3 border-t border-ql-border px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Maker', 'মেকার')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.preparedByName}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.preparedAt)}</dd></div>
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Submitter', 'জমাদানকারী')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.submittedByName ?? '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.submittedAt)}</dd></div>
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Checker', 'চেকার')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.decidedByName ?? '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.decidedAt)}</dd></div>
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Evidence', 'প্রমাণ')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.evidenceReference || '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{selectedRun.evidenceNote ?? ''}</dd></div>
+          </dl>
+          <div className="border-t border-ql-border px-4 py-3">
             <ol className="space-y-2">
               {selectedRun.events.map((event) => (
                 <li key={event.id} className="flex flex-wrap items-baseline justify-between gap-2 text-[12px]">
-                  <span className="font-semibold text-ink-800">{humanizeEnumLabel(event.action, locale)} {event.fromStatus ? `· ${humanizeEnumLabel(event.fromStatus, locale)} → ${humanizeEnumLabel(event.toStatus ?? '', locale)}` : ''}</span>
-                  <span className="text-ink-500">{event.actorName ?? '—'} · {formatInstant(event.createdAt)} · {event.reason ?? ''}</span>
+                  <span className="font-semibold text-ql-ink">{humanizeEnumLabel(event.action, locale)} {event.fromStatus ? `· ${humanizeEnumLabel(event.fromStatus, locale)} → ${humanizeEnumLabel(event.toStatus ?? '', locale)}` : ''}</span>
+                  <span className="text-ql-ink-muted">{event.actorName ?? '—'} · {formatInstant(event.createdAt)} · {event.reason ?? ''}</span>
                 </li>
               ))}
             </ol>
@@ -738,14 +760,13 @@ export default function ClosePage() {
       <section className="ql-card p-4 sm:p-6" data-testid="year-end-close-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="ql-kicker">{L('Annual statutory rollover', 'বার্ষিক সংবিধিবদ্ধ সমাপনী')}</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">
+            <h2 className="text-[18px] font-semibold text-ql-ink">
               {L(
                 'Year-End Retained Earnings Closing Entry',
                 'বর্ষসমাপনী সঞ্চিত মুনাফা (Retained Earnings) ক্লোজিং এন্ট্রি',
               )}
             </h2>
-            <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
+            <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-muted">
               {L(
                 'Cleanly transfers all revenue and expense balances into Retained Earnings (3200/3210) and finalizes the Fiscal Year.',
                 'সকল আয় ও ব্যয় হিসাবের ব্যালেন্স সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করে অর্থবছর চূড়ান্ত করে।',
@@ -753,12 +774,12 @@ export default function ClosePage() {
             </p>
           </div>
           <span className="ql-badge ql-badge-brand">
-            <Lock size={12} /> {L('Retained Earnings 3200 / 3210', 'সঞ্চিত মুনাফা ৩২০০ / ৩২১০')}
+            <Lock size={12} aria-hidden /> {L('Retained Earnings 3200 / 3210', 'সঞ্চিত মুনাফা ৩২০০ / ৩২১০')}
           </span>
         </div>
 
         <div className="mt-4 grid gap-3 md:grid-cols-3">
-          <label className="block text-[12px] font-semibold text-ink-600">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted">
             {L('Fiscal Year', 'অর্থবছর')}
             <select
               className={`${INPUT_CLASS} mt-1`}
@@ -777,7 +798,7 @@ export default function ClosePage() {
               )}
             </select>
           </label>
-          <label className="block text-[12px] font-semibold text-ink-600 md:col-span-2">
+          <label className="block text-[12px] font-semibold text-ql-ink-muted md:col-span-2">
             {L('Board resolution / audit authorization note', 'বোর্ড রেজোলিউশন / অডিট অনুমোদন নোট')}
             <input
               className={`${INPUT_CLASS} mt-1`}
@@ -793,9 +814,9 @@ export default function ClosePage() {
           </label>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/40 p-3 text-[12px]">
-          <div className="space-y-0.5 text-ink-600">
-            <p className="font-semibold text-ink-900">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-3 text-[12px]">
+          <div className="space-y-0.5 text-ql-ink-muted">
+            <p className="font-semibold text-ql-ink">
               {L('What Year-End Close performs:', 'বর্ষসমাপনী যা সম্পাদন করে:')}
             </p>
             <p>
@@ -820,12 +841,12 @@ export default function ClosePage() {
             className="ql-btn ql-btn-primary min-h-11 text-[13px]"
             data-testid="execute-year-end-close-btn"
           >
-            <Lock size={14} /> {L('Execute Year-End Close', 'বর্ষসমাপনী কার্যকর করুন')}
+            <Lock size={14} aria-hidden /> {L('Execute Year-End Close', 'বর্ষসমাপনী কার্যকর করুন')}
           </button>
         </div>
 
         {yearEndResult ? (
-          <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3 text-[12px] text-emerald-900">
+          <div className="mt-3 rounded-xl border border-ql-success/35 bg-ql-success-soft p-3 text-[12px] text-ql-ink">
             <p className="font-semibold">
               {L('Year-End Closing Entry Posted', 'বর্ষসমাপনী ক্লোজিং এন্ট্রি পোস্ট হয়েছে')} ·{' '}
               <span className="font-mono">{yearEndResult.journalNumber ?? humanizeEnumLabel(yearEndResult.status, locale)}</span>
@@ -833,6 +854,23 @@ export default function ClosePage() {
           </div>
         ) : null}
       </section>
+
+      <ConfirmDialog
+        open={yearEndConfirmOpen}
+        locale={locale}
+        tone="warning"
+        loading={busy}
+        title={L('Execute Year-End Close?', 'বর্ষসমাপনী (Year-End Close) সম্পন্ন করবেন?')}
+        description={L(
+          'This zeroes all REVENUE & EXPENSE accounts into Retained Earnings 3200/3210 and locks the Fiscal Year.',
+          'এটি সকল আয় ও ব্যয় হিসাব শূন্য করে সঞ্চিত মুনাফা (Retained Earnings 3200/3210) হিসাবে স্থানান্তর করবে এবং অর্থবছর লক করবে।',
+        )}
+        confirmLabel={L('Execute Year-End Close', 'বর্ষসমাপনী কার্যকর করুন')}
+        cancelLabel={L('Cancel', 'বাতিল')}
+        onConfirm={confirmYearEndClose}
+        onCancel={() => setYearEndConfirmOpen(false)}
+        onClose={() => setYearEndConfirmOpen(false)}
+      />
     </div>
   );
 }

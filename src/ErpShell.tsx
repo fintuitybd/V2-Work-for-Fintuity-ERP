@@ -4,7 +4,10 @@
 // loaded chunk used when VITE_DEMO_MODE=true; it is never the default and cannot share real books.
 
 import React, { lazy, Suspense } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { DEMO_MODE, useAuth } from './auth/AuthContext';
+import { FintuityLoader } from './components/brand/FintuityBrand';
+import { loadStoredPreferences } from './core/storage/preferences';
 import type { WorkspaceKey } from './workspaces/registry';
 
 const ProductionShell = lazy(() => import('./shell/ProductionShell'));
@@ -13,12 +16,10 @@ const DemoShell = React.lazy(() =>
 );
 
 function ShellLoading() {
+  const locale = loadStoredPreferences().locale === 'bn-BD' ? 'bn-BD' : 'en-BD';
   return (
-    <div className="ql-theme flex min-h-screen items-center justify-center bg-ql-paper px-6 text-ql-ink" role="status" aria-live="polite">
-      <p className="flex items-center gap-2 text-[14px]">
-        <span className="ql-spinner" aria-hidden="true" />
-        Loading workspace…
-      </p>
+    <div className="ql-theme flex min-h-screen items-center justify-center bg-ql-paper px-6 text-ql-ink">
+      <FintuityLoader size={48} locale={locale} label="Loading workspace…" labelBn="কার্যস্থান লোড হচ্ছে…" />
     </div>
   );
 }
@@ -26,8 +27,10 @@ function ShellLoading() {
 export default function ErpShell({ initialView = 'W01' }: { initialView?: WorkspaceKey } = {}) {
   const { demoMode = DEMO_MODE } = useAuth();
   return (
-    <Suspense fallback={<ShellLoading />}>
-      {demoMode ? <DemoShell initialView={initialView} /> : <ProductionShell />}
-    </Suspense>
+    <MotionConfig reducedMotion="user">
+      <Suspense fallback={<ShellLoading />}>
+        {demoMode ? <DemoShell initialView={initialView} /> : <ProductionShell />}
+      </Suspense>
+    </MotionConfig>
   );
 }

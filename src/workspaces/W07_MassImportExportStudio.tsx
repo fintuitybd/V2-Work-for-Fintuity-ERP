@@ -1,4 +1,4 @@
-// Fintuity Accounting Suite — W07 Enterprise `.xlsx` / `.csv` import studio.
+// Fintuity Accounting Suite — W07 Enterprise `.xlsx` / `.csv` batch import & export workspace.
 //
 // Four production pipelines (bulk journals, sales & purchase, opening balances, bank/MFS) share one
 // discipline: parse → simulate → show every row-level verdict → edit or exclude rows → commit as a
@@ -26,7 +26,6 @@ import {
   ReceiptText,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   TableProperties,
   Undo2,
   Upload,
@@ -34,6 +33,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { Dialog } from '../components/ui/Dialog';
 import { LedgerLensModal } from '../components/signature/LedgerLensModal';
 import { StatutoryPrintModal } from '../components/signature/StatutoryPrintModal';
 import {
@@ -334,18 +334,18 @@ export default function W07_MassImportExportStudio() {
 
   const impact = included
     ? [
-        { label: L('Total debits', 'মোট ডেবিট'), value: money(included.total_debit_poisha), icon: Banknote, tone: 'text-ink-900' },
-        { label: L('Total credits', 'মোট ক্রেডিট'), value: money(included.total_credit_poisha), icon: Banknote, tone: 'text-ink-900' },
-        { label: L('Output VAT', 'আউটপুট ভ্যাট'), value: money(included.output_vat_poisha), icon: ReceiptText, tone: 'text-vault-800' },
-        { label: L('Claimable rebate', 'দাবিযোগ্য রিবেট'), value: money(included.input_vat_claimable_poisha), icon: BadgeCheck, tone: 'text-vault-800' },
-        { label: L('VAT disallowed', 'বাতিল ভ্যাট'), value: money(included.disallowed_vat_poisha), icon: AlertTriangle, tone: 'text-amber-700' },
-        { label: L('VDS generated', 'উৎপন্ন ভিডিএস'), value: money(included.vds_poisha), icon: ShieldCheck, tone: 'text-ink-900' },
-        { label: L('TDS generated', 'উৎপন্ন টিডিএস'), value: money(included.tds_poisha), icon: ShieldCheck, tone: 'text-ink-900' },
+        { label: L('Total debits', 'মোট ডেবিট'), value: money(included.total_debit_poisha), icon: Banknote, tone: 'text-ql-ink' },
+        { label: L('Total credits', 'মোট ক্রেডিট'), value: money(included.total_credit_poisha), icon: Banknote, tone: 'text-ql-ink' },
+        { label: L('Output VAT', 'আউটপুট ভ্যাট'), value: money(included.output_vat_poisha), icon: ReceiptText, tone: 'text-ql-brand' },
+        { label: L('Claimable rebate', 'দাবিযোগ্য রিবেট'), value: money(included.input_vat_claimable_poisha), icon: BadgeCheck, tone: 'text-ql-brand' },
+        { label: L('VAT disallowed', 'বাতিল ভ্যাট'), value: money(included.disallowed_vat_poisha), icon: AlertTriangle, tone: 'text-ql-warning' },
+        { label: L('VDS generated', 'উৎপন্ন ভিডিএস'), value: money(included.vds_poisha), icon: ShieldCheck, tone: 'text-ql-ink' },
+        { label: L('TDS generated', 'উৎপন্ন টিডিএস'), value: money(included.tds_poisha), icon: ShieldCheck, tone: 'text-ql-ink' },
         {
           label: L('Postable rows', 'পোস্টযোগ্য সারি'),
           value: `${included.valid_rows} / ${included.rows.length}`,
           icon: CheckCircle2,
-          tone: included.balanced ? 'text-vault-800' : 'text-rose-600',
+          tone: included.balanced ? 'text-ql-brand' : 'text-ql-danger',
         },
       ]
     : [];
@@ -356,8 +356,8 @@ export default function W07_MassImportExportStudio() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><Layers size={12} /> {L('Enterprise import', 'এন্টারপ্রাইজ আমদানি')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Layers size={12} /> {L('Enterprise import', 'এন্টারপ্রাইজ আমদানি')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">
               {L('Drop a spreadsheet, see every verdict before one poisha is posted', 'স্প্রেডশিট ফেলে দিন — এক পয়সা পোস্টের আগেই প্রতিটি রায় দেখুন')}
             </h2>
             <p className="ql-hint mt-1">{L(meta.description_en, meta.description_bn)}</p>
@@ -378,11 +378,11 @@ export default function W07_MassImportExportStudio() {
                 onClick={() => selectPipeline(key)}
                 className={`rounded-xl border px-3 py-2.5 text-left transition ${
                   active
-                    ? 'border-vault-700 bg-vault-900 text-white shadow-lift'
-                    : 'border-ink-200 bg-white text-ink-800 hover:border-vault-300'
+                    ? 'border-ql-brand bg-ql-brand text-ql-brand-ink shadow-ql-card'
+                    : 'border-ql-border bg-ql-surface text-ql-ink hover:border-ql-border-strong'
                 }`}
               >
-                <p className={`text-[10px] font-semibold uppercase tracking-wide ${active ? 'text-gold-300' : 'text-ink-400'}`}>
+                <p className={`text-xs font-semibold uppercase tracking-wide ${active ? 'text-ql-brand-ink' : 'text-ql-ink-subtle'}`}>
                   {key.replace(/_/g, ' ')}
                 </p>
                 <p className="mt-1 text-[13px] font-semibold">{L(label.en, label.bn)}</p>
@@ -402,13 +402,13 @@ export default function W07_MassImportExportStudio() {
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
             className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-7 text-center transition ${
-              dragging ? 'border-vault-600 bg-vault-50' : 'border-ink-300 bg-ink-50/40 hover:border-vault-400'
+              dragging ? 'border-ql-brand bg-ql-brand-soft' : 'border-ql-border-strong bg-ql-surface-muted/60 hover:border-ql-brand'
             }`}
           >
-            <span className={`grid h-11 w-11 place-items-center rounded-full ${dragging ? 'bg-vault-700 text-white' : 'bg-white text-vault-700 shadow-sm'}`}>
+            <span className={`grid h-11 w-11 place-items-center rounded-full ${dragging ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-surface text-ql-brand shadow-sm'}`}>
               <CloudUpload size={20} />
             </span>
-            <p className="text-sm font-semibold text-ink-900">
+            <p className="text-sm font-semibold text-ql-ink">
               {dragging
                 ? L('Release to parse the workbook', 'পার্স করতে ছেড়ে দিন')
                 : L('Drag & drop your .xlsx or .csv here', 'এখানে .xlsx বা .csv টেনে ফেলুন')}
@@ -421,16 +421,16 @@ export default function W07_MassImportExportStudio() {
                 <Upload size={14} /> {busy ? L('Parsing…', 'পার্স হচ্ছে…') : L('Choose file', 'ফাইল বাছুন')}
               </button>
               <button type="button" className="ql-btn ql-btn-accent" onClick={loadDemo}>
-                <Sparkles size={14} /> {L('Load 25-Row Live Demo Batch (Instant Preview)', '২৫ সারির লাইভ ডেমো ব্যাচ লোড (তাৎক্ষণিক প্রিভিউ)')}
+                <Upload size={14} /> {L('Load 25-Row Live Demo Batch (Instant Preview)', '২৫ সারির লাইভ ডেমো ব্যাচ লোড (তাৎক্ষণিক প্রিভিউ)')}
               </button>
               <button type="button" className="ql-btn ql-btn-secondary" onClick={() => downloadSampleTemplateXlsx(pipeline)}>
                 <Download size={14} /> {L('Download Sample .XLSX Template', 'নমুনা .এক্সএলএসএক্স টেমপ্লেট')}
               </button>
             </div>
             {sourceName && (
-              <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-vault-700">
+              <p className="mt-1 flex items-center gap-1.5 font-mono text-xs text-ql-brand">
                 <FileSpreadsheet size={12} /> {sourceName}
-                <button type="button" className="ml-1 text-ink-400 hover:text-rose-600" onClick={resetBatch} aria-label={L('Clear batch', 'ব্যাচ মুছুন')}>
+                <button type="button" className="ml-1 text-ql-ink-subtle hover:text-ql-danger" onClick={resetBatch} aria-label={L('Clear batch', 'ব্যাচ মুছুন')}>
                   <X size={12} />
                 </button>
               </p>
@@ -438,9 +438,9 @@ export default function W07_MassImportExportStudio() {
           </div>
         </div>
 
-        <div className="border-t border-ink-100 bg-ink-50/50 px-5 py-2.5">
-          <p className="text-[11px] text-ink-500">
-            <span className="font-semibold text-ink-700">{L('Expected columns', 'প্রত্যাশিত কলাম')}: </span>
+        <div className="border-t border-ql-border bg-ql-surface-muted/70 px-5 py-2.5">
+          <p className="text-xs text-ql-ink-muted">
+            <span className="font-semibold text-ql-ink-muted">{L('Expected columns', 'প্রত্যাশিত কলাম')}: </span>
             {columns.join(' · ')}
           </p>
         </div>
@@ -452,8 +452,8 @@ export default function W07_MassImportExportStudio() {
           <section className="ql-card overflow-hidden">
             <div className="ql-card-header">
               <div>
-                <p className="ql-kicker flex items-center gap-1.5"><TableProperties size={12} /> {L('Pre-commit financial & tax impact', 'কমিট-পূর্ব আর্থিক ও কর প্রভাব')}</p>
-                <h2 className="mt-1 text-base font-semibold text-ink-900">
+                <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><TableProperties size={12} /> {L('Pre-commit financial & tax impact', 'কমিট-পূর্ব আর্থিক ও কর প্রভাব')}</p>
+                <h2 className="mt-1 text-base font-semibold text-ql-ink">
                   {L('What this batch does to the ledger, before it does it', 'এই ব্যাচ খতিয়ানে যা করবে — করার আগেই')}
                 </h2>
                 <p className="ql-hint mt-1">
@@ -466,19 +466,19 @@ export default function W07_MassImportExportStudio() {
                 {commitReady ? L('Debits = credits', 'ডেবিট = ক্রেডিট') : L('Not committable', 'কমিটযোগ্য নয়')}
               </span>
             </div>
-            <div className="grid gap-3 border-t border-ink-100 px-5 py-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-4">
               {impact.map((tile) => (
-                <div key={tile.label} className="rounded-xl border border-ink-100 bg-white px-3 py-2.5">
-                  <p className="ql-kicker flex items-center gap-1"><tile.icon size={11} /> {tile.label}</p>
+                <div key={tile.label} className="rounded-xl border border-ql-border bg-ql-surface px-3 py-2.5">
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1"><tile.icon size={11} /> {tile.label}</p>
                   <p className={`font-money mt-1 text-[13px] font-semibold ${tile.tone}`}>{tile.value}</p>
                 </div>
               ))}
             </div>
 
             {blockedRows.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-rose-100 bg-rose-50 px-5 py-2.5">
-                <AlertTriangle size={13} className="text-rose-600" />
-                <p className="text-[11px] leading-relaxed text-rose-900">
+              <div className="flex flex-wrap items-center gap-2 border-t border-ql-danger/25 bg-ql-danger-soft px-5 py-2.5">
+                <AlertTriangle size={13} className="text-ql-danger" />
+                <p className="text-xs leading-relaxed text-ql-danger">
                   {L(
                     `${blockedRows.length} row(s) cannot be posted and are skipped automatically. Fix them inline or exclude them — the other rows still commit atomically.`,
                     `${blockedRows.length}টি সারি পোস্ট করা যাবে না এবং স্বয়ংক্রিয়ভাবে বাদ যাবে। ইনলাইন সংশোধন বা বাদ দিন — বাকি সারি একসাথে কমিট হবে।`,
@@ -492,8 +492,8 @@ export default function W07_MassImportExportStudio() {
           <section className="ql-card overflow-hidden">
             <div className="ql-card-header">
               <div>
-                <p className="ql-kicker flex items-center gap-1.5"><ShieldCheck size={12} /> {L('Interactive validation grid', 'ইন্টারঅ্যাকটিভ যাচাই গ্রিড')}</p>
-                <h2 className="mt-1 text-base font-semibold text-ink-900">
+                <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><ShieldCheck size={12} /> {L('Interactive validation grid', 'ইন্টারঅ্যাকটিভ যাচাই গ্রিড')}</p>
+                <h2 className="mt-1 text-base font-semibold text-ql-ink">
                   {L('Row-by-row verdicts, inline editing and row toggles', 'সারি-ভিত্তিক রায়, ইনলাইন সম্পাদনা ও সারি চালু/বন্ধ')}
                 </h2>
                 <p className="ql-hint mt-1">
@@ -501,17 +501,17 @@ export default function W07_MassImportExportStudio() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => exportSimulationCsv(simulation)}>
+                <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => exportSimulationCsv(simulation)}>
                   <Download size={12} /> {L('Dry-run CSV', 'ড্রাই-রান সিএসভি')}
                 </button>
                 <button
                   type="button"
-                  className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]"
+                  className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs"
                   onClick={excludeBlocked}
                 >
                   <AlertTriangle size={12} /> {L('Exclude blockers', 'বাধাগুলো বাদ দিন')}
                 </button>
-                <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => setExcluded(new Set())}>
+                <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setExcluded(new Set())}>
                   <CheckCircle2 size={12} /> {L('Include all', 'সব অন্তর্ভুক্ত')}
                 </button>
               </div>
@@ -550,30 +550,30 @@ export default function W07_MassImportExportStudio() {
                               type="checkbox"
                               checked={!isExcluded}
                               onChange={() => toggleRow(rowIndex)}
-                              className="h-3.5 w-3.5 accent-vault-700"
+                              className="h-3.5 w-3.5 accent-ql-brand"
                               aria-label={L('Include row', 'সারি অন্তর্ভুক্ত')}
                             />
                           </td>
-                          <td className="font-mono text-[10px] text-ink-400">{row.row_number}</td>
+                          <td className="font-mono text-xs text-ql-ink-subtle">{row.row_number}</td>
                           <td>
-                            <p className="font-mono text-[11px] font-semibold text-ink-900">{summary.primary}</p>
-                            <p className="max-w-[240px] truncate text-[10px] text-ink-500" title={summary.secondary}>{summary.secondary}</p>
+                            <p className="font-mono text-xs font-semibold text-ql-ink">{summary.primary}</p>
+                            <p className="max-w-[240px] truncate text-xs text-ql-ink-muted" title={summary.secondary}>{summary.secondary}</p>
                           </td>
-                          <td className="text-[11px] text-ink-600">{String(row.raw.date ?? '—')}</td>
-                          <td className="font-money text-right text-[11px] font-semibold text-ink-900">{money(row.amount_poisha)}</td>
-                          <td className="font-money text-right text-[11px] text-ink-600">{money(row.vat_poisha)}</td>
-                          <td className="font-money text-right text-[11px] text-ink-600">{money(row.vds_poisha)}</td>
-                          <td className="font-money text-right text-[11px] text-ink-600">{money(row.tds_poisha)}</td>
+                          <td className="text-xs text-ql-ink-muted">{String(row.raw.date ?? '—')}</td>
+                          <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(row.amount_poisha)}</td>
+                          <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.vat_poisha)}</td>
+                          <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.vds_poisha)}</td>
+                          <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.tds_poisha)}</td>
                           <td>
-                            <span className={`ql-badge ${statusMeta.tone} !px-1.5 !py-0 text-[9px]`}>{L(statusMeta.en, statusMeta.bn)}</span>
+                            <span className={`ql-badge ${statusMeta.tone} !px-1.5 !py-0 text-xs`}>{L(statusMeta.en, statusMeta.bn)}</span>
                           </td>
-                          <td className={`max-w-[260px] truncate text-[10px] ${row.errors.length ? 'text-rose-600' : 'text-amber-700'}`} title={note}>
+                          <td className={`max-w-[260px] truncate text-xs ${row.errors.length ? 'text-ql-danger' : 'text-ql-warning'}`} title={note}>
                             {note}
                           </td>
                           <td className="text-right">
                             <button
                               type="button"
-                              className="ql-btn ql-btn-ghost !px-1.5 !py-0.5 text-[10px]"
+                              className="ql-btn ql-btn-ghost !px-1.5 !py-0.5 text-xs"
                               onClick={() => setEditingRow(editing ? null : row.row_number)}
                             >
                               <Pencil size={10} /> {editing ? L('Close', 'বন্ধ') : L('Edit', 'সম্পাদনা')}
@@ -581,17 +581,17 @@ export default function W07_MassImportExportStudio() {
                           </td>
                         </tr>
                         {editing && (
-                          <tr key={`edit-${row.row_number}`} className="bg-vault-50/70">
+                          <tr key={`edit-${row.row_number}`} className="bg-ql-brand-soft/60">
                             <td colSpan={11}>
                               <div className="grid gap-2 py-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                                 {editFields.map((field) => (
                                   <label key={field.key} className="block">
-                                    <span className="text-[9px] font-semibold uppercase tracking-wide text-vault-700">{L(field.label_en, field.label_bn)}</span>
+                                    <span className="text-xs font-semibold uppercase tracking-wide text-ql-brand">{L(field.label_en, field.label_bn)}</span>
                                     {field.kind === 'select' ? (
                                       <select
                                         value={String(row.raw[field.key] ?? field.options?.[0] ?? '')}
                                         onChange={(event) => updateCell(rowIndex, field.key, field.kind, event.target.value)}
-                                        className="ql-input mt-0.5 w-full !py-1 text-[11px]"
+                                        className="ql-input mt-0.5 w-full !py-1 text-xs"
                                       >
                                         {(field.options ?? []).map((option) => (
                                           <option key={option} value={option}>{option}</option>
@@ -602,13 +602,13 @@ export default function W07_MassImportExportStudio() {
                                         value={String(row.raw[field.key] ?? '')}
                                         onChange={(event) => updateCell(rowIndex, field.key, field.kind, event.target.value)}
                                         inputMode={field.kind === 'number' ? 'decimal' : undefined}
-                                        className="ql-input mt-0.5 w-full !py-1 font-mono text-[11px]"
+                                        className="ql-input mt-0.5 w-full !py-1 font-mono text-xs"
                                       />
                                     )}
                                   </label>
                                 ))}
                                 <div className="flex items-end justify-end">
-                                  <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[10px]" onClick={() => setEditingRow(null)}>
+                                  <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setEditingRow(null)}>
                                     <CheckCircle2 size={11} /> {L('Re-run dry run', 'ড্রাই রান পুনরায়')}
                                   </button>
                                 </div>
@@ -623,7 +623,7 @@ export default function W07_MassImportExportStudio() {
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border px-5 py-3">
               <p className="ql-hint">
                 {simulation.rows.length > ROW_PREVIEW_LIMIT
                   ? L(`Showing ${ROW_PREVIEW_LIMIT} of ${simulation.rows.length} rows`, `${simulation.rows.length}-এর মধ্যে ${ROW_PREVIEW_LIMIT} সারি`)
@@ -643,7 +643,7 @@ export default function W07_MassImportExportStudio() {
               </div>
             </div>
             {!commitReady && (
-              <p className="border-t border-amber-100 bg-amber-50 px-5 py-2 text-[11px] text-amber-800">
+              <p className="border-t border-ql-warning/25 bg-ql-warning-soft px-5 py-2 text-xs text-ql-warning">
                 <Info size={11} className="mr-1 inline" />
                 {L(
                   'Commit unlocks when at least one included row is postable and the batch balances to the poisha.',
@@ -657,17 +657,17 @@ export default function W07_MassImportExportStudio() {
 
       {/* 4 — Most recent batch */}
       {lastBatch && (
-        <section className={`ql-card ql-card-pad border-l-4 ${lastBatch.status === 'ROLLED_BACK' ? 'border-rose-400' : 'border-vault-600'}`}>
+        <section className={`ql-card ql-card-pad ${lastBatch.status === 'ROLLED_BACK' ? 'border-ql-danger/45 bg-ql-danger-soft/40' : 'border-ql-border'}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="ql-kicker">{L('Most recent batch', 'সর্বশেষ ব্যাচ')}</p>
-              <p className="mt-1 text-sm font-semibold text-ink-900">
+              <p className="text-xs font-semibold text-ql-ink-muted">{L('Most recent batch', 'সর্বশেষ ব্যাচ')}</p>
+              <p className="mt-1 text-sm font-semibold text-ql-ink">
                 {lastBatch.id} · {lastBatch.file_name}
               </p>
               <p className="ql-hint mt-0.5">
                 {lastBatch.row_count} {L('rows', 'সারি')} · {money(lastBatch.total_debit_poisha)} {L('debit', 'ডেবিট')} ·{' '}
                 {lastBatch.journal_ids.length} {L('journals created', 'জার্নাল তৈরি')} ·{' '}
-                <span className={lastBatch.status === 'ROLLED_BACK' ? 'text-rose-600' : 'text-vault-700'}>{lastBatch.status}</span>
+                <span className={lastBatch.status === 'ROLLED_BACK' ? 'text-ql-danger' : 'text-ql-brand'}>{lastBatch.status}</span>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -675,13 +675,13 @@ export default function W07_MassImportExportStudio() {
                 const journal = vault.journals.find((entry) => entry.id === journalId);
                 if (!journal) return null;
                 return (
-                  <button key={journalId} type="button" className="ql-badge ql-badge-neutral hover:bg-vault-50" onClick={() => setLensJournalId(journalId)}>
+                  <button key={journalId} type="button" className="ql-badge ql-badge-neutral hover:bg-ql-brand-soft" onClick={() => setLensJournalId(journalId)}>
                     {journal.journal_number} ↗
                   </button>
                 );
               })}
               {lastBatch.status === 'COMMITTED' && (
-                <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => setConfirmBatch(lastBatch)}>
+                <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setConfirmBatch(lastBatch)}>
                   <Undo2 size={12} /> {L('Undo this batch', 'এই ব্যাচ আনডু')}
                 </button>
               )}
@@ -694,8 +694,8 @@ export default function W07_MassImportExportStudio() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><History size={12} /> {L('Batch history', 'ব্যাচ ইতিহাস')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><History size={12} /> {L('Batch history', 'ব্যাচ ইতিহাস')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">
               {L('Every commit, with a working rollback', 'প্রতিটি কমিট, কার্যকর রোলব্যাকসহ')}
             </h2>
             <p className="ql-hint mt-1">
@@ -707,17 +707,17 @@ export default function W07_MassImportExportStudio() {
           </div>
           <div className="flex items-center gap-2">
             <span className="ql-badge ql-badge-neutral">{batches.length} {L('batches', 'ব্যাচ')}</span>
-            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={exportAuditPack}>
+            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={exportAuditPack}>
               <FileText size={12} /> {L('9-tab audit workbook', '৯-ট্যাব অডিট ওয়ার্কবুক')}
             </button>
-            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => setPrintOpen(true)}>
+            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setPrintOpen(true)}>
               <Printer size={12} /> {L('Statutory print', 'বিধিবদ্ধ প্রিন্ট')}
             </button>
           </div>
         </div>
 
         {batches.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-ink-500">
+          <p className="px-5 py-8 text-center text-sm text-ql-ink-muted">
             {L('No batch committed yet. Load the 25-row demo and commit it — then roll it back.', 'এখনো কোনো ব্যাচ কমিট হয়নি। ২৫ সারির ডেমো লোড করে কমিট করুন — তারপর রোলব্যাক করুন।')}
           </p>
         ) : (
@@ -740,72 +740,72 @@ export default function W07_MassImportExportStudio() {
                   const expanded = expandedBatch === batch.id;
                   return (
                     <Fragment key={batch.id}>
-                      <tr key={batch.id} className={expanded ? 'bg-vault-50/60' : ''}>
+                      <tr key={batch.id} className={expanded ? 'bg-ql-brand-soft/60' : ''}>
                         <td>
                           <button type="button" className="text-left" onClick={() => setExpandedBatch(expanded ? null : batch.id)}>
-                            <p className="font-mono text-[11px] font-semibold text-ink-800">{batch.id} {expanded ? '▾' : '▸'}</p>
-                            <p className="max-w-[220px] truncate text-[10px] text-ink-500">{batch.file_name}</p>
+                            <p className="font-mono text-xs font-semibold text-ql-ink">{batch.id} {expanded ? '▾' : '▸'}</p>
+                            <p className="max-w-[220px] truncate text-xs text-ql-ink-muted">{batch.file_name}</p>
                           </button>
                         </td>
-                        <td className="text-[11px] text-ink-700">{L(PIPELINE_LABEL[batch.pipeline].en, PIPELINE_LABEL[batch.pipeline].bn)}</td>
-                        <td className="text-[11px] text-ink-600">{formatDate(batch.committed_at.slice(0, 10), locale)}</td>
-                        <td className="font-money text-right text-[11px]">{batch.row_count}</td>
-                        <td className="font-money text-right text-[11px]">{money(batch.total_debit_poisha)}</td>
-                        <td className="font-money text-right text-[11px]">{money(batch.output_vat_poisha)}</td>
+                        <td className="text-xs text-ql-ink-muted">{L(PIPELINE_LABEL[batch.pipeline].en, PIPELINE_LABEL[batch.pipeline].bn)}</td>
+                        <td className="text-xs text-ql-ink-muted">{formatDate(batch.committed_at.slice(0, 10), locale)}</td>
+                        <td className="font-money text-right text-xs">{batch.row_count}</td>
+                        <td className="font-money text-right text-xs">{money(batch.total_debit_poisha)}</td>
+                        <td className="font-money text-right text-xs">{money(batch.output_vat_poisha)}</td>
                         <td>
                           <span className={`ql-badge ${batch.status === 'COMMITTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{batch.status}</span>
                         </td>
                         <td className="text-right">
                           {batch.status === 'COMMITTED' ? (
-                            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => setConfirmBatch(batch)}>
+                            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setConfirmBatch(batch)}>
                               <RotateCcw size={12} /> {L('Rollback / Undo Entire Batch', 'সম্পূর্ণ ব্যাচ রোলব্যাক / আনডু')}
                             </button>
                           ) : (
-                            <span className="text-[10px] text-ink-400">
+                            <span className="text-xs text-ql-ink-subtle">
                               {batch.rollback_journal_ids?.length ?? 0} {L('reversals', 'রিভার্সাল')}
                             </span>
                           )}
                         </td>
                       </tr>
                       {expanded && (
-                        <tr key={`${batch.id}-detail`} className="bg-vault-50/40">
+                        <tr key={`${batch.id}-detail`} className="bg-ql-brand-soft/45">
                           <td colSpan={8}>
                             <div className="grid gap-3 py-1 sm:grid-cols-2 xl:grid-cols-4">
                               <div>
-                                <p className="ql-kicker">{L('Credits', 'ক্রেডিট')}</p>
-                                <p className="font-money mt-0.5 text-[12px]">{money(batch.total_credit_poisha)}</p>
+                                <p className="text-xs font-semibold text-ql-ink-muted">{L('Credits', 'ক্রেডিট')}</p>
+                                <p className="font-money mt-0.5 text-xs">{money(batch.total_credit_poisha)}</p>
                               </div>
                               <div>
-                                <p className="ql-kicker">{L('Claimable rebate', 'দাবিযোগ্য রিবেট')}</p>
-                                <p className="font-money mt-0.5 text-[12px]">{money(batch.input_vat_claimable_poisha)}</p>
+                                <p className="text-xs font-semibold text-ql-ink-muted">{L('Claimable rebate', 'দাবিযোগ্য রিবেট')}</p>
+                                <p className="font-money mt-0.5 text-xs">{money(batch.input_vat_claimable_poisha)}</p>
                               </div>
                               <div>
-                                <p className="ql-kicker">{L('VDS / TDS', 'ভিডিএস / টিডিএস')}</p>
-                                <p className="font-money mt-0.5 text-[12px]">{money(batch.vds_poisha)} / {money(batch.tds_poisha)}</p>
+                                <p className="text-xs font-semibold text-ql-ink-muted">{L('VDS / TDS', 'ভিডিএস / টিডিএস')}</p>
+                                <p className="font-money mt-0.5 text-xs">{money(batch.vds_poisha)} / {money(batch.tds_poisha)}</p>
                               </div>
                               <div>
-                                <p className="ql-kicker">{L('Posted by', 'পোস্ট করেছেন')}</p>
-                                <p className="mt-0.5 text-[12px]">{batch.committed_by}</p>
+                                <p className="text-xs font-semibold text-ql-ink-muted">{L('Posted by', 'পোস্ট করেছেন')}</p>
+                                <p className="mt-0.5 text-xs">{batch.committed_by}</p>
                               </div>
                             </div>
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-vault-100 pt-2">
-                              <span className="text-[10px] font-semibold uppercase tracking-wide text-vault-700">
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-ql-brand/20 pt-2">
+                              <span className="text-xs font-semibold uppercase tracking-wide text-ql-brand">
                                 {L('Linked journals', 'সংযুক্ত জার্নাল')}
                               </span>
                               {batch.journal_ids.slice(0, 8).map((journalId) => {
                                 const journal = vault.journals.find((entry) => entry.id === journalId);
                                 if (!journal) return null;
                                 return (
-                                  <button key={journalId} type="button" className="ql-badge ql-badge-neutral hover:bg-white" onClick={() => setLensJournalId(journalId)}>
+                                  <button key={journalId} type="button" className="ql-badge ql-badge-neutral hover:bg-ql-surface" onClick={() => setLensJournalId(journalId)}>
                                     {journal.journal_number} ↗
                                   </button>
                                 );
                               })}
                               {batch.journal_ids.length > 8 && (
-                                <span className="text-[10px] text-ink-400">+{batch.journal_ids.length - 8}</span>
+                                <span className="text-xs text-ql-ink-subtle">+{batch.journal_ids.length - 8}</span>
                               )}
                               {batch.status === 'ROLLED_BACK' && (
-                                <span className="ml-auto text-[10px] text-rose-600">
+                                <span className="ml-auto text-xs text-ql-danger">
                                   {L('Rolled back', 'রোলব্যাক হয়েছে')} {batch.rolled_back_at ? formatDate(batch.rolled_back_at.slice(0, 10), locale) : ''}
                                 </span>
                               )}
@@ -823,39 +823,46 @@ export default function W07_MassImportExportStudio() {
       </section>
 
       {/* Rollback confirmation */}
-      {confirmBatch && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-ink-950/50 p-4" role="dialog" aria-modal="true">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
-            <p className="ql-kicker flex items-center gap-1.5 text-rose-600"><Undo2 size={12} /> {L('Reverse an entire batch', 'সম্পূর্ণ ব্যাচ রিভার্স')}</p>
-            <h3 className="mt-1 text-sm font-semibold text-ink-900">
-              {L('Roll back', 'রোলব্যাক')} {confirmBatch.id}?
-            </h3>
-            <p className="mt-2 text-[11px] leading-relaxed text-ink-600">
-              {L(
+      <Dialog
+        open={confirmBatch !== null}
+        onClose={() => setConfirmBatch(null)}
+        title={confirmBatch ? `${L('Roll back', 'রোলব্যাক')} ${confirmBatch.id}?` : ''}
+        description={
+          confirmBatch
+            ? L(
                 `${confirmBatch.journal_ids.length} journal(s) will be reversed with linked entries, the ${confirmBatch.row_count} imported rows will be withdrawn from the registers and the ledger returns to its pre-batch position. Nothing is deleted from the hash chain.`,
                 `${confirmBatch.journal_ids.length}টি জার্নাল সংযুক্ত এন্ট্রি দিয়ে রিভার্স হবে, ${confirmBatch.row_count}টি আমদানি সারি রেজিস্টার থেকে প্রত্যাহার হবে এবং খতিয়ান ব্যাচ-পূর্ব অবস্থায় ফিরবে। হ্যাশ চেইন থেকে কিছু মুছে ফেলা হয় না।`,
-              )}
-            </p>
-            <div className="mt-4 flex items-center justify-end gap-2">
+              )
+            : undefined
+        }
+        size="sm"
+        footer={
+          confirmBatch ? (
+            <>
               <button type="button" className="ql-btn ql-btn-ghost" onClick={() => setConfirmBatch(null)}>
                 {L('Cancel', 'বাতিল')}
               </button>
               <button type="button" className="ql-btn ql-btn-primary" onClick={() => rollback(confirmBatch)}>
                 <RotateCcw size={14} /> {L('Rollback / Undo Entire Batch', 'সম্পূর্ণ ব্যাচ রোলব্যাক / আনডু')}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
+            </>
+          ) : null
+        }
+      >
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-danger">
+          <Undo2 size={13} aria-hidden="true" />
+          {L('Reverse an entire batch', 'সম্পূর্ণ ব্যাচ রিভার্স')}
+        </p>
+      </Dialog>
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <p className="text-[10px] text-ink-400">
+        <p className="text-xs text-ql-ink-subtle">
           {L(
             `Ledger now holds ${vault.journals.length} journals · every imported row carries the batch id for lineage.`,
             `খতিয়ানে এখন ${bn(vault.journals.length)}টি জার্নাল · প্রতিটি আমদানি সারি বংশতালিকার জন্য ব্যাচ আইডি বহন করে।`,
           )}
         </p>
-        <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => setPrintOpen(true)}>
+        <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setPrintOpen(true)}>
           <ArrowRight size={12} /> {L('Open statutory print workspace', 'বিধিবদ্ধ প্রিন্ট ওয়ার্কস্পেস')}
         </button>
       </div>

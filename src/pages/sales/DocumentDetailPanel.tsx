@@ -9,6 +9,7 @@ import {
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorDetails, apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { SALES_INPUT, StatusChip, TaxStateChip, formatDate, newIdempotencyKey, todayIso } from './salesUi';
 
@@ -277,16 +278,15 @@ export function DocumentDetailPanel({
       <section className="ql-card p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <button type="button" onClick={onBack} className="mt-0.5 grid h-9 w-9 place-items-center rounded-xl border border-line text-ink-500 hover:bg-surface-2" aria-label={L('Back to list', 'তালিকায় ফিরুন')}>
+            <button type="button" onClick={onBack} className="mt-0.5 grid h-11 w-11 place-items-center rounded-xl border border-ql-border text-ql-ink-muted hover:bg-ql-surface-muted" aria-label={L('Back to list', 'তালিকায় ফিরুন')}>
               <ArrowLeft size={16} />
             </button>
             <div>
-              <p className="ql-kicker">{isCredit ? L('Mushak 6.7 concept', 'মূসক ৬.৭ ধারণা') : L('Mushak 6.3 concept', 'মূসক ৬.৩ ধারণা')}</p>
-              <h2 className="mt-1 flex flex-wrap items-center gap-2 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
+              <h2 className="flex flex-wrap items-center gap-2 text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
                 {document.documentNo ?? L('Draft', 'খসড়া')}
                 <StatusChip status={document.status} locale={locale} />
               </h2>
-              <p className="mt-1 text-[13px] text-ink-500">
+              <p className="mt-1 text-[13px] text-ql-ink-muted">
                 {document.partyNameEn} · {formatDate(document.docDate)} · {document.currency}
               </p>
             </div>
@@ -336,7 +336,7 @@ export function DocumentDetailPanel({
               </button>
             ) : null}
             {isPosted && canReverse ? (
-              <button type="button" onClick={() => setConfirm('REVERSE')} className="ql-btn ql-btn-secondary min-h-11 border-rose-500/30 text-[13px] text-rose-700 dark:text-rose-300">
+              <button type="button" onClick={() => setConfirm('REVERSE')} className="ql-btn ql-btn-secondary min-h-11 border-ql-danger/30 text-[13px] text-ql-danger">
                 <RotateCcw size={15} /> {L('Reverse', 'বাতিল')}
               </button>
             ) : null}
@@ -344,7 +344,7 @@ export function DocumentDetailPanel({
         </div>
 
         {document.status === 'REVERSED' ? (
-          <div className="mt-4 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2.5 text-[13px] text-rose-700 dark:text-rose-300">
+          <div className="mt-4 rounded-xl border border-ql-danger/30 bg-ql-danger-soft px-3 py-2.5 text-[13px] text-ql-danger">
             {L('This document is reversed. Its number and statutory serial are retained and never reused.', 'এই ডকুমেন্ট বাতিল হয়েছে। এর নম্বর ও স্ট্যাটিউটরি সিরিয়াল সংরক্ষিত থাকে এবং পুনরায় ব্যবহৃত হয় না।')}
           </div>
         ) : null}
@@ -352,11 +352,11 @@ export function DocumentDetailPanel({
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
 
         {confirm ? (
-          <div className="mt-4 rounded-xl border border-line bg-surface-2/50 p-4">
+          <div className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted p-4">
             {confirm === 'POST' ? (
               <div>
-                <p className="text-[14px] font-semibold text-ink-900">{L('Confirm posting', 'পোস্টিং নিশ্চিত করুন')}</p>
-                <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
+                <p className="text-[14px] font-semibold text-ql-ink">{L('Confirm posting', 'পোস্টিং নিশ্চিত করুন')}</p>
+                <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-soft">
                   {L(
                     'Posting creates the accounts receivable open item, Mushak 6.3 VAT record, inventory/COGS entry, and journal together in one step.',
                     'পোস্টিং এক ধাপেই প্রাপ্য হিসাব, মূসক ৬.৩ ভ্যাট প্রমাণ, মজুদ/বিক্রিত পণ্যের ব্যয় ও জার্নাল তৈরি করে।',
@@ -373,11 +373,11 @@ export function DocumentDetailPanel({
               </div>
             ) : confirm === 'APPROVE' ? (
               <div>
-                <p className="text-[14px] font-semibold text-ink-900">{L('Approve this high-value document', 'এই উচ্চ-মূল্যের ডকুমেন্ট অনুমোদন করুন')}</p>
-                <p className="mt-1 text-[13px] text-ink-600">
+                <p className="text-[14px] font-semibold text-ql-ink">{L('Approve this high-value document', 'এই উচ্চ-মূল্যের ডকুমেন্ট অনুমোদন করুন')}</p>
+                <p className="mt-1 text-[13px] text-ql-ink-soft">
                   {L('The approver must be different from the creator. Record the reason for the approval.', 'অনুমোদনকারীকে স্রষ্টার থেকে আলাদা হতে হবে। অনুমোদনের কারণ লিখুন।')}
                 </p>
-                <label className="mt-3 block text-[12px] font-semibold text-ink-600">
+                <label className="mt-3 block text-[12px] font-semibold text-ql-ink-soft">
                   {L('Approval reason', 'অনুমোদনের কারণ')}
                   <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} className={`${SALES_INPUT} mt-1 min-h-20`} />
                 </label>
@@ -390,25 +390,25 @@ export function DocumentDetailPanel({
               </div>
             ) : (
               <div>
-                <p className="text-[14px] font-semibold text-ink-900">{L('Reverse this document', 'এই ডকুমেন্ট বাতিল করুন')}</p>
-                <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
+                <p className="text-[14px] font-semibold text-ql-ink">{L('Reverse this document', 'এই ডকুমেন্ট বাতিল করুন')}</p>
+                <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-soft">
                   {L(
                     'Reversal creates a linked mirrored journal and reverses the stock/cost effect. The original stays in history. A second reversal is rejected.',
                     'রিভার্সাল একটি লিংকড মিরর জার্নাল তৈরি করে এবং স্টক/খরচের প্রভাব ফিরিয়ে দেয়। মূল ডকুমেন্ট ইতিহাসে থাকে। দ্বিতীয় রিভার্সাল প্রত্যাখ্যাত হয়।',
                   )}
                 </p>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  <label className="block text-[12px] font-semibold text-ink-600">
+                  <label className="block text-[12px] font-semibold text-ql-ink-soft">
                     {L('Reversal date', 'রিভার্সাল তারিখ')}
                     <input type="date" value={reversalDate} onChange={(event) => setReversalDate(event.target.value)} className={`${SALES_INPUT} mt-1`} />
                   </label>
-                  <label className="block text-[12px] font-semibold text-ink-600">
+                  <label className="block text-[12px] font-semibold text-ql-ink-soft">
                     {L('Reason', 'কারণ')}
                     <input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} className={`${SALES_INPUT} mt-1`} />
                   </label>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void reverse()} disabled={busy || reason.trim().length < 3} className="ql-btn ql-btn-secondary min-h-11 border-rose-500/30 text-[13px] text-rose-700 dark:text-rose-300">
+                  <button type="button" onClick={() => void reverse()} disabled={busy || reason.trim().length < 3} className="ql-btn ql-btn-secondary min-h-11 border-ql-danger/30 text-[13px] text-ql-danger">
                     <RotateCcw size={15} /> {busy ? L('Reversing…', 'বাতিল হচ্ছে…') : L('Confirm reversal', 'রিভার্সাল নিশ্চিত')}
                   </button>
                   <button type="button" onClick={() => setConfirm(null)} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">{L('Cancel', 'বাতিল')}</button>
@@ -420,52 +420,52 @@ export function DocumentDetailPanel({
 
         <dl className="mt-5 grid gap-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <dt className="text-ink-400">{L('Document number', 'ডকুমেন্ট নম্বর')}</dt>
-            <dd className="mt-1 font-mono font-semibold text-ink-900">{document.documentNo ?? L('Assigned at posting', 'পোস্টে নির্ধারিত')}</dd>
+            <dt className="text-ql-ink-muted">{L('Document number', 'ডকুমেন্ট নম্বর')}</dt>
+            <dd className="mt-1 font-mono font-semibold text-ql-ink">{document.documentNo ?? L('Assigned at posting', 'পোস্টে নির্ধারিত')}</dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('Statutory serial', 'স্ট্যাটিউটরি সিরিয়াল')}</dt>
-            <dd className="mt-1 font-mono font-semibold text-ink-900">{document.statutorySerial ?? L('Assigned at posting', 'পোস্টে নির্ধারিত')}</dd>
+            <dt className="text-ql-ink-muted">{L('Statutory serial', 'স্ট্যাটিউটরি সিরিয়াল')}</dt>
+            <dd className="mt-1 font-mono font-semibold text-ql-ink">{document.statutorySerial ?? L('Assigned at posting', 'পোস্টে নির্ধারিত')}</dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('Journal', 'জার্নাল')}</dt>
-            <dd className="mt-1 font-mono font-semibold text-ink-900">{document.journalNumber ?? '—'}</dd>
+            <dt className="text-ql-ink-muted">{L('Journal', 'জার্নাল')}</dt>
+            <dd className="mt-1 font-mono font-semibold text-ql-ink">{document.journalNumber ?? '—'}</dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('AR outstanding', 'এআর বাকি')}</dt>
-            <dd className="mt-1 font-money font-semibold text-ink-900">{document.arOutstandingBdt ?? '—'} BDT</dd>
+            <dt className="text-ql-ink-muted">{L('AR outstanding', 'এআর বাকি')}</dt>
+            <dd className="ql-num mt-1 font-semibold text-ql-ink">{document.arOutstandingBdt ?? '—'} BDT</dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('Due date', 'পরিশোধের তারিখ')}</dt>
-            <dd className="mt-1 font-semibold text-ink-900">{formatDate(document.dueDate)}</dd>
+            <dt className="text-ql-ink-muted">{L('Due date', 'পরিশোধের তারিখ')}</dt>
+            <dd className="mt-1 font-semibold text-ql-ink">{formatDate(document.dueDate)}</dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('Customer BIN', 'গ্রাহক বিআইএন')}</dt>
-            <dd className="mt-1 font-mono font-semibold text-ink-900">{document.partyBin ?? L('Not recorded', 'সংরক্ষিত নয়')}</dd>
+            <dt className="text-ql-ink-muted">{L('Customer BIN', 'গ্রাহক বিআইএন')}</dt>
+            <dd className="mt-1 font-mono font-semibold text-ql-ink">{document.partyBin ?? L('Not recorded', 'সংরক্ষিত নয়')}</dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('Tax decision', 'কর সিদ্ধান্ত')}</dt>
+            <dt className="text-ql-ink-muted">{L('Tax decision', 'কর সিদ্ধান্ত')}</dt>
             <dd className="mt-1"><TaxStateChip state={document.taxDecisionState ?? snapshot.decisionState ?? null} /></dd>
           </div>
           <div>
-            <dt className="text-ink-400">{L('Rule pack', 'রুল প্যাক')}</dt>
-            <dd className="mt-1 font-mono font-semibold text-ink-900">{document.taxPackVersion ?? snapshot.packVersion ?? '—'}</dd>
+            <dt className="text-ql-ink-muted">{L('Rule pack', 'রুল প্যাক')}</dt>
+            <dd className="mt-1 font-mono font-semibold text-ql-ink">{document.taxPackVersion ?? snapshot.packVersion ?? '—'}</dd>
           </div>
         </dl>
         {document.originalDocumentNo ? (
-          <p className="mt-3 rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-[12px] text-ink-600">
-            {L('Linked original invoice', 'লিংকড মূল চালান')}: <span className="font-mono font-semibold text-ink-900">{document.originalDocumentNo}</span>
+          <p className="mt-3 rounded-lg border border-ql-border bg-ql-surface-muted px-3 py-2 text-[12px] text-ql-ink-soft">
+            {L('Linked original invoice', 'লিংকড মূল চালান')}: <span className="font-mono font-semibold text-ql-ink">{document.originalDocumentNo}</span>
             {document.creditReason ? ` · ${document.creditReason}` : ''}
           </p>
         ) : null}
         {document.attachmentReference ? (
-          <p className="mt-2 text-[12px] text-ink-500">{L('Attachment reference', 'সংযুক্তির রেফারেন্স')}: {document.attachmentReference}</p>
+          <p className="mt-2 text-[12px] text-ql-ink-muted">{L('Attachment reference', 'সংযুক্তির রেফারেন্স')}: {document.attachmentReference}</p>
         ) : null}
       </section>
 
       <section className="ql-card p-4 sm:p-5">
-        <h3 className="text-[18px] font-semibold text-ink-900">{L('Lines and tax', 'লাইন ও কর')}</h3>
-        <div className="mt-3 overflow-x-auto">
+        <h3 className="text-[18px] font-semibold text-ql-ink">{L('Lines and tax', 'লাইন ও কর')}</h3>
+        <DataTableContainer className="mt-3">
           <table className="ql-table w-full min-w-[1000px] text-[13px]">
             <caption className="sr-only">{L('Document lines', 'ডকুমেন্ট লাইন')}</caption>
             <thead>
@@ -486,52 +486,52 @@ export function DocumentDetailPanel({
                 <tr key={line.id}>
                   <td>{line.lineNo}</td>
                   <td>
-                    <p className="font-medium text-ink-800">{line.descriptionEn}</p>
-                    <p className="mt-0.5 text-[12px] text-ink-400">{line.itemSku ?? L('Service / manual line', 'সার্ভিস / ম্যানুয়াল লাইন')} · {line.revenueAccountCode}</p>
-                    {line.warehouseCode ? <p className="mt-0.5 text-[12px] text-ink-400">{L('Warehouse', 'গুদাম')} {line.warehouseCode}</p> : null}
+                    <p className="font-medium text-ql-ink">{line.descriptionEn}</p>
+                    <p className="mt-0.5 text-[12px] text-ql-ink-muted">{line.itemSku ?? L('Service / manual line', 'সার্ভিস / ম্যানুয়াল লাইন')} · {line.revenueAccountCode}</p>
+                    {line.warehouseCode ? <p className="mt-0.5 text-[12px] text-ql-ink-muted">{L('Warehouse', 'গুদাম')} {line.warehouseCode}</p> : null}
                   </td>
-                  <td className="text-right font-money tabular-nums">{line.quantity} {line.unit}</td>
-                  <td className="text-right font-money tabular-nums">{line.unitPriceBdt}</td>
-                  <td className="text-right font-money tabular-nums">{line.discountBdt}</td>
+                  <td className="ql-num text-right">{line.quantity} {line.unit}</td>
+                  <td className="ql-num text-right">{line.unitPriceBdt}</td>
+                  <td className="ql-num text-right">{line.discountBdt}</td>
                   <td>{humanizeEnumLabel(line.taxCategory, locale)} · {(line.taxRateBps / 100).toFixed(2)}%</td>
-                  <td className="text-right font-money tabular-nums">{line.lineBaseBdt}</td>
-                  <td className="text-right font-money tabular-nums">{line.vatBdt}</td>
-                  <td className="text-right font-money tabular-nums">{line.grossBdt}</td>
+                  <td className="ql-num text-right">{line.lineBaseBdt}</td>
+                  <td className="ql-num text-right">{line.vatBdt}</td>
+                  <td className="ql-num text-right">{line.grossBdt}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableContainer>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <p className="text-[12px] text-ink-400">{L('Taxable value', 'করযোগ্য মূল্য')}</p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{document.subtotalBdt}</p>
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+            <p className="text-[12px] text-ql-ink-muted">{L('Taxable value', 'করযোগ্য মূল্য')}</p>
+            <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{document.subtotalBdt}</p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <p className="text-[12px] text-ink-400">{L('Line discounts', 'লাইন ছাড়')}</p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{document.discountBdt}</p>
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+            <p className="text-[12px] text-ql-ink-muted">{L('Line discounts', 'লাইন ছাড়')}</p>
+            <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{document.discountBdt}</p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <p className="text-[12px] text-ink-400">{L('VAT', 'ভ্যাট')}</p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{document.vatBdt}</p>
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+            <p className="text-[12px] text-ql-ink-muted">{L('VAT', 'ভ্যাট')}</p>
+            <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{document.vatBdt}</p>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <p className="text-[12px] text-ink-400">{L('Gross receivable', 'মোট প্রাপ্য')}</p>
-            <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{document.grossBdt}</p>
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+            <p className="text-[12px] text-ql-ink-muted">{L('Gross receivable', 'মোট প্রাপ্য')}</p>
+            <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{document.grossBdt}</p>
           </div>
         </div>
         {snapshot.lines && snapshot.lines.length > 0 ? (
-          <details className="mt-4 rounded-xl border border-line bg-surface-2/30 p-3">
-            <summary className="cursor-pointer text-[13px] font-semibold text-ink-800">
+          <details className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+            <summary className="cursor-pointer text-[13px] font-semibold text-ql-ink">
               {L('Tax decision evidence', 'কর সিদ্ধান্তের প্রমাণ')} · {snapshot.packVersion ?? '—'} · {snapshot.traceId ?? '—'}
             </summary>
             <div className="mt-3 space-y-2">
               {snapshot.lines.map((line, index) => (
-                <div key={line.lineId ?? index} className="rounded-lg border border-line/70 bg-surface p-2.5 text-[12px]">
-                  <p className="font-semibold text-ink-800">{line.taxCategory ? humanizeEnumLabel(line.taxCategory, locale) : '—'} · {(line.rateBps ?? 0) / 100}% · {line.ruleId ?? '—'}</p>
-                  <p className="mt-0.5 text-ink-500">{line.citation ?? '—'}</p>
-                  <p className="mt-1 font-money text-ink-700">{L('Net', 'নেট')} {bdt(line.netPoisha)} · {L('VAT', 'ভ্যাট')} {bdt(line.vatPoisha)} · {line.decisionState ? humanizeEnumLabel(line.decisionState, locale) : '—'}</p>
-                  {line.warnings?.length ? <p className="mt-1 text-amber-700 dark:text-amber-300">{line.warnings.join(' ')}</p> : null}
+                <div key={line.lineId ?? index} className="rounded-lg border border-ql-border bg-ql-surface p-2.5 text-[12px]">
+                  <p className="font-semibold text-ql-ink">{line.taxCategory ? humanizeEnumLabel(line.taxCategory, locale) : '—'} · {(line.rateBps ?? 0) / 100}% · {line.ruleId ?? '—'}</p>
+                  <p className="mt-0.5 text-ql-ink-muted">{line.citation ?? '—'}</p>
+                  <p className="ql-num mt-1 text-ql-ink-soft">{L('Net', 'নেট')} {bdt(line.netPoisha)} · {L('VAT', 'ভ্যাট')} {bdt(line.vatPoisha)} · {line.decisionState ? humanizeEnumLabel(line.decisionState, locale) : '—'}</p>
+                  {line.warnings?.length ? <p className="mt-1 text-ql-warning">{line.warnings.join(' ')}</p> : null}
                 </div>
               ))}
             </div>
@@ -556,20 +556,20 @@ export function DocumentDetailPanel({
       </section>
 
       <section className="ql-card p-4 sm:p-5">
-        <h3 className="text-[18px] font-semibold text-ink-900">{L('Status timeline', 'স্ট্যাটাস টাইমলাইন')}</h3>
+        <h3 className="text-[18px] font-semibold text-ql-ink">{L('Status timeline', 'স্ট্যাটাস টাইমলাইন')}</h3>
         {document.events.length === 0 ? (
-          <p className="mt-2 text-[13px] text-ink-500">{L('No timeline events recorded.', 'কোনো টাইমলাইন ইভেন্ট নেই।')}</p>
+          <p className="mt-2 text-[13px] text-ql-ink-muted">{L('No timeline events recorded.', 'কোনো টাইমলাইন ইভেন্ট নেই।')}</p>
         ) : (
           <ol className="mt-3 space-y-3">
             {document.events.map((event) => (
               <li key={event.id} className="flex items-start gap-3">
-                <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-brand" />
+                <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-ql-brand" />
                 <div>
-                  <p className="text-[13px] font-semibold text-ink-800">
+                  <p className="text-[13px] font-semibold text-ql-ink">
                     {humanizeEnumLabel(event.action, locale)}
                     {event.fromStatus ? ` · ${humanizeEnumLabel(event.fromStatus, locale)} → ${event.toStatus ? humanizeEnumLabel(event.toStatus, locale) : '—'}` : ''}
                   </p>
-                  <p className="mt-0.5 text-[12px] text-ink-500">
+                  <p className="mt-0.5 text-[12px] text-ql-ink-muted">
                     {new Date(event.createdAt).toLocaleString()} · {event.actorName ?? L('System', 'সিস্টেম')}
                     {event.reason ? ` · ${event.reason}` : ''}
                   </p>

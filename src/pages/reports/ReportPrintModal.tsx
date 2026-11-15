@@ -1,6 +1,6 @@
-import { createPortal } from 'react-dom';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { Printer } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { Dialog } from '../../components/ui/Dialog';
 import { reportReviewLabel } from './reportUi';
 import type {
   AgeingReport,
@@ -28,12 +28,16 @@ const PRINT_CSS = `
   @page { size: A4 portrait; margin: 12mm 10mm 14mm; }
   html, body { background: #ffffff !important; }
   #root { display: none !important; }
-  .ql-report-print-overlay {
-    position: static !important; inset: auto !important; display: block !important;
-    background: #ffffff !important; padding: 0 !important; backdrop-filter: none !important;
+  .ql-report-print-dialog {
+    position: static !important; inset: auto !important;
+    width: auto !important; max-width: none !important; max-height: none !important;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+    background: #ffffff !important; padding: 0 !important; margin: 0 !important;
   }
+  .ql-report-print-dialog > div:not(:has(.ql-report-print-sheet)),
+  .ql-report-print-dialog button[aria-label],
   .ql-report-print-chrome { display: none !important; }
-  .ql-report-print-scroll { overflow: visible !important; padding: 0 !important; margin: 0 !important; }
+  .ql-report-print-scroll { overflow: visible !important; padding: 0 !important; margin: 0 !important; background: #ffffff !important; }
   .ql-report-print-sheet {
     width: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important;
     border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
@@ -48,33 +52,34 @@ const PRINT_CSS = `
 
 function sectionTable(section: ReportSection, money: MoneyFn, locale: Locale): JSX.Element {
   return (
-    <div key={section.key} className="mb-4">
+    <div key={section.key} className="mb-4 overflow-x-auto print:overflow-visible">
       <h3 className="mb-1 border-b border-black pb-1 text-[12px] font-bold uppercase tracking-[0.08em]">
         {localized(locale, section.titleEn, section.titleBn)}
       </h3>
       <table className="w-full border-collapse text-[9pt]">
+        <caption className="sr-only">{localized(locale, section.titleEn, section.titleBn)}</caption>
         <thead>
           <tr>
-            <th className="border border-black px-1 py-0.5 text-left">{localized(locale, 'Account', 'হিসাব')}</th>
-            <th className="border border-black px-1 py-0.5 text-right">{localized(locale, 'Current', 'চলতি')}</th>
-            <th className="border border-black px-1 py-0.5 text-right">{localized(locale, 'Comparative', 'তুলনামূলক')}</th>
+            <th scope="col" className="border border-black px-1 py-0.5 text-left">{localized(locale, 'Account', 'হিসাব')}</th>
+            <th scope="col" className="border border-black px-1 py-0.5 text-right">{localized(locale, 'Current', 'চলতি')}</th>
+            <th scope="col" className="border border-black px-1 py-0.5 text-right">{localized(locale, 'Comparative', 'তুলনামূলক')}</th>
           </tr>
         </thead>
         <tbody>
           {section.lines.map((line) => (
             <tr key={`${section.key}:${line.accountId ?? line.accountNameEn}`}>
               <td className="border border-black px-1 py-0.5">
-                {line.accountCode ? `${line.accountCode} — ` : ''}
+                {line.accountCode ? <><span className="font-mono">{line.accountCode}</span> — </> : ''}
                 {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
               </td>
-              <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(line.amountPoisha))}</td>
-              <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(line.comparativePoisha))}</td>
+              <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.amountPoisha))}</td>
+              <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.comparativePoisha))}</td>
             </tr>
           ))}
           <tr className="font-bold">
             <td className="border border-black px-1 py-0.5">{localized(locale, 'Section total', 'অংশের মোট')}</td>
-            <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(section.totalPoisha))}</td>
-            <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(section.comparativeTotalPoisha))}</td>
+            <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(section.totalPoisha))}</td>
+            <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(section.comparativeTotalPoisha))}</td>
           </tr>
         </tbody>
       </table>
@@ -102,26 +107,28 @@ export function ReportPrintModal({
   onClose: () => void;
   onPrint: (format: 'PDF' | 'PRINT') => Promise<boolean>;
 }) {
-  if (!open) return null;
   const L = (en: string, bn: string) => localized(locale, en, bn);
   const isVatDraft = reportKey === 'VAT_RETURN_DRAFT';
   const statement = ['PROFIT_AND_LOSS', 'BALANCE_SHEET', 'CASH_FLOW'].includes(reportKey);
   const isPaginated = ['VAT_SALES_REGISTER', 'VAT_PURCHASE_REGISTER', 'JOURNAL_LISTING'].includes(reportKey);
   const rawReport = report as unknown as Record<string, unknown>;
 
-  const content = (
-    <div className="ql-report-print-overlay fixed inset-0 z-[70] flex flex-col bg-ink-900/70">
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="full"
+      maxWidth="58rem"
+      title={L('Report print preview', 'রিপোর্ট প্রিন্ট প্রিভিউ')}
+      description={L('A4 · same figures as the screen · no audit opinion', 'এ৪ · স্ক্রিনের মতো একই সংখ্যা · কোনো নিরীক্ষা মতামত নেই')}
+      closeLabel={L('Close', 'বন্ধ')}
+      className="ql-report-print-dialog"
+    >
       <style>{PRINT_CSS}</style>
-      <div className="ql-report-print-chrome flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface px-4 py-2.5 text-ql-ink">
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary ql-btn-sm" aria-label={L('Back', 'ফিরে যান')}>
-            <ArrowLeft size={15} />
-          </button>
-          <div>
-            <p className="text-[12px] font-semibold text-ql-ink">{L('Report print preview', 'রিপোর্ট প্রিন্ট প্রিভিউ')}</p>
-            <p className="text-[12px] text-ql-ink-muted">{L('A4 · same figures as the screen · no audit opinion', 'এ৪ · স্ক্রিনের মতো একই সংখ্যা · কোনো নিরীক্ষা মতামত নেই')}</p>
-          </div>
-        </div>
+      <div className="ql-report-print-chrome mb-3 flex flex-wrap items-center justify-between gap-2 rounded-ql border border-ql-border bg-ql-surface-muted/60 px-3 py-2">
+        <p className="text-[12px] text-ql-ink-muted">
+          {localized(locale, report.titleEn, report.titleBn)}
+        </p>
         <button
           type="button"
           onClick={() => {
@@ -129,12 +136,12 @@ export function ReportPrintModal({
               if (ok) window.print();
             });
           }}
-          className="ql-btn ql-btn-primary ql-btn-sm"
+          className="ql-btn ql-btn-primary min-h-10 text-[13px]"
         >
-          <Printer size={14} /> {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
+          <Printer size={14} aria-hidden /> {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
         </button>
       </div>
-      <div className="ql-report-print-scroll flex-1 overflow-y-auto bg-ink-200/60 p-4">
+      <div className="ql-report-print-scroll overflow-x-auto rounded-ql bg-ql-surface-muted/70 p-2 sm:p-4">
         <div className="ql-report-print-sheet mx-auto min-h-[297mm] w-full max-w-[210mm] border border-black/20 bg-white p-8 text-black shadow-2xl">
           <header className="border-b-2 border-black pb-3">
             <p className="text-[9pt] font-bold uppercase tracking-[0.14em]">{report.scope.companyName}</p>
@@ -174,6 +181,7 @@ export function ReportPrintModal({
                   sectionTable(section, money, locale),
                 )}
                 <table className="mb-4 w-full border-collapse text-[8.5pt]">
+                  <caption className="sr-only">{L('Statement summary totals', 'বিবরণীর সারসংক্ষেপ')}</caption>
                   <tbody>
                     {reportKey === 'PROFIT_AND_LOSS'
                       ? [
@@ -186,7 +194,7 @@ export function ReportPrintModal({
                         ].map(([en, bn, value]) => (
                           <tr key={en} className={en === 'Profit for the period' ? 'font-bold' : ''}>
                             <td className="border border-black px-1 py-0.5">{localized(locale, en!, bn!)}</td>
-                            <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(value!))}</td>
+                            <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(value!))}</td>
                           </tr>
                         ))
                       : null}
@@ -200,7 +208,7 @@ export function ReportPrintModal({
                         ].map(([en, bn, value]) => (
                           <tr key={en} className={en === 'Imbalance (must be zero)' ? 'font-bold' : ''}>
                             <td className="border border-black px-1 py-0.5">{localized(locale, en!, bn!)}</td>
-                            <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(value!))}</td>
+                            <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(value!))}</td>
                           </tr>
                         ))
                       : null}
@@ -212,7 +220,7 @@ export function ReportPrintModal({
                         ].map(([en, bn, value]) => (
                           <tr key={en} className={en === 'Closing cash' ? 'font-bold' : ''}>
                             <td className="border border-black px-1 py-0.5">{localized(locale, en!, bn!)}</td>
-                            <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(value!))}</td>
+                            <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(value!))}</td>
                           </tr>
                         ))
                       : null}
@@ -222,42 +230,47 @@ export function ReportPrintModal({
             ) : null}
 
             {reportKey === 'CHANGES_IN_EQUITY' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[9pt]">
+                <caption className="sr-only">{L('Statement of changes in equity', 'ইকুইটির পরিবর্তন বিবরণী')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Movement', 'চলাচল')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Share capital', 'শেয়ার মূলধন')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Retained earnings', 'সঞ্চিত মুনাফা')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Reserves', 'সঞ্চিতি')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Total', 'মোট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Movement', 'চলাচল')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Share capital', 'শেয়ার মূলধন')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Retained earnings', 'সঞ্চিত মুনাফা')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Reserves', 'সঞ্চিতি')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Total', 'মোট')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(report as ChangesInEquityReport).rows.map((row) => (
                     <tr key={row.key}>
                       <td className="border border-black px-1 py-0.5">{L(row.labelEn, row.labelBn)}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.shareCapitalPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.retainedEarningsPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.reservesPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.totalPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.shareCapitalPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.retainedEarningsPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.reservesPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.totalPoisha))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'TRIAL_BALANCE' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[7.5pt]">
+                <caption className="sr-only">{L('Trial balance', 'রেওয়ামিল')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Code', 'কোড')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Account', 'হিসাব')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Opening Dr', 'উদ্বোধনী ডেবিট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Opening Cr', 'উদ্বোধনী ক্রেডিট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Period Dr', 'মেয়াদ ডেবিট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Period Cr', 'মেয়াদ ক্রেডিট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Closing Dr', 'সমাপনী ডেবিট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Closing Cr', 'সমাপনী ক্রেডিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Code', 'কোড')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Account', 'হিসাব')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Opening Dr', 'উদ্বোধনী ডেবিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Opening Cr', 'উদ্বোধনী ক্রেডিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Period Dr', 'মেয়াদ ডেবিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Period Cr', 'মেয়াদ ক্রেডিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Closing Dr', 'সমাপনী ডেবিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Closing Cr', 'সমাপনী ক্রেডিট')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -265,51 +278,57 @@ export function ReportPrintModal({
                     <tr key={row.accountId}>
                       <td className="border border-black px-1 py-0.5 font-mono">{row.accountCode}</td>
                       <td className="border border-black px-1 py-0.5">{localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.openingDebitPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.openingCreditPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.periodDebitPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.periodCreditPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.closingDebitPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.closingCreditPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.openingDebitPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.openingCreditPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.periodDebitPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.periodCreditPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.closingDebitPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.closingCreditPoisha))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'GENERAL_LEDGER' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('General ledger', 'সাধারণ খতিয়ান')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Journal', 'জার্নাল')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Narration', 'বিবরণ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Debit', 'ডেবিট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Credit', 'ক্রেডিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Journal', 'জার্নাল')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Narration', 'বিবরণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Debit', 'ডেবিট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Credit', 'ক্রেডিট')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(report as GeneralLedgerReport).lines.map((line) => (
                     <tr key={`${line.journalId}-${line.lineNo}`}>
-                      <td className="border border-black px-1 py-0.5">{line.postingDate}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{line.postingDate}</td>
                       <td className="border border-black px-1 py-0.5 font-mono">{line.journalNumber ?? ''}</td>
                       <td className="border border-black px-1 py-0.5">{line.narration}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(line.debitPoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(line.creditPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.debitPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.creditPoisha))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'AR_AGEING' || reportKey === 'AP_AGEING' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Ageing schedule', 'বকেয়া বিবরণী')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Document', 'ডকুমেন্ট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Party', 'পক্ষ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Due', 'পরিশোধ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Outstanding', 'বকেয়া')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Document', 'ডকুমেন্ট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Party', 'পক্ষ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Due', 'পরিশোধ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Outstanding', 'বকেয়া')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -317,23 +336,26 @@ export function ReportPrintModal({
                     <tr key={String(row.documentId)}>
                       <td className="border border-black px-1 py-0.5 font-mono">{String(row.documentNo ?? row.supplierInvoiceNo ?? '')}</td>
                       <td className="border border-black px-1 py-0.5">{String(row.partyNameEn ?? '')}</td>
-                      <td className="border border-black px-1 py-0.5">{String(row.dueDate ?? '')}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(String(row.outstandingPoisha ?? '0')))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{String(row.dueDate ?? '')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(String(row.outstandingPoisha ?? '0')))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'STOCK_VALUATION' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Stock valuation', 'মজুদ মূল্যায়ন')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('SKU', 'এসকেইউ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Item', 'আইটেম')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Warehouse', 'গুদাম')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Quantity', 'পরিমাণ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Value', 'মূল্য')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('SKU', 'এসকেইউ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Item', 'আইটেম')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Warehouse', 'গুদাম')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Quantity', 'পরিমাণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Value', 'মূল্য')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -342,59 +364,64 @@ export function ReportPrintModal({
                       <td className="border border-black px-1 py-0.5 font-mono">{row.sku}</td>
                       <td className="border border-black px-1 py-0.5">{localized(locale, row.itemNameEn, row.itemNameBn ?? row.itemNameEn)}</td>
                       <td className="border border-black px-1 py-0.5">{row.warehouseCode}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{row.quantity}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.valuePoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{row.quantity}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.valuePoisha))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('VAT register', 'মূসক রেজিস্টার')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Document', 'ডকুমেন্ট')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Mushak serial', 'মূসক সিরিয়াল')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Party', 'পক্ষ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Category', 'শ্রেণি')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Base', 'বেস')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('VAT', 'ভ্যাট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Document', 'ডকুমেন্ট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Mushak serial', 'মূসক সিরিয়াল')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Party', 'পক্ষ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Category', 'শ্রেণি')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Base', 'বেস')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('VAT', 'ভ্যাট')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(report as VatRegisterReport).rows.map((row) => (
                     <tr key={`${row.documentId}-${row.lineNo}`}>
-                      <td className="border border-black px-1 py-0.5">{row.documentDate}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.documentDate}</td>
                       <td className="border border-black px-1 py-0.5 font-mono">{row.documentNo ?? ''}</td>
                       <td className="border border-black px-1 py-0.5 font-mono">{row.statutorySerial ?? ''}</td>
                       <td className="border border-black px-1 py-0.5">{row.partyNameEn}</td>
                       <td className="border border-black px-1 py-0.5">{row.taxCategory}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.basePoisha))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(row.vatPoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.basePoisha))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.vatPoisha))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'VAT_RETURN_DRAFT' ? (
               <div className="space-y-3">
                 {(report as VatReturnDraft).parts.map((part) => (
-                  <div key={part.part}>
+                  <div key={part.part} className="overflow-x-auto print:overflow-visible">
                     <h3 className="border-b border-black pb-1 text-[10pt] font-bold">{part.part}. {localized(locale, part.titleEn, part.titleBn)}</h3>
                     <table className="mt-1 w-full border-collapse text-[8.5pt]">
+                      <caption className="sr-only">{part.part}. {localized(locale, part.titleEn, part.titleBn)}</caption>
                       <tbody>
                         {part.rows.map((row) => (
                           <tr key={`${part.part}:${row.labelEn}`}>
                             <td className="border border-black px-1 py-0.5">{localized(locale, row.labelEn, row.labelBn)}</td>
-                            <td className="border border-black px-1 py-0.5 text-right font-mono">{row.amountPoisha !== '0' ? money(BigInt(row.amountPoisha)) : row.note ?? '—'}</td>
+                            <td className="ql-num border border-black px-1 py-0.5 text-right">{row.amountPoisha !== '0' ? money(BigInt(row.amountPoisha)) : row.note ?? '—'}</td>
                           </tr>
                         ))}
                         <tr className="font-bold">
                           <td className="border border-black px-1 py-0.5">{L('Part total', 'অংশের মোট')}</td>
-                          <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(part.totalPoisha))}</td>
+                          <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(part.totalPoisha))}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -404,46 +431,51 @@ export function ReportPrintModal({
             ) : null}
 
             {reportKey === 'WITHHOLDING_REGISTER' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Withholding tax register', 'উৎসে কর রেজিস্টার')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Tax', 'কর')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Period', 'সময়কাল')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Party', 'পক্ষ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Base', 'বেস')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Amount', 'পরিমাণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Tax', 'কর')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Period', 'সময়কাল')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Party', 'পক্ষ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Base', 'বেস')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Amount', 'পরিমাণ')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(report as WithholdingRegister).rows.map((row) => (
                     <tr key={String(row.liabilityId)}>
                       <td className="border border-black px-1 py-0.5">{String(row.taxType)}</td>
-                      <td className="border border-black px-1 py-0.5">{String(row.taxPeriod)}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{String(row.taxPeriod)}</td>
                       <td className="border border-black px-1 py-0.5">{String(row.partyNameEn)}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(String(row.basePoisha)))}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{money(BigInt(String(row.amountPoisha)))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(String(row.basePoisha)))}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(String(row.amountPoisha)))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'JOURNAL_LISTING' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Journal listing', 'জার্নাল তালিকা')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Number', 'নম্বর')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Source', 'উৎস')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Narration', 'বিবরণ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Status', 'অবস্থা')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Number', 'নম্বর')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Source', 'উৎস')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Narration', 'বিবরণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Status', 'অবস্থা')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(report as JournalListingReport).entries.map((entry) => (
                     <tr key={entry.id}>
                       <td className="border border-black px-1 py-0.5 font-mono">{entry.journalNumber ?? ''}</td>
-                      <td className="border border-black px-1 py-0.5">{entry.postingDate}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{entry.postingDate}</td>
                       <td className="border border-black px-1 py-0.5">{entry.sourceModule}</td>
                       <td className="border border-black px-1 py-0.5">{entry.narrationEn}</td>
                       <td className="border border-black px-1 py-0.5">{entry.status}</td>
@@ -451,25 +483,28 @@ export function ReportPrintModal({
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'MUSHAK_6_5' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Mushak 6.5 branch transfer register', 'মূসক ৬.৫ শাখা স্থানান্তর রেজিস্টার')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Mushak-6.5 Serial', 'মূসক-৬.৫ ক্রমিক')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Transfer Date', 'স্থানান্তর তারিখ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Source Warehouse', 'প্রেরণকারী গুদাম')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Destination Warehouse', 'গ্রহণকারী গুদাম')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Vehicle', 'যানবাহন')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য (টাকা)')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Mushak-6.5 Serial', 'মূসক-৬.৫ ক্রমিক')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Transfer Date', 'স্থানান্তর তারিখ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Source Warehouse', 'প্রেরণকারী গুদাম')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Destination Warehouse', 'গ্রহণকারী গুদাম')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Vehicle', 'যানবাহন')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য (টাকা)')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {((report as Mushak65Report).rows ?? []).map((row) => (
                     <tr key={row.id}>
                       <td className="border border-black px-1 py-0.5 font-mono font-bold">{row.mushak65Serial}</td>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.transferDate}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.transferDate}</td>
                       <td className="border border-black px-1 py-0.5">
                         {row.sourceWarehouseCode} — {row.sourceWarehouseName}
                       </td>
@@ -477,7 +512,7 @@ export function ReportPrintModal({
                         {row.destinationWarehouseCode} — {row.destinationWarehouseName}
                       </td>
                       <td className="border border-black px-1 py-0.5 font-mono">{row.vehicleNo ?? '—'}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(row.totalValuePoisha ?? '0'))}
                       </td>
                     </tr>
@@ -486,32 +521,35 @@ export function ReportPrintModal({
                     <td colSpan={5} className="border border-black px-1 py-0.5 text-right">
                       {L('Total Branch Transfer Value', 'মোট শাখা স্থানান্তর মূল্য')}
                     </td>
-                    <td className="border border-black px-1 py-0.5 text-right font-mono">
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">
                       {money(BigInt((report as Mushak65Report).totalValuePoisha ?? '0'))}
                     </td>
                   </tr>
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'MUSHAK_6_8' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Mushak 6.8 debit note register', 'মূসক ৬.৮ ডেবিট নোট রেজিস্টার')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Debit Note Serial', 'ডেবিট নোট ক্রমিক')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Original Challan', 'মূল চালান')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Supplier & BIN', 'সরবরাহকারী ও বিআইএন')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Reason', 'কারণ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Base (BDT)', 'ভিত্তি মূল্য')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'ভ্যাট')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Debit Note Serial', 'ডেবিট নোট ক্রমিক')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Original Challan', 'মূল চালান')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Supplier & BIN', 'সরবরাহকারী ও বিআইএন')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Reason', 'কারণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Base (BDT)', 'ভিত্তি মূল্য')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'ভ্যাট')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {((report as Mushak68Report).rows ?? []).map((row) => (
                     <tr key={row.documentId}>
                       <td className="border border-black px-1 py-0.5 font-mono font-bold">{row.debitNoteSerial}</td>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.returnDate}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.returnDate}</td>
                       <td className="border border-black px-1 py-0.5 font-mono">
                         {row.originalMushak63Serial ?? row.originalInvoiceNo}
                       </td>
@@ -519,10 +557,10 @@ export function ReportPrintModal({
                         {row.partyNameEn} {row.partyBin ? `(${row.partyBin})` : ''}
                       </td>
                       <td className="border border-black px-1 py-0.5">{row.reason}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(row.basePoisha ?? '0'))}
                       </td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(row.vatPoisha ?? '0'))}
                       </td>
                     </tr>
@@ -531,20 +569,21 @@ export function ReportPrintModal({
                     <td colSpan={5} className="border border-black px-1 py-0.5 text-right">
                       {L('Total Debit Note Adjustments', 'মোট ডেবিট নোট সমন্বয়')}
                     </td>
-                    <td className="border border-black px-1 py-0.5 text-right font-mono">
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">
                       {money(BigInt((report as Mushak68Report).totalBasePoisha ?? '0'))}
                     </td>
-                    <td className="border border-black px-1 py-0.5 text-right font-mono">
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">
                       {money(BigInt((report as Mushak68Report).totalVatPoisha ?? '0'))}
                     </td>
                   </tr>
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'MUSHAK_6_10' ? (
               <div className="space-y-4">
-                <div>
+                <div className="overflow-x-auto print:overflow-visible">
                   <h3 className="mb-1 border-b border-black pb-1 text-[9.5pt] font-bold">
                     {L(
                       'Part Ka — Purchase Challans Exceeding BDT 2,00,000',
@@ -552,21 +591,22 @@ export function ReportPrintModal({
                     )}
                   </h3>
                   <table className="w-full border-collapse text-[8.5pt]">
+                    <caption className="sr-only">{L('Mushak 6.10 high value purchases', 'মূসক ৬.১০ উচ্চ মূল্যের ক্রয়')}</caption>
                     <thead>
                       <tr>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Challan No', 'চালান নম্বর')}</th>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Issue Date', 'ইস্যু তারিখ')}</th>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Seller Name & Address', 'বিক্রেতার নাম ও ঠিকানা')}</th>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Seller BIN / NID', 'বিআইএন / এনআইডি')}</th>
-                        <th className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য')}</th>
-                        <th className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'মূসক')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Challan No', 'চালান নম্বর')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Issue Date', 'ইস্যু তারিখ')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Seller Name & Address', 'বিক্রেতার নাম ও ঠিকানা')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Seller BIN / NID', 'বিআইএন / এনআইডি')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'মূসক')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {((report as Mushak610Report).purchasesOver200k ?? []).map((row) => (
                         <tr key={`P-${row.documentId}`}>
                           <td className="border border-black px-1 py-0.5 font-mono">{row.challanSerial ?? row.documentNo ?? ''}</td>
-                          <td className="border border-black px-1 py-0.5 font-mono">{row.issueDate}</td>
+                          <td className="ql-num border border-black px-1 py-0.5">{row.issueDate}</td>
                           <td className="border border-black px-1 py-0.5">
                             {row.counterpartyName}
                             {row.counterpartyAddress ? ` · ${row.counterpartyAddress}` : ''}
@@ -574,10 +614,10 @@ export function ReportPrintModal({
                           <td className="border border-black px-1 py-0.5 font-mono">
                             {row.counterpartyBin ?? L('UNREGISTERED', 'অনিবন্ধিত')}
                           </td>
-                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                          <td className="ql-num border border-black px-1 py-0.5 text-right">
                             {money(BigInt(row.valuePoisha ?? '0'))}
                           </td>
-                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                          <td className="ql-num border border-black px-1 py-0.5 text-right">
                             {money(BigInt(row.vatPoisha ?? '0'))}
                           </td>
                         </tr>
@@ -586,7 +626,7 @@ export function ReportPrintModal({
                         <td colSpan={4} className="border border-black px-1 py-0.5 text-right">
                           {L('Total High-Value Purchases', 'মোট উচ্চ-মূল্যের ক্রয়')}
                         </td>
-                        <td colSpan={2} className="border border-black px-1 py-0.5 text-right font-mono">
+                        <td colSpan={2} className="ql-num border border-black px-1 py-0.5 text-right">
                           {money(BigInt((report as Mushak610Report).totalPurchaseValuePoisha ?? '0'))}
                         </td>
                       </tr>
@@ -594,7 +634,7 @@ export function ReportPrintModal({
                   </table>
                 </div>
 
-                <div>
+                <div className="overflow-x-auto print:overflow-visible">
                   <h3 className="mb-1 border-b border-black pb-1 text-[9.5pt] font-bold">
                     {L(
                       'Part Kha — Sales Challans Exceeding BDT 2,00,000',
@@ -602,21 +642,22 @@ export function ReportPrintModal({
                     )}
                   </h3>
                   <table className="w-full border-collapse text-[8.5pt]">
+                    <caption className="sr-only">{L('Mushak 6.10 high value sales', 'মূসক ৬.১০ উচ্চ মূল্যের বিক্রয়')}</caption>
                     <thead>
                       <tr>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Challan No', 'চালান নম্বর')}</th>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Issue Date', 'ইস্যু তারিখ')}</th>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Buyer Name & Address', 'ক্রেতার নাম ও ঠিকানা')}</th>
-                        <th className="border border-black px-1 py-0.5 text-left">{L('Buyer BIN / NID', 'বিআইএন / এনআইডি')}</th>
-                        <th className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য')}</th>
-                        <th className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'মূসক')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Challan No', 'চালান নম্বর')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Issue Date', 'ইস্যু তারিখ')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Buyer Name & Address', 'ক্রেতার নাম ও ঠিকানা')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Buyer BIN / NID', 'বিআইএন / এনআইডি')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Value (BDT)', 'মূল্য')}</th>
+                        <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('VAT (BDT)', 'মূসক')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {((report as Mushak610Report).salesOver200k ?? []).map((row) => (
                         <tr key={`S-${row.documentId}`}>
                           <td className="border border-black px-1 py-0.5 font-mono">{row.challanSerial ?? row.documentNo ?? ''}</td>
-                          <td className="border border-black px-1 py-0.5 font-mono">{row.issueDate}</td>
+                          <td className="ql-num border border-black px-1 py-0.5">{row.issueDate}</td>
                           <td className="border border-black px-1 py-0.5">
                             {row.counterpartyName}
                             {row.counterpartyAddress ? ` · ${row.counterpartyAddress}` : ''}
@@ -624,10 +665,10 @@ export function ReportPrintModal({
                           <td className="border border-black px-1 py-0.5 font-mono">
                             {row.counterpartyBin ?? L('UNREGISTERED', 'অনিবন্ধিত')}
                           </td>
-                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                          <td className="ql-num border border-black px-1 py-0.5 text-right">
                             {money(BigInt(row.valuePoisha ?? '0'))}
                           </td>
-                          <td className="border border-black px-1 py-0.5 text-right font-mono">
+                          <td className="ql-num border border-black px-1 py-0.5 text-right">
                             {money(BigInt(row.vatPoisha ?? '0'))}
                           </td>
                         </tr>
@@ -636,7 +677,7 @@ export function ReportPrintModal({
                         <td colSpan={4} className="border border-black px-1 py-0.5 text-right">
                           {L('Total High-Value Sales', 'মোট উচ্চ-মূল্যের বিক্রয়')}
                         </td>
-                        <td colSpan={2} className="border border-black px-1 py-0.5 text-right font-mono">
+                        <td colSpan={2} className="ql-num border border-black px-1 py-0.5 text-right">
                           {money(BigInt((report as Mushak610Report).totalSalesValuePoisha ?? '0'))}
                         </td>
                       </tr>
@@ -647,49 +688,52 @@ export function ReportPrintModal({
             ) : null}
 
             {reportKey === 'MUSHAK_6_2_1' ? (
+              <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8pt]">
+                <caption className="sr-only">{L('Mushak 6.2.1 purchase and sale register', 'মূসক ৬.২.১ ক্রয়-বিক্রয় হিসাব')}</caption>
                 <thead>
                   <tr>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-left">{L('Item / SKU', 'পণ্য / এসকেইউ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Opening Qty', 'প্রারম্ভিক জের')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Purchase Qty', 'ক্রয় পরিমাণ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Purchase Value', 'ক্রয় মূল্য')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Supply Qty', 'সরবরাহ পরিমাণ')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Supply Value', 'সরবরাহ মূল্য')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('VAT', 'মূসক')}</th>
-                    <th className="border border-black px-1 py-0.5 text-right">{L('Closing Qty', 'সমাপনী জের')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-left">{L('Item / SKU', 'পণ্য / এসকেইউ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Opening Qty', 'প্রারম্ভিক জের')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Purchase Qty', 'ক্রয় পরিমাণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Purchase Value', 'ক্রয় মূল্য')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Supply Qty', 'সরবরাহ পরিমাণ')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Supply Value', 'সরবরাহ মূল্য')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('VAT', 'মূসক')}</th>
+                    <th scope="col" className="border border-black px-1 py-0.5 text-right">{L('Closing Qty', 'সমাপনী জের')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {((rawReport.rows as Array<Record<string, unknown>> | undefined) ?? []).map((row, idx) => (
                     <tr key={String(row.id ?? `${row.itemId ?? idx}-${idx}`)}>
-                      <td className="border border-black px-1 py-0.5 font-mono">{String(row.date ?? row.documentDate ?? '—')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{String(row.date ?? row.documentDate ?? '—')}</td>
                       <td className="border border-black px-1 py-0.5">
-                        {String(row.sku ?? '') ? `${String(row.sku)} — ` : ''}
+                        {String(row.sku ?? '') ? <><span className="font-mono">{String(row.sku)}</span> — </> : ''}
                         {String(row.itemNameEn ?? row.description ?? '')}
                       </td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.openingQty ?? '0')}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.purchaseQty ?? '0')}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{String(row.openingQty ?? '0')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{String(row.purchaseQty ?? '0')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(String(row.purchaseValuePoisha ?? '0')))}
                       </td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.salesQty ?? row.supplyQty ?? '0')}</td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{String(row.salesQty ?? row.supplyQty ?? '0')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(String(row.salesValuePoisha ?? row.supplyValuePoisha ?? '0')))}
                       </td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(String(row.vatPoisha ?? '0')))}
                       </td>
-                      <td className="border border-black px-1 py-0.5 text-right font-mono">{String(row.closingQty ?? '0')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 text-right">{String(row.closingQty ?? '0')}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             ) : null}
 
             {reportKey === 'CORPORATE_TAX' ? (
-              <div className="space-y-3">
+              <div className="space-y-3 overflow-x-auto print:overflow-visible">
                 <h3 className="border-b border-black pb-1 text-[10pt] font-bold">
                   {L(
                     'Income Tax Act 2023 — Corporate Tax & Section 163 Minimum Tax Schedule',
@@ -697,11 +741,12 @@ export function ReportPrintModal({
                   )}
                 </h3>
                 <table className="w-full border-collapse text-[8.5pt]">
+                  <caption className="sr-only">{L('Corporate tax computation schedule', 'কর্পোরেট কর গণনা তফসিল')}</caption>
                   <thead>
                     <tr>
-                      <th className="border border-black px-1.5 py-1 text-left">{L('Statutory Computation Line', 'সংবিধিবদ্ধ কর গণনা বিবরণ')}</th>
-                      <th className="border border-black px-1.5 py-1 text-left">{L('ITA 2023 Reference', 'আয়কর আইন ২০২৩ সূত্র')}</th>
-                      <th className="border border-black px-1.5 py-1 text-right">{L('Amount (BDT)', 'পরিমাণ (টাকা)')}</th>
+                      <th scope="col" className="border border-black px-1.5 py-1 text-left">{L('Statutory Computation Line', 'সংবিধিবদ্ধ কর গণনা বিবরণ')}</th>
+                      <th scope="col" className="border border-black px-1.5 py-1 text-left">{L('ITA 2023 Reference', 'আয়কর আইন ২০২৩ সূত্র')}</th>
+                      <th scope="col" className="border border-black px-1.5 py-1 text-right">{L('Amount (BDT)', 'পরিমাণ (টাকা)')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -750,7 +795,7 @@ export function ReportPrintModal({
                       <tr key={ref} className={idx === 3 || idx === 7 ? 'bg-black/[0.04] font-bold' : ''}>
                         <td className="border border-black px-1.5 py-1">{label}</td>
                         <td className="border border-black px-1.5 py-1 font-mono">{ref}</td>
-                        <td className="border border-black px-1.5 py-1 text-right font-mono">{money(BigInt(val))}</td>
+                        <td className="ql-num border border-black px-1.5 py-1 text-right">{money(BigInt(val))}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -780,8 +825,6 @@ export function ReportPrintModal({
           </footer>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
-
-  return createPortal(content, document.body);
 }

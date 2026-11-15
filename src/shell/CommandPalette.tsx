@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import type { ServerPermission } from '../auth/types';
@@ -233,6 +234,27 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        inputRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener('keydown', onKey);
@@ -240,7 +262,9 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
       // Return focus to the control that opened the palette.
-      previous?.focus();
+      if (previous?.isConnected) {
+        previous.focus();
+      }
     };
   }, [onClose]);
 
@@ -405,12 +429,15 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setActiveIndex((index) => (rows.length === 0 ? 0 : (index - 1 + rows.length) % rows.length));
+    } else if (event.key === 'Home' && rows.length > 0) {
+      event.preventDefault();
+      setActiveIndex(0);
+    } else if (event.key === 'End' && rows.length > 0) {
+      event.preventDefault();
+      setActiveIndex(rows.length - 1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
       openRow(rows[activeIndex]);
-    } else if (event.key === 'Tab') {
-      event.preventDefault();
-      inputRef.current?.focus();
     }
   };
 
@@ -424,7 +451,7 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
         aria-label={L('Search and commands', 'অনুসন্ধান ও কমান্ড')}
         className="relative w-full max-w-2xl overflow-hidden rounded-ql-modal border border-ql-border bg-ql-surface shadow-ql-popover"
       >
-        <div className="flex items-center gap-2.5 border-b border-ql-border px-4 py-1">
+        <div className="flex items-center gap-2.5 border-b border-ql-border px-4 py-1.5">
           <Search size={19} className="shrink-0 text-ql-accent" aria-hidden />
           <input
             ref={inputRef}
@@ -433,15 +460,25 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
             onKeyDown={onInputKeyDown}
             placeholder={L('Search documents, parties, items, journals, or screens…', 'ডকুমেন্ট, পক্ষ, আইটেম, জার্নাল বা স্ক্রিন খুঁজুন…')}
             aria-label={L('Search', 'অনুসন্ধান')}
-            aria-controls="command-palette-results"
+            aria-controls={rows.length > 0 ? 'command-palette-results' : undefined}
             aria-activedescendant={rows.length > 0 ? `palette-row-${activeIndex}` : undefined}
             role="combobox"
-            aria-expanded="true"
+            aria-expanded={rows.length > 0}
             aria-autocomplete="list"
-            className="min-h-14 w-full bg-transparent text-[15px] font-medium text-ql-ink outline-none placeholder:text-ql-ink-subtle"
+            className="min-h-12 w-full bg-transparent text-[15px] font-medium text-ql-ink outline-none placeholder:text-ql-ink-subtle"
           />
           {searching ? <Loader2 size={17} className="animate-spin text-ql-accent" aria-label={L('Searching', 'অনুসন্ধান চলছে')} /> : null}
-          <kbd className="rounded-md border border-ql-border bg-ql-surface px-1.5 py-0.5 font-mono text-[11px] text-ql-ink-muted">Esc</kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={L('Close command palette', 'কমান্ড প্যালেট বন্ধ করুন')}
+            className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 text-[12px] font-medium text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+          >
+            <span className="hidden font-mono text-[11px] sm:inline" aria-hidden="true">
+              Esc
+            </span>
+            <X size={15} aria-hidden="true" />
+          </button>
         </div>
 
         <div className="max-h-[55vh] overflow-y-auto p-2">
@@ -470,20 +507,20 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
                       openRow(row);
                     }}
                     className={`flex cursor-pointer items-center gap-3 rounded-ql-control px-3 py-2.5 transition-colors ${
-                      index === activeIndex ? 'bg-ql-accent/10 font-medium text-ql-ink dark:bg-ql-accent/20 dark:text-white' : 'text-ql-ink hover:bg-ql-surface-muted'
+                      index === activeIndex ? 'bg-ql-brand-soft font-medium text-ql-ink' : 'text-ql-ink hover:bg-ql-surface-muted'
                     }`}
                   >
-                    <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors ${index === activeIndex ? 'bg-ql-accent text-white' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
+                    <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors ${index === activeIndex ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
                       <Icon size={16} aria-hidden />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-semibold">{row.label}</span>
+                      <span className="block truncate text-[13.5px] font-semibold">{row.label}</span>
                       <span className="block truncate text-[12px] text-ql-ink-muted">{row.detail}</span>
                     </span>
-                    <span className="shrink-0 rounded-md border border-ql-border px-1.5 py-0.5 text-[11px] font-medium text-ql-ink-subtle">
+                    <span className="shrink-0 rounded-md border border-ql-border px-2 py-0.5 text-[12px] font-medium text-ql-ink-subtle">
                       {row.kind === 'ENTITY' ? L('Record', 'রেকর্ড') : row.kind === 'ACTION' ? L('Action', 'কার্যক্রম') : L('Screen', 'স্ক্রিন')}
                     </span>
-                    {index === activeIndex ? <ArrowRight size={15} className="shrink-0 text-ql-accent" aria-hidden /> : null}
+                    {index === activeIndex ? <ArrowRight size={15} className="shrink-0 text-ql-brand" aria-hidden /> : null}
                   </li>
                 );
               })}

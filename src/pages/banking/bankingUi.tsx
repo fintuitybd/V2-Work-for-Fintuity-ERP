@@ -103,17 +103,17 @@ export function StatCard({
 }) {
   const toneClass =
     tone === 'positive'
-      ? 'text-emerald-700 dark:text-emerald-300'
+      ? 'text-ql-success'
       : tone === 'negative'
-        ? 'text-rose-700 dark:text-rose-300'
+        ? 'text-ql-danger'
         : tone === 'warning'
-          ? 'text-amber-700 dark:text-amber-300'
-          : 'text-ink-900';
+          ? 'text-ql-warning'
+          : 'text-ql-ink';
   return (
     <article className="ql-card ql-card-pad">
-      <p className="ql-kicker">{label}</p>
-      <p className={`font-money mt-2 text-[20px] font-semibold ${toneClass}`}>{value}</p>
-      {hint ? <p className="mt-1 text-[12px] leading-relaxed text-ink-400">{hint}</p> : null}
+      <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+      <p className={`ql-num mt-2 text-[20px] font-semibold ${toneClass}`}>{value}</p>
+      {hint ? <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">{hint}</p> : null}
     </article>
   );
 }

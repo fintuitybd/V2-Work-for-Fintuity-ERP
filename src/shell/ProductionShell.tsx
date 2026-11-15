@@ -5,7 +5,7 @@
 // again on the server for every read and write; this layer only avoids opening an obviously
 // forbidden screen.
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Keyboard, Scale, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
@@ -80,6 +80,7 @@ function ProductionShellContent() {
   const [rail, setRail] = useState<boolean>(readRail);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
 
   const resolved = resolveNavigationPath(location.pathname);
@@ -139,7 +140,12 @@ function ProductionShellContent() {
         event.preventDefault();
         setShortcutsOpen((open) => !open);
       } else if (event.key === 'Escape') {
-        setNavOpen(false);
+        setNavOpen((wasOpen) => {
+          if (wasOpen) {
+            window.setTimeout(() => menuTriggerRef.current?.focus(), 0);
+          }
+          return false;
+        });
         setShortcutsOpen(false);
       }
     };
@@ -187,17 +193,26 @@ function ProductionShellContent() {
           onClose={() => setNavOpen(false)}
           onToggleRail={toggleRail}
           onOpenPalette={() => setPaletteOpen(true)}
+          menuTriggerRef={menuTriggerRef}
         />
         {navOpen ? (
           <button
             type="button"
             aria-label={L('Close navigation overlay', 'নেভিগেশন ওভারলে বন্ধ করুন')}
-            onClick={() => setNavOpen(false)}
+            onClick={() => {
+              setNavOpen(false);
+              window.setTimeout(() => menuTriggerRef.current?.focus(), 0);
+            }}
             className="fixed inset-0 z-[45] bg-ql-ink/40 lg:hidden"
           />
         ) : null}
         <div className="flex min-w-0 flex-1 flex-col">
-          <AppTopBar currentPath={location.pathname} onOpenMenu={() => setNavOpen(true)} onOpenPalette={() => setPaletteOpen(true)} />
+          <AppTopBar
+            currentPath={location.pathname}
+            onOpenMenu={() => setNavOpen(true)}
+            onOpenPalette={() => setPaletteOpen(true)}
+            menuTriggerRef={menuTriggerRef}
+          />
           <main id="main-content" className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-5 sm:px-5 lg:px-8">
             {main}
           </main>
@@ -220,11 +235,11 @@ function ProductionShellContent() {
               <button
                 type="button"
                 onClick={() => setShortcutsOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-ql-border bg-ql-surface px-2 py-1 text-[11.5px] font-semibold text-ql-ink-muted hover:border-ql-border-strong hover:text-ql-ink"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1 text-[12px] font-semibold text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
                 aria-label={L('Keyboard shortcuts', 'কীবোর্ড শর্টকাট')}
                 data-testid="open-shortcut-legend"
               >
-                <Keyboard size={13} aria-hidden />
+                <Keyboard size={13} aria-hidden="true" />
                 <span>{L('Shortcuts', 'শর্টকাট')}</span>
                 <kbd className="ql-kbd">?</kbd>
               </button>

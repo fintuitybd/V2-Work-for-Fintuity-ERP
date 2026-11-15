@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Loader2, Save } from 'lucide-react';
+import { DataTableContainer } from '../../components/ui/DataTable';
+import { localized } from '../../core/i18n';
+import { usePreferences } from '../../preferences/AppPreferences';
 import {
   DOCUMENT_TYPE_LABELS,
   REPORTING_FRAMEWORK_OPTIONS,
@@ -7,22 +10,34 @@ import {
   type CompanySettings,
   type FiscalYear,
 } from '../../setup/api';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, poishaToBdtString } from './setupUi';
+import {
+  apiErrorMessage,
+  DOCUMENT_TYPE_BN,
+  ErrorBanner,
+  Field,
+  INPUT_CLASS,
+  localizedOption,
+  Notice,
+  poishaToBdtString,
+  REPORTING_FRAMEWORK_BN,
+  SELECT_CLASS,
+  TEXTAREA_CLASS,
+} from './setupUi';
 
 const VAT_STATUS_OPTIONS = [
-  { value: '', label: 'Not decided' },
-  { value: 'VAT_REGISTERED_15', label: 'VAT registered' },
-  { value: 'TURNOVER_TAX_ENLISTED', label: 'Turnover-tax enlisted' },
-  { value: 'EXEMPT', label: 'Exempt' },
-  { value: 'STARTUP_RELIEF', label: 'Startup relief' },
-  { value: 'NOT_REGISTERED', label: 'Not registered yet' },
+  { value: '', labelEn: 'Not decided', labelBn: 'সিদ্ধান্ত হয়নি' },
+  { value: 'VAT_REGISTERED_15', labelEn: 'VAT registered', labelBn: 'ভ্যাট নিবন্ধিত' },
+  { value: 'TURNOVER_TAX_ENLISTED', labelEn: 'Turnover-tax enlisted', labelBn: 'টার্নওভার কর তালিকাভুক্ত' },
+  { value: 'EXEMPT', labelEn: 'Exempt', labelBn: 'অব্যাহতিপ্রাপ্ত' },
+  { value: 'STARTUP_RELIEF', labelEn: 'Startup relief', labelBn: 'স্টার্টআপ অব্যাহতি' },
+  { value: 'NOT_REGISTERED', labelEn: 'Not registered yet', labelBn: 'এখনও নিবন্ধিত নয়' },
 ];
 
 const FILING_FREQUENCY_OPTIONS = [
-  { value: 'MONTHLY', label: 'Monthly' },
-  { value: 'QUARTERLY', label: 'Quarterly' },
-  { value: 'ANNUAL', label: 'Annual' },
-  { value: 'NOT_APPLICABLE', label: 'Not applicable / not decided' },
+  { value: 'MONTHLY', labelEn: 'Monthly', labelBn: 'মাসিক' },
+  { value: 'QUARTERLY', labelEn: 'Quarterly', labelBn: 'ত্রৈমাসিক' },
+  { value: 'ANNUAL', labelEn: 'Annual', labelBn: 'বার্ষিক' },
+  { value: 'NOT_APPLICABLE', labelEn: 'Not applicable / not decided', labelBn: 'প্রযোজ্য নয় / সিদ্ধান্ত হয়নি' },
 ];
 
 export default function CompanySettingsStep({
@@ -38,6 +53,8 @@ export default function CompanySettingsStep({
   canManage: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const { locale } = usePreferences();
+  const L = (en: string, bn: string): string => localized(locale, en, bn);
   const latestFiscalYear = fiscalYears[0] ?? null;
   const sequencesForYear = useMemo(
     () => settings.numberSequences.filter((sequence) => sequence.fiscalYearId === latestFiscalYear?.id),
@@ -128,10 +145,10 @@ export default function CompanySettingsStep({
           ? { fiscalYearId: latestFiscalYear.id, numberSequences: sequences }
           : {}),
       });
-      setNotice('Company settings saved cleanly.');
+      setNotice(L('Company settings saved cleanly.', 'কোম্পানি সেটিংস সংরক্ষিত হয়েছে।'));
       await onChanged();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
     } finally {
       setSaving(false);
@@ -142,112 +159,188 @@ export default function CompanySettingsStep({
     <form onSubmit={submit} className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Company settings</h2>
-          <p className="mt-1 text-[13px] text-ink-500">
-            Language, approval thresholds, tax configuration and document numbering. Tax settings are
-            accounting configuration only; rates and statutory filing rules require adviser review.
+          <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ql-ink">
+            {L('Company settings', 'কোম্পানি সেটিংস')}
+          </h2>
+          <p className="mt-1 text-[13px] text-ql-ink-muted">
+            {L(
+              'Language, approval thresholds, tax configuration and document numbering. Tax settings are accounting configuration only; rates and statutory filing rules require adviser review.',
+              'ভাষা, অনুমোদন সীমা, কর বিন্যাস ও নথির নম্বর। কর সেটিংস শুধুমাত্র হিসাব কনফিগারেশন; হার ও বিধিবদ্ধ দাখিলের নিয়ম পরামর্শকের পর্যালোচনা সাপেক্ষ।',
+            )}
           </p>
         </div>
-        {!canManage ? <Notice message="You have view-only access to company settings." tone="warning" /> : null}
+        {!canManage ? (
+          <Notice
+            message={L('You have view-only access to company settings.', 'আপনার শুধুমাত্র কোম্পানি সেটিংস দেখার অনুমতি রয়েছে।')}
+            tone="warning"
+          />
+        ) : null}
       </div>
 
-      {error ? <ErrorBanner message={error} details={details} /> : null}
+      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
-      <div className="grid gap-4 rounded-2xl border border-line bg-surface-2/40 p-4 md:grid-cols-3">
-        <Field label="Default language">
-          <select className={INPUT_CLASS} value={form.language} onChange={(event) => set('language', event.target.value)} disabled={!canManage || saving}>
+      <div className="grid gap-4 rounded-ql border border-ql-border bg-ql-surface-muted p-4 md:grid-cols-3">
+        <Field label={L('Default language', 'ডিফল্ট ভাষা')}>
+          <select className={SELECT_CLASS} value={form.language} onChange={(event) => set('language', event.target.value)} disabled={!canManage || saving}>
             <option value="en-BD">English</option>
             <option value="bn-BD">বাংলা</option>
           </select>
         </Field>
-        <Field label="Reporting framework">
-          <select className={INPUT_CLASS} value={form.reportingFramework} onChange={(event) => set('reportingFramework', event.target.value)} disabled={!canManage || saving}>
-            {REPORTING_FRAMEWORK_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        <Field label={L('Reporting framework', 'হিসাব প্রতিবেদন কাঠামো')}>
+          <select className={SELECT_CLASS} value={form.reportingFramework} onChange={(event) => set('reportingFramework', event.target.value)} disabled={!canManage || saving}>
+            {REPORTING_FRAMEWORK_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {localizedOption(option.value, option.label, locale, REPORTING_FRAMEWORK_BN)}
+              </option>
+            ))}
           </select>
         </Field>
-        <Field label="Time zone">
+        <Field label={L('Time zone', 'সময় অঞ্চল')}>
           <input className={INPUT_CLASS} value="Asia/Dhaka" readOnly disabled />
         </Field>
-        <Field label="Base currency">
+        <Field label={L('Base currency', 'মূল মুদ্রা')}>
           <input className={INPUT_CLASS} value="BDT" readOnly disabled />
         </Field>
-        <Field label="Document, journal and reversal approval threshold (BDT)" hint="At or above this amount, a different controller must approve before posting or reversal.">
-          <input className={INPUT_CLASS} value={form.highValue} onChange={(event) => set('highValue', event.target.value)} inputMode="decimal" disabled={!canManage || saving} />
+        <Field
+          label={L('Document, journal and reversal approval threshold (BDT)', 'নথি, জার্নাল ও রিভার্সাল অনুমোদন সীমা (টাকা)')}
+          hint={L('At or above this amount, a different controller must approve before posting or reversal.', 'এই পরিমাণ বা তার বেশি হলে পোস্টিং বা রিভার্সালের আগে ভিন্ন নিয়ন্ত্রকের অনুমোদন লাগবে।')}
+        >
+          <input className={`${INPUT_CLASS} ql-num`} value={form.highValue} onChange={(event) => set('highValue', event.target.value)} inputMode="decimal" disabled={!canManage || saving} />
         </Field>
-        <Field label="Payment approval threshold (BDT)" hint="At or above this amount, supplier payments require a different checker.">
-          <input className={INPUT_CLASS} value={form.payment} onChange={(event) => set('payment', event.target.value)} inputMode="decimal" disabled={!canManage || saving} />
+        <Field
+          label={L('Payment approval threshold (BDT)', 'পেমেন্ট অনুমোদন সীমা (টাকা)')}
+          hint={L('At or above this amount, supplier payments require a different checker.', 'এই পরিমাণ বা তার বেশি হলে সরবরাহকারী পেমেন্টে ভিন্ন পরীক্ষকের অনুমোদন লাগবে।')}
+        >
+          <input className={`${INPUT_CLASS} ql-num`} value={form.payment} onChange={(event) => set('payment', event.target.value)} inputMode="decimal" disabled={!canManage || saving} />
         </Field>
       </div>
 
-      <div className="grid gap-4 rounded-2xl border border-line bg-surface-2/40 p-4 md:grid-cols-3">
-        <Field label="VAT registration status" hint="Choose “Not registered yet” where legally acceptable; this is not a statutory validation.">
-          <select className={INPUT_CLASS} value={form.vatStatus} onChange={(event) => set('vatStatus', event.target.value)} disabled={!canManage || saving}>
-            {VAT_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      <div className="grid gap-4 rounded-ql border border-ql-border bg-ql-surface-muted p-4 md:grid-cols-3">
+        <Field
+          label={L('VAT registration status', 'ভ্যাট নিবন্ধনের অবস্থা')}
+          hint={L('Choose “Not registered yet” where legally acceptable; this is not a statutory validation.', 'আইনগতভাবে প্রযোজ্য হলে "এখনও নিবন্ধিত নয়" বেছে নিন; এটি কোনো বিধিবদ্ধ যাচাই নয়।')}
+        >
+          <select className={SELECT_CLASS} value={form.vatStatus} onChange={(event) => set('vatStatus', event.target.value)} disabled={!canManage || saving}>
+            {VAT_STATUS_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {L(option.labelEn, option.labelBn)}
+              </option>
+            ))}
           </select>
         </Field>
-        <Field label="Filing frequency" hint="Configuration only. Confirm the legal frequency with a tax adviser.">
-          <select className={INPUT_CLASS} value={form.filingFrequency} onChange={(event) => set('filingFrequency', event.target.value)} disabled={!canManage || saving}>
-            {FILING_FREQUENCY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        <Field
+          label={L('Filing frequency', 'রিটার্ন দাখিলের সময়কাল')}
+          hint={L('Configuration only. Confirm the legal frequency with a tax adviser.', 'শুধু কনফিগারেশন। কর পরামর্শকের সাথে আইনি সময়কাল নিশ্চিত করুন।')}
+        >
+          <select className={SELECT_CLASS} value={form.filingFrequency} onChange={(event) => set('filingFrequency', event.target.value)} disabled={!canManage || saving}>
+            {FILING_FREQUENCY_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {L(option.labelEn, option.labelBn)}
+              </option>
+            ))}
           </select>
         </Field>
-        <label className="flex min-h-11 items-center gap-2 self-end text-[13px] text-ink-700">
-          <input type="checkbox" checked={form.withholdingEntity} onChange={(event) => set('withholdingEntity', event.target.checked)} disabled={!canManage || saving} />
-          Withholding entity
+        <label className="flex min-h-11 items-center gap-2 self-end text-[13px] text-ql-ink">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded border-ql-border-strong accent-ql-brand"
+            checked={form.withholdingEntity}
+            onChange={(event) => set('withholdingEntity', event.target.checked)}
+            disabled={!canManage || saving}
+          />
+          {L('Withholding entity', 'উৎসে কর কর্তনকারী সত্তা')}
         </label>
         <div className="md:col-span-3">
-          <Field label="Tax notes">
-            <textarea className={`${INPUT_CLASS} min-h-20 py-2`} value={form.notes} onChange={(event) => set('notes', event.target.value)} maxLength={1000} disabled={!canManage || saving} />
+          <Field label={L('Tax notes', 'কর সংক্রান্ত মন্তব্য')}>
+            <textarea className={TEXTAREA_CLASS} value={form.notes} onChange={(event) => set('notes', event.target.value)} maxLength={1000} disabled={!canManage || saving} />
           </Field>
         </div>
       </div>
 
-      <section className="rounded-2xl border border-line bg-surface-2/40 p-4">
-        <h3 className="text-[15px] font-semibold text-ink-900">Document numbering</h3>
-        <p className="mt-1 text-[12px] text-ink-500">
-          Prefixes and next numbers are configuration. The posting service allocates numbers
-          inside the posting transaction. A voided or reversed document will never reuse a number.
-        </p>
+      <section className="space-y-3 rounded-ql border border-ql-border bg-ql-surface-muted p-4">
+        <div>
+          <h3 className="text-[15px] font-semibold text-ql-ink">{L('Document numbering', 'নথির নম্বর বিন্যাস')}</h3>
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
+            {L(
+              'Prefixes and next numbers are configuration. The posting service allocates numbers inside the posting transaction. A voided or reversed document will never reuse a number.',
+              'প্রিফিক্স ও পরবর্তী নম্বর হলো কনফিগারেশন। পোস্টিংয়ের সময় স্বয়ংক্রিয়ভাবে ক্রমিক বরাদ্দ হয়। বাতিল বা রিভার্সকৃত নথির নম্বর পুনরায় ব্যবহৃত হয় না।',
+            )}
+          </p>
+        </div>
         {!latestFiscalYear ? (
-          <div className="mt-3"><Notice tone="warning" message="Create the fiscal year before configuring numbering sequences." /></div>
+          <Notice
+            tone="warning"
+            message={L('Create the fiscal year before configuring numbering sequences.', 'নম্বর ক্রমিক নির্ধারণের আগে অর্থবছর তৈরি করুন।')}
+          />
         ) : sequences.length === 0 ? (
-          <div className="mt-3"><Notice message="No numbering sequences were found for the latest fiscal year." /></div>
+          <Notice message={L('No numbering sequences were found for the latest fiscal year.', 'সর্বশেষ অর্থবছরের জন্য কোনো নম্বর ক্রমিক পাওয়া যায়নি।')} />
         ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[620px] text-left text-[12px]">
-              <thead className="text-ink-400">
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[620px]">
+              <caption className="sr-only">{L('Document number sequences', 'নথির নম্বর ক্রমিক')}</caption>
+              <thead>
                 <tr>
-                  <th scope="col" className="px-2 py-2 font-semibold">Document</th>
-                  <th scope="col" className="px-2 py-2 font-semibold">Prefix</th>
-                  <th scope="col" className="px-2 py-2 font-semibold">Next number</th>
-                  <th scope="col" className="px-2 py-2 font-semibold">Padding</th>
+                  <th scope="col">{L('Document', 'নথি')}</th>
+                  <th scope="col">{L('Prefix', 'প্রিফিক্স')}</th>
+                  <th scope="col">{L('Next number', 'পরবর্তী নম্বর')}</th>
+                  <th scope="col">{L('Padding', 'অঙ্ক দৈর্ঘ্য')}</th>
                 </tr>
               </thead>
               <tbody>
-                {sequences.map((sequence) => (
-                  <tr key={sequence.docType}>
-                    <td className="px-2 py-1.5 text-ink-700">{DOCUMENT_TYPE_LABELS[sequence.docType] ?? sequence.docType}</td>
-                    <td className="px-2 py-1.5">
-                      <input className={INPUT_CLASS} value={sequence.prefix} onChange={(event) => setSequence(sequence.docType, 'prefix', event.target.value)} maxLength={20} disabled={!canManage || saving} aria-label={`${sequence.docType} prefix`} />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <input className={INPUT_CLASS} value={sequence.nextValue} onChange={(event) => setSequence(sequence.docType, 'nextValue', event.target.value)} inputMode="numeric" disabled={!canManage || saving} aria-label={`${sequence.docType} next number`} />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <input className={INPUT_CLASS} value={String(sequence.pad)} onChange={(event) => setSequence(sequence.docType, 'pad', event.target.value)} inputMode="numeric" disabled={!canManage || saving} aria-label={`${sequence.docType} padding`} />
-                    </td>
-                  </tr>
-                ))}
+                {sequences.map((sequence) => {
+                  const docName = localizedOption(
+                    sequence.docType,
+                    DOCUMENT_TYPE_LABELS[sequence.docType] ?? sequence.docType,
+                    locale,
+                    DOCUMENT_TYPE_BN,
+                  );
+                  return (
+                    <tr key={sequence.docType}>
+                      <td className="font-medium text-ql-ink">{docName}</td>
+                      <td>
+                        <input
+                          className={`${INPUT_CLASS} font-mono`}
+                          value={sequence.prefix}
+                          onChange={(event) => setSequence(sequence.docType, 'prefix', event.target.value)}
+                          maxLength={20}
+                          disabled={!canManage || saving}
+                          aria-label={`${docName} ${L('prefix', 'প্রিফিক্স')}`}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className={`${INPUT_CLASS} ql-num`}
+                          value={sequence.nextValue}
+                          onChange={(event) => setSequence(sequence.docType, 'nextValue', event.target.value)}
+                          inputMode="numeric"
+                          disabled={!canManage || saving}
+                          aria-label={`${docName} ${L('next number', 'পরবর্তী নম্বর')}`}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className={`${INPUT_CLASS} ql-num`}
+                          value={String(sequence.pad)}
+                          onChange={(event) => setSequence(sequence.docType, 'pad', event.target.value)}
+                          inputMode="numeric"
+                          disabled={!canManage || saving}
+                          aria-label={`${docName} ${L('padding', 'অঙ্ক দৈর্ঘ্য')}`}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         )}
       </section>
 
       {canManage ? (
         <button type="submit" disabled={saving} className="ql-btn ql-btn-primary min-h-11 text-[14px]">
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-          Save company settings
+          {saving ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}
+          {L('Save company settings', 'কোম্পানি সেটিংস সংরক্ষণ করুন')}
         </button>
       ) : null}
     </form>

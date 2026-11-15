@@ -86,17 +86,17 @@ function RegisterTable({
   );
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-5 py-3">
         <label className="relative min-w-[240px] flex-1 sm:max-w-[360px]">
-          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ql-ink-subtle" />
           <input
-            className="ql-input !py-1.5 pl-8 text-[12px]"
+            className="ql-input !py-1.5 pl-8 text-xs"
             value={query}
             onChange={(event) => onQuery(event.target.value)}
             placeholder={isBn ? 'দলিল / পক্ষ / বিআইএন খুঁজুন…' : 'Search document, party or BIN…'}
           />
         </label>
-        <span className="text-[10px] text-ink-400">{filtered.length} / {rows.length} {L('lines', 'লাইন')}</span>
+        <span className="text-xs text-ql-ink-subtle">{filtered.length} / {rows.length} {L('lines', 'লাইন')}</span>
       </div>
       <div className="overflow-x-auto">
         <table className="ql-table min-w-[1060px]">
@@ -118,19 +118,19 @@ function RegisterTable({
           <tbody>
             {filtered.map((row) => (
               <tr key={`${row.serial}-${row.doc_number}`}>
-                <td className="font-mono text-[9.5px] text-ink-400">{row.serial}</td>
-                <td className="whitespace-nowrap text-[10.5px]">{formatDate(row.date, locale)}</td>
-                <td className="font-mono text-[10px] font-semibold text-ink-900">{row.doc_number}</td>
+                <td className="font-mono text-xs text-ql-ink-subtle">{row.serial}</td>
+                <td className="whitespace-nowrap text-xs">{formatDate(row.date, locale)}</td>
+                <td className="font-mono text-xs font-semibold text-ql-ink">{row.doc_number}</td>
                 <td>
-                  <p className="max-w-[190px] truncate text-[10.5px] font-medium text-ink-800">{row.party_name}</p>
-                  <p className="font-mono text-[9px] text-ink-400">{row.party_bin || '—'}</p>
+                  <p className="max-w-[190px] truncate text-xs font-medium text-ql-ink">{row.party_name}</p>
+                  <p className="font-mono text-xs text-ql-ink-subtle">{row.party_bin || '—'}</p>
                 </td>
-                <td className="max-w-[220px] truncate text-[10px] text-ink-500" title={row.description}>{row.description}</td>
-                <td className="font-money text-right text-[10.5px]">{money(row.value_poisha)}</td>
-                <td className="font-money text-right text-[10.5px]">{row.sd_poisha > 0n ? money(row.sd_poisha) : '—'}</td>
-                <td className="font-money text-right text-[10.5px] text-indigo-700">{money(row.vat_poisha)}</td>
-                <td className="font-money text-right text-[10.5px] text-violet-700">{row.vds_poisha > 0n ? money(row.vds_poisha) : '—'}</td>
-                <td className="font-money text-right text-[10.5px] font-semibold text-ink-900">{money(row.total_poisha)}</td>
+                <td className="max-w-[220px] truncate text-xs text-ql-ink-muted" title={row.description}>{row.description}</td>
+                <td className="font-money text-right text-xs">{money(row.value_poisha)}</td>
+                <td className="font-money text-right text-xs">{row.sd_poisha > 0n ? money(row.sd_poisha) : '—'}</td>
+                <td className="font-money text-right text-xs text-ql-info">{money(row.vat_poisha)}</td>
+                <td className="font-money text-right text-xs text-ql-accent">{row.vds_poisha > 0n ? money(row.vds_poisha) : '—'}</td>
+                <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(row.total_poisha)}</td>
                 <td>
                   {row.eligible_rebate ? (
                     <span className="ql-badge ql-badge-success">{L('Eligible', 'যোগ্য')}</span>
@@ -141,17 +141,17 @@ function RegisterTable({
               </tr>
             ))}
             {filtered.length === 0 ? (
-              <tr><td colSpan={11} className="py-10 text-center text-xs text-ink-400">{isBn ? emptyBn : emptyEn}</td></tr>
+              <tr><td colSpan={11} className="py-10 text-center text-xs text-ql-ink-subtle">{isBn ? emptyBn : emptyEn}</td></tr>
             ) : null}
           </tbody>
           <tfoot>
-            <tr className="bg-ink-50/80 font-semibold">
-              <td colSpan={5} className="px-3 py-2 text-right text-[9.5px] uppercase tracking-[0.12em] text-ink-500">{L('Register totals', 'রেজিস্টার মোট')}</td>
-              <td className="font-money px-3 py-2 text-right text-[10.5px] text-ink-900">{money(sumRows(filtered, (row) => row.value_poisha), { symbol: false })}</td>
-              <td className="font-money px-3 py-2 text-right text-[10.5px]">{money(sumRows(filtered, (row) => row.sd_poisha), { symbol: false })}</td>
-              <td className="font-money px-3 py-2 text-right text-[10.5px] text-indigo-700">{money(sumRows(filtered, (row) => row.vat_poisha), { symbol: false })}</td>
-              <td className="font-money px-3 py-2 text-right text-[10.5px] text-violet-700">{money(sumRows(filtered, (row) => row.vds_poisha), { symbol: false })}</td>
-              <td className="font-money px-3 py-2 text-right text-[10.5px] text-ink-900">{money(sumRows(filtered, (row) => row.total_poisha), { symbol: false })}</td>
+            <tr className="bg-ql-surface-muted/80 font-semibold">
+              <td colSpan={5} className="px-3 py-2 text-right text-xs uppercase tracking-[0.12em] text-ql-ink-muted">{L('Register totals', 'রেজিস্টার মোট')}</td>
+              <td className="font-money px-3 py-2 text-right text-xs text-ql-ink">{money(sumRows(filtered, (row) => row.value_poisha), { symbol: false })}</td>
+              <td className="font-money px-3 py-2 text-right text-xs">{money(sumRows(filtered, (row) => row.sd_poisha), { symbol: false })}</td>
+              <td className="font-money px-3 py-2 text-right text-xs text-ql-info">{money(sumRows(filtered, (row) => row.vat_poisha), { symbol: false })}</td>
+              <td className="font-money px-3 py-2 text-right text-xs text-ql-accent">{money(sumRows(filtered, (row) => row.vds_poisha), { symbol: false })}</td>
+              <td className="font-money px-3 py-2 text-right text-xs text-ql-ink">{money(sumRows(filtered, (row) => row.total_poisha), { symbol: false })}</td>
               <td />
             </tr>
           </tfoot>
@@ -515,12 +515,12 @@ export default function W05_VatRegisters91() {
         }
         actions={
           <>
-            <label className="text-[12px] font-semibold text-ink-600">
+            <label className="text-xs font-semibold text-ql-ink-muted">
               <span className="sr-only">{L('VAT period', 'ভ্যাট সময়কাল')}</span>
               <select
                 value={periodCode}
                 onChange={(event) => setStatementPeriodCode(event.target.value)}
-                className="ql-select min-h-9 text-[12px]"
+                className="ql-select min-h-9 text-xs"
               >
                 {periods.map((period) => (
                   <option key={period.code} value={period.code}>{period.code} — {period.status}</option>
@@ -534,9 +534,9 @@ export default function W05_VatRegisters91() {
       />
 
       <main className="space-y-5">
-        <section className="rounded-2xl border-2 border-dashed border-rose-300 bg-rose-50/60 p-4 text-rose-900">
+        <section className="rounded-2xl border-2 border-dashed border-ql-danger/40 bg-ql-danger-soft/60 p-4 text-ql-danger">
           <p className="text-[13px] font-bold uppercase tracking-[0.12em]">{L('DRAFT — NOT FILED', 'খসড়া — দাখিল হয়নি')}</p>
-          <p className="mt-1 text-[12px] leading-relaxed">
+          <p className="mt-1 text-xs leading-relaxed">
             {L(
               'This is an internal VAT workbook, not a filed return or a government receipt. The statutory template, line labels and filing deadline are pending tax-counsel review. Do not rely on it for filing until that review is recorded.',
               'এটি অভ্যন্তরীণ ভ্যাট ওয়ার্কবুক, দাখিলকৃত রিটার্ন বা সরকারি রসিদ নয়। সংবিধিবদ্ধ টেমপ্লেট, লাইন লেবেল ও দাখিলের সময়সীমা কর পরামর্শকের পর্যালোচনার অপেক্ষায়। সেই পর্যালোচনা নথিভুক্ত না হওয়া পর্যন্ত দাখিলের জন্য এর উপর নির্ভর করবেন না।',
@@ -545,20 +545,20 @@ export default function W05_VatRegisters91() {
         </section>
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            { label: L('Output VAT', 'আউটপুট ভ্যাট'), value: return91.output_tax_poisha, hint: L('Mushak 6.2 register', 'মূসক ৬.২ রেজিস্টার'), tone: 'text-indigo-700', iconTone: 'bg-indigo-50 text-indigo-700 ring-indigo-500/15', bar: 'from-indigo-500 via-indigo-400/40', icon: <Landmark size={14} /> },
-            { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, hint: L('Mushak 6.1 register', 'মূসক ৬.১ রেজিস্টার'), tone: 'text-vault-800', iconTone: 'bg-vault-50 text-vault-700 ring-vault-500/15', bar: 'from-vault-500 via-vault-400/40', icon: <BadgeCheck size={14} /> },
-            { label: L('Customer 6.6 received', 'গ্রাহক ৬.৬ প্রাপ্ত'), value: books.decreasing, hint: L('9.1 Part 6 decreasing adjustment', '৯.১ অংশ ৬ হ্রাস সমন্বয়'), tone: 'text-violet-700', iconTone: 'bg-violet-50 text-violet-700 ring-violet-500/15', bar: 'from-violet-500 via-violet-400/40', icon: <FileSpreadsheet size={14} /> },
-            { label: L('Net VAT payable', 'নিট ভ্যাট প্রদেয়'), value: return91.net_payable_poisha, hint: L('Deadline not verified', 'সময়সীমা যাচাইকৃত নয়'), tone: 'text-gold-700', iconTone: 'bg-gold-50 text-gold-600 ring-gold-500/15', bar: 'from-gold-500 via-gold-400/40', icon: <Calculator size={14} /> },
+            { label: L('Output VAT', 'আউটপুট ভ্যাট'), value: return91.output_tax_poisha, hint: L('Mushak 6.2 register', 'মূসক ৬.২ রেজিস্টার'), tone: 'text-ql-info', iconTone: 'bg-ql-info-soft text-ql-info ring-ql-info/20', bar: 'from-ql-info via-ql-info/40', icon: <Landmark size={14} /> },
+            { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, hint: L('Mushak 6.1 register', 'মূসক ৬.১ রেজিস্টার'), tone: 'text-ql-brand', iconTone: 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20', bar: 'from-ql-brand via-ql-brand/40', icon: <BadgeCheck size={14} /> },
+            { label: L('Customer 6.6 received', 'গ্রাহক ৬.৬ প্রাপ্ত'), value: books.decreasing, hint: L('9.1 Part 6 decreasing adjustment', '৯.১ অংশ ৬ হ্রাস সমন্বয়'), tone: 'text-ql-accent', iconTone: 'bg-ql-accent-soft text-ql-accent ring-ql-accent/20', bar: 'from-ql-accent via-ql-accent/40', icon: <FileSpreadsheet size={14} /> },
+            { label: L('Net VAT payable', 'নিট ভ্যাট প্রদেয়'), value: return91.net_payable_poisha, hint: L('Deadline not verified', 'সময়সীমা যাচাইকৃত নয়'), tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', bar: 'from-ql-warning via-ql-warning/40', icon: <Calculator size={14} /> },
           ].map((card) => (
             <article key={card.label} className="ql-card ql-card-interactive relative overflow-hidden p-4">
-              <span aria-hidden className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r to-transparent ${card.bar}`} />
-              <span aria-hidden className="pointer-events-none absolute -right-8 -top-12 h-24 w-24 rounded-full bg-vault-500/10 blur-2xl" />
+              
+              
               <div className="relative flex items-start justify-between gap-2">
-                <p className="text-[8.5px] font-bold uppercase tracking-[0.15em] text-ink-400">{card.label}</p>
+                <p className="text-xs font-bold uppercase tracking-[0.15em] text-ql-ink-subtle">{card.label}</p>
                 <span className={`grid h-8 w-8 place-items-center rounded-[10px] ring-1 ring-inset ${card.iconTone}`}>{card.icon}</span>
               </div>
               <p className={`font-money relative mt-3 text-[25px] font-semibold leading-none tracking-[-0.045em] ${card.tone}`}>{money(card.value)}</p>
-              <p className="relative mt-2 text-[9.5px] leading-relaxed text-ink-500">{card.hint}</p>
+              <p className="relative mt-2 text-xs leading-relaxed text-ql-ink-muted">{card.hint}</p>
             </article>
           ))}
         </section>
@@ -576,7 +576,7 @@ export default function W05_VatRegisters91() {
               {books.reconciled ? <CircleCheck size={12} /> : <TriangleAlert size={12} />}
               {books.reconciled ? L('GL ↔ return 0.00 variance', 'জিএল ↔ রিটার্ন ০.০০ পার্থক্য') : L('GL ↔ return variance', 'জিএল ↔ রিটার্ন পার্থক্য')}
             </span>
-            {exportedAt ? <span className="text-[10px] text-ink-400">{L('Exported', 'এক্সপোর্ট')} {exportedAt}</span> : null}
+            {exportedAt ? <span className="text-xs text-ql-ink-subtle">{L('Exported', 'এক্সপোর্ট')} {exportedAt}</span> : null}
           </div>
         </div>
 
@@ -584,8 +584,8 @@ export default function W05_VatRegisters91() {
           <section className="ql-card overflow-hidden">
             <div className="ql-card-header">
               <div>
-                <p className="ql-kicker flex items-center gap-1.5"><Table2 size={12} /> {L('Real-time statutory register', 'রিয়েল-টাইম সংবিধিবদ্ধ রেজিস্টার')}</p>
-                <h2 className="mt-1 text-base font-semibold text-ink-900">
+                <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Table2 size={12} /> {L('Real-time statutory register', 'রিয়েল-টাইম সংবিধিবদ্ধ রেজিস্টার')}</p>
+                <h2 className="mt-1 text-base font-semibold text-ql-ink">
                   {tab === 'PURCHASE' ? L('Mushak 6.1 — purchase register', 'মূসক ৬.১ — ক্রয় রেজিস্টার') : L('Mushak 6.2 — sales register', 'মূসক ৬.২ — বিক্রয় রেজিস্টার')}
                 </h2>
               </div>
@@ -604,9 +604,9 @@ export default function W05_VatRegisters91() {
               emptyEn="No register lines for this period."
               emptyBn="এই সময়কালে কোনো রেজিস্টার লাইন নেই।"
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-5 py-3 text-[10px] text-ink-500">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border px-5 py-3 text-xs text-ql-ink-muted">
               <span>{L('Value is VAT-exclusive; total includes SD, VAT and VDS treatment.', 'মূল্য ভ্যাট-বহির্ভূত; মোট এসডি, ভ্যাট ও ভিডিএস সহ।')}</span>
-              <button type="button" className="ql-btn ql-btn-ghost !py-1 text-[10px]" onClick={exportWorkbook}><Download size={12} /> {L('Download register', 'রেজিস্টার ডাউনলোড')}</button>
+              <button type="button" className="ql-btn ql-btn-ghost !py-1 text-xs" onClick={exportWorkbook}><Download size={12} /> {L('Download register', 'রেজিস্টার ডাউনলোড')}</button>
             </div>
           </section>
         ) : null}
@@ -616,28 +616,29 @@ export default function W05_VatRegisters91() {
             <section className="ql-card overflow-hidden">
               <div className="ql-card-header">
                 <div>
-                  <p className="ql-kicker flex items-center gap-1.5"><Layers size={12} /> {L('Note 18', 'নোট ১৮')}</p>
-                  <h2 className="mt-1 text-base font-semibold text-ink-900">{L('VAT current account movement', 'ভ্যাট চলতি হিসাব পরিবর্তন')}</h2>
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Layers size={12} /> {L('Note 18', 'নোট ১৮')}</p>
+                  <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('VAT current account movement', 'ভ্যাট চলতি হিসাব পরিবর্তন')}</h2>
                 </div>
                 <span className="ql-badge ql-badge-warn">{return91.period_code}</span>
               </div>
-              <div className="grid gap-3 border-b border-ink-100 px-5 py-4 sm:grid-cols-3">
-                <div className="rounded-xl bg-vault-50 p-3 ring-1 ring-inset ring-vault-200">
-                  <p className="ql-kicker">{L('Opening control balance', 'প্রারম্ভিক নিয়ন্ত্রণ ব্যালেন্স')}</p>
-                  <p className="font-money mt-1 text-sm font-semibold text-vault-900">{money(noteOpening)}</p>
+              <div className="grid gap-3 border-b border-ql-border px-5 py-4 sm:grid-cols-3">
+                <div className="rounded-xl bg-ql-brand-soft p-3 ring-1 ring-inset ring-ql-brand/25">
+                  <p className="text-xs font-semibold text-ql-ink-muted">{L('Opening control balance', 'প্রারম্ভিক নিয়ন্ত্রণ ব্যালেন্স')}</p>
+                  <p className="font-money mt-1 text-sm font-semibold text-ql-ink">{money(noteOpening)}</p>
                 </div>
-                <div className="rounded-xl bg-indigo-50 p-3 ring-1 ring-inset ring-indigo-200">
-                  <p className="ql-kicker">{L('Movement in the period', 'সময়কালের পরিবর্তন')}</p>
-                  <p className={`font-money mt-1 text-sm font-semibold ${noteClosing - noteOpening < 0n ? 'text-indigo-700' : 'text-emerald-700'}`}>
+                <div className="rounded-xl bg-ql-info-soft p-3 ring-1 ring-inset ring-ql-info/25">
+                  <p className="text-xs font-semibold text-ql-ink-muted">{L('Movement in the period', 'সময়কালের পরিবর্তন')}</p>
+                  <p className={`font-money mt-1 text-sm font-semibold ${noteClosing - noteOpening < 0n ? 'text-ql-info' : 'text-ql-success'}`}>
                     {money(noteClosing - noteOpening, { sign: true })}
                   </p>
                 </div>
-                <div className="rounded-xl bg-ink-900 p-3 text-white">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-vault-300">{L('Closing control balance', 'সমাপনী নিয়ন্ত্রণ ব্যালেন্স')}</p>
-                  <p className="font-money mt-1 text-sm font-semibold text-gold-200">{money(noteClosing)}</p>
+                <div className="rounded-xl bg-ql-brand p-3 text-ql-brand-ink">
+                  <p className="text-xs font-semibold text-ql-brand-ink/80">{L('Closing control balance', 'সমাপনী নিয়ন্ত্রণ ব্যালেন্স')}</p>
+                  <p className="font-money mt-1 text-sm font-semibold text-ql-brand-ink">{money(noteClosing)}</p>
                 </div>
               </div>
-              <table className="ql-table">
+              <div className="overflow-x-auto">
+                <table className="ql-table min-w-[640px]">
                 <thead>
                   <tr><th>{L('Movement', 'পরিবর্তন')}</th><th>{L('Control account', 'নিয়ন্ত্রণ হিসাব')}</th><th className="text-right">{L('Debit', 'ডেবিট')}</th><th className="text-right">{L('Credit', 'ক্রেডিট')}</th><th className="text-right">{L('Balance', 'ব্যালেন্স')}</th></tr>
                 </thead>
@@ -649,16 +650,17 @@ export default function W05_VatRegisters91() {
                     { label: L('Output tax for the period', 'সময়কালের আউটপুট কর'), code: '2120', debit: 0n, credit: return91.output_tax_poisha, balance: noteClosing },
                   ].map((row) => (
                     <tr key={row.label}>
-                      <td className="text-[10.5px]">{row.label}</td>
-                      <td className="font-mono text-[10px] text-ink-500">{row.code}</td>
-                      <td className="font-money text-right text-[10.5px] text-vault-700">{row.debit > 0n ? money(row.debit, { symbol: false }) : '—'}</td>
-                      <td className="font-money text-right text-[10.5px] text-indigo-700">{row.credit > 0n ? money(row.credit, { symbol: false }) : '—'}</td>
-                      <td className="font-money text-right text-[10.5px] font-semibold text-ink-900">{money(row.balance, { symbol: false })}</td>
+                      <td className="text-xs">{row.label}</td>
+                      <td className="font-mono text-xs text-ql-ink-muted">{row.code}</td>
+                      <td className="font-money text-right text-xs text-ql-brand">{row.debit > 0n ? money(row.debit, { symbol: false }) : '—'}</td>
+                      <td className="font-money text-right text-xs text-ql-info">{row.credit > 0n ? money(row.credit, { symbol: false }) : '—'}</td>
+                      <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(row.balance, { symbol: false })}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-              <div className="border-t border-ink-100 px-5 py-3">
+                </table>
+              </div>
+              <div className="border-t border-ql-border px-5 py-3">
                 <p className="ql-hint">{L('Every purchase rebate, sales output tax and customer 6.6 adjustment must reconcile to the current account before filing.', 'ফাইলিংয়ের আগে প্রতিটি ক্রয় রিবেট, বিক্রয় আউটপুট কর ও গ্রাহক ৬.৬ সমন্বয় চলতি হিসাবের সাথে মিলতে হবে।')}</p>
               </div>
             </section>
@@ -666,10 +668,10 @@ export default function W05_VatRegisters91() {
             <div className="space-y-5">
               <section className="ql-card ql-card-pad">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="ql-kicker flex items-center gap-1.5"><Scale size={12} /> {L('Subledger proof', 'সাবলেজার প্রমাণ')}</p>
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Scale size={12} /> {L('Subledger proof', 'সাবলেজার প্রমাণ')}</p>
                   <span className={`ql-badge ${vatRow?.reconciled ? 'ql-badge-success' : 'ql-badge-danger'}`}>{vatRow?.reconciled ? L('Reconciled', 'মিলিত') : L('Review', 'পর্যালোচনা')}</span>
                 </div>
-                <dl className="mt-3 space-y-2 text-[11px]">
+                <dl className="mt-3 space-y-2 text-xs">
                   {[
                     [L('GL balance', 'জিএল ব্যালেন্স'), money(vatRow?.gl_balance_poisha ?? 0n)],
                     [L('Subledger balance', 'সাবলেজার ব্যালেন্স'), money(vatRow?.subledger_balance_poisha ?? 0n)],
@@ -677,8 +679,8 @@ export default function W05_VatRegisters91() {
                     [L('Open items', 'খোলা আইটেম'), String(vatRow?.open_items ?? 0)],
                   ].map(([label, value]) => (
                     <div key={label} className="flex items-center justify-between gap-2">
-                      <dt className="text-ink-500">{label}</dt>
-                      <dd className="font-money font-semibold text-ink-900">{value}</dd>
+                      <dt className="text-ql-ink-muted">{label}</dt>
+                      <dd className="font-money font-semibold text-ql-ink">{value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -686,22 +688,22 @@ export default function W05_VatRegisters91() {
               </section>
 
               <section className="ql-card ql-card-pad">
-                <p className="ql-kicker">{L('Movement visual', 'পরিবর্তনের ভিজ্যুয়াল')}</p>
+                <p className="text-xs font-semibold text-ql-ink-muted">{L('Movement visual', 'পরিবর্তনের ভিজ্যুয়াল')}</p>
                 <div className="mt-3 space-y-2">
                   {[
-                    { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, tone: 'bg-vault-500' },
-                    { label: L('Customer 6.6', 'গ্রাহক ৬.৬'), value: books.decreasing, tone: 'bg-violet-500' },
-                    { label: L('Output tax', 'আউটপুট কর'), value: return91.output_tax_poisha, tone: 'bg-indigo-500' },
+                    { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, tone: 'bg-ql-brand-soft0' },
+                    { label: L('Customer 6.6', 'গ্রাহক ৬.৬'), value: books.decreasing, tone: 'bg-ql-accent' },
+                    { label: L('Output tax', 'আউটপুট কর'), value: return91.output_tax_poisha, tone: 'bg-ql-info' },
                   ].map((row) => {
                     const max = [return91.input_rebate_poisha, books.decreasing, return91.output_tax_poisha].reduce((a, b) => (b > a ? b : a), 1n);
                     const width = max > 0n ? Number((row.value * 100n) / max) : 0;
                     return (
                       <div key={row.label}>
-                        <div className="flex items-center justify-between gap-2 text-[10px]">
-                          <span className="text-ink-500">{row.label}</span>
-                          <span className="font-money font-semibold text-ink-900">{money(row.value)}</span>
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-ql-ink-muted">{row.label}</span>
+                          <span className="font-money font-semibold text-ql-ink">{money(row.value)}</span>
                         </div>
-                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-ink-100">
+                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-ql-surface-muted">
                           <div className={`h-full rounded-full ${row.tone}`} style={{ width: `${Math.max(2, width)}%` }} />
                         </div>
                       </div>
@@ -711,9 +713,9 @@ export default function W05_VatRegisters91() {
               </section>
 
               <section className="ql-card ql-card-pad">
-                <p className="ql-kicker flex items-center gap-1.5"><Calculator size={12} /> {L('Filing rule', 'ফাইলিং বিধি')}</p>
-                <p className="mt-2 text-[10.5px] font-semibold text-ink-900">{L(filing.explanation_en, filing.explanation_bn)}</p>
-                <p className="mt-1 text-[9px] font-semibold uppercase tracking-wide text-vault-700">{filing.citation}</p>
+                <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Calculator size={12} /> {L('Filing rule', 'ফাইলিং বিধি')}</p>
+                <p className="mt-2 text-xs font-semibold text-ql-ink">{L(filing.explanation_en, filing.explanation_bn)}</p>
+                <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-ql-brand">{filing.citation}</p>
                 <button type="button" className="ql-btn ql-btn-primary mt-3 w-full" onClick={() => setPrintOpen(true)}><Printer size={14} /> {L('Print A4 Mushak 9.1', 'এ৪ মূসক ৯.১ প্রিন্ট')}</button>
               </section>
             </div>
@@ -722,45 +724,45 @@ export default function W05_VatRegisters91() {
 
         {tab === 'RETURN' ? (
           <div className="space-y-5">
-            <section className={`overflow-hidden rounded-2xl border shadow-card ${books.reconciled ? 'border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-white' : 'border-rose-200 bg-gradient-to-r from-rose-50 via-white to-white'}`}>
+            <section className={`overflow-hidden rounded-2xl border shadow-card ${books.reconciled ? 'border-ql-success/30 bg-ql-success-soft/60' : 'border-ql-danger/30 bg-ql-danger-soft/60'}`}>
               <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                 <div className="flex items-start gap-3">
-                  <span className={`grid h-12 w-12 place-items-center rounded-2xl ${books.reconciled ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                  <span className={`grid h-12 w-12 place-items-center rounded-2xl ${books.reconciled ? 'bg-ql-success text-ql-brand-ink' : 'bg-ql-danger text-ql-ink-inverse'}`}>
                     {books.reconciled ? <CircleCheck size={22} /> : <TriangleAlert size={22} />}
                   </span>
                   <div>
-                    <p className="ql-kicker">{L('GL-vs-return reconciliation proof', 'জিএল ও রিটার্ন মিলকরণ প্রমাণ')}</p>
-                    <h2 className="text-lg font-semibold tracking-tight text-ink-900">
-                      {L('Variance', 'পার্থক্য')} <span className={`font-money ${books.reconciled ? 'text-emerald-700' : 'text-rose-700'}`}>{money(books.coreVariance)}</span> BDT
+                    <p className="text-xs font-semibold text-ql-ink-muted">{L('GL-vs-return reconciliation proof', 'জিএল ও রিটার্ন মিলকরণ প্রমাণ')}</p>
+                    <h2 className="text-lg font-semibold tracking-tight text-ql-ink">
+                      {L('Variance', 'পার্থক্য')} <span className={`font-money ${books.reconciled ? 'text-ql-success' : 'text-ql-danger'}`}>{money(books.coreVariance)}</span> BDT
                     </h2>
-                    <p className="text-[10.5px] text-ink-500">
+                    <p className="text-xs text-ql-ink-muted">
                       {books.reconciled
                         ? L('The 2120 output VAT and 1140 input VAT control accounts tie exactly to the internal draft. This is not a filing approval.', '২১২০ আউটপুট ভ্যাট ও ১১৪০ ইনপুট ভ্যাট নিয়ন্ত্রণ হিসাব অভ্যন্তরীণ খসড়ার সাথে হুবহু মিলেছে। এটি দাখিলের অনুমোদন নয়।')
                         : L('Investigate the variance before filing — the ledger and the return disagree.', 'ফাইলিংয়ের আগে পার্থক্য তদন্ত করুন — খতিয়ান ও রিটার্ন মিলছে না।')}
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-[10px] sm:grid-cols-4">
-                  <div className="rounded-xl bg-white/80 px-3 py-2 ring-1 ring-ink-200">
-                    <p className="text-ink-400">{L('Return output', 'রিটার্ন আউটপুট')}</p>
-                    <p className="font-money font-semibold text-ink-900">{money(return91.output_tax_poisha)}</p>
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                  <div className="rounded-xl bg-ql-surface px-3 py-2 ring-1 ring-ql-border">
+                    <p className="text-ql-ink-subtle">{L('Return output', 'রিটার্ন আউটপুট')}</p>
+                    <p className="font-money font-semibold text-ql-ink">{money(return91.output_tax_poisha)}</p>
                   </div>
-                  <div className="rounded-xl bg-white/80 px-3 py-2 ring-1 ring-ink-200">
-                    <p className="text-ink-400">{L('GL output', 'জিএল আউটপুট')}</p>
-                    <p className="font-money font-semibold text-ink-900">{money(return91.gl_output_vat_poisha)}</p>
+                  <div className="rounded-xl bg-ql-surface px-3 py-2 ring-1 ring-ql-border">
+                    <p className="text-ql-ink-subtle">{L('GL output', 'জিএল আউটপুট')}</p>
+                    <p className="font-money font-semibold text-ql-ink">{money(return91.gl_output_vat_poisha)}</p>
                   </div>
-                  <div className="rounded-xl bg-white/80 px-3 py-2 ring-1 ring-ink-200">
-                    <p className="text-ink-400">{L('Return input', 'রিটার্ন ইনপুট')}</p>
-                    <p className="font-money font-semibold text-ink-900">{money(return91.input_rebate_poisha)}</p>
+                  <div className="rounded-xl bg-ql-surface px-3 py-2 ring-1 ring-ql-border">
+                    <p className="text-ql-ink-subtle">{L('Return input', 'রিটার্ন ইনপুট')}</p>
+                    <p className="font-money font-semibold text-ql-ink">{money(return91.input_rebate_poisha)}</p>
                   </div>
-                  <div className="rounded-xl bg-white/80 px-3 py-2 ring-1 ring-ink-200">
-                    <p className="text-ink-400">{L('GL input', 'জিএল ইনপুট')}</p>
-                    <p className="font-money font-semibold text-ink-900">{money(return91.gl_input_vat_poisha)}</p>
+                  <div className="rounded-xl bg-ql-surface px-3 py-2 ring-1 ring-ql-border">
+                    <p className="text-ql-ink-subtle">{L('GL input', 'জিএল ইনপুট')}</p>
+                    <p className="font-money font-semibold text-ql-ink">{money(return91.gl_input_vat_poisha)}</p>
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-200/60 px-5 py-2.5">
-                <span className="flex items-center gap-1.5 text-[10px] text-ink-500"><ShieldCheck size={12} /> {L('Rule pack bd-2026-v1 · pending tax-counsel review · no filing deadline asserted', 'রুল প্যাক bd-2026-v1 · কর পরামর্শকের পর্যালোচনার অপেক্ষায় · কোনো দাখিলের সময়সীমা দাবি করা হয় না')}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border/70 px-5 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs text-ql-ink-muted"><ShieldCheck size={12} /> {L('Rule pack bd-2026-v1 · pending tax-counsel review · no filing deadline asserted', 'রুল প্যাক bd-2026-v1 · কর পরামর্শকের পর্যালোচনার অপেক্ষায় · কোনো দাখিলের সময়সীমা দাবি করা হয় না')}</span>
                 <div className="flex items-center gap-2">
                   <button type="button" className="ql-btn ql-btn-secondary !py-1.5" onClick={exportWorkbook}><Download size={13} /> {L('Export .xlsx', 'এক্সপোর্ট .xlsx')}</button>
                   <button type="button" className="ql-btn ql-btn-primary !py-1.5" onClick={() => setPrintOpen(true)}><Printer size={13} /> {L('Print A4', 'এ৪ প্রিন্ট')}</button>
@@ -772,26 +774,26 @@ export default function W05_VatRegisters91() {
               <section className="ql-card overflow-hidden">
                 <div className="ql-card-header">
                   <div>
-                    <p className="ql-kicker flex items-center gap-1.5"><FileText size={12} /> {L('Return assembly', 'রিটার্ন সংকলন')}</p>
-                    <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Mushak 9.1 — 12-part computation', 'মূসক ৯.১ — ১২ অংশের হিসাব')}</h2>
+                    <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><FileText size={12} /> {L('Return assembly', 'রিটার্ন সংকলন')}</p>
+                    <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Mushak 9.1 — 12-part computation', 'মূসক ৯.১ — ১২ অংশের হিসাব')}</h2>
                   </div>
                   <span className="ql-badge ql-badge-warn">{L('Draft — deadline not verified', 'খসড়া — সময়সীমা যাচাইকৃত নয়')}</span>
                 </div>
-                <div className="grid gap-px bg-ink-100 sm:grid-cols-2">
+                <div className="grid gap-px bg-ql-surface-muted sm:grid-cols-2">
                   {return91.parts.map((part) => (
-                    <div key={part.part} className="bg-white px-4 py-3">
+                    <div key={part.part} className="bg-ql-surface px-4 py-3">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-[10.5px] font-semibold text-ink-900">
-                          <span className="mr-1 inline-grid h-4 w-4 place-items-center rounded bg-vault-100 text-[8px] text-vault-800">{part.part}</span>
+                        <p className="text-xs font-semibold text-ql-ink">
+                          <span className="mr-1 inline-grid h-4 w-4 place-items-center rounded bg-ql-brand-soft text-xs text-ql-brand">{part.part}</span>
                           {isBn ? part.title_bn : part.title_en}
                         </p>
-                        <p className="font-money shrink-0 text-[10.5px] font-semibold text-ink-900">{money(part.total_poisha)}</p>
+                        <p className="font-money shrink-0 text-xs font-semibold text-ql-ink">{money(part.total_poisha)}</p>
                       </div>
                       <ul className="mt-1 space-y-0.5 pl-5">
                         {part.rows.map((row) => (
-                          <li key={row.label_en} className="flex items-center justify-between gap-2 text-[9.5px] text-ink-500">
+                          <li key={row.label_en} className="flex items-center justify-between gap-2 text-xs text-ql-ink-muted">
                             <span className="truncate">{isBn ? row.label_bn : row.label_en}</span>
-                            <span className="font-money shrink-0 text-ink-700">{row.amount_poisha !== 0n ? money(row.amount_poisha, { symbol: false }) : row.note ?? '—'}</span>
+                            <span className="font-money shrink-0 text-ql-ink-muted">{row.amount_poisha !== 0n ? money(row.amount_poisha, { symbol: false }) : row.note ?? '—'}</span>
                           </li>
                         ))}
                       </ul>
@@ -802,8 +804,8 @@ export default function W05_VatRegisters91() {
 
               <div className="space-y-5">
                 <section className="ql-card ql-card-pad">
-                  <p className="ql-kicker flex items-center gap-1.5"><Sigma size={12} /> {L('Return totals', 'রিটার্ন মোট')}</p>
-                  <dl className="mt-3 space-y-2 text-[11px]">
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Sigma size={12} /> {L('Return totals', 'রিটার্ন মোট')}</p>
+                  <dl className="mt-3 space-y-2 text-xs">
                     {[
                       [L('Output tax', 'আউটপুট কর'), money(return91.output_tax_poisha)],
                       [L('Input rebate', 'ইনপুট রিবেট'), money(return91.input_rebate_poisha)],
@@ -811,33 +813,33 @@ export default function W05_VatRegisters91() {
                       [L('Net payable', 'নিট প্রদেয়'), money(return91.net_payable_poisha)],
                       [L('Closing balance c/f', 'সমাপনী ব্যালেন্স বহন'), money(return91.closing_balance_poisha)],
                     ].map(([label, value]) => (
-                      <div key={label} className="flex items-center justify-between gap-2 border-b border-dashed border-ink-100 pb-1.5 last:border-0">
-                        <dt className="text-ink-500">{label}</dt>
-                        <dd className="font-money font-semibold text-ink-900">{value}</dd>
+                      <div key={label} className="flex items-center justify-between gap-2 border-b border-dashed border-ql-border pb-1.5 last:border-0">
+                        <dt className="text-ql-ink-muted">{label}</dt>
+                        <dd className="font-money font-semibold text-ql-ink">{value}</dd>
                       </div>
                     ))}
                   </dl>
-                  <div className="mt-3 rounded-xl bg-vault-50 p-3 text-[10px] text-vault-800 ring-1 ring-inset ring-vault-200">
+                  <div className="mt-3 rounded-xl bg-ql-brand-soft p-3 text-xs text-ql-brand ring-1 ring-inset ring-ql-brand/25">
                     <p className="flex items-center gap-1.5 font-semibold"><BadgeCheck size={12} /> {L('Register tie-out', 'রেজিস্টার মিল')}</p>
                     <p className="mt-0.5">{books.salesRows.length} {L('sales lines', 'বিক্রয় লাইন')} · {books.purchaseRows.length} {L('purchase lines', 'ক্রয় লাইন')} · {books.receivedCertificates.length} {L('customer 6.6 certificates received', 'গ্রাহক ৬.৬ সনদ প্রাপ্ত')}</p>
                   </div>
                 </section>
 
                 <section className="ql-card ql-card-pad">
-                  <p className="ql-kicker flex items-center gap-1.5"><Scale size={12} /> {L('Template review status', 'টেমপ্লেট পর্যালোচনা অবস্থা')}</p>
-                  <p className="mt-2 text-[10.5px] font-semibold text-ink-900">{L(filing.explanation_en, filing.explanation_bn)}</p>
-                  <p className="mt-1 text-[9px] font-semibold uppercase tracking-wide text-vault-700">{filing.citation}</p>
-                  <dl className="mt-3 space-y-1.5 text-[10.5px]">
-                    <div className="flex justify-between gap-2"><dt className="text-ink-500">{L('Period end', 'সময়কাল শেষ')}</dt><dd className="font-semibold">{formatDate(periodEnd, locale)}</dd></div>
-                    <div className="flex justify-between gap-2"><dt className="text-ink-500">{L('Deadline', 'সময়সীমা')}</dt><dd className="font-semibold">{L('Not verified', 'যাচাইকৃত নয়')}</dd></div>
-                    <div className="flex justify-between gap-2"><dt className="text-ink-500">{L('Filing status', 'দাখিলের অবস্থা')}</dt><dd className="font-semibold">{L('Draft — not filed', 'খসড়া — দাখিল হয়নি')}</dd></div>
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Scale size={12} /> {L('Template review status', 'টেমপ্লেট পর্যালোচনা অবস্থা')}</p>
+                  <p className="mt-2 text-xs font-semibold text-ql-ink">{L(filing.explanation_en, filing.explanation_bn)}</p>
+                  <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-ql-brand">{filing.citation}</p>
+                  <dl className="mt-3 space-y-1.5 text-xs">
+                    <div className="flex justify-between gap-2"><dt className="text-ql-ink-muted">{L('Period end', 'সময়কাল শেষ')}</dt><dd className="font-semibold">{formatDate(periodEnd, locale)}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-ql-ink-muted">{L('Deadline', 'সময়সীমা')}</dt><dd className="font-semibold">{L('Not verified', 'যাচাইকৃত নয়')}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-ql-ink-muted">{L('Filing status', 'দাখিলের অবস্থা')}</dt><dd className="font-semibold">{L('Draft — not filed', 'খসড়া — দাখিল হয়নি')}</dd></div>
                   </dl>
                   <button type="button" className="ql-btn ql-btn-secondary mt-3 w-full" onClick={exportWorkbook}><FileSpreadsheet size={14} /> {L('Download internal workbook', 'অভ্যন্তরীণ ওয়ার্কবুক ডাউনলোড')}</button>
                 </section>
 
                 <section className="ql-card ql-card-pad">
-                  <p className="ql-kicker flex items-center gap-1.5"><ArrowRight size={12} /> {L('Next step', 'পরবর্তী ধাপ')}</p>
-                  <p className="mt-2 text-[10.5px] leading-relaxed text-ink-600">
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><ArrowRight size={12} /> {L('Next step', 'পরবর্তী ধাপ')}</p>
+                  <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">
                     {L('Do not file from this screen. Have tax counsel review the register mapping, GL proof and exceptions, then file through the approved external process. This workbook is not a filing acknowledgement or a government receipt.', 'এই স্ক্রিন থেকে দাখিল করবেন না। কর পরামর্শককে রেজিস্টার ম্যাপিং, জিএল প্রমাণ ও ব্যতিক্রম পর্যালোচনা করতে দিন, তারপর অনুমোদিত বাহ্যিক প্রক্রিয়ায় দাখিল করুন। এই ওয়ার্কবুক দাখিল স্বীকৃতি বা সরকারি রসিদ নয়।')}
                   </p>
                 </section>

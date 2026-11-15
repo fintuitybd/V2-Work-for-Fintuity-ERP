@@ -4,7 +4,8 @@ import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { salesApi, type VatRegister } from '../../sales/api';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
-import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { EmptyState, SALES_INPUT, formatDate } from './salesUi';
 
 export function VatRegisterPanel({ companyId }: { companyId: string }) {
@@ -72,9 +73,8 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
     <section className="ql-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{L('Internal VAT evidence', 'অভ্যন্তরীণ ভ্যাট প্রমাণ')}</p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">{L('Sales VAT register', 'বিক্রয় ভ্যাট রেজিস্টার')}</h2>
-          <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
+          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">{L('Sales VAT register', 'বিক্রয় ভ্যাট রেজিস্টার')}</h2>
+          <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'This is an internal register built from posted line-level tax evidence. Credit notes reduce the period as negative rows and reversed documents are excluded. It is not a filed return.',
               'এটি পোস্টকৃত লাইন-স্তরের কর প্রমাণ থেকে তৈরি অভ্যন্তরীণ রেজিস্টার। ক্রেডিট নোট ঋণাত্মক সারি হিসেবে সময়কাল কমায় এবং বাতিল ডকুমেন্ট বাদ যায়। এটি দাখিলকৃত রিটার্ন নয়।',
@@ -86,11 +86,11 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
         </button>
       </div>
       <div className="mt-4 grid gap-2 sm:grid-cols-3">
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-soft">
           {L('From', 'থেকে')}
           <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className={`${SALES_INPUT} mt-1`} />
         </label>
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-soft">
           {L('To', 'পর্যন্ত')}
           <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className={`${SALES_INPUT} mt-1`} />
         </label>
@@ -105,22 +105,22 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
         <>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="ql-badge ql-badge-warn">{register.label}</span>
-            <span className="text-[12px] text-ink-500">{register.from} → {register.to}</span>
+            <span className="text-[12px] text-ql-ink-muted">{register.from} → {register.to}</span>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-              <p className="text-[12px] text-ink-400">{L('Taxable value', 'করযোগ্য মূল্য')}</p>
-              <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{register.totals.baseBdt}</p>
+            <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+              <p className="text-[12px] text-ql-ink-muted">{L('Taxable value', 'করযোগ্য মূল্য')}</p>
+              <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{register.totals.baseBdt}</p>
             </div>
-            <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-              <p className="text-[12px] text-ink-400">{L('Output VAT', 'আউটপুট ভ্যাট')}</p>
-              <p className="mt-1 font-money text-[16px] font-semibold text-ink-900">{register.totals.vatBdt}</p>
+            <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+              <p className="text-[12px] text-ql-ink-muted">{L('Output VAT', 'আউটপুট ভ্যাট')}</p>
+              <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{register.totals.vatBdt}</p>
             </div>
           </div>
           {register.rows.length === 0 ? (
             <div className="mt-4"><EmptyState title={L('No posted sales tax evidence in this range', 'এই পরিসরে পোস্টকৃত বিক্রয় কর প্রমাণ নেই')} hint={L('Post a sales invoice or credit note to populate the internal register.', 'অভ্যন্তরীণ রেজিস্টার পূরণ করতে বিক্রয় চালান বা ক্রেডিট নোট পোস্ট করুন।')} /></div>
           ) : (
-            <div className="mt-4 overflow-x-auto">
+            <DataTableContainer className="mt-4">
               <table className="ql-table w-full min-w-[1050px] text-[13px]">
                 <caption className="sr-only">{L('Sales VAT register lines', 'বিক্রয় ভ্যাট রেজিস্টার লাইন')}</caption>
                 <thead>
@@ -140,22 +140,27 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
                   {register.rows.map((row) => (
                     <tr key={`${row.documentId}-${row.lineNo}`}>
                       <td>{formatDate(row.docDate)}</td>
-                      <td><p className="font-semibold text-ink-800">{row.documentNo}</p><p className="mt-0.5 text-[12px] text-ink-400">{row.docType === 'SALES_INVOICE' ? L('Invoice', 'চালান') : L('Credit note', 'ক্রেডিট নোট')}</p></td>
+                      <td><p className="font-semibold text-ql-ink">{row.documentNo}</p><p className="mt-0.5 text-[12px] text-ql-ink-muted">{row.docType === 'SALES_INVOICE' ? L('Invoice', 'চালান') : L('Credit note', 'ক্রেডিট নোট')}</p></td>
                       <td className="font-mono text-[12px]">{row.statutorySerial ?? '—'}</td>
-                      <td>{row.partyNameEn}<p className="mt-0.5 font-mono text-[12px] text-ink-400">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p></td>
+                      <td>{row.partyNameEn}<p className="mt-0.5 font-mono text-[12px] text-ql-ink-muted">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p></td>
                       <td>{row.description}</td>
                       <td>{humanizeEnumLabel(row.taxCategory, locale)}</td>
-                      <td className="text-right font-money tabular-nums">{(row.rateBps / 100).toFixed(2)}%</td>
-                      <td className="text-right font-money tabular-nums">{row.baseBdt}</td>
-                      <td className="text-right font-money tabular-nums">{row.vatBdt}</td>
+                      <td className="ql-num text-right">{(row.rateBps / 100).toFixed(2)}%</td>
+                      <td className="ql-num text-right">{row.baseBdt}</td>
+                      <td className="ql-num text-right">{row.vatBdt}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </DataTableContainer>
           )}
         </>
-      ) : loading ? <div className="mt-3"><Notice message={L('Loading VAT register…', 'ভ্যাট রেজিস্টার লোড হচ্ছে…')} tone="info" /></div> : null}
+      ) : loading ? (
+        <div className="mt-4 space-y-2.5" aria-busy="true" aria-label={L('Loading VAT register', 'ভ্যাট রেজিস্টার লোড হচ্ছে')}>
+          <div className="ql-skeleton h-16 w-full rounded-ql-card" />
+          <div className="ql-skeleton h-24 w-full rounded-ql-card" />
+        </div>
+      ) : null}
     </section>
   );
 }

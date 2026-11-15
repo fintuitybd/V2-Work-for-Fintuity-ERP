@@ -4,14 +4,15 @@ import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod } from '../../setup/api';
 import { ledgerApi, type TrialBalance, type TrialBalanceDrill } from '../../ledger/api';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, poishaToBdtString } from './ledgerUi';
 
 function Amount({ value }: { value: string }) {
   const poisha = BigInt(value);
-  if (poisha === 0n) return <span className="text-ink-300">—</span>;
-  return <span className="font-mono tabular-nums">{poishaToBdtString(poisha)}</span>;
+  if (poisha === 0n) return <span className="text-ql-ink-subtle">—</span>;
+  return <span className="ql-num">{poishaToBdtString(poisha)}</span>;
 }
 
 export function TrialBalancePanel({
@@ -75,14 +76,13 @@ export function TrialBalancePanel({
   };
 
   return (
-    <section className="ql-card p-4 sm:p-6">
+    <section className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{L('Trial balance', 'রেওয়ামিল')}</p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
-            {L('Account-level proof', 'হিসাব-স্তরের প্রমাণ')}
+          <h2 className="text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
+            {L('Trial balance — account-level proof', 'রেওয়ামিল — হিসাব-স্তরের প্রমাণ')}
           </h2>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Opening, period movement and closing balances are derived only from posted journals, including linked reversals. Debits must equal credits.',
               'উদ্বোধনী, মেয়াদের চলাচল এবং সমাপনী ব্যালেন্স শুধুমাত্র পোস্ট করা জার্নাল থেকে তৈরি হয়, লিংকড রিভার্সালসহ। ডেবিট ও ক্রেডিট সমান হতে হবে।',
@@ -90,7 +90,7 @@ export function TrialBalancePanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-[12px] font-semibold text-ink-600">
+          <label className="text-[12px] font-semibold text-ql-ink-muted">
             <span className="sr-only">{L('Accounting period', 'হিসাবকাল')}</span>
             <select value={periodId} onChange={(event) => setPeriodId(event.target.value)} className="ql-select min-h-11 text-[13px]">
               {periods.map((period) => (
@@ -101,21 +101,29 @@ export function TrialBalancePanel({
             </select>
           </label>
           <button type="button" onClick={() => void load()} disabled={loading} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {L('Refresh', 'রিফ্রেশ')}
+            <RefreshCw size={14} aria-hidden className={loading ? 'animate-spin' : ''} /> {L('Refresh', 'রিফ্রেশ')}
           </button>
         </div>
       </div>
 
-      {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
-      {!trialBalance && !error ? (
-        <div className="mt-4"><Notice message={L('Choose a period to load the trial balance.', 'রেওয়ামিল দেখতে একটি হিসাবকাল নির্বাচন করুন।')} /></div>
+      {error ? <ErrorBanner message={error} /> : null}
+      {loading && !trialBalance ? (
+        <div className="ql-card p-5 space-y-3" role="status" aria-label={L('Loading trial balance', 'রেওয়ামিল লোড হচ্ছে')}>
+          <div className="ql-skeleton h-6 w-52" />
+          <div className="ql-skeleton h-10 w-full" />
+          <div className="ql-skeleton h-10 w-full" />
+          <div className="ql-skeleton h-10 w-full" />
+        </div>
+      ) : null}
+      {!loading && !trialBalance && !error ? (
+        <Notice message={L('Choose a period to load the trial balance.', 'রেওয়ামিল দেখতে একটি হিসাবকাল নির্বাচন করুন।')} />
       ) : null}
 
       {trialBalance && totals ? (
         <>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className={`ql-badge ${trialBalance.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
-              <Scale size={12} />
+              <Scale size={12} aria-hidden />
               {trialBalance.balanced
                 ? L('Debits equal credits', 'ডেবিট ও ক্রেডিট সমান')
                 : L('Out of balance', 'অসামঞ্জস্য')}
@@ -124,14 +132,14 @@ export function TrialBalancePanel({
               {selectedPeriod ? selectedPeriod.label : `${formatDate(trialBalance.from, locale)} – ${formatDate(trialBalance.to, locale)}`}
             </span>
             {!trialBalance.balanced ? (
-              <span className="text-[12px] font-semibold text-rose-600">
+              <span className="ql-num text-[12px] font-semibold text-ql-danger">
                 {L('Difference', 'পার্থক্য')}: {poishaToBdtString(BigInt(totals.differencePoisha))}
               </span>
             ) : null}
           </div>
 
-          <div className="mt-4 overflow-x-auto">
-            <table className="ql-table w-full min-w-[900px] text-[13px]">
+          <DataTableContainer>
+            <table className="ql-table min-w-[900px]">
               <caption className="sr-only">{L('Trial balance by account', 'হিসাব অনুযায়ী রেওয়ামিল')}</caption>
               <thead>
                 <tr>
@@ -149,17 +157,17 @@ export function TrialBalancePanel({
               <tbody>
                 {trialBalance.rows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="text-center text-ink-500">{L('No posted movements in this period.', 'এই মেয়াদে কোনো পোস্টেড লেনদেন নেই।')}</td>
+                    <td colSpan={9} className="text-center text-ql-ink-muted">{L('No posted movements in this period.', 'এই মেয়াদে কোনো পোস্টেড লেনদেন নেই।')}</td>
                   </tr>
                 ) : (
                   trialBalance.rows.map((row) => (
                     <tr key={row.accountId}>
-                      <td className="font-mono text-ink-500">{row.accountCode}</td>
+                      <td className="font-mono text-ql-ink-muted">{row.accountCode}</td>
                       <td>
-                        <button type="button" onClick={() => void openDrill(row.accountId)} className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline">
+                        <button type="button" onClick={() => void openDrill(row.accountId)} className="text-left font-medium text-ql-ink hover:text-ql-accent hover:underline">
                           {row.accountNameEn}
                         </button>
-                        <span className="ml-2 text-[12px] tracking-[0.02em] text-ink-400">{humanizeEnumLabel(row.accountType, locale)}</span>
+                        <span className="ml-2 text-[12px] text-ql-ink-subtle">{humanizeEnumLabel(row.accountType, locale)}</span>
                       </td>
                       <td className="text-right"><Amount value={row.openingDebitPoisha} /></td>
                       <td className="text-right"><Amount value={row.openingCreditPoisha} /></td>
@@ -168,84 +176,85 @@ export function TrialBalancePanel({
                       <td className="text-right"><Amount value={row.closingDebitPoisha} /></td>
                       <td className="text-right"><Amount value={row.closingCreditPoisha} /></td>
                       <td className="text-right">
-                        <button type="button" onClick={() => void openDrill(row.accountId)} className="inline-flex items-center gap-1 text-[12px] font-semibold text-brand-bright hover:underline">
-                          {L('Lines', 'লাইন')} <ArrowUpRight size={12} />
+                        <button type="button" onClick={() => void openDrill(row.accountId)} className="inline-flex items-center gap-1 text-[12px] font-semibold text-ql-accent hover:underline">
+                          {L('Lines', 'লাইন')} <ArrowUpRight size={12} aria-hidden />
                         </button>
                       </td>
                     </tr>
                   ))
                 )}
               </tbody>
-              <tfoot>
+              <tfoot className="border-t border-ql-border bg-ql-surface-muted">
                 <tr>
-                  <th scope="row" colSpan={2} className="text-right text-[12px] uppercase tracking-[0.05em] text-ink-400">{L('Totals', 'মোট')}</th>
-                  <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(BigInt(totals.openingDebitPoisha))}</td>
-                  <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(BigInt(totals.openingCreditPoisha))}</td>
-                  <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(BigInt(totals.periodDebitPoisha))}</td>
-                  <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(BigInt(totals.periodCreditPoisha))}</td>
-                  <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(BigInt(totals.closingDebitPoisha))}</td>
-                  <td className="text-right font-mono font-semibold tabular-nums">{poishaToBdtString(BigInt(totals.closingCreditPoisha))}</td>
+                  <th scope="row" colSpan={2} className="px-3.5 py-2.5 text-right text-[12px] font-semibold text-ql-ink-muted">{L('Totals', 'মোট')}</th>
+                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.openingDebitPoisha))}</td>
+                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.openingCreditPoisha))}</td>
+                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.periodDebitPoisha))}</td>
+                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.periodCreditPoisha))}</td>
+                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.closingDebitPoisha))}</td>
+                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.closingCreditPoisha))}</td>
                   <td />
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </DataTableContainer>
 
           {drill ? (
-            <div className="mt-6 rounded-xl border border-line bg-surface-2/30 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-[16px] font-semibold text-ink-900">
-                    {drill.account.accountCode} — {drill.account.accountNameEn}
-                  </h3>
-                  <p className="mt-1 text-[12px] text-ink-500">
-                    {L('Opening net', 'উদ্বোধনী নিট')}: {poishaToBdtString(BigInt(drill.account.openingNetPoisha))} ·{' '}
-                    {L('Closing net', 'সমাপনী নিট')}: {poishaToBdtString(BigInt(drill.account.closingNetPoisha))}
-                  </p>
+            <DataTableContainer
+              header={
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-[16px] font-semibold text-ql-ink">
+                      <span className="font-mono">{drill.account.accountCode}</span> — {drill.account.accountNameEn}
+                    </h3>
+                    <p className="mt-1 text-[12px] text-ql-ink-muted">
+                      {L('Opening net', 'উদ্বোধনী নিট')}: <span className="ql-num font-medium text-ql-ink">{poishaToBdtString(BigInt(drill.account.openingNetPoisha))}</span> ·{' '}
+                      {L('Closing net', 'সমাপনী নিট')}: <span className="ql-num font-medium text-ql-ink">{poishaToBdtString(BigInt(drill.account.closingNetPoisha))}</span>
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => { setDrill(null); setDrillAccountId(null); }} className="ql-btn ql-btn-ghost ql-btn-sm">
+                    {L('Close drill-down', 'ড্রিল-ডাউন বন্ধ')}
+                  </button>
                 </div>
-                <button type="button" onClick={() => { setDrill(null); setDrillAccountId(null); }} className="ql-btn ql-btn-ghost min-h-11 text-[13px]">
-                  {L('Close drill-down', 'ড্রিল-ডাউন বন্ধ')}
-                </button>
-              </div>
-              <div className="mt-3 overflow-x-auto">
-                <table className="ql-table w-full min-w-[720px] text-[13px]">
-                  <caption className="sr-only">{L('Journal lines for the selected account', 'নির্বাচিত হিসাবের জার্নাল লাইন')}</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
-                      <th scope="col" className="text-left">{L('Journal', 'জার্নাল')}</th>
-                      <th scope="col" className="text-left">{L('Narration', 'বিবরণ')}</th>
-                      <th scope="col" className="text-right">{L('Debit', 'ডেবিট')}</th>
-                      <th scope="col" className="text-right">{L('Credit', 'ক্রেডিট')}</th>
-                      <th scope="col" className="text-right">{L('Running', 'চলমান')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {drill.lines.length === 0 ? (
-                      <tr><td colSpan={6} className="text-center text-ink-500">{L('No posted lines for this account in the period.', 'এই মেয়াদে এই হিসাবে কোনো পোস্টেড লাইন নেই।')}</td></tr>
-                    ) : (
-                      drill.lines.map((line, index) => (
-                        <tr key={`${line.journalId}-${line.lineNo}-${index}`}>
-                          <td>{formatDate(line.postingDate, locale)}</td>
-                          <td>
-                            <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-brand-bright hover:underline">
-                              {line.journalNumber ?? line.journalId.slice(0, 8)}
-                            </button>
-                            {line.reversalJournalNumber ? (
-                              <span className="ml-1 text-[12px] text-rose-600">→ {line.reversalJournalNumber}</span>
-                            ) : null}
-                          </td>
-                          <td className="text-ink-600">{line.narration}</td>
-                          <td className="text-right"><Amount value={line.debitPoisha} /></td>
-                          <td className="text-right"><Amount value={line.creditPoisha} /></td>
-                          <td className="text-right font-mono tabular-nums">{poishaToBdtString(BigInt(line.runningNetPoisha))}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              }
+            >
+              <table className="ql-table min-w-[720px]">
+                <caption className="sr-only">{L('Journal lines for the selected account', 'নির্বাচিত হিসাবের জার্নাল লাইন')}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="text-left">{L('Journal', 'জার্নাল')}</th>
+                    <th scope="col" className="text-left">{L('Narration', 'বিবরণ')}</th>
+                    <th scope="col" className="text-right">{L('Debit', 'ডেবিট')}</th>
+                    <th scope="col" className="text-right">{L('Credit', 'ক্রেডিট')}</th>
+                    <th scope="col" className="text-right">{L('Running', 'চলমান')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {drill.lines.length === 0 ? (
+                    <tr><td colSpan={6} className="text-center text-ql-ink-muted">{L('No posted lines for this account in the period.', 'এই মেয়াদে এই হিসাবে কোনো পোস্টেড লাইন নেই।')}</td></tr>
+                  ) : (
+                    drill.lines.map((line, index) => (
+                      <tr key={`${line.journalId}-${line.lineNo}-${index}`}>
+                        <td>{formatDate(line.postingDate, locale)}</td>
+                        <td>
+                          <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-ql-accent hover:underline">
+                            {line.journalNumber ?? line.journalId.slice(0, 8)}
+                          </button>
+                          {line.reversalJournalNumber ? (
+                            <span className="ml-1 text-[12px] text-ql-danger">→ {line.reversalJournalNumber}</span>
+                          ) : null}
+                        </td>
+                        <td className="text-ql-ink-muted">{line.narration}</td>
+                        <td className="text-right"><Amount value={line.debitPoisha} /></td>
+                        <td className="text-right"><Amount value={line.creditPoisha} /></td>
+                        <td className="ql-num">{poishaToBdtString(BigInt(line.runningNetPoisha))}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </DataTableContainer>
           ) : null}
         </>
       ) : null}

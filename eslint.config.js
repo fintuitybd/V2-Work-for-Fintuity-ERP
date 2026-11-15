@@ -12,6 +12,7 @@ export default tseslint.config(
       'node_modules/**',
       'coverage/**',
       '.tmp/**',
+      '.agent/**',
       'scripts/*.cjs',
       'scripts/*.xlsx',
       '*.xlsx',

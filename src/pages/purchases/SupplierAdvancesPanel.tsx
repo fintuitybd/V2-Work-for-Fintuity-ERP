@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRightLeft, CheckCircle2, Plus, WalletCards } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { purchaseApi, type OpenBill, type SupplierAdvance } from '../../purchases/api';
@@ -140,8 +141,8 @@ export function SupplierAdvancesPanel({
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="ql-stat-card">
-          <p className="ql-kicker">{L('Open supplier advances', 'চলমান সরবরাহকারী অগ্রিম')}</p>
-          <p className="mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">
+          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Open supplier advances', 'চলমান সরবরাহকারী অগ্রিম')}</p>
+          <p className="ql-num mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">
             {advances.filter((a) => a.status === 'OPEN').length}
           </p>
           <p className="mt-0.5 text-[12px] text-ql-ink-muted">
@@ -149,8 +150,8 @@ export function SupplierAdvancesPanel({
           </p>
         </div>
         <div className="ql-stat-card">
-          <p className="ql-kicker">{L('Unapplied advance asset (1140)', 'অসমন্বিত অগ্রিম ব্যালেন্স')}</p>
-          <p className="mt-1.5 font-mono text-[24px] font-bold tracking-tight text-ql-accent">
+          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Unapplied advance asset (1140)', 'অসমন্বিত অগ্রিম ব্যালেন্স')}</p>
+          <p className="ql-num mt-1.5 text-[24px] font-bold tracking-tight text-ql-brand">
             ৳ {(Number(totalUnappliedPoisha) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2 })}
           </p>
           <p className="mt-0.5 text-[12px] text-ql-ink-muted">
@@ -158,8 +159,8 @@ export function SupplierAdvancesPanel({
           </p>
         </div>
         <div className="ql-stat-card">
-          <p className="ql-kicker">{L('Eligible open bills', 'বকেয়া সরবরাহকারী বিল')}</p>
-          <p className="mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">{openBills.length}</p>
+          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Eligible open bills', 'বকেয়া সরবরাহকারী বিল')}</p>
+          <p className="ql-num mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">{openBills.length}</p>
           <p className="mt-0.5 text-[12px] text-ql-ink-muted">
             {L('Posted bills ready for advance settlement', 'অগ্রিম সমন্বয়ের জন্য প্রস্তুত পোস্টকৃত বিল')}
           </p>
@@ -169,8 +170,7 @@ export function SupplierAdvancesPanel({
       <section className="ql-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="ql-kicker">{L('Vendor prepayment & knock-off subledger', 'সরবরাহকারী অগ্রিম ও বিল সমন্বয় সাবলেজার')}</p>
-            <h2 className="mt-1 text-[20px] font-bold tracking-[-0.025em] text-ql-ink">
+            <h2 className="text-[20px] font-bold tracking-[-0.025em] text-ql-ink">
               {L('Supplier advances & bill knock-off (Account 1140)', 'সরবরাহকারী অগ্রিম ও বিল সমন্বয় (হিসাব ১১৪০)')}
             </h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
@@ -302,7 +302,7 @@ export function SupplierAdvancesPanel({
                   required
                   value={narrationEn}
                   onChange={(e) => setNarrationEn(e.target.value)}
-                  placeholder="30% mobilization advance against raw material PO"
+                  placeholder={L('30% mobilization advance against raw material PO', 'কাঁচামাল অর্ডারের বিপরীতে ৩০% অগ্রিম')}
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
@@ -323,12 +323,12 @@ export function SupplierAdvancesPanel({
         ) : null}
 
         {knockOffAdvance ? (
-          <form onSubmit={handleApplyKnockOff} className="mt-5 rounded-xl border border-teal-500/40 bg-teal-50/40 p-4 sm:p-5">
+          <form onSubmit={handleApplyKnockOff} className="mt-5 rounded-xl border border-ql-brand/30 bg-ql-brand-soft/30 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[15px] font-bold text-ql-ink">
-                {L('Knock off advance', 'অগ্রিম সমন্বয় করুন')}: <span className="font-mono text-ql-accent">{knockOffAdvance.advanceNumber}</span> ({knockOffAdvance.partyNameEn})
+                {L('Knock off advance', 'অগ্রিম সমন্বয় করুন')}: <span className="font-mono text-ql-brand">{knockOffAdvance.advanceNumber}</span> ({knockOffAdvance.partyNameEn})
               </h3>
-              <span className="ql-badge ql-badge-brand">
+              <span className="ql-badge ql-badge-brand ql-num">
                 {L('Unapplied', 'অসমন্বিত')}: ৳ {knockOffAdvance.unappliedBdt}
               </span>
             </div>
@@ -355,7 +355,7 @@ export function SupplierAdvancesPanel({
                   <option value="">{L('Choose posted bill…', 'পোস্টকৃত বিল নির্বাচন করুন…')}</option>
                   {matchingOpenBills.map((bill) => (
                     <option key={bill.documentId} value={bill.documentId}>
-                      {bill.documentNo ?? bill.supplierInvoiceNo} · Open: ৳ {bill.outstandingBdt}
+                      {bill.documentNo ?? bill.supplierInvoiceNo} · {L('Open', 'বকেয়া')}: ৳ {bill.outstandingBdt}
                     </option>
                   ))}
                 </select>
@@ -399,82 +399,91 @@ export function SupplierAdvancesPanel({
           </form>
         ) : null}
 
-        <div className="mt-5 overflow-x-auto">
-          <table className="ql-table w-full min-w-[920px] text-[13px]">
-            <thead>
-              <tr>
-                <th className="text-left">{L('Advance #', 'অগ্রিম নম্বর')}</th>
-                <th className="text-left">{L('Date', 'তারিখ')}</th>
-                <th className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
-                <th className="text-left">{L('Bank / Ref', 'ব্যাংক / রেফারেন্স')}</th>
-                <th className="text-right">{L('Gross Advance', 'মোট অগ্রিম')}</th>
-                <th className="text-right">{L('TDS Withheld', 'উৎসে কর')}</th>
-                <th className="text-right">{L('Applied', 'সমন্বিত')}</th>
-                <th className="text-right">{L('Unapplied', 'অসমন্বিত')}</th>
-                <th className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
-                <th className="text-right">{L('Action', 'কার্যক্রম')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {advances.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="py-8 text-center text-ql-ink-muted">
-                    {loading
-                      ? L('Loading supplier advances…', 'সরবরাহকারী অগ্রিম লোড হচ্ছে…')
-                      : L('No supplier advances recorded yet.', 'এখনো কোনো সরবরাহকারী অগ্রিম লিপিবদ্ধ হয়নি।')}
-                  </td>
-                </tr>
-              ) : (
-                advances.map((adv) => (
-                  <tr key={adv.id}>
-                    <td>
-                      <div className="font-mono font-bold text-ql-accent">{adv.advanceNumber}</div>
-                      <div className="max-w-[200px] truncate text-[11.5px] text-ql-ink-muted">{adv.narrationEn}</div>
-                    </td>
-                    <td>{adv.advanceDate}</td>
-                    <td>
-                      <div className="font-semibold text-ql-ink">{adv.partyNameEn}</div>
-                      <div className="font-mono text-[11.5px] text-ql-ink-muted">{adv.partyCode}</div>
-                    </td>
-                    <td>
-                      <div className="font-medium text-ql-ink">{adv.bankAccountName}</div>
-                      {adv.reference ? <div className="font-mono text-[11.5px] text-ql-ink-muted">{adv.reference}</div> : null}
-                    </td>
-                    <td className="text-right font-mono font-semibold">৳ {adv.grossAmountBdt}</td>
-                    <td className="text-right font-mono text-ql-ink-muted">৳ {adv.tdsBdt}</td>
-                    <td className="text-right font-mono text-emerald-700">৳ {adv.allocatedBdt}</td>
-                    <td className="text-right font-mono font-bold text-ql-ink">৳ {adv.unappliedBdt}</td>
-                    <td>
-                      {adv.status === 'OPEN' ? (
-                        <span className="ql-badge ql-badge-warning">{L('Open', 'চলমান')}</span>
-                      ) : adv.status === 'FULLY_APPLIED' ? (
-                        <span className="ql-badge ql-badge-success">
-                          <CheckCircle2 size={12} /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
-                        </span>
-                      ) : (
-                        <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(adv.status, locale)}</span>
-                      )}
-                    </td>
-                    <td className="text-right">
-                      {canPost && adv.status === 'OPEN' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setKnockOffAdvance(adv);
-                            setKnockOffDocId('');
-                            setKnockOffAmountBdt(adv.unappliedBdt);
-                          }}
-                          className="ql-btn ql-btn-secondary min-h-8 px-3 text-[12px]"
-                        >
-                          <ArrowRightLeft size={12} /> {L('Knock off bill', 'বিলে সমন্বয়')}
-                        </button>
-                      ) : null}
-                    </td>
+        <div className="mt-5">
+          {loading && advances.length === 0 ? (
+            <div className="space-y-3 py-6" aria-busy="true" aria-label={L('Loading supplier advances…', 'সরবরাহকারী অগ্রিম লোড হচ্ছে…')}>
+              <div className="ql-skeleton h-10 w-full" />
+              <div className="ql-skeleton h-10 w-full" />
+              <div className="ql-skeleton h-10 w-3/4" />
+            </div>
+          ) : (
+            <DataTableContainer>
+              <table className="ql-table w-full min-w-[920px] text-[13px]">
+                <caption className="sr-only">{L('Supplier advances ledger', 'সরবরাহকারী অগ্রিম খতিয়ান')}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className="text-left">{L('Advance #', 'অগ্রিম নম্বর')}</th>
+                    <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
+                    <th scope="col" className="text-left">{L('Bank / Ref', 'ব্যাংক / রেফারেন্স')}</th>
+                    <th scope="col" className="text-right">{L('Gross Advance', 'মোট অগ্রিম')}</th>
+                    <th scope="col" className="text-right">{L('TDS Withheld', 'উৎসে কর')}</th>
+                    <th scope="col" className="text-right">{L('Applied', 'সমন্বিত')}</th>
+                    <th scope="col" className="text-right">{L('Unapplied', 'অসমন্বিত')}</th>
+                    <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
+                    <th scope="col" className="text-right">{L('Action', 'কার্যক্রম')}</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                </thead>
+                <tbody>
+                  {advances.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-8 text-center text-ql-ink-muted">
+                        {L('No supplier advances recorded yet.', 'এখনো কোনো সরবরাহকারী অগ্রিম লিপিবদ্ধ হয়নি।')}
+                      </td>
+                    </tr>
+                  ) : (
+                    advances.map((adv) => (
+                      <tr key={adv.id}>
+                        <td>
+                          <div className="font-mono font-bold text-ql-brand">{adv.advanceNumber}</div>
+                          <div className="max-w-[200px] truncate text-[12px] text-ql-ink-muted">{adv.narrationEn}</div>
+                        </td>
+                        <td>{adv.advanceDate}</td>
+                        <td>
+                          <div className="font-semibold text-ql-ink">{adv.partyNameEn}</div>
+                          <div className="font-mono text-[12px] text-ql-ink-muted">{adv.partyCode}</div>
+                        </td>
+                        <td>
+                          <div className="font-medium text-ql-ink">{adv.bankAccountName}</div>
+                          {adv.reference ? <div className="font-mono text-[12px] text-ql-ink-muted">{adv.reference}</div> : null}
+                        </td>
+                        <td className="ql-num text-right font-semibold">৳ {adv.grossAmountBdt}</td>
+                        <td className="ql-num text-right text-ql-ink-muted">৳ {adv.tdsBdt}</td>
+                        <td className="ql-num text-right text-ql-success">৳ {adv.allocatedBdt}</td>
+                        <td className="ql-num text-right font-bold text-ql-ink">৳ {adv.unappliedBdt}</td>
+                        <td>
+                          {adv.status === 'OPEN' ? (
+                            <span className="ql-badge ql-badge-warning">{L('Open', 'চলমান')}</span>
+                          ) : adv.status === 'FULLY_APPLIED' ? (
+                            <span className="ql-badge ql-badge-success">
+                              <CheckCircle2 size={12} aria-hidden="true" /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
+                            </span>
+                          ) : (
+                            <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(adv.status, locale)}</span>
+                          )}
+                        </td>
+                        <td className="text-right">
+                          {canPost && adv.status === 'OPEN' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setKnockOffAdvance(adv);
+                                setKnockOffDocId('');
+                                setKnockOffAmountBdt(adv.unappliedBdt);
+                              }}
+                              className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                            >
+                              <ArrowRightLeft size={12} /> {L('Knock off bill', 'বিলে সমন্বয়')}
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </DataTableContainer>
+          )}
         </div>
       </section>
     </div>

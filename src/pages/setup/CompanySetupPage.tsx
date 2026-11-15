@@ -10,10 +10,10 @@ import {
   LogOut,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
+import { formatCount } from '../../core/money';
 import { usePreferences } from '../../preferences/AppPreferences';
 import {
   ENTITY_TYPE_OPTIONS,
@@ -34,7 +34,20 @@ import ChartOfAccountsStep from './ChartOfAccountsStep';
 import OpeningBalancesStep from './OpeningBalancesStep';
 import BankAccountsStep from './BankAccountsStep';
 import CompanySettingsStep from './CompanySettingsStep';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
+import {
+  apiErrorMessage,
+  ENTITY_TYPE_BN,
+  ErrorBanner,
+  Field,
+  INDUSTRY_BN,
+  INPUT_CLASS,
+  localizedOption,
+  localizedStepText,
+  Notice,
+  REPORTING_FRAMEWORK_BN,
+  SELECT_CLASS,
+  TEXTAREA_CLASS,
+} from './setupUi';
 
 const EMPTY_CREATE_FORM = {
   legalName: '',
@@ -162,12 +175,12 @@ export default function CompanySetupPage() {
     setStep(next);
     if (!company) return;
     void setupApi.setOnboardingStep(company.id, next).catch((caught) => {
-      vault.publishToast({
-        tone: 'warning',
-        title: L('Step not saved', 'ধাপ সংরক্ষিত হয়নি'),
-        message: apiErrorMessage(caught),
+        vault.publishToast({
+          tone: 'warning',
+          title: L('Step not saved', 'ধাপ সংরক্ষিত হয়নি'),
+          message: apiErrorMessage(caught, vault.locale),
+        });
       });
-    });
   };
 
   const complete = async (): Promise<void> => {
@@ -186,7 +199,7 @@ export default function CompanySetupPage() {
         ),
       });
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, vault.locale));
     } finally {
       setCompleting(false);
     }
@@ -195,8 +208,8 @@ export default function CompanySetupPage() {
   if (auth.demoMode) {
     return (
       <section className="ql-card mx-auto mt-6 max-w-3xl p-6">
-        <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ink-900">{L('Company setup', 'কোম্পানি সেটআপ')}</h2>
-        <p className="mt-2 text-[14px] text-ink-500">
+        <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">{L('Company setup', 'কোম্পানি সেটআপ')}</h2>
+        <p className="mt-2 text-[14px] text-ql-ink-muted">
           {L(
             'Explore and test freely in this guided preview workspace. Sign in with your live business account whenever you are ready to set up your company.',
             'এই প্রিভিউ ওয়ার্কস্পেসে নিশ্চিন্তে পরীক্ষা করে দেখুন। আপনার আসল কোম্পানির তথ্য সেটআপ করতে লাইভ অ্যাকাউন্ট দিয়ে সাইন ইন করুন।',
@@ -221,20 +234,27 @@ export default function CompanySetupPage() {
 
   if (loading) {
     return (
-      <div className="ql-card mx-auto mt-6 flex max-w-3xl items-center gap-2 p-6 text-[14px] text-ink-600">
-        <Loader2 size={18} className="animate-spin text-brand-bright" />
-        Loading company setup…
-      </div>
+      <section
+        className="ql-card mx-auto mt-6 max-w-3xl space-y-3 p-6"
+        role="status"
+        aria-label={L('Loading company setup', 'কোম্পানি সেটআপ লোড হচ্ছে')}
+      >
+        <div className="ql-skeleton h-7 w-52" />
+        <div className="ql-skeleton h-4 w-80 max-w-full" />
+        <div className="ql-skeleton h-28 w-full" />
+      </section>
     );
   }
 
   if (!onboarding || !profile || !settings) {
     return (
       <section className="ql-card mx-auto mt-6 max-w-3xl p-6">
-        <h2 className="text-[20px] font-semibold text-ink-900">Company setup could not be loaded</h2>
-        {error ? <div className="mt-3"><ErrorBanner message={error} /></div> : null}
+        <h2 className="text-[20px] font-semibold text-ql-ink">
+          {L('Company setup could not be loaded', 'কোম্পানি সেটআপ লোড করা যায়নি')}
+        </h2>
+        {error ? <div className="mt-3"><ErrorBanner message={error} locale={vault.locale} /></div> : null}
         <button type="button" onClick={() => void refresh()} className="ql-btn ql-btn-secondary mt-4 min-h-11 text-[14px]">
-          <RefreshCw size={15} /> Try again
+          <RefreshCw size={15} aria-hidden="true" /> {L('Try again', 'আবার চেষ্টা করুন')}
         </button>
       </section>
     );
@@ -243,132 +263,121 @@ export default function CompanySetupPage() {
   const canManageSettings = auth.hasCompanyPermission('MANAGE_COMPANY_SETTINGS');
   const canManageMasters = auth.hasCompanyPermission('MANAGE_MASTERS_AND_COA');
   const canPost = auth.hasCompanyPermission('POST_TO_GL');
+  const percentText = formatCount(onboarding.percent, vault.numeralScript);
 
   return (
     <div className="space-y-5">
-      <section className="overflow-hidden rounded-[18px] border border-ql-border bg-ql-surface shadow-[0_14px_36px_-22px_rgba(8,45,88,0.12)]">
-        <div className="h-[3px] w-full bg-gradient-to-r from-[#082d58] via-[#0b416d] to-[#00b9a8]" />
-        <div className="p-5 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#082a4e] text-[#17d3c0] shadow-[0_10px_24px_-12px_rgba(8,42,78,0.65)] ring-4 ring-[#00b9a8]/15">
-                <Building2 size={22} />
-              </span>
-              <div>
-                <p className="inline-flex items-center gap-2 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-[#128c84] dark:text-ql-accent">
-                  <Sparkles size={12} /> {L('Guided company onboarding', 'সহজ কোম্পানি অনবোর্ডিং')}
-                </p>
-                <h1 className="mt-1 text-[28px] font-extrabold tracking-[-0.045em] text-ql-ink">
-                  {L('Company setup', 'কোম্পানি সেটআপ')}
-                </h1>
-                <p className="mt-1 text-[13.5px] font-medium text-ql-ink-muted">
-                  {profile.legalName} · {profile.baseCurrency} · {profile.timezone}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {onboarding.completedAt ? (
-                <span className="ql-badge ql-badge-success text-[12px]">
-                  <CheckCircle2 size={12} /> {L('Setup complete', 'সেটআপ সম্পন্ন')}
-                </span>
-              ) : (
-                <span className="ql-badge ql-badge-warn text-[12px]">
-                  <Circle size={11} /> {L('In progress', 'চলমান')}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => navigate('/app')}
-                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
-              >
-                <LogOut size={15} /> {L('Save and exit', 'সংরক্ষণ করে বেরুন')}
-              </button>
+      <section className="ql-card p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-ql border border-ql-border bg-ql-brand-soft text-ql-brand">
+              <Building2 size={22} aria-hidden="true" />
+            </span>
+            <div>
+              <h1 className="text-[26px] font-bold tracking-[-0.03em] text-ql-ink sm:text-[28px]">
+                {L('Company setup', 'কোম্পানি সেটআপ')}
+              </h1>
+              <p className="mt-1 text-[13px] font-medium text-ql-ink-muted">
+                {profile.legalName} · {profile.baseCurrency} · {profile.timezone}
+              </p>
             </div>
           </div>
-
-          <div className="mt-5">
-            <div className="flex items-center justify-between gap-2 text-[12px] font-bold text-ql-ink-muted">
-              <span className="uppercase tracking-[0.1em]">
-                {L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}
+          <div className="flex flex-wrap items-center gap-2">
+            {onboarding.completedAt ? (
+              <span className="ql-badge ql-badge-success">
+                <CheckCircle2 size={12} aria-hidden="true" /> {L('Setup complete', 'সেটআপ সম্পন্ন')}
               </span>
-              <span className="font-mono text-[13px] font-extrabold text-ql-ink">
-                {onboarding.percent}%
+            ) : (
+              <span className="ql-badge ql-badge-warn">
+                <Circle size={11} aria-hidden="true" /> {L('In progress', 'চলমান')}
               </span>
-            </div>
-            <div
-              className="mt-2 h-2 overflow-hidden rounded-full bg-ql-surface-muted"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={onboarding.percent}
-              aria-label={L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('/app')}
+              className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
             >
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#082d58] to-[#00b9a8] transition-all duration-300"
-                style={{ width: `${onboarding.percent}%` }}
-              />
-            </div>
+              <LogOut size={15} aria-hidden="true" /> {L('Save and exit', 'সংরক্ষণ করে বেরুন')}
+            </button>
           </div>
-
-          {error ? (
-            <div className="mt-4">
-              <ErrorBanner message={error} />
-            </div>
-          ) : null}
         </div>
+
+        <div className="mt-5">
+          <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-ql-ink-muted">
+            <span>{L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}</span>
+            <span className="ql-num text-[13px] font-bold text-ql-ink">{percentText}%</span>
+          </div>
+          <div
+            className="mt-2 h-2 overflow-hidden rounded-full border border-ql-border bg-ql-surface-muted"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={onboarding.percent}
+            aria-label={L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}
+          >
+            <div
+              className="h-full rounded-full bg-ql-brand transition-all duration-300"
+              style={{ width: `${onboarding.percent}%` }}
+            />
+          </div>
+        </div>
+
+        {error ? (
+          <div className="mt-4">
+            <ErrorBanner message={error} locale={vault.locale} />
+          </div>
+        ) : null}
       </section>
 
       <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
         <nav
           aria-label={L('Setup steps', 'সেটআপ ধাপ')}
-          className="h-fit overflow-hidden rounded-[18px] border border-[#0f3966] bg-[#082a4e] p-3 text-[#9db4c7] shadow-[0_18px_42px_-24px_rgba(8,42,78,0.55)]"
+          className="ql-card h-fit p-3"
         >
-          <p className="px-3 pb-2 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#6f91aa]">
+          <p className="px-3 pb-2 pt-1 text-[12px] font-semibold text-ql-ink-muted">
             {L('Setup checklist', 'সেটআপ চেকলিস্ট')}
           </p>
           <ol className="space-y-1.5">
             {onboarding.steps.map((item, index) => {
               const active = item.key === step;
+              const copy = localizedStepText(item, vault.locale);
+              const stepNum = formatCount(index + 1, vault.numeralScript);
               return (
                 <li key={item.key}>
                   <button
                     type="button"
                     onClick={() => chooseStep(item.key)}
                     aria-current={active ? 'step' : undefined}
-                    className={`relative flex w-full items-start gap-3 rounded-[12px] px-3 py-3 text-left transition-all ${
+                    className={`flex w-full items-start gap-3 rounded-ql-control px-3 py-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
                       active
-                        ? 'bg-[#00b9a8]/[0.16] text-white shadow-[inset_0_0_0_1px_rgba(0,190,169,0.35)]'
-                        : 'hover:bg-white/[0.06] hover:text-white'
+                        ? 'bg-ql-brand text-ql-brand-ink'
+                        : 'text-ql-ink hover:bg-ql-surface-muted'
                     }`}
                   >
-                    {active ? (
-                      <span
-                        aria-hidden="true"
-                        className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r bg-[#00bea9] shadow-[0_0_10px_#00bea9]"
-                      />
-                    ) : null}
                     <span
-                      className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full font-mono text-[11px] font-extrabold transition-all ${
+                      className={`ql-num mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[12px] font-bold ${
                         item.complete
-                          ? 'bg-[#00b9a8] text-[#042421] shadow-[0_0_12px_rgba(0,185,168,0.45)]'
+                          ? active
+                            ? 'bg-ql-brand-ink/20 text-ql-brand-ink'
+                            : 'bg-ql-success-soft text-ql-success'
                           : active
-                            ? 'bg-white text-[#082a4e] ring-4 ring-[#00b9a8]/30'
-                            : 'border border-white/15 bg-white/[0.05] text-[#88a8c0]'
+                            ? 'border border-ql-brand-ink/40 bg-ql-brand-ink/15 text-ql-brand-ink'
+                            : 'border border-ql-border-strong bg-ql-surface-muted text-ql-ink-muted'
                       }`}
                     >
-                      {item.complete ? <CheckCircle2 size={14} /> : index + 1}
+                      {item.complete ? <CheckCircle2 size={14} aria-hidden="true" /> : stepNum}
                     </span>
                     <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-1.5 text-[13px] font-semibold">
+                        <span>{copy.title}</span>
+                        {active ? <ChevronRight size={14} aria-hidden="true" /> : null}
+                      </span>
                       <span
-                        className={`flex items-center justify-between gap-1.5 text-[13px] font-extrabold tracking-[-0.015em] ${
-                          active ? 'text-white' : 'text-[#e2f1f8]'
+                        className={`mt-0.5 block text-[12px] leading-relaxed ${
+                          active ? 'text-ql-brand-ink/85' : 'text-ql-ink-muted'
                         }`}
                       >
-                        <span>{item.title}</span>
-                        {active ? <ChevronRight size={13} className="text-[#04c2b1]" /> : null}
-                      </span>
-                      <span className="mt-0.5 block text-[11.5px] leading-relaxed text-[#88a8c0]">
-                        {item.detail}
+                        {copy.detail}
                       </span>
                     </span>
                   </button>
@@ -412,11 +421,11 @@ export default function CompanySetupPage() {
 
       <section className="ql-card flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
-          <p className="flex items-center gap-1.5 text-[14px] font-semibold text-ink-900">
-            <ShieldCheck size={16} className="text-emerald-500" />
+          <p className="flex items-center gap-1.5 text-[14px] font-semibold text-ql-ink">
+            <ShieldCheck size={16} className="text-ql-success" aria-hidden="true" />
             {onboarding.completedAt ? L('Onboarding completed', 'অনবোর্ডিং সম্পন্ন') : L('Complete the company setup', 'কোম্পানি সেটআপ সম্পূর্ণ করুন')}
           </p>
-          <p className="mt-1 text-[12px] text-ink-500">
+          <p className="mt-1 text-[12px] text-ql-ink-muted">
             {onboarding.completedAt
               ? L(
                   'Your workspace is good to go! A teammate with approval access can finalize and post your opening balances in the Ledger.',
@@ -434,10 +443,12 @@ export default function CompanySetupPage() {
             onClick={() => void complete()}
             disabled={!onboarding.canComplete || completing}
             className="ql-btn ql-btn-primary min-h-11 text-[14px]"
-            title={!onboarding.canComplete ? 'Finish all incomplete steps first.' : undefined}
+            title={!onboarding.canComplete ? L('Finish all incomplete steps first.', 'প্রথমে অসম্পূর্ণ ধাপগুলো শেষ করুন।') : undefined}
           >
-            {completing ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-            {onboarding.canComplete ? 'Mark onboarding complete' : 'Complete the remaining steps first'}
+            {completing ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <CheckCircle2 size={16} aria-hidden="true" />}
+            {onboarding.canComplete
+              ? L('Mark onboarding complete', 'অনবোর্ডিং সম্পন্ন করুন')
+              : L('Complete the remaining steps first', 'আগে বাকি ধাপগুলো সম্পন্ন করুন')}
           </button>
         ) : null}
       </section>
@@ -494,10 +505,10 @@ function CreateCompanyPage({
       vault.publishToast({
         tone: 'success',
         title: L('Company created', 'কোম্পানি তৈরি হয়েছে'),
-        message: L('Continue with the fiscal year, chart of accounts and opening balances.', 'চলমান থাকুন সময়কাল, হিসাবের চার্ট ও উদ্বোধনী ব্যালেন্স দিয়ে।'),
+        message: L('Continue with the fiscal year, chart of accounts and opening balances.', 'চলমান থাকুন অর্থবছর, হিসাবের চার্ট ও উদ্বোধনী ব্যালেন্স দিয়ে।'),
       });
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, vault.locale));
       setDetails((caught as { details?: unknown }).details);
     } finally {
       setSaving(false);
@@ -508,13 +519,12 @@ function CreateCompanyPage({
     <div className="mx-auto mt-6 max-w-4xl space-y-4">
       <section className="ql-card p-6 sm:p-8">
         <div className="flex items-start gap-3">
-          <span className="brand-gradient grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-lift ring-1 ring-white/20">
-            <Building2 size={22} />
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-ql border border-ql-border bg-ql-brand-soft text-ql-brand">
+            <Building2 size={22} aria-hidden="true" />
           </span>
           <div>
-            <p className="ql-kicker">{L('Welcome', 'স্বাগতম')}</p>
-            <h1 className="mt-1 text-[26px] font-semibold tracking-[-0.04em] text-ink-900">{L('Set up your company', 'আপনার কোম্পানি তৈরি করুন')}</h1>
-            <p className="mt-2 text-[14px] leading-relaxed text-ink-500">
+            <h1 className="text-[26px] font-semibold tracking-[-0.03em] text-ql-ink">{L('Set up your company', 'আপনার কোম্পানি তৈরি করুন')}</h1>
+            <p className="mt-2 text-[14px] leading-relaxed text-ql-ink-muted">
               {L(
                 'Start with your basic company profile. We will guide you smoothly through your fiscal year, chart of accounts, opening balances, and banking details—you can pause and resume anytime.',
                 'আপনার কোম্পানির প্রাথমিক তথ্য দিয়ে শুরু করুন। এরপর অর্থবছর, হিসাবের চার্ট, উদ্বোধনী ব্যালেন্স এবং ব্যাংক সেটআপ ধাপে ধাপে সম্পন্ন করতে পারবেন—যেকোনো সময় বিরতি দিয়ে পরে চালিয়ে যাওয়া যাবে।',
@@ -524,7 +534,7 @@ function CreateCompanyPage({
         </div>
         {onCancel ? (
           <button type="button" onClick={onCancel} className="ql-btn ql-btn-secondary mt-5 min-h-10 text-[13px]">
-            <ArrowLeft size={15} /> {L('Back to current company setup', 'বর্তমান কোম্পানি সেটআপে ফিরুন')}
+            <ArrowLeft size={15} aria-hidden="true" /> {L('Back to current company setup', 'বর্তমান কোম্পানি সেটআপে ফিরুন')}
           </button>
         ) : null}
       </section>
@@ -533,59 +543,79 @@ function CreateCompanyPage({
         <section className="ql-card p-6">
           <Notice
             tone="warning"
-            message="Only a verified organisation owner or administrator can create a company. Ask an owner to grant the required access."
+            message={L(
+              'Only a verified organisation owner or administrator can create a company. Ask an owner to grant the required access.',
+              'শুধুমাত্র যাচাইকৃত প্রতিষ্ঠানের মালিক বা প্রশাসক নতুন কোম্পানি তৈরি করতে পারেন। প্রয়োজনীয় অনুমতির জন্য মালিককে বলুন।',
+            )}
           />
         </section>
       ) : (
         <form onSubmit={submit} className="ql-card space-y-4 p-6 sm:p-8">
-          {error ? <ErrorBanner message={error} details={details} /> : null}
+          {error ? <ErrorBanner message={error} details={details} locale={vault.locale} /> : null}
           <div className="grid gap-4 md:grid-cols-2">
-            <Field label="Legal name" required>
+            <Field label={L('Legal name', 'আইনি নাম')} required>
               <input className={INPUT_CLASS} value={form.legalName} onChange={(event) => set('legalName', event.target.value)} required maxLength={200} disabled={saving} />
             </Field>
-            <Field label="Trade name">
+            <Field label={L('Trade name', 'বাণিজ্যিক নাম')}>
               <input className={INPUT_CLASS} value={form.tradeName} onChange={(event) => set('tradeName', event.target.value)} maxLength={200} disabled={saving} />
             </Field>
-            <Field label="Entity type" required>
-              <select className={INPUT_CLASS} value={form.entityType} onChange={(event) => set('entityType', event.target.value)} disabled={saving}>
-                {ENTITY_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            <Field label={L('Entity type', 'প্রতিষ্ঠানের ধরন')} required>
+              <select className={SELECT_CLASS} value={form.entityType} onChange={(event) => set('entityType', event.target.value)} disabled={saving}>
+                {ENTITY_TYPE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {localizedOption(option.value, option.label, vault.locale, ENTITY_TYPE_BN)}
+                  </option>
+                ))}
               </select>
             </Field>
-            <Field label="Industry" required>
-              <select className={INPUT_CLASS} value={form.industry} onChange={(event) => set('industry', event.target.value)} disabled={saving}>
-                {INDUSTRY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            <Field label={L('Industry', 'খাত / শিল্প')} required>
+              <select className={SELECT_CLASS} value={form.industry} onChange={(event) => set('industry', event.target.value)} disabled={saving}>
+                {INDUSTRY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {localizedOption(option.value, option.label, vault.locale, INDUSTRY_BN)}
+                  </option>
+                ))}
               </select>
             </Field>
-            <Field label="Reporting framework" required>
-              <select className={INPUT_CLASS} value={form.reportingFramework} onChange={(event) => set('reportingFramework', event.target.value)} disabled={saving}>
-                {REPORTING_FRAMEWORK_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            <Field label={L('Reporting framework', 'হিসাব প্রতিবেদন কাঠামো')} required>
+              <select className={SELECT_CLASS} value={form.reportingFramework} onChange={(event) => set('reportingFramework', event.target.value)} disabled={saving}>
+                {REPORTING_FRAMEWORK_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {localizedOption(option.value, option.label, vault.locale, REPORTING_FRAMEWORK_BN)}
+                  </option>
+                ))}
               </select>
             </Field>
-            <Field label="RJSC number" hint="Optional if not registered yet.">
+            <Field label={L('RJSC number', 'আরজেএসসি নিবন্ধন নম্বর')} hint={L('Optional if not registered yet.', 'নিবন্ধিত না হলে ঐচ্ছিক।')}>
               <input className={INPUT_CLASS} value={form.rjscNo} onChange={(event) => set('rjscNo', event.target.value)} maxLength={64} disabled={saving} />
             </Field>
-            <Field label="TIN" hint="Optional if not registered yet. Format check helps catch entry typos.">
+            <Field label={L('TIN', 'টিআইএন (TIN)')} hint={L('Optional if not registered yet. Format check helps catch entry typos.', 'নিবন্ধিত না হলে ঐচ্ছিক। ফরম্যাট যাচাই ভুল এড়াতে সাহায্য করে।')}>
               <input className={INPUT_CLASS} value={form.tin} onChange={(event) => set('tin', event.target.value)} maxLength={32} disabled={saving} inputMode="numeric" />
             </Field>
-            <Field label="BIN" hint="Optional if not registered yet. Format check helps catch entry typos.">
+            <Field label={L('BIN', 'বিআইএন (VAT BIN)')} hint={L('Optional if not registered yet. Format check helps catch entry typos.', 'নিবন্ধিত না হলে ঐচ্ছিক। ফরম্যাট যাচাই ভুল এড়াতে সাহায্য করে।')}>
               <input className={INPUT_CLASS} value={form.bin} onChange={(event) => set('bin', event.target.value)} maxLength={32} disabled={saving} />
             </Field>
-            <Field label="Registered address" required>
-              <textarea className={`${INPUT_CLASS} min-h-24 py-2`} value={form.address} onChange={(event) => set('address', event.target.value)} required maxLength={500} disabled={saving} />
+            <Field label={L('Registered address', 'নিবন্ধিত ঠিকানা')} required>
+              <textarea className={TEXTAREA_CLASS} value={form.address} onChange={(event) => set('address', event.target.value)} required maxLength={500} disabled={saving} />
             </Field>
             <div className="grid gap-4">
-              <Field label="Contact phone" hint="At least one of phone or email is required.">
+              <Field label={L('Contact phone', 'যোগাযোগের ফোন')} hint={L('At least one of phone or email is required.', 'ফোন বা ইমেইলের অন্তত একটি আবশ্যক।')}>
                 <input className={INPUT_CLASS} value={form.phone} onChange={(event) => set('phone', event.target.value)} maxLength={32} disabled={saving} />
               </Field>
-              <Field label="Contact email">
+              <Field label={L('Contact email', 'যোগাযোগের ইমেইল')}>
                 <input className={INPUT_CLASS} type="email" value={form.email} onChange={(event) => set('email', event.target.value)} maxLength={320} disabled={saving} />
               </Field>
             </div>
           </div>
-          <Notice message="Your workspace uses BDT as its base currency and Asia/Dhaka time zone. Registration IDs (TIN, BIN, RJSC) are checked for format to prevent typos." />
+          <Notice
+            message={L(
+              'Your workspace uses BDT as its base currency and Asia/Dhaka time zone. Registration IDs (TIN, BIN, RJSC) are checked for format to prevent typos.',
+              'আপনার ওয়ার্কস্পেস মূল মুদ্রা হিসেবে BDT এবং সময় অঞ্চল Asia/Dhaka ব্যবহার করে। ভুল এড়াতে নিবন্ধন নম্বরগুলো (TIN, BIN, RJSC) যাচাই করা হয়।',
+            )}
+          />
           <button type="submit" disabled={saving} className="ql-btn ql-btn-primary min-h-11 text-[14px]">
-            {saving ? <Loader2 size={16} className="animate-spin" /> : <Building2 size={16} />}
-            Create company and start onboarding
+            {saving ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Building2 size={16} aria-hidden="true" />}
+            {L('Create company and start onboarding', 'কোম্পানি তৈরি করুন ও অনবোর্ডিং শুরু করুন')}
           </button>
         </form>
       )}

@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ClipboardList, Plus, RefreshCw, Scale, Tra
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { inventoryApi, type ReorderAlert, type StockBalance, type StockCountSession } from '../../inventory/api';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import type { InventoryRefs } from './inventoryUi';
 
@@ -198,15 +199,15 @@ export function StockCountPanel({
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {/* Reorder Level Alerts Card */}
-      <section className="ql-card space-y-4">
+      <section className="ql-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ql-border pb-3">
           <div className="flex items-center gap-2.5">
-            <AlertTriangle size={18} className={belowReorderCount > 0 ? 'text-amber-600' : 'text-ql-brand'} />
+            <AlertTriangle size={18} aria-hidden="true" className={belowReorderCount > 0 ? 'text-ql-warning' : 'text-ql-brand'} />
             <div>
               <h2 className="text-base font-bold text-ql-ink">
                 {L('Reorder threshold alerts & stock health', 'রিঅর্ডার সীমা সতর্কতা ও স্টক স্বাস্থ্য')}
               </h2>
-              <p className="text-xs text-ql-muted">
+              <p className="text-xs text-ql-ink-muted">
                 {L(
                   'Monitor stock items against minimum reorder thresholds across all warehouses.',
                   'সকল গুদামে ন্যূনতম রিঅর্ডার সীমার বিপরীতে স্টক আইটেম পর্যবেক্ষণ করুন।',
@@ -216,12 +217,12 @@ export function StockCountPanel({
           </div>
           <div className="flex items-center gap-2">
             {belowReorderCount > 0 ? (
-              <span className="ql-badge ql-badge-warning">
+              <span className="ql-badge ql-badge-warning ql-num">
                 {belowReorderCount} {L('below reorder level', 'রিঅর্ডার সীমার নিচে')}
               </span>
             ) : (
               <span className="ql-badge ql-badge-success">
-                <CheckCircle2 size={12} className="mr-1 inline" />
+                <CheckCircle2 size={12} aria-hidden="true" className="mr-1 inline" />
                 {L('All stock levels healthy', 'সকল স্টক পর্যাপ্ত')}
               </span>
             )}
@@ -229,67 +230,70 @@ export function StockCountPanel({
               type="button"
               onClick={() => void loadData()}
               disabled={loading}
-              className="ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-2.5 text-xs"
+              className="ql-btn ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-2.5 text-xs"
             >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={13} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
               {L('Refresh', 'রিফ্রেশ')}
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <DataTableContainer>
           <table className="ql-table w-full text-left text-xs">
+            <caption className="sr-only">
+              {L('Reorder threshold alerts by stock item', 'স্টক আইটেম অনুযায়ী রিঅর্ডার সীমা সতর্কতা')}
+            </caption>
             <thead>
-              <tr className="border-b border-ql-border text-[11px] uppercase tracking-wider text-ql-muted">
-                <th className="py-2 pr-3">{L('SKU & Item', 'এসকেইউ ও আইটেম')}</th>
-                <th className="py-2 px-3 text-right">{L('On-hand qty', 'মজুদ পরিমাণ')}</th>
-                <th className="py-2 px-3 text-right">{L('Reorder threshold', 'রিঅর্ডার সীমা')}</th>
-                <th className="py-2 px-3 text-right">{L('Shortfall', 'ঘাটতি')}</th>
-                <th className="py-2 px-3 text-right">{L('Stock value (BDT)', 'স্টক মূল্য (টাকা)')}</th>
-                <th className="py-2 pl-3 text-right">{L('Status / Action', 'অবস্থা / পদক্ষেপ')}</th>
+              <tr>
+                <th scope="col">{L('SKU & Item', 'এসকেইউ ও আইটেম')}</th>
+                <th scope="col" className="text-right">{L('On-hand qty', 'মজুদ পরিমাণ')}</th>
+                <th scope="col" className="text-right">{L('Reorder threshold', 'রিঅর্ডার সীমা')}</th>
+                <th scope="col" className="text-right">{L('Shortfall', 'ঘাটতি')}</th>
+                <th scope="col" className="text-right">{L('Stock value (BDT)', 'স্টক মূল্য (টাকা)')}</th>
+                <th scope="col" className="text-right">{L('Status / Action', 'অবস্থা / পদক্ষেপ')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-ql-border">
+            <tbody>
               {alerts.map((alert) => {
                 const isEditing = editingReorderItemId === alert.itemId;
                 return (
-                  <tr key={alert.itemId} className={alert.belowReorder ? 'bg-amber-50/40 dark:bg-amber-950/20' : ''}>
-                    <td className="py-2.5 pr-3">
+                  <tr key={alert.itemId} className={alert.belowReorder ? 'bg-ql-warning-soft/50' : ''}>
+                    <td>
                       <div className="font-mono text-xs font-semibold text-ql-ink">{alert.sku}</div>
-                      <div className="text-ql-muted">{alert.nameEn}</div>
+                      <div className="text-ql-ink-muted">{alert.nameEn}</div>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-ql-ink">
-                      {alert.onHandQty} <span className="text-[11px] font-normal text-ql-muted">{alert.unit}</span>
+                    <td className="text-right ql-num font-semibold text-ql-ink">
+                      {alert.onHandQty} <span className="text-xs font-normal text-ql-ink-muted">{alert.unit}</span>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                    <td className="text-right ql-num">
                       {isEditing ? (
                         <input
                           type="text"
                           value={reorderDraft}
                           onChange={(e) => setReorderDraft(e.target.value)}
-                          className="ql-input h-8 w-28 text-right font-mono text-xs"
+                          className="ql-input ql-num h-9 w-28 text-right text-xs"
                           aria-label={L('Reorder level quantity', 'রিঅর্ডার পরিমাণ')}
                         />
                       ) : (
                         <span>
                           {alert.reorderLevelQty}{' '}
-                          <span className="text-[11px] text-ql-muted">{alert.unit}</span>
+                          <span className="text-xs text-ql-ink-muted">{alert.unit}</span>
                         </span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                    <td className="text-right ql-num">
                       {alert.belowReorder ? (
-                        <span className="font-semibold text-amber-700 dark:text-amber-300">
+                        <span className="font-semibold text-ql-warning">
                           -{alert.shortfallQty} {alert.unit}
                         </span>
                       ) : (
-                        <span className="text-ql-muted">0.0000</span>
+                        <span className="text-ql-ink-muted">0.0000</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-ql-ink">
+                    <td className="text-right ql-num text-ql-ink">
                       ৳{alert.totalValueBdt}
                     </td>
-                    <td className="py-2.5 pl-3 text-right">
+                    <td className="text-right">
                       <div className="inline-flex items-center gap-2">
                         {alert.belowReorder ? (
                           <span className="ql-badge ql-badge-warning">{L('Reorder', 'রিঅর্ডার')}</span>
@@ -303,14 +307,14 @@ export function StockCountPanel({
                                 type="button"
                                 disabled={savingReorder}
                                 onClick={() => void handleSaveReorder(alert.itemId)}
-                                className="ql-btn-primary min-h-7 px-2.5 text-[11px]"
+                                className="ql-btn ql-btn-primary min-h-9 px-3 text-xs"
                               >
                                 {L('Save', 'সংরক্ষণ')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingReorderItemId(null)}
-                                className="ql-btn-secondary min-h-7 px-2 text-[11px]"
+                                className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-xs"
                               >
                                 {L('Cancel', 'বাতিল')}
                               </button>
@@ -322,7 +326,7 @@ export function StockCountPanel({
                                 setEditingReorderItemId(alert.itemId);
                                 setReorderDraft(alert.reorderLevelQty);
                               }}
-                              className="ql-btn-secondary min-h-7 px-2 text-[11px]"
+                              className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-xs"
                             >
                               {L('Set threshold', 'সীমা নির্ধারণ')}
                             </button>
@@ -335,26 +339,26 @@ export function StockCountPanel({
               })}
               {alerts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-ql-muted">
+                  <td colSpan={6} className="py-6 text-center text-ql-ink-muted">
                     {L('No active stock items found.', 'কোনো সক্রিয় স্টক আইটেম পাওয়া যায়নি।')}
                   </td>
                 </tr>
               ) : null}
             </tbody>
           </table>
-        </div>
+        </DataTableContainer>
       </section>
 
       {/* Physical Stock Count Reconciliation Worksheet */}
-      <section className="ql-card space-y-4">
+      <section className="ql-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ql-border pb-3">
           <div className="flex items-center gap-2.5">
-            <Scale size={18} className="text-ql-brand" />
+            <Scale size={18} aria-hidden="true" className="text-ql-brand" />
             <div>
               <h2 className="text-base font-bold text-ql-ink">
                 {L('Physical stock count & variance reconciliation', 'ভৌত স্টক গণনা ও পার্থক্য সমন্বয়')}
               </h2>
-              <p className="text-xs text-ql-muted">
+              <p className="text-xs text-ql-ink-muted">
                 {L(
                   'Enter physical count quantities to automatically compute system variance, adjust stock balances, and post balanced GL entries.',
                   'ভৌত গণনার পরিমাণ লিখুন; সিস্টেম স্বয়ংক্রিয়ভাবে পার্থক্য নির্ণয় করে স্টক ব্যালেন্স ও জিএল সমন্বয় পোস্ট করবে।',
@@ -365,9 +369,9 @@ export function StockCountPanel({
           <button
             type="button"
             onClick={handlePopulateAllWarehouseItems}
-            className="ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 text-xs"
+            className="ql-btn ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 text-xs"
           >
-            <ClipboardList size={14} />
+            <ClipboardList size={14} aria-hidden="true" />
             {L('Load all stock items', 'সকল স্টক আইটেম লোড করুন')}
           </button>
         </div>
@@ -426,19 +430,22 @@ export function StockCountPanel({
             </label>
           </div>
 
-          <div className="overflow-x-auto">
+          <DataTableContainer>
             <table className="ql-table w-full text-left text-xs">
+              <caption className="sr-only">
+                {L('Physical stock count reconciliation lines', 'ভৌত স্টক গণনা সমন্বয় সারি')}
+              </caption>
               <thead>
-                <tr className="border-b border-ql-border text-[11px] uppercase tracking-wider text-ql-muted">
-                  <th className="py-2 pr-2">{L('Item', 'আইটেম')}</th>
-                  <th className="py-2 px-2 text-right">{L('System book qty', 'সিস্টেম পরিমাণ')}</th>
-                  <th className="py-2 px-2 text-right">{L('Physical counted qty', 'ভৌত গণনাকৃত পরিমাণ')}</th>
-                  <th className="py-2 px-2 text-right">{L('Variance qty', 'পার্থক্য')}</th>
-                  <th className="py-2 px-2 text-right">{L('Fallback unit cost (BDT)', 'একক মূল্য (যদি শূন্য স্টক)')}</th>
-                  <th className="py-2 pl-2 text-right">{L('Remove', 'মুছুন')}</th>
+                <tr>
+                  <th scope="col">{L('Item', 'আইটেম')}</th>
+                  <th scope="col" className="text-right">{L('System book qty', 'সিস্টেম পরিমাণ')}</th>
+                  <th scope="col" className="text-right">{L('Physical counted qty', 'ভৌত গণনাকৃত পরিমাণ')}</th>
+                  <th scope="col" className="text-right">{L('Variance qty', 'পার্থক্য')}</th>
+                  <th scope="col" className="text-right">{L('Fallback unit cost (BDT)', 'একক মূল্য (যদি শূন্য স্টক)')}</th>
+                  <th scope="col" className="text-right">{L('Remove', 'মুছুন')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ql-border">
+              <tbody>
                 {lines.map((line, index) => {
                   const sys = systemQtyFor(line.itemId);
                   const sysNum = Number.parseFloat(sys.qty) || 0;
@@ -446,9 +453,10 @@ export function StockCountPanel({
                   const diffNum = countedNum - sysNum;
                   return (
                     <tr key={index}>
-                      <td className="py-2 pr-2">
+                      <td>
                         <select
                           required
+                          aria-label={L(`Stock item row ${index + 1}`, `স্টক আইটেম সারি ${index + 1}`)}
                           value={line.itemId}
                           onChange={(e) => {
                             const nextId = e.target.value;
@@ -469,39 +477,41 @@ export function StockCountPanel({
                           ))}
                         </select>
                       </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums text-ql-muted">
+                      <td className="text-right ql-num text-ql-ink-muted">
                         {sys.qty}
                       </td>
-                      <td className="py-2 px-2 text-right">
+                      <td className="text-right">
                         <input
                           type="text"
                           required
+                          aria-label={L(`Physical counted quantity row ${index + 1}`, `ভৌত গণনাকৃত পরিমাণ সারি ${index + 1}`)}
                           value={line.countedQty}
                           onChange={(e) =>
                             setLines((prev) =>
                               prev.map((entry, i) => (i === index ? { ...entry, countedQty: e.target.value } : entry)),
                             )
                           }
-                          className="ql-input h-9 w-32 text-right font-mono text-xs"
+                          className="ql-input ql-num h-9 w-32 text-right text-xs"
                         />
                       </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold">
+                      <td className="text-right ql-num font-semibold">
                         <span
                           className={
                             diffNum > 0
-                              ? 'text-emerald-700 dark:text-emerald-300'
+                              ? 'text-ql-success'
                               : diffNum < 0
-                                ? 'text-rose-700 dark:text-rose-300'
-                                : 'text-ql-muted'
+                                ? 'text-ql-danger'
+                                : 'text-ql-ink-muted'
                           }
                         >
                           {diffNum > 0 ? '+' : ''}
                           {diffNum.toFixed(4)}
                         </span>
                       </td>
-                      <td className="py-2 px-2 text-right">
+                      <td className="text-right">
                         <input
                           type="text"
+                          aria-label={L(`Fallback unit cost row ${index + 1}`, `একক মূল্য সারি ${index + 1}`)}
                           value={line.unitCostBdt}
                           placeholder={sys.weightedCostBdt}
                           onChange={(e) =>
@@ -509,18 +519,18 @@ export function StockCountPanel({
                               prev.map((entry, i) => (i === index ? { ...entry, unitCostBdt: e.target.value } : entry)),
                             )
                           }
-                          className="ql-input h-9 w-28 text-right font-mono text-xs"
+                          className="ql-input ql-num h-9 w-28 text-right text-xs"
                         />
                       </td>
-                      <td className="py-2 pl-2 text-right">
+                      <td className="text-right">
                         <button
                           type="button"
                           disabled={lines.length <= 1}
                           onClick={() => setLines((prev) => prev.filter((_, i) => i !== index))}
-                          className="ql-btn-secondary inline-flex min-h-8 items-center px-2 text-xs disabled:opacity-40"
+                          className="ql-btn ql-btn-secondary inline-flex min-h-9 min-w-9 items-center justify-center px-2 text-xs disabled:opacity-40"
                           aria-label={L('Remove line', 'সারি মুছুন')}
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={13} aria-hidden="true" />
                         </button>
                       </td>
                     </tr>
@@ -528,7 +538,7 @@ export function StockCountPanel({
                 })}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
@@ -536,18 +546,18 @@ export function StockCountPanel({
               onClick={() =>
                 setLines((prev) => [...prev, { itemId: '', countedQty: '0.0000', unitCostBdt: '' }])
               }
-              className="ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 text-xs"
+              className="ql-btn ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-3 text-xs"
             >
-              <Plus size={14} />
+              <Plus size={14} aria-hidden="true" />
               {L('Add count line', 'সারি যোগ করুন')}
             </button>
 
             <button
               type="submit"
               disabled={!canDispatch || submittingCount}
-              className="ql-btn-primary inline-flex min-h-10 items-center gap-2 px-4 text-xs font-semibold"
+              className="ql-btn ql-btn-primary inline-flex min-h-10 items-center gap-2 px-4 text-xs font-semibold"
             >
-              <Scale size={14} />
+              <Scale size={14} aria-hidden="true" />
               {submittingCount
                 ? L('Reconciling stock count…', 'সমন্বয় করা হচ্ছে…')
                 : L('Post physical count & reconcile GL', 'ভৌত গণনা ও জিএল সমন্বয় পোস্ট করুন')}
@@ -557,53 +567,56 @@ export function StockCountPanel({
       </section>
 
       {/* Historical Stock Count Sessions */}
-      <section className="ql-card space-y-3">
+      <section className="ql-card ql-card-pad space-y-3">
         <h3 className="text-sm font-bold text-ql-ink">
           {L('Posted stock count sessions', 'পোস্টকৃত ভৌত স্টক গণনা সেশন')}
         </h3>
-        <div className="overflow-x-auto">
+        <DataTableContainer>
           <table className="ql-table w-full text-left text-xs">
+            <caption className="sr-only">
+              {L('Posted physical stock count sessions', 'পোস্টকৃত ভৌত স্টক গণনা সেশন তালিকা')}
+            </caption>
             <thead>
-              <tr className="border-b border-ql-border text-[11px] uppercase tracking-wider text-ql-muted">
-                <th className="py-2 pr-3">{L('Count #', 'গণনা নং')}</th>
-                <th className="py-2 px-3">{L('Date', 'তারিখ')}</th>
-                <th className="py-2 px-3">{L('Warehouse', 'গুদাম')}</th>
-                <th className="py-2 px-3 text-right">{L('Lines', 'আইটেম সংখ্যা')}</th>
-                <th className="py-2 px-3 text-right">{L('Surplus (BDT)', 'উদ্বৃত্ত (টাকা)')}</th>
-                <th className="py-2 px-3 text-right">{L('Shortage (BDT)', 'ঘাটতি (টাকা)')}</th>
-                <th className="py-2 pl-3 text-right">{L('Net variance (BDT)', 'নিট পার্থক্য (টাকা)')}</th>
+              <tr>
+                <th scope="col">{L('Count #', 'গণনা নং')}</th>
+                <th scope="col">{L('Date', 'তারিখ')}</th>
+                <th scope="col">{L('Warehouse', 'গুদাম')}</th>
+                <th scope="col" className="text-right">{L('Lines', 'আইটেম সংখ্যা')}</th>
+                <th scope="col" className="text-right">{L('Surplus (BDT)', 'উদ্বৃত্ত (টাকা)')}</th>
+                <th scope="col" className="text-right">{L('Shortage (BDT)', 'ঘাটতি (টাকা)')}</th>
+                <th scope="col" className="text-right">{L('Net variance (BDT)', 'নিট পার্থক্য (টাকা)')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-ql-border">
+            <tbody>
               {sessions.map((s) => (
                 <tr key={s.id}>
-                  <td className="py-2.5 pr-3 font-mono font-semibold text-ql-ink">{s.countNumber}</td>
-                  <td className="py-2.5 px-3 font-mono text-ql-muted">{s.countDate}</td>
-                  <td className="py-2.5 px-3">
+                  <td className="font-mono font-semibold text-ql-ink">{s.countNumber}</td>
+                  <td className="ql-num text-ql-ink-muted">{s.countDate}</td>
+                  <td>
                     {s.warehouseCode} — {s.warehouseName}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{s.lines.length}</td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                  <td className="text-right ql-num">{s.lines.length}</td>
+                  <td className="text-right ql-num text-ql-success">
                     +৳{s.totalSurplusBdt}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-rose-700 dark:text-rose-300">
+                  <td className="text-right ql-num text-ql-danger">
                     -৳{s.totalShortageBdt}
                   </td>
-                  <td className="py-2.5 pl-3 text-right font-mono tabular-nums font-semibold text-ql-ink">
+                  <td className="text-right ql-num font-semibold text-ql-ink">
                     ৳{s.netVarianceBdt}
                   </td>
                 </tr>
               ))}
               {sessions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-ql-muted">
+                  <td colSpan={7} className="py-6 text-center text-ql-ink-muted">
                     {L('No physical stock count sessions recorded yet.', 'এখনও কোনো ভৌত স্টক গণনা রেকর্ড করা হয়নি।')}
                   </td>
                 </tr>
               ) : null}
             </tbody>
           </table>
-        </div>
+        </DataTableContainer>
       </section>
     </div>
   );

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { Columns3, Save, Trash2 } from 'lucide-react';
+import { Dialog } from '../../components/ui/Dialog';
 import { usePreferences } from '../../preferences/AppPreferences';
 
 export interface SavedTableView {
@@ -49,27 +50,44 @@ export function SavedViews({
 }) {
   const { locale } = usePreferences();
   const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
+  const viewNameInputId = useId();
   const [views, setViews] = useState<SavedTableView[]>([]);
   const [selected, setSelected] = useState('');
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [viewName, setViewName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
 
   useEffect(() => {
     setViews(loadSavedViews(storageKey));
   }, [storageKey]);
 
-  const saveCurrent = () => {
-    const name = window.prompt(L('Name this view', 'এই ভিউয়ের নাম দিন'));
-    if (!name || !name.trim()) return;
+  const openSaveDialog = () => {
+    setViewName('');
+    setNameError(null);
+    setSaveDialogOpen(true);
+  };
+
+  const handleSaveView = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = viewName.trim();
+    if (!trimmed) {
+      setNameError(L('Enter a name for this view.', 'এই ভিউয়ের জন্য একটি নাম লিখুন।'));
+      return;
+    }
     const next: SavedTableView[] = [
       ...views,
       {
         id: `view-${Date.now().toString(36)}`,
-        name: name.trim().slice(0, 60),
+        name: trimmed.slice(0, 60),
         state: currentState,
       },
     ].slice(-20);
     setViews(next);
     persistSavedViews(storageKey, next);
     setSelected(next[next.length - 1]?.id ?? '');
+    setSaveDialogOpen(false);
+    setViewName('');
+    setNameError(null);
   };
 
   const removeSelected = () => {
@@ -100,8 +118,8 @@ export function SavedViews({
           ))}
         </select>
       </label>
-      <button type="button" onClick={saveCurrent} className="ql-btn ql-btn-secondary ql-btn-sm">
-        <Save size={14} aria-hidden /> {L('Save view', 'ভিউ সংরক্ষণ')}
+      <button type="button" onClick={openSaveDialog} className="ql-btn ql-btn-secondary ql-btn-sm">
+        <Save size={14} aria-hidden="true" /> {L('Save view', 'ভিউ সংরক্ষণ')}
       </button>
       {selected ? (
         <button
@@ -110,9 +128,62 @@ export function SavedViews({
           className="ql-btn ql-btn-secondary ql-btn-sm"
           aria-label={L('Delete selected view', 'নির্বাচিত ভিউ মুছুন')}
         >
-          <Trash2 size={14} aria-hidden />
+          <Trash2 size={14} aria-hidden="true" />
         </button>
       ) : null}
+
+      <Dialog
+        open={saveDialogOpen}
+        onClose={() => setSaveDialogOpen(false)}
+        title={L('Save table view', 'টেবিল ভিউ সংরক্ষণ')}
+        description={L('Store the active filters so you can return to them in one click.', 'এক ক্লিকে ফিরে আসতে বর্তমান ফিল্টারগুলো সংরক্ষণ করুন।')}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setSaveDialogOpen(false)}
+              className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+            >
+              {L('Cancel', 'বাতিল')}
+            </button>
+            <button
+              type="submit"
+              form="save-table-view-form"
+              className="ql-btn ql-btn-primary min-h-10 text-[13px]"
+            >
+              {L('Save view', 'ভিউ সংরক্ষণ')}
+            </button>
+          </>
+        }
+      >
+        <form id="save-table-view-form" onSubmit={handleSaveView} className="space-y-3">
+          <div>
+            <label htmlFor={viewNameInputId} className="mb-1.5 block text-[13px] font-semibold text-ql-ink">
+              {L('Name this view', 'এই ভিউয়ের নাম দিন')}
+            </label>
+            <input
+              id={viewNameInputId}
+              type="text"
+              maxLength={60}
+              value={viewName}
+              onChange={(event) => {
+                setViewName(event.target.value);
+                if (nameError) setNameError(null);
+              }}
+              placeholder={L('e.g. Open posted invoices', 'যেমন: বকেয়া পোস্টকৃত চালান')}
+              className="ql-input min-h-11 w-full text-[14px]"
+              aria-invalid={nameError ? true : undefined}
+              aria-describedby={nameError ? `${viewNameInputId}-error` : undefined}
+            />
+            {nameError ? (
+              <p id={`${viewNameInputId}-error`} role="alert" className="ql-field-error mt-1.5">
+                {nameError}
+              </p>
+            ) : null}
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }

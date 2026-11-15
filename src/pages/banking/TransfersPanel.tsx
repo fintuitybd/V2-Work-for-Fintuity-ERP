@@ -3,7 +3,10 @@ import { ArrowRightLeft, Loader2, Plus, RefreshCw, RotateCcw } from 'lucide-reac
 import type { BankAccount } from '../../setup/api';
 import type { BankTransfer } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
+import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, newKey, statusChip, todayIso } from './bankingUi';
@@ -23,7 +26,8 @@ export function TransfersPanel({
   refreshKey: number;
   onChanged: () => void;
 }) {
-  const { money } = usePreferences();
+  const { locale, money } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [transfers, setTransfers] = useState<BankTransfer[]>([]);
   const [fromBankAccountId, setFromBankAccountId] = useState('');
   const [toBankAccountId, setToBankAccountId] = useState('');
@@ -34,6 +38,8 @@ export function TransfersPanel({
   const [reversalReason, setReversalReason] = useState('');
   const [reversalDate, setReversalDate] = useState(todayIso());
   const [reversingId, setReversingId] = useState<string | null>(null);
+  const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
+  const [confirmReverseTarget, setConfirmReverseTarget] = useState<BankTransfer | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,22 +70,20 @@ export function TransfersPanel({
     void load();
   }, [load, refreshKey]);
 
-  const create = async (): Promise<void> => {
+  const requestCreate = (): void => {
     if (!fromBankAccountId || !toBankAccountId || fromBankAccountId === toBankAccountId) {
-      setError('Choose two different bank, MFS or cash accounts.');
+      setError(L('Choose two different bank, MFS or cash accounts.', 'দুটি ভিন্ন ব্যাংক, এমএফএস বা নগদ হিসাব নির্বাচন করুন।'));
       return;
     }
     if (!amount || !reference.trim()) {
-      setError('Enter the amount and a transfer reference.');
+      setError(L('Enter the amount and a transfer reference.', 'পরিমাণ এবং স্থানান্তর রেফারেন্স লিখুন।'));
       return;
     }
-    if (
-      !window.confirm(
-        `Post the bank transfer of ${amount} BDT?\n\nOne balanced journal will move the funds between the two GL accounts. The transfer is audited and can only be corrected by a linked reversal.`,
-      )
-    ) {
-      return;
-    }
+    setError(null);
+    setConfirmCreateOpen(true);
+  };
+
+  const confirmCreate = async (): Promise<void> => {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -96,7 +100,13 @@ export function TransfersPanel({
         },
         newKey('bank-transfer'),
       );
-      setNotice(`Transfer ${response.transfer.transferNumber} posted as journal ${response.transfer.journalNumber ?? ''}.`);
+      setConfirmCreateOpen(false);
+      setNotice(
+        L(
+          `Transfer ${response.transfer.transferNumber} posted as journal ${response.transfer.journalNumber ?? ''}.`,
+          `স্থানান্তর ${response.transfer.transferNumber} জার্নাল ${response.transfer.journalNumber ?? ''} হিসেবে পোস্ট হয়েছে।`,
+        ),
+      );
       setAmount('');
       setReference('');
       setNarration('');
@@ -109,29 +119,34 @@ export function TransfersPanel({
     }
   };
 
-  const reverse = async (transfer: BankTransfer): Promise<void> => {
+  const requestReverse = (transfer: BankTransfer): void => {
     if (reversalReason.trim().length < 3) {
-      setError('Enter a reversal reason of at least 3 characters.');
+      setError(L('Enter a reversal reason of at least 3 characters.', 'অন্তত ৩ অক্ষরের রিভার্সাল কারণ লিখুন।'));
       return;
     }
-    if (
-      !window.confirm(
-        `Reverse transfer ${transfer.transferNumber}?\n\nA linked reversing journal will be posted while keeping the original transfer and journal clearly recorded in history. Transfers can be reversed only once.`,
-      )
-    ) {
-      return;
-    }
+    setError(null);
+    setConfirmReverseTarget(transfer);
+  };
+
+  const confirmReverse = async (): Promise<void> => {
+    if (!confirmReverseTarget) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const response = await bankingApi.reverseTransfer(
         companyId,
-        transfer.id,
+        confirmReverseTarget.id,
         reversalDate,
         reversalReason.trim(),
       );
-      setNotice(`Transfer ${response.transfer.transferNumber} reversed by journal ${response.transfer.reversalJournalNumber ?? ''}.`);
+      setConfirmReverseTarget(null);
+      setNotice(
+        L(
+          `Transfer ${response.transfer.transferNumber} reversed by journal ${response.transfer.reversalJournalNumber ?? ''}.`,
+          `স্থানান্তর ${response.transfer.transferNumber} জার্নাল ${response.transfer.reversalJournalNumber ?? ''} দ্বারা রিভার্স হয়েছে।`,
+        ),
+      );
       setReversingId(null);
       setReversalReason('');
       await load();
@@ -145,135 +160,199 @@ export function TransfersPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card p-4 sm:p-5">
+      <section className="ql-card ql-card-pad">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="ql-kicker">Internal treasury movement</p>
-            <h2 className="mt-1 text-[20px] font-semibold text-ink-900">Transfer between accounts</h2>
-            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
-              Each transfer posts a balanced journal entry—debiting the destination account and crediting the source
-              account—with duplicate-submission protection and a full record. Need to fix an entry? Use a linked reversal.
+            <h2 className="text-[20px] font-semibold text-ql-ink">
+              {L('Transfer between accounts', 'হিসাবগুলোর মধ্যে স্থানান্তর')}
+            </h2>
+            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
+              {L(
+                'Each transfer posts a balanced journal entry—debiting the destination account and crediting the source account—with duplicate-submission protection and a full record. Need to fix an entry? Use a linked reversal.',
+                'প্রতিটি স্থানান্তর একটি সুষম জার্নাল এন্ট্রি পোস্ট করে—গন্তব্য হিসাব ডেবিট এবং উৎস হিসাব ক্রেডিট করে—যেখানে ডুপ্লিকেট সুরক্ষা ও পূর্ণ অডিট রেকর্ড থাকে। ভুল হলে সংযুক্ত রিভার্সাল ব্যবহার করুন।',
+              )}
             </p>
           </div>
           <button type="button" onClick={() => void load()} disabled={loading} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-            {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} Refresh
+            {loading ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={15} aria-hidden="true" />}{' '}
+            {L('Refresh', 'রিফ্রেশ')}
           </button>
         </div>
         {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <Field label="From account" required>
+          <Field label={L('From account', 'উৎস হিসাব')} required>
             <select className={INPUT_CLASS} value={fromBankAccountId} onChange={(event) => setFromBankAccountId(event.target.value)}>
-              <option value="">Choose account</option>
+              <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
               {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind)}</option>
+                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
               ))}
             </select>
           </Field>
-          <Field label="To account" required>
+          <Field label={L('To account', 'গন্তব্য হিসাব')} required>
             <select className={INPUT_CLASS} value={toBankAccountId} onChange={(event) => setToBankAccountId(event.target.value)}>
-              <option value="">Choose account</option>
+              <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
               {activeBanks.map((bank) => (
-                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind)}</option>
+                <option key={bank.id} value={bank.id}>{bank.name} · {humanizeEnumLabel(bank.kind, locale)}</option>
               ))}
             </select>
           </Field>
-          <Field label="Date" required>
-            <input className={INPUT_CLASS} type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} />
+          <Field label={L('Date', 'তারিখ')} required>
+            <input className={`${INPUT_CLASS} ql-num`} type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} />
           </Field>
-          <Field label="Amount (BDT)" required>
-            <input className={INPUT_CLASS} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
+          <Field label={L('Amount (BDT)', 'পরিমাণ (টাকা)')} required>
+            <input className={`${INPUT_CLASS} ql-num`} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
           </Field>
-          <Field label="Reference" required>
+          <Field label={L('Reference', 'রেফারেন্স')} required>
             <input className={INPUT_CLASS} value={reference} onChange={(event) => setReference(event.target.value)} maxLength={200} />
           </Field>
-          <Field label="Narration">
+          <Field label={L('Narration', 'বিবরণ')}>
             <input className={INPUT_CLASS} value={narration} onChange={(event) => setNarration(event.target.value)} maxLength={500} />
           </Field>
           <div className="self-end xl:col-span-2">
-            <button type="button" onClick={() => void create()} disabled={busy || !canPost} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />} Post transfer
+            <button type="button" onClick={requestCreate} disabled={busy || !canPost} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
+              {busy ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <Plus size={15} aria-hidden="true" />}{' '}
+              {L('Post transfer', 'স্থানান্তর পোস্ট করুন')}
             </button>
           </div>
         </div>
-        {!canPost ? <p className="mt-2 text-[12px] text-ink-400">Your role cannot post transfers.</p> : null}
+        {!canPost ? (
+          <p className="mt-2 text-xs text-ql-ink-muted">
+            {L('Your role cannot post transfers.', 'আপনার ভূমিকার স্থানান্তর পোস্ট করার অনুমতি নেই।')}
+          </p>
+        ) : null}
       </section>
 
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><ArrowRightLeft size={13} /> Transfer register</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">Posted and reversed transfers</h2>
+            <h2 className="flex items-center gap-2 text-[18px] font-semibold text-ql-ink">
+              <ArrowRightLeft size={16} aria-hidden="true" className="text-ql-ink-muted" />
+              {L('Posted and reversed transfers', 'পোস্টকৃত ও রিভার্সকৃত স্থানান্তর')}
+            </h2>
           </div>
-          <span className="ql-badge ql-badge-neutral">{transfers.length} transfer(s)</span>
+          <span className="ql-badge ql-badge-neutral ql-num">{transfers.length} {L('transfer(s)', 'টি স্থানান্তর')}</span>
         </div>
         {transfers.length === 0 ? (
-          <p className="px-4 py-6 text-[13px] text-ink-500">No bank transfer has been posted.</p>
+          <p className="px-4 py-6 text-[13px] text-ql-ink-muted">
+            {L('No bank transfer has been posted.', 'এখনো কোনো ব্যাংক স্থানান্তর পোস্ট করা হয়নি।')}
+          </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-[12px]">
-              <caption className="sr-only">Bank transfer register</caption>
-              <thead className="bg-surface-2/60 text-ink-500">
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[980px] text-left text-xs">
+              <caption className="sr-only">{L('Bank transfer register', 'ব্যাংক স্থানান্তর তালিকা')}</caption>
+              <thead>
                 <tr>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Transfer</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">From → to</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Date</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-semibold">Amount</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Journal</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-semibold">Action</th>
+                  <th scope="col">{L('Transfer', 'স্থানান্তর')}</th>
+                  <th scope="col">{L('From → to', 'উৎস → গন্তব্য')}</th>
+                  <th scope="col">{L('Date', 'তারিখ')}</th>
+                  <th scope="col" className="text-right">{L('Amount', 'পরিমাণ')}</th>
+                  <th scope="col">{L('Journal', 'জার্নাল')}</th>
+                  <th scope="col">{L('Status', 'অবস্থা')}</th>
+                  <th scope="col" className="text-right">{L('Action', 'পদক্ষেপ')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60">
+              <tbody>
                 {transfers.map((transfer) => (
-                  <tr key={transfer.id} className={transfer.status === 'REVERSED' ? 'bg-surface-2/30 text-ink-500' : ''}>
-                    <td className="px-3 py-2.5">
-                      <span className="font-mono font-semibold text-ink-900">{transfer.transferNumber}</span>
-                      <span className="mt-0.5 block text-ink-500">{transfer.reference}</span>
+                  <tr key={transfer.id} className={transfer.status === 'REVERSED' ? 'bg-ql-surface-2/40 text-ql-ink-muted' : ''}>
+                    <td>
+                      <span className="font-mono font-semibold text-ql-ink">{transfer.transferNumber}</span>
+                      <span className="mt-0.5 block text-ql-ink-muted">{transfer.reference}</span>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td>
                       {transfer.fromBankAccountName} → {transfer.toBankAccountName}
                     </td>
-                    <td className="px-3 py-2.5">{formatDate(transfer.transferDate)}</td>
-                    <td className="font-money px-3 py-2.5 text-right font-semibold text-ink-900">{money(BigInt(transfer.amountPoisha))}</td>
-                    <td className="px-3 py-2.5">
+                    <td className="ql-num">{formatDate(transfer.transferDate)}</td>
+                    <td className="ql-num text-right font-semibold text-ql-ink">{money(BigInt(transfer.amountPoisha))}</td>
+                    <td>
                       <span className="font-mono">{transfer.journalNumber ?? transfer.journalId.slice(0, 8)}</span>
                       {transfer.reversalJournalNumber ? (
-                        <span className="mt-0.5 block text-rose-700">reversed by {transfer.reversalJournalNumber}</span>
+                        <span className="mt-0.5 block text-ql-danger">
+                          {L('reversed by', 'রিভার্স করেছে')} <span className="font-mono">{transfer.reversalJournalNumber}</span>
+                        </span>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2.5">{statusChip(transfer.status)}</td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td>{statusChip(transfer.status, locale)}</td>
+                    <td className="text-right">
                       {transfer.status === 'POSTED' && canReverse ? (
                         reversingId === transfer.id ? (
                           <div className="ml-auto grid max-w-[260px] gap-2 text-left">
-                            <input className={INPUT_CLASS} type="date" value={reversalDate} onChange={(event) => setReversalDate(event.target.value)} />
-                            <input className={INPUT_CLASS} value={reversalReason} onChange={(event) => setReversalReason(event.target.value)} placeholder="Reversal reason" maxLength={500} />
+                            <input
+                              className={`${INPUT_CLASS} ql-num`}
+                              type="date"
+                              aria-label={L('Reversal date', 'রিভার্সালের তারিখ')}
+                              value={reversalDate}
+                              onChange={(event) => setReversalDate(event.target.value)}
+                            />
+                            <input
+                              className={INPUT_CLASS}
+                              aria-label={L('Reversal reason', 'রিভার্সালের কারণ')}
+                              value={reversalReason}
+                              onChange={(event) => setReversalReason(event.target.value)}
+                              placeholder={L('Reversal reason', 'রিভার্সালের কারণ')}
+                              maxLength={500}
+                            />
                             <div className="flex gap-2">
-                              <button type="button" onClick={() => void reverse(transfer)} disabled={busy} className="ql-btn ql-btn-primary min-h-9 flex-1 text-[12px]">
-                                <RotateCcw size={13} /> Reverse
+                              <button type="button" onClick={() => requestReverse(transfer)} disabled={busy} className="ql-btn ql-btn-primary min-h-9 flex-1 text-xs">
+                                <RotateCcw size={13} aria-hidden="true" /> {L('Reverse', 'রিভার্স')}
                               </button>
-                              <button type="button" onClick={() => setReversingId(null)} className="ql-btn ql-btn-secondary min-h-9 text-[12px]">
-                                Cancel
+                              <button type="button" onClick={() => setReversingId(null)} className="ql-btn ql-btn-secondary min-h-9 text-xs">
+                                {L('Cancel', 'বাতিল')}
                               </button>
                             </div>
                           </div>
                         ) : (
-                          <button type="button" onClick={() => setReversingId(transfer.id)} className="ql-btn ql-btn-secondary min-h-9 text-[12px]">
-                            <RotateCcw size={13} /> Reverse
+                          <button type="button" onClick={() => setReversingId(transfer.id)} className="ql-btn ql-btn-secondary min-h-9 text-xs">
+                            <RotateCcw size={13} aria-hidden="true" /> {L('Reverse', 'রিভার্স')}
                           </button>
                         )
                       ) : (
-                        <span className="text-ink-400">{transfer.status === 'REVERSED' ? 'Reversed' : 'Read-only'}</span>
+                        <span className="text-ql-ink-muted">
+                          {transfer.status === 'REVERSED' ? L('Reversed', 'রিভার্সকৃত') : L('Read-only', 'কেবল পঠনযোগ্য')}
+                        </span>
                       )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmCreateOpen}
+        onClose={() => setConfirmCreateOpen(false)}
+        onConfirm={() => void confirmCreate()}
+        locale={locale}
+        loading={busy}
+        tone="brand"
+        title={L('Post bank transfer?', 'ব্যাংক স্থানান্তর পোস্ট করবেন?')}
+        description={L(
+          `Post the bank transfer of ${amount} BDT? One balanced journal will move the funds between the two GL accounts. The transfer is audited and can only be corrected by a linked reversal.`,
+          `${amount} টাকার ব্যাংক স্থানান্তর পোস্ট করবেন? দুটি জিএল হিসাবের মধ্যে তহবিল স্থানান্তরের জন্য একটি সুষম জার্নাল তৈরি হবে। পরবর্তীতে সংশোধনের জন্য কেবল সংযুক্ত রিভার্সাল ব্যবহার করা যাবে।`,
+        )}
+        confirmLabel={L('Post transfer', 'পোস্ট করুন')}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmReverseTarget)}
+        onClose={() => setConfirmReverseTarget(null)}
+        onConfirm={() => void confirmReverse()}
+        locale={locale}
+        loading={busy}
+        tone="danger"
+        title={L('Reverse bank transfer?', 'ব্যাংক স্থানান্তর রিভার্স করবেন?')}
+        description={
+          confirmReverseTarget
+            ? L(
+                `Reverse transfer ${confirmReverseTarget.transferNumber}? A linked reversing journal will be posted while keeping the original transfer and journal clearly recorded in history. Transfers can be reversed only once.`,
+                `স্থানান্তর ${confirmReverseTarget.transferNumber} রিভার্স করবেন? মূল স্থানান্তর ও জার্নাল ইতিহাসে রেখে একটি সংযুক্ত রিভার্সিং জার্নাল পোস্ট করা হবে।`,
+              )
+            : undefined
+        }
+        confirmLabel={L('Reverse transfer', 'রিভার্স করুন')}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ClipboardCheck, Factory, History, PackageSearch, Scale, Sparkles, Warehouse } from 'lucide-react';
+import { ArrowRight, ClipboardCheck, Factory, History, PackageSearch, Scale, Warehouse } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
@@ -84,7 +84,6 @@ export default function InventoryPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Inventory & Manufacturing', 'ইনভেন্টরি ও উৎপাদন')}
         title={L('Stock, valuation and GL proof', 'স্টক, মূল্যায়ন ও জিএল প্রমাণ')}
         description={L(
           'Every stock receipt, dispatch, and manufacturing batch stays paired with its accounting journal so quantities and ledger balances always agree. Stock levels stay protected against accidental negative balances unless an authorized controller logs an exception.',
@@ -99,10 +98,10 @@ export default function InventoryPage() {
       />
 
       {tab !== 'MUSHAK43' ? (
-        <div className="ql-apple-card flex flex-wrap items-center justify-between gap-4 p-4">
+        <div className="ql-card ql-card-pad flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-[260px] flex-1 items-start gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ql-brand/10 text-ql-brand">
-              <Sparkles size={18} aria-hidden />
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
+              <Factory size={18} aria-hidden="true" />
             </div>
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -140,9 +139,9 @@ export default function InventoryPage() {
             onClick={() => setTab('MUSHAK43')}
             className="ql-btn ql-btn-secondary inline-flex shrink-0 items-center gap-1.5"
           >
-            <Factory size={14} aria-hidden />
-            {L('Open Mushak 4.3 Studio', 'মূসক ৪.৩ স্টুডিও খুলুন')}
-            <ArrowRight size={13} aria-hidden />
+            <Factory size={14} aria-hidden="true" />
+            {L('Open Mushak 4.3 Workspace', 'মূসক ৪.৩ কর্মক্ষেত্র খুলুন')}
+            <ArrowRight size={13} aria-hidden="true" />
           </button>
         </div>
       ) : null}
@@ -162,7 +161,7 @@ export default function InventoryPage() {
                 active ? 'border-ql-brand bg-ql-brand text-ql-brand-ink' : 'border-ql-border bg-ql-surface text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted'
               }`}
             >
-              <Icon size={15} aria-hidden />
+              <Icon size={15} aria-hidden="true" />
               {L(entry.en, entry.bn)}
             </button>
           );
@@ -170,7 +169,11 @@ export default function InventoryPage() {
       </nav>
 
       {error ? <ErrorBanner message={error} /> : null}
-      {loadingRefs && refs.items.length === 0 ? <Notice message={L('Loading master data…', 'মাস্টার ডেটা লোড হচ্ছে…')} tone="info" /> : null}
+      {loadingRefs && refs.items.length === 0 ? (
+        <div className="space-y-2" aria-busy="true" aria-label={L('Loading master data…', 'মাস্টার ডেটা লোড হচ্ছে…')}>
+          <div className="ql-skeleton h-10 w-full" />
+        </div>
+      ) : null}
 
       {tab === 'LEDGER' ? (
         <StockLedgerPanel companyId={companyId} refs={refs} canDispatch={canDispatch} canOverride={canOverride} refreshKey={refreshKey} onChanged={onChanged} />
@@ -186,7 +189,7 @@ export default function InventoryPage() {
         />
       ) : null}
       {tab === 'MUSHAK43' ? (
-        <Suspense fallback={<RouteLoading label="Loading Mushak 4.3 Studio..." />}>
+        <Suspense fallback={<RouteLoading label={L('Loading Mushak 4.3 Workspace…', 'মূসক ৪.৩ কর্মক্ষেত্র লোড হচ্ছে…')} />}>
           <Mushak43Page
             companyId={companyId}
             refs={refs}

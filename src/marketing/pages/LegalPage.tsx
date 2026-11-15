@@ -15,8 +15,7 @@ export default function LegalPage() {
   return (
     <div className="mkt-container mkt-section">
       <div className="mkt-prose">
-        <p className="ql-eyebrow">{t(l('Legal and privacy', 'আইন ও গোপনীয়তা'))}</p>
-        <h1 className="mkt-h1 mt-4 text-ql-ink">
+        <h1 className="mkt-h1 text-ql-ink">
           {t(l('The current notice, stated plainly.', 'বর্তমান বিজ্ঞপ্তি, স্পষ্ট ভাষায়।'))}
         </h1>
 

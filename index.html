@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#002D60" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#F8FAF9" />
     <meta name="robots" content="index,follow" />
     <meta
       name="description"
@@ -38,13 +38,6 @@
     <link rel="icon" type="image/svg+xml" href="/brand/fintuity-favicon.svg" />
     <link rel="apple-touch-icon" href="/brand/fintuity-favicon.svg" />
     <link rel="preload" href="/brand/fintuity-logo.svg" as="image" type="image/svg+xml" />
-    <link
-      rel="preload"
-      href="/fonts/inter-latin-400-700.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
 
     <script type="application/ld+json">
       {
@@ -80,9 +73,10 @@
 
     <script>
       // Paint the saved theme before React mounts so a dark-room user never sees a light flash.
-      // Marketing stays on warm paper regardless of the authenticated app preference.
+      // Marketing stays on paper-light regardless of the authenticated app preference.
       (function () {
         try {
+          var root = document.documentElement;
           var path = window.location.pathname;
           var appPath =
             path.indexOf('/app') === 0 ||
@@ -93,25 +87,43 @@
             path.indexOf('/verify-email') === 0 ||
             path.indexOf('/session-expired') === 0 ||
             path.indexOf('/design') === 0;
-          if (!appPath) return;
+          if (!appPath) {
+            root.dataset.theme = 'light';
+            root.style.colorScheme = 'light';
+            return;
+          }
           var requested = new URLSearchParams(window.location.search).get('theme');
           var theme = requested ? requested.toUpperCase() : null;
           if (!theme) {
-            var preferences = window.localStorage.getItem('ledgervault.v2.preferences');
+            var preferences = window.localStorage.getItem('fintuity.v2.preferences');
             if (preferences) {
               var parsedPreferences = JSON.parse(preferences);
               theme = parsedPreferences && parsedPreferences.theme;
             }
           }
           if (!theme) {
-            var raw = window.localStorage.getItem('ledgervault.v2.vault');
+            var raw = window.localStorage.getItem('fintuity.v2.vault');
             if (raw) {
               var parsed = JSON.parse(raw);
               theme = parsed && parsed.state && parsed.state.theme;
             }
           }
-          if (theme === 'DARK') document.documentElement.classList.add('dark');
-          else if (theme === 'CONTRAST') document.documentElement.classList.add('hc');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (theme === 'DARK') {
+            root.classList.add('dark');
+            root.dataset.theme = 'dark';
+            root.style.colorScheme = 'dark';
+            if (meta) meta.setAttribute('content', '#06111B');
+          } else if (theme === 'CONTRAST') {
+            root.classList.add('hc');
+            root.dataset.theme = 'hc';
+            root.style.colorScheme = 'light';
+            if (meta) meta.setAttribute('content', '#FFFFFF');
+          } else {
+            root.dataset.theme = 'light';
+            root.style.colorScheme = 'light';
+            if (meta) meta.setAttribute('content', '#F8FAF9');
+          }
         } catch (error) {
           /* Private mode or a malformed snapshot — the app will apply the preference on mount. */
         }

@@ -6,7 +6,7 @@
 
 import type { ServerPermission } from '../auth/types';
 
-export type NavigationGroupKey = 'OVERVIEW' | 'OPERATIONS' | 'REVENUE' | 'SPEND' | 'CASH' | 'ACCOUNTING' | 'CONTROL' | 'ADMIN';
+export type NavigationGroupKey = 'OPERATIONS' | 'ACCOUNTING' | 'CONTROL' | 'ADMIN';
 
 export type NavigationIcon =
   | 'home'
@@ -79,12 +79,8 @@ export interface NavigationAccess {
 }
 
 export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
-  { key: 'OVERVIEW', labelEn: 'Overview', labelBn: 'সারসংক্ষেপ' },
-  { key: 'OPERATIONS', labelEn: 'Operations', labelBn: 'অপারেশনস' },
-  { key: 'REVENUE', labelEn: 'Sales', labelBn: 'বিক্রয়' },
-  { key: 'SPEND', labelEn: 'Purchases', labelBn: 'ক্রয়' },
-  { key: 'CASH', labelEn: 'Cash & treasury', labelBn: 'নগদ ও কোষাগার' },
-  { key: 'ACCOUNTING', labelEn: 'Accounting', labelBn: 'হিসাবরক্ষণ' },
+  { key: 'OPERATIONS', labelEn: 'Daily operations', labelBn: 'দৈনন্দিন কার্যক্রম' },
+  { key: 'ACCOUNTING', labelEn: 'Cash & accounting', labelBn: 'নগদ ও হিসাবরক্ষণ' },
   { key: 'CONTROL', labelEn: 'Reports & controls', labelBn: 'রিপোর্ট ও নিয়ন্ত্রণ' },
   { key: 'ADMIN', labelEn: 'Administration', labelBn: 'প্রশাসন' },
 ];
@@ -93,7 +89,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
   {
     key: 'HOME',
     path: '/app',
-    group: 'OVERVIEW',
+    group: 'OPERATIONS',
     icon: 'home',
     labelEn: 'Home',
     labelBn: 'হোম',
@@ -115,7 +111,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
   {
     key: 'SALES',
     path: '/app/sales',
-    group: 'REVENUE',
+    group: 'OPERATIONS',
     icon: 'sales',
     labelEn: 'Sales & receivables',
     labelBn: 'বিক্রয় ও প্রাপ্য',
@@ -126,7 +122,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
   {
     key: 'PURCHASES',
     path: '/app/purchases',
-    group: 'SPEND',
+    group: 'OPERATIONS',
     icon: 'purchases',
     labelEn: 'Purchases & payables',
     labelBn: 'ক্রয় ও প্রদেয়',
@@ -137,7 +133,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
   {
     key: 'BANKING',
     path: '/app/banking',
-    group: 'CASH',
+    group: 'ACCOUNTING',
     icon: 'banking',
     labelEn: 'Banking & reconciliation',
     labelBn: 'ব্যাংকিং ও মিলকরণ',
@@ -148,7 +144,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
   {
     key: 'TREASURY',
     path: '/app/treasury',
-    group: 'CASH',
+    group: 'ACCOUNTING',
     icon: 'treasury',
     labelEn: 'Treasury & certificates',
     labelBn: 'কোষাগার ও প্রত্যয়নপত্র',
@@ -170,7 +166,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
   {
     key: 'INVENTORY',
     path: '/app/inventory',
-    group: 'ACCOUNTING',
+    group: 'OPERATIONS',
     icon: 'inventory',
     labelEn: 'Inventory',
     labelBn: 'মজুদ',

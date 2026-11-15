@@ -5,6 +5,7 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod, SetupAccount } from '../../setup/api';
 import { ledgerApi, type JournalDetail, type JournalInput } from '../../ledger/api';
 import { AccountCombobox } from '../../components/ui/AccountCombobox';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { BalanceBeamSvg, poishaToWords } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { dateToday, dateWithin, newIdempotencyKey, parseBdt, poishaToBdtString } from './ledgerUi';
@@ -95,6 +96,7 @@ export function JournalComposer({
     initial ? fromJournal(initial) : [blankLine(), blankLine()],
   );
   const [busy, setBusy] = useState<'SAVE' | 'SUBMIT' | 'POST' | null>(null);
+  const [pendingAction, setPendingAction] = useState<'SUBMIT' | 'POST' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
@@ -295,25 +297,7 @@ export function JournalComposer({
       : (await ledgerApi.createJournal(companyId, input)).journal;
   };
 
-  const run = async (action: 'SAVE' | 'SUBMIT' | 'POST'): Promise<void> => {
-    if (!canPost) return;
-    if (!validateBeforeSend(action !== 'SAVE')) return;
-    if (action === 'SUBMIT' && !window.confirm(
-      L(
-        'Submit this journal for approval? Its content will be locked and cannot be edited.',
-        'এই জার্নালটি অনুমোদনের জন্য জমা দেবেন? এর বিষয়বস্তু লক হয়ে যাবে এবং সম্পাদনা করা যাবে না।',
-      ),
-    )) {
-      return;
-    }
-    if (action === 'POST' && !window.confirm(
-      L(
-        'Post this journal to the ledger? Posted journals cannot be edited or deleted; corrections require a linked reversal.',
-        'এই জার্নালটি লেজারে পোস্ট করবেন? পোস্ট করা জার্নাল সম্পাদনা বা মুছে ফেলা যাবে না; সংশোধনের জন্য লিংকড রিভার্সাল প্রয়োজন।',
-      ),
-    )) {
-      return;
-    }
+  const executeAction = async (action: 'SAVE' | 'SUBMIT' | 'POST'): Promise<void> => {
     setBusy(action);
     try {
       const saved = await save();
@@ -353,17 +337,26 @@ export function JournalComposer({
     }
   };
 
+  const run = async (action: 'SAVE' | 'SUBMIT' | 'POST'): Promise<void> => {
+    if (!canPost) return;
+    if (!validateBeforeSend(action !== 'SAVE')) return;
+    if (action === 'SUBMIT' || action === 'POST') {
+      setPendingAction(action);
+      return;
+    }
+    await executeAction('SAVE');
+  };
+
   return (
     <section className="ql-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{L('General journal', 'সাধারণ জার্নাল')}</p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
+          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
             {initial
               ? L('Edit journal draft', 'জার্নাল খসড়া সম্পাদনা')
               : L('New manual journal', 'নতুন ম্যানুয়াল জার্নাল')}
           </h2>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Save a draft anytime while balancing your entry. Before submitting or posting, ensure the date is in an open period and total debits equal total credits.',
               'কাজ চলাকালীন যেকোনো সময় খসড়া সংরক্ষণ করুন। জমা বা পোস্ট করার আগে নিশ্চিত করুন যে তারিখটি খোলা হিসাবকালে আছে এবং মোট ডেবিট ও ক্রেডিট সমান।',
@@ -462,7 +455,7 @@ export function JournalComposer({
       </div>
 
       <div ref={gridRef} className="mt-5 space-y-2">
-        <div className="hidden gap-2 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-400 md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem]">
+        <div className="hidden gap-2 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-ql-ink-subtle md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem]">
           <span>{L('Account', 'হিসাব')}</span>
           <span>{L('Cost Center / Dept', 'খরচ কেন্দ্র / বিভাগ')}</span>
           <span>{L('Debit (BDT)', 'ডেবিট (টাকা)')}</span>
@@ -470,10 +463,10 @@ export function JournalComposer({
           <span className="sr-only">{L('Remove', 'সরান')}</span>
         </div>
         {lines.map((line, index) => (
-          <div key={line.key} className="rounded-xl border border-line/80 bg-surface-2/30 p-3">
+          <div key={line.key} className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
             <div className="grid gap-2 md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_2.5rem] md:items-start">
               <div className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
+                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
                   {L('Account', 'হিসাব')} {index + 1}
                 </span>
                 <AccountCombobox
@@ -486,7 +479,7 @@ export function JournalComposer({
                 />
               </div>
               <label className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
+                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
                   {L('Cost Center / Dept', 'খরচ কেন্দ্র / বিভাগ')} {index + 1}
                 </span>
                 <input
@@ -500,7 +493,7 @@ export function JournalComposer({
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
+                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
                   {L('Debit', 'ডেবিট')} {index + 1}
                 </span>
                 <input
@@ -509,14 +502,14 @@ export function JournalComposer({
                   value={line.debit}
                   onChange={(event) => setLine(line.key, 'debit', event.target.value)}
                   onKeyDown={(event) => handleCellKeyDown(event, index, 'debit')}
-                  className={INPUT_CLASS}
+                  className={`${INPUT_CLASS} ql-num text-right`}
                   placeholder="0.00"
                   disabled={busy !== null}
                   autoComplete="off"
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[12px] font-semibold text-ink-600 md:sr-only">
+                <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted md:sr-only">
                   {L('Credit', 'ক্রেডিট')} {index + 1}
                 </span>
                 <input
@@ -525,7 +518,7 @@ export function JournalComposer({
                   value={line.credit}
                   onChange={(event) => setLine(line.key, 'credit', event.target.value)}
                   onKeyDown={(event) => handleCellKeyDown(event, index, 'credit')}
-                  className={INPUT_CLASS}
+                  className={`${INPUT_CLASS} ql-num text-right`}
                   placeholder="0.00"
                   disabled={busy !== null}
                   autoComplete="off"
@@ -535,18 +528,18 @@ export function JournalComposer({
                 type="button"
                 onClick={() => removeLine(line.key)}
                 disabled={lines.length <= 2 || busy !== null}
-                className="mt-5 grid h-11 w-11 place-items-center rounded-lg border border-line text-ink-400 transition hover:border-rose-300 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 md:mt-0"
+                className="mt-5 grid h-11 w-11 place-items-center rounded-lg border border-ql-border text-ql-ink-subtle transition hover:border-ql-danger hover:text-ql-danger disabled:cursor-not-allowed disabled:opacity-40 md:mt-0"
                 aria-label={`${L('Remove line', 'লাইন সরান')} ${index + 1}`}
               >
                 <Trash2 size={15} />
               </button>
             </div>
             <details className="mt-2">
-              <summary className="cursor-pointer text-[12px] font-semibold text-brand-bright">
+              <summary className="cursor-pointer text-[12px] font-semibold text-ql-accent">
                 {L('Analysis: party, cost centre, project, memo', 'বিশ্লেষণ: পক্ষ, খরচ কেন্দ্র, প্রকল্প, মেমো')}
               </summary>
               <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="block text-[12px] font-medium text-ink-600">
+                <label className="block text-[12px] font-medium text-ql-ink-muted">
                   {L('Party reference', 'পক্ষের রেফারেন্স')}
                   <input
                     value={line.partyReference}
@@ -556,7 +549,7 @@ export function JournalComposer({
                     disabled={busy !== null}
                   />
                 </label>
-                <label className="block text-[12px] font-medium text-ink-600">
+                <label className="block text-[12px] font-medium text-ql-ink-muted">
                   {L('Party name', 'পক্ষের নাম')}
                   <input
                     value={line.partyName}
@@ -566,7 +559,7 @@ export function JournalComposer({
                     disabled={busy !== null}
                   />
                 </label>
-                <label className="block text-[12px] font-medium text-ink-600">
+                <label className="block text-[12px] font-medium text-ql-ink-muted">
                   {L('Cost centre', 'খরচ কেন্দ্র')}
                   <input
                     value={line.costCenter}
@@ -576,7 +569,7 @@ export function JournalComposer({
                     disabled={busy !== null}
                   />
                 </label>
-                <label className="block text-[12px] font-medium text-ink-600">
+                <label className="block text-[12px] font-medium text-ql-ink-muted">
                   {L('Project', 'প্রকল্প')}
                   <input
                     value={line.projectCode}
@@ -587,7 +580,7 @@ export function JournalComposer({
                   />
                 </label>
               </div>
-              <label className="mt-2 block text-[12px] font-medium text-ink-600">
+              <label className="mt-2 block text-[12px] font-medium text-ql-ink-muted">
                 {L('Line memo', 'লাইনের মেমো')}
                 <input
                   value={line.memo}
@@ -611,9 +604,7 @@ export function JournalComposer({
           title={L('Append a new journal line (Alt+Enter)', 'নতুন জার্নাল লাইন যোগ করুন (Alt+Enter)')}
         >
           <Plus size={14} /> {L('Add line', 'লাইন যোগ করুন')}
-          <kbd className="ml-1 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-500">
-            Alt+Enter
-          </kbd>
+          <kbd className="ql-kbd ml-1">Alt+Enter</kbd>
         </button>
         <button
           type="button"
@@ -623,33 +614,31 @@ export function JournalComposer({
           title={L('Auto-fill the final line to balance Debits and Credits (Alt+B)', 'ডেবিট ও ক্রেডিট সমান করতে শেষ লাইনটি স্বয়ংক্রিয়ভাবে পূরণ করুন (Alt+B)')}
         >
           <Scale size={14} /> {L('Auto-balance last line', 'শেষ লাইন স্বয়ংক্রিয় ব্যালেন্স')}
-          <kbd className="ml-1 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-500">
-            Alt+B
-          </kbd>
+          <kbd className="ql-kbd ml-1">Alt+B</kbd>
         </button>
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <div className="space-y-3 rounded-xl border border-line bg-surface-2/40 p-4 text-[13px]">
+        <div className="space-y-3 rounded-xl border border-ql-border bg-ql-surface-muted p-4 text-[13px]">
           <dl className="grid gap-3 sm:grid-cols-3">
             <div>
-              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Debit total', 'ডেবিট মোট')}</dt>
-              <dd className="mt-1 font-mono text-[16px] font-semibold tabular-nums text-ink-900">{poishaToBdtString(totals.debit)}</dd>
+              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Debit total', 'ডেবিট মোট')}</dt>
+              <dd className="mt-1 ql-num text-[16px] font-semibold text-ql-ink">{poishaToBdtString(totals.debit)}</dd>
             </div>
             <div>
-              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Credit total', 'ক্রেডিট মোট')}</dt>
-              <dd className="mt-1 font-mono text-[16px] font-semibold tabular-nums text-ink-900">{poishaToBdtString(totals.credit)}</dd>
+              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Credit total', 'ক্রেডিট মোট')}</dt>
+              <dd className="mt-1 ql-num text-[16px] font-semibold text-ql-ink">{poishaToBdtString(totals.credit)}</dd>
             </div>
             <div>
-              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ink-400">{L('Difference', 'পার্থক্য')}</dt>
-              <dd className={`mt-1 font-mono text-[16px] font-semibold tabular-nums ${totals.difference === 0n ? 'text-emerald-600' : 'text-rose-600'}`}>
+              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Difference', 'পার্থক্য')}</dt>
+              <dd className={`mt-1 ql-num text-[16px] font-semibold ${totals.difference === 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
                 {poishaToBdtString(totals.difference)}
               </dd>
             </div>
           </dl>
           {totals.debit > 0n ? (
-            <p className="border-t border-line/70 pt-2.5 text-[12px] text-ink-600">
-              <strong className="text-ink-800">{L('Amount in words:', 'কথায় পরিমাণ:')}</strong>{' '}
+            <p className="border-t border-ql-border pt-2.5 text-[12px] text-ql-ink-muted">
+              <strong className="text-ql-ink">{L('Amount in words:', 'কথায় পরিমাণ:')}</strong>{' '}
               {poishaToWords(totals.debit, locale)}
             </p>
           ) : null}
@@ -671,6 +660,38 @@ export function JournalComposer({
           {L('Cancel', 'বাতিল')}
         </button>
       </div>
+
+      <ConfirmDialog
+        open={pendingAction !== null}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={() => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (action) void executeAction(action);
+        }}
+        locale={locale}
+        loading={busy !== null}
+        tone={pendingAction === 'POST' ? 'brand' : 'warning'}
+        title={
+          pendingAction === 'SUBMIT'
+            ? L('Submit journal for approval?', 'অনুমোদনের জন্য জার্নাল জমা দেবেন?')
+            : L('Post journal to ledger?', 'লেজারে জার্নাল পোস্ট করবেন?')
+        }
+        description={
+          pendingAction === 'SUBMIT'
+            ? L(
+                'Submit this journal for approval? Its content will be locked and cannot be edited.',
+                'এই জার্নালটি অনুমোদনের জন্য জমা দেবেন? এর বিষয়বস্তু লক হয়ে যাবে এবং সম্পাদনা করা যাবে না।',
+              )
+            : L(
+                'Post this journal to the ledger? Posted journals cannot be edited or deleted; corrections require a linked reversal.',
+                'এই জার্নালটি লেজারে পোস্ট করবেন? পোস্ট করা জার্নাল সম্পাদনা বা মুছে ফেলা যাবে না; সংশোধনের জন্য লিংকড রিভার্সাল প্রয়োজন।',
+              )
+        }
+        confirmLabel={
+          pendingAction === 'SUBMIT' ? L('Submit', 'জমা দিন') : L('Post to ledger', 'লেজারে পোস্ট')
+        }
+      />
     </section>
   );
 }

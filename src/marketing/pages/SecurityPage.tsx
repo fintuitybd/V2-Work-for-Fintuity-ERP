@@ -78,8 +78,7 @@ export default function SecurityPage() {
 
   return (
     <div className="mkt-container mkt-section">
-      <p className="ql-eyebrow">{t(l('Security and controls', 'নিরাপত্তা ও নিয়ন্ত্রণ'))}</p>
-      <h1 className="mkt-h1 mt-4 max-w-3xl text-ql-ink">
+      <h1 className="mkt-h1 max-w-3xl text-ql-ink">
         {t(l('Specific controls, not vague badges.', 'নির্দিষ্ট নিয়ন্ত্রণ, অস্পষ্ট ব্যাজ নয়।'))}
       </h1>
       <p className="mkt-lead mt-5 max-w-2xl">

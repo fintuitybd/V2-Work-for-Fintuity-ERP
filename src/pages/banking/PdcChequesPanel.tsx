@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, FileCheck2, Loader2, Plus, Send, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, FileCheck2, Plus, Send, ShieldAlert } from 'lucide-react';
 import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { bankingApi, type PdcCheque, type PdcStatus } from '../../banking/api';
 import type { Party } from '../../masters/api';
@@ -191,13 +192,12 @@ export function PdcChequesPanel({
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {canPost ? (
-        <form onSubmit={handleRegister} className="ql-card p-5 space-y-4">
+        <form onSubmit={handleRegister} className="ql-card ql-card-pad space-y-4">
           <div>
-            <p className="ql-kicker">{L('BACPS Clearing & Post-Dated Cheques', 'বিএসিপিএস ক্লিয়ারিং ও পোস্ট-ডেটেড চেক')}</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">
+            <h2 className="text-[18px] font-semibold text-ql-ink">
               {L('Register Inbound or Outbound Cheque Instrument', 'ইনবাউন্ড বা আউটবাউন্ড চেক নিবন্ধন করুন')}
             </h2>
-            <p className="mt-1 text-[13px] text-ink-500">
+            <p className="mt-1 text-[13px] text-ql-ink-muted">
               {L(
                 'Registers the cheque in the clearing subledger and posts the initial AR/AP clearing journal. Settlement to the bank GL occurs only when cleared on or after maturity date.',
                 'ক্লিয়ারিং সাবলেজারে চেক নিবন্ধন করে এবং প্রাথমিক এআর/এপি ক্লিয়ারিং জার্নাল পোস্ট করে। মেয়াদপূর্তির তারিখে বা পরে ক্লিয়ার হলেই কেবল ব্যাংক জিএলে নিষ্পত্তি হয়।',
@@ -224,7 +224,7 @@ export function PdcChequesPanel({
               <input
                 value={chequeNumber}
                 onChange={(e) => setChequeNumber(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} font-mono`}
                 placeholder="e.g. CHQ-884920"
                 required
                 disabled={busy}
@@ -235,7 +235,7 @@ export function PdcChequesPanel({
                 type="date"
                 value={issueOrReceiptDate}
                 onChange={(e) => setIssueOrReceiptDate(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} ql-num`}
                 required
                 disabled={busy}
               />
@@ -245,7 +245,7 @@ export function PdcChequesPanel({
                 type="date"
                 value={chequeDate}
                 onChange={(e) => setChequeDate(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} ql-num`}
                 required
                 disabled={busy}
               />
@@ -271,7 +271,7 @@ export function PdcChequesPanel({
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} ql-num`}
                 placeholder="0.00"
                 required
                 disabled={busy}
@@ -330,7 +330,7 @@ export function PdcChequesPanel({
               <input
                 value={routingNumber}
                 onChange={(e) => setRoutingNumber(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} font-mono`}
                 placeholder="9-digit routing no"
                 disabled={busy}
               />
@@ -339,15 +339,15 @@ export function PdcChequesPanel({
 
           <div className="flex justify-end">
             <button type="submit" disabled={busy} className="ql-btn ql-btn-primary min-h-10 text-[13px]">
-              <Plus size={15} /> {busy ? L('Registering…', 'নিবন্ধন হচ্ছে…') : L('Register PDC Instrument', 'পিডিসি চেক নিবন্ধন করুন')}
+              <Plus size={15} aria-hidden="true" /> {busy ? L('Registering…', 'নিবন্ধন হচ্ছে…') : L('Register PDC Instrument', 'পিডিসি চেক নিবন্ধন করুন')}
             </button>
           </div>
         </form>
       ) : null}
 
       {actionTargetId && actionMode ? (
-        <form onSubmit={handleConfirmAction} className="ql-card border-brand/40 bg-surface-2/40 p-4 space-y-3">
-          <h3 className="text-[15px] font-semibold text-ink-900">
+        <form onSubmit={handleConfirmAction} className="ql-card border-ql-brand/40 bg-ql-surface-2/50 p-4 space-y-3">
+          <h3 className="text-[15px] font-semibold text-ql-ink">
             {actionMode === 'CLEAR'
               ? L('Confirm BACPS Cheque Clearance', 'বিএসিপিএস চেক ক্লিয়ারেন্স নিশ্চিত করুন')
               : L('Record Dishonored / Bounced Cheque', 'ডিজঅনার / বাউন্স চেক রেকর্ড করুন')}
@@ -358,7 +358,7 @@ export function PdcChequesPanel({
                 type="date"
                 value={actionDate}
                 onChange={(e) => setActionDate(e.target.value)}
-                className={INPUT_CLASS}
+                className={`${INPUT_CLASS} ql-num`}
                 required
               />
             </Field>
@@ -384,7 +384,7 @@ export function PdcChequesPanel({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <button type="submit" disabled={busy} className="ql-btn ql-btn-primary min-h-9 text-[12px]">
+            <button type="submit" disabled={busy} className="ql-btn ql-btn-primary min-h-9 text-xs">
               {actionMode === 'CLEAR' ? L('Post Clearance Journal', 'ক্লিয়ারেন্স জার্নাল পোস্ট করুন') : L('Reverse & Mark Bounced', 'রিভার্স এবং বাউন্স চিহ্নিত করুন')}
             </button>
             <button
@@ -393,7 +393,7 @@ export function PdcChequesPanel({
                 setActionTargetId(null);
                 setActionMode(null);
               }}
-              className="ql-btn ql-btn-ghost min-h-9 text-[12px]"
+              className="ql-btn ql-btn-secondary min-h-9 text-xs"
             >
               {L('Cancel', 'বাতিল')}
             </button>
@@ -404,69 +404,71 @@ export function PdcChequesPanel({
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">{L('Cheque Subledger', 'চেক সাবলেজার')}</p>
-            <h3 className="mt-1 text-[18px] font-semibold text-ink-900">
+            <h3 className="text-[18px] font-semibold text-ql-ink">
               {L('Post-Dated Cheques & Clearing Register', 'পোস্ট-ডেটেড চেক ও ক্লিয়ারিং রেজিস্টার')}
             </h3>
           </div>
-          <span className="ql-badge ql-badge-neutral">{cheques.length} {L('instruments', 'চেক')}</span>
+          <span className="ql-badge ql-badge-neutral ql-num">{cheques.length} {L('instruments', 'চেক')}</span>
         </div>
 
         {loading ? (
-          <div className="flex items-center gap-2 p-6 text-[13px] text-ink-500">
-            <Loader2 size={16} className="animate-spin" /> {L('Loading cheque register…', 'চেক রেজিস্টার লোড হচ্ছে…')}
+          <div className="space-y-2 p-4" aria-busy="true">
+            <div className="ql-skeleton h-9 w-full" />
+            <div className="ql-skeleton h-9 w-full" />
+            <div className="ql-skeleton h-9 w-3/4" />
           </div>
         ) : cheques.length === 0 ? (
-          <div className="p-6 text-[13px] text-ink-500">
+          <div className="p-6 text-[13px] text-ql-ink-muted">
             {L('No post-dated cheques registered yet.', 'এখনও কোনো পোস্ট-ডেটেড চেক নিবন্ধিত হয়নি।')}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-[12px]">
-              <thead className="bg-surface-2/60 text-ink-500">
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[960px] text-left text-xs">
+              <caption className="sr-only">{L('Post-dated cheques and BACPS clearing register', 'পোস্ট-ডেটেড চেক ও ক্লিয়ারিং রেজিস্টার')}</caption>
+              <thead>
                 <tr>
-                  <th className="px-3 py-2.5 font-semibold">{L('Cheque #', 'চেক #')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{L('Direction', 'ধরন')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{L('Party', 'পক্ষ')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{L('Drawer Bank', 'ড্রয়ার ব্যাংক')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{L('Issue / Receipt', 'ইস্যু / প্রাপ্তি')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{L('Maturity Date', 'মেয়াদপূর্তি')}</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">{L('Amount (BDT)', 'পরিমাণ (টাকা)')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{L('Status', 'অবস্থা')}</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">{L('Actions', 'পদক্ষেপ')}</th>
+                  <th scope="col">{L('Cheque #', 'চেক #')}</th>
+                  <th scope="col">{L('Direction', 'ধরন')}</th>
+                  <th scope="col">{L('Party', 'পক্ষ')}</th>
+                  <th scope="col">{L('Drawer Bank', 'ড্রয়ার ব্যাংক')}</th>
+                  <th scope="col">{L('Issue / Receipt', 'ইস্যু / প্রাপ্তি')}</th>
+                  <th scope="col">{L('Maturity Date', 'মেয়াদপূর্তি')}</th>
+                  <th scope="col" className="text-right">{L('Amount (BDT)', 'পরিমাণ (টাকা)')}</th>
+                  <th scope="col">{L('Status', 'অবস্থা')}</th>
+                  <th scope="col" className="text-right">{L('Actions', 'পদক্ষেপ')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60">
+              <tbody>
                 {cheques.map((chq) => (
                   <tr key={chq.id}>
-                    <td className="px-3 py-2.5 font-mono font-semibold text-ink-900">
+                    <td className="font-mono font-semibold text-ql-ink">
                       {chq.chequeNumber}
                       {chq.bacpsBatchNo ? (
-                        <span className="block text-[11px] font-normal text-ink-500">{chq.bacpsBatchNo}</span>
+                        <span className="block text-xs font-normal text-ql-ink-muted">{chq.bacpsBatchNo}</span>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td>
                       <span className={`ql-badge ${chq.direction === 'INBOUND' ? 'ql-badge-brand' : 'ql-badge-neutral'}`}>
                         {chq.direction === 'INBOUND' ? L('Received', 'প্রাপ্ত') : chq.direction === 'OUTBOUND' ? L('Issued', 'প্রদত্ত') : humanizeEnumLabel(chq.direction, locale)}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 font-medium text-ink-900">{chq.partyName}</td>
-                    <td className="px-3 py-2.5">
+                    <td className="font-medium text-ql-ink">{chq.partyName}</td>
+                    <td>
                       {chq.drawerBankName}
-                      {chq.drawerBranchName ? <span className="text-ink-500"> · {chq.drawerBranchName}</span> : null}
+                      {chq.drawerBranchName ? <span className="text-ql-ink-muted"> · {chq.drawerBranchName}</span> : null}
                     </td>
-                    <td className="px-3 py-2.5 font-mono tabular-nums">{formatDate(chq.issueOrReceiptDate)}</td>
-                    <td className="px-3 py-2.5 font-mono tabular-nums font-semibold">{formatDate(chq.chequeDate)}</td>
-                    <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-ink-900">
+                    <td className="ql-num">{formatDate(chq.issueOrReceiptDate)}</td>
+                    <td className="ql-num font-semibold">{formatDate(chq.chequeDate)}</td>
+                    <td className="text-right ql-num font-semibold text-ql-ink">
                       {chq.amountBdt}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td>
                       {pdcBadge(chq.status, locale)}
                       {chq.bounceReason ? (
-                        <span className="mt-1 block text-[11px] text-rose-600">{chq.bounceReason}</span>
+                        <span className="mt-1 block text-xs text-ql-danger">{chq.bounceReason}</span>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="text-right">
                       {canPost && (chq.status === 'IN_HAND' || chq.status === 'ISSUED_PENDING' || chq.status === 'DEPOSITED_IN_CLEARING') ? (
                         <div className="inline-flex flex-wrap justify-end gap-1.5">
                           {(chq.status === 'IN_HAND' || chq.status === 'ISSUED_PENDING') && (
@@ -474,9 +476,9 @@ export function PdcChequesPanel({
                               type="button"
                               onClick={() => void handleDeposit(chq)}
                               disabled={busy}
-                              className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[11px]"
+                              className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-xs"
                             >
-                              <Send size={12} /> {L('Deposit', 'জমা')}
+                              <Send size={12} aria-hidden="true" /> {L('Deposit', 'জমা')}
                             </button>
                           )}
                           <button
@@ -487,9 +489,9 @@ export function PdcChequesPanel({
                               setActionDate(chq.chequeDate > today ? chq.chequeDate : today);
                             }}
                             disabled={busy}
-                            className="ql-btn ql-btn-primary min-h-8 px-2.5 text-[11px]"
+                            className="ql-btn ql-btn-primary min-h-9 px-2.5 text-xs"
                           >
-                            <CheckCircle2 size={12} /> {L('Clear', 'ক্লিয়ার')}
+                            <CheckCircle2 size={12} aria-hidden="true" /> {L('Clear', 'ক্লিয়ার')}
                           </button>
                           <button
                             type="button"
@@ -499,14 +501,14 @@ export function PdcChequesPanel({
                               setActionDate(today);
                             }}
                             disabled={busy}
-                            className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[11px] text-rose-600"
+                            className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-xs text-ql-danger"
                           >
-                            <ShieldAlert size={12} /> {L('Bounce', 'বাউন্স')}
+                            <ShieldAlert size={12} aria-hidden="true" /> {L('Bounce', 'বাউন্স')}
                           </button>
                         </div>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-ink-400">
-                          <FileCheck2 size={12} /> {humanizeEnumLabel(chq.status, locale)}
+                        <span className="inline-flex items-center gap-1 text-xs text-ql-ink-muted">
+                          <FileCheck2 size={12} aria-hidden="true" /> {humanizeEnumLabel(chq.status, locale)}
                         </span>
                       )}
                     </td>
@@ -514,7 +516,7 @@ export function PdcChequesPanel({
                 ))}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         )}
       </section>
     </div>

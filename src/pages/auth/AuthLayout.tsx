@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import {
+  cloneElement,
+  isValidElement,
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, CircleAlert, Globe2, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Contrast, Globe2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { BRAND_NAME, FintuityLogo, FintuityMark } from '../../components/brand/FintuityBrand';
 import { loadStoredPreferences, saveStoredPreferences } from '../../core/storage/preferences';
 import { localized } from '../../core/i18n';
@@ -11,25 +20,43 @@ export interface AuthUiState {
   theme: AppSettings['theme'];
   L: (en: string, bn: string) => string;
   setLocale: (locale: AppSettings['locale']) => void;
+  setTheme: (theme: AppSettings['theme']) => void;
   toggleTheme: () => void;
 }
+
+const THEME_SEQUENCE: readonly AppSettings['theme'][] = ['LIGHT', 'DARK', 'CONTRAST'];
 
 export function useAuthUi(): AuthUiState {
   const stored = loadStoredPreferences();
   const [locale, setLocaleState] = useState<AppSettings['locale']>(stored.locale ?? 'en-BD');
-  const [theme, setTheme] = useState<AppSettings['theme']>(stored.theme ?? 'LIGHT');
+  const [theme, setThemeState] = useState<AppSettings['theme']>(stored.theme ?? 'LIGHT');
 
   useEffect(() => {
     const root = document.documentElement;
     root.lang = locale;
+    root.dataset.locale = locale;
+    root.dataset.theme = theme;
     root.classList.toggle('dark', theme === 'DARK');
     root.classList.toggle('hc', theme === 'CONTRAST');
+    root.style.colorScheme = theme === 'DARK' ? 'dark' : 'light';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute(
+        'content',
+        theme === 'DARK' ? '#06111B' : theme === 'CONTRAST' ? '#FFFFFF' : '#F8FAF9',
+      );
+    }
     saveStoredPreferences({ ...loadStoredPreferences(), locale, theme });
   }, [locale, theme]);
 
   const setLocale = useCallback((next: AppSettings['locale']) => setLocaleState(next), []);
+  const setTheme = useCallback((next: AppSettings['theme']) => setThemeState(next), []);
   const toggleTheme = useCallback(
-    () => setTheme((current) => (current === 'DARK' ? 'LIGHT' : 'DARK')),
+    () =>
+      setThemeState((current) => {
+        const index = THEME_SEQUENCE.indexOf(current);
+        return THEME_SEQUENCE[(index + 1) % THEME_SEQUENCE.length] ?? 'LIGHT';
+      }),
     [],
   );
 
@@ -38,6 +65,7 @@ export function useAuthUi(): AuthUiState {
     theme,
     L: (en, bn) => localized(locale, en, bn),
     setLocale,
+    setTheme,
     toggleTheme,
   };
 }
@@ -111,14 +139,29 @@ export function AuthLayout({
             <button
               type="button"
               onClick={ui.toggleTheme}
-              className="grid h-10 w-10 place-items-center rounded-ql-control border border-ql-border-strong bg-ql-surface text-ql-ink-muted transition hover:border-ql-ink-subtle hover:text-ql-ink"
+              className="ql-btn ql-btn-secondary min-h-10 px-3 text-[13px]"
               aria-label={
-                ui.theme === 'DARK'
-                  ? ui.L('Use light theme', 'লাইট থিম ব্যবহার করুন')
-                  : ui.L('Use dark theme', 'ডার্ক থিম ব্যবহার করুন')
+                ui.theme === 'LIGHT'
+                  ? ui.L('Theme: Light. Switch to Dark theme', 'থিম: লাইট। ডার্ক থিমে পরিবর্তন করুন')
+                  : ui.theme === 'DARK'
+                    ? ui.L('Theme: Dark. Switch to High Contrast theme', 'থিম: ডার্ক। উচ্চ বৈসাদৃশ্য থিমে পরিবর্তন করুন')
+                    : ui.L('Theme: High Contrast. Switch to Light theme', 'থিম: উচ্চ বৈসাদৃশ্য। লাইট থিমে পরিবর্তন করুন')
               }
             >
-              {ui.theme === 'DARK' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+              {ui.theme === 'DARK' ? (
+                <Moon size={15} aria-hidden="true" />
+              ) : ui.theme === 'CONTRAST' ? (
+                <Contrast size={15} aria-hidden="true" />
+              ) : (
+                <Sun size={15} aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {ui.theme === 'DARK'
+                  ? ui.L('Dark', 'ডার্ক')
+                  : ui.theme === 'CONTRAST'
+                    ? ui.L('Contrast', 'বৈসাদৃশ্য')
+                    : ui.L('Light', 'লাইট')}
+              </span>
             </button>
           </div>
         </header>
@@ -126,15 +169,31 @@ export function AuthLayout({
         <main className="flex flex-1 items-center justify-center py-8 lg:py-12">
           <div className={`grid w-full gap-10 ${wide ? 'max-w-5xl' : 'max-w-4xl'} lg:grid-cols-[0.8fr_1.2fr] lg:items-center`}>
             <aside className="hidden lg:block">
-              <div className="ql-auth-panel">
+              <div
+                className={
+                  ui.theme === 'LIGHT'
+                    ? 'ql-auth-panel'
+                    : ui.theme === 'DARK'
+                      ? 'rounded-ql border border-ql-border-strong bg-ql-surface-muted p-8 text-ql-ink shadow-panel'
+                      : 'rounded-ql border-2 border-ql-border-strong bg-ql-surface p-8 text-ql-ink shadow-panel'
+                }
+              >
                 <FintuityMark size={44} title="" className="mb-6 opacity-95" />
-                <p className="text-[13px] font-semibold text-white/80">
+                <p
+                  className={`text-[13px] font-semibold ${
+                    ui.theme === 'LIGHT' ? 'ql-auth-panel-muted' : 'text-ql-ink-muted'
+                  }`}
+                >
                   {ui.L('Accounting and finance operations', 'হিসাব ও অর্থ পরিচালনা')}
                 </p>
                 <h2 className="mt-3 max-w-sm text-[30px] font-semibold leading-[1.12] tracking-[-0.035em]">
                   {ui.L('Effortless books, clear tax.', 'সহজ হিসাব, স্বচ্ছ কর ও ভ্যাট।')}
                 </h2>
-                <p className="ql-auth-panel-muted mt-3 max-w-sm text-[14px] leading-6">
+                <p
+                  className={`mt-3 max-w-sm text-[14px] leading-6 ${
+                    ui.theme === 'LIGHT' ? 'ql-auth-panel-muted' : 'text-ql-ink-muted'
+                  }`}
+                >
                   {ui.L(
                     'Built for Bangladeshi businesses—from daily invoices and VDS/TDS tracking to Mushak 9.1 and CFO-grade financial clarity.',
                     'বাংলাদেশি ব্যবসার জন্য নির্মিত—দৈনন্দিন চালান ও ভিডিএস/টিডিএস থেকে মূসক ৯.১ এবং সিএফও পর্যায়ের আর্থিক স্পষ্টতা।',
@@ -146,8 +205,23 @@ export function AuthLayout({
                     ui.L('Role-based approvals & complete audit history', 'ভূমিকা-ভিত্তিক অনুমোদন ও পূর্ণাঙ্গ অডিট ইতিহাস'),
                     ui.L('Mushak 4.3–9.1, ITA 2023 & IFRS ready', 'মূসক ৪.৩–৯.১, আয়কর ২০২৩ ও আইএফআরএস প্রস্তুত'),
                   ].map((item) => (
-                    <li key={item} className="ql-auth-panel-muted flex items-start gap-2 text-[13px] leading-6">
-                      <ShieldCheck size={15} className="mt-0.5 shrink-0 text-[#7fe8dd]" aria-hidden="true" />
+                    <li
+                      key={item}
+                      className={`flex items-start gap-2 text-[13px] leading-6 ${
+                        ui.theme === 'LIGHT' ? 'ql-auth-panel-muted' : 'text-ql-ink-muted'
+                      }`}
+                    >
+                      <ShieldCheck
+                        size={15}
+                        className={`mt-0.5 shrink-0 ${
+                          ui.theme === 'LIGHT'
+                            ? 'text-ql-brand-ink'
+                            : ui.theme === 'DARK'
+                              ? 'text-ql-accent'
+                              : 'text-ql-ink'
+                        }`}
+                        aria-hidden="true"
+                      />
                       <span>{item}</span>
                     </li>
                   ))}
@@ -156,8 +230,7 @@ export function AuthLayout({
             </aside>
 
             <div className={`w-full ${wide ? 'lg:max-w-2xl' : 'lg:max-w-md'} lg:justify-self-end`}>
-              <div className="relative overflow-hidden rounded-2xl border border-ql-border bg-ql-surface p-6 shadow-[0_20px_50px_rgba(8,45,88,0.08)] sm:p-8">
-                <div className="absolute inset-x-0 top-0 h-1 ql-brand-gradient" aria-hidden="true" />
+              <div className="relative overflow-hidden rounded-2xl border border-ql-border bg-ql-surface p-6 shadow-panel sm:p-8">
                 <div className="mb-6">
                   <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-ql-ink">
                     {title}
@@ -212,11 +285,56 @@ export function Field({
   hint?: string;
   children: ReactNode;
 }) {
+  const generatedId = useId();
+  const hintId = `${generatedId}-hint`;
+
+  if (isValidElement(children)) {
+    const childElement = children as ReactElement<Record<string, unknown>>;
+    const isNativeControl =
+      typeof childElement.type === 'string' &&
+      (childElement.type === 'input' || childElement.type === 'select' || childElement.type === 'textarea');
+    const existingId = typeof childElement.props.id === 'string' ? childElement.props.id : undefined;
+    const existingDescribedBy =
+      typeof childElement.props['aria-describedby'] === 'string'
+        ? childElement.props['aria-describedby']
+        : undefined;
+
+    if (isNativeControl || existingId) {
+      const inputId = existingId ?? generatedId;
+      const describedBy = hint
+        ? existingDescribedBy
+          ? `${existingDescribedBy} ${hintId}`
+          : hintId
+        : existingDescribedBy;
+      const enhancedChild = cloneElement(childElement, {
+        ...(existingId ? {} : { id: inputId }),
+        ...(describedBy ? { 'aria-describedby': describedBy } : {}),
+      });
+      return (
+        <div className="block">
+          <label htmlFor={inputId} className="ql-label">
+            {label}
+          </label>
+          {enhancedChild}
+          {hint ? (
+            <p id={hintId} className="ql-hint">
+              {hint}
+            </p>
+          ) : null}
+        </div>
+      );
+    }
+  }
+
   return (
-    <label className="block">
-      <span className="ql-label">{label}</span>
+    <div className="block">
+      <div className="ql-label">{label}</div>
       {children}
-      {hint ? <span className="ql-hint">{hint}</span> : null}
-    </label>
+      {hint ? (
+        <p id={hintId} className="ql-hint">
+          {hint}
+        </p>
+      ) : null}
+    </div>
   );
 }

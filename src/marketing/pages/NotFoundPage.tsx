@@ -14,8 +14,7 @@ export default function NotFoundPage() {
 
   return (
     <div className="mkt-container mkt-section">
-      <p className="ql-eyebrow">404</p>
-      <h1 className="mkt-h1 mt-4 max-w-2xl text-ql-ink">
+      <h1 className="mkt-h1 max-w-2xl text-ql-ink">
         {t(l('That page is not here.', 'পৃষ্ঠাটি এখানে নেই।'))}
       </h1>
       <p className="mkt-lead mt-4 max-w-xl">

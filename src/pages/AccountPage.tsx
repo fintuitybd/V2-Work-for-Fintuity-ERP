@@ -1,17 +1,51 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, KeyRound, Loader2, LogOut, MonitorSmartphone, RefreshCw, ShieldCheck } from 'lucide-react';
+import {
+  BadgeCheck,
+  Contrast,
+  Globe2,
+  KeyRound,
+  Loader2,
+  LogOut,
+  MonitorSmartphone,
+  Moon,
+  RefreshCw,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
 import { ApiError, authApi } from '../auth/api';
 import { useAuth } from '../auth/AuthContext';
 import { ROLE_LABELS } from '../auth/roles';
 import type { SessionSummary } from '../auth/types';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { localized } from '../core/i18n';
+import { formatPoisha } from '../core/money';
+import type { AppSettings } from '../core/types';
 import { usePreferences } from '../preferences/AppPreferences';
+import { PageHeader } from '../shell/PageHeader';
+
+function formatInstant(value: string, locale: AppSettings['locale']): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+}
 
 export default function AccountPage() {
   const auth = useAuth();
-  const { locale } = usePreferences();
+  const {
+    locale,
+    setLocale,
+    theme,
+    setTheme,
+    numeralScript,
+    setNumeralScript,
+    grouping,
+    setGrouping,
+  } = usePreferences();
   const navigate = useNavigate();
+  const currentPwId = useId();
+  const newPwId = useId();
+  const confirmPwId = useId();
   const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -21,6 +55,8 @@ export default function AccountPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [pendingRevoke, setPendingRevoke] = useState<SessionSummary | null>(null);
+  const [revokingSession, setRevokingSession] = useState(false);
 
   const loadSessions = useCallback(async (): Promise<void> => {
     if (auth.demoMode) return;
@@ -62,14 +98,13 @@ export default function AccountPage() {
     }
   };
 
-  const revoke = async (session: SessionSummary): Promise<void> => {
-    if (!window.confirm(session.current
-      ? L('Sign out this session now? You will need to sign in again.', 'এই সেশনটি এখন সাইন আউট করবেন? আবার সাইন ইন করতে হবে।')
-      : L('Revoke this session? That device will need to sign in again.', 'এই সেশন বাতিল করবেন? ওই ডিভাইসে আবার সাইন ইন করতে হবে।'))) {
-      return;
-    }
+  const confirmRevoke = async (): Promise<void> => {
+    if (!pendingRevoke) return;
+    setRevokingSession(true);
+    setError(null);
     try {
-      const result = await authApi.revokeSession(session.id);
+      const result = await authApi.revokeSession(pendingRevoke.id);
+      setPendingRevoke(null);
       if (result.current) {
         auth.markSignedOut();
         navigate('/login', { replace: true });
@@ -79,6 +114,9 @@ export default function AccountPage() {
       await loadSessions();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : L('The session could not be revoked.', 'সেশন বাতিল করা যায়নি।'));
+      setPendingRevoke(null);
+    } finally {
+      setRevokingSession(false);
     }
   };
 
@@ -107,41 +145,72 @@ export default function AccountPage() {
     }
   };
 
+  const sampleMoney = formatPoisha(123456789n, {
+    locale,
+    numeral: numeralScript,
+    grouping,
+  });
+
   return (
-    <div className="space-y-4">
-      <section className="ql-card p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="ql-kicker flex items-center gap-1.5"><ShieldCheck size={13} /> {L('Your account', 'আপনার অ্যাকাউন্ট')}</p>
-            <h2 className="mt-1 text-[24px] font-semibold tracking-[-0.035em] text-ink-900">{auth.user?.name}</h2>
-            <p className="mt-1 text-[14px] text-ink-500">{auth.user?.email}</p>
-          </div>
+    <div className="space-y-5">
+      <PageHeader
+        title={L('Account & security', 'অ্যাকাউন্ট ও নিরাপত্তা')}
+        description={L(
+          'Manage your identity details, workspace theme, number format preferences, password, and active device sessions.',
+          'আপনার প্রোফাইল পরিচয়, ওয়ার্কস্পেস থিম, সংখ্যা প্রদর্শন পছন্দ, পাসওয়ার্ড এবং সক্রিয় ডিভাইস সেশন পরিচালনা করুন।',
+        )}
+        actions={
           <button type="button" onClick={() => void signOut()} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
-            <LogOut size={14} /> {L('Sign out', 'সাইন আউট')}
+            <LogOut size={14} aria-hidden="true" /> {L('Sign out', 'সাইন আউট')}
           </button>
+        }
+      />
+
+      {error ? (
+        <div role="alert" className="ql-alert ql-alert-danger">
+          <span>{error}</span>
+        </div>
+      ) : null}
+      {notice ? (
+        <div role="status" className="ql-alert ql-alert-success">
+          <span>{notice}</span>
+        </div>
+      ) : null}
+
+      <section className="ql-card p-5 sm:p-6">
+        <div>
+          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">{auth.user?.name}</h2>
+          <p className="mt-1 text-[14px] text-ql-ink-muted">{auth.user?.email}</p>
         </div>
         <dl className="mt-5 grid gap-3 text-[13px] sm:grid-cols-3">
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <dt className="text-ink-400">{L('Organisation role', 'প্রতিষ্ঠানের ভূমিকা')}</dt>
-            <dd className="mt-1 font-semibold text-ink-900">
+          <div className="rounded-ql border border-ql-border bg-ql-surface-muted p-3">
+            <dt className="text-ql-ink-muted">{L('Organisation role', 'প্রতিষ্ঠানের ভূমিকা')}</dt>
+            <dd className="mt-1 font-semibold text-ql-ink">
               {auth.activeMembership ? L(ROLE_LABELS[auth.activeMembership.role].label_en, ROLE_LABELS[auth.activeMembership.role].label_bn) : '—'}
             </dd>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <dt className="text-ink-400">{L('Company role', 'কোম্পানির ভূমিকা')}</dt>
-            <dd className="mt-1 font-semibold text-ink-900">
+          <div className="rounded-ql border border-ql-border bg-ql-surface-muted p-3">
+            <dt className="text-ql-ink-muted">{L('Company role', 'কোম্পানির ভূমিকা')}</dt>
+            <dd className="mt-1 font-semibold text-ql-ink">
               {auth.activeCompany ? L(ROLE_LABELS[auth.activeCompany.role].label_en, ROLE_LABELS[auth.activeCompany.role].label_bn) : '—'}
             </dd>
           </div>
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <dt className="text-ink-400">{L('Email status', 'ইমেইলের অবস্থা')}</dt>
-            <dd className="mt-1 flex flex-wrap items-center gap-2 font-semibold text-ink-900">
+          <div className="rounded-ql border border-ql-border bg-ql-surface-muted p-3">
+            <dt className="text-ql-ink-muted">{L('Email status', 'ইমেইলের অবস্থা')}</dt>
+            <dd className="mt-1 flex flex-wrap items-center gap-2 font-semibold text-ql-ink">
               {auth.user?.emailVerified ? (
-                <><BadgeCheck size={15} className="text-emerald-500" /> {L('Verified', 'যাচাইকৃত')}</>
+                <>
+                  <BadgeCheck size={15} className="text-ql-success" aria-hidden="true" />
+                  {L('Verified', 'যাচাইকৃত')}
+                </>
               ) : (
                 <>
-                  <span className="text-amber-700 dark:text-amber-300">{L('Not verified', 'যাচাই হয়নি')}</span>
-                  <button type="button" onClick={() => void resendVerification()} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-700">
+                  <span className="text-ql-warning">{L('Not verified', 'যাচাই হয়নি')}</span>
+                  <button
+                    type="button"
+                    onClick={() => void resendVerification()}
+                    className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
+                  >
                     {L('Resend', 'আবার পাঠান')}
                   </button>
                 </>
@@ -149,31 +218,176 @@ export default function AccountPage() {
             </dd>
           </div>
         </dl>
-        {error ? <div role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-[13px] text-rose-700 dark:text-rose-300">{error}</div> : null}
-        {notice ? <div role="status" className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-[13px] text-emerald-700 dark:text-emerald-300">{notice}</div> : null}
       </section>
 
       <section className="ql-card p-5 sm:p-6">
-        <h3 className="flex items-center gap-2 text-[17px] font-semibold text-ink-900"><KeyRound size={17} /> {L('Change password', 'পাসওয়ার্ড পরিবর্তন')}</h3>
-        <p className="mt-1 text-[13px] text-ink-500">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-[17px] font-semibold text-ql-ink">
+              <SlidersHorizontal size={17} aria-hidden="true" />
+              {L('Display & number preferences', 'প্রদর্শন ও সংখ্যা পছন্দ')}
+            </h2>
+            <p className="mt-1 text-[13px] text-ql-ink-muted">
+              {L(
+                'Saved per browser and applied immediately across ledgers, invoices, and statutory reports.',
+                'ব্রাউজারে সংরক্ষিত হয় এবং লেজার, চালান ও বিধিবদ্ধ রিপোর্টে সাথে সাথে কার্যকর হয়।',
+              )}
+            </p>
+          </div>
+          <span className="ql-badge ql-badge-neutral ql-num">
+            {L('Sample:', 'নমুনা:')} {sampleMoney}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <fieldset className="space-y-2">
+            <legend className="text-[13px] font-semibold text-ql-ink">{L('Theme', 'থিম')}</legend>
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={L('Theme', 'থিম')}>
+              {(
+                [
+                  { id: 'LIGHT', label: L('Light', 'লাইট'), icon: Sun },
+                  { id: 'DARK', label: L('Dark', 'ডার্ক'), icon: Moon },
+                  { id: 'CONTRAST', label: L('Contrast', 'বৈসাদৃশ্য'), icon: Contrast },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const active = theme === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setTheme(id)}
+                    className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-ql-control border px-3 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+                      active
+                        ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
+                        : 'border-ql-border-strong bg-ql-surface text-ql-ink hover:bg-ql-surface-muted'
+                    }`}
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-[13px] font-semibold text-ql-ink">{L('Language', 'ভাষা')}</legend>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={L('Language', 'ভাষা')}>
+              {(
+                [
+                  { id: 'en-BD', label: 'English (en-BD)' },
+                  { id: 'bn-BD', label: 'বাংলা (bn-BD)' },
+                ] as const
+              ).map((option) => {
+                const active = locale === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setLocale(option.id)}
+                    className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-ql-control border px-3 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+                      active
+                        ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
+                        : 'border-ql-border-strong bg-ql-surface text-ql-ink hover:bg-ql-surface-muted'
+                    }`}
+                  >
+                    <Globe2 size={14} aria-hidden="true" />
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-[13px] font-semibold text-ql-ink">{L('Numeral script', 'সংখ্যা লিপি')}</legend>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={L('Numeral script', 'সংখ্যা লিপি')}>
+              {(
+                [
+                  { id: 'latin', label: L('0–9 (Latin)', '০–৯ (ইংরেজি)') },
+                  { id: 'bn', label: L('০–৯ (Bangla)', '০–৯ (বাংলা)') },
+                ] as const
+              ).map((option) => {
+                const active = numeralScript === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setNumeralScript(option.id)}
+                    className={`ql-num inline-flex min-h-10 items-center justify-center rounded-ql-control border px-3 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+                      active
+                        ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
+                        : 'border-ql-border-strong bg-ql-surface text-ql-ink hover:bg-ql-surface-muted'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-[13px] font-semibold text-ql-ink">{L('Digit grouping', 'সংখ্যা বিন্যাস')}</legend>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={L('Digit grouping', 'সংখ্যা বিন্যাস')}>
+              {(
+                [
+                  { id: 'LAKH_CRORE', label: L('Lakh / Crore (12,34,567)', 'লাখ / কোটি (১২,৩৪,৫৬৭)') },
+                  { id: 'MILLIONS', label: L('Millions (1,234,567)', 'মিলিয়ন (১,২৩৪,৫৬৭)') },
+                ] as const
+              ).map((option) => {
+                const active = grouping === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setGrouping(option.id)}
+                    className={`ql-num inline-flex min-h-10 items-center justify-center rounded-ql-control border px-3 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+                      active
+                        ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
+                        : 'border-ql-border-strong bg-ql-surface text-ql-ink hover:bg-ql-surface-muted'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        </div>
+      </section>
+
+      <section className="ql-card p-5 sm:p-6">
+        <h2 className="flex items-center gap-2 text-[17px] font-semibold text-ql-ink">
+          <KeyRound size={17} aria-hidden="true" /> {L('Change password', 'পাসওয়ার্ড পরিবর্তন')}
+        </h2>
+        <p className="mt-1 text-[13px] text-ql-ink-muted">
           {L('Changing your password signs out every other session. The current session stays active.', 'পাসওয়ার্ড পরিবর্তনে অন্য সব সেশন সাইন আউট হয়। বর্তমান সেশন সক্রিয় থাকে।')}
         </p>
         <form onSubmit={changePassword} className="mt-4 grid gap-3 sm:grid-cols-3">
-          <label className="block">
-            <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Current password', 'বর্তমান পাসওয়ার্ড')}</span>
-            <input className="ql-input min-h-11 w-full text-[14px]" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={savingPassword} />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('New password', 'নতুন পাসওয়ার্ড')}</span>
-            <input className="ql-input min-h-11 w-full text-[14px]" type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={savingPassword} />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Confirm new password', 'নতুন পাসওয়ার্ড নিশ্চিত করুন')}</span>
-            <input className="ql-input min-h-11 w-full text-[14px]" type="password" autoComplete="new-password" required minLength={12} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} disabled={savingPassword} />
-          </label>
+          <div className="block">
+            <label htmlFor={currentPwId} className="ql-label">{L('Current password', 'বর্তমান পাসওয়ার্ড')}</label>
+            <input id={currentPwId} className="ql-input min-h-11 w-full text-[14px]" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={savingPassword} />
+          </div>
+          <div className="block">
+            <label htmlFor={newPwId} className="ql-label">{L('New password', 'নতুন পাসওয়ার্ড')}</label>
+            <input id={newPwId} className="ql-input min-h-11 w-full text-[14px]" type="password" autoComplete="new-password" required minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={savingPassword} />
+          </div>
+          <div className="block">
+            <label htmlFor={confirmPwId} className="ql-label">{L('Confirm new password', 'নতুন পাসওয়ার্ড নিশ্চিত করুন')}</label>
+            <input id={confirmPwId} className="ql-input min-h-11 w-full text-[14px]" type="password" autoComplete="new-password" required minLength={12} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} disabled={savingPassword} />
+          </div>
           <div className="sm:col-span-3">
             <button type="submit" disabled={savingPassword} className="ql-btn ql-btn-primary min-h-11 justify-center text-[14px]">
-              {savingPassword ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
+              {savingPassword ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <KeyRound size={16} aria-hidden="true" />}
               {L('Update password', 'পাসওয়ার্ড আপডেট করুন')}
             </button>
           </div>
@@ -183,35 +397,46 @@ export default function AccountPage() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="flex items-center gap-2 text-[17px] font-semibold text-ink-900"><MonitorSmartphone size={17} /> {L('Active sessions', 'সক্রিয় সেশন')}</h3>
-            <p className="mt-0.5 text-[13px] text-ink-500">{L('Active sessions sync across your devices. Signing one out takes effect right away.', 'সক্রিয় সেশন আপনার ডিভাইসজুড়ে সিঙ্ক থাকে। একটি সাইন আউট করলে সাথে সাথে কার্যকর হয়।')}</p>
+            <h2 className="flex items-center gap-2 text-[17px] font-semibold text-ql-ink">
+              <MonitorSmartphone size={17} aria-hidden="true" /> {L('Active sessions', 'সক্রিয় সেশন')}
+            </h2>
+            <p className="mt-0.5 text-[13px] text-ql-ink-muted">{L('Active sessions sync across your devices. Signing one out takes effect right away.', 'সক্রিয় সেশন আপনার ডিভাইসজুড়ে সিঙ্ক থাকে। একটি সাইন আউট করলে সাথে সাথে কার্যকর হয়।')}</p>
           </div>
-          <button type="button" onClick={() => void loadSessions()} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
-            {loadingSessions ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} {L('Refresh', 'রিফ্রেশ')}
+          <button type="button" onClick={() => void loadSessions()} disabled={loadingSessions} className="ql-btn ql-btn-secondary min-h-10 text-[13px]">
+            {loadingSessions ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} {L('Refresh', 'রিফ্রেশ')}
           </button>
         </div>
         {auth.demoMode ? (
-          <p className="px-4 py-6 text-[14px] text-ink-500">{L('Session management is available when signed in to a live workspace.', 'লাইভ ওয়ার্কস্পেসে সাইন ইন করা থাকলে সেশন পরিচালনা ব্যবহার করা যায়।')}</p>
-        ) : sessions.length === 0 && !loadingSessions ? (
-          <p className="px-4 py-6 text-[14px] text-ink-500">{L('No sessions found.', 'কোনো সেশন পাওয়া যায়নি।')}</p>
+          <p className="px-4 py-6 text-[14px] text-ql-ink-muted">{L('Session management is available when signed in to a live workspace.', 'লাইভ ওয়ার্কস্পেসে সাইন ইন করা থাকলে সেশন পরিচালনা ব্যবহার করা যায়।')}</p>
+        ) : loadingSessions && sessions.length === 0 ? (
+          <div className="space-y-3 p-4" role="status" aria-label={L('Loading sessions', 'সেশন লোড হচ্ছে')}>
+            <div className="ql-skeleton h-12 w-full" />
+            <div className="ql-skeleton h-12 w-full" />
+          </div>
+        ) : sessions.length === 0 ? (
+          <p className="px-4 py-6 text-[14px] text-ql-ink-muted">{L('No sessions found.', 'কোনো সেশন পাওয়া যায়নি।')}</p>
         ) : (
-          <div className="divide-y divide-line/70">
+          <div className="divide-y divide-ql-border">
             {sessions.map((session) => (
               <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px]">
                 <div className="min-w-0">
-                  <p className="font-semibold text-ink-900">
+                  <p className="font-semibold text-ql-ink">
                     {session.current ? L('This device', 'এই ডিভাইস') : (session.userAgent ?? L('Unknown device', 'অজানা ডিভাইস'))}
-                    {session.current ? <span className="ml-2 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">{L('Current', 'বর্তমান')}</span> : null}
+                    {session.current ? <span className="ql-badge ql-badge-success ml-2">{L('Current', 'বর্তমান')}</span> : null}
                   </p>
-                  <p className="text-[12px] text-ink-500">
-                    {session.ip ?? L('No IP recorded', 'আইপি নেই')} · {L('Last seen', 'শেষ দেখা')} {new Date(session.lastSeenAt).toLocaleString()} · {L('Expires', 'মেয়াদ')} {new Date(session.idleExpiresAt).toLocaleString()}
+                  <p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">
+                    <span className="font-mono">{session.ip ?? L('No IP recorded', 'আইপি নেই')}</span> · {L('Last seen', 'শেষ দেখা')} {formatInstant(session.lastSeenAt, locale)} · {L('Expires', 'মেয়াদ')} {formatInstant(session.idleExpiresAt, locale)}
                   </p>
                 </div>
                 {session.revokedAt ? (
-                  <span className="text-[12px] font-semibold text-ink-400">{L('Revoked', 'বাতিল')}</span>
+                  <span className="text-[12px] font-semibold text-ql-ink-subtle">{L('Revoked', 'বাতিল')}</span>
                 ) : (
-                  <button type="button" onClick={() => void revoke(session)} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-rose-500/30 px-2.5 text-[12px] font-semibold text-rose-700 transition hover:bg-rose-500/10 dark:text-rose-300">
-                    <LogOut size={13} /> {session.current ? L('Sign out', 'সাইন আউট') : L('Revoke', 'বাতিল')}
+                  <button
+                    type="button"
+                    onClick={() => setPendingRevoke(session)}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-danger/40 px-3 text-[12px] font-semibold text-ql-danger transition hover:bg-ql-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                  >
+                    <LogOut size={13} aria-hidden="true" /> {session.current ? L('Sign out', 'সাইন আউট') : L('Revoke', 'বাতিল')}
                   </button>
                 )}
               </div>
@@ -219,6 +444,26 @@ export default function AccountPage() {
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        locale={locale}
+        tone="danger"
+        loading={revokingSession}
+        title={
+          pendingRevoke?.current
+            ? L('Sign out this session?', 'এই সেশন সাইন আউট করবেন?')
+            : L('Revoke device session?', 'ডিভাইস সেশন বাতিল করবেন?')
+        }
+        description={
+          pendingRevoke?.current
+            ? L('You will be signed out right away and returned to the login screen.', 'আপনি সাথে সাথে সাইন আউট হয়ে লগইন স্ক্রিনে ফিরে যাবেন।')
+            : L('That device will be signed out immediately and will need to sign in again.', 'ওই ডিভাইসটি সাথে সাথে সাইন আউট হয়ে যাবে এবং আবার সাইন ইন করতে হবে।')
+        }
+        confirmLabel={pendingRevoke?.current ? L('Sign out', 'সাইন আউট') : L('Revoke session', 'সেশন বাতিল')}
+        onConfirm={() => void confirmRevoke()}
+        onCancel={() => setPendingRevoke(null)}
+      />
     </div>
   );
 }

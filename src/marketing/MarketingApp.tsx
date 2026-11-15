@@ -109,11 +109,11 @@ function MarketingShell({ children }: { children: ReactNode }) {
   }
 
   const links = [
-    { href: '/#product', label: t(marketingCopy.nav.product) },
+    { href: '/#platform', label: t(marketingCopy.nav.product) },
     { href: '/#workflows', label: t(marketingCopy.nav.workflows) },
-    { href: '/#capabilities', label: t(marketingCopy.nav.capabilities) },
+    { href: '/#statutory-matrix', label: t(marketingCopy.nav.capabilities) },
     { href: '/security', label: t(marketingCopy.nav.security) },
-    { href: '/#faq', label: t(marketingCopy.nav.faq) },
+    { href: '/#faqs', label: t(marketingCopy.nav.faq) },
   ];
 
   return (
@@ -208,10 +208,10 @@ function MarketingShell({ children }: { children: ReactNode }) {
             </div>
             <FooterColumn title={t(marketingCopy.footer.product)}>
               <a href="/#workflows">{t(marketingCopy.footer.workflows)}</a>
-              <a href="/#capabilities">{t(marketingCopy.footer.capabilities)}</a>
+              <a href="/#statutory-matrix">{t(marketingCopy.footer.capabilities)}</a>
               <a href="/#bangladesh">{t(marketingCopy.footer.bangladesh)}</a>
               <a href="/#controls">{t(marketingCopy.footer.controls)}</a>
-              <a href="/#faq">{t(marketingCopy.footer.faq)}</a>
+              <a href="/#faqs">{t(marketingCopy.footer.faq)}</a>
             </FooterColumn>
             <FooterColumn title={t(marketingCopy.footer.company)}>
               <Link to="/security">{t(marketingCopy.footer.security)}</Link>

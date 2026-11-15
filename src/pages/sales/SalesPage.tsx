@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, FilePlus2, FileSpreadsheet, FileText, Receipt, ScrollText, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react';
+import { AlertTriangle, CalendarClock, FilePlus2, FileSpreadsheet, FileText, Receipt, ScrollText, ShieldCheck, TrendingUp } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
 import { setupApi } from '../../setup/api';
 import { masterApi } from '../../masters/api';
-import { salesApi, type SalesDocument, type SalesDocumentSummary, type SalesDocumentType, type SalesReceiptSummary, type SalesTaxPolicy } from '../../sales/api';
+import { salesApi, type SalesDocument, type SalesDocumentType, type SalesTaxPolicy } from '../../sales/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
-import { StagePipelineBar, toBigIntSafe, type PipelineStageItem } from '../../components/ui/WorkstationVisuals';
 import type { SalesRefs } from './salesRefs';
 import { DocumentListPanel } from './DocumentListPanel';
 import { DocumentDetailPanel } from './DocumentDetailPanel';
@@ -58,73 +57,7 @@ export default function SalesPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pipelineDocs, setPipelineDocs] = useState<SalesDocumentSummary[]>([]);
-  const [pipelineReceipts, setPipelineReceipts] = useState<SalesReceiptSummary[]>([]);
   const selectedDocumentId = selectedDocument?.id ?? null;
-
-  useEffect(() => {
-    if (!companyId) return;
-    let cancelled = false;
-    void Promise.all([
-      salesApi.documents(companyId, { limit: 100 }).catch(() => ({ entries: [] as SalesDocumentSummary[] })),
-      salesApi.receipts(companyId, { limit: 100 }).catch(() => ({ entries: [] as SalesReceiptSummary[] })),
-    ]).then(([docsRes, recRes]) => {
-      if (cancelled) return;
-      setPipelineDocs(docsRes.entries);
-      setPipelineReceipts(recRes.entries);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId, refreshKey]);
-
-  const pipelineStages = useMemo<PipelineStageItem[]>(() => {
-    const quotations = pipelineDocs.filter(
-      (d) => d.docType === 'SALES_QUOTATION' || d.docType === 'PROFORMA_INVOICE',
-    );
-    const invoices = pipelineDocs.filter((d) => d.docType === 'SALES_INVOICE' && d.status !== 'REVERSED');
-    const credits = pipelineDocs.filter((d) => d.docType === 'CREDIT_NOTE' && d.status !== 'REVERSED');
-    const activeReceipts = pipelineReceipts.filter((r) => r.status === 'POSTED');
-    const openAr = invoices.filter((d) => toBigIntSafe(d.outstandingPoisha) > 0n);
-
-    return [
-      {
-        key: 'QUOTATIONS',
-        labelEn: 'Quotations',
-        labelBn: 'কোটেশন',
-        count: quotations.length,
-        totalPoisha: quotations.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'INVOICES',
-        labelEn: 'Tax Invoices (6.3)',
-        labelBn: 'কর চালান (৬.৩)',
-        count: invoices.length,
-        totalPoisha: invoices.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'CREDIT_NOTES',
-        labelEn: 'Credit Notes (6.7)',
-        labelBn: 'ক্রেডিট নোট (৬.৭)',
-        count: credits.length,
-        totalPoisha: credits.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'RECEIPTS',
-        labelEn: 'Receipts & Advances',
-        labelBn: 'রিসিট ও অগ্রিম',
-        count: activeReceipts.length,
-        totalPoisha: activeReceipts.reduce((sum, r) => sum + toBigIntSafe(r.amountPoisha), 0n),
-      },
-      {
-        key: 'AGEING',
-        labelEn: 'Open AR Ageing',
-        labelBn: 'বকেয়া প্রাপ্য',
-        count: openAr.length,
-        totalPoisha: openAr.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n),
-      },
-    ];
-  }, [pipelineDocs, pipelineReceipts]);
 
   // Deep links: the palette and dashboard use `?document=...` and `?tab=...`. The tab is derived
   // from the URL only on arrival/query change; manual tab clicks stay in-page and clear stale params.
@@ -283,7 +216,6 @@ export default function SalesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Order to cash', 'বিক্রয় থেকে আদায়')}
         title={L('Sales, credit notes & receivables', 'বিক্রয়, ক্রেডিট নোট ও প্রাপ্য')}
         description={L(
           'Create quotations, Mushak 6.3 tax invoices, Mushak 6.7 credit notes, and customer receipts with automatic inventory/COGS posting and VDS/AIT tracking.',
@@ -299,22 +231,15 @@ export default function SalesPage() {
         actions={
           canCreateDraft ? (
             <button type="button" className="ql-btn ql-btn-primary" onClick={() => openNewInvoice('SALES_INVOICE')}>
-              <FilePlus2 size={16} aria-hidden /> {L('New invoice', 'নতুন চালান')}
+              <FilePlus2 size={16} aria-hidden="true" /> {L('New invoice', 'নতুন চালান')}
             </button>
           ) : null
         }
       />
 
-      <StagePipelineBar
-        stages={pipelineStages}
-        activeStage={tab}
-        onSelectStage={(stageKey) => selectTab(stageKey as TabKey)}
-        locale={locale}
-      />
-
       {policy && !policy.canPost ? (
         <div role="alert" className="flex items-start gap-2 rounded-ql border border-ql-warning/35 bg-ql-warning-soft px-3 py-2.5 text-[13px] text-ql-ink">
-          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-ql-warning" aria-hidden />
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-ql-warning" aria-hidden="true" />
           <div>
             <p className="font-semibold">{L('Sales posting is blocked pending tax-policy approval', 'কর-নীতি অনুমোদনের আগে বিক্রয় পোস্টিং বন্ধ')}</p>
             <p className="mt-0.5 text-[12px] leading-relaxed text-ql-ink-muted">{policy.blockingReason ?? L('Record reviewer approval for the exact rule-pack version.', 'সঠিক রুল-প্যাক সংস্করণের জন্য পর্যালোচকের অনুমোদন সংরক্ষণ করুন।')}</p>
@@ -322,7 +247,7 @@ export default function SalesPage() {
         </div>
       ) : policy ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="ql-badge ql-badge-success"><ShieldCheck size={13} aria-hidden /> {L('Posting enabled', 'পোস্টিং সক্রিয়')}</span>
+          <span className="ql-badge ql-badge-success"><ShieldCheck size={13} aria-hidden="true" /> {L('Posting enabled', 'পোস্টিং সক্রিয়')}</span>
           <span className="text-[12px] text-ql-ink-muted">{L('Rule pack', 'রুল প্যাক')} {policy.pack.version} · {policy.approval?.reviewerName ?? policy.pack.reviewer}</span>
         </div>
       ) : null}
@@ -340,7 +265,7 @@ export default function SalesPage() {
               onClick={() => selectTab(entry.key)}
               className="ql-tab-item"
             >
-              <Icon size={15} aria-hidden className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
+              <Icon size={15} aria-hidden="true" className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
               {L(entry.en, entry.bn)}
             </button>
           );
@@ -348,7 +273,17 @@ export default function SalesPage() {
       </nav>
 
       {error ? <ErrorBanner message={error} /> : null}
-      {loading && refs.parties.length === 0 ? <Notice message={L('Loading sales master data and tax policy…', 'বিক্রয় মাস্টার ডেটা ও কর নীতি লোড হচ্ছে…')} tone="info" /> : null}
+      {loading && refs.parties.length === 0 ? (
+        <div
+          role="status"
+          aria-label={L('Loading sales master data and tax policy…', 'বিক্রয় মাস্টার ডেটা ও কর নীতি লোড হচ্ছে…')}
+          className="ql-card space-y-3 p-4 sm:p-6"
+        >
+          <div className="ql-skeleton h-5 w-48" />
+          <div className="ql-skeleton h-10 w-full" />
+          <div className="ql-skeleton h-10 w-full" />
+        </div>
+      ) : null}
 
       {tab === 'QUOTATIONS' ? (
         selectedDocument ? (
@@ -506,9 +441,9 @@ export default function SalesPage() {
         />
       ) : null}
 
-      <footer className="rounded-xl border border-line bg-surface-2/40 px-3 py-2.5 text-[12px] leading-relaxed text-ink-500">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-ink-700">
-          <Sparkles size={13} /> {L('Billing & VAT tip', 'বিলিং ও ভ্যাট নির্দেশিকা')}
+      <footer className="rounded-ql-card border border-ql-border bg-ql-surface-muted px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-muted">
+        <span className="font-semibold text-ql-ink">
+          {L('Billing & VAT guidance:', 'বিলিং ও ভ্যাট নির্দেশিকা:')}
         </span>{' '}
         {experienceMode === 'accountant'
           ? L(
@@ -517,7 +452,7 @@ export default function SalesPage() {
             )
           : experienceMode === 'cfo'
             ? L(
-                'Monitor net collectible cash after corporate VDS/AIT deductions, track export zero-rating to unlock VAT refunds, and review customer credit exposure before shipping.',
+                'Monitor net collectible cash after corporate VDS/AIT deductions, track export zero-rating to claim refundable VAT, and review customer credit exposure before shipping.',
                 'কর্পোরেট ভিডিএস/এআইটি বাদে নিট আদায়যোগ্য নগদ দেখুন, রপ্তানির শূন্য-হারে ভ্যাট রিফান্ড নিশ্চিত করুন এবং সরবরাহের আগে ক্রেতার ঋণসীমা যাচাই করুন।',
               )
             : L(

@@ -8,18 +8,34 @@ export function RouteLoading({ label, labelBn }: { label?: string; labelBn?: str
   const { locale } = usePreferences();
   const text = locale === 'bn-BD' ? labelBn ?? 'কার্যস্থান লোড হচ্ছে…' : label ?? 'Loading workspace…';
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <FintuityLoader size={38} label={text} />
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((index) => (
-          <div key={index} className="rounded-ql border border-ql-border bg-ql-surface p-4">
-            <div className="ql-skeleton h-3 w-24" />
-            <div className="ql-skeleton mt-3 h-7 w-32" />
-            <div className="ql-skeleton mt-3 h-3 w-full" />
-          </div>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-ql-card border border-ql-border bg-ql-surface px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="ql-skeleton h-9 w-52 rounded-ql-control" />
+          <div className="ql-skeleton h-9 w-28 rounded-ql-control" />
+          <div className="ql-skeleton h-9 w-28 rounded-ql-control" />
+        </div>
+        <div className="ql-skeleton h-9 w-32 rounded-ql-control" />
       </div>
-      <div className="ql-skeleton h-56 w-full rounded-ql" />
+      <div className="overflow-hidden rounded-ql-card border border-ql-border bg-ql-surface">
+        <div className="grid grid-cols-4 gap-4 border-b border-ql-border bg-ql-surface-muted px-4 py-3">
+          <div className="ql-skeleton h-3.5 w-24" />
+          <div className="ql-skeleton h-3.5 w-28" />
+          <div className="ql-skeleton h-3.5 w-20" />
+          <div className="ql-skeleton ml-auto h-3.5 w-20" />
+        </div>
+        <div className="divide-y divide-ql-border/70">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <div key={row} className="grid grid-cols-4 items-center gap-4 px-4 py-3.5">
+              <div className="ql-skeleton h-3.5 w-28" />
+              <div className="ql-skeleton h-3.5 w-40" />
+              <div className="ql-skeleton h-5 w-20 rounded-full" />
+              <div className="ql-skeleton ml-auto h-3.5 w-24" />
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -29,10 +45,12 @@ export function NotFoundPage({ pathname }: { pathname: string }) {
   const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
   return (
     <section className="mx-auto max-w-2xl py-10">
-      <p className="text-[13px] font-medium text-ql-brand">404</p>
-      <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.02em] text-ql-ink">
-        {L('This page does not exist', 'এই পৃষ্ঠাটি নেই')}
-      </h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-ql-ink">
+          {L('This page does not exist', 'এই পৃষ্ঠাটি নেই')}
+        </h1>
+        <span className="ql-badge ql-badge-neutral font-mono">404</span>
+      </div>
       <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">
         {L('The address', 'ঠিকানা')} <code className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[13px]">{pathname}</code>{' '}
         {L(
@@ -41,10 +59,10 @@ export function NotFoundPage({ pathname }: { pathname: string }) {
         )}
       </p>
       <div className="mt-5 flex flex-wrap gap-2">
-        <Link to="/app" className="ql-btn ql-btn-primary">
+        <Link to="/app" className="ql-btn ql-btn-primary min-h-10">
           {L('Go to Home', 'হোমে যান')}
         </Link>
-        <Link to="/app/reports" className="ql-btn ql-btn-secondary">
+        <Link to="/app/reports" className="ql-btn ql-btn-secondary min-h-10">
           {L('Open reports', 'রিপোর্ট খুলুন')}
         </Link>
       </div>
@@ -57,11 +75,13 @@ export function PermissionDeniedPage({ sectionLabel }: { sectionLabel?: string }
   const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
   return (
     <section className="mx-auto max-w-2xl py-10">
-      <ShieldAlert size={28} className="text-ql-warning" aria-hidden />
-      <p className="mt-3 text-[13px] font-medium text-ql-warning">403</p>
-      <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.02em] text-ql-ink">
-        {L('You do not have access to this screen', 'এই স্ক্রিনে আপনার প্রবেশাধিকার নেই')}
-      </h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <ShieldAlert size={26} className="text-ql-warning" aria-hidden />
+        <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-ql-ink">
+          {L('You do not have access to this screen', 'এই স্ক্রিনে আপনার প্রবেশাধিকার নেই')}
+        </h1>
+        <span className="ql-badge ql-badge-warning font-mono">403</span>
+      </div>
       <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">
         {sectionLabel ? `${sectionLabel} ${L('requires additional permissions in your organisation. ', 'আপনার প্রতিষ্ঠানে অতিরিক্ত অনুমতির প্রয়োজন। ')}` : ''}
         {L(

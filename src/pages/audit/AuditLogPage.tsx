@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Download, RefreshCcw } from 'lucide-react';
-import { localized } from '../../core/i18n';
+import { useCallback, useEffect, useId, useState } from 'react';
+import { Download, FilterX, RefreshCcw } from 'lucide-react';
+import { localized, type Locale } from '../../core/i18n';
+import { formatCount } from '../../core/money';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -8,8 +10,10 @@ import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setu
 import { PageHeader } from '../../shell/PageHeader';
 import { auditApi, type AuditEvent } from '../../audit/api';
 
-function formatInstant(value: string): string {
-  return new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'medium' });
+function formatInstant(value: string, locale: Locale): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return parsed.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function downloadText(text: string, filename: string): void {
@@ -25,21 +29,48 @@ function downloadText(text: string, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function jsonText(value: Record<string, unknown> | null): string {
-  if (!value) return '—';
+function formatScalar(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
   try {
     return JSON.stringify(value);
   } catch {
-    return '—';
+    return String(value);
   }
 }
 
+function SnapshotBlock({ label, value }: { label: string; value: Record<string, unknown> | null }) {
+  if (!value || Object.keys(value).length === 0) return null;
+  const pairs = Object.entries(value);
+  return (
+    <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-2">
+      <p className="text-[12px] font-semibold text-ql-ink">{label}</p>
+      <dl className="mt-1 space-y-1 text-[12px]">
+        {pairs.map(([key, entry]) => (
+          <div key={key} className="flex flex-wrap gap-x-2">
+            <dt className="font-mono text-ql-ink-muted">{key}:</dt>
+            <dd className="break-all font-mono text-ql-ink">{formatScalar(entry)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export default function AuditLogPage() {
-  const { locale } = usePreferences();
+  const { locale, numeralScript } = usePreferences();
   const auth = useAuth();
   const companyId = auth.activeCompany?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const canExport = auth.hasCompanyPermission('EXPORT_DATA');
+
+  const fromId = useId();
+  const toId = useId();
+  const actionId = useId();
+  const actorId = useId();
+  const searchId = useId();
 
   const [entries, setEntries] = useState<AuditEvent[]>([]);
   const [total, setTotal] = useState(0);
@@ -54,6 +85,8 @@ export default function AuditLogPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const limit = 50;
+
+  const hasFilters = Boolean(from || to || action || actorUserId || q);
 
   const load = useCallback(async () => {
     if (!companyId) return;
@@ -72,15 +105,24 @@ export default function AuditLogPage() {
       setEntries(response.entries);
       setTotal(response.total);
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setLoading(false);
     }
-  }, [action, actorUserId, companyId, from, offset, q, to]);
+  }, [action, actorUserId, companyId, from, locale, offset, q, to]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const clearFilters = (): void => {
+    setFrom('');
+    setTo('');
+    setAction('');
+    setActorUserId('');
+    setQ('');
+    setOffset(0);
+  };
 
   const exportLog = async (): Promise<void> => {
     setBusy(true);
@@ -97,7 +139,7 @@ export default function AuditLogPage() {
       downloadText(exported.text, exported.filename ?? `audit-log-${companyId}.csv`);
       setNotice(L('Audit log exported and the export was recorded.', 'অডিট লগ রপ্তানি হয়েছে এবং রপ্তানি কার্যক্রম নথিভুক্ত হয়েছে।'));
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setBusy(false);
     }
@@ -105,127 +147,204 @@ export default function AuditLogPage() {
 
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(Math.ceil(total / limit), 1);
+  const formattedTotal = formatCount(total, numeralScript);
+  const formattedPage = formatCount(page, numeralScript);
+  const formattedPages = formatCount(pages, numeralScript);
 
   if (!auth.hasCompanyPermission('VIEW_REPORTS')) {
     return (
-      <Notice
-        tone="warning"
-        message={L(
-          'Your role cannot view the audit log. Ask a controller, owner, administrator or auditor for access.',
-          'আপনার ভূমিকা অডিট লগ দেখতে পারে না। প্রবেশাধিকারের জন্য নিয়ন্ত্রক, মালিক, প্রশাসক বা নিরীক্ষকের কাছে জিজ্ঞাসা করুন।',
-        )}
-      />
+      <div className="space-y-4">
+        <PageHeader
+          title={L('Audit trail', 'অডিট ইতিহাস')}
+          description={L('Immutable log of company actions and statutory changes.', 'কোম্পানির কার্যক্রম ও বিধিবদ্ধ পরিবর্তনের স্থায়ী ইতিহাস।')}
+        />
+        <Notice
+          tone="warning"
+          message={L(
+            'Your role cannot view the audit log. Ask a controller, owner, administrator or auditor for access.',
+            'আপনার ভূমিকা অডিট লগ দেখতে পারে না। প্রবেশাধিকারের জন্য নিয়ন্ত্রক, মালিক, প্রশাসক বা নিরীক্ষকের কাছে জিজ্ঞাসা করুন।',
+          )}
+        />
+      </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      <section className="ql-card p-4 sm:p-6">
-        <PageHeader
-          eyebrow={L('Audit log', 'অডিট লগ')}
-          title={L('Append-only activity trail', 'সংযোজন-শুধু কার্যক্রমের ইতিহাস')}
-          description={L(
-            'Who did what, when, from where, why and what changed. Every workspace event is preserved permanently for review—covering identity, company setup, masters, documents, journals, payments, period close, approvals, and exports.',
-            'কে কী করেছে, কখন, কোথা থেকে, কেন এবং কী পরিবর্তন হয়েছে। প্রতিটি ওয়ার্কস্পেস কার্যক্রম পর্যালোচনার জন্য স্থায়ীভাবে সংরক্ষিত থাকে—পরিচয়, কোম্পানি সেটআপ, মাস্টার ডেটা, নথি, জার্নাল, পেমেন্ট, হিসাবকাল সমাপনী, অনুমোদন ও রপ্তানি সহ।',
-          )}
-          actions={
-            canExport ? (
-              <button type="button" className="ql-btn ql-btn-secondary" disabled={busy} onClick={() => void exportLog()}>
-                <Download size={15} aria-hidden /> {busy ? L('Exporting…', 'রপ্তানি হচ্ছে…') : L('Export CSV', 'সিএসভি রপ্তানি')}
-              </button>
-            ) : null
-          }
-        />
+      <PageHeader
+        title={L('Append-only activity trail', 'সংযোজন-শুধু কার্যক্রমের ইতিহাস')}
+        description={L(
+          'Who did what, when, from where, why and what changed. Every workspace event is preserved permanently for review—covering identity, company setup, masters, documents, journals, payments, period close, approvals, and exports.',
+          'কে কী করেছে, কখন, কোথা থেকে, কেন এবং কী পরিবর্তন হয়েছে। প্রতিটি ওয়ার্কস্পেস কার্যক্রম পর্যালোচনার জন্য স্থায়ীভাবে সংরক্ষিত থাকে—পরিচয়, কোম্পানি সেটআপ, মাস্টার ডেটা, নথি, জার্নাল, পেমেন্ট, হিসাবকাল সমাপনী, অনুমোদন ও রপ্তানি সহ।',
+        )}
+        actions={
+          canExport ? (
+            <button type="button" className="ql-btn ql-btn-secondary min-h-10" disabled={busy} onClick={() => void exportLog()}>
+              <Download size={15} aria-hidden="true" /> {busy ? L('Exporting…', 'রপ্তানি হচ্ছে…') : L('Export CSV', 'সিএসভি রপ্তানি')}
+            </button>
+          ) : null
+        }
+      />
 
-        {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
-        {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
+      {error ? <ErrorBanner message={error} locale={locale} /> : null}
+      {notice ? <Notice message={notice} tone="success" /> : null}
 
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <label className="block text-[12px] font-semibold text-ink-600">
-            {L('From', 'থেকে')}
-            <input type="date" className={`${INPUT_CLASS} mt-1`} value={from} onChange={(event) => { setFrom(event.target.value); setOffset(0); }} />
-          </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
-            {L('To', 'পর্যন্ত')}
-            <input type="date" className={`${INPUT_CLASS} mt-1`} value={to} onChange={(event) => { setTo(event.target.value); setOffset(0); }} />
-          </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
-            {L('Action', 'কার্যক্রম')}
-            <input className={`${INPUT_CLASS} mt-1`} value={action} onChange={(event) => { setAction(event.target.value); setOffset(0); }} placeholder="journal.posted" />
-          </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
-            {L('Actor user ID', 'ব্যবহারকারীর আইডি')}
-            <input className={`${INPUT_CLASS} mt-1`} value={actorUserId} onChange={(event) => { setActorUserId(event.target.value); setOffset(0); }} placeholder="UUID" />
-          </label>
-          <label className="block text-[12px] font-semibold text-ink-600">
-            {L('Search', 'অনুসন্ধান')}
-            <input className={`${INPUT_CLASS} mt-1`} value={q} onChange={(event) => { setQ(event.target.value); setOffset(0); }} placeholder={L('Entity, reason or action', 'সত্তা, কারণ বা কার্যক্রম')} />
-          </label>
+      <section className="ql-card p-4 sm:p-5">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          <div className="block">
+            <label htmlFor={fromId} className="block text-[12px] font-semibold text-ql-ink-muted">
+              {L('From', 'থেকে')}
+            </label>
+            <input id={fromId} type="date" className={`${INPUT_CLASS} mt-1`} value={from} onChange={(event) => { setFrom(event.target.value); setOffset(0); }} />
+          </div>
+          <div className="block">
+            <label htmlFor={toId} className="block text-[12px] font-semibold text-ql-ink-muted">
+              {L('To', 'পর্যন্ত')}
+            </label>
+            <input id={toId} type="date" className={`${INPUT_CLASS} mt-1`} value={to} onChange={(event) => { setTo(event.target.value); setOffset(0); }} />
+          </div>
+          <div className="block">
+            <label htmlFor={actionId} className="block text-[12px] font-semibold text-ql-ink-muted">
+              {L('Action', 'কার্যক্রম')}
+            </label>
+            <input id={actionId} className={`${INPUT_CLASS} mt-1`} value={action} onChange={(event) => { setAction(event.target.value); setOffset(0); }} placeholder="journal.posted" />
+          </div>
+          <div className="block">
+            <label htmlFor={actorId} className="block text-[12px] font-semibold text-ql-ink-muted">
+              {L('Actor user ID', 'ব্যবহারকারীর আইডি')}
+            </label>
+            <input id={actorId} className={`${INPUT_CLASS} mt-1`} value={actorUserId} onChange={(event) => { setActorUserId(event.target.value); setOffset(0); }} placeholder="UUID" />
+          </div>
+          <div className="block">
+            <label htmlFor={searchId} className="block text-[12px] font-semibold text-ql-ink-muted">
+              {L('Search', 'অনুসন্ধান')}
+            </label>
+            <input id={searchId} className={`${INPUT_CLASS} mt-1`} value={q} onChange={(event) => { setQ(event.target.value); setOffset(0); }} placeholder={L('Entity, reason or action', 'সত্তা, কারণ বা কার্যক্রম')} />
+          </div>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" onClick={() => void load()} disabled={loading}>
-            <RefreshCcw size={13} /> {L('Refresh', 'রিফ্রেশ')}
+            <RefreshCcw size={13} aria-hidden="true" /> {L('Refresh', 'রিফ্রেশ')}
           </button>
-          <span className="text-[12px] text-ink-500">{total.toLocaleString('en-US')} {L('events', 'ঘটনা')}</span>
+          {hasFilters ? (
+            <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" onClick={clearFilters}>
+              <FilterX size={13} aria-hidden="true" /> {L('Clear filters', 'ফিল্টার মুছুন')}
+            </button>
+          ) : null}
+          <span className="ql-num text-[12px] text-ql-ink-muted">
+            {formattedTotal} {L('events', 'ঘটনা')}
+          </span>
         </div>
       </section>
 
-      <section className="ql-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="ql-table min-w-[1100px]">
+      <DataTableContainer
+        className="shadow-card"
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="ql-num text-[12px] text-ql-ink-muted">
+              {L('Page', 'পৃষ্ঠা')} {formattedPage} / {formattedPages}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary min-h-9 text-[12px]"
+                disabled={offset === 0}
+                onClick={() => setOffset(Math.max(offset - limit, 0))}
+              >
+                {L('Previous', 'আগের')}
+              </button>
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary min-h-9 text-[12px]"
+                disabled={offset + limit >= total}
+                onClick={() => setOffset(offset + limit)}
+              >
+                {L('Next', 'পরের')}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        {loading && entries.length === 0 ? (
+          <div className="space-y-2.5 p-4" role="status" aria-label={L('Loading audit events', 'অডিট তথ্য লোড হচ্ছে')}>
+            <div className="ql-skeleton h-10 w-full" />
+            <div className="ql-skeleton h-10 w-full" />
+            <div className="ql-skeleton h-10 w-full" />
+            <div className="ql-skeleton h-10 w-full" />
+          </div>
+        ) : (
+          <table className="ql-table w-full min-w-[780px]">
+            <caption className="sr-only">{L('Audit activity events', 'অডিট কার্যক্রমের তালিকা')}</caption>
             <thead>
               <tr>
-                <th>{L('Time', 'সময়')}</th>
-                <th>{L('Actor', 'ব্যবহারকারী')}</th>
-                <th>{L('Action', 'কার্যক্রম')}</th>
-                <th>{L('Entity', 'সত্তা')}</th>
-                <th>{L('Reason', 'কারণ')}</th>
-                <th>{L('Source', 'উৎস')}</th>
-                <th>{L('Before / after', 'আগে / পরে')}</th>
+                <th scope="col">{L('Time', 'সময়')}</th>
+                <th scope="col">{L('Actor', 'ব্যবহারকারী')}</th>
+                <th scope="col">{L('Action', 'কার্যক্রম')}</th>
+                <th scope="col">{L('Entity', 'সত্তা')}</th>
+                <th scope="col">{L('Reason', 'কারণ')}</th>
+                <th scope="col">{L('Source', 'উৎস')}</th>
+                <th scope="col">{L('Changes', 'পরিবর্তন')}</th>
               </tr>
             </thead>
             <tbody>
-              {entries.map((event) => (
-                <tr key={event.id} className="align-top">
-                  <td className="whitespace-nowrap text-[12px] text-ink-600">{formatInstant(event.createdAt)}</td>
-                  <td className="text-[12px]">
-                    <p className="font-semibold text-ink-800">{event.actorName ?? '—'}</p>
-                    <p className="font-mono text-[12px] text-ink-400">{event.actorUserId?.slice(0, 8) ?? '—'}</p>
-                  </td>
-                  <td className="font-mono text-[12px] font-semibold text-vault-700">{humanizeEnumLabel(event.action.replaceAll('.', '_'), locale)}</td>
-                  <td className="text-[12px]">
-                    <p>{humanizeEnumLabel(event.entityType, locale)}</p>
-                    <p className="font-mono text-[12px] text-ink-400">{event.entityId ?? '—'}</p>
-                  </td>
-                  <td className="max-w-[260px] text-[12px] text-ink-700">{event.reason ?? '—'}</td>
-                  <td className="text-[12px] text-ink-600">
-                    <p>{event.ip ?? '—'}</p>
-                    <p className="max-w-[180px] truncate text-[12px] text-ink-400" title={event.userAgent ?? ''}>{event.userAgent ?? '—'}</p>
-                  </td>
-                  <td className="max-w-[360px] text-[12px] text-ink-600">
-                    <details>
-                      <summary className="cursor-pointer text-[12px] font-semibold text-vault-700">{L('Inspect', 'দেখুন')}</summary>
-                      <p className="mt-1 break-all font-mono">{jsonText(event.before)}</p>
-                      <p className="mt-1 break-all font-mono">{jsonText(event.after)}</p>
-                    </details>
+              {entries.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-[13px] text-ql-ink-muted">
+                    {L('No audit event matches these filters.', 'এই ফিল্টারে কোনো অডিট ঘটনা নেই।')}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                entries.map((event) => {
+                  const hasDiff = Boolean(
+                    (event.before && Object.keys(event.before).length > 0) ||
+                      (event.after && Object.keys(event.after).length > 0),
+                  );
+                  return (
+                    <tr key={event.id} className="align-top">
+                      <td className="ql-num whitespace-nowrap text-[12px] text-ql-ink-muted">
+                        {formatInstant(event.createdAt, locale)}
+                      </td>
+                      <td className="text-[12px]">
+                        <p className="font-semibold text-ql-ink">{event.actorName ?? '—'}</p>
+                        <p className="font-mono text-[12px] text-ql-ink-subtle">{event.actorUserId?.slice(0, 8) ?? '—'}</p>
+                      </td>
+                      <td className="text-[12px]">
+                        <p className="font-semibold text-ql-ink">{humanizeEnumLabel(event.action.replaceAll('.', '_'), locale)}</p>
+                        <p className="font-mono text-[12px] text-ql-ink-subtle">{event.action}</p>
+                      </td>
+                      <td className="text-[12px]">
+                        <p className="text-ql-ink">{humanizeEnumLabel(event.entityType, locale)}</p>
+                        <p className="font-mono text-[12px] text-ql-ink-subtle">{event.entityId ?? '—'}</p>
+                      </td>
+                      <td className="max-w-[240px] text-[12px] text-ql-ink-muted">{event.reason ?? '—'}</td>
+                      <td className="max-w-[200px] text-[12px] text-ql-ink-muted">
+                        <p className="font-mono">{event.ip ?? '—'}</p>
+                        {event.userAgent ? <p className="mt-0.5 break-words text-ql-ink-subtle">{event.userAgent}</p> : null}
+                      </td>
+                      <td className="max-w-[320px] text-[12px] text-ql-ink-muted">
+                        {hasDiff ? (
+                          <details>
+                            <summary className="cursor-pointer text-[12px] font-semibold text-ql-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus">
+                              {L('Inspect changes', 'পরিবর্তন দেখুন')}
+                            </summary>
+                            <div className="mt-2 space-y-2">
+                              <SnapshotBlock label={L('Before', 'আগে')} value={event.before} />
+                              <SnapshotBlock label={L('After', 'পরে')} value={event.after} />
+                            </div>
+                          </details>
+                        ) : (
+                          <span className="text-ql-ink-subtle">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
-        </div>
-        {entries.length === 0 && !loading ? (
-          <p className="px-5 py-8 text-center text-[13px] text-ink-500">{L('No audit event matches these filters.', 'এই ফিল্টারে কোনো অডিট ঘটনা নেই।')}</p>
-        ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 px-4 py-3">
-          <span className="text-[12px] text-ink-500">{L('Page', 'পৃষ্ঠা')} {page} / {pages}</span>
-          <div className="flex gap-2">
-            <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" disabled={offset === 0} onClick={() => setOffset(Math.max(offset - limit, 0))}>{L('Previous', 'আগের')}</button>
-            <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>{L('Next', 'পরের')}</button>
-          </div>
-        </div>
-      </section>
+        )}
+      </DataTableContainer>
     </div>
   );
 }

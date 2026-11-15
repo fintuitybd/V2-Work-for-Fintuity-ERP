@@ -12,7 +12,6 @@ import {
   Landmark,
   Plus,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 
@@ -173,23 +172,19 @@ export function WorkspaceHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="no-print relative overflow-hidden rounded-[22px] border border-line/80 bg-surface/85 px-4 py-4 shadow-card backdrop-blur-xl sm:px-5">
-      <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-vault-400/70 to-transparent" />
-      <span className="pointer-events-none absolute -right-24 -top-28 h-64 w-64 rounded-full bg-vault-400/10 blur-3xl" />
-      <span className="pointer-events-none absolute -bottom-32 left-1/3 h-56 w-56 rounded-full bg-gold-400/10 blur-3xl" />
-      <div className="relative flex flex-wrap items-center justify-between gap-4">
+    <header className="no-print rounded-ql border border-ql-border bg-ql-surface px-4 py-4 shadow-ql-card sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3.5">
-          <span className="brand-gradient relative grid h-11 w-11 shrink-0 place-items-center rounded-[14px] text-white shadow-lift ring-1 ring-white/25">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
             {icon}
           </span>
           <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-vault-600">
-              <span className="status-dot" />
-              <span className="truncate">{isBn ? kickerBn : kickerEn}</span>
-            </p>
-            <h1 className="mt-1 truncate font-display text-[21px] font-semibold leading-tight tracking-[-0.02em] text-ink-900 sm:text-[23px]">
+            <h1 className="truncate font-display text-[21px] font-semibold leading-tight tracking-[-0.02em] text-ql-ink sm:text-[23px]">
               {isBn ? titleBn : titleEn}
             </h1>
+            <p className="mt-0.5 truncate text-xs text-ql-ink-muted">
+              {isBn ? kickerBn : kickerEn}
+            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -214,39 +209,39 @@ export function KpiCard({
   value: string;
   hint?: string;
   icon?: ReactNode;
-  tone?: 'vault' | 'gold' | 'rose' | 'indigo' | 'violet';
+  tone?: 'vault' | 'gold' | 'rose' | 'info' | 'accent';
   onClick?: () => void;
   active?: boolean;
 }) {
   const tones: Record<string, string> = {
-    vault: 'from-vault-50 to-white text-vault-800 border-vault-100',
-    gold: 'from-gold-50 to-white text-gold-700 border-gold-200',
-    rose: 'from-rose-50 to-white text-rose-700 border-rose-100',
-    indigo: 'from-indigo-50 to-white text-indigo-700 border-indigo-100',
-    violet: 'from-violet-50 to-white text-violet-700 border-violet-100',
+    vault: 'border-ql-border bg-ql-surface text-ql-ink',
+    gold: 'border-ql-border bg-ql-surface text-ql-ink',
+    rose: 'border-ql-danger-soft bg-ql-surface text-ql-ink',
+    info: 'border-ql-info-soft bg-ql-surface text-ql-ink',
+    accent: 'border-ql-accent-soft bg-ql-surface text-ql-ink',
   };
   const badges: Record<string, string> = {
-    vault: 'bg-vault-100 text-vault-700',
-    gold: 'bg-gold-100 text-gold-700',
-    rose: 'bg-rose-100 text-rose-700',
-    indigo: 'bg-indigo-100 text-indigo-700',
-    violet: 'bg-violet-100 text-violet-700',
+    vault: 'bg-ql-brand-soft text-ql-brand',
+    gold: 'bg-ql-warning-soft text-ql-warning',
+    rose: 'bg-ql-danger-soft text-ql-danger',
+    info: 'bg-ql-info-soft text-ql-info',
+    accent: 'bg-ql-accent-soft text-ql-accent',
   };
   const Tag = onClick ? 'button' : 'article';
   return (
     <Tag
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`ql-card group relative overflow-hidden border bg-gradient-to-br p-4 text-left transition ${tones[tone]} ${
-        onClick ? 'hover:-translate-y-0.5 hover:shadow-lift' : ''
-      } ${active ? 'ring-2 ring-vault-400' : ''}`}
+      className={`ql-card p-4 text-left transition ${tones[tone] ?? tones.vault} ${
+        onClick ? 'hover:border-ql-border-strong' : ''
+      } ${active ? 'ring-2 ring-ql-brand' : ''}`}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-500">{label}</p>
-        {icon ? <span className={`grid h-7 w-7 place-items-center rounded-lg ${badges[tone]}`}>{icon}</span> : null}
+        <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+        {icon ? <span className={`grid h-7 w-7 place-items-center rounded-ql-control ${badges[tone] ?? badges.vault}`}>{icon}</span> : null}
       </div>
-      <p className="font-money mt-2 text-xl font-semibold tracking-tight text-ink-900">{value}</p>
-      {hint ? <p className="mt-0.5 text-[10px] leading-snug text-ink-400">{hint}</p> : null}
+      <p className="font-money mt-2 text-xl font-semibold tracking-tight text-ql-ink">{value}</p>
+      {hint ? <p className="mt-1 text-xs leading-snug text-ql-ink-subtle">{hint}</p> : null}
     </Tag>
   );
 }
@@ -277,26 +272,26 @@ export function ToggleRow({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${
-        checked ? 'border-vault-300 bg-vault-50/70' : 'border-ink-200 bg-white hover:border-vault-200'
+      className={`w-full rounded-ql-control border px-3 py-2.5 text-left transition ${
+        checked ? 'border-ql-brand bg-ql-brand-soft/60' : 'border-ql-border bg-ql-surface hover:border-ql-border-strong'
       } disabled:cursor-not-allowed disabled:opacity-70`}
     >
       <span className="flex items-start justify-between gap-3">
         <span className="min-w-0">
-          <span className="block text-[11px] font-semibold text-ink-800">{isBn ? labelBn : labelEn}</span>
+          <span className="block text-[13px] font-semibold text-ql-ink">{isBn ? labelBn : labelEn}</span>
           {hintEn || hintBn ? (
-            <span className="mt-0.5 block text-[10px] leading-snug text-ink-400">
+            <span className="mt-0.5 block text-xs leading-snug text-ql-ink-muted">
               {isBn ? hintBn ?? hintEn : hintEn ?? hintBn}
             </span>
           ) : null}
         </span>
         <span
           className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition ${
-            checked ? 'bg-vault-600' : 'bg-ink-300'
+            checked ? 'bg-ql-brand' : 'bg-ql-border-strong'
           }`}
         >
           <span
-            className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
+            className={`absolute top-0.5 h-4 w-4 rounded-full bg-ql-surface shadow transition-all ${
               checked ? 'left-[18px]' : 'left-0.5'
             }`}
           />
@@ -316,15 +311,15 @@ export interface DemoPreset {
   labelBn: string;
   hintEn: string;
   hintBn: string;
-  tone: 'emerald' | 'indigo' | 'violet' | 'amber' | 'rose';
+  tone: 'emerald' | 'info' | 'accent' | 'amber' | 'rose';
 }
 
 const PRESET_TONES: Record<DemoPreset['tone'], string> = {
-  emerald: 'border-vault-200 bg-vault-50/80 text-vault-800 hover:border-vault-400',
-  indigo: 'border-indigo-200 bg-indigo-50/80 text-indigo-800 hover:border-indigo-400',
-  violet: 'border-violet-200 bg-violet-50/80 text-violet-800 hover:border-violet-400',
-  amber: 'border-amber-200 bg-amber-50/80 text-amber-800 hover:border-amber-400',
-  rose: 'border-rose-200 bg-rose-50/80 text-rose-800 hover:border-rose-400',
+  emerald: 'border-ql-border bg-ql-brand-soft/45 text-ql-ink hover:border-ql-brand',
+  info: 'border-ql-info-soft bg-ql-info-soft/45 text-ql-ink hover:border-ql-info',
+  accent: 'border-ql-accent-soft bg-ql-accent-soft/45 text-ql-ink hover:border-ql-accent',
+  amber: 'border-ql-warning-soft bg-ql-warning-soft/50 text-ql-ink hover:border-ql-warning',
+  rose: 'border-ql-danger-soft bg-ql-danger-soft/50 text-ql-ink hover:border-ql-danger',
 };
 
 export function DemoPresetBar({
@@ -340,14 +335,11 @@ export function DemoPresetBar({
 }) {
   return (
     <section className="ql-card overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 bg-gradient-to-r from-vault-950 via-vault-900 to-vault-800 px-4 py-2.5 text-white">
-        <div className="flex items-center gap-2">
-          <Sparkles size={14} className="text-gold-300" />
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-vault-100">
-            {isBn ? 'ডেমো দৃশ্যপট — এক ক্লিকে লোড' : 'Investor demo scenarios — load in one click'}
-          </p>
-        </div>
-        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-vault-100 ring-1 ring-white/15">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
+        <p className="text-xs font-semibold text-ql-ink">
+          {isBn ? 'ডেমো দৃশ্যপট — এক ক্লিকে লোড' : 'Sample scenarios — load in one click'}
+        </p>
+        <span className="ql-badge ql-badge-neutral text-xs">
           {presets.length} {isBn ? 'দৃশ্যপট' : 'scenarios'}
         </span>
       </div>
@@ -357,15 +349,17 @@ export function DemoPresetBar({
             key={preset.id}
             type="button"
             onClick={() => onLoad(preset)}
-            className={`group rounded-xl border px-3 py-2 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${PRESET_TONES[preset.tone]} ${
-              activeId === preset.id ? 'ring-2 ring-vault-300' : ''
+            className={`group rounded-ql-control border px-3 py-2 text-left transition hover:shadow-sm ${PRESET_TONES[preset.tone]} ${
+              activeId === preset.id ? 'ring-2 ring-ql-brand' : ''
             }`}
           >
             <span className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold leading-tight">{isBn ? preset.labelBn : preset.labelEn}</span>
-              <ChevronDown size={12} className="shrink-0 -rotate-90 opacity-50 transition group-hover:opacity-100" />
+              <span className="text-[13px] font-semibold leading-tight text-ql-ink">
+                {isBn ? preset.labelBn : preset.labelEn}
+              </span>
+              <ChevronDown size={13} className="shrink-0 -rotate-90 text-ql-ink-subtle transition group-hover:text-ql-ink" />
             </span>
-            <span className="mt-0.5 block text-[10px] leading-snug opacity-70">
+            <span className="mt-1 block text-xs leading-snug text-ql-ink-muted">
               {isBn ? preset.hintBn : preset.hintEn}
             </span>
           </button>
@@ -418,13 +412,13 @@ export function LineItemsEditor({
   );
 
   return (
-    <section className="border-t border-ink-100">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-ink-50/70 px-5 py-2.5">
+    <section className="border-t border-ql-border">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-ql-surface-muted px-5 py-2.5">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-500">
+          <p className="text-xs font-semibold text-ql-ink">
             {isBn ? titleBn : titleEn}
           </p>
-          <p className="text-[11px] text-ink-400">
+          <p className="text-xs text-ql-ink-muted">
             {isBn
               ? 'সিডেড আইটেম নির্বাচন করলে এইচএস কোড, একক ও ভ্যাট স্বয়ংক্রিয়ভাবে বসবে।'
               : 'Pick a seeded item to auto-fill HS code, UoM, unit price and the default VAT tier.'}
@@ -459,10 +453,10 @@ export function LineItemsEditor({
               const value = lineValuePoisha(line);
               return (
                 <tr key={line.id} className="align-top">
-                  <td className="pt-3 font-mono text-[10px] text-ink-400">{String(index + 1).padStart(2, '0')}</td>
+                  <td className="pt-3 font-mono text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
                   <td className="space-y-1.5 py-2">
                     <select
-                      className="ql-input !py-1.5 text-[11px]"
+                      className="ql-input !py-1.5 text-xs"
                       value={line.item_id}
                       onChange={(event) => selectItem(line, event.target.value)}
                     >
@@ -474,7 +468,7 @@ export function LineItemsEditor({
                       ))}
                     </select>
                     <input
-                      className="ql-input !py-1.5 text-[11px]"
+                      className="ql-input !py-1.5 text-xs"
                       value={isBn ? line.description_bn : line.description_en}
                       onChange={(event) =>
                         update(
@@ -489,7 +483,7 @@ export function LineItemsEditor({
                   </td>
                   <td className="py-2">
                     <input
-                      className="ql-input !py-1.5 font-mono text-[10px]"
+                      className="ql-input !py-1.5 font-mono text-xs"
                       value={line.hs_code}
                       onChange={(event) => update(line.id, { hs_code: event.target.value })}
                       placeholder="8471.30.00"
@@ -500,27 +494,27 @@ export function LineItemsEditor({
                       type="number"
                       min={1}
                       step={1}
-                      className="ql-input !py-1.5 text-right font-money text-[11px]"
+                      className="ql-input !py-1.5 text-right font-money text-xs"
                       value={line.quantity}
                       onChange={(event) =>
                         update(line.id, { quantity: Math.max(1, Number(event.target.value) || 1) })
                       }
                     />
                   </td>
-                  <td className="py-2 text-[10px] text-ink-500">{isBn ? line.unit_bn : line.unit_en}</td>
+                  <td className="py-2 text-xs text-ql-ink-muted">{isBn ? line.unit_bn : line.unit_en}</td>
                   <td className="py-2">
                     <input
-                      className="ql-input !py-1.5 text-right font-money text-[11px]"
+                      className="ql-input !py-1.5 text-right font-money text-xs"
                       value={line.unit_price_text}
                       onChange={(event) => update(line.id, { unit_price_text: event.target.value })}
                     />
                   </td>
-                  <td className="py-2 text-right font-money text-[11px] font-semibold text-ink-900">
+                  <td className="py-2 text-right font-money text-xs font-semibold text-ql-ink">
                     {money(value, { symbol: false })}
                   </td>
                   <td className="py-2">
                     <select
-                      className="ql-input !py-1.5 text-[10px]"
+                      className="ql-input !py-1.5 text-xs"
                       value={line.tax_category}
                       onChange={(event) => update(line.id, { tax_category: event.target.value as TaxCategory })}
                     >
@@ -536,10 +530,11 @@ export function LineItemsEditor({
                       type="button"
                       disabled={lines.length === 1}
                       onClick={() => onChange(lines.filter((entry) => entry.id !== line.id))}
-                      className="rounded-lg p-1.5 text-ink-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+                      className="rounded-ql-control p-1.5 text-ql-ink-subtle transition hover:bg-ql-danger-soft hover:text-ql-danger disabled:opacity-30"
                       title={isBn ? 'লাইন মুছুন' : 'Remove line'}
+                      aria-label={isBn ? 'লাইন মুছুন' : 'Remove line'}
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={14} />
                     </button>
                   </td>
                 </tr>
@@ -547,14 +542,14 @@ export function LineItemsEditor({
             })}
           </tbody>
           <tfoot>
-            <tr className="bg-ink-50/80">
-              <td colSpan={6} className="px-3 py-2 text-right text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+            <tr className="bg-ql-surface-muted">
+              <td colSpan={6} className="px-3 py-2 text-right text-xs font-semibold text-ql-ink-muted">
                 {isBn ? 'মোট' : 'Totals'}
               </td>
-              <td className="px-3 py-2 text-right font-money text-[11px] font-semibold text-ink-900">
+              <td className="px-3 py-2 text-right font-money text-xs font-semibold text-ql-ink">
                 {money(totalBase, { symbol: false })}
               </td>
-              <td colSpan={2} className="px-3 py-2 text-[10px] text-ink-400">
+              <td colSpan={2} className="px-3 py-2 text-xs text-ql-ink-muted">
                 {isBn ? 'আনুমানিক ভ্যাট' : 'Est. VAT'} {money(estimatedVat)}
               </td>
             </tr>
@@ -587,14 +582,14 @@ export function SearchFilterBar({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 px-5 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-5 py-3">
       <div className="flex flex-1 flex-wrap items-center gap-2">
         <label className="relative min-w-[220px] flex-1 sm:max-w-[340px]">
-          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ql-ink-subtle" />
           <input
             value={query}
             onChange={(event) => onQuery(event.target.value)}
-            className="ql-input !py-1.5 pl-8 text-[12px]"
+            className="ql-input !py-1.5 pl-8 text-[13px]"
             placeholder={
               isBn
                 ? 'চালান / মূসক সিরিয়াল / পক্ষ দিয়ে খুঁজুন…'
@@ -624,14 +619,14 @@ export function SearchFilterBar({
 export function StatusPill({ status }: { status: string }) {
   const tone =
     status === 'POSTED' || status === 'SETTLED' || status === 'RECONCILED'
-      ? 'bg-vault-100 text-vault-800 ring-vault-200'
+      ? 'bg-ql-brand-soft text-ql-brand'
       : status === 'REVERSED'
-        ? 'bg-rose-50 text-rose-700 ring-rose-200'
+        ? 'bg-ql-danger-soft text-ql-danger'
         : status === 'DRAFT'
-          ? 'bg-ink-100 text-ink-600 ring-ink-200'
-          : 'bg-amber-50 text-amber-700 ring-amber-200';
+          ? 'bg-ql-surface-muted text-ql-ink-muted'
+          : 'bg-ql-warning-soft text-ql-warning';
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${tone}`}>
+    <span className={`inline-flex items-center rounded-full border border-ql-border px-2.5 py-0.5 text-xs font-semibold ${tone}`}>
       {status}
     </span>
   );
@@ -642,11 +637,11 @@ export function EmptyRegister({ colSpan, isBn, messageEn, messageBn }: { colSpan
     <tr>
       <td colSpan={colSpan} className="px-4 py-12 text-center">
         <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-ink-100 text-ink-400">
+          <span className="grid h-10 w-10 place-items-center rounded-ql-control bg-ql-surface-muted text-ql-ink-subtle">
             <Banknote size={18} />
           </span>
-          <p className="text-xs font-semibold text-ink-600">{isBn ? messageBn : messageEn}</p>
-          <p className="text-[10px] text-ink-400">
+          <p className="text-[13px] font-semibold text-ql-ink">{isBn ? messageBn : messageEn}</p>
+          <p className="text-xs text-ql-ink-muted">
             {isBn ? 'উপরের ফর্মটি পূরণ করে প্রথম দলিল পোস্ট করুন।' : 'Fill the voucher above to post the first document.'}
           </p>
         </div>
@@ -657,16 +652,16 @@ export function EmptyRegister({ colSpan, isBn, messageEn, messageBn }: { colSpan
 
 export function VerifiedChip({ label }: { label: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-vault-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-vault-800 ring-1 ring-inset ring-vault-200">
-      <BadgeCheck size={10} /> {label}
+    <span className="inline-flex items-center gap-1 rounded-full bg-ql-brand-soft px-2.5 py-0.5 text-xs font-semibold text-ql-brand">
+      <BadgeCheck size={12} /> {label}
     </span>
   );
 }
 
 export function TreasuryChip({ label }: { label: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-gold-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] text-gold-700 ring-1 ring-inset ring-gold-200">
-      <Landmark size={10} /> {label}
+    <span className="inline-flex items-center gap-1 rounded-full bg-ql-warning-soft px-2.5 py-0.5 text-xs font-semibold text-ql-warning">
+      <Landmark size={12} /> {label}
     </span>
   );
 }

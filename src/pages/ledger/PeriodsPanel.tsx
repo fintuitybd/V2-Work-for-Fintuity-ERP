@@ -3,10 +3,12 @@ import { Lock, LockOpen, ShieldCheck } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type { FiscalPeriod } from '../../setup/api';
 import { closeApi } from '../../close/api';
-import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner, Field, Notice } from '../setup/setupUi';
 import { formatDate } from './ledgerUi';
 
 const PERIOD_TONE: Record<string, string> = {
@@ -31,35 +33,29 @@ export function PeriodsPanel({
   const L = (en: string, bn: string): string => localized(locale, en, bn);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reopenTarget, setReopenTarget] = useState<FiscalPeriod | null>(null);
+  const [reopenReason, setReopenReason] = useState('');
+  const [reopenError, setReopenError] = useState<string | null>(null);
   const canReopen = auth.hasCompanyPermission('REOPEN_PERIOD');
 
-  const reopen = async (period: FiscalPeriod): Promise<void> => {
-    const reason = window.prompt(
-      L(
-        `Enter the reason to reopen period ${period.code}. This note is saved with your close history so reviewers know why the period reopened.`,
-        `${period.code} হিসাবকাল পুনরায় খোলার কারণ লিখুন। এই নোটটি আপনার সমাপনী ইতিহাসে সংরক্ষিত থাকবে যাতে পর্যালোচকরা কারণটি জানতে পারেন।`,
-      ),
-    );
-    if (reason === null) return;
-    if (reason.trim().length < 3) {
-      setError(L('The reason must be at least three characters.', 'কারণ কমপক্ষে তিন অক্ষরের হতে হবে।'));
+  const confirmReopen = async (): Promise<void> => {
+    if (!reopenTarget) return;
+    const trimmed = reopenReason.trim();
+    if (trimmed.length < 3) {
+      setReopenError(L('The reason must be at least three characters.', 'কারণ কমপক্ষে তিন অক্ষরের হতে হবে।'));
       return;
     }
-    if (!window.confirm(
-      L(
-        'Reopening permits new postings in this period. The controlled close and checker approval are required again before it can be locked. Continue?',
-        'পুনরায় খুললে এই মেয়াদে নতুন পোস্টিং অনুমোদিত হবে। আবার লক করার আগে নিয়ন্ত্রিত সমাপনী ও চেকার অনুমোদন প্রয়োজন হবে। চালিয়ে যাবেন?',
-      ),
-    )) {
-      return;
-    }
-    setBusy(period.id);
+    setBusy(reopenTarget.id);
     setError(null);
+    setReopenError(null);
     try {
-      await closeApi.reopen(companyId, period.id, reason.trim());
-      await onChanged(L(`Period ${period.code} is now open for postings.`, `হিসাবকাল ${period.code} এখন পোস্টিংয়ের জন্য খোলা হয়েছে।`));
+      await closeApi.reopen(companyId, reopenTarget.id, trimmed);
+      const code = reopenTarget.code;
+      setReopenTarget(null);
+      setReopenReason('');
+      await onChanged(L(`Period ${code} is now open for postings.`, `হিসাবকাল ${code} এখন পোস্টিংয়ের জন্য খোলা হয়েছে।`));
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setReopenError(apiErrorMessage(caught));
     } finally {
       setBusy(null);
     }
@@ -69,11 +65,10 @@ export function PeriodsPanel({
     <section className="ql-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{L('Period control', 'হিসাবকাল নিয়ন্ত্রণ')}</p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
+          <h2 className="text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
             {L('Period status and controlled reopen', 'হিসাবকালের অবস্থা ও নিয়ন্ত্রিত পুনরায় খোলা')}
           </h2>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Journals post smoothly into open periods matching the entry date. Closing and locking are handled through the Month-End Close checklist; authorized team members can reopen a period here when needed.',
               'খোলা হিসাবকালে তারিখের সাথে মিল রেখে জার্নাল পোস্ট হয়। মাস-শেষ সমাপনী চেকলিস্টের মাধ্যমে হিসাবকাল বন্ধ ও লক করা হয়; প্রয়োজনে অনুমোদিত সদস্য এখান থেকে পুনরায় খুলতে পারেন।',
@@ -82,7 +77,7 @@ export function PeriodsPanel({
         </div>
         {!canManage ? (
           <span className="ql-badge ql-badge-neutral">
-            <ShieldCheck size={12} /> {L('Read-only', 'শুধু পাঠযোগ্য')}
+            <ShieldCheck size={12} aria-hidden /> {L('Read-only', 'শুধু পাঠযোগ্য')}
           </span>
         ) : null}
       </div>
@@ -94,8 +89,8 @@ export function PeriodsPanel({
         </div>
       ) : null}
 
-      <div className="mt-5 overflow-x-auto">
-        <table className="ql-table w-full min-w-[760px] text-[13px]">
+      <DataTableContainer className="mt-5">
+        <table className="ql-table min-w-[760px]">
           <caption className="sr-only">{L('Accounting periods', 'হিসাবকালসমূহ')}</caption>
           <thead>
             <tr>
@@ -109,30 +104,86 @@ export function PeriodsPanel({
           <tbody>
             {periods.map((period) => (
               <tr key={period.id}>
-                <td className="font-mono text-ink-500">{period.code}</td>
-                <td className="text-ink-900">{period.label}</td>
-                <td className="text-ink-500">{formatDate(period.startDate, locale)} – {formatDate(period.endDate, locale)}</td>
+                <td className="font-mono text-ql-ink-muted">{period.code}</td>
+                <td className="text-ql-ink">{period.label}</td>
+                <td className="text-ql-ink-muted">{formatDate(period.startDate, locale)} – {formatDate(period.endDate, locale)}</td>
                 <td>
                   <span className={`ql-badge ${PERIOD_TONE[period.status] ?? 'ql-badge-neutral'}`}>
-                    {period.status === 'LOCKED' ? <Lock size={11} /> : period.status === 'OPEN' ? <LockOpen size={11} /> : null}
+                    {period.status === 'LOCKED' ? <Lock size={12} aria-hidden /> : period.status === 'OPEN' ? <LockOpen size={12} aria-hidden /> : null}
                     {humanizeEnumLabel(period.status, locale)}
                   </span>
-                  {period.reopenedReason ? <span className="ml-2 text-[12px] text-ink-400">{period.reopenedReason}</span> : null}
+                  {period.reopenedReason ? <span className="ml-2 text-[12px] text-ql-ink-muted">{period.reopenedReason}</span> : null}
                 </td>
                 <td className="text-right">
                   {canReopen && period.status !== 'OPEN' ? (
-                    <button type="button" onClick={() => void reopen(period)} disabled={busy !== null} className="ql-btn ql-btn-ghost min-h-9 text-[12px]">
-                      <LockOpen size={12} /> {busy === period.id ? L('Reopening…', 'খোলা হচ্ছে…') : L('Reopen', 'পুনরায় খুলুন')}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReopenTarget(period);
+                        setReopenReason('');
+                        setReopenError(null);
+                      }}
+                      disabled={busy !== null}
+                      className="ql-btn ql-btn-ghost ql-btn-sm"
+                    >
+                      <LockOpen size={13} aria-hidden /> {busy === period.id ? L('Reopening…', 'খোলা হচ্ছে…') : L('Reopen', 'পুনরায় খুলুন')}
                     </button>
                   ) : (
-                    <span className="text-[12px] text-ink-400">{L('Close workflow', 'সমাপনী কার্যপ্রবাহ')}</span>
+                    <span className="text-[12px] text-ql-ink-subtle">{L('Close workflow', 'সমাপনী কার্যপ্রবাহ')}</span>
                   )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </DataTableContainer>
+
+      <ConfirmDialog
+        open={reopenTarget !== null}
+        locale={locale}
+        tone="warning"
+        loading={busy !== null}
+        confirmDisabled={reopenReason.trim().length < 3}
+        title={
+          reopenTarget
+            ? L(`Reopen period ${reopenTarget.code}`, `${reopenTarget.code} হিসাবকাল পুনরায় খুলুন`)
+            : L('Reopen period', 'হিসাবকাল পুনরায় খুলুন')
+        }
+        description={L(
+          'Reopening permits new postings in this period. The controlled close and checker approval are required again before it can be locked.',
+          'পুনরায় খুললে এই মেয়াদে নতুন পোস্টিং অনুমোদিত হবে। আবার লক করার আগে নিয়ন্ত্রিত সমাপনী ও চেকার অনুমোদন প্রয়োজন হবে।',
+        )}
+        confirmLabel={L('Reopen period', 'পুনরায় খুলুন')}
+        onConfirm={confirmReopen}
+        onCancel={() => {
+          setReopenTarget(null);
+          setReopenReason('');
+          setReopenError(null);
+        }}
+      >
+        <div className="space-y-3">
+          {reopenError ? <ErrorBanner message={reopenError} /> : null}
+          <Field
+            label={L('Reason for reopening', 'পুনরায় খোলার কারণ')}
+            hint={L(
+              'Saved permanently in close history for reviewers (minimum 3 characters).',
+              'পর্যালোচকদের জন্য সমাপনী ইতিহাসে স্থায়ীভাবে সংরক্ষিত থাকবে (কমপক্ষে ৩ অক্ষর)।',
+            )}
+            required
+          >
+            <textarea
+              rows={3}
+              value={reopenReason}
+              onChange={(event) => {
+                setReopenReason(event.target.value);
+                if (reopenError) setReopenError(null);
+              }}
+              className="ql-input min-h-20 py-2 text-[13px]"
+              placeholder={L('Enter reason…', 'কারণ লিখুন…')}
+            />
+          </Field>
+        </div>
+      </ConfirmDialog>
     </section>
   );
 }

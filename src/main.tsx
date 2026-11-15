@@ -9,7 +9,6 @@
 import './core/money';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/manrope';
-import '@fontsource-variable/jetbrains-mono';
 import '@fontsource/hind-siliguri/400.css';
 import '@fontsource/hind-siliguri/600.css';
 import '@fontsource/hind-siliguri/700.css';

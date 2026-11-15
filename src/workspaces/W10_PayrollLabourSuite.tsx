@@ -320,8 +320,8 @@ export default function W10_PayrollLabourSuite() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><Users size={12} /> {SRO_REFERENCE}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Users size={12} /> {SRO_REFERENCE}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">
               {L('Monthly payroll register', 'মাসিক বেতন রেজিস্টার')} · {periodLabel}
             </h2>
             <p className="ql-hint mt-1">
@@ -333,7 +333,7 @@ export default function W10_PayrollLabourSuite() {
             <select
               value={periodCode}
               onChange={(event) => changePeriod(event.target.value)}
-              className="ql-input !w-auto !py-1.5 text-[12px]"
+              className="ql-input !w-auto !py-1.5 text-xs"
               aria-label={L('Payroll period', 'পে-রোল সময়কাল')}
             >
               {periodOptions.length === 0 && <option value={periodCode}>{periodCode}</option>}
@@ -349,7 +349,7 @@ export default function W10_PayrollLabourSuite() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-ink-100 px-5 py-3">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-ql-border px-5 py-3">
           {classBreakdown.map(([workerClass, count]) => {
             const meta = CLASS_LABEL[workerClass] ?? { en: workerClass, bn: workerClass, tone: 'ql-badge-neutral' };
             return (
@@ -358,7 +358,7 @@ export default function W10_PayrollLabourSuite() {
               </span>
             );
           })}
-          <span className="mx-1 h-4 w-px bg-ink-200" />
+          <span className="mx-1 h-4 w-px bg-ql-border" />
           <button
             type="button"
             onClick={() => setIncludeFestival((current) => !current)}
@@ -378,7 +378,7 @@ export default function W10_PayrollLabourSuite() {
           </span>
         </div>
 
-        <div className="grid gap-3 border-t border-ink-100 px-5 py-4 sm:grid-cols-2 xl:grid-cols-6">
+        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-6">
           {[
             { label: L('Gross payroll', 'মোট বেতন'), value: totals.gross },
             { label: L('Net payable', 'নিট প্রদেয়'), value: totals.net },
@@ -387,9 +387,9 @@ export default function W10_PayrollLabourSuite() {
             { label: L('IAS 19 gratuity', 'আইএএস ১৯ গ্র্যাচুইটি'), value: totals.gratuity },
             { label: L('Salary TDS', 'বেতন টিডিএস'), value: totals.tds },
           ].map((card) => (
-            <div key={card.label} className="rounded-xl bg-ink-50/70 px-3 py-2.5">
-              <p className="ql-kicker">{card.label}</p>
-              <p className="font-money mt-1 text-sm font-semibold text-ink-900">{money(card.value)}</p>
+            <div key={card.label} className="rounded-xl bg-ql-surface-muted px-3 py-2.5">
+              <p className="text-xs font-semibold text-ql-ink-muted">{card.label}</p>
+              <p className="font-money mt-1 text-sm font-semibold text-ql-ink">{money(card.value)}</p>
             </div>
           ))}
         </div>
@@ -398,8 +398,8 @@ export default function W10_PayrollLabourSuite() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><FileSpreadsheet size={12} /> {L('Salary & statutory sheet', 'বেতন ও বিধিবদ্ধ শীট')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><FileSpreadsheet size={12} /> {L('Salary & statutory sheet', 'বেতন ও বিধিবদ্ধ শীট')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">
               {L('Basic · HRA · medical · transport · OT · Eid · PF · gratuity · TDS · net', 'বেসিক · এইচআরএ · চিকিৎসা · পরিবহন · ওটি · ঈদ · পিএফ · গ্র্যাচুইটি · টিডিএস · নিট')}
             </h2>
             <p className="ql-hint mt-1">
@@ -408,14 +408,14 @@ export default function W10_PayrollLabourSuite() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="ql-badge ql-badge-neutral">{computedRows.length} {L('lines', 'লাইন')}</span>
-            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={resetOvertime}>
+            <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={resetOvertime}>
               <Clock size={12} /> {L('Reset OT', 'ওটি রিসেট')}
             </button>
           </div>
         </div>
 
         {computedRows.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-ink-500">
+          <p className="px-5 py-8 text-center text-sm text-ql-ink-muted">
             {L('No payroll rows exist for this period.', 'এই সময়কালে কোনো পে-রোল সারি নেই।')}
           </p>
         ) : (
@@ -446,18 +446,18 @@ export default function W10_PayrollLabourSuite() {
                   return (
                     <tr key={`${row.employee_id}-${row.period_code}`}>
                       <td>
-                        <p className="text-[12px] font-semibold text-ink-900">{isBn ? row.name_bn : row.name_en}</p>
-                        <p className="text-[10px] text-ink-400">
+                        <p className="text-xs font-semibold text-ql-ink">{isBn ? row.name_bn : row.name_en}</p>
+                        <p className="text-xs text-ql-ink-subtle">
                           {row.employee_code} · {row.designation} · {row.department}
                         </p>
                       </td>
                       <td>
-                        <span className={`ql-badge ${meta.tone} !px-1.5 !py-0 text-[9px]`}>{L(meta.en, meta.bn)}</span>
+                        <span className={`ql-badge ${meta.tone} !px-1.5 !py-0 text-xs`}>{L(meta.en, meta.bn)}</span>
                       </td>
-                      <td className="font-money text-right text-[11px]">{money(row.basic_poisha)}</td>
-                      <td className="font-money text-right text-[11px]">{money(row.house_rent_poisha)}</td>
-                      <td className="font-money text-right text-[11px]">{money(row.medical_poisha)}</td>
-                      <td className="font-money text-right text-[11px]">{money(row.transport_poisha)}</td>
+                      <td className="font-money text-right text-xs">{money(row.basic_poisha)}</td>
+                      <td className="font-money text-right text-xs">{money(row.house_rent_poisha)}</td>
+                      <td className="font-money text-right text-xs">{money(row.medical_poisha)}</td>
+                      <td className="font-money text-right text-xs">{money(row.transport_poisha)}</td>
                       <td className="text-right">
                         <div className="flex items-center justify-end gap-1">
                           <input
@@ -466,44 +466,44 @@ export default function W10_PayrollLabourSuite() {
                             step={0.5}
                             value={otHours[hoursKey(row)] ?? defaultOvertimeHours(row)}
                             onChange={(event) => setHours(row, event.target.value)}
-                            className="w-16 rounded-md border border-ink-200 bg-white px-1 py-0.5 text-right font-mono text-[10px] text-ink-800 focus:border-vault-500 focus:outline-none"
+                            className="w-16 rounded-md border border-ql-border bg-ql-surface px-1 py-0.5 text-right font-mono text-xs text-ql-ink focus:border-ql-brand focus:outline-none"
                             aria-label={L('Overtime hours', 'ওভারটাইম ঘণ্টা')}
                           />
-                          <span className="text-[9px] text-ink-400">h</span>
+                          <span className="text-xs text-ql-ink-subtle">h</span>
                         </div>
-                        <p className="font-money mt-0.5 text-[10px] text-ink-600">
+                        <p className="font-money mt-0.5 text-xs text-ql-ink-muted">
                           {money(row.overtime_poisha)}
-                          <span className="ml-1 text-[8px] text-ink-400">
+                          <span className="ml-1 text-xs text-ql-ink-subtle">
                             {L('rate', 'হার')} {money(hourly * 2n)}/h
                           </span>
                         </p>
                       </td>
-                      <td className="font-money text-right text-[11px]">{money(row.festival_bonus_poisha)}</td>
-                      <td className="font-money text-right text-[11px] font-semibold text-ink-900">{money(row.gross_poisha)}</td>
-                      <td className="font-money text-right text-[11px] text-ink-600">{money(row.pf_employee_poisha)}</td>
-                      <td className="font-money text-right text-[11px] text-ink-600">{money(row.pf_employer_poisha)}</td>
-                      <td className="font-money text-right text-[11px] text-ink-600">{money(row.gratuity_poisha)}</td>
-                      <td className="font-money text-right text-[11px] text-ink-600">{money(row.tds_poisha)}</td>
-                      <td className="font-money text-right text-[12px] font-semibold text-vault-800">{money(row.net_poisha)}</td>
+                      <td className="font-money text-right text-xs">{money(row.festival_bonus_poisha)}</td>
+                      <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(row.gross_poisha)}</td>
+                      <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.pf_employee_poisha)}</td>
+                      <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.pf_employer_poisha)}</td>
+                      <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.gratuity_poisha)}</td>
+                      <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.tds_poisha)}</td>
+                      <td className="font-money text-right text-xs font-semibold text-ql-brand">{money(row.net_poisha)}</td>
                     </tr>
                   );
                 })}
               </tbody>
               <tfoot>
-                <tr className="border-t-2 border-ink-300 bg-ink-50 font-semibold">
-                  <td colSpan={2} className="text-[12px]">{L('Totals', 'মোট')}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.basic)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.houseRent)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.medical)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.transport)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.overtime)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.festival)}</td>
-                  <td className="font-money border-b-4 border-double border-ink-900 text-right text-[11px]">{money(totals.gross)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.pfEmployee)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.pfEmployer)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.gratuity)}</td>
-                  <td className="font-money text-right text-[11px]">{money(totals.tds)}</td>
-                  <td className="font-money border-b-4 border-double border-ink-900 text-right text-[12px]">{money(totals.net)}</td>
+                <tr className="border-t-2 border-ql-border-strong bg-ql-surface-muted font-semibold">
+                  <td colSpan={2} className="text-xs">{L('Totals', 'মোট')}</td>
+                  <td className="font-money text-right text-xs">{money(totals.basic)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.houseRent)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.medical)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.transport)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.overtime)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.festival)}</td>
+                  <td className="font-money border-b-4 border-double border-ql-ink text-right text-xs">{money(totals.gross)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.pfEmployee)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.pfEmployer)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.gratuity)}</td>
+                  <td className="font-money text-right text-xs">{money(totals.tds)}</td>
+                  <td className="font-money border-b-4 border-double border-ql-ink text-right text-xs">{money(totals.net)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -515,8 +515,8 @@ export default function W10_PayrollLabourSuite() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="ql-kicker flex items-center gap-1.5"><ReceiptText size={12} /> {L('Accrual journal', 'সঞ্চিতি জার্নাল')}</p>
-              <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Balanced payroll journal preview', 'সুষম পে-রোল জার্নাল প্রিভিউ')}</h2>
+              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><ReceiptText size={12} /> {L('Accrual journal', 'সঞ্চিতি জার্নাল')}</p>
+              <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Balanced payroll journal preview', 'সুষম পে-রোল জার্নাল প্রিভিউ')}</h2>
               <p className="ql-hint mt-1">
                 {L('Debits', 'ডেবিট')} {money(journalLines.debitTotal)} = {L('credits', 'ক্রেডিট')} {money(journalLines.creditTotal)}
               </p>
@@ -527,8 +527,9 @@ export default function W10_PayrollLabourSuite() {
             </span>
           </div>
 
-          <table className="ql-table">
-            <thead>
+          <div className="overflow-x-auto">
+            <table className="ql-table min-w-[540px]">
+              <thead>
               <tr>
                 <th>{L('Account', 'হিসাব')}</th>
                 <th className="text-right">{L('Debit', 'ডেবিট')}</th>
@@ -541,26 +542,27 @@ export default function W10_PayrollLabourSuite() {
                 return (
                   <tr key={line.code}>
                     <td>
-                      <p className="font-mono text-[10px] font-semibold text-vault-700">{line.code}</p>
-                      <p className="text-[11px] text-ink-800">{account ? (isBn ? account.name_bn : account.name_en) : line.memo_en}</p>
-                      <p className="text-[10px] text-ink-400">{isBn ? line.memo_bn : line.memo_en}</p>
+                      <p className="font-mono text-xs font-semibold text-ql-brand">{line.code}</p>
+                      <p className="text-xs text-ql-ink">{account ? (isBn ? account.name_bn : account.name_en) : line.memo_en}</p>
+                      <p className="text-xs text-ql-ink-subtle">{isBn ? line.memo_bn : line.memo_en}</p>
                     </td>
-                    <td className="font-money text-right text-[12px]">{line.debit ? money(line.debit) : '—'}</td>
-                    <td className="font-money text-right text-[12px]">{line.credit ? money(line.credit) : '—'}</td>
+                    <td className="font-money text-right text-xs">{line.debit ? money(line.debit) : '—'}</td>
+                    <td className="font-money text-right text-xs">{line.credit ? money(line.credit) : '—'}</td>
                   </tr>
                 );
               })}
             </tbody>
             <tfoot>
-              <tr className="border-t border-ink-200 bg-ink-50">
-                <td className="text-[11px] font-semibold">{L('Journal total', 'জার্নাল মোট')}</td>
-                <td className="font-money border-b-4 border-double border-ink-900 text-right text-[12px] font-semibold">{money(journalLines.debitTotal)}</td>
-                <td className="font-money border-b-4 border-double border-ink-900 text-right text-[12px] font-semibold">{money(journalLines.creditTotal)}</td>
+              <tr className="border-t border-ql-border bg-ql-surface-muted">
+                <td className="text-xs font-semibold">{L('Journal total', 'জার্নাল মোট')}</td>
+                <td className="font-money border-b-4 border-double border-ql-ink text-right text-xs font-semibold">{money(journalLines.debitTotal)}</td>
+                <td className="font-money border-b-4 border-double border-ql-ink text-right text-xs font-semibold">{money(journalLines.creditTotal)}</td>
               </tr>
-            </tfoot>
-          </table>
+              </tfoot>
+            </table>
+          </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 px-5 py-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-ql-border px-5 py-3">
             <button type="button" className="ql-btn ql-btn-primary" disabled={!journalLines.balanced || !postingOpen || posting || postedJournal !== null} onClick={postPayroll}>
               <Landmark size={14} />{' '}
               {postedJournal
@@ -570,41 +572,41 @@ export default function W10_PayrollLabourSuite() {
                   : L('1-Click Post Balanced Payroll Journal to GL', '১ ক্লিকে সুষম পে-রোল জার্নাল খতিয়ানে পোস্ট')}
             </button>
             {!postingOpen && (
-              <span className="ql-hint text-rose-600">{L('Period is not open for posting.', 'সময়কাল পোস্টের জন্য খোলা নয়।')}</span>
+              <span className="ql-hint text-ql-danger">{L('Period is not open for posting.', 'সময়কাল পোস্টের জন্য খোলা নয়।')}</span>
             )}
           </div>
 
           {postedJournal && (
-            <div className="border-t border-vault-100 bg-vault-50 px-5 py-3">
+            <div className="border-t border-ql-brand/20 bg-ql-brand-soft px-5 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[12px] font-semibold text-vault-900">
+                <p className="text-xs font-semibold text-ql-ink">
                   <CheckCircle2 size={12} className="mr-1 inline" />
                   {postedJournal.journal_number} {L('posted', 'পোস্টেড')} ·{' '}
                   {money(postedJournal.lines.reduce((total, line) => total + line.debit_poisha, 0n))}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]" onClick={() => setLensJournalId(postedJournal.id)}>
+                  <button type="button" className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs" onClick={() => setLensJournalId(postedJournal.id)}>
                     <ShieldCheck size={12} /> {L('Audit hash & GL lens', 'অডিট হ্যাশ ও জিএল লেন্স')}
                   </button>
-                  <button type="button" className="ql-btn ql-btn-secondary !px-2 !py-1 text-[11px]" onClick={() => navigate('W08')}>
+                  <button type="button" className="ql-btn ql-btn-secondary !px-2 !py-1 text-xs" onClick={() => navigate('W08')}>
                     <ReceiptText size={12} /> {L('Open IFRS P&L now', 'এখনই আইএফআরএস পিএল খুলুন')}
                   </button>
                 </div>
               </div>
-              <p className="mt-1 text-[10px] text-vault-700">
+              <p className="mt-1 text-xs text-ql-brand">
                 {L(
                   'The posted accrual is already included in the general ledger and in the IFRS P&L operating expenses (accounts 5200 / 5210).',
                   'পোস্টেড সঞ্চিতি ইতিমধ্যে খতিয়ানে এবং আইএফআরএস পিএলের পরিচালন ব্যয়ে (হিসাব ৫২০০ / ৫২১০) অন্তর্ভুক্ত।',
                 )}
               </p>
-              <p className="mt-1 font-mono text-[10px] text-vault-600">{postedJournal.audit_hash.slice(0, 32)}…</p>
+              <p className="mt-1 font-mono text-xs text-ql-brand">{postedJournal.audit_hash.slice(0, 32)}…</p>
             </div>
           )}
         </section>
 
         <div className="space-y-5">
           <section className="ql-card ql-card-pad">
-            <p className="ql-kicker flex items-center gap-1.5"><HandCoins size={12} /> {L('Employer cost bridge', 'নিয়োগকর্তা ব্যয় সেতু')}</p>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><HandCoins size={12} /> {L('Employer cost bridge', 'নিয়োগকর্তা ব্যয় সেতু')}</p>
             <div className="mt-3 space-y-1.5">
               {[
                 { label: L('Gross salaries & allowances', 'মোট বেতন ও ভাতা'), value: totals.gross },
@@ -613,13 +615,13 @@ export default function W10_PayrollLabourSuite() {
                 { label: L('WPPF 5% monthly provision', 'ডব্লিউপিপিএফ ৫% মাসিক'), value: wppfMonthly },
               ].map((line) => (
                 <div key={line.label} className="flex items-baseline justify-between gap-2">
-                  <span className="text-[11px] text-ink-600">{line.label}</span>
-                  <span className="font-money text-[12px] font-semibold text-ink-800">{money(line.value)}</span>
+                  <span className="text-xs text-ql-ink-muted">{line.label}</span>
+                  <span className="font-money text-xs font-semibold text-ql-ink">{money(line.value)}</span>
                 </div>
               ))}
-              <div className="flex items-baseline justify-between gap-2 border-t border-ink-200 pt-1.5">
-                <span className="text-[12px] font-semibold text-ink-900">{L('Total employer cost', 'মোট নিয়োগকর্তা ব্যয়')}</span>
-                <span className="font-money text-sm font-semibold text-vault-800">{money(employerCost)}</span>
+              <div className="flex items-baseline justify-between gap-2 border-t border-ql-border pt-1.5">
+                <span className="text-xs font-semibold text-ql-ink">{L('Total employer cost', 'মোট নিয়োগকর্তা ব্যয়')}</span>
+                <span className="font-money text-sm font-semibold text-ql-brand">{money(employerCost)}</span>
               </div>
             </div>
             <p className="ql-hint mt-2 leading-relaxed">
@@ -631,18 +633,18 @@ export default function W10_PayrollLabourSuite() {
           </section>
 
           <section className="ql-card ql-card-pad">
-            <p className="ql-kicker flex items-center gap-1.5"><Calculator size={12} /> {L('Double-rate overtime calculator', 'দ্বিগুণ হার ওভারটাইম ক্যালকুলেটর')}</p>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Calculator size={12} /> {L('Double-rate overtime calculator', 'দ্বিগুণ হার ওভারটাইম ক্যালকুলেটর')}</p>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <div className="rounded-lg bg-ink-50 px-2.5 py-2">
-                <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Overtime hours', 'ওভারটাইম ঘণ্টা')}</p>
-                <p className="font-money mt-0.5 text-[13px] font-semibold text-ink-900">{totals.overtimeHours.toFixed(1)} h</p>
+              <div className="rounded-lg bg-ql-surface-muted px-2.5 py-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Overtime hours', 'ওভারটাইম ঘণ্টা')}</p>
+                <p className="font-money mt-0.5 text-[13px] font-semibold text-ql-ink">{totals.overtimeHours.toFixed(1)} h</p>
               </div>
-              <div className="rounded-lg bg-ink-50 px-2.5 py-2">
-                <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Overtime pay', 'ওভারটাইম বেতন')}</p>
-                <p className="font-money mt-0.5 text-[13px] font-semibold text-vault-800">{money(totals.overtime)}</p>
+              <div className="rounded-lg bg-ql-surface-muted px-2.5 py-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Overtime pay', 'ওভারটাইম বেতন')}</p>
+                <p className="font-money mt-0.5 text-[13px] font-semibold text-ql-brand">{money(totals.overtime)}</p>
               </div>
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-ink-500">
+            <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">
               {L(
                 'Basic hourly rate = basic ÷ 208 statutory hours. Overtime is paid at exactly 2× that rate (Labour Act 2026, s.108). Editing any hours cell re-prices the row, the gross, the PF and the journal.',
                 'বেসিক ঘণ্টাপ্রতি হার = বেসিক ÷ ২০৮ বিধিবদ্ধ ঘণ্টা। ওভারটাইম ঠিক দ্বিগুণ হারে প্রদেয় (শ্রম আইন ২০২৬, ধারা ১০৮)। যেকোনো ঘণ্টা সম্পাদনা সারি, মোট, পিএফ ও জার্নাল পুনর্মূল্যায়ন করে।',
@@ -651,8 +653,8 @@ export default function W10_PayrollLabourSuite() {
           </section>
 
           <section className="ql-card ql-card-pad">
-            <p className="ql-kicker flex items-center gap-1.5"><Wallet size={12} /> {L('Bulk disbursement', 'বাল্ক বিতরণ')}</p>
-            <p className="mt-1 text-sm font-semibold text-ink-900">{L('BEFTN & bKash .xlsx files', 'বিইএফটিএন ও বিকাশ .এক্সএলএসএক্স ফাইল')}</p>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Wallet size={12} /> {L('Bulk disbursement', 'বাল্ক বিতরণ')}</p>
+            <p className="mt-1 text-sm font-semibold text-ql-ink">{L('BEFTN & bKash .xlsx files', 'বিইএফটিএন ও বিকাশ .এক্সএলএসএক্স ফাইল')}</p>
             <p className="ql-hint mt-1">
               {L(
                 'Each workbook carries the payment sheet plus a statutory summary tab for the auditor and the bank mandate file.',
@@ -667,18 +669,18 @@ export default function W10_PayrollLabourSuite() {
                 <Send size={14} /> {L('bKash .xlsx', 'বিকাশ .এক্সএলএসএক্স')}
               </button>
             </div>
-            <div className="mt-3 grid gap-1.5 rounded-xl bg-ink-50 px-3 py-2">
-              <p className="flex items-center justify-between text-[11px] text-ink-600">
+            <div className="mt-3 grid gap-1.5 rounded-xl bg-ql-surface-muted px-3 py-2">
+              <p className="flex items-center justify-between text-xs text-ql-ink-muted">
                 <span className="flex items-center gap-1"><Banknote size={11} /> {L('Net disbursement', 'নিট বিতরণ')}</span>
-                <span className="font-money font-semibold text-ink-900">{money(totals.net)}</span>
+                <span className="font-money font-semibold text-ql-ink">{money(totals.net)}</span>
               </p>
-              <p className="flex items-center justify-between text-[11px] text-ink-600">
+              <p className="flex items-center justify-between text-xs text-ql-ink-muted">
                 <span className="flex items-center gap-1"><Layers size={11} /> {L('Register lines', 'রেজিস্টার লাইন')}</span>
-                <span className="font-money font-semibold text-ink-900">{computedRows.length}</span>
+                <span className="font-money font-semibold text-ql-ink">{computedRows.length}</span>
               </p>
-              <p className="flex items-center justify-between text-[11px] text-ink-600">
+              <p className="flex items-center justify-between text-xs text-ql-ink-muted">
                 <span className="flex items-center gap-1"><ShieldCheck size={11} /> {L('Legal basis', 'আইনি ভিত্তি')}</span>
-                <span className="font-semibold text-vault-700">SRO 53-Law/2026</span>
+                <span className="font-semibold text-ql-brand">SRO 53-Law/2026</span>
               </p>
             </div>
           </section>

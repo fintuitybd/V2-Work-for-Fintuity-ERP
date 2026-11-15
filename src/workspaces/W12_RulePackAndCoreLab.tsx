@@ -37,7 +37,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sigma,
-  Sparkles,
   Table2,
   TriangleAlert,
   Vault,
@@ -148,17 +147,17 @@ const PAYMENT_LABEL_KEY: Record<PaymentMethod, string> = {
 function decisionVisuals(state: DecisionState): { chip: string; panel: string } {
   switch (state) {
     case 'SUPPORTED':
-      return { chip: 'ql-badge-success', panel: 'ring-vault-200' };
+      return { chip: 'ql-badge-success', panel: 'ring-ql-brand/25' };
     case 'SUPPORTED_WITH_CONDITIONS':
-      return { chip: 'ql-badge-warn', panel: 'ring-gold-200' };
+      return { chip: 'ql-badge-warn', panel: 'ring-ql-warning/25' };
     case 'MANUAL_REVIEW':
-      return { chip: 'bg-amber-50 text-amber-700', panel: 'ring-amber-200' };
+      return { chip: 'bg-ql-warning-soft text-ql-warning', panel: 'ring-ql-warning/25' };
     case 'NOT_SUPPORTED':
-      return { chip: 'ql-badge-danger', panel: 'ring-rose-200' };
+      return { chip: 'ql-badge-danger', panel: 'ring-ql-danger/25' };
     case 'SOURCE_DISPUTED_OR_EXPIRED':
       return { chip: 'bg-red-50 text-red-700', panel: 'ring-red-200' };
     default:
-      return { chip: 'ql-badge-neutral', panel: 'ring-ink-200' };
+      return { chip: 'ql-badge-neutral', panel: 'ring-ql-border' };
   }
 }
 
@@ -190,7 +189,7 @@ interface SegmentedProps<T extends string> {
 function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="ql-kicker">{label}</span>
+      <span className="text-xs font-semibold text-ql-ink-muted">{label}</span>
       <div className="ql-seg" role="group" aria-label={label}>
         {options.map((option) => (
           <button
@@ -225,16 +224,16 @@ function Toggle({ checked, onChange, label }: ToggleProps) {
       onClick={() => onChange(!checked)}
       className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
         checked
-          ? 'border-vault-300 bg-vault-50 text-vault-900'
-          : 'border-ink-200 bg-white text-ink-600 hover:border-ink-300'
+          ? 'border-ql-brand/35 bg-ql-brand-soft text-ql-ink'
+          : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:border-ql-border-strong'
       }`}
     >
       <span className="leading-snug">{label}</span>
       <span
-        className={`relative h-5 w-9 shrink-0 rounded-full transition ${checked ? 'bg-vault-600' : 'bg-ink-300'}`}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition ${checked ? 'bg-ql-brand' : 'bg-ql-border-strong'}`}
       >
         <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
+          className={`absolute top-0.5 h-4 w-4 rounded-full bg-ql-surface shadow transition-all ${
             checked ? 'left-[18px]' : 'left-0.5'
           }`}
         />
@@ -253,15 +252,15 @@ interface SectionHeadingProps {
 
 function SectionHeading({ icon, title, subtitle, badge, action }: SectionHeadingProps) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ink-100 px-5 py-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ql-border px-5 py-4">
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 grid h-8 w-8 place-items-center rounded-lg bg-vault-50 text-vault-700">{icon}</span>
+        <span className="mt-0.5 grid h-8 w-8 place-items-center rounded-lg bg-ql-brand-soft text-ql-brand">{icon}</span>
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-ink-800">{title}</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-ql-ink">{title}</h2>
             {badge}
           </div>
-          {subtitle ? <p className="mt-1 max-w-3xl text-xs leading-relaxed text-ink-500">{subtitle}</p> : null}
+          {subtitle ? <p className="mt-1 max-w-3xl text-xs leading-relaxed text-ql-ink-muted">{subtitle}</p> : null}
         </div>
       </div>
       {action}
@@ -281,8 +280,8 @@ function StatCard({ icon, label, value, hint, badge }: StatCardProps) {
   return (
     <div className="ql-card ql-card-pad flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <span className="ql-kicker">{label}</span>
-        <span className="text-vault-600">{icon}</span>
+        <span className="text-xs font-semibold text-ql-ink-muted">{label}</span>
+        <span className="text-ql-brand">{icon}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="ql-heading font-money">{value}</span>
@@ -465,17 +464,15 @@ export default function W12_RulePackAndCoreLab() {
         <RuleImpactSimulator />
         <section className="grid gap-4 lg:grid-cols-[1.4fr_2fr]">
           <div className="ql-card ql-card-pad relative overflow-hidden">
-            <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-vault-100/70" />
-            <div className="pointer-events-none absolute -bottom-20 -left-10 h-40 w-40 rounded-full bg-gold-100/60" />
             <div className="relative">
               <div className="flex items-center gap-2">
-                <Sparkles size={15} className="text-gold-600" />
-                <span className="ql-kicker">{t('lab.badge')}</span>
+                <Scale size={15} className="text-ql-brand" />
+                <span className="text-xs font-semibold text-ql-ink-muted">{t('lab.badge')}</span>
               </div>
-              <h2 className="mt-2 font-display text-2xl font-semibold leading-tight text-ink-900">
+              <h2 className="mt-2 font-display text-2xl font-semibold leading-tight text-ql-ink">
                 {t('lab.title')}
               </h2>
-              <p className="mt-2 max-w-md text-sm leading-relaxed text-ink-600">{t('lab.subtitle')}</p>
+              <p className="mt-2 max-w-md text-sm leading-relaxed text-ql-ink-muted">{t('lab.subtitle')}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <span className="ql-badge ql-badge-success">
                   <BadgeCheck size={13} /> {RULE_PACK_VERSION}
@@ -553,16 +550,16 @@ export default function W12_RulePackAndCoreLab() {
                 <tbody>
                   {moneySamples.map((sample) => (
                     <tr key={sample.toString()}>
-                      <td className="whitespace-nowrap text-right font-money text-ink-900">
+                      <td className="whitespace-nowrap text-right font-money text-ql-ink">
                         {formatPoisha(sample, { locale: 'en-BD', numeral: 'latin', grouping, showSymbol: false })}
                       </td>
-                      <td className="whitespace-nowrap text-right font-money font-semibold text-vault-800">
+                      <td className="whitespace-nowrap text-right font-money font-semibold text-ql-brand">
                         {money(sample)}
                       </td>
-                      <td className="max-w-[240px] text-xs leading-relaxed text-ink-600">
+                      <td className="max-w-[240px] text-xs leading-relaxed text-ql-ink-muted">
                         {takaInWords(sample, 'en-BD')}
                       </td>
-                      <td className="max-w-[260px] font-bangla text-xs leading-relaxed text-ink-600">
+                      <td className="max-w-[260px] font-bangla text-xs leading-relaxed text-ql-ink-muted">
                         {takaInWords(sample, 'bn-BD')}
                       </td>
                     </tr>
@@ -593,8 +590,8 @@ export default function W12_RulePackAndCoreLab() {
                 <tbody>
                   {rateSamples.map((rateBps) => (
                     <tr key={rateBps}>
-                      <td className="whitespace-nowrap text-right font-money text-ink-900">{money(rateBase)}</td>
-                      <td className="whitespace-nowrap text-right font-money text-vault-800">
+                      <td className="whitespace-nowrap text-right font-money text-ql-ink">{money(rateBase)}</td>
+                      <td className="whitespace-nowrap text-right font-money text-ql-brand">
                         {formatPercentBps(rateBps, numeral)}
                       </td>
                       <td className="whitespace-nowrap text-right font-money">
@@ -637,7 +634,7 @@ export default function W12_RulePackAndCoreLab() {
                   {t('lab.baseAmount')}
                 </label>
                 <div className="relative">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-400">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ql-ink-subtle">
                     ৳
                   </span>
                   <input
@@ -649,9 +646,9 @@ export default function W12_RulePackAndCoreLab() {
                   />
                 </div>
                 {parsedBase.error ? (
-                  <p className="mt-1 text-xs font-medium text-rose-600">{t('lab.invalidAmount')}</p>
+                  <p className="mt-1 text-xs font-medium text-ql-danger">{t('lab.invalidAmount')}</p>
                 ) : (
-                  <p className="mt-1 text-xs text-ink-500 font-money">
+                  <p className="mt-1 text-xs text-ql-ink-muted font-money">
                     {money(parsedBase.value)} · {parsedBase.value.toString()} {t('lab.poisha')}
                   </p>
                 )}
@@ -737,7 +734,7 @@ export default function W12_RulePackAndCoreLab() {
                     value={facts.bin}
                     onChange={(event) => patch({ bin: event.target.value })}
                   />
-                  <span className={`mt-1 inline-flex ${isValidBin(facts.bin) ? 'text-vault-700' : 'text-rose-600'}`}>
+                  <span className={`mt-1 inline-flex ${isValidBin(facts.bin) ? 'text-ql-brand' : 'text-ql-danger'}`}>
                     <span className="ql-badge ql-badge-neutral">
                       {isValidBin(facts.bin) ? <BadgeCheck size={13} /> : <CircleX size={13} />}
                       {isValidBin(facts.bin) ? t('tax.check.valid') : t('tax.check.invalid')}
@@ -811,8 +808,8 @@ export default function W12_RulePackAndCoreLab() {
                 />
               </div>
 
-              <div className="flex items-center gap-2 rounded-xl bg-ink-50 px-3 py-2 text-[11px] leading-relaxed text-ink-500">
-                <Info size={13} className="shrink-0 text-vault-600" />
+              <div className="flex items-center gap-2 rounded-xl bg-ql-surface-muted px-3 py-2 text-xs leading-relaxed text-ql-ink-muted">
+                <Info size={13} className="shrink-0 text-ql-brand" />
                 {t('tax.advisor.hint')}
               </div>
             </div>
@@ -828,19 +825,19 @@ export default function W12_RulePackAndCoreLab() {
                 transition={{ duration: 0.18, ease: 'easeOut' }}
                 className="ql-card overflow-hidden"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ink-100 bg-gradient-to-br from-white to-vault-50/60 px-5 py-4 dark:border-line/80 dark:from-surface dark:to-vault-950">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ql-border bg-ql-surface-muted px-5 py-4">
                   <div className="flex items-start gap-3">
-                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-vault-700 text-white">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl bg-ql-brand text-ql-brand-ink">
                       <Scale size={17} />
                     </span>
                     <div>
-                      <p className="ql-kicker">{t('lab.taxTitle')}</p>
+                      <p className="text-xs font-semibold text-ql-ink-muted">{t('lab.taxTitle')}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-2">
                         <span className={`ql-badge ${decisionVisuals(decision.decision).chip}`}>
                           <DecisionGlyph state={decision.decision} className="h-3.5 w-3.5" />
                           {t(`tax.decision.${decision.decision}`)}
                         </span>
-                        <span className="text-xs text-ink-500">
+                        <span className="text-xs text-ql-ink-muted">
                           {t('lab.decisionSubtitle', {
                             version: decision.rule_pack_version,
                             trace: decision.trace_id,
@@ -857,7 +854,7 @@ export default function W12_RulePackAndCoreLab() {
 
                 <div className="grid gap-4 p-5 lg:grid-cols-2">
                   <div>
-                    <p className="ql-kicker mb-2">{t('tax.advisor.breakdown')}</p>
+                    <p className="text-xs font-semibold text-ql-ink-muted mb-2">{t('tax.advisor.breakdown')}</p>
                     <table className="w-full text-sm">
                       <tbody>
                         {[
@@ -898,9 +895,9 @@ export default function W12_RulePackAndCoreLab() {
                         ].map((row) => (
                           <tr
                             key={row.label}
-                            className={row.strong ? 'border-b-0' : 'border-b border-ink-100 last:border-b-0'}
+                            className={row.strong ? 'border-b-0' : 'border-b border-ql-border last:border-b-0'}
                           >
-                            <td className="py-1.5 pr-2 text-ink-600">
+                            <td className="py-1.5 pr-2 text-ql-ink-muted">
                               <span className="flex items-center gap-2">
                                 {row.label}
                                 {row.rate ? (
@@ -910,7 +907,7 @@ export default function W12_RulePackAndCoreLab() {
                             </td>
                             <td
                               className={`py-1.5 text-right font-money ${
-                                row.strong ? 'font-semibold text-vault-800' : 'text-ink-800'
+                                row.strong ? 'font-semibold text-ql-brand' : 'text-ql-ink'
                               }`}
                             >
                               {money(row.value)}
@@ -920,9 +917,9 @@ export default function W12_RulePackAndCoreLab() {
                       </tbody>
                     </table>
 
-                    <div className="mt-3 rounded-xl border border-ink-100 bg-ink-50/60 p-3">
+                    <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="ql-kicker">{t('tax.advisor.inputCredit')}</span>
+                        <span className="text-xs font-semibold text-ql-ink-muted">{t('tax.advisor.inputCredit')}</span>
                         <span
                           className={`ql-badge ${
                             input.direction === 'SALE'
@@ -941,23 +938,23 @@ export default function W12_RulePackAndCoreLab() {
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
                         <div>
-                          <p className="text-ink-500">{t('tax.advisor.claimable')}</p>
-                          <p className="font-money font-semibold text-ink-900">
+                          <p className="text-ql-ink-muted">{t('tax.advisor.claimable')}</p>
+                          <p className="font-money font-semibold text-ql-ink">
                             {money(decision.input_credit.claimable_poisha)}
                           </p>
                         </div>
                         <div>
-                          <p className="text-ink-500">{t('tax.advisor.disallowed')}</p>
-                          <p className="font-money font-semibold text-ink-900">
+                          <p className="text-ql-ink-muted">{t('tax.advisor.disallowed')}</p>
+                          <p className="font-money font-semibold text-ql-ink">
                             {money(decision.input_credit.disallowed_poisha)}
                           </p>
                         </div>
                       </div>
                       {decision.input_credit.reason_labels_en.length > 0 ? (
-                        <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-ink-600">
+                        <ul className="mt-2 space-y-1 text-xs leading-relaxed text-ql-ink-muted">
                           {decision.input_credit.reason_labels_en.map((reason, index) => (
                             <li key={reason} className="flex gap-1.5">
-                              <CircleX size={12} className="mt-0.5 shrink-0 text-rose-500" />
+                              <CircleX size={12} className="mt-0.5 shrink-0 text-ql-danger" />
                               <span>
                                 {localized(
                                   locale,
@@ -974,18 +971,18 @@ export default function W12_RulePackAndCoreLab() {
 
                   <div className="space-y-3">
                     <div>
-                      <p className="ql-kicker mb-2">{t('tax.advisor.conditions')}</p>
+                      <p className="text-xs font-semibold text-ql-ink-muted mb-2">{t('tax.advisor.conditions')}</p>
                       <ul className="space-y-1.5">
                         {decision.conditions.map((condition, index) => (
                           <li
                             key={`${condition.code}-${index}`}
-                            className="flex items-start gap-2 rounded-lg border border-ink-100 px-2.5 py-2"
+                            className="flex items-start gap-2 rounded-lg border border-ql-border px-2.5 py-2"
                           >
                             <span className={`ql-badge shrink-0 ${severityTone(condition.severity).chip}`}>
                               {severityTone(condition.severity).icon}
                               {condition.severity}
                             </span>
-                            <span className="text-[11px] leading-relaxed text-ink-600">
+                            <span className="text-xs leading-relaxed text-ql-ink-muted">
                               {localized(locale, condition.message_en, condition.message_bn)}
                             </span>
                           </li>
@@ -994,16 +991,16 @@ export default function W12_RulePackAndCoreLab() {
                     </div>
 
                     {decision.filing ? (
-                      <div className="rounded-xl border border-gold-200 bg-gold-50/70 p-3">
+                      <div className="rounded-xl border border-ql-warning/30 bg-ql-warning-soft p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="ql-kicker flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                             <CalendarClock size={13} /> {t('tax.filing.title')}
                           </span>
                           <span className="ql-badge ql-badge-warn">
                             {localized(locale, 'PENDING TAX-COUNSEL VERIFICATION', 'কর পরামর্শকের যাচাইয়ের অপেক্ষায়')}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-ink-600">
+                        <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">
                           {localized(
                             locale,
                             'No filing deadline is asserted by this demo. The rule pack and statutory template are not approved for filing use.',
@@ -1014,16 +1011,16 @@ export default function W12_RulePackAndCoreLab() {
                     ) : null}
 
                     <div>
-                      <p className="ql-kicker mb-2">{t('tax.advisor.citations')}</p>
+                      <p className="text-xs font-semibold text-ql-ink-muted mb-2">{t('tax.advisor.citations')}</p>
                       <ul className="space-y-1">
                         {decision.rule_ids.map((ruleId) => {
                           const rule = BD_2026_V1.rules.find((entry) => entry.id === ruleId);
                           return (
-                            <li key={ruleId} className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                              <span className="rounded bg-vault-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-vault-800">
+                            <li key={ruleId} className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="rounded bg-ql-brand-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-ql-brand">
                                 {ruleId}
                               </span>
-                              <span className="text-ink-500">
+                              <span className="text-ql-ink-muted">
                                 {localized(locale, rule?.citation ?? '', rule?.citation ?? '')}
                               </span>
                             </li>
@@ -1034,9 +1031,9 @@ export default function W12_RulePackAndCoreLab() {
                   </div>
                 </div>
 
-                <div className="border-t border-ink-100 bg-ink-50/40 px-5 py-4">
+                <div className="border-t border-ql-border bg-ql-surface-muted/60 px-5 py-4">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <p className="ql-kicker flex items-center gap-1.5">
+                    <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5">
                       <Table2 size={13} /> {t('tax.advisor.journal')}
                     </p>
                     <span className={`ql-badge ${preview.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
@@ -1046,35 +1043,35 @@ export default function W12_RulePackAndCoreLab() {
                   </div>
                   <div className="grid gap-3 lg:grid-cols-2">
                     {preview.groups.map((group) => (
-                      <div key={group.id} className="overflow-hidden rounded-xl border border-ink-200 bg-white">
-                        <div className="flex items-center justify-between border-b border-ink-100 px-3 py-1.5">
-                          <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-600">
+                      <div key={group.id} className="overflow-hidden rounded-xl border border-ql-border bg-ql-surface">
+                        <div className="flex items-center justify-between border-b border-ql-border px-3 py-1.5">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-ql-ink-muted">
                             {localized(locale, group.title_en, group.title_bn)}
                           </span>
-                          <span className="font-money text-[11px] text-ink-500">
+                          <span className="font-money text-xs text-ql-ink-muted">
                             {money(group.total_debit_poisha)}
                           </span>
                         </div>
-                        <table className="ql-table text-[11px]">
+                        <div className="overflow-x-auto"><table className="ql-table min-w-[440px] text-xs">
                           <tbody>
                             {group.lines.map((line) => (
                               <tr key={`${group.id}-${line.line_no}`}>
-                                <td className="whitespace-nowrap font-mono text-[10px] text-ink-500">
+                                <td className="whitespace-nowrap font-mono text-xs text-ql-ink-muted">
                                   {line.account_code}
                                 </td>
-                                <td className="min-w-0 text-ink-700">
+                                <td className="min-w-0 text-ql-ink-muted">
                                   {localized(locale, line.account_name_en, line.account_name_bn)}
                                 </td>
-                                <td className="whitespace-nowrap text-right font-money text-ink-800">
+                                <td className="whitespace-nowrap text-right font-money text-ql-ink">
                                   {line.debit_poisha === 0n ? '' : money(line.debit_poisha)}
                                 </td>
-                                <td className="whitespace-nowrap text-right font-money text-ink-800">
+                                <td className="whitespace-nowrap text-right font-money text-ql-ink">
                                   {line.credit_poisha === 0n ? '' : money(line.credit_poisha)}
                                 </td>
                               </tr>
                             ))}
                           </tbody>
-                        </table>
+                        </table></div>
                       </div>
                     ))}
                   </div>
@@ -1082,9 +1079,9 @@ export default function W12_RulePackAndCoreLab() {
                     {decision.explanations_en.map((explanation, index) => (
                       <p
                         key={`explanation-${index}`}
-                        className="flex gap-1.5 text-[11px] leading-relaxed text-ink-600"
+                        className="flex gap-1.5 text-xs leading-relaxed text-ql-ink-muted"
                       >
-                        <ArrowRight size={12} className="mt-0.5 shrink-0 text-vault-500" />
+                        <ArrowRight size={12} className="mt-0.5 shrink-0 text-ql-brand" />
                         {localized(locale, explanation, decision.explanations_bn[index] ?? explanation)}
                       </p>
                     ))}
@@ -1149,19 +1146,19 @@ export default function W12_RulePackAndCoreLab() {
                       <span className="ql-badge ql-badge-neutral">{rule.domain}</span>
                     </td>
                     <td className="min-w-[240px]">
-                      <p className="font-medium text-ink-900">{localized(locale, rule.title_en, rule.title_bn)}</p>
-                      <p className="mt-0.5 font-mono text-[10px] text-ink-400">{rule.id}</p>
+                      <p className="font-medium text-ql-ink">{localized(locale, rule.title_en, rule.title_bn)}</p>
+                      <p className="mt-0.5 font-mono text-xs text-ql-ink-subtle">{rule.id}</p>
                     </td>
                     <td className="whitespace-nowrap text-right font-money">
                       {typeof rule.rate_bps === 'number' ? formatPercentBps(rule.rate_bps, numeral) : '—'}
                     </td>
-                    <td className="max-w-[420px] text-[11px] leading-relaxed text-ink-500">
+                    <td className="max-w-[420px] text-xs leading-relaxed text-ql-ink-muted">
                       {rule.citation}
                       {rule.verify_flag ? (
-                        <span className="ml-1.5 ql-badge bg-amber-50 text-amber-700">{t('tax.badge.verify')}</span>
+                        <span className="ml-1.5 ql-badge bg-ql-warning-soft text-ql-warning">{t('tax.badge.verify')}</span>
                       ) : null}
                     </td>
-                    <td className="whitespace-nowrap font-money text-[11px] text-ink-500">
+                    <td className="whitespace-nowrap font-money text-xs text-ql-ink-muted">
                       {rule.effective_from}
                       {rule.effective_to ? ` → ${rule.effective_to}` : ''}
                     </td>
@@ -1214,9 +1211,9 @@ export default function W12_RulePackAndCoreLab() {
           />
           <div className="p-5">
             {suite === null ? (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-ink-200 py-10 text-center">
-                <Gauge size={22} className="text-vault-500" />
-                <p className="text-sm text-ink-500">{t('lab.suiteIdle')}</p>
+              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-ql-border py-10 text-center">
+                <Gauge size={22} className="text-ql-brand" />
+                <p className="text-sm text-ql-ink-muted">{t('lab.suiteIdle')}</p>
                 <button type="button" className="ql-btn ql-btn-secondary" onClick={runSuite}>
                   <Play size={14} /> {t('rulepack.runSuite')}
                 </button>
@@ -1226,20 +1223,20 @@ export default function W12_RulePackAndCoreLab() {
                 <div
                   className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
                     allPassed
-                      ? 'border-vault-200 bg-vault-50 text-vault-900'
-                      : 'border-rose-200 bg-rose-50 text-rose-900'
+                      ? 'border-ql-brand/25 bg-ql-brand-soft text-ql-ink'
+                      : 'border-ql-danger/30 bg-ql-danger-soft text-ql-danger'
                   }`}
                 >
                   {allPassed ? <CircleCheck size={16} /> : <ShieldAlert size={16} />}
                   <span className="font-semibold">
                     {t('rulepack.suitePassed', { pass: suite.passed, fail: suite.failed })}
                   </span>
-                  <span className="text-ink-500">
+                  <span className="text-ql-ink-muted">
                     {suite.rule_pack_version} · {suite.duration_ms} ms · {t('rulepack.regression')}
                   </span>
                 </div>
 
-                <div className="overflow-hidden rounded-xl border border-ink-200">
+                <div className="overflow-x-auto rounded-xl border border-ql-border">
                   <table className="ql-table">
                     <thead>
                       <tr>
@@ -1268,17 +1265,17 @@ export default function W12_RulePackAndCoreLab() {
                             >
                               <td>
                                 {result.passed ? (
-                                  <CircleCheck size={16} className="text-vault-600" />
+                                  <CircleCheck size={16} className="text-ql-brand" />
                                 ) : (
-                                  <CircleX size={16} className="text-rose-600" />
+                                  <CircleX size={16} className="text-ql-danger" />
                                 )}
                               </td>
                               <td>
-                                <p className="font-medium text-ink-900">
+                                <p className="font-medium text-ql-ink">
                                   {localized(locale, result.title_en, result.title_bn)}
                                 </p>
-                                <p className="mt-0.5 text-[11px] text-ink-500">
-                                  <span className="font-mono text-[10px] text-ink-400">{result.id}</span> ·{' '}
+                                <p className="mt-0.5 text-xs text-ql-ink-muted">
+                                  <span className="font-mono text-xs text-ql-ink-subtle">{result.id}</span> ·{' '}
                                   {result.scenario} · {result.legislation}
                                 </p>
                               </td>
@@ -1287,27 +1284,27 @@ export default function W12_RulePackAndCoreLab() {
                                   {t(`tax.decision.${result.decision.decision}`)}
                                 </span>
                               </td>
-                              <td className="whitespace-nowrap text-right font-money text-ink-500">
+                              <td className="whitespace-nowrap text-right font-money text-ql-ink-muted">
                                 {result.checks.length - result.failed_checks.length}/{result.checks.length}
                               </td>
                               <td>
                                 <ChevronRight
                                   size={14}
-                                  className={`text-ink-400 transition ${expanded ? 'rotate-90' : ''}`}
+                                  className={`text-ql-ink-subtle transition ${expanded ? 'rotate-90' : ''}`}
                                 />
                               </td>
                             </tr>
                             {expanded ? (
                               <tr>
-                                <td colSpan={5} className="bg-ink-50/60">
+                                <td colSpan={5} className="bg-ql-surface-muted">
                                   {result.failed_checks.length > 0 ? (
-                                    <p className="mb-2 text-xs font-semibold text-rose-700">
+                                    <p className="mb-2 text-xs font-semibold text-ql-danger">
                                       {t('lab.firstFailure')}: {result.failed_checks[0].field} —{' '}
                                       {result.failed_checks[0].expected} ≠ {result.failed_checks[0].actual}
                                     </p>
                                   ) : null}
-                                  <div className="max-h-64 overflow-auto rounded-lg border border-ink-200 bg-white">
-                                    <table className="ql-table text-[11px]">
+                                  <div className="max-h-64 overflow-auto rounded-lg border border-ql-border bg-ql-surface">
+                                    <table className="ql-table text-xs">
                                       <thead>
                                         <tr>
                                           <th className="w-8" />
@@ -1321,16 +1318,16 @@ export default function W12_RulePackAndCoreLab() {
                                           <tr key={`${result.id}-${check.field}`}>
                                             <td>
                                               {check.passed ? (
-                                                <Check size={13} className="text-vault-600" />
+                                                <Check size={13} className="text-ql-brand" />
                                               ) : (
-                                                <CircleX size={13} className="text-rose-600" />
+                                                <CircleX size={13} className="text-ql-danger" />
                                               )}
                                             </td>
-                                            <td className="font-mono text-[10px] text-ink-500">{check.field}</td>
-                                            <td className="font-money text-ink-700">{check.expected}</td>
+                                            <td className="font-mono text-xs text-ql-ink-muted">{check.field}</td>
+                                            <td className="font-money text-ql-ink-muted">{check.expected}</td>
                                             <td
                                               className={`font-money ${
-                                                check.passed ? 'text-ink-700' : 'font-semibold text-rose-700'
+                                                check.passed ? 'text-ql-ink-muted' : 'font-semibold text-ql-danger'
                                               }`}
                                             >
                                               {check.actual}
@@ -1363,7 +1360,7 @@ export default function W12_RulePackAndCoreLab() {
             />
             <div className="space-y-3 p-5">
               <div className="relative">
-                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ql-ink-subtle" />
                 <input
                   className="ql-input pl-9"
                   value={query}
@@ -1377,7 +1374,7 @@ export default function W12_RulePackAndCoreLab() {
                   <button
                     key={term}
                     type="button"
-                    className="ql-badge ql-badge-neutral hover:bg-vault-100 hover:text-vault-900"
+                    className="ql-badge ql-badge-neutral hover:bg-ql-brand-soft hover:text-ql-brand-hover"
                     onClick={() => setQuery(term)}
                   >
                     {term}
@@ -1387,12 +1384,12 @@ export default function W12_RulePackAndCoreLab() {
               {hits.length === 0 ? (
                 <p className="ql-hint">{t('lab.searchNoResults')}</p>
               ) : (
-                <ul className="divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200">
+                <ul className="divide-y divide-ql-border overflow-hidden rounded-xl border border-ql-border">
                   {hits.map((hit) => (
                     <li key={hit.key} className="flex items-start justify-between gap-3 px-3 py-2">
                       <div className="min-w-0">
-                        <p className="truncate font-mono text-[10px] text-vault-700">{hit.key}</p>
-                        <p className={`truncate text-xs text-ink-700 ${locale === 'bn-BD' ? 'font-bangla' : ''}`}>
+                        <p className="truncate font-mono text-xs text-ql-brand">{hit.key}</p>
+                        <p className={`truncate text-xs text-ql-ink-muted ${locale === 'bn-BD' ? 'font-bangla' : ''}`}>
                           {hit.text}
                         </p>
                       </div>
@@ -1407,28 +1404,28 @@ export default function W12_RulePackAndCoreLab() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="ql-card ql-card-pad">
               <div className="flex items-center gap-2">
-                <Sigma size={16} className="text-vault-600" />
-                <span className="ql-kicker">{t('lab.bigintTitle')}</span>
+                <Sigma size={16} className="text-ql-brand" />
+                <span className="text-xs font-semibold text-ql-ink-muted">{t('lab.bigintTitle')}</span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-ink-600">{t('lab.bigintSubtitle')}</p>
+              <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">{t('lab.bigintSubtitle')}</p>
               <pre className="ql-mono mt-3 overflow-x-auto">{jsonPatchPreview}</pre>
             </div>
             <div className="ql-card ql-card-pad">
               <div className="flex items-center gap-2">
-                <Layers size={16} className="text-vault-600" />
-                <span className="ql-kicker">{t('rulepack.traceability')}</span>
+                <Layers size={16} className="text-ql-brand" />
+                <span className="text-xs font-semibold text-ql-ink-muted">{t('rulepack.traceability')}</span>
               </div>
-              <ul className="mt-3 space-y-2 text-xs leading-relaxed text-ink-600">
+              <ul className="mt-3 space-y-2 text-xs leading-relaxed text-ql-ink-muted">
                 <li className="flex gap-2">
-                  <BadgeCheck size={14} className="mt-0.5 shrink-0 text-vault-600" />
+                  <BadgeCheck size={14} className="mt-0.5 shrink-0 text-ql-brand" />
                   {t('tax.advisor.priceExcl')}
                 </li>
                 <li className="flex gap-2">
-                  <BadgeCheck size={14} className="mt-0.5 shrink-0 text-vault-600" />
+                  <BadgeCheck size={14} className="mt-0.5 shrink-0 text-ql-brand" />
                   {t('tax.tds.base')}
                 </li>
                 <li className="flex gap-2">
-                  <BadgeCheck size={14} className="mt-0.5 shrink-0 text-vault-600" />
+                  <BadgeCheck size={14} className="mt-0.5 shrink-0 text-ql-brand" />
                   {t('rulepack.regression')}
                 </li>
               </ul>
@@ -1444,7 +1441,7 @@ export default function W12_RulePackAndCoreLab() {
           </div>
         </section>
 
-        <footer className="no-print flex flex-col gap-2 border-t border-ink-200 pt-4 text-[11px] leading-relaxed text-ink-500 sm:flex-row sm:items-center sm:justify-between">
+        <footer className="no-print flex flex-col gap-2 border-t border-ql-border pt-4 text-xs leading-relaxed text-ql-ink-muted sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-4xl">{t('lab.footer')}</p>
           <p className="flex shrink-0 items-center gap-1.5">
             <Wallet size={13} /> {RULE_PACK_VERSION} · {DEMO_DATE}

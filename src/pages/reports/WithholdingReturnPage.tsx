@@ -14,6 +14,7 @@ import {
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { localized } from '../../core/i18n';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { reportsApi, type WithholdingAnomaly, type WithholdingReturn, type WithholdingSchedule } from '../../reports/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
@@ -139,7 +140,6 @@ export function WithholdingReturnPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={L('Tax & Regulatory Filings', 'কর ও সংবিধিবদ্ধ রিটার্ন')}
         title={L('Section 177 Withholding Tax Return', 'সেকশন ১৭৭ উইথহোল্ডিং ট্যাক্স রিটার্ন')}
         description={L(
           'NBR Monthly Return of Tax Deducted at Source (TDS) under Income Tax Act 2023 §177. Auto-compiles Schedules A–D, verifies e-TINs, enforces Section 134 (+50%) penalties, and validates Treasury A-Challan deposit timeliness.',
@@ -153,7 +153,7 @@ export function WithholdingReturnPage() {
       {/* Control Strip */}
       <div className="ql-card flex flex-wrap items-center justify-between gap-4 p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-700">
+          <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-muted">
             {L('Tax Year', 'কর বর্ষ')}:
             <select
               value={taxYear}
@@ -164,7 +164,7 @@ export function WithholdingReturnPage() {
               <option value="2025-2026">2025-2026</option>
             </select>
           </label>
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-700">
+          <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-muted">
             {L('Filing Period', 'ফাইলিং মাস')}:
             <input
               type="month"
@@ -177,17 +177,18 @@ export function WithholdingReturnPage() {
             type="button"
             onClick={() => void handleGenerate()}
             disabled={generating}
-            className="ql-btn ql-btn-primary min-h-10 text-[13px]"
+            className="ql-btn ql-btn-primary min-h-11 text-[13px]"
           >
-            <Play size={14} /> {generating ? L('Compiling Return…', 'সংকলন হচ্ছে…') : L('Generate Sec 177 Return', 'রিটার্ন তৈরি করুন')}
+            <Play size={14} aria-hidden /> {generating ? L('Compiling Return…', 'সংকলন হচ্ছে…') : L('Generate Sec 177 Return', 'রিটার্ন তৈরি করুন')}
           </button>
           <button
             type="button"
             onClick={() => void loadReturn()}
             disabled={loading}
-            className="ql-btn ql-btn-ghost min-h-10 text-[13px]"
+            aria-label={L('Refresh return', 'রিটার্ন রিফ্রেশ করুন')}
+            className="ql-btn ql-btn-ghost min-h-11 text-[13px]"
           >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden />
           </button>
         </div>
 
@@ -209,9 +210,9 @@ export function WithholdingReturnPage() {
                 type="button"
                 onClick={() => void handleVerify()}
                 disabled={submitting}
-                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+                className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
               >
-                <CheckCircle size={14} /> {L('Verify Return', 'যাচাই করুন')}
+                <CheckCircle size={14} aria-hidden /> {L('Verify Return', 'যাচাই করুন')}
               </button>
             ) : null}
             {returnData.status === 'VERIFIED' ? (
@@ -219,18 +220,18 @@ export function WithholdingReturnPage() {
                 type="button"
                 onClick={() => void handleSubmit()}
                 disabled={submitting}
-                className="ql-btn ql-btn-primary min-h-10 text-[13px]"
+                className="ql-btn ql-btn-primary min-h-11 text-[13px]"
               >
-                <Send size={14} /> {L('Mark as Submitted', 'দাখিল সম্পন্ন')}
+                <Send size={14} aria-hidden /> {L('Mark as Submitted', 'দাখিল সম্পন্ন')}
               </button>
             ) : null}
             {canExport ? (
               <button
                 type="button"
                 onClick={handleExport}
-                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+                className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
               >
-                <Download size={14} /> {L('Download NBR Excel', 'এনবিআর এক্সেল ডাউনলোড')}
+                <Download size={14} aria-hidden /> {L('Download NBR Excel', 'এনবিআর এক্সেল ডাউনলোড')}
               </button>
             ) : null}
           </div>
@@ -239,142 +240,160 @@ export function WithholdingReturnPage() {
 
       {returnData ? (
         <>
-          {/* Key Metrics Summary Cards */}
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="ql-card p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+          {/* Key Metrics Summary Strip */}
+          <dl className="ql-card grid grid-cols-1 divide-y divide-ql-border sm:grid-cols-2 lg:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="p-4">
+              <dt className="text-[12px] font-semibold text-ql-ink-muted">
                 {L('Total TDS Deducted', 'মোট কর্তিত কর')}
-              </span>
-              <p className="mt-1 font-mono text-[20px] font-bold text-ink-900">
+              </dt>
+              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-ink">
                 ৳{returnData.totalDeductedBdt}
-              </p>
-              <span className="text-[12px] text-ink-500">
+              </dd>
+              <dd className="text-[12px] text-ql-ink-muted">
                 {returnData.lines.length} {L('transactions', 'লেনদেন')}
-              </span>
+              </dd>
             </div>
 
-            <div className="ql-card p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+            <div className="p-4">
+              <dt className="text-[12px] font-semibold text-ql-ink-muted">
                 {L('Treasury Deposited', 'ট্রেজারিতে জমাকৃত')}
-              </span>
-              <p className="mt-1 font-mono text-[20px] font-bold text-emerald-700 dark:text-emerald-400">
+              </dt>
+              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-success">
                 ৳{returnData.totalDepositedBdt}
-              </p>
-              <span className="text-[12px] text-ink-500">
+              </dd>
+              <dd className="text-[12px] text-ql-ink-muted">
                 {L('A-Challan matched', 'এ-চালান সমন্বিত')}
-              </span>
+              </dd>
             </div>
 
-            <div className="ql-card p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+            <div className="p-4">
+              <dt className="text-[12px] font-semibold text-ql-ink-muted">
                 {L('Undeposited Obligation', 'বকেয়া ট্রেজারি দায়')}
-              </span>
-              <p className="mt-1 font-mono text-[20px] font-bold text-amber-700 dark:text-amber-400">
+              </dt>
+              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-warning">
                 ৳{(
                   Number(BigInt(returnData.totalDeductedPoisha) - BigInt(returnData.totalDepositedPoisha)) / 100
                 ).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </p>
-              <span className="text-[12px] text-ink-500">
+              </dd>
+              <dd className="text-[12px] text-ql-ink-muted">
                 {anomalyCounts.undeposited} {L('unremitted items', 'অজমা আইটেম')}
-              </span>
+              </dd>
             </div>
 
-            <div className="ql-card p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+            <div className="p-4">
+              <dt className="text-[12px] font-semibold text-ql-ink-muted">
                 {L('Compliance Anomalies', 'সংবিধিবদ্ধ অসংগতি')}
-              </span>
-              <p className="mt-1 font-mono text-[20px] font-bold text-rose-700 dark:text-rose-400">
+              </dt>
+              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-danger">
                 {returnData.anomalyCount}
-              </p>
-              <span className="text-[12px] text-ink-500">
-                {L('Audit Disallowance Risk', 'অডিট প্রত্যাখ্যান ঝুঁকি')}
-              </span>
+              </dd>
+              <dd className="text-[12px] text-ql-ink-muted">
+                {L('Audit disallowance risk', 'অডিট প্রত্যাখ্যান ঝুঁকি')}
+              </dd>
             </div>
-          </div>
+          </dl>
 
           {/* Anomaly Filter Bar */}
           <div className="flex flex-wrap items-center gap-2 border-b border-ql-border pb-3">
-            <span className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-ink-500">
-              <Filter size={13} /> {L('Audit Filter', 'অডিট ফিল্টার')}:
+            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ql-ink-muted">
+              <Filter size={13} aria-hidden /> {L('Audit Filter', 'অডিট ফিল্টার')}:
             </span>
             <button
               type="button"
+              aria-pressed={selectedAnomaly === 'ALL'}
               onClick={() => setSelectedAnomaly('ALL')}
-              className={`rounded-full px-3 py-1 text-[12px] font-medium transition ${
+              className={`min-h-9 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                 selectedAnomaly === 'ALL'
-                  ? 'bg-ink-800 text-white dark:bg-ink-100 dark:text-ink-900'
-                  : 'bg-surface-2 text-ink-600 hover:bg-surface-3'
+                  ? 'border-ql-brand bg-ql-brand text-ql-brand-ink font-semibold'
+                  : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:text-ql-ink'
               }`}
             >
               {L('All Lines', 'সকল লাইন')} ({returnData.lines.length})
             </button>
             <button
               type="button"
+              aria-pressed={selectedAnomaly === 'MISSING_ETIN'}
               onClick={() => setSelectedAnomaly('MISSING_ETIN')}
-              className={`rounded-full px-3 py-1 text-[12px] font-medium transition ${
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                 selectedAnomaly === 'MISSING_ETIN'
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                  ? 'border-ql-danger bg-ql-danger-soft text-ql-ink font-semibold ring-1 ring-ql-danger'
+                  : 'border-ql-border bg-ql-danger-soft/50 text-ql-danger hover:border-ql-danger'
               }`}
             >
-              <AlertTriangle size={12} className="inline mr-1" />
+              <AlertTriangle size={12} aria-hidden />
               {L('Missing e-TIN (+50% Penalty)', 'ই-টিন অনুপস্থিত (+৫০% জরিমানা)')} ({anomalyCounts.missingTin})
             </button>
             <button
               type="button"
+              aria-pressed={selectedAnomaly === 'UNDEPOSITED_TDS'}
               onClick={() => setSelectedAnomaly('UNDEPOSITED_TDS')}
-              className={`rounded-full px-3 py-1 text-[12px] font-medium transition ${
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                 selectedAnomaly === 'UNDEPOSITED_TDS'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                  ? 'border-ql-warning bg-ql-warning-soft text-ql-ink font-semibold ring-1 ring-ql-warning'
+                  : 'border-ql-border bg-ql-warning-soft/50 text-ql-warning hover:border-ql-warning'
               }`}
             >
-              <AlertCircle size={12} className="inline mr-1" />
+              <AlertCircle size={12} aria-hidden />
               {L('Undeposited TDS', 'ট্রেজারিতে অজমা')} ({anomalyCounts.undeposited})
             </button>
             <button
               type="button"
+              aria-pressed={selectedAnomaly === 'LATE_CHALLAN_DEPOSIT'}
               onClick={() => setSelectedAnomaly('LATE_CHALLAN_DEPOSIT')}
-              className={`rounded-full px-3 py-1 text-[12px] font-medium transition ${
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                 selectedAnomaly === 'LATE_CHALLAN_DEPOSIT'
-                  ? 'bg-purple-600 text-white'
-                  : 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300'
+                  ? 'border-ql-info bg-ql-info-soft text-ql-ink font-semibold ring-1 ring-ql-info'
+                  : 'border-ql-border bg-ql-info-soft/50 text-ql-info hover:border-ql-info'
               }`}
             >
-              <ShieldAlert size={12} className="inline mr-1" />
+              <ShieldAlert size={12} aria-hidden />
               {L('Late Challan (>15th of next month)', 'বিলম্বিত জমা (>১৫ তারিখ)')} ({anomalyCounts.late})
             </button>
           </div>
 
           {/* Schedule Navigation Tabs */}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1 border-b border-ql-border" role="tablist" aria-label={L('Withholding schedules', 'উৎসে কর তফসিল')}>
             {[
               { key: 'ALL', label: L('All Schedules', 'সকল তফসিল') },
               {
                 key: 'SCHEDULE_A',
-                label: `Schedule A — Sec 86 Salaries (${returnData.schedulesSummary.SCHEDULE_A.count})`,
+                label: L(
+                  `Schedule A — Sec 86 Salaries (${returnData.schedulesSummary.SCHEDULE_A.count})`,
+                  `তফসিল ক — ধারা ৮৬ বেতন (${returnData.schedulesSummary.SCHEDULE_A.count})`,
+                ),
               },
               {
                 key: 'SCHEDULE_B',
-                label: `Schedule B — Sec 88/89 Goods & Contracts (${returnData.schedulesSummary.SCHEDULE_B.count})`,
+                label: L(
+                  `Schedule B — Sec 88/89 Goods & Contracts (${returnData.schedulesSummary.SCHEDULE_B.count})`,
+                  `তফসিল খ — ধারা ৮৮/৮৯ পণ্য ও চুক্তি (${returnData.schedulesSummary.SCHEDULE_B.count})`,
+                ),
               },
               {
                 key: 'SCHEDULE_C',
-                label: `Schedule C — Sec 109 Rent (${returnData.schedulesSummary.SCHEDULE_C.count})`,
+                label: L(
+                  `Schedule C — Sec 109 Rent (${returnData.schedulesSummary.SCHEDULE_C.count})`,
+                  `তফসিল গ — ধারা ১০৯ ভাড়া (${returnData.schedulesSummary.SCHEDULE_C.count})`,
+                ),
               },
               {
                 key: 'SCHEDULE_D',
-                label: `Schedule D — Sec 90/92 Professional & Media (${returnData.schedulesSummary.SCHEDULE_D.count})`,
+                label: L(
+                  `Schedule D — Sec 90/92 Professional & Media (${returnData.schedulesSummary.SCHEDULE_D.count})`,
+                  `তফসিল ঘ — ধারা ৯০/৯২ পেশাদার ও মিডিয়া (${returnData.schedulesSummary.SCHEDULE_D.count})`,
+                ),
               },
             ].map((tab) => (
               <button
                 key={tab.key}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === tab.key}
                 onClick={() => setActiveTab(tab.key as 'ALL' | WithholdingSchedule)}
-                className={`rounded-lg px-3 py-2 text-[13px] font-medium transition ${
+                className={`min-h-10 border-b-2 px-3 py-2 text-[13px] font-medium transition-colors ${
                   activeTab === tab.key
-                    ? 'border-b-2 border-brand-500 bg-surface-2 font-semibold text-ink-900'
-                    : 'text-ink-500 hover:text-ink-800'
+                    ? 'border-ql-brand font-semibold text-ql-brand'
+                    : 'border-transparent text-ql-ink-muted hover:text-ql-ink'
                 }`}
               >
                 {tab.label}
@@ -383,92 +402,95 @@ export function WithholdingReturnPage() {
           </div>
 
           {/* Main Return Lines Table */}
-          <div className="ql-card overflow-x-auto">
-            <table className="w-full min-w-[950px] text-[13px]">
+          <DataTableContainer>
+            <table className="ql-table min-w-[950px] text-[13px]">
+              <caption className="sr-only">
+                {L('Section 177 withholding tax return lines', 'সেকশন ১৭৭ উৎসে কর রিটার্ন লাইন')}
+              </caption>
               <thead>
-                <tr className="border-b border-ql-border bg-surface-1 text-left text-[11px] uppercase tracking-wider text-ink-400">
-                  <th className="px-3 py-2.5">Schedule / Sec</th>
-                  <th className="px-3 py-2.5">Party / Vendor</th>
-                  <th className="px-3 py-2.5">12-Digit e-TIN</th>
-                  <th className="px-3 py-2.5 text-right">Taxable Base</th>
-                  <th className="px-3 py-2.5 text-right">Rate</th>
-                  <th className="px-3 py-2.5 text-right">TDS Deducted</th>
-                  <th className="px-3 py-2.5">A-Challan No / Date</th>
-                  <th className="px-3 py-2.5">Economic Code</th>
-                  <th className="px-3 py-2.5">Compliance Badges</th>
+                <tr>
+                  <th scope="col">{L('Schedule / Sec', 'তফসিল / ধারা')}</th>
+                  <th scope="col">{L('Party / Vendor', 'পক্ষ / সরবরাহকারী')}</th>
+                  <th scope="col">{L('12-Digit e-TIN', '১২-অঙ্কের ই-টিন')}</th>
+                  <th scope="col" className="text-right">{L('Taxable Base', 'করযোগ্য ভিত্তি')}</th>
+                  <th scope="col" className="text-right">{L('Rate', 'হার')}</th>
+                  <th scope="col" className="text-right">{L('TDS Deducted', 'কর্তিত টিডিএস')}</th>
+                  <th scope="col">{L('A-Challan No / Date', 'এ-চালান নং / তারিখ')}</th>
+                  <th scope="col">{L('Economic Code', 'অর্থনৈতিক কোড')}</th>
+                  <th scope="col">{L('Compliance Status', 'সম্মতি অবস্থা')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ql-border/50">
+              <tbody>
                 {filteredLines.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-ink-400">
+                    <td colSpan={9} className="py-8 text-center text-ql-ink-muted">
                       {L('No return lines found matching the active filter.', 'সক্রিয় ফিল্টারের সাথে মিলে এমন কোনো রিটার্ন লাইন পাওয়া যায়নি।')}
                     </td>
                   </tr>
                 ) : (
                   filteredLines.map((line) => (
-                    <tr key={line.id} className="hover:bg-surface-2/40">
-                      <td className="px-3 py-2.5 font-medium text-ink-700">
-                        <span className="font-mono text-[11px] text-ink-500">{line.schedule}</span>
-                        <div className="font-semibold">{line.sectionCode}</div>
+                    <tr key={line.id}>
+                      <td className="font-medium text-ql-ink-muted">
+                        <span className="font-mono text-[12px] text-ql-ink-muted">{line.schedule}</span>
+                        <div className="font-semibold text-ql-ink">{line.sectionCode}</div>
                       </td>
-                      <td className="px-3 py-2.5 font-medium text-ink-900">
+                      <td className="font-medium text-ql-ink">
                         {line.partyName}
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[12px]">
+                      <td className="font-mono text-[12px]">
                         {line.partyTin ? (
                           line.partyTin
                         ) : (
-                          <span className="ql-badge ql-badge-danger text-[11px]">{L('e-TIN Missing', 'ই-টিন নেই')}</span>
+                          <span className="ql-badge ql-badge-danger text-[12px]">{L('e-TIN Missing', 'ই-টিন নেই')}</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-medium text-ink-900">
+                      <td className="ql-num text-right font-medium text-ql-ink">
                         ৳{line.taxableBaseBdt}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono text-ink-600">
+                      <td className="ql-num text-right text-ql-ink-muted">
                         {(line.rateBps / 100).toFixed(2)}%
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-bold text-ink-900">
+                      <td className="ql-num text-right font-bold text-ql-ink">
                         ৳{line.tdsAmountBdt}
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[12px]">
+                      <td className="text-[12px]">
                         {line.challanNumber ? (
                           <div>
-                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{line.challanNumber}</span>
-                            <div className="text-[11px] text-ink-400">{line.challanDate}</div>
+                            <span className="font-mono font-semibold text-ql-success">{line.challanNumber}</span>
+                            <div className="ql-num text-[12px] text-ql-ink-muted">{line.challanDate}</div>
                           </div>
                         ) : (
-                          <span className="ql-badge ql-badge-warn text-[11px]">{L('Pending Deposit', 'জমার অপেক্ষায়')}</span>
+                          <span className="ql-badge ql-badge-warn text-[12px]">{L('Pending Deposit', 'জমার অপেক্ষায়')}</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-ink-500">
+                      <td className="font-mono text-[12px] text-ql-ink-muted">
                         {line.economicCode || '1/1141/0010/0311'}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td>
                         <div className="flex flex-wrap gap-1">
                           {line.penaltyApplied ? (
-                            <span className="ql-badge ql-badge-danger text-[10px]">
-                              +50% Sec 134 Penalty
+                            <span className="ql-badge ql-badge-danger text-[12px]">
+                              {L('+50% Sec 134 Penalty', '+৫০% ধারা ১৩৪ জরিমানা')}
                             </span>
                           ) : null}
                           {line.anomalies.includes('MISSING_ETIN') ? (
-                            <span className="ql-badge ql-badge-danger text-[10px]">
-                              No e-TIN
+                            <span className="ql-badge ql-badge-danger text-[12px]">
+                              {L('No e-TIN', 'ই-টিন নেই')}
                             </span>
                           ) : null}
                           {line.anomalies.includes('UNDEPOSITED_TDS') ? (
-                            <span className="ql-badge ql-badge-warn text-[10px]">
-                              Undeposited
+                            <span className="ql-badge ql-badge-warn text-[12px]">
+                              {L('Undeposited', 'অজমা')}
                             </span>
                           ) : null}
                           {line.anomalies.includes('LATE_CHALLAN_DEPOSIT') ? (
-                            <span className="ql-badge ql-badge-warn text-[10px]">
-                              Late Challan &gt;15th
+                            <span className="ql-badge ql-badge-warn text-[12px]">
+                              {L('Late Challan (>15th)', 'বিলম্বিত চালান (>১৫ তারিখ)')}
                             </span>
                           ) : null}
                           {line.anomalies.length === 0 ? (
-                            <span className="ql-badge ql-badge-success text-[10px]">
-                              Compliant
+                            <span className="ql-badge ql-badge-success text-[12px]">
+                              {L('Compliant', 'সম্মত')}
                             </span>
                           ) : null}
                         </div>
@@ -478,15 +500,15 @@ export function WithholdingReturnPage() {
                 )}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         </>
       ) : (
         <div className="ql-card flex flex-col items-center justify-center p-12 text-center">
-          <FileSpreadsheet size={48} className="text-ink-300" />
-          <h3 className="mt-4 text-[16px] font-semibold text-ink-800">
+          <FileSpreadsheet size={48} className="text-ql-ink-subtle" aria-hidden />
+          <h3 className="mt-4 text-[16px] font-semibold text-ql-ink">
             {L('No return generated for this period', 'এই কর মেয়াদের জন্য কোনো রিটার্ন তৈরি করা হয়নি')}
           </h3>
-          <p className="mt-1 max-w-md text-[13px] text-ink-500">
+          <p className="mt-1 max-w-md text-[13px] text-ql-ink-muted">
             {L(
               'Click "Generate Sec 177 Return" to extract all posted TDS liabilities for this month, classify into Schedules A–D, and detect missing e-TINs or late challan deposits.',
               '"রিটার্ন তৈরি করুন" বোতামে ক্লিক করে এই মাসের সকল পোস্টকৃত টিডিএস দায় তফসিল ক–ঘ তে সংকলন করুন এবং অনুপস্থিত ই-টিন বা বিলম্বিত জমা চিহ্নিত করুন।',
@@ -498,7 +520,7 @@ export function WithholdingReturnPage() {
             disabled={generating}
             className="ql-btn ql-btn-primary mt-4 min-h-11 text-[13px]"
           >
-            <Play size={15} /> {generating ? L('Compiling…', 'সংকলন হচ্ছে…') : L('Generate Sec 177 Return', 'রিটার্ন তৈরি করুন')}
+            <Play size={15} aria-hidden /> {generating ? L('Compiling…', 'সংকলন হচ্ছে…') : L('Generate Sec 177 Return', 'রিটার্ন তৈরি করুন')}
           </button>
         </div>
       )}

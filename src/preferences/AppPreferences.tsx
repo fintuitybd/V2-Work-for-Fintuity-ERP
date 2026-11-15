@@ -119,7 +119,7 @@ export function AppPreferencesProvider({
     if (themeMeta) {
       themeMeta.setAttribute(
         'content',
-        state.theme === 'DARK' ? '#0c1210' : state.theme === 'CONTRAST' ? '#ffffff' : '#f7f5ef',
+        state.theme === 'DARK' ? '#06111B' : state.theme === 'CONTRAST' ? '#FFFFFF' : '#F8FAF9',
       );
     }
   }, [applyDocument, state.experienceMode, state.locale, state.mode, state.motionTier, state.theme]);

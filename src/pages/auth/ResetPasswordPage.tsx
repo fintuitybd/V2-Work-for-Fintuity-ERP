@@ -49,8 +49,8 @@ export default function ResetPasswordPage() {
         'সফলভাবে রিসেট হলে এই অ্যাকাউন্টের সব চলমান সেশন সাইন আউট হবে।',
       )}
       footer={
-        <Link to="/login" className="inline-flex items-center gap-1.5 font-semibold text-ql-brand hover:underline">
-          <ArrowLeft size={14} /> {ui.L('Back to sign in', 'সাইন ইনে ফিরে যান')}
+        <Link to="/login" className="ql-link inline-flex items-center gap-1.5 font-semibold">
+          <ArrowLeft size={14} aria-hidden="true" /> {ui.L('Back to sign in', 'সাইন ইনে ফিরে যান')}
         </Link>
       }
     >
@@ -97,7 +97,7 @@ export default function ResetPasswordPage() {
               disabled={pending}
               className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]"
             >
-              {pending ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
+              {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <KeyRound size={16} aria-hidden="true" />}
               {ui.L('Update password', 'পাসওয়ার্ড আপডেট করুন')}
             </button>
           </form>

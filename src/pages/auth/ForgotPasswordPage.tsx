@@ -39,8 +39,8 @@ export default function ForgotPasswordPage() {
         'আপনার অ্যাকাউন্টের ইমেইল দিন। অ্যাকাউন্ট থাকলে একক-ব্যবহারের রিসেট লিংক পাঠানো হবে। অ্যাকাউন্ট থাকুক বা না থাকুক একই উত্তর দেখানো হবে।',
       )}
       footer={
-        <Link to="/login" className="inline-flex items-center gap-1.5 font-semibold text-ql-brand hover:underline">
-          <ArrowLeft size={14} /> {ui.L('Back to sign in', 'সাইন ইনে ফিরে যান')}
+        <Link to="/login" className="ql-link inline-flex items-center gap-1.5 font-semibold">
+          <ArrowLeft size={14} aria-hidden="true" /> {ui.L('Back to sign in', 'সাইন ইনে ফিরে যান')}
         </Link>
       }
     >
@@ -64,7 +64,7 @@ export default function ForgotPasswordPage() {
           disabled={pending}
           className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]"
         >
-          {pending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+          {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}
           {ui.L('Send reset link', 'রিসেট লিংক পাঠান')}
         </button>
       </form>

@@ -29,9 +29,9 @@ import {
   ShieldCheck,
   Stamp,
   Users,
-  X,
 } from 'lucide-react';
 
+import { Dialog } from '../components/ui/Dialog';
 import { addDays, applyRateBps, bdtToPoisha, daysBetween, formatDate } from '../core/money';
 import { useVault } from '../context/VaultContext';
 import type { EntityType, Notice } from '../core/types';
@@ -369,8 +369,8 @@ export default function W11_SecretarialGovernance() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><Building2 size={12} /> {L('RJSC corporate register', 'আরজেএসসি কর্পোরেট রেজিস্টার')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{isBn ? tenant.name_bn : tenant.name_en}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Building2 size={12} /> {L('RJSC corporate register', 'আরজেএসসি কর্পোরেট রেজিস্টার')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{isBn ? tenant.name_bn : tenant.name_en}</h2>
             <p className="ql-hint mt-1">
               {L(ENTITY_LABEL[tenant.entity_type].en, ENTITY_LABEL[tenant.entity_type].bn)} · RJSC {tenant.rjsc_reg_no} · TIN {tenant.tin_number}
             </p>
@@ -385,7 +385,7 @@ export default function W11_SecretarialGovernance() {
           </div>
         </div>
 
-        <div className="grid gap-3 border-t border-ink-100 px-5 py-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-5">
           {[
             { label: L('Paid-up capital', 'পরিশোধিত মূলধন'), value: money(paidUpCapital), note: 'A/C 3100' },
             { label: L('Authorised capital (MoA)', 'অনুমোদিত মূলধন (এমওএ)'), value: money(authorisedCapital), note: '10× paid-up' },
@@ -393,10 +393,10 @@ export default function W11_SecretarialGovernance() {
             { label: L('Retained earnings', 'সঞ্চিত মুনাফা'), value: reserveRow ? money(reserveRow.closing_credit_poisha - reserveRow.closing_debit_poisha) : '—', note: 'A/C 3200' },
             { label: L('Statutory filings', 'বিধিবদ্ধ দাখিল'), value: `${FILINGS.filter((filing) => filing.filed_on).length} / ${FILINGS.length}`, note: L('filed for FY 2025-26', '২০২৫-২৬ অর্থবছরে দাখিল') },
           ].map((card) => (
-            <div key={card.label} className="rounded-xl bg-ink-50/70 px-3 py-2.5">
-              <p className="ql-kicker">{card.label}</p>
-              <p className="font-money mt-1 text-[13px] font-semibold text-ink-900">{card.value}</p>
-              <p className="text-[10px] text-ink-400">{card.note}</p>
+            <div key={card.label} className="rounded-xl bg-ql-surface-muted px-3 py-2.5">
+              <p className="text-xs font-semibold text-ql-ink-muted">{card.label}</p>
+              <p className="font-money mt-1 text-[13px] font-semibold text-ql-ink">{card.value}</p>
+              <p className="text-xs text-ql-ink-subtle">{card.note}</p>
             </div>
           ))}
         </div>
@@ -406,15 +406,16 @@ export default function W11_SecretarialGovernance() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="ql-kicker flex items-center gap-1.5"><Users size={12} /> {L('Share capital ledger', 'শেয়ার মূলধন খতিয়ান')}</p>
-              <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Members and shareholding schedule', 'সদস্য ও শেয়ারহোল্ডিং সূচি')}</h2>
+              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Users size={12} /> {L('Share capital ledger', 'শেয়ার মূলধন খতিয়ান')}</p>
+              <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Members and shareholding schedule', 'সদস্য ও শেয়ারহোল্ডিং সূচি')}</h2>
             </div>
             <span className="ql-badge ql-badge-neutral">{shareholders.length} {L('members', 'সদস্য')}</span>
           </div>
-          <table className="ql-table">
-            <thead>
-              <tr>
-                <th>{L('Member', 'সদস্য')}</th>
+          <div className="overflow-x-auto">
+            <table className="ql-table min-w-[560px]">
+              <thead>
+                <tr>
+                  <th>{L('Member', 'সদস্য')}</th>
                 <th className="text-right">{L('Shares', 'শেয়ার')}</th>
                 <th className="text-right">{L('Holding', 'অংশ')}</th>
                 <th className="text-right">{L('Amount', 'পরিমাণ')}</th>
@@ -424,27 +425,28 @@ export default function W11_SecretarialGovernance() {
               {shareholders.map((holder) => (
                 <tr key={holder.id}>
                   <td>
-                    <p className="text-[12px] font-semibold text-ink-900">{isBn ? holder.name_bn : holder.name_en}</p>
-                    <p className="text-[10px] text-ink-400">{isBn ? holder.role_bn : holder.role_en}</p>
+                    <p className="text-xs font-semibold text-ql-ink">{isBn ? holder.name_bn : holder.name_en}</p>
+                    <p className="text-xs text-ql-ink-subtle">{isBn ? holder.role_bn : holder.role_en}</p>
                   </td>
-                  <td className="font-money text-right text-[12px]">{holder.shares.toLocaleString(isBn ? 'bn-BD' : 'en-US')}</td>
-                  <td className="font-money text-right text-[12px]">{(holder.bps / 100).toFixed(2)}%</td>
-                  <td className="font-money text-right text-[12px] font-semibold text-ink-900">{money(holder.amount_poisha)}</td>
+                  <td className="font-money text-right text-xs">{holder.shares.toLocaleString(isBn ? 'bn-BD' : 'en-US')}</td>
+                  <td className="font-money text-right text-xs">{(holder.bps / 100).toFixed(2)}%</td>
+                  <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(holder.amount_poisha)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
-              <tr className="border-t border-ink-200 bg-ink-50">
-                <td className="text-[11px] font-semibold">{L('Total paid-up', 'মোট পরিশোধিত')}</td>
-                <td className="font-money text-right text-[12px] font-semibold">{totalShares.toLocaleString(isBn ? 'bn-BD' : 'en-US')}</td>
-                <td className="font-money text-right text-[12px] font-semibold">100.00%</td>
-                <td className="font-money text-right text-[12px] font-semibold">{money(paidUpCapital)}</td>
+              <tr className="border-t border-ql-border bg-ql-surface-muted">
+                <td className="text-xs font-semibold">{L('Total paid-up', 'মোট পরিশোধিত')}</td>
+                <td className="font-money text-right text-xs font-semibold">{totalShares.toLocaleString(isBn ? 'bn-BD' : 'en-US')}</td>
+                <td className="font-money text-right text-xs font-semibold">100.00%</td>
+                <td className="font-money text-right text-xs font-semibold">{money(paidUpCapital)}</td>
               </tr>
-            </tfoot>
-          </table>
+              </tfoot>
+            </table>
+          </div>
 
-          <div className="border-t border-ink-100 px-5 py-3">
-            <p className="ql-kicker flex items-center gap-1.5"><ClipboardList size={12} /> {L('Capital movement', 'মূলধন চলাচল')}</p>
+          <div className="border-t border-ql-border px-5 py-3">
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><ClipboardList size={12} /> {L('Capital movement', 'মূলধন চলাচল')}</p>
             <div className="mt-2 space-y-1.5">
               {[
                 { label: L('Opening paid-up capital', 'প্রারম্ভিক পরিশোধিত মূলধন'), value: shareRow ? shareRow.opening_credit_poisha - shareRow.opening_debit_poisha : 0n },
@@ -452,9 +454,9 @@ export default function W11_SecretarialGovernance() {
                 { label: L('Buy-back / cancellation', 'বাইব্যাক / বাতিল'), value: shareRow ? -shareRow.period_debit_poisha : 0n },
                 { label: L('Closing paid-up capital', 'সমাপনী পরিশোধিত মূলধন'), value: paidUpCapital },
               ].map((line, index, all) => (
-                <div key={line.label} className={`flex items-baseline justify-between gap-2 ${index === all.length - 1 ? 'border-t border-ink-200 pt-1.5' : ''}`}>
-                  <span className={`text-[11px] ${index === all.length - 1 ? 'font-semibold text-ink-900' : 'text-ink-600'}`}>{line.label}</span>
-                  <span className={`font-money text-[12px] ${index === all.length - 1 ? 'font-semibold text-vault-800' : 'text-ink-700'}`}>{money(line.value)}</span>
+                <div key={line.label} className={`flex items-baseline justify-between gap-2 ${index === all.length - 1 ? 'border-t border-ql-border pt-1.5' : ''}`}>
+                  <span className={`text-xs ${index === all.length - 1 ? 'font-semibold text-ql-ink' : 'text-ql-ink-muted'}`}>{line.label}</span>
+                  <span className={`font-money text-xs ${index === all.length - 1 ? 'font-semibold text-ql-brand' : 'text-ql-ink-muted'}`}>{money(line.value)}</span>
                 </div>
               ))}
             </div>
@@ -464,26 +466,26 @@ export default function W11_SecretarialGovernance() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="ql-kicker flex items-center gap-1.5"><FileCheck2 size={12} /> {L('RJSC filings', 'আরজেএসসি দাখিল')}</p>
-              <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Annual compliance calendar', 'বার্ষিক কমপ্লায়েন্স ক্যালেন্ডার')}</h2>
+              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><FileCheck2 size={12} /> {L('RJSC filings', 'আরজেএসসি দাখিল')}</p>
+              <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Annual compliance calendar', 'বার্ষিক কমপ্লায়েন্স ক্যালেন্ডার')}</h2>
             </div>
             <span className="ql-badge ql-badge-warn">
               <CalendarClock size={12} /> {L('AGM by', 'এজিএমের সময়')} {formatDate('2026-12-31', locale)}
             </span>
           </div>
-          <div className="divide-y divide-ink-100">
+          <div className="divide-y divide-ql-border">
             {FILINGS.map((filing) => {
               const days = daysBetween(TODAY, filing.due);
               const filed = Boolean(filing.filed_on);
               return (
                 <div key={filing.id} className="flex items-start gap-3 px-5 py-3">
-                  <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg ${filed ? 'bg-vault-50 text-vault-700' : days < 0 ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'}`}>
+                  <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg ${filed ? 'bg-ql-brand-soft text-ql-brand' : days < 0 ? 'bg-ql-danger-soft text-ql-danger' : 'bg-ql-warning-soft text-ql-warning'}`}>
                     {filed ? <CheckCircle2 size={14} /> : days < 0 ? <CircleAlert size={14} /> : <CalendarClock size={14} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[12px] font-semibold text-ink-900">{filing.form}</p>
+                    <p className="text-xs font-semibold text-ql-ink">{filing.form}</p>
                     <p className="ql-hint mt-0.5 leading-relaxed">{isBn ? filing.description_bn : filing.description_en}</p>
-                    <p className="mt-1 text-[10px] text-ink-400">
+                    <p className="mt-1 text-xs text-ql-ink-subtle">
                       {filed
                         ? `${L('Filed', 'দাখিল')} ${formatDate(filing.filed_on, locale)}`
                         : days < 0
@@ -505,8 +507,8 @@ export default function W11_SecretarialGovernance() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><Stamp size={12} /> {L('Licence renewal tracker', 'লাইসেন্স নবায়ন ট্র্যাকার')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Trade · Fire · Environment · DIFE', 'ট্রেড · ফায়ার · পরিবেশ · ডিআইএফই')}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Stamp size={12} /> {L('Licence renewal tracker', 'লাইসেন্স নবায়ন ট্র্যাকার')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Trade · Fire · Environment · DIFE', 'ট্রেড · ফায়ার · পরিবেশ · ডিআইএফই')}</h2>
             <p className="ql-hint mt-1">
               {licenceSummary.valid} {L('valid', 'বৈধ')} · {licenceSummary.expiring.length} {L('expiring', 'মেয়াদোন্নত')} · {licenceSummary.expired.length} {L('expired', 'মেয়াদোত্তীর্ণ')} ·{' '}
               {L('renewal fees', 'নবায়ন ফি')} {money(licenceSummary.fees)}
@@ -546,19 +548,19 @@ export default function W11_SecretarialGovernance() {
                   <tr key={record.id}>
                     <td>
                       <div className="flex items-center gap-2">
-                        <Icon size={13} className="text-vault-600" />
-                        <span className="text-[12px] font-medium text-ink-900">{isBn ? record.title_bn : record.title_en}</span>
+                        <Icon size={13} className="text-ql-brand" />
+                        <span className="text-xs font-medium text-ql-ink">{isBn ? record.title_bn : record.title_en}</span>
                       </div>
                     </td>
-                    <td className="text-[11px] text-ink-600">{record.authority}</td>
-                    <td className="font-mono text-[10px] text-ink-500">{record.reference}</td>
+                    <td className="text-xs text-ql-ink-muted">{record.authority}</td>
+                    <td className="font-mono text-xs text-ql-ink-muted">{record.reference}</td>
                     <td>
-                      <p className="text-[11px] text-ink-800">{formatDate(record.due_or_expiry, locale)}</p>
-                      <p className={`text-[10px] ${days < 0 ? 'text-rose-600' : days <= EXPIRING_WINDOW_DAYS ? 'text-amber-700' : 'text-ink-400'}`}>
+                      <p className="text-xs text-ql-ink">{formatDate(record.due_or_expiry, locale)}</p>
+                      <p className={`text-xs ${days < 0 ? 'text-ql-danger' : days <= EXPIRING_WINDOW_DAYS ? 'text-ql-warning' : 'text-ql-ink-subtle'}`}>
                         {days < 0 ? `${Math.abs(days)} ${L('days late', 'দিন বিলম্ব')}` : `${days} ${L('days left', 'দিন বাকি')}`}
                       </p>
                     </td>
-                    <td className="font-money text-right text-[12px]">{money(record.amount_poisha)}</td>
+                    <td className="font-money text-right text-xs">{money(record.amount_poisha)}</td>
                     <td>
                       <span className={`ql-badge ${renewed ? 'ql-badge-success' : status === 'EXPIRED' ? 'ql-badge-danger' : status === 'EXPIRING' ? 'ql-badge-warn' : 'ql-badge-success'}`}>
                         {renewed ? L('Renewal filed', 'নবায়ন দাখিল') : status}
@@ -566,11 +568,11 @@ export default function W11_SecretarialGovernance() {
                     </td>
                     <td className="text-right">
                       {renewed ? (
-                        <span className="text-[10px] text-vault-700">{L('Awaiting certificate', 'সনদের অপেক্ষায়')}</span>
+                        <span className="text-xs text-ql-brand">{L('Awaiting certificate', 'সনদের অপেক্ষায়')}</span>
                       ) : (
                         <button
                           type="button"
-                          className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]"
+                          className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs"
                           onClick={() => requestRenewal(record.id, isBn ? record.title_bn : record.title_en)}
                         >
                           <RefreshCcw size={12} /> {L('Renew', 'নবায়ন')}
@@ -585,19 +587,19 @@ export default function W11_SecretarialGovernance() {
         </div>
 
         {visibleLicences.length === 0 && (
-          <p className="px-5 py-6 text-center text-sm text-ink-500">
+          <p className="px-5 py-6 text-center text-sm text-ql-ink-muted">
             {L('No licence matches this filter.', 'এই ফিল্টারে কোনো লাইসেন্স নেই।')}
           </p>
         )}
 
-        <div className="grid gap-2 border-t border-ink-100 px-5 py-3 sm:grid-cols-3">
+        <div className="grid gap-2 border-t border-ql-border px-5 py-3 sm:grid-cols-3">
           {[
             { label: L('Trade licence', 'ট্রেড লাইসেন্স'), icon: Stamp },
             { label: L('Fire & civil defence', 'ফায়ার ও সিভিল ডিফেন্স'), icon: Flame },
             { label: L('Environment clearance', 'পরিবেশ ছাড়পত্র'), icon: Leaf },
           ].map((entry) => (
-            <p key={entry.label} className="flex items-center gap-1.5 text-[10px] text-ink-500">
-              <entry.icon size={11} className="text-vault-600" /> {entry.label} · {L('renew before expiry to avoid trade suspension', 'কার্যক্রম স্থগিত এড়াতে মেয়াদের আগে নবায়ন করুন')}
+            <p key={entry.label} className="flex items-center gap-1.5 text-xs text-ql-ink-muted">
+              <entry.icon size={11} className="text-ql-brand" /> {entry.label} · {L('renew before expiry to avoid trade suspension', 'কার্যক্রম স্থগিত এড়াতে মেয়াদের আগে নবায়ন করুন')}
             </p>
           ))}
         </div>
@@ -606,8 +608,8 @@ export default function W11_SecretarialGovernance() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><MailWarning size={12} /> {L('NBR notices & appeals', 'এনবিআর নোটিশ ও আপিল')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Tax notice and appeals manager', 'কর নোটিশ ও আপিল ব্যবস্থাপক')}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><MailWarning size={12} /> {L('NBR notices & appeals', 'এনবিআর নোটিশ ও আপিল')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Tax notice and appeals manager', 'কর নোটিশ ও আপিল ব্যবস্থাপক')}</h2>
             <p className="ql-hint mt-1">
               {openNotices.length} {L('open', 'খোলা')} · {highRiskOpen.length} {L('high risk', 'উচ্চ ঝুঁকি')} · {L('response dates tracked against the statutory clock', 'জবাবের তারিখ বিধিবদ্ধ সময় অনুযায়ী')}
             </p>
@@ -616,14 +618,14 @@ export default function W11_SecretarialGovernance() {
             <span className={`ql-badge ${highRiskOpen.length ? 'ql-badge-danger' : 'ql-badge-success'}`}>
               <Gavel size={12} /> {notices.length} {L('notices on file', 'নোটিশ নথিতে')}
             </span>
-            <button type="button" className="ql-btn ql-btn-primary !px-2.5 !py-1.5 text-[11px]" onClick={() => setLogOpen(true)}>
+            <button type="button" className="ql-btn ql-btn-primary !px-2.5 !py-1.5 text-xs" onClick={() => setLogOpen(true)}>
               <Plus size={13} /> {L('Log notice', 'নোটিশ নথিভুক্ত')}
             </button>
           </div>
         </div>
 
         <div className="grid gap-0 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="divide-y divide-ink-100 border-b border-ink-100 lg:border-b-0 lg:border-r">
+          <div className="divide-y divide-ql-border border-b border-ql-border lg:border-b-0 lg:border-r">
             {notices.map((notice) => {
               const workflow = noticeWorkflow[notice.id];
               const status = workflow?.status ?? noticeLifecycle(notice.status);
@@ -634,18 +636,18 @@ export default function W11_SecretarialGovernance() {
                   key={notice.id}
                   type="button"
                   onClick={() => setSelectedNoticeId(notice.id)}
-                  className={`flex w-full items-start gap-3 px-5 py-3 text-left transition ${selected ? 'bg-vault-50' : 'hover:bg-ink-50'}`}
+                  className={`flex w-full items-start gap-3 px-5 py-3 text-left transition ${selected ? 'bg-ql-brand-soft' : 'hover:bg-ql-surface-muted'}`}
                 >
-                  <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg ${notice.risk === 'HIGH' ? 'bg-rose-50 text-rose-600' : notice.risk === 'MEDIUM' ? 'bg-amber-50 text-amber-700' : 'bg-ink-100 text-ink-500'}`}>
+                  <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg ${notice.risk === 'HIGH' ? 'bg-ql-danger-soft text-ql-danger' : notice.risk === 'MEDIUM' ? 'bg-ql-warning-soft text-ql-warning' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
                     <MailWarning size={14} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-[12px] font-semibold text-ink-900">{isBn ? notice.title_bn : notice.title_en}</span>
-                      <span className={`ql-badge ${RISK_TONE[notice.risk]} shrink-0 !px-1.5 !py-0 text-[9px]`}>{notice.risk}</span>
+                      <span className="truncate text-xs font-semibold text-ql-ink">{isBn ? notice.title_bn : notice.title_en}</span>
+                      <span className={`ql-badge ${RISK_TONE[notice.risk]} shrink-0 !px-1.5 !py-0 text-xs`}>{notice.risk}</span>
                     </span>
-                    <span className="mt-0.5 block truncate font-mono text-[10px] text-ink-400">{notice.reference} · {notice.authority}</span>
-                    <span className={`mt-0.5 block text-[10px] ${days < 0 ? 'text-rose-600' : 'text-ink-500'}`}>
+                    <span className="mt-0.5 block truncate font-mono text-xs text-ql-ink-subtle">{notice.reference} · {notice.authority}</span>
+                    <span className={`mt-0.5 block text-xs ${days < 0 ? 'text-ql-danger' : 'text-ql-ink-muted'}`}>
                       {days < 0
                         ? `${L('Overdue by', 'বিলম্ব')} ${Math.abs(days)} ${L('days', 'দিন')}`
                         : `${L('Respond in', 'জবাব')} ${days} ${L('days', 'দিন')}`}
@@ -661,38 +663,38 @@ export default function W11_SecretarialGovernance() {
             {selectedNotice && selectedWorkflow ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-mono text-[10px] font-semibold uppercase tracking-wide text-vault-600">{selectedNotice.reference}</p>
+                  <p className="font-mono text-xs font-semibold uppercase tracking-wide text-ql-brand">{selectedNotice.reference}</p>
                   <span className={`ql-badge ${RISK_TONE[selectedNotice.risk]}`}>{selectedNotice.risk} {L('risk', 'ঝুঁকি')}</span>
                 </div>
-                <h3 className="mt-1 text-sm font-semibold text-ink-900">{isBn ? selectedNotice.title_bn : selectedNotice.title_en}</h3>
-                <p className="mt-1 text-[11px] leading-relaxed text-ink-600">{isBn ? selectedNotice.notes_bn : selectedNotice.notes_en}</p>
+                <h3 className="mt-1 text-sm font-semibold text-ql-ink">{isBn ? selectedNotice.title_bn : selectedNotice.title_en}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">{isBn ? selectedNotice.notes_bn : selectedNotice.notes_en}</p>
                 <div className="mt-2 grid gap-2 sm:grid-cols-3">
                   <div>
-                    <p className="ql-kicker">{L('Received', 'প্রাপ্তি')}</p>
-                    <p className="text-[11px] text-ink-800">{formatDate(selectedNotice.issued_date, locale)}</p>
+                    <p className="text-xs font-semibold text-ql-ink-muted">{L('Received', 'প্রাপ্তি')}</p>
+                    <p className="text-xs text-ql-ink">{formatDate(selectedNotice.issued_date, locale)}</p>
                   </div>
                   <div>
-                    <p className="ql-kicker">{L('Response due', 'জবাবের তারিখ')}</p>
-                    <p className="text-[11px] text-ink-800">{formatDate(selectedNotice.due_or_expiry, locale)}</p>
+                    <p className="text-xs font-semibold text-ql-ink-muted">{L('Response due', 'জবাবের তারিখ')}</p>
+                    <p className="text-xs text-ql-ink">{formatDate(selectedNotice.due_or_expiry, locale)}</p>
                   </div>
                   <div>
-                    <p className="ql-kicker">{L('Amount at stake', 'বিতর্কিত পরিমাণ')}</p>
-                    <p className="font-money text-[11px] text-ink-800">{money(selectedNotice.amount_poisha)}</p>
+                    <p className="text-xs font-semibold text-ql-ink-muted">{L('Amount at stake', 'বিতর্কিত পরিমাণ')}</p>
+                    <p className="font-money text-xs text-ql-ink">{money(selectedNotice.amount_poisha)}</p>
                   </div>
                 </div>
 
                 <div className="mt-4">
-                  <p className="ql-kicker flex items-center gap-1.5"><Gavel size={11} /> {L('Appeal route', 'আপিল পথ')}</p>
+                  <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Gavel size={11} /> {L('Appeal route', 'আপিল পথ')}</p>
                   <ol className="mt-2 space-y-1.5">
                     {appealStages.map((stage, index) => {
                       const done = index <= selectedWorkflow.stage;
                       const current = index === selectedWorkflow.stage;
                       return (
                         <li key={stage.en} className="flex items-start gap-2">
-                          <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-semibold ${done ? 'bg-vault-700 text-white' : 'bg-ink-100 text-ink-400'}`}>
+                          <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs font-semibold ${done ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-subtle'}`}>
                             {done ? <CheckCircle2 size={11} /> : index + 1}
                           </span>
-                          <span className={`text-[11px] ${current ? 'font-semibold text-ink-900' : done ? 'text-ink-700' : 'text-ink-400'}`}>
+                          <span className={`text-xs ${current ? 'font-semibold text-ql-ink' : done ? 'text-ql-ink-muted' : 'text-ql-ink-subtle'}`}>
                             {isBn ? stage.bn : stage.en}
                           </span>
                         </li>
@@ -702,7 +704,7 @@ export default function W11_SecretarialGovernance() {
                 </div>
 
                 <label className="mt-4 block">
-                  <span className="ql-kicker">{L('Response draft', 'জবাবের খসড়া')}</span>
+                  <span className="text-xs font-semibold text-ql-ink-muted">{L('Response draft', 'জবাবের খসড়া')}</span>
                   <textarea
                     value={selectedWorkflow.draft}
                     onChange={(event) => setDraft(selectedNotice, event.target.value)}
@@ -711,42 +713,42 @@ export default function W11_SecretarialGovernance() {
                       'Reference the register extracts, challans and evidence attached to the reply…',
                       'জবাবে সংযুক্ত রেজিস্টার নির্যাস, চালান ও প্রমাণ উল্লেখ করুন…',
                     )}
-                    className="ql-input mt-1 w-full text-[11px]"
+                    className="ql-input mt-1 w-full text-xs"
                   />
                 </label>
 
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className="ql-btn ql-btn-primary !px-2 !py-1 text-[11px]"
+                    className="ql-btn ql-btn-primary !px-2 !py-1 text-xs"
                     onClick={() => updateNotice(selectedNotice, { status: 'RESPONDED', stage: 1 }, L('Response marked filed', 'জবাব দাখিল চিহ্নিত'))}
                   >
                     <Send size={12} /> {L('Mark responded', 'জবাব দাখিল')}
                   </button>
                   <button
                     type="button"
-                    className="ql-btn ql-btn-secondary !px-2 !py-1 text-[11px]"
+                    className="ql-btn ql-btn-secondary !px-2 !py-1 text-xs"
                     onClick={() => updateNotice(selectedNotice, { stage: 2 }, L('Escalated to Commissioner (Appeals)', 'কমিশনার (আপিল)-এ উত্তোলিত'))}
                   >
                     <Gavel size={12} /> {L('Escalate appeal', 'আপিল উত্তোলন')}
                   </button>
                   <button
                     type="button"
-                    className="ql-btn ql-btn-ghost !px-2 !py-1 text-[11px]"
+                    className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs"
                     onClick={() => updateNotice(selectedNotice, { status: 'CLOSED', stage: 3 }, L('Notice closed', 'নোটিশ নিষ্পত্তি'))}
                   >
                     <Lock size={12} /> {L('Close notice', 'নোটিশ বন্ধ')}
                   </button>
                   <button
                     type="button"
-                    className="ql-btn ql-btn-secondary !px-2 !py-1 text-[11px]"
+                    className="ql-btn ql-btn-secondary !px-2 !py-1 text-xs"
                     onClick={() => setPackOpen(true)}
                   >
                     <FileDown size={12} /> {L('Generate response pack', 'জবাব প্যাক তৈরি')}
                   </button>
                 </div>
 
-                <p className="mt-3 border-t border-ink-100 pt-2 text-[10px] leading-relaxed text-ink-400">
+                <p className="mt-3 border-t border-ql-border pt-2 text-xs leading-relaxed text-ql-ink-subtle">
                   {L(
                     'Workflow state is held in this session only. Filing with NBR, RJSC or the appellate tribunal happens outside Fintuity Accounting Suite.',
                     'কার্যপ্রবাহ অবস্থা শুধু এই সেশনে থাকে। এনবিআর, আরজেএসসি বা আপিল ট্রাইব্যুনালে দাখিল ফিনটুইটি অ্যাকাউন্টিং স্যুটের বাইরে সম্পন্ন হয়।',
@@ -754,121 +756,81 @@ export default function W11_SecretarialGovernance() {
                 </p>
               </>
             ) : (
-              <p className="py-8 text-center text-sm text-ink-500">{L('No notice on file.', 'নথিতে কোনো নোটিশ নেই।')}</p>
+              <p className="py-8 text-center text-sm text-ql-ink-muted">{L('No notice on file.', 'নথিতে কোনো নোটিশ নেই।')}</p>
             )}
           </div>
         </div>
       </section>
 
-      {logOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink-950/50 p-4" role="dialog" aria-modal="true">
-          <div className="my-8 w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="ql-kicker flex items-center gap-1.5 text-vault-700"><Plus size={12} /> {L('Statutory notice log', 'বিধিবদ্ধ নোটিশ নিবন্ধন')}</p>
-                <h3 className="mt-1 text-sm font-semibold text-ink-900">{L('Log an NBR notice or appeal', 'এনবিআর নোটিশ বা আপিল নথিভুক্ত করুন')}</h3>
-              </div>
-              <button type="button" className="rounded-lg p-1 text-ink-400 hover:bg-ink-50 hover:text-ink-700" onClick={() => setLogOpen(false)} aria-label={L('Close', 'বন্ধ')}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <label className="block">
-                <span className="ql-kicker">{L('Notice reference', 'নোটিশ নম্বর')}</span>
-                <input value={logForm.reference} onChange={(event) => setLogForm((current) => ({ ...current, reference: event.target.value }))} className="ql-input mt-0.5 w-full text-[11px]" />
-              </label>
-              <label className="block">
-                <span className="ql-kicker">{L('Authority', 'কর্তৃপক্ষ')}</span>
-                <input value={logForm.authority} onChange={(event) => setLogForm((current) => ({ ...current, authority: event.target.value }))} className="ql-input mt-0.5 w-full text-[11px]" />
-              </label>
-              <label className="block sm:col-span-2">
-                <span className="ql-kicker">{L('Subject', 'বিষয়')}</span>
-                <input value={logForm.title_en} onChange={(event) => setLogForm((current) => ({ ...current, title_en: event.target.value }))} placeholder={L('e.g. Mushak 9.1 reconciliation query for October 2026', 'যেমন: অক্টোবর ২০২৬-এর মূসক ৯.১ মিলন জিজ্ঞাসা')} className="ql-input mt-0.5 w-full text-[11px]" />
-              </label>
-              <label className="block sm:col-span-2">
-                <span className="ql-kicker">{L('Subject (Bangla)', 'বিষয় (বাংলা)')}</span>
-                <input value={logForm.title_bn} onChange={(event) => setLogForm((current) => ({ ...current, title_bn: event.target.value }))} className="ql-input mt-0.5 w-full font-bangla text-[11px]" />
-              </label>
-              <label className="block">
-                <span className="ql-kicker">{L('Received', 'প্রাপ্তি')}</span>
-                <input type="date" value={logForm.received} onChange={(event) => setLogForm((current) => ({ ...current, received: event.target.value }))} className="ql-input mt-0.5 w-full text-[11px]" />
-              </label>
-              <label className="block">
-                <span className="ql-kicker">{L('Response due', 'জবাবের তারিখ')}</span>
-                <input type="date" value={logForm.due} onChange={(event) => setLogForm((current) => ({ ...current, due: event.target.value }))} className="ql-input mt-0.5 w-full text-[11px]" />
-              </label>
-              <label className="block">
-                <span className="ql-kicker">{L('Risk', 'ঝুঁকি')}</span>
-                <select value={logForm.risk} onChange={(event) => setLogForm((current) => ({ ...current, risk: event.target.value as Notice['risk'] }))} className="ql-input mt-0.5 w-full text-[11px]">
-                  <option value="HIGH">HIGH</option>
-                  <option value="MEDIUM">MEDIUM</option>
-                  <option value="LOW">LOW</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="ql-kicker">{L('Amount at stake (BDT)', 'বিতর্কিত পরিমাণ (টাকা)')}</span>
-                <input value={logForm.amount} onChange={(event) => setLogForm((current) => ({ ...current, amount: event.target.value }))} inputMode="decimal" className="ql-input mt-0.5 w-full font-mono text-[11px]" />
-              </label>
-              <label className="block sm:col-span-2">
-                <span className="ql-kicker">{L('Notes', 'মন্তব্য')}</span>
-                <textarea value={logForm.notes} onChange={(event) => setLogForm((current) => ({ ...current, notes: event.target.value }))} rows={2} className="ql-input mt-0.5 w-full text-[11px]" />
-              </label>
-            </div>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button type="button" className="ql-btn ql-btn-ghost" onClick={() => setLogOpen(false)}>{L('Cancel', 'বাতিল')}</button>
-              <button type="button" className="ql-btn ql-btn-primary" onClick={logNotice}>
-                <Plus size={14} /> {L('Save to statutory register', 'বিধিবদ্ধ নিবন্ধনে সংরক্ষণ')}
-              </button>
-            </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-ink-400">
-              {L(
-                'The register entry is held in this session. It feeds the response-clock badges and the response-pack generator immediately.',
-                'নিবন্ধন এন্ট্রি এই সেশনে থাকে। এটি তাৎক্ষণিকভাবে জবাব-সময়সীমা ব্যাজ ও জবাব-প্যাক জেনারেটরে যুক্ত হয়।',
-              )}
-            </p>
-          </div>
+      <Dialog
+        open={logOpen}
+        onClose={() => setLogOpen(false)}
+        title={L('Log an NBR notice or appeal', 'এনবিআর নোটিশ বা আপিল নথিভুক্ত করুন')}
+        description={L('Statutory notice register · held in session for response-clock badges.', 'বিধিবদ্ধ নোটিশ নিবন্ধন · জবাব-সময়সীমা ব্যাজের জন্য সেশনে সংরক্ষিত।')}
+        size="lg"
+        footer={
+          <>
+            <button type="button" className="ql-btn ql-btn-ghost" onClick={() => setLogOpen(false)}>{L('Cancel', 'বাতিল')}</button>
+            <button type="button" className="ql-btn ql-btn-primary" onClick={logNotice}>
+              <Plus size={14} /> {L('Save to statutory register', 'বিধিবদ্ধ নিবন্ধনে সংরক্ষণ')}
+            </button>
+          </>
+        }
+      >
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block">
+            <span className="ql-label">{L('Notice reference', 'নোটিশ নম্বর')}</span>
+            <input value={logForm.reference} onChange={(event) => setLogForm((current) => ({ ...current, reference: event.target.value }))} className="ql-input mt-0.5 w-full text-xs" />
+          </label>
+          <label className="block">
+            <span className="ql-label">{L('Authority', 'কর্তৃপক্ষ')}</span>
+            <input value={logForm.authority} onChange={(event) => setLogForm((current) => ({ ...current, authority: event.target.value }))} className="ql-input mt-0.5 w-full text-xs" />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="ql-label">{L('Subject', 'বিষয়')}</span>
+            <input value={logForm.title_en} onChange={(event) => setLogForm((current) => ({ ...current, title_en: event.target.value }))} placeholder={L('e.g. Mushak 9.1 reconciliation query for October 2026', 'যেমন: অক্টোবর ২০২৬-এর মূসক ৯.১ মিলন জিজ্ঞাসা')} className="ql-input mt-0.5 w-full text-xs" />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="ql-label">{L('Subject (Bangla)', 'বিষয় (বাংলা)')}</span>
+            <input value={logForm.title_bn} onChange={(event) => setLogForm((current) => ({ ...current, title_bn: event.target.value }))} className="ql-input mt-0.5 w-full font-bangla text-xs" />
+          </label>
+          <label className="block">
+            <span className="ql-label">{L('Received', 'প্রাপ্তি')}</span>
+            <input type="date" value={logForm.received} onChange={(event) => setLogForm((current) => ({ ...current, received: event.target.value }))} className="ql-input mt-0.5 w-full text-xs" />
+          </label>
+          <label className="block">
+            <span className="ql-label">{L('Response due', 'জবাবের তারিখ')}</span>
+            <input type="date" value={logForm.due} onChange={(event) => setLogForm((current) => ({ ...current, due: event.target.value }))} className="ql-input mt-0.5 w-full text-xs" />
+          </label>
+          <label className="block">
+            <span className="ql-label">{L('Risk', 'ঝুঁকি')}</span>
+            <select value={logForm.risk} onChange={(event) => setLogForm((current) => ({ ...current, risk: event.target.value as Notice['risk'] }))} className="ql-input mt-0.5 w-full text-xs">
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="ql-label">{L('Amount at stake (BDT)', 'বিতর্কিত পরিমাণ (টাকা)')}</span>
+            <input value={logForm.amount} onChange={(event) => setLogForm((current) => ({ ...current, amount: event.target.value }))} inputMode="decimal" className="ql-input mt-0.5 w-full font-mono text-xs" />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="ql-label">{L('Notes', 'মন্তব্য')}</span>
+            <textarea value={logForm.notes} onChange={(event) => setLogForm((current) => ({ ...current, notes: event.target.value }))} rows={2} className="ql-input mt-0.5 w-full text-xs" />
+          </label>
         </div>
-      )}
+      </Dialog>
 
-      {packOpen && selectedNotice && (
-        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink-950/50 p-4" role="dialog" aria-modal="true">
-          <div className="my-8 w-full max-w-3xl rounded-2xl bg-white p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="ql-kicker flex items-center gap-1.5 text-vault-700"><FileDown size={12} /> {L('Response pack generator', 'জবাব প্যাক জেনারেটর')}</p>
-                <h3 className="mt-1 text-sm font-semibold text-ink-900">{selectedNotice.reference}</h3>
-                <p className="mt-0.5 text-[10px] text-ink-500">
-                  {isBn ? selectedNotice.title_bn : selectedNotice.title_en} · {L('due', 'জবাবের তারিখ')} {formatDate(selectedNotice.due_or_expiry, locale)}
-                </p>
-              </div>
-              <button type="button" className="rounded-lg p-1 text-ink-400 hover:bg-ink-50 hover:text-ink-700" onClick={() => setPackOpen(false)} aria-label={L('Close', 'বন্ধ')}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="mt-3 max-h-[52vh] overflow-y-auto rounded-xl border border-ink-100">
-              <table className="ql-table">
-                <thead>
-                  <tr>
-                    <th className="w-64">{L('Section', 'অংশ')}</th>
-                    <th>{L('Evidence assembled from the live ledger', 'লাইভ খতিয়ান থেকে সংকলিত প্রমাণ')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {packSections.map((section) => (
-                    <tr key={section.title_en}>
-                      <td className="align-top text-[11px] font-semibold text-ink-800">
-                        <span className="flex items-start gap-1.5"><FileText size={11} className="mt-0.5 shrink-0 text-vault-600" />{isBn ? section.title_bn : section.title_en}</span>
-                      </td>
-                      <td className="text-[11px] leading-relaxed text-ink-600">{isBn ? section.body_bn : section.body_en}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[10px] leading-relaxed text-ink-400">
+      <Dialog
+        open={packOpen && selectedNotice !== null}
+        onClose={() => setPackOpen(false)}
+        title={selectedNotice ? `${L('Response pack', 'জবাব প্যাক')} · ${selectedNotice.reference}` : ''}
+        description={selectedNotice ? `${isBn ? selectedNotice.title_bn : selectedNotice.title_en} · ${L('due', 'জবাবের তারিখ')} ${formatDate(selectedNotice.due_or_expiry, locale)}` : undefined}
+        maxWidth="max-w-3xl"
+        footer={
+          selectedNotice ? (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <p className="text-xs leading-relaxed text-ql-ink-subtle">
                 {L(
                   'Downloads a print-ready HTML pack. Filing with NBR, RJSC or the appellate tribunal happens outside Fintuity Accounting Suite.',
                   'প্রিন্ট-উপযোগী এইচটিএমএল প্যাক ডাউনলোড করে। এনবিআর, আরজেএসসি বা আপিল ট্রাইব্যুনালে দাখিল ফিনটুইটি অ্যাকাউন্টিং স্যুটের বাইরে সম্পন্ন হয়।',
@@ -881,11 +843,32 @@ export default function W11_SecretarialGovernance() {
                 </button>
               </div>
             </div>
-          </div>
+          ) : null
+        }
+      >
+        <div className="max-h-[52vh] overflow-auto rounded-xl border border-ql-border">
+          <table className="ql-table min-w-[560px]">
+            <thead>
+              <tr>
+                <th className="w-64">{L('Section', 'অংশ')}</th>
+                <th>{L('Evidence assembled from the live ledger', 'লাইভ খতিয়ান থেকে সংকলিত প্রমাণ')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {packSections.map((section) => (
+                <tr key={section.title_en}>
+                  <td className="align-top text-xs font-semibold text-ql-ink">
+                    <span className="flex items-start gap-1.5"><FileText size={12} className="mt-0.5 shrink-0 text-ql-brand" />{isBn ? section.title_bn : section.title_en}</span>
+                  </td>
+                  <td className="text-xs leading-relaxed text-ql-ink-muted">{isBn ? section.body_bn : section.body_en}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      )}
+      </Dialog>
 
-      <p className="px-1 text-[10px] text-ink-400">
+      <p className="px-1 text-xs text-ql-ink-subtle">
         {L('Next RJSC window', 'পরবর্তী আরজেএসসি সময়সীমা')}: {formatDate(addDays('2026-11-01', 60), locale)} ·{' '}
         {L('secretarial documents are decision support, not a substitute for professional sign-off.', 'সচিবালয় নথি সিদ্ধান্ত সহায়তা, পেশাদার সম্মতির বিকল্প নয়।')}
       </p>

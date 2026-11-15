@@ -16,8 +16,7 @@ export default function ContactPage() {
     <div className="mkt-container mkt-section">
       <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
         <div>
-          <p className="ql-eyebrow">{t(l('Talk to us', 'আমাদের সঙ্গে কথা বলুন'))}</p>
-          <h1 className="mkt-h1 mt-4 text-ql-ink">
+          <h1 className="mkt-h1 text-ql-ink">
             {t(l('A 30-minute walkthrough, not a sales deck.', '৩০ মিনিটের ওয়াকথ্রু, বিক্রয় উপস্থাপনা নয়।'))}
           </h1>
           <p className="mkt-lead mt-5">

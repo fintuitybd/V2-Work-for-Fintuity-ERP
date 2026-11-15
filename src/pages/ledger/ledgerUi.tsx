@@ -45,8 +45,8 @@ export function poishaToBdtString(value: bigint): string {
 
 export function PoishaText({ value }: { value: string }) {
   const poisha = BigInt(value);
-  if (poisha === 0n) return <span className="text-ink-300">—</span>;
-  return <span className="font-mono tabular-nums">{poishaToBdtString(poisha)}</span>;
+  if (poisha === 0n) return <span className="text-ql-ink-subtle">—</span>;
+  return <span className="ql-num">{poishaToBdtString(poisha)}</span>;
 }
 
 export function parseBdt(value: string): bigint | null {

@@ -5,7 +5,7 @@
 // and a restrained toast stack. All financial logic remains behind `VaultContext`; this file only
 // routes between screens and decides which screens own their masthead.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -17,7 +17,6 @@ import {
   Info,
   Scale,
   ShieldCheck,
-  Sparkles,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -34,19 +33,6 @@ import { TopBar } from '../components/layout/TopBar';
 import { WorkspaceNavProvider } from '../components/layout/WorkspaceNav';
 import { MasterDataModal } from '../components/modals/MasterDataModal';
 import { useAuth } from '../auth/AuthContext';
-import AccountPage from '../pages/AccountPage';
-import TeamAccessPage from '../pages/TeamAccessPage';
-import CompanySetupPage from '../pages/setup/CompanySetupPage';
-import LedgerPage from '../pages/ledger/LedgerPage';
-import ReportsPage from '../pages/reports/ReportsPage';
-import MasterDataPage from '../pages/masters/MasterDataPage';
-import InventoryPage from '../pages/inventory/InventoryPage';
-import SalesPage from '../pages/sales/SalesPage';
-import PurchasesPage from '../pages/purchases/PurchasesPage';
-import TreasuryPage from '../pages/treasury/TreasuryPage';
-import BankingPage from '../pages/banking/BankingPage';
-import ClosePage from '../pages/close/ClosePage';
-import AuditLogPage from '../pages/audit/AuditLogPage';
 import {
   WORKSPACE_BY_KEY,
   WORKSPACE_GROUPS,
@@ -55,6 +41,20 @@ import {
   type WorkspaceKey,
 } from '../workspaces/registry';
 import { WORKSPACE_VIEWS } from '../workspaces/views';
+
+const AccountPage = lazy(() => import('../pages/AccountPage'));
+const TeamAccessPage = lazy(() => import('../pages/TeamAccessPage'));
+const CompanySetupPage = lazy(() => import('../pages/setup/CompanySetupPage'));
+const LedgerPage = lazy(() => import('../pages/ledger/LedgerPage'));
+const ReportsPage = lazy(() => import('../pages/reports/ReportsPage'));
+const MasterDataPage = lazy(() => import('../pages/masters/MasterDataPage'));
+const InventoryPage = lazy(() => import('../pages/inventory/InventoryPage'));
+const SalesPage = lazy(() => import('../pages/sales/SalesPage'));
+const PurchasesPage = lazy(() => import('../pages/purchases/PurchasesPage'));
+const TreasuryPage = lazy(() => import('../pages/treasury/TreasuryPage'));
+const BankingPage = lazy(() => import('../pages/banking/BankingPage'));
+const ClosePage = lazy(() => import('../pages/close/ClosePage'));
+const AuditLogPage = lazy(() => import('../pages/audit/AuditLogPage'));
 
 /** These screens render their own kiosk masthead — the shell must not add a second one. */
 const OWNS_MASTHEAD = new Set<WorkspaceKey>(['W01', 'W02', 'W03', 'W04', 'W05', 'W06', 'W12']);
@@ -255,7 +255,7 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
 
   return (
     <WorkspaceNavProvider value={navValue}>
-      <div className="min-h-screen bg-canvas text-ink-900">
+      <div className="min-h-screen bg-ql-paper text-ql-ink">
         <div className="flex min-h-screen">
           <Sidebar
             active={view}
@@ -272,7 +272,7 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
               type="button"
               aria-label={L('Close navigation overlay', 'নেভিগেশন ওভারলে বন্ধ করুন')}
               onClick={() => setNavOpen(false)}
-              className="fixed inset-0 z-[45] bg-ink-950/50 backdrop-blur-sm lg:hidden"
+              className="fixed inset-0 z-[45] bg-ql-ink/50 lg:hidden"
             />
           )}
 
@@ -288,119 +288,129 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
             <main className="mx-auto w-full max-w-[1600px] px-3 pb-16 pt-3 sm:px-4 lg:px-6">
               {auth.demoMode ? <DemoBanner /> : null}
 
-              {route === 'TEAM' ? (
-                <TeamAccessPage />
-              ) : route === 'ACCOUNT' ? (
-                <AccountPage />
-              ) : route === 'SETUP' ? (
-                <CompanySetupPage />
-              ) : route === 'LEDGER' ? (
-                <LedgerPage />
-              ) : route === 'REPORTS' ? (
-                <ReportsPage />
-              ) : route === 'MASTERS' ? (
-                <MasterDataPage />
-              ) : route === 'INVENTORY' ? (
-                <InventoryPage />
-              ) : route === 'SALES' ? (
-                <SalesPage />
-              ) : route === 'PURCHASES' ? (
-                <PurchasesPage />
-              ) : route === 'TREASURY' ? (
-                <TreasuryPage />
-              ) : route === 'BANKING' ? (
-                <BankingPage />
-              ) : route === 'CLOSE' ? (
-                <ClosePage />
-              ) : route === 'AUDIT' ? (
-                <AuditLogPage />
-              ) : auth.demoMode ? (
-                <>
-                  {vault.mode === 'GUIDED' && (
-                    <GuidedBanner
-                      textEn={current.guide_en}
-                      textBn={current.guide_bn}
-                      labelEn={current.label_en}
-                      labelBn={current.label_bn}
-                      onSwitchPro={() => vault.setMode('PRO')}
-                    />
-                  )}
+              <Suspense
+                fallback={
+                  <div
+                    role="status"
+                    className="flex min-h-[240px] items-center justify-center rounded-ql border border-ql-border bg-ql-surface p-6 text-sm text-ql-ink-muted"
+                  >
+                    <span className="ql-spinner mr-2.5" aria-hidden="true" />
+                    {L('Loading workspace…', 'ওয়ার্কস্পেস লোড হচ্ছে…')}
+                  </div>
+                }
+              >
+                {route === 'TEAM' ? (
+                  <TeamAccessPage />
+                ) : route === 'ACCOUNT' ? (
+                  <AccountPage />
+                ) : route === 'SETUP' ? (
+                  <CompanySetupPage />
+                ) : route === 'LEDGER' ? (
+                  <LedgerPage />
+                ) : route === 'REPORTS' ? (
+                  <ReportsPage />
+                ) : route === 'MASTERS' ? (
+                  <MasterDataPage />
+                ) : route === 'INVENTORY' ? (
+                  <InventoryPage />
+                ) : route === 'SALES' ? (
+                  <SalesPage />
+                ) : route === 'PURCHASES' ? (
+                  <PurchasesPage />
+                ) : route === 'TREASURY' ? (
+                  <TreasuryPage />
+                ) : route === 'BANKING' ? (
+                  <BankingPage />
+                ) : route === 'CLOSE' ? (
+                  <ClosePage />
+                ) : route === 'AUDIT' ? (
+                  <AuditLogPage />
+                ) : auth.demoMode ? (
+                  <>
+                    {vault.mode === 'GUIDED' && (
+                      <GuidedBanner
+                        textEn={current.guide_en}
+                        textBn={current.guide_bn}
+                        labelEn={current.label_en}
+                        labelBn={current.label_bn}
+                        onSwitchPro={() => vault.setMode('PRO')}
+                      />
+                    )}
 
-                  {!hasOwnMasthead && (
-                    <header className="mb-5 flex flex-col gap-3 rounded-2xl border border-ql-border bg-ql-surface p-5 shadow-ql-card xl:flex-row xl:items-end xl:justify-between">
-                      <div className="flex min-w-0 items-start gap-4">
-                        <span className="mt-0.5 hidden h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#082d58] to-[#00b9a8] text-white shadow-sm ring-1 ring-white/20 sm:grid">
-                          <WorkspaceIcon size={20} strokeWidth={2} />
-                        </span>
-                        <div className="min-w-0">
-                          <nav className="inline-flex items-center gap-2 rounded-full border border-ql-border bg-ql-surface-muted px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#00bea9]" />
-                            <span>{L(group?.label_en ?? '', group?.label_bn ?? '')}</span>
-                            <ChevronRight size={11} className="text-ql-ink-subtle" />
-                            <span className="font-bold tracking-[0.06em] text-ql-brand dark:text-ql-accent">{current.code}</span>
-                          </nav>
-                          <h1 className="mt-2 font-display text-[26px] font-extrabold leading-[1.1] tracking-[-0.035em] text-ql-ink text-balance sm:text-[30px]">
-                            {L(current.label_en, current.label_bn)}
-                          </h1>
-                          <p className="mt-1.5 max-w-3xl text-[13.5px] font-medium leading-relaxed text-ql-ink-muted">
-                            {L(current.hint_en, current.hint_bn)}
-                            <span className="mx-1.5 text-ql-border-strong">·</span>
-                            {monthYearLabel(vault.statements.period.start, vault.locale)}
-                            <span className="mx-1.5 text-ql-border-strong">·</span>
-                            {L(bookLabel.en, bookLabel.bn)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`ql-badge ${
-                            vault.statements.balance_sheet.balanced ? 'ql-badge-success' : 'ql-badge-danger'
-                          }`}
-                        >
-                          <Scale size={11} />
-                          {vault.statements.balance_sheet.balanced
-                            ? L('Balanced to 0 poisha', '০ পয়সায় সুষম')
-                            : L('Out of balance', 'অসুষম')}
-                        </span>
-                        <span className="ql-badge ql-badge-neutral">
-                          <Hash size={11} />
-                          <span className="font-money">
-                            {vault.auditChain.checkedCount} {L('journals sealed', 'জার্নাল সিল')}
+                    {!hasOwnMasthead && (
+                      <header className="mb-5 flex flex-col gap-3 rounded-ql border border-ql-border bg-ql-surface p-5 shadow-ql-card xl:flex-row xl:items-end xl:justify-between">
+                        <div className="flex min-w-0 items-start gap-4">
+                          <span className="mt-0.5 hidden h-12 w-12 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand sm:grid">
+                            <WorkspaceIcon size={20} strokeWidth={2} />
                           </span>
-                        </span>
-                        <span className="ql-badge ql-badge-warn">
-                          <ShieldCheck size={11} />
-                          {vault.tenant.fiscal_year_label}
-                        </span>
-                        <span className="ql-badge ql-badge-neutral">
-                          <span className="font-mono">{formatDate('2026-11-02', vault.locale)}</span>
-                        </span>
-                      </div>
-                    </header>
-                  )}
+                          <div className="min-w-0">
+                            <h1 className="font-display text-[26px] font-extrabold leading-[1.15] tracking-[-0.03em] text-ql-ink text-balance sm:text-[30px]">
+                              {L(current.label_en, current.label_bn)}
+                            </h1>
+                            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-medium text-ql-ink-muted">
+                              <span>{L(group?.label_en ?? '', group?.label_bn ?? '')}</span>
+                              <ChevronRight size={12} className="text-ql-ink-subtle" />
+                              <span className="font-mono font-semibold text-ql-brand dark:text-ql-accent">{current.code}</span>
+                              <span className="mx-1 text-ql-border-strong">·</span>
+                              <span>{L(current.hint_en, current.hint_bn)}</span>
+                              <span className="mx-1 text-ql-border-strong">·</span>
+                              <span>{monthYearLabel(vault.statements.period.start, vault.locale)}</span>
+                              <span className="mx-1 text-ql-border-strong">·</span>
+                              <span>{L(bookLabel.en, bookLabel.bn)}</span>
+                            </p>
+                          </div>
+                        </div>
 
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={view}
-                      initial={{ opacity: 0, y: vault.motionTier === 'OFF' ? 0 : 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: vault.motionTier === 'OFF' ? 0 : -6 }}
-                      transition={{ duration: motionDuration, ease: [0.16, 1, 0.3, 1] }}
-                    >
-                      <ActiveWorkspace />
-                    </motion.div>
-                  </AnimatePresence>
-                </>
-              ) : view === 'W06' ? (
-                <BankingPage />
-              ) : (
-                <ActiveWorkspace />
-              )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`ql-badge ${
+                              vault.statements.balance_sheet.balanced ? 'ql-badge-success' : 'ql-badge-danger'
+                            }`}
+                          >
+                            <Scale size={12} />
+                            {vault.statements.balance_sheet.balanced
+                              ? L('Balanced to 0 poisha', '০ পয়সায় সুষম')
+                              : L('Out of balance', 'অসুষম')}
+                          </span>
+                          <span className="ql-badge ql-badge-neutral">
+                            <Hash size={12} />
+                            <span className="font-money">
+                              {vault.auditChain.checkedCount} {L('journals sealed', 'জার্নাল সিল')}
+                            </span>
+                          </span>
+                          <span className="ql-badge ql-badge-warn">
+                            <ShieldCheck size={12} />
+                            {vault.tenant.fiscal_year_label}
+                          </span>
+                          <span className="ql-badge ql-badge-neutral">
+                            <span className="font-mono">{formatDate('2026-11-02', vault.locale)}</span>
+                          </span>
+                        </div>
+                      </header>
+                    )}
 
-              <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-4 text-[12px] text-ink-400">
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={view}
+                        initial={{ opacity: 0, y: vault.motionTier === 'OFF' ? 0 : 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: vault.motionTier === 'OFF' ? 0 : -6 }}
+                        transition={{ duration: motionDuration, ease: [0.16, 1, 0.3, 1] }}
+                      >
+                        <ActiveWorkspace />
+                      </motion.div>
+                    </AnimatePresence>
+                  </>
+                ) : view === 'W06' ? (
+                  <BankingPage />
+                ) : (
+                  <ActiveWorkspace />
+                )}
+              </Suspense>
+
+              <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-ql-border pt-4 text-xs text-ql-ink-muted">
                 <span className="flex items-center gap-2">
-                  <ShieldCheck size={12} className={auth.demoMode && !vault.auditChain.valid ? 'text-rose-500' : 'text-emerald-500'} />
+                  <ShieldCheck size={13} className={auth.demoMode && !vault.auditChain.valid ? 'text-ql-danger' : 'text-ql-success'} />
                   {auth.demoMode
                     ? L(
                         'Synthetic demo · deterministic ledger · SHA-256 audit chain',
@@ -411,10 +421,10 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
                         'সার্ভার-ভিত্তিক পরিচয় · এইচটিটিপি-অনলি সেশন · সিএসআরএফ-সুরক্ষিত পরিবর্তন',
                       )}
                 </span>
-                <span className="font-mono uppercase tracking-[0.12em]">
+                <span className="font-mono text-xs text-ql-ink-subtle">
                   {auth.demoMode
-                    ? L('DEMO · synthetic data only', 'ডেমো · শুধু কৃত্রিম ডেটা')
-                    : L('Phase 12 · close, approvals & audit log', 'ফেজ ১২ · সমাপনী, অনুমোদন ও অডিট লগ')}
+                    ? L('Demo · synthetic data only', 'ডেমো · শুধু কৃত্রিম ডেটা')
+                    : L('Close, approvals & audit log', 'সমাপনী, অনুমোদন ও অডিট লগ')}
                 </span>
               </footer>
             </main>
@@ -435,9 +445,9 @@ function DemoBanner() {
   return (
     <div
       role="status"
-      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-[13px] text-amber-900 dark:text-amber-200"
+      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-ql border border-ql-border bg-ql-warning-soft px-4 py-3 text-[13px] text-ql-ink"
     >
-      <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[12px] font-bold uppercase tracking-[0.08em]">
+      <span className="ql-badge ql-badge-warn text-xs">
         {L('Demo environment', 'ডেমো পরিবেশ')}
       </span>
       <span className="font-medium">
@@ -470,17 +480,16 @@ function GuidedBanner({
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: vault.motionTier === 'OFF' ? 0 : 0.32, ease: [0.16, 1, 0.3, 1] }}
-      className="relative mb-4 overflow-hidden rounded-2xl border border-ql-border bg-ql-surface shadow-sm"
+      className="mb-4 rounded-ql border border-ql-border bg-ql-surface shadow-sm"
     >
-      <span className="absolute inset-y-0 left-0 w-[3px] bg-gradient-to-b from-[#082d58] to-[#00b9a8]" />
-      <div className="relative flex flex-wrap items-start gap-3.5 px-5 py-3.5">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#082d58] to-[#00b9a8] text-white shadow-sm">
-          <Sparkles size={15} />
+      <div className="flex flex-wrap items-start gap-3.5 px-5 py-3.5">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
+          <Info size={16} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-ql-brand dark:text-ql-accent">
-            {L('Guided mode · plain English', 'নির্দেশিত মোড · সহজ ভাষা')}
-            <span className="rounded-full bg-ql-accent/15 px-2 py-0.5 text-[11px] font-bold normal-case tracking-[-0.01em] text-ql-brand dark:text-ql-accent">
+          <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ql-ink-muted">
+            <span>{L('Guided view · plain language', 'নির্দেশিত মোড · সহজ ভাষা')}</span>
+            <span className="ql-badge ql-badge-brand text-xs">
               {L(labelEn, labelBn)}
             </span>
           </p>
@@ -489,10 +498,10 @@ function GuidedBanner({
         <button
           type="button"
           onClick={onSwitchPro}
-          className="group inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-1.5 text-[12px] font-bold text-ql-ink transition hover:border-ql-border-strong"
+          className="ql-btn ql-btn-secondary shrink-0 text-xs"
         >
           {L('Try Pro mode', 'প্রো মোড দেখুন')}
-          <ArrowRight size={12} className="transition group-hover:translate-x-0.5" />
+          <ArrowRight size={13} />
         </button>
       </div>
     </motion.div>
@@ -501,35 +510,31 @@ function GuidedBanner({
 
 const TOAST_TONE: Record<
   ToastMessage['tone'],
-  { icon: typeof CheckCircle2; ring: string; bar: string; iconColor: string; title: string }
+  { icon: typeof CheckCircle2; ring: string; iconColor: string; title: string }
 > = {
   success: {
     icon: CheckCircle2,
-    ring: 'border-emerald-500/25',
-    bar: 'bg-emerald-500',
-    iconColor: 'text-emerald-600 dark:text-emerald-400',
-    title: 'text-ink-900',
+    ring: 'border-ql-border',
+    iconColor: 'text-ql-success',
+    title: 'text-ql-ink',
   },
   warning: {
     icon: TriangleAlert,
-    ring: 'border-amber-500/30',
-    bar: 'bg-amber-500',
-    iconColor: 'text-amber-600 dark:text-amber-400',
-    title: 'text-ink-900',
+    ring: 'border-ql-border',
+    iconColor: 'text-ql-warning',
+    title: 'text-ql-ink',
   },
   error: {
     icon: CircleAlert,
-    ring: 'border-rose-500/30',
-    bar: 'bg-rose-500',
-    iconColor: 'text-rose-600 dark:text-rose-400',
-    title: 'text-ink-900',
+    ring: 'border-ql-border',
+    iconColor: 'text-ql-danger',
+    title: 'text-ql-ink',
   },
   info: {
     icon: Info,
-    ring: 'border-line',
-    bar: 'bg-ink-400',
-    iconColor: 'text-ink-500',
-    title: 'text-ink-900',
+    ring: 'border-ql-border',
+    iconColor: 'text-ql-info',
+    title: 'text-ql-ink',
   },
 };
 
@@ -549,24 +554,23 @@ function ToastStack() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, x: 30, scale: 0.97 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className={`glass-panel pointer-events-auto relative flex items-start gap-2.5 overflow-hidden rounded-2xl border px-3.5 py-3 ${tone.ring}`}
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-ql border bg-ql-surface px-3.5 py-3 shadow-ql-popover ${tone.ring}`}
               role="status"
             >
-              <span className={`absolute inset-y-0 left-0 w-[3px] ${tone.bar}`} />
-              <Icon size={15} className={`mt-0.5 shrink-0 ${tone.iconColor}`} />
+              <Icon size={16} className={`mt-0.5 shrink-0 ${tone.iconColor}`} />
               <div className="min-w-0 flex-1">
-                <p className={`text-[12px] font-semibold leading-snug ${tone.title}`}>{toast.title}</p>
+                <p className={`text-[13px] font-semibold leading-snug ${tone.title}`}>{toast.title}</p>
                 {toast.message && (
-                  <p className="mt-0.5 text-[10.5px] leading-relaxed text-ink-500">{toast.message}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ql-ink-muted">{toast.message}</p>
                 )}
               </div>
               <button
                 type="button"
                 onClick={() => dismissToast(toast.id)}
-                className="shrink-0 rounded-md p-0.5 text-ink-400 transition hover:text-ink-800"
+                className="shrink-0 rounded-ql-control p-1 text-ql-ink-subtle transition hover:text-ql-ink"
                 aria-label={localized(locale, 'Dismiss notification', 'বিজ্ঞপ্তি বন্ধ করুন')}
               >
-                <X size={13} />
+                <X size={14} />
               </button>
             </motion.div>
           );

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   Layers,
   Receipt,
   RefreshCw,
   ShieldCheck,
-  X,
 } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { DataTableContainer } from '../../components/ui/DataTable';
+import { Dialog } from '../../components/ui/Dialog';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import {
   reportsApi,
@@ -63,334 +65,317 @@ export function StatementDrillDownDrawer({
     void loadData();
   }, [loadData]);
 
-  if (!target) return null;
-
   const headerTitle =
-    target.noteRef ??
-    (target.accountCode ? `Account ${target.accountCode}` : target.title ?? 'Statement Line Drill-Down');
+    target?.noteRef ??
+    (target?.accountCode
+      ? L(`Account ${target.accountCode}`, `হিসাব ${target.accountCode}`)
+      : target?.title ?? L('Statement line drill-down', 'বিবরণী লাইন বিশ্লেষণ'));
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm transition-opacity">
-      <div className="flex h-full w-full max-w-4xl flex-col bg-surface-1 shadow-2xl">
-        {/* Drawer Header */}
-        <div className="flex items-center justify-between border-b border-ql-border px-6 py-4 bg-surface-2/60">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="ql-badge ql-badge-neutral text-[11px] font-bold uppercase tracking-wider">
-                IAS / IFRS Drill-Down Studio
-              </span>
-              <span className="text-[12px] text-ink-400">
-                {period.from} to {period.to}
-              </span>
-            </div>
-            <h2 className="mt-1 text-[18px] font-bold text-ink-900">
-              {headerTitle}
-            </h2>
-          </div>
-          <div className="flex items-center gap-2">
+    <Dialog
+      open={Boolean(target)}
+      onClose={onClose}
+      size="full"
+      maxWidth="62rem"
+      title={headerTitle}
+      description={`${L('IAS / IFRS ledger trace', 'আইএএস / আইএফআরএস খতিয়ান অনুসন্ধান')} · ${period.from} – ${period.to}`}
+      closeLabel={L('Close', 'বন্ধ করুন')}
+    >
+      <div className="space-y-4">
+        {/* 3-Level Navigation Tabs + Refresh */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-2">
+          <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label={L('Drill-down levels', 'বিশ্লেষণের স্তর')}>
             <button
               type="button"
-              onClick={() => void loadData()}
-              disabled={loading}
-              className="ql-btn ql-btn-ghost min-h-9 px-2 text-ink-500"
-              title={L('Refresh', 'রিফ্রেশ')}
+              role="tab"
+              aria-selected={activeLevel === 1}
+              onClick={() => setActiveLevel(1)}
+              className={`flex min-h-10 items-center gap-2 border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors ${
+                activeLevel === 1
+                  ? 'border-ql-brand text-ql-brand'
+                  : 'border-transparent text-ql-ink-muted hover:text-ql-ink'
+              }`}
             >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="ql-btn ql-btn-ghost min-h-9 px-2 text-ink-500"
-              aria-label={L('Close', 'বন্ধ করুন')}
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* 3-Level Studio Navigation Tabs */}
-        <div className="flex border-b border-ql-border bg-surface-1 px-6">
-          <button
-            type="button"
-            onClick={() => setActiveLevel(1)}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-[13px] font-semibold transition ${
-              activeLevel === 1
-                ? 'border-brand-500 text-brand-600 dark:text-brand-400'
-                : 'border-transparent text-ink-500 hover:text-ink-800'
-            }`}
-          >
-            <Layers size={15} />
-            <span>Level 1: Contributing GL Accounts</span>
-            {drillData ? (
-              <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-ink-600">
-                {drillData.level1.accounts.length}
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveLevel(2)}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-[13px] font-semibold transition ${
-              activeLevel === 2
-                ? 'border-brand-500 text-brand-600 dark:text-brand-400'
-                : 'border-transparent text-ink-500 hover:text-ink-800'
-            }`}
-          >
-            <ShieldCheck size={15} />
-            <span>Level 2: Posted Journals</span>
-            {drillData ? (
-              <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-ink-600">
-                {drillData.level2.count}
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveLevel(3)}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-[13px] font-semibold transition ${
-              activeLevel === 3
-                ? 'border-brand-500 text-brand-600 dark:text-brand-400'
-                : 'border-transparent text-ink-500 hover:text-ink-800'
-            }`}
-          >
-            <Receipt size={15} />
-            <span>Level 3: Source Mushak / Challan</span>
-            {drillData ? (
-              <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-ink-600">
-                {drillData.level3.count}
-              </span>
-            ) : null}
-          </button>
-        </div>
-
-        {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {error ? <ErrorBanner message={error} /> : null}
-
-          {loading ? (
-            <div className="flex h-64 flex-col items-center justify-center gap-3 text-ink-400">
-              <RefreshCw size={24} className="animate-spin text-brand-500" />
-              <p className="text-[13px]">
-                {L('Tracing statutory ledger and source documents…', 'লেজার ও উৎস নথি সন্ধান করা হচ্ছে…')}
-              </p>
-            </div>
-          ) : drillData ? (
-            <>
-              {/* LEVEL 1: GL Accounts & Movements */}
-              {activeLevel === 1 ? (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Opening Balance', 'প্রারম্ভিক স্থিতি')}</span>
-                      <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
-                        {money(BigInt(drillData.level1.totalOpeningPoisha))}
-                      </p>
-                    </div>
-                    <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Debit Movement', 'ডেবিট লেনদেন')}</span>
-                      <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
-                        {money(BigInt(drillData.level1.totalDebitPoisha))}
-                      </p>
-                    </div>
-                    <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Credit Movement', 'ক্রেডিট লেনদেন')}</span>
-                      <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
-                        {money(BigInt(drillData.level1.totalCreditPoisha))}
-                      </p>
-                    </div>
-                    <div className="ql-card p-3">
-                      <span className="text-[11px] font-semibold uppercase text-ink-400">{L('Closing Balance', 'সমাপনী স্থিতি')}</span>
-                      <p className="mt-1 font-mono text-[16px] font-bold text-brand-600 dark:text-brand-400">
-                        {money(BigInt(drillData.level1.totalClosingPoisha))}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="ql-card overflow-hidden">
-                    <table className="w-full text-[12px]">
-                      <thead>
-                        <tr className="border-b border-ql-border bg-surface-2/60 text-left text-[11px] uppercase tracking-wider text-ink-400">
-                          <th className="px-3 py-2.5">Code</th>
-                          <th className="px-3 py-2.5">Account Name</th>
-                          <th className="px-3 py-2.5">IFRS Subcategory</th>
-                          <th className="px-3 py-2.5 text-right">Opening (BDT)</th>
-                          <th className="px-3 py-2.5 text-right">Debit (BDT)</th>
-                          <th className="px-3 py-2.5 text-right">Credit (BDT)</th>
-                          <th className="px-3 py-2.5 text-right">Closing (BDT)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-ql-border/50">
-                        {drillData.level1.accounts.map((acc) => (
-                          <tr key={acc.accountId} className="hover:bg-surface-2/40">
-                            <td className="px-3 py-2 font-mono font-bold text-brand-600 dark:text-brand-400">
-                              {acc.accountCode}
-                            </td>
-                            <td className="px-3 py-2 font-medium text-ink-900">{acc.accountName}</td>
-                            <td className="px-3 py-2 text-ink-500">{acc.subCategory}</td>
-                            <td className="px-3 py-2 text-right font-mono text-ink-700">৳{acc.openingBdt}</td>
-                            <td className="px-3 py-2 text-right font-mono text-ink-700">৳{acc.debitBdt}</td>
-                            <td className="px-3 py-2 text-right font-mono text-ink-700">৳{acc.creditBdt}</td>
-                            <td className="px-3 py-2 text-right font-mono font-bold text-ink-900">৳{acc.closingBdt}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+              <Layers size={15} aria-hidden />
+              <span>{L('Level 1: Contributing GL Accounts', 'স্তর ১: সংশ্লিষ্ট খতিয়ান হিসাব')}</span>
+              {drillData ? (
+                <span className="ql-num rounded-full bg-ql-surface-muted px-2 py-0.5 text-[12px] text-ql-ink-muted">
+                  {drillData.level1.accounts.length}
+                </span>
               ) : null}
+            </button>
 
-              {/* LEVEL 2: Underlying Posted Journals with Chain Verification */}
-              {activeLevel === 2 ? (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck size={18} className="text-emerald-600 dark:text-emerald-400" />
-                      <span className="text-[13px] font-semibold text-emerald-800 dark:text-emerald-300">
-                        Cryptographic Hash Chain Verified (SHA-256)
-                      </span>
-                    </div>
-                    <span className="ql-badge ql-badge-success text-[11px]">
-                      Tamper-Evident Proof Intact
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeLevel === 2}
+              onClick={() => setActiveLevel(2)}
+              className={`flex min-h-10 items-center gap-2 border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors ${
+                activeLevel === 2
+                  ? 'border-ql-brand text-ql-brand'
+                  : 'border-transparent text-ql-ink-muted hover:text-ql-ink'
+              }`}
+            >
+              <ShieldCheck size={15} aria-hidden />
+              <span>{L('Level 2: Posted Journals', 'স্তর ২: পোস্টকৃত জার্নাল')}</span>
+              {drillData ? (
+                <span className="ql-num rounded-full bg-ql-surface-muted px-2 py-0.5 text-[12px] text-ql-ink-muted">
+                  {drillData.level2.count}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeLevel === 3}
+              onClick={() => setActiveLevel(3)}
+              className={`flex min-h-10 items-center gap-2 border-b-2 px-3 py-2 text-[13px] font-semibold transition-colors ${
+                activeLevel === 3
+                  ? 'border-ql-brand text-ql-brand'
+                  : 'border-transparent text-ql-ink-muted hover:text-ql-ink'
+              }`}
+            >
+              <Receipt size={15} aria-hidden />
+              <span>{L('Level 3: Source Mushak / Challan', 'স্তর ৩: মূসক ও চালান নথি')}</span>
+              {drillData ? (
+                <span className="ql-num rounded-full bg-ql-surface-muted px-2 py-0.5 text-[12px] text-ql-ink-muted">
+                  {drillData.level3.count}
+                </span>
+              ) : null}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+            aria-label={L('Refresh drill-down data', 'তথ্য রিফ্রেশ করুন')}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden />
+            <span>{L('Refresh', 'রিফ্রেশ')}</span>
+          </button>
+        </div>
+
+        {error ? <ErrorBanner message={error} /> : null}
+
+        {loading ? (
+          <div className="space-y-3 py-2" aria-busy="true" aria-live="polite">
+            <span className="sr-only">{L('Tracing statutory ledger and source documents…', 'লেজার ও উৎস নথি সন্ধান করা হচ্ছে…')}</span>
+            <div className="ql-skeleton h-16 w-full" />
+            <div className="ql-skeleton h-40 w-full" />
+          </div>
+        ) : drillData ? (
+          <>
+            {/* LEVEL 1: GL Accounts & Movements */}
+            {activeLevel === 1 ? (
+              <div className="space-y-4">
+                <dl className="ql-card grid grid-cols-2 divide-y divide-ql-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                  <div className="p-3">
+                    <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Opening Balance', 'প্রারম্ভিক স্থিতি')}</dt>
+                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                      {money(BigInt(drillData.level1.totalOpeningPoisha))}
+                    </dd>
+                  </div>
+                  <div className="p-3">
+                    <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Debit Movement', 'ডেবিট লেনদেন')}</dt>
+                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                      {money(BigInt(drillData.level1.totalDebitPoisha))}
+                    </dd>
+                  </div>
+                  <div className="p-3">
+                    <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Credit Movement', 'ক্রেডিট লেনদেন')}</dt>
+                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                      {money(BigInt(drillData.level1.totalCreditPoisha))}
+                    </dd>
+                  </div>
+                  <div className="p-3">
+                    <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Closing Balance', 'সমাপনী স্থিতি')}</dt>
+                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-brand">
+                      {money(BigInt(drillData.level1.totalClosingPoisha))}
+                    </dd>
+                  </div>
+                </dl>
+
+                <DataTableContainer>
+                  <table className="ql-table min-w-[700px] text-[12px]">
+                    <caption className="sr-only">{L('Contributing general ledger accounts', 'সংশ্লিষ্ট খতিয়ান হিসাবের তালিকা')}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">{L('Code', 'কোড')}</th>
+                        <th scope="col">{L('Account Name', 'হিসাবের নাম')}</th>
+                        <th scope="col">{L('IFRS Subcategory', 'আইএফআরএস উপ-বিভাগ')}</th>
+                        <th scope="col" className="text-right">{L('Opening (BDT)', 'প্রারম্ভিক (টাকা)')}</th>
+                        <th scope="col" className="text-right">{L('Debit (BDT)', 'ডেবিট (টাকা)')}</th>
+                        <th scope="col" className="text-right">{L('Credit (BDT)', 'ক্রেডিট (টাকা)')}</th>
+                        <th scope="col" className="text-right">{L('Closing (BDT)', 'সমাপনী (টাকা)')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {drillData.level1.accounts.map((acc) => (
+                        <tr key={acc.accountId}>
+                          <td className="font-mono font-bold text-ql-brand">{acc.accountCode}</td>
+                          <td className="font-medium text-ql-ink">{acc.accountName}</td>
+                          <td className="text-ql-ink-muted">{acc.subCategory}</td>
+                          <td className="ql-num text-right text-ql-ink-muted">৳{acc.openingBdt}</td>
+                          <td className="ql-num text-right text-ql-ink-muted">৳{acc.debitBdt}</td>
+                          <td className="ql-num text-right text-ql-ink-muted">৳{acc.creditBdt}</td>
+                          <td className="ql-num text-right font-bold text-ql-ink">৳{acc.closingBdt}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableContainer>
+              </div>
+            ) : null}
+
+            {/* LEVEL 2: Underlying Posted Journals with Chain Verification */}
+            {activeLevel === 2 ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ql-success/35 bg-ql-success-soft px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck size={18} className="text-ql-success" aria-hidden />
+                    <span className="text-[13px] font-semibold text-ql-ink">
+                      {L('Cryptographic hash chain verified (SHA-256)', 'ক্রিপ্টোগ্রাফিক হ্যাশ চেইন যাচাইকৃত (SHA-256)')}
                     </span>
                   </div>
+                  <span className="ql-badge ql-badge-success text-[12px]">
+                    {L('Tamper-evident proof intact', 'অডিট প্রমাণ সুরক্ষিত')}
+                  </span>
+                </div>
 
-                  <div className="ql-card overflow-hidden">
-                    <table className="w-full text-[12px]">
-                      <thead>
-                        <tr className="border-b border-ql-border bg-surface-2/60 text-left text-[11px] uppercase tracking-wider text-ink-400">
-                          <th className="px-3 py-2.5">Journal #</th>
-                          <th className="px-3 py-2.5">Date</th>
-                          <th className="px-3 py-2.5">Module</th>
-                          <th className="px-3 py-2.5">Narration / Party</th>
-                          <th className="px-3 py-2.5 text-right">Debit</th>
-                          <th className="px-3 py-2.5 text-right">Credit</th>
-                          <th className="px-3 py-2.5 text-center">SHA-256 Seal</th>
+                <DataTableContainer>
+                  <table className="ql-table min-w-[760px] text-[12px]">
+                    <caption className="sr-only">{L('Posted journals matching this statement line', 'এই বিবরণী লাইনের পোস্টকৃত জার্নাল')}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">{L('Journal #', 'জার্নাল নং')}</th>
+                        <th scope="col">{L('Date', 'তারিখ')}</th>
+                        <th scope="col">{L('Module', 'মডিউল')}</th>
+                        <th scope="col">{L('Narration / Party', 'বিবরণ / পক্ষ')}</th>
+                        <th scope="col" className="text-right">{L('Debit', 'ডেবিট')}</th>
+                        <th scope="col" className="text-right">{L('Credit', 'ক্রেডিট')}</th>
+                        <th scope="col" className="text-center">{L('SHA-256 Seal', 'SHA-256 সিল')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {drillData.level2.journals.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-ql-ink-muted">
+                            {L('No posted journals recorded for this line in the selected period.', 'নির্বাচিত সময়কালে এই লাইনে কোনো পোস্টকৃত জার্নাল নেই।')}
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-ql-border/50">
-                        {drillData.level2.journals.length === 0 ? (
-                          <tr>
-                            <td colSpan={7} className="py-8 text-center text-ink-400">
-                              No posted journals recorded for this line in the selected period.
+                      ) : (
+                        drillData.level2.journals.map((j) => (
+                          <tr key={`${j.journalId}:${j.chainHash}`}>
+                            <td className="font-mono font-bold text-ql-ink">{j.journalNumber}</td>
+                            <td className="ql-num text-ql-ink-muted">{j.postingDate}</td>
+                            <td>
+                              <span className="ql-badge ql-badge-neutral text-[12px]">{humanizeEnumLabel(j.sourceModule, locale)}</span>
+                            </td>
+                            <td className="text-ql-ink">
+                              <div>{j.narration}</div>
+                              {j.partyName ? (
+                                <span className="text-[12px] text-ql-ink-muted">{L('Party:', 'পক্ষ:')} {j.partyName}</span>
+                              ) : null}
+                            </td>
+                            <td className="ql-num text-right text-ql-ink">
+                              {j.debitPoisha !== '0' ? `৳${j.debitBdt}` : '—'}
+                            </td>
+                            <td className="ql-num text-right text-ql-ink">
+                              {j.creditPoisha !== '0' ? `৳${j.creditBdt}` : '—'}
+                            </td>
+                            <td className="text-center">
+                              <span
+                                className="inline-flex items-center gap-1 font-mono text-[12px] text-ql-success"
+                                aria-label={L(`Hash verified: ${j.chainHash}`, `হ্যাশ যাচাইকৃত: ${j.chainHash}`)}
+                              >
+                                <CheckCircle2 size={12} aria-hidden />
+                                {j.chainHash.slice(0, 8)}…
+                              </span>
                             </td>
                           </tr>
-                        ) : (
-                          drillData.level2.journals.map((j) => (
-                            <tr key={`${j.journalId}:${j.chainHash}`} className="hover:bg-surface-2/40">
-                              <td className="px-3 py-2 font-mono font-bold text-ink-900">{j.journalNumber}</td>
-                              <td className="px-3 py-2 font-mono text-ink-600">{j.postingDate}</td>
-                              <td className="px-3 py-2">
-                                <span className="ql-badge ql-badge-neutral text-[10px]">{humanizeEnumLabel(j.sourceModule, locale)}</span>
-                              </td>
-                              <td className="px-3 py-2 text-ink-800">
-                                <div>{j.narration}</div>
-                                {j.partyName ? (
-                                  <span className="text-[11px] text-ink-500">Party: {j.partyName}</span>
-                                ) : null}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono text-ink-900">
-                                {j.debitPoisha !== '0' ? `৳${j.debitBdt}` : '—'}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono text-ink-900">
-                                {j.creditPoisha !== '0' ? `৳${j.creditBdt}` : '—'}
-                              </td>
-                              <td className="px-3 py-2 text-center">
-                                <span
-                                  className="cursor-pointer font-mono text-[10px] text-emerald-600 dark:text-emerald-400 hover:underline"
-                                  title={`Full Hash: ${j.chainHash}`}
-                                >
-                                  ✓ {j.chainHash.slice(0, 8)}…
-                                </span>
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </DataTableContainer>
+              </div>
+            ) : null}
 
-              {/* LEVEL 3: Source Documents (Mushak 6.3, Mushak 6.6, A-Challan) */}
-              {activeLevel === 3 ? (
-                <div className="space-y-4">
-                  <div className="ql-card overflow-hidden">
-                    <table className="w-full text-[12px]">
-                      <thead>
-                        <tr className="border-b border-ql-border bg-surface-2/60 text-left text-[11px] uppercase tracking-wider text-ink-400">
-                          <th className="px-3 py-2.5">Document Type</th>
-                          <th className="px-3 py-2.5">Document No / Ref</th>
-                          <th className="px-3 py-2.5">Date</th>
-                          <th className="px-3 py-2.5">Mushak 6.3 Serial</th>
-                          <th className="px-3 py-2.5">Mushak 6.6 Cert #</th>
-                          <th className="px-3 py-2.5">A-Challan / Code</th>
-                          <th className="px-3 py-2.5 text-right">Tax Base</th>
-                          <th className="px-3 py-2.5 text-right">VAT / TDS</th>
+            {/* LEVEL 3: Source Documents (Mushak 6.3, Mushak 6.6, A-Challan) */}
+            {activeLevel === 3 ? (
+              <DataTableContainer>
+                <table className="ql-table min-w-[820px] text-[12px]">
+                  <caption className="sr-only">{L('Source Mushak and Treasury Challan documents', 'উৎস মূসক ও ট্রেজারি চালান নথি')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{L('Document Type', 'নথির ধরন')}</th>
+                      <th scope="col">{L('Document No / Ref', 'নথি নং / রেফারেন্স')}</th>
+                      <th scope="col">{L('Date', 'তারিখ')}</th>
+                      <th scope="col">{L('Mushak 6.3 Serial', 'মূসক ৬.৩ সিরিয়াল')}</th>
+                      <th scope="col">{L('Mushak 6.6 Cert #', 'মূসক ৬.৬ সনদ নং')}</th>
+                      <th scope="col">{L('A-Challan / Code', 'এ-চালান / কোড')}</th>
+                      <th scope="col" className="text-right">{L('Tax Base', 'কর ভিত্তি')}</th>
+                      <th scope="col" className="text-right">{L('VAT / TDS', 'ভ্যাট / টিডিএস')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {drillData.level3.sourceDocuments.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-8 text-center text-ql-ink-muted">
+                          {L('No source statutory documents directly attached to this balance.', 'এই ব্যালেন্সের সাথে সরাসরি কোনো সংবিধিবদ্ধ উৎস নথি সংযুক্ত নেই।')}
+                        </td>
+                      </tr>
+                    ) : (
+                      drillData.level3.sourceDocuments.map((doc, idx) => (
+                        <tr key={`${doc.journalId}:${idx}`}>
+                          <td className="font-semibold text-ql-ink">
+                            <span className="ql-badge ql-badge-neutral text-[12px]">{humanizeEnumLabel(doc.documentType, locale)}</span>
+                          </td>
+                          <td className="font-mono font-medium text-ql-ink">{doc.documentNo}</td>
+                          <td className="ql-num text-ql-ink-muted">{doc.documentDate}</td>
+                          <td className="font-mono text-ql-ink">
+                            {doc.mushak63Serial ? (
+                              <span className="font-semibold text-ql-info">{doc.mushak63Serial}</span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="font-mono text-ql-ink">
+                            {doc.mushak66Certificate ? (
+                              <span className="font-semibold text-ql-success">{doc.mushak66Certificate}</span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="font-mono text-[12px]">
+                            {doc.challanNumber ? (
+                              <div>
+                                <span className="font-bold text-ql-ink">{doc.challanNumber}</span>
+                                <div className="text-[12px] text-ql-ink-muted">{doc.economicCode}</div>
+                              </div>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="ql-num text-right text-ql-ink">
+                            {doc.baseBdt ? `৳${doc.baseBdt}` : '—'}
+                          </td>
+                          <td className="ql-num text-right font-bold text-ql-ink">
+                            {doc.taxBdt ? `৳${doc.taxBdt}` : '—'}
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-ql-border/50">
-                        {drillData.level3.sourceDocuments.length === 0 ? (
-                          <tr>
-                            <td colSpan={8} className="py-8 text-center text-ink-400">
-                              No source statutory documents directly attached to this balance.
-                            </td>
-                          </tr>
-                        ) : (
-                          drillData.level3.sourceDocuments.map((doc, idx) => (
-                            <tr key={`${doc.journalId}:${idx}`} className="hover:bg-surface-2/40">
-                              <td className="px-3 py-2 font-semibold text-ink-800">
-                                <span className="ql-badge ql-badge-neutral text-[10px]">{humanizeEnumLabel(doc.documentType, locale)}</span>
-                              </td>
-                              <td className="px-3 py-2 font-mono font-medium text-ink-900">{doc.documentNo}</td>
-                              <td className="px-3 py-2 font-mono text-ink-600">{doc.documentDate}</td>
-                              <td className="px-3 py-2 font-mono text-ink-800">
-                                {doc.mushak63Serial ? (
-                                  <span className="font-semibold text-blue-700 dark:text-blue-300">
-                                    {doc.mushak63Serial}
-                                  </span>
-                                ) : (
-                                  '—'
-                                )}
-                              </td>
-                              <td className="px-3 py-2 font-mono text-ink-800">
-                                {doc.mushak66Certificate ? (
-                                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                                    {doc.mushak66Certificate}
-                                  </span>
-                                ) : (
-                                  '—'
-                                )}
-                              </td>
-                              <td className="px-3 py-2 font-mono text-[11px]">
-                                {doc.challanNumber ? (
-                                  <div>
-                                    <span className="font-bold text-ink-900">{doc.challanNumber}</span>
-                                    <div className="text-[10px] text-ink-400">{doc.economicCode}</div>
-                                  </div>
-                                ) : (
-                                  '—'
-                                )}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono text-ink-900">
-                                {doc.baseBdt ? `৳${doc.baseBdt}` : '—'}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono font-bold text-ink-900">
-                                {doc.taxBdt ? `৳${doc.taxBdt}` : '—'}
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-        </div>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </DataTableContainer>
+            ) : null}
+          </>
+        ) : null}
       </div>
-    </div>
+    </Dialog>
   );
 }

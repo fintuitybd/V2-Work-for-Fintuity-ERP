@@ -54,7 +54,6 @@ export default function MasterDataPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Master data', 'মাস্টার ডেটা')}
         title={L('Parties, items and stock locations', 'পক্ষ, আইটেম ও স্টক অবস্থান')}
         description={L(
           'Manage customers, suppliers, products, warehouses, and branches cleanly in one place. Records linked to past invoices or stock are archived instead of deleted so history stays complete.',

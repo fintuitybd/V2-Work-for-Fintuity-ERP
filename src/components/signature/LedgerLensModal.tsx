@@ -7,7 +7,7 @@
 // Nothing is deleted from a ledger. A reversal is a new, linked journal with the opposite Dr/Cr; the
 // original stays in the chain marked REVERSED and both entries point at each other.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import {
@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   Sigma,
   TriangleAlert,
+  User,
   X,
 } from 'lucide-react';
 
@@ -43,21 +44,21 @@ type LensTab = 'ENTRY' | 'INTEGRITY' | 'REVERSAL';
 type LensView = 'T_ACCOUNT' | 'VOUCHER';
 
 const BOOK_LABEL: Record<BookType, { en: string; bn: string; className: string }> = {
-  STATUTORY_BD: { en: 'STATUTORY_BD', bn: 'সংবিধিবদ্ধ বিডি', className: 'bg-emerald-400/15 text-emerald-100 ring-emerald-300/30' },
-  IFRS_GROUP_ADJ: { en: 'IFRS_GROUP_ADJ', bn: 'আইএফআরএস গ্রুপ', className: 'bg-indigo-400/15 text-indigo-100 ring-indigo-300/30' },
-  TAX_COMPUTATION: { en: 'TAX_COMPUTATION', bn: 'কর হিসাব', className: 'bg-amber-400/15 text-amber-100 ring-amber-300/30' },
-  MANAGEMENT_MIS: { en: 'MANAGEMENT_MIS', bn: 'ব্যবস্থাপনা', className: 'bg-sky-400/15 text-sky-100 ring-sky-300/30' },
+  STATUTORY_BD: { en: 'STATUTORY_BD', bn: 'সংবিধিবদ্ধ বিডি', className: 'bg-ql-success-soft text-ql-success border border-ql-success/25' },
+  IFRS_GROUP_ADJ: { en: 'IFRS_GROUP_ADJ', bn: 'আইএফআরএস গ্রুপ', className: 'bg-ql-info-soft text-ql-info border border-ql-info/25' },
+  TAX_COMPUTATION: { en: 'TAX_COMPUTATION', bn: 'কর হিসাব', className: 'bg-ql-warning-soft text-ql-warning border border-ql-warning/25' },
+  MANAGEMENT_MIS: { en: 'MANAGEMENT_MIS', bn: 'ব্যবস্থাপনা', className: 'bg-ql-brand-soft text-ql-brand border border-ql-brand/25' },
 };
 
 const STATUS_TONE: Record<DocumentLifecycleStatus, string> = {
-  DRAFT: 'bg-ink-100 text-ink-600 ring-ink-200',
-  SUBMITTED: 'bg-amber-50 text-amber-700 ring-amber-200',
-  APPROVED: 'bg-gold-100 text-gold-700 ring-gold-200',
-  POSTED: 'bg-vault-100 text-vault-800 ring-vault-200',
-  SETTLED: 'bg-sky-50 text-sky-700 ring-sky-200',
-  RECONCILED: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-  REVERSED: 'bg-rose-50 text-rose-700 ring-rose-200',
-  PERIOD_CLOSED: 'bg-ink-800 text-ink-50 ring-ink-700',
+  DRAFT: 'bg-ql-surface-muted text-ql-ink-muted border border-ql-border',
+  SUBMITTED: 'bg-ql-warning-soft text-ql-warning border border-ql-warning/25',
+  APPROVED: 'bg-ql-accent-soft text-ql-accent border border-ql-accent/25',
+  POSTED: 'bg-ql-brand-soft text-ql-brand border border-ql-brand/25',
+  SETTLED: 'bg-ql-info-soft text-ql-info border border-ql-info/25',
+  RECONCILED: 'bg-ql-info-soft text-ql-info border border-ql-info/25',
+  REVERSED: 'bg-ql-danger-soft text-ql-danger border border-ql-danger/25',
+  PERIOD_CLOSED: 'bg-ql-surface-muted text-ql-ink border border-ql-border-strong',
 };
 
 const REASON_PRESETS: Array<{ en: string; bn: string }> = [
@@ -94,6 +95,8 @@ export function LedgerLensModal({
   const L = (en: string, bn: string): string => (isBn ? bn : en);
 
   const isOpen = open ?? Boolean(journal);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const [tab, setTab] = useState<LensTab>(initialTab);
   const [view, setView] = useState<LensView>('T_ACCOUNT');
   const [flipped, setFlipped] = useState(false);
@@ -116,15 +119,59 @@ export function LedgerLensModal({
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKeyDown);
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    const focusFirst = () => {
+      const root = dialogRef.current;
+      if (!root) return;
+      const first = root.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (first ?? root).focus();
+    };
+    const frame = window.requestAnimationFrame(focusFirst);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = dialogRef.current;
+      if (!root) return;
+      const focusable = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !root.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !root.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
     return () => {
+      window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
     };
   }, [isOpen, onClose]);
 
@@ -213,43 +260,47 @@ export function LedgerLensModal({
   };
 
   const content = (
-    <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-ink-950/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={L('Ledger lens', 'লেজার লেন্স')}>
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/50 outline-none"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+    >
       <motion.div
         initial={{ x: '100%', opacity: 0.4 }}
         animate={{ x: 0, opacity: 1 }}
         exit={{ x: '100%', opacity: 0 }}
         transition={{ type: 'spring', stiffness: 260, damping: 32, mass: 0.8 }}
-        className={`relative flex h-full w-full max-w-6xl flex-col overflow-hidden bg-canvas shadow-pop ${className}`}
+        className={`relative flex h-full w-full max-w-6xl flex-col overflow-hidden border-l border-ql-border bg-ql-paper shadow-ql-popover ${className}`}
       >
         {/* -------------------------------------------------------------------------------- */}
         {/* Header                                                                            */}
         {/* -------------------------------------------------------------------------------- */}
-        <header className="relative overflow-hidden bg-gradient-to-r from-vault-950 via-vault-900 to-vault-800 px-5 py-4 text-white">
-          <div className="pointer-events-none absolute -right-20 -top-20 h-52 w-52 rounded-full bg-gold-400/10 blur-3xl" />
-          <div className="relative flex items-start justify-between gap-3">
+        <header className="border-b border-ql-border bg-ql-surface px-5 py-4 text-ql-ink">
+          <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-3">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/10 text-gold-300 ring-1 ring-white/15">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-ql-brand/20 bg-ql-brand-soft text-ql-brand">
                 <Fingerprint size={20} strokeWidth={1.8} />
               </span>
               <div className="min-w-0">
-                <p className="text-[9.5px] font-semibold uppercase tracking-[0.24em] text-vault-200">
-                  {L('Ledger lens · immutable journal', 'লেজার লেন্স · অপরিবর্তনীয় জার্নাল')}
-                </p>
-                <h2 className="mt-0.5 flex flex-wrap items-center gap-2 text-[15px] font-semibold tracking-tight">
+                <h2 id={titleId} className="flex flex-wrap items-center gap-2 text-base font-semibold tracking-tight text-ql-ink">
                   <span className="font-mono">{current?.journal_number ?? '—'}</span>
                   {current ? (
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[8.5px] font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${STATUS_TONE[current.status]}`}>
+                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_TONE[current.status]}`}>
                       {current.status.replaceAll('_', ' ')}
                     </span>
                   ) : null}
                   {current ? (
-                    <span className={`inline-flex rounded-full px-2 py-0.5 font-mono text-[8.5px] font-bold tracking-[0.08em] ring-1 ring-inset ${BOOK_LABEL[current.book_type].className}`}>
+                    <span className={`inline-flex rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${BOOK_LABEL[current.book_type].className}`}>
                       {isBn ? BOOK_LABEL[current.book_type].bn : BOOK_LABEL[current.book_type].en}
                     </span>
                   ) : null}
                 </h2>
-                <p className="mt-0.5 truncate text-[11px] text-vault-200/90">
-                  {contextLabel ?? (current ? (isBn ? current.narration_bn : current.narration_en) : '')}
+                <p className="mt-0.5 truncate text-xs text-ql-ink-muted">
+                  {L('Immutable journal', 'অপরিবর্তনীয় জার্নাল')}
+                  {contextLabel || current ? ` · ${contextLabel ?? (current ? (isBn ? current.narration_bn : current.narration_en) : '')}` : ''}
                 </p>
               </div>
             </div>
@@ -258,14 +309,14 @@ export function LedgerLensModal({
                 type="button"
                 onClick={() => setTab('REVERSAL')}
                 disabled={!current || Boolean(current.reversed_by_journal_id) || current.status === 'REVERSED'}
-                className="hidden items-center gap-1.5 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[10px] font-semibold text-rose-100 ring-1 ring-rose-300/30 transition hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40 sm:inline-flex"
+                className="hidden items-center gap-1.5 rounded-lg border border-ql-danger/30 bg-ql-danger-soft px-3 py-1.5 text-xs font-semibold text-ql-danger transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:inline-flex"
               >
-                <RotateCcw size={12} /> {L('Reverse', 'রিভার্স')}
+                <RotateCcw size={13} /> {L('Reverse', 'রিভার্স')}
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="shrink-0 rounded-xl bg-white/10 p-1.5 text-vault-100 ring-1 ring-white/15 transition hover:bg-white/20"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-ql-border bg-ql-surface-muted text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink sm:h-9 sm:w-9"
                 aria-label={L('Close', 'বন্ধ করুন')}
               >
                 <X size={16} />
@@ -273,57 +324,57 @@ export function LedgerLensModal({
             </div>
           </div>
 
-          <div className="relative mt-3 flex flex-wrap items-center gap-1.5">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <ChainBadge valid={chainValid} checked={auditChain.checkedCount} isBn={isBn} />
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold text-vault-100 ring-1 ring-white/15">
-              <Lock size={9} /> {current?.rule_pack_version ?? 'bd-2026-v1'}
+            <span className="inline-flex items-center gap-1 rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-0.5 text-xs font-medium text-ql-ink-muted">
+              <Lock size={12} /> {current?.rule_pack_version ?? 'bd-2026-v1'}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold text-vault-100 ring-1 ring-white/15">
-              <BookMarked size={9} /> {current?.period_code ?? '—'}
+            <span className="inline-flex items-center gap-1 rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-0.5 text-xs font-medium text-ql-ink-muted">
+              <BookMarked size={12} /> {current?.period_code ?? '—'}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold text-vault-100 ring-1 ring-white/15">
-              <Clock size={9} /> {current?.posting_date ?? '—'}
+            <span className="inline-flex items-center gap-1 rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-0.5 text-xs font-medium text-ql-ink-muted">
+              <Clock size={12} /> {current?.posting_date ?? '—'}
             </span>
-            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-semibold ring-1 ring-inset ${totals.balanced ? 'bg-emerald-400/20 text-emerald-100 ring-emerald-300/40' : 'bg-rose-500/20 text-rose-100 ring-rose-300/40'}`}>
-              <Scale size={9} /> {totals.balanced ? L('debits = credits', 'ডেবিট = ক্রেডিট') : L('out of balance', 'অসমতাবদ্ধ')}
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${totals.balanced ? 'border-ql-success/25 bg-ql-success-soft text-ql-success' : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'}`}>
+              <Scale size={12} /> {totals.balanced ? L('Debits = Credits', 'ডেবিট = ক্রেডিট') : L('Out of balance', 'অসমতাবদ্ধ')}
             </span>
-            <span className="ml-auto hidden font-mono text-[9px] text-vault-300/80 sm:inline">
+            <span className="ml-auto hidden font-mono text-xs text-ql-ink-subtle sm:inline">
               {shortHash(current?.audit_hash ?? '', 20)}
             </span>
           </div>
         </header>
 
         {/* Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface px-4 py-2">
           <div className="ql-seg">
-            <TabButton active={tab === 'ENTRY'} onClick={() => setTab('ENTRY')} icon={<FileText size={12} />}>
+            <TabButton active={tab === 'ENTRY'} onClick={() => setTab('ENTRY')} icon={<FileText size={13} />}>
               {L('Entry', 'এন্ট্রি')}
             </TabButton>
-            <TabButton active={tab === 'INTEGRITY'} onClick={() => setTab('INTEGRITY')} icon={<ShieldCheck size={12} />}>
+            <TabButton active={tab === 'INTEGRITY'} onClick={() => setTab('INTEGRITY')} icon={<ShieldCheck size={13} />}>
               {L('Integrity', 'অখণ্ডতা')}
             </TabButton>
-            <TabButton active={tab === 'REVERSAL'} onClick={() => setTab('REVERSAL')} icon={<RotateCcw size={12} />}>
+            <TabButton active={tab === 'REVERSAL'} onClick={() => setTab('REVERSAL')} icon={<RotateCcw size={13} />}>
               {L('Reverse entry', 'রিভার্স এন্ট্রি')}
             </TabButton>
           </div>
           {tab === 'ENTRY' ? (
             <div className="flex items-center gap-1.5">
               <ViewButton active={view === 'T_ACCOUNT'} onClick={() => flip('T_ACCOUNT')}>
-                <Layers size={11} /> T-account
+                <Layers size={12} /> T-account
               </ViewButton>
               <ViewButton active={view === 'VOUCHER'} onClick={() => flip('VOUCHER')}>
-                <FileText size={11} /> Voucher
+                <FileText size={12} /> Voucher
               </ViewButton>
               <button
                 type="button"
                 onClick={() => flip()}
-                className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2 py-1 text-[10px] font-semibold text-ink-600 transition hover:border-vault-300 hover:text-vault-800"
+                className="inline-flex items-center gap-1 rounded-lg border border-ql-border bg-ql-surface px-2.5 py-1 text-xs font-semibold text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink"
               >
-                <ArrowLeftRight size={11} /> {L('Flip', 'ফ্লিপ')}
+                <ArrowLeftRight size={12} /> {L('Flip', 'ফ্লিপ')}
               </button>
             </div>
           ) : (
-            <span className="text-[10px] uppercase tracking-[0.12em] text-ink-400">
+            <span className="text-xs font-medium text-ql-ink-subtle">
               {current?.lines.length ?? 0} {L('lines', 'লাইন')}
             </span>
           )}
@@ -331,7 +382,7 @@ export function LedgerLensModal({
 
         {/* Meta strip */}
         {current ? (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 border-b border-line bg-surface-2 px-4 py-2 text-[10px] sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-b border-ql-border bg-ql-surface-muted px-4 py-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
             <Meta label={L('Document date', 'ডকুমেন্ট তারিখ')} value={current.document_date} />
             <Meta label={L('Posting date', 'পোস্টিং তারিখ')} value={current.posting_date} />
             <Meta label={L('Tax point', 'কর পয়েন্ট')} value={current.tax_point_date} />
@@ -347,8 +398,8 @@ export function LedgerLensModal({
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
           {!current ? (
             <div className="flex flex-col items-center gap-2 py-16 text-center">
-              <Layers size={28} className="text-ink-300" />
-              <p className="text-sm font-semibold text-ink-700">{L('No journal selected', 'কোনো জার্নাল নির্বাচিত হয়নি')}</p>
+              <Layers size={28} className="text-ql-ink-subtle" />
+              <p className="text-sm font-semibold text-ql-ink">{L('No journal selected', 'কোনো জার্নাল নির্বাচিত হয়নি')}</p>
               <p className="ql-hint max-w-sm">
                 {L('Open the Ledger Lens from any invoice, bill, challan, bank line or journal row.', 'যেকোনো চালান, বিল, চালান, ব্যাংক লাইন বা জার্নাল সারি থেকে লেজার লেন্স খুলুন।')}
               </p>
@@ -364,7 +415,7 @@ export function LedgerLensModal({
                 >
                   {/* Front — T account */}
                   <div
-                    className="absolute inset-0 overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+                    className="absolute inset-0 overflow-hidden rounded-2xl border border-ql-border bg-ql-surface shadow-ql-card"
                     style={{ backfaceVisibility: 'hidden' }}
                   >
                     <TAccountCard
@@ -377,7 +428,7 @@ export function LedgerLensModal({
                   </div>
                   {/* Back — voucher */}
                   <div
-                    className="absolute inset-0 overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+                    className="absolute inset-0 overflow-hidden rounded-2xl border border-ql-border bg-ql-surface shadow-ql-card"
                     style={{ backfaceVisibility: 'hidden', transform: 'rotateY(180deg)' }}
                   >
                     <VoucherCard
@@ -392,27 +443,27 @@ export function LedgerLensModal({
               </div>
 
               {!totals.balanced ? (
-                <p className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[11px] text-rose-700">
+                <p className="flex items-start gap-2 rounded-xl border border-ql-danger/25 bg-ql-danger-soft p-3 text-xs text-ql-danger">
                   <TriangleAlert size={14} className="mt-0.5 shrink-0" />
                   {L('Debit and credit totals differ — the ledger engine refuses to post this state. Investigate before reversing.', 'ডেবিট ও ক্রেডিট মোট সমান নয় — লেজার ইঞ্জিন এই অবস্থায় পোস্ট করে না। রিভার্স করার আগে তদন্ত করুন।')}
                 </p>
               ) : null}
 
-              <div className="rounded-xl border border-line bg-surface p-3">
-                <p className="ql-kicker mb-1">{L('Narration', 'বিবরণ')}</p>
-                <p className="text-[11.5px] leading-relaxed text-ink-700">{current.narration_en}</p>
-                <p className="mt-1 font-bangla text-[11.5px] leading-relaxed text-ink-600">{current.narration_bn}</p>
+              <div className="rounded-xl border border-ql-border bg-ql-surface p-3">
+                <p className="mb-1 text-xs font-semibold text-ql-ink-muted">{L('Narration', 'বিবরণ')}</p>
+                <p className="text-[13px] leading-relaxed text-ql-ink">{current.narration_en}</p>
+                <p className="mt-1 font-bangla text-[13px] leading-relaxed text-ql-ink-muted">{current.narration_bn}</p>
               </div>
             </div>
           ) : tab === 'INTEGRITY' ? (
             <div className="space-y-3">
-              <div className={`flex items-start gap-3 rounded-xl border p-3 ${chainValid ? 'border-emerald-200 bg-emerald-50' : 'border-rose-200 bg-rose-50'}`}>
-                {chainValid ? <ShieldCheck size={18} className="mt-0.5 shrink-0 text-emerald-700" /> : <TriangleAlert size={18} className="mt-0.5 shrink-0 text-rose-700" />}
+              <div className={`flex items-start gap-3 rounded-xl border p-3 ${chainValid ? 'border-ql-success/25 bg-ql-success-soft' : 'border-ql-danger/25 bg-ql-danger-soft'}`}>
+                {chainValid ? <ShieldCheck size={18} className="mt-0.5 shrink-0 text-ql-success" /> : <TriangleAlert size={18} className="mt-0.5 shrink-0 text-ql-danger" />}
                 <div className="min-w-0">
-                  <p className={`text-[12px] font-semibold ${chainValid ? 'text-emerald-900' : 'text-rose-900'}`}>
+                  <p className={`text-[13px] font-semibold ${chainValid ? 'text-ql-success' : 'text-ql-danger'}`}>
                     {chainValid ? L('SHA-256 hash chain verified', 'SHA-256 হ্যাশ চেইন যাচাইকৃত') : L('Hash chain break detected', 'হ্যাশ চেইনে ব্যাঘাত পাওয়া গেছে')}
                   </p>
-                  <p className={`text-[10.5px] leading-relaxed ${chainValid ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  <p className={`mt-0.5 text-xs leading-relaxed ${chainValid ? 'text-ql-ink' : 'text-ql-danger'}`}>
                     {L(
                       `Each journal seals its own content plus the previous hash. ${auditChain.checkedCount} journals checked; editing any booked amount or account would break this link.`,
                       `প্রতিটি জার্নাল নিজের বিষয়বস্তু ও পূর্ববর্তী হ্যাশ সিল করে। ${auditChain.checkedCount}টি জার্নাল যাচাই হয়েছে; কোনো বুকড অঙ্ক বা হিসাব সম্পাদনা করলে এই লিংক ভেঙে যাবে।`,
@@ -422,39 +473,39 @@ export function LedgerLensModal({
               </div>
 
               <div className="grid gap-2 sm:grid-cols-2">
-                <HashBlock label={L('audit_hash', 'অডিট হ্যাশ')} value={current.audit_hash} accent copyLabel={L('Copy', 'কপি')} />
-                <HashBlock label={L('prev_audit_hash', 'পূর্ববর্তী হ্যাশ')} value={current.prev_audit_hash} copyLabel={L('Copy', 'কপি')} />
+                <HashBlock label={L('audit_hash', 'অডিট হ্যাশ')} value={current.audit_hash} accent copyLabel={L('Copy', 'কপি')} copiedLabel={L('Copied', 'কপি')} />
+                <HashBlock label={L('prev_audit_hash', 'পূর্ববর্তী হ্যাশ')} value={current.prev_audit_hash} copyLabel={L('Copy', 'কপি')} copiedLabel={L('Copied', 'কপি')} />
               </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <ChainLink label={L('Chained from', 'চেইন উৎস')} value={predecessor ? `${predecessor.journal_number} · ${predecessor.posting_date}` : L('Genesis entry', 'জেনেসিস এন্ট্রি')} icon={<GitBranch size={13} />} />
-                <ChainLink label={L('Chained into', 'চেইন গন্তব্য')} value={successor ? `${successor.journal_number} · ${successor.posting_date}` : L('Chain tip', 'চেইনের শেষ')} icon={<Link2 size={13} />} />
-                <ChainLink label={L('Idempotency key', 'আইডেম্পোটেন্সি কী')} value={current.idempotency_key} icon={<Hash size={13} />} mono />
-                <ChainLink label={L('Rule pack', 'রুল প্যাক')} value={current.rule_pack_version ?? 'bd-2026-v1'} icon={<BookMarked size={13} />} mono />
+                <ChainLink label={L('Chained from', 'চেইন উৎস')} value={predecessor ? `${predecessor.journal_number} · ${predecessor.posting_date}` : L('Genesis entry', 'জেনেসিস এন্ট্রি')} icon={<GitBranch size={14} />} />
+                <ChainLink label={L('Chained into', 'চেইন গন্তব্য')} value={successor ? `${successor.journal_number} · ${successor.posting_date}` : L('Chain tip', 'চেইনের শেষ')} icon={<Link2 size={14} />} />
+                <ChainLink label={L('Idempotency key', 'আইডেম্পোটেন্সি কী')} value={current.idempotency_key} icon={<Hash size={14} />} mono />
+                <ChainLink label={L('Rule pack', 'রুল প্যাক')} value={current.rule_pack_version ?? 'bd-2026-v1'} icon={<BookMarked size={14} />} mono />
               </div>
 
               {current.reversal_of_journal_id || current.reversed_by_journal_id ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                  <p className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-900">
-                    <ArrowLeftRight size={13} /> {L('Linked reversal', 'লিংকড রিভার্সাল')}
+                <div className="rounded-xl border border-ql-warning/25 bg-ql-warning-soft p-3">
+                  <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ql-warning">
+                    <ArrowLeftRight size={14} /> {L('Linked reversal', 'লিংকড রিভার্সাল')}
                   </p>
                   {current.reversal_of_journal_id ? (
-                    <p className="mt-1 text-[10.5px] text-amber-700">
+                    <p className="mt-1 text-xs text-ql-ink">
                       {L('This entry reverses', 'এই এন্ট্রি রিভার্স করে')}: <span className="font-mono">{current.reversal_of_journal_id}</span>
                     </p>
                   ) : null}
                   {current.reversed_by_journal_id ? (
-                    <p className="mt-1 text-[10.5px] text-amber-700">
+                    <p className="mt-1 text-xs text-ql-ink">
                       {L('Reversed by', 'রিভার্স করেছে')}: <span className="font-mono">{current.reversed_by_journal_id}</span>
                       {reversalEntry ? ` · ${reversalEntry.journal_number}` : ''}
                     </p>
                   ) : null}
-                  {current.reversal_reason ? <p className="mt-1 text-[10.5px] italic text-amber-700">“{current.reversal_reason}”</p> : null}
+                  {current.reversal_reason ? <p className="mt-1 text-xs italic text-ql-ink-muted">“{current.reversal_reason}”</p> : null}
                 </div>
               ) : null}
 
-              <p className="flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-400">
-                <CircleAlert size={11} className="mt-0.5 shrink-0" />
+              <p className="flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
+                <CircleAlert size={13} className="mt-0.5 shrink-0" />
                 {L(
                   'The hash is computed over the ordered journal lines, dates, book type and the previous hash. Re-running verification over the whole array must return the same head.',
                   'হ্যাশটি নির্ধারিত ক্রমে জার্নাল লাইন, তারিখ, বুক টাইপ ও পূর্ববর্তী হ্যাশের উপর গণনা করা হয়। সম্পূর্ণ অ্যারের উপর পুনঃযাচাই একই হেড দিতে হবে।',
@@ -463,12 +514,12 @@ export function LedgerLensModal({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
-                <p className="flex items-center gap-1.5 text-[12px] font-semibold text-rose-900">
-                  <Ban size={13} /> {L('Reversal, not deletion', 'রিভার্সাল, ডিলিট নয়')}
+              <div className="rounded-xl border border-ql-danger/25 bg-ql-danger-soft p-3">
+                <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ql-danger">
+                  <Ban size={14} /> {L('Reversal, not deletion', 'রিভার্সাল, ডিলিট নয়')}
                 </p>
-                <p className="mt-1 text-[10.5px] leading-relaxed text-rose-700">{LINKED_REVERSAL_NOTE}</p>
-                <p className="mt-1 text-[10.5px] leading-relaxed text-rose-700">
+                <p className="mt-1 text-xs leading-relaxed text-ql-ink">{LINKED_REVERSAL_NOTE}</p>
+                <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">
                   {L(
                     'The reversal gets its own journal number, its own hash and the opposite Dr/Cr, and the period lock still applies.',
                     'রিভার্সালের নিজস্ব জার্নাল নম্বর, নিজস্ব হ্যাশ এবং বিপরীত ডেবিট/ক্রেডিট থাকে; পিরিয়ড লকও প্রযোজ্য থাকে।',
@@ -477,7 +528,7 @@ export function LedgerLensModal({
               </div>
 
               {current.reversed_by_journal_id || current.status === 'REVERSED' ? (
-                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800">
+                <div className="flex items-start gap-2 rounded-xl border border-ql-warning/25 bg-ql-warning-soft p-3 text-xs text-ql-warning">
                   <TriangleAlert size={14} className="mt-0.5 shrink-0" />
                   <span>
                     {L(
@@ -488,10 +539,10 @@ export function LedgerLensModal({
                 </div>
               ) : (
                 <>
-                  <div className="rounded-xl border border-line bg-surface p-3">
+                  <div className="rounded-xl border border-ql-border bg-ql-surface p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="ql-label">{L('Mandatory audit reason', 'বাধ্যতামূলক অডিট কারণ')}</span>
-                      <span className={`font-mono text-[9px] ${reason.trim().length >= 8 ? 'text-emerald-600' : 'text-ink-400'}`}>
+                      <span className={`font-mono text-xs ${reason.trim().length >= 8 ? 'text-ql-success' : 'text-ql-ink-muted'}`}>
                         {reason.trim().length}/8 {L('chars', 'অক্ষর')}
                       </span>
                     </div>
@@ -500,7 +551,7 @@ export function LedgerLensModal({
                       onChange={(event) => setReason(event.target.value)}
                       rows={3}
                       placeholder={L('e.g. Vendor TIN was wrong; the bill was re-entered against the correct supplier.', 'যেমন: ভেন্ডরের টিআইএন ভুল ছিল; বিলটি সঠিক সরবরাহকারীর বিরুদ্ধে পুনঃএন্ট্রি করা হয়েছে।')}
-                      className="ql-input mt-1.5 min-h-[84px] resize-y text-[12px] leading-relaxed"
+                      className="ql-input mt-1.5 min-h-[84px] resize-y text-xs leading-relaxed"
                     />
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {REASON_PRESETS.map((preset) => (
@@ -508,7 +559,7 @@ export function LedgerLensModal({
                           key={preset.en}
                           type="button"
                           onClick={() => setReason(isBn ? preset.bn : preset.en)}
-                          className="rounded-full border border-ink-200 bg-white px-2.5 py-1 text-[9.5px] font-semibold text-ink-600 transition hover:border-vault-300 hover:text-vault-800"
+                          className="rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-xs font-medium text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink"
                         >
                           {isBn ? preset.bn : preset.en}
                         </button>
@@ -517,17 +568,17 @@ export function LedgerLensModal({
                   </div>
 
                   <div className="grid gap-2 sm:grid-cols-3">
-                    <div className="rounded-xl border border-line bg-surface-2 p-2.5">
-                      <p className="text-[8.5px] font-semibold uppercase tracking-[0.12em] text-ink-400">{L('Original entry', 'মূল এন্ট্রি')}</p>
-                      <p className="mt-1 font-mono text-[11px] font-semibold text-ink-900">{current.journal_number}</p>
+                    <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-2.5">
+                      <p className="text-xs font-medium text-ql-ink-muted">{L('Original entry', 'মূল এন্ট্রি')}</p>
+                      <p className="mt-1 font-mono text-xs font-semibold text-ql-ink">{current.journal_number}</p>
                     </div>
-                    <div className="rounded-xl border border-line bg-surface-2 p-2.5">
-                      <p className="text-[8.5px] font-semibold uppercase tracking-[0.12em] text-ink-400">{L('Debit total', 'ডেবিট মোট')}</p>
-                      <p className="font-money mt-1 text-[11px] font-semibold text-ink-900">{money(totals.debit)}</p>
+                    <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-2.5">
+                      <p className="text-xs font-medium text-ql-ink-muted">{L('Debit total', 'ডেবিট মোট')}</p>
+                      <p className="font-money mt-1 text-xs font-semibold text-ql-ink">{money(totals.debit)}</p>
                     </div>
-                    <div className="rounded-xl border border-line bg-surface-2 p-2.5">
-                      <p className="text-[8.5px] font-semibold uppercase tracking-[0.12em] text-ink-400">{L('Reversal date', 'রিভার্সাল তারিখ')}</p>
-                      <p className="mt-1 font-mono text-[11px] font-semibold text-ink-900">{new Date().toISOString().slice(0, 10)}</p>
+                    <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-2.5">
+                      <p className="text-xs font-medium text-ql-ink-muted">{L('Reversal date', 'রিভার্সাল তারিখ')}</p>
+                      <p className="mt-1 font-mono text-xs font-semibold text-ql-ink">{new Date().toISOString().slice(0, 10)}</p>
                     </div>
                   </div>
 
@@ -535,19 +586,19 @@ export function LedgerLensModal({
                     type="button"
                     onClick={handleReverse}
                     disabled={!canReverse}
-                    className="ql-btn w-full bg-rose-600 text-white hover:bg-rose-700 disabled:hover:bg-rose-600"
+                    className="ql-btn w-full bg-ql-danger text-ql-ink-inverse hover:opacity-95 disabled:opacity-45"
                   >
                     <RotateCcw size={14} />
                     {reversing ? L('Reversing…', 'রিভার্স হচ্ছে…') : L('Reverse entry with mandatory audit reason', 'বাধ্যতামূলক অডিট কারণসহ এন্ট্রি রিভার্স করুন')}
                   </button>
-                  <p className="text-center text-[9.5px] text-ink-400">
+                  <p className="text-center text-xs text-ql-ink-muted">
                     {L('This action is audited against your user id and cannot be undone.', 'এই কাজটি আপনার ইউজার আইডির বিরুদ্ধে অডিট হয় এবং ফিরিয়ে নেওয়া যায় না।')}
                   </p>
                 </>
               )}
 
               {feedback ? (
-                <div className={`flex items-start gap-2 rounded-xl border p-3 text-[10.5px] ${feedback.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+                <div className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${feedback.ok ? 'border-ql-success/25 bg-ql-success-soft text-ql-success' : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'}`}>
                   {feedback.ok ? <CheckCircle2 size={14} className="mt-0.5 shrink-0" /> : <CircleAlert size={14} className="mt-0.5 shrink-0" />}
                   <span>{feedback.message}</span>
                 </div>
@@ -557,14 +608,14 @@ export function LedgerLensModal({
         </div>
 
         {/* Footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2 px-5 py-3">
-          <div className="flex min-w-0 items-center gap-2 text-[9.5px] text-ink-400">
-            <Sigma size={12} />
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border bg-ql-surface-muted px-5 py-3">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-ql-ink-muted">
+            <Sigma size={13} />
             <span className="font-money truncate">
               {money(totals.debit)} {L('debit', 'ডেবিট')} · {money(totals.credit)} {L('credit', 'ক্রেডিট')}
             </span>
-            <span className={`ml-1 rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase ${totals.balanced ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
-              {totals.balanced ? L('balanced', 'সমতাবদ্ধ') : L('break', 'ব্যবধান')}
+            <span className={`ml-1 rounded-full px-2 py-0.5 text-xs font-semibold ${totals.balanced ? 'bg-ql-success-soft text-ql-success' : 'bg-ql-danger-soft text-ql-danger'}`}>
+              {totals.balanced ? L('Balanced', 'সমতাবদ্ধ') : L('Break', 'ব্যবধান')}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -600,16 +651,16 @@ function TAccountCard({
   const L = (en: string, bn: string): string => (isBn ? bn : en);
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-line bg-gradient-to-r from-ink-900 to-vault-900 px-4 py-2.5 text-white">
+      <div className="flex items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-4 py-2.5 text-ql-ink">
         <div>
-          <p className="text-[8.5px] font-semibold uppercase tracking-[0.2em] text-vault-200">T-account</p>
-          <p className="font-mono text-[12px] font-semibold">{journal.journal_number}</p>
+          <p className="text-xs font-medium text-ql-ink-muted">T-account</p>
+          <p className="font-mono text-[13px] font-semibold text-ql-ink">{journal.journal_number}</p>
         </div>
-        <button type="button" onClick={onFlip} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[9.5px] font-semibold text-vault-100 ring-1 ring-white/15 hover:bg-white/20">
-          <ArrowLeftRight size={11} /> {L('See voucher', 'ভাউচার দেখুন')}
+        <button type="button" onClick={onFlip} className="inline-flex items-center gap-1 rounded-lg border border-ql-border bg-ql-surface px-2.5 py-1 text-xs font-semibold text-ql-ink transition hover:border-ql-border-strong">
+          <ArrowLeftRight size={12} /> {L('See voucher', 'ভাউচার দেখুন')}
         </button>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
+      <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-ql-border">
         <TAccountSide
           title={L('Debit', 'ডেবিট')}
           subtitle="Dr"
@@ -629,7 +680,7 @@ function TAccountCard({
           tone="credit"
         />
       </div>
-      <div className={`flex items-center justify-between gap-2 border-t px-4 py-2 text-[10px] font-semibold ${totals.balanced ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>
+      <div className={`flex items-center justify-between gap-2 border-t px-4 py-2 text-xs font-semibold ${totals.balanced ? 'border-ql-success/25 bg-ql-success-soft text-ql-success' : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'}`}>
         <span>{totals.balanced ? L('Balanced double entry', 'সমতাবদ্ধ দ্বৈত এন্ট্রি') : L('Out of balance', 'অসমতাবদ্ধ')}</span>
         <span className="font-money">{money(totals.debit)} = {money(totals.credit)}</span>
       </div>
@@ -656,31 +707,36 @@ function TAccountSide({
 }) {
   return (
     <div className="flex min-h-0 flex-col">
-      <div className={`flex items-center justify-between px-3 py-1.5 ${tone === 'debit' ? 'bg-vault-50 text-vault-800' : 'bg-ink-50 text-ink-700'}`}>
-        <span className="text-[9px] font-bold uppercase tracking-[0.16em]">{title}</span>
-        <span className="font-mono text-[9px] opacity-60">{subtitle}</span>
+      <div className={`flex items-center justify-between border-b border-ql-border px-3 py-1.5 ${tone === 'debit' ? 'bg-ql-brand-soft text-ql-brand' : 'bg-ql-surface-muted text-ql-ink'}`}>
+        <span className="text-xs font-semibold">{title}</span>
+        <span className="font-mono text-xs opacity-75">{subtitle}</span>
       </div>
-      <div className="min-h-0 flex-1 divide-y divide-line/70 overflow-y-auto">
+      <div className="min-h-0 flex-1 divide-y divide-ql-border/70 overflow-y-auto">
         {lines.length === 0 ? (
-          <p className="px-3 py-6 text-center text-[10px] text-ink-300">—</p>
+          <p className="px-3 py-6 text-center text-xs text-ql-ink-subtle">—</p>
         ) : (
           lines.map((line) => (
             <div key={line.id} className="px-3 py-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5">
-                    <span className="rounded bg-ink-900 px-1 py-0.5 font-mono text-[8px] text-vault-200">{line.account_code}</span>
-                    <span className="truncate text-[10.5px] font-semibold text-ink-800">
+                    <span className="rounded border border-ql-border bg-ql-surface-muted px-1.5 py-0.5 font-mono text-xs text-ql-ink">{line.account_code}</span>
+                    <span className="truncate text-xs font-semibold text-ql-ink">
                       {isBn ? line.account_name_bn : line.account_name_en}
                     </span>
                   </p>
-                  <p className="mt-0.5 truncate text-[8.5px] text-ink-400">
+                  <p className="mt-0.5 truncate text-xs text-ql-ink-muted">
                     {isBn ? line.account_name_en : line.account_name_bn}
                   </p>
-                  {line.memo ? <p className="mt-0.5 line-clamp-2 text-[8.5px] italic text-ink-400">{line.memo}</p> : null}
-                  {line.party_name ? <p className="mt-0.5 text-[8.5px] text-vault-600">👤 {line.party_name}</p> : null}
+                  {line.memo ? <p className="mt-0.5 line-clamp-2 text-xs italic text-ql-ink-subtle">{line.memo}</p> : null}
+                  {line.party_name ? (
+                    <p className="mt-0.5 flex items-center gap-1 text-xs text-ql-brand">
+                      <User size={12} className="shrink-0" />
+                      <span>{line.party_name}</span>
+                    </p>
+                  ) : null}
                 </div>
-                <span className="font-money shrink-0 text-[10px] font-semibold text-ink-900">
+                <span className="font-money shrink-0 text-xs font-semibold text-ql-ink">
                   {money(tone === 'debit' ? line.debit_poisha : line.credit_poisha, { symbol: false })}
                 </span>
               </div>
@@ -688,7 +744,7 @@ function TAccountSide({
           ))
         )}
       </div>
-      <div className="flex items-center justify-between border-t border-line bg-surface-2 px-3 py-1.5 text-[9.5px] font-semibold text-ink-700">
+      <div className="flex items-center justify-between border-t border-ql-border bg-ql-surface-muted px-3 py-1.5 text-xs font-semibold text-ql-ink">
         <span>{isBn ? 'মোট' : 'Total'}</span>
         <span className="font-money">{money(total, { symbol: false })}</span>
       </div>
@@ -712,18 +768,18 @@ function VoucherCard({
   const L = (en: string, bn: string): string => (isBn ? bn : en);
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-white px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface px-4 py-2.5">
         <div>
-          <p className="text-[8.5px] font-semibold uppercase tracking-[0.2em] text-ink-400">Journal voucher</p>
-          <p className="font-mono text-[12px] font-semibold text-ink-900">{journal.journal_number}</p>
+          <p className="text-xs font-medium text-ql-ink-muted">Journal voucher</p>
+          <p className="font-mono text-[13px] font-semibold text-ql-ink">{journal.journal_number}</p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[9px] text-ink-400">{journal.document_date}</span>
-          <span className={`rounded-full px-2 py-0.5 text-[8px] font-bold uppercase ${journal.book_type === 'STATUTORY_BD' ? 'bg-vault-100 text-vault-800' : 'bg-indigo-100 text-indigo-700'}`}>
+          <span className="font-mono text-xs text-ql-ink-muted">{journal.document_date}</span>
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${journal.book_type === 'STATUTORY_BD' ? 'bg-ql-brand-soft text-ql-brand' : 'bg-ql-info-soft text-ql-info'}`}>
             {journal.book_type}
           </span>
-          <button type="button" onClick={onFlip} className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2 py-1 text-[9.5px] font-semibold text-ink-600 hover:border-vault-300">
-            <ArrowLeftRight size={11} /> {L('See T-account', 'টি-হিসাব দেখুন')}
+          <button type="button" onClick={onFlip} className="inline-flex items-center gap-1 rounded-lg border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-xs font-semibold text-ql-ink transition hover:border-ql-border-strong">
+            <ArrowLeftRight size={12} /> {L('See T-account', 'টি-হিসাব দেখুন')}
           </button>
         </div>
       </div>
@@ -732,7 +788,7 @@ function VoucherCard({
           <thead>
             <tr>
               <th className="w-8">#</th>
-              <th className="w-20">{L('Code', 'কোড')}</th>
+              <th className="w-24">{L('Code', 'কোড')}</th>
               <th>{L('Account', 'হিসাব')}</th>
               <th className="w-28 text-right">{L('Debit', 'ডেবিট')}</th>
               <th className="w-28 text-right">{L('Credit', 'ক্রেডিট')}</th>
@@ -741,28 +797,28 @@ function VoucherCard({
           <tbody>
             {journal.lines.map((line) => (
               <tr key={line.id}>
-                <td className="font-mono text-[9px] text-ink-400">{line.line_no}</td>
-                <td className="font-mono text-[9.5px] text-ink-600">{line.account_code}</td>
+                <td className="font-mono text-xs text-ql-ink-muted">{line.line_no}</td>
+                <td className="font-mono text-xs text-ql-ink-muted">{line.account_code}</td>
                 <td>
-                  <p className="text-[10.5px] font-semibold text-ink-800">{isBn ? line.account_name_bn : line.account_name_en}</p>
-                  <p className="text-[8.5px] text-ink-400">{isBn ? line.account_name_en : line.account_name_bn}</p>
-                  {line.memo ? <p className="mt-0.5 text-[8.5px] italic text-ink-400">{line.memo}</p> : null}
+                  <p className="text-xs font-semibold text-ql-ink">{isBn ? line.account_name_bn : line.account_name_en}</p>
+                  <p className="text-xs text-ql-ink-muted">{isBn ? line.account_name_en : line.account_name_bn}</p>
+                  {line.memo ? <p className="mt-0.5 text-xs italic text-ql-ink-subtle">{line.memo}</p> : null}
                 </td>
-                <td className="font-money text-right text-[10px] text-ink-900">{line.debit_poisha > 0n ? money(line.debit_poisha, { symbol: false }) : '—'}</td>
-                <td className="font-money text-right text-[10px] text-ink-900">{line.credit_poisha > 0n ? money(line.credit_poisha, { symbol: false }) : '—'}</td>
+                <td className="font-money text-right text-xs text-ql-ink">{line.debit_poisha > 0n ? money(line.debit_poisha, { symbol: false }) : '—'}</td>
+                <td className="font-money text-right text-xs text-ql-ink">{line.credit_poisha > 0n ? money(line.credit_poisha, { symbol: false }) : '—'}</td>
               </tr>
             ))}
           </tbody>
           <tfoot>
-            <tr className="bg-vault-50">
-              <td colSpan={3} className="px-3 py-2 text-right text-[9px] font-bold uppercase tracking-[0.12em] text-vault-800">{L('Totals', 'মোট')}</td>
-              <td className="font-money px-3 py-2 text-right text-[10px] font-semibold text-vault-900">{money(totals.debit, { symbol: false })}</td>
-              <td className="font-money px-3 py-2 text-right text-[10px] font-semibold text-vault-900">{money(totals.credit, { symbol: false })}</td>
+            <tr className="bg-ql-brand-soft">
+              <td colSpan={3} className="px-3 py-2 text-right text-xs font-semibold text-ql-brand">{L('Totals', 'মোট')}</td>
+              <td className="font-money px-3 py-2 text-right text-xs font-semibold text-ql-ink">{money(totals.debit, { symbol: false })}</td>
+              <td className="font-money px-3 py-2 text-right text-xs font-semibold text-ql-ink">{money(totals.credit, { symbol: false })}</td>
             </tr>
           </tfoot>
         </table>
       </div>
-      <div className="border-t border-line bg-surface-2 px-4 py-2 text-[9.5px] text-ink-500">
+      <div className="border-t border-ql-border bg-ql-surface-muted px-4 py-2 text-xs text-ql-ink-muted">
         {isBn ? journal.narration_bn : journal.narration_en}
       </div>
     </div>
@@ -786,8 +842,8 @@ function ViewButton({ active, onClick, children }: { active: boolean; onClick: (
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
-        active ? 'border-vault-700 bg-vault-700 text-white' : 'border-ink-200 bg-white text-ink-600 hover:border-vault-300'
+      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+        active ? 'border-ql-brand bg-ql-brand text-ql-brand-ink' : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:border-ql-border-strong hover:text-ql-ink'
       }`}
     >
       {children}
@@ -798,16 +854,16 @@ function ViewButton({ active, onClick, children }: { active: boolean; onClick: (
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-ink-400">{label}</p>
-      <p className="truncate text-[10px] text-ink-800" title={value}>{value || '—'}</p>
+      <p className="text-xs font-medium text-ql-ink-subtle">{label}</p>
+      <p className="truncate text-xs font-medium text-ql-ink" title={value}>{value || '—'}</p>
     </div>
   );
 }
 
 function ChainBadge({ valid, checked, isBn }: { valid: boolean; checked: number; isBn: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-semibold ring-1 ring-inset ${valid ? 'bg-emerald-400/20 text-emerald-100 ring-emerald-300/40' : 'bg-rose-500/20 text-rose-100 ring-rose-300/40'}`}>
-      {valid ? <ShieldCheck size={9} /> : <TriangleAlert size={9} />}
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${valid ? 'border-ql-success/25 bg-ql-success-soft text-ql-success' : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'}`}>
+      {valid ? <ShieldCheck size={12} /> : <TriangleAlert size={12} />}
       {valid ? (isBn ? `হ্যাশ যাচাই · ${checked}` : `Hash verified · ${checked}`) : isBn ? 'হ্যাশ ব্যাঘাত' : 'Hash break'}
     </span>
   );
@@ -815,29 +871,29 @@ function ChainBadge({ valid, checked, isBn }: { valid: boolean; checked: number;
 
 function ChainLink({ label, value, icon, mono = false }: { label: string; value: string; icon: ReactNode; mono?: boolean }) {
   return (
-    <div className="flex items-start gap-2 rounded-xl border border-line bg-surface p-2.5">
-      <span className="mt-0.5 shrink-0 text-ink-400">{icon}</span>
+    <div className="flex items-start gap-2 rounded-xl border border-ql-border bg-ql-surface p-2.5">
+      <span className="mt-0.5 shrink-0 text-ql-ink-muted">{icon}</span>
       <div className="min-w-0">
-        <p className="text-[8.5px] font-semibold uppercase tracking-[0.12em] text-ink-400">{label}</p>
-        <p className={`truncate text-[10.5px] text-ink-800 ${mono ? 'font-mono' : ''}`} title={value}>{value || '—'}</p>
+        <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+        <p className={`truncate text-xs font-medium text-ql-ink ${mono ? 'font-mono' : ''}`} title={value}>{value || '—'}</p>
       </div>
     </div>
   );
 }
 
-function HashBlock({ label, value, accent = false, copyLabel }: { label: string; value: string; accent?: boolean; copyLabel: string }) {
+function HashBlock({ label, value, accent = false, copyLabel, copiedLabel = 'Copied' }: { label: string; value: string; accent?: boolean; copyLabel: string; copiedLabel?: string }) {
   return (
-    <div className={`rounded-xl border p-3 ${accent ? 'border-vault-900 bg-vault-950' : 'border-line bg-surface'}`}>
+    <div className={`rounded-xl border p-3 ${accent ? 'border-ql-brand/25 bg-ql-brand-soft' : 'border-ql-border bg-ql-surface'}`}>
       <div className="flex items-center justify-between gap-2">
-        <p className={`text-[8.5px] font-semibold uppercase tracking-[0.16em] ${accent ? 'text-vault-300' : 'text-ink-400'}`}>{label}</p>
-        <CopyButton value={value} label={copyLabel} dark={accent} />
+        <p className={`text-xs font-semibold ${accent ? 'text-ql-brand' : 'text-ql-ink-muted'}`}>{label}</p>
+        <CopyButton value={value} label={copyLabel} copiedLabel={copiedLabel} accent={accent} />
       </div>
-      <p className={`mt-1 break-all font-mono text-[9px] leading-relaxed ${accent ? 'text-vault-200' : 'text-ink-600'}`}>{value || '—'}</p>
+      <p className="mt-1 break-all font-mono text-xs leading-relaxed text-ql-ink">{value || '—'}</p>
     </div>
   );
 }
 
-function CopyButton({ value, label, dark = false }: { value: string; label: string; dark?: boolean }) {
+function CopyButton({ value, label, copiedLabel = 'Copied', accent = false }: { value: string; label: string; copiedLabel?: string; accent?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
   useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
@@ -855,11 +911,11 @@ function CopyButton({ value, label, dark = false }: { value: string; label: stri
     <button
       type="button"
       onClick={copy}
-      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[8.5px] font-semibold transition ${dark ? 'bg-white/10 text-vault-200 hover:bg-white/20' : 'bg-ink-100 text-ink-600 hover:bg-ink-200'}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold transition ${accent ? 'border-ql-brand/25 bg-ql-surface text-ql-brand hover:border-ql-brand/50' : 'border-ql-border bg-ql-surface-muted text-ql-ink-muted hover:text-ql-ink'}`}
       title={label}
     >
-      {copied ? <Check size={9} /> : <Copy size={9} />}
-      {copied ? '✓' : label}
+      {copied ? <Check size={12} /> : <Copy size={12} />}
+      {copied ? copiedLabel : label}
     </button>
   );
 }

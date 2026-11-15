@@ -4,7 +4,7 @@
 // items with live stock valuation. This file only renders the forms — every mutation is permission
 // checked again inside VaultContext (`MANAGE_MASTERS_AND_COA`) before it touches the vault.
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -290,15 +290,15 @@ function Field({
     <label className={`block ${className}`}>
       <span className="ql-label">{label}</span>
       {children}
-      {hint ? <span className="mt-1 block text-[9px] leading-snug text-ink-400">{hint}</span> : null}
+      {hint ? <span className="mt-1 block text-xs leading-snug text-ql-ink-muted">{hint}</span> : null}
     </label>
   );
 }
 
 function ErrorBanner({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[11px] leading-relaxed text-rose-700 dark:text-rose-300">
-      <CircleAlert size={13} className="mt-0.5 shrink-0" />
+    <div className="flex items-start gap-2 rounded-xl border border-ql-danger/25 bg-ql-danger-soft px-3 py-2 text-xs leading-relaxed text-ql-danger">
+      <CircleAlert size={14} className="mt-0.5 shrink-0" />
       <span>{message}</span>
     </div>
   );
@@ -319,19 +319,19 @@ function SummaryCard({
 }) {
   const toneClass =
     tone === 'emerald'
-      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+      ? 'bg-ql-success-soft text-ql-success'
       : tone === 'gold'
-        ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-        : 'bg-ink-100 text-ink-600 dark:bg-white/[0.06] dark:text-ink-300';
+        ? 'bg-ql-warning-soft text-ql-warning'
+        : 'bg-ql-surface-muted text-ql-ink-muted';
   return (
     <div className="ql-card flex items-center gap-3 px-3.5 py-3">
       <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${toneClass}`}>
         <Icon size={16} />
       </span>
       <div className="min-w-0">
-        <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-ink-400">{label}</p>
-        <p className="mt-0.5 truncate text-[16px] font-semibold leading-none text-ink-900">{value}</p>
-        <p className="mt-1 truncate text-[9.5px] text-ink-400">{note}</p>
+        <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+        <p className="mt-0.5 truncate text-base font-semibold leading-none text-ql-ink">{value}</p>
+        <p className="mt-1 truncate text-xs text-ql-ink-subtle">{note}</p>
       </div>
     </div>
   );
@@ -344,6 +344,8 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
   const isBn = locale === 'bn-BD';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const [tab, setTab] = useState<MasterDataTab>(initialTab);
   const [query, setQuery] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -385,15 +387,59 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
-    };
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    const focusFirst = () => {
+      const root = dialogRef.current;
+      if (!root) return;
+      const first = root.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (first ?? root).focus();
+    };
+    const frame = window.requestAnimationFrame(focusFirst);
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = dialogRef.current;
+      if (!root) return;
+      const focusable = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !root.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !root.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener('keydown', onKeyDown);
+
     return () => {
+      window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
     };
   }, [open, onClose]);
 
@@ -633,15 +679,17 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
     <AnimatePresence>
       {open ? (
         <motion.div
+          ref={dialogRef}
+          tabIndex={-1}
           key="master-data-modal"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-ink-950/60 p-3 backdrop-blur-sm sm:p-6"
+          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/50 p-3 outline-none sm:p-6"
           role="dialog"
           aria-modal="true"
-          aria-label={L('Master data', 'মাস্টার ডেটা')}
+          aria-labelledby={titleId}
           onClick={(event) => {
             if (event.target === event.currentTarget) onClose();
           }}
@@ -651,46 +699,42 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.99 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-line bg-canvas shadow-panel"
+            className="my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-ql-border bg-ql-paper shadow-ql-popover"
             onClick={(event) => event.stopPropagation()}
           >
-            <header className="relative shrink-0 overflow-hidden bg-gradient-to-r from-vault-950 via-vault-900 to-vault-800 px-5 py-4 text-white sm:px-6">
-              <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-gold-400/10 blur-3xl" />
-              <div className="relative flex items-start justify-between gap-3">
+            <header className="shrink-0 border-b border-ql-border bg-ql-surface px-5 py-4 text-ql-ink sm:px-6">
+              <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/10 text-gold-300 ring-1 ring-white/15">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-ql-brand/20 bg-ql-brand-soft text-ql-brand">
                     <Database size={20} strokeWidth={1.8} />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[9.5px] font-semibold uppercase tracking-[0.24em] text-vault-200">
-                      {L('Master data · COA · parties · inventory', 'মাস্টার ডেটা · সিওএ · পক্ষ · মজুদ')}
-                    </p>
-                    <h2 className="mt-0.5 text-[15px] font-semibold tracking-tight">
+                    <h2 id={titleId} className="text-base font-semibold tracking-tight text-ql-ink">
                       {L('Master Data Workbench', 'মাস্টার ডেটা ওয়ার্কবেঞ্চ')}
                     </h2>
-                    <p className="mt-0.5 truncate text-[11px] text-vault-200/90">
+                    <p className="mt-0.5 truncate text-xs text-ql-ink-muted">
                       {L(
-                        `${accounts.length} GL accounts · ${parties.length} parties · ${items.length} items`,
-                        `${accounts.length} জিএল হিসাব · ${parties.length} পক্ষ · ${items.length} আইটেম`,
+                        `COA, parties & inventory · ${accounts.length} GL accounts · ${parties.length} parties · ${items.length} items`,
+                        `সিওএ, পক্ষ ও মজুদ · ${accounts.length} জিএল হিসাব · ${parties.length} পক্ষ · ${items.length} আইটেম`,
                       )}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span
-                    className={`hidden items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ring-1 ring-inset sm:inline-flex ${
+                    className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold sm:inline-flex ${
                       canManage
-                        ? 'bg-emerald-400/20 text-emerald-100 ring-emerald-300/40'
-                        : 'bg-rose-500/20 text-rose-100 ring-rose-300/40'
+                        ? 'border-ql-success/25 bg-ql-success-soft text-ql-success'
+                        : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'
                     }`}
                   >
-                    <ShieldCheck size={9} />
+                    <ShieldCheck size={12} />
                     {canManage ? L('Manage access', 'ব্যবস্থাপনা অনুমতি') : L('Read-only', 'শুধুমাত্র পাঠযোগ্য')}
                   </span>
                   <button
                     type="button"
                     onClick={onClose}
-                    className="shrink-0 rounded-xl bg-white/10 p-1.5 text-vault-100 ring-1 ring-white/15 transition hover:bg-white/20"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-ql-border bg-ql-surface-muted text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink sm:h-9 sm:w-9"
                     aria-label={L('Close master data', 'মাস্টার ডেটা বন্ধ করুন')}
                   >
                     <X size={16} />
@@ -699,7 +743,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
               </div>
             </header>
 
-            <div className="shrink-0 border-b border-line bg-surface px-4 py-2 sm:px-5">
+            <div className="shrink-0 border-b border-ql-border bg-ql-surface px-4 py-2 sm:px-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="ql-seg flex-wrap" role="tablist" aria-label={L('Master data sections', 'মাস্টার ডেটা বিভাগ')}>
                   {tabs.map((entry) => {
@@ -712,19 +756,19 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         aria-selected={tab === entry.id}
                         data-active={tab === entry.id}
                         onClick={() => selectTab(entry.id)}
-                        className="ql-seg-item inline-flex items-center gap-1.5 !text-[10.5px]"
+                        className="ql-seg-item inline-flex items-center gap-1.5"
                       >
-                        <Icon size={11} />
+                        <Icon size={13} />
                         <span className="hidden sm:inline">{L(entry.label_en, entry.label_bn)}</span>
                         <span className="sm:hidden">{L(entry.label_en.split(' ')[0], entry.label_bn.split(' ')[0])}</span>
-                        <span className="rounded-full bg-ink-900/5 px-1.5 py-px font-mono text-[8.5px] tabular-nums dark:bg-white/10">
+                        <span className="rounded-full bg-ql-surface-muted px-2 py-0.5 font-mono text-xs tabular-nums text-ql-ink-muted">
                           {entry.count}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                <span className="hidden text-[9.5px] text-ink-400 lg:inline">
+                <span className="hidden text-xs text-ql-ink-muted lg:inline">
                   {L('Requires MANAGE_MASTERS_AND_COA permission', 'MANAGE_MASTERS_AND_COA অনুমতি প্রয়োজন')}
                 </span>
               </div>
@@ -732,8 +776,8 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
               {!canManage ? (
-                <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
-                  <ShieldCheck size={13} className="mt-0.5 shrink-0" />
+                <div className="mb-3 flex items-start gap-2 rounded-xl border border-ql-warning/25 bg-ql-warning-soft px-3 py-2 text-xs leading-relaxed text-ql-warning">
+                  <ShieldCheck size={14} className="mt-0.5 shrink-0" />
                   <span>
                     {L(
                       'Read-only master data. An ADMIN, CONTROLLER or ACCOUNTANT can create and edit these records.',
@@ -746,23 +790,23 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
               {tab === 'accounts' ? (
                 <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
                   <section className="ql-card overflow-hidden">
-                    <div className="border-b border-line/80 bg-surface-2 px-4 py-2.5">
-                      <p className="ql-kicker">{L('Chart of accounts', 'হিসাবের চার্ট')}</p>
-                      <p className="mt-1 text-[10px] text-ink-500">
+                    <div className="border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
+                      <h3 className="text-[13px] font-semibold text-ql-ink">{L('Chart of accounts', 'হিসাবের চার্ট')}</h3>
+                      <p className="mt-0.5 text-xs text-ql-ink-muted">
                         {L(
                           `${filteredAccounts.length} of ${accounts.length} accounts`,
                           `${accounts.length}-এর মধ্যে ${filteredAccounts.length}টি হিসাব`,
                         )}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 border-b border-line/70 px-3 py-2">
+                    <div className="flex items-center gap-2 border-b border-ql-border px-3 py-2">
                       <div className="relative min-w-0 flex-1">
-                        <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+                        <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ql-ink-muted" />
                         <input
                           value={query}
                           onChange={(event) => setQuery(event.target.value)}
                           placeholder={L('Search code or name…', 'কোড বা নাম খুঁজুন…')}
-                          className="ql-input !py-1.5 !pl-8 !text-[11px]"
+                          className="ql-input !py-1.5 !pl-8 !text-xs"
                           aria-label={L('Search accounts', 'হিসাব খুঁজুন')}
                         />
                       </div>
@@ -770,9 +814,9 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         type="button"
                         onClick={resetAccount}
                         disabled={!canManage}
-                        className="ql-btn ql-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[10.5px]"
+                        className="ql-btn ql-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs"
                       >
-                        <Plus size={12} /> {L('New', 'নতুন')}
+                        <Plus size={13} /> {L('New', 'নতুন')}
                       </button>
                     </div>
                     <div className="max-h-[430px] overflow-y-auto">
@@ -788,22 +832,22 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         </thead>
                         <tbody>
                           {filteredAccounts.map((account) => (
-                            <tr key={account.code} className={editingAccount === account.code ? 'bg-emerald-500/[0.06]' : ''}>
-                              <td className="font-mono text-[11px] font-semibold text-ink-800">{account.code}</td>
+                            <tr key={account.code} className={editingAccount === account.code ? 'bg-ql-success-soft/60' : ''}>
+                              <td className="font-mono text-xs font-semibold text-ql-ink">{account.code}</td>
                               <td>
-                                <span className="block text-[11.5px] font-semibold text-ink-800">
+                                <span className="block text-[13px] font-semibold text-ql-ink">
                                   {isBn ? account.name_bn : account.name_en}
                                 </span>
-                                <span className="block text-[9px] text-ink-400">
+                                <span className="block text-xs text-ql-ink-muted">
                                   {SUB_CATEGORY_LABELS[account.sub_category][0]} · {account.is_active ? L('active', 'সক্রিয়') : L('inactive', 'নিষ্ক্রিয়')}
                                 </span>
                               </td>
                               <td>
-                                <span className="ql-badge ql-badge-neutral !px-2 !py-0.5 !text-[9px]">
+                                <span className="ql-badge ql-badge-neutral">
                                   {L(...ACCOUNT_TYPE_LABELS[account.account_type])}
                                 </span>
                               </td>
-                              <td className="text-right font-mono text-[10px] tabular-nums text-ink-600">
+                              <td className="text-right font-mono text-xs tabular-nums text-ql-ink-muted">
                                 {account.opening_debit_poisha > 0n
                                   ? `Dr ${money(account.opening_debit_poisha)}`
                                   : account.opening_credit_poisha > 0n
@@ -815,17 +859,17 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                   type="button"
                                   onClick={() => editAccount(account)}
                                   disabled={!canManage}
-                                  className="rounded-lg p-1 text-ink-400 transition hover:bg-ink-100 hover:text-ink-800 disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                                  className="rounded-lg p-1.5 text-ql-ink-muted transition hover:bg-ql-surface-muted hover:text-ql-ink disabled:opacity-40"
                                   aria-label={L(`Edit account ${account.code}`, `হিসাব ${account.code} সম্পাদনা`)}
                                 >
-                                  <Pencil size={11} />
+                                  <Pencil size={13} />
                                 </button>
                               </td>
                             </tr>
                           ))}
                           {filteredAccounts.length === 0 ? (
                             <tr>
-                              <td colSpan={5} className="py-8 text-center text-[11px] text-ink-400">
+                              <td colSpan={5} className="py-8 text-center text-xs text-ql-ink-muted">
                                 {L('No account matches that search.', 'সেই খোঁজে কোনো হিসাব নেই।')}
                               </td>
                             </tr>
@@ -836,12 +880,12 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                   </section>
 
                   <section className="ql-card overflow-hidden">
-                    <div className="flex items-start justify-between gap-2 border-b border-line/80 bg-surface-2 px-4 py-2.5">
+                    <div className="flex items-start justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
                       <div>
-                        <p className="ql-kicker">
+                        <h3 className="text-[13px] font-semibold text-ql-ink">
                           {editingAccount ? L('Edit GL account', 'জিএল হিসাব সম্পাদনা') : L('New GL account', 'নতুন জিএল হিসাব')}
-                        </p>
-                        <p className="mt-1 text-[10px] text-ink-500">
+                        </h3>
+                        <p className="mt-0.5 text-xs text-ql-ink-muted">
                           {editingAccount
                             ? L(`Updating ${editingAccount}`, `${editingAccount} হালনাগাদ`)
                             : L('Add a code to the statutory chart', 'সংবিধিবদ্ধ চার্টে কোড যোগ করুন')}
@@ -851,7 +895,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         <button
                           type="button"
                           onClick={resetAccount}
-                          className="rounded-lg px-2 py-1 text-[10px] font-semibold text-ink-500 transition hover:bg-ink-100 hover:text-ink-800 dark:hover:bg-white/[0.06]"
+                          className="rounded-lg px-2.5 py-1 text-xs font-semibold text-ql-ink-muted transition hover:bg-ql-surface hover:text-ql-ink"
                         >
                           {L('Cancel', 'বাতিল')}
                         </button>
@@ -949,21 +993,21 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                           />
                         </Field>
                       </div>
-                      <label className="flex items-center gap-2 rounded-xl border border-line/70 bg-surface-2/50 px-2.5 py-2 text-[11px] text-ink-600">
+                      <label className="flex items-center gap-2 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2 text-xs text-ql-ink">
                         <input
                           type="checkbox"
                           checked={accountForm.is_active}
                           onChange={(event) => setAccountForm((form) => ({ ...form, is_active: event.target.checked }))}
-                          className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+                          className="h-4 w-4 rounded border-ql-border accent-ql-brand"
                         />
                         {L('Active — available for posting', 'সক্রিয় — পোস্টিংয়ের জন্য উপলব্ধ')}
                       </label>
                       {formError ? <ErrorBanner message={formError} /> : null}
-                      <button type="button" onClick={submitAccount} disabled={!canManage} className="ql-btn ql-btn-primary w-full !py-2 !text-[12px]">
-                        <Save size={13} />
+                      <button type="button" onClick={submitAccount} disabled={!canManage} className="ql-btn ql-btn-primary w-full !py-2 !text-xs">
+                        <Save size={14} />
                         {editingAccount ? L('Update account', 'হিসাব হালনাগাদ') : L('Create account', 'হিসাব তৈরি')}
                       </button>
-                      <p className="text-center text-[9px] leading-relaxed text-ink-400">
+                      <p className="text-center text-xs leading-relaxed text-ql-ink-muted">
                         {L(
                           'New accounts become immediately available to the posting engine.',
                           'নতুন হিসাব সঙ্গে সঙ্গে পোস্টিং ইঞ্জিনে উপলব্ধ হয়।',
@@ -977,23 +1021,23 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
               {tab === 'parties' ? (
                 <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
                   <section className="ql-card overflow-hidden">
-                    <div className="border-b border-line/80 bg-surface-2 px-4 py-2.5">
-                      <p className="ql-kicker">{L('Customers & suppliers', 'গ্রাহক ও সরবরাহকারী')}</p>
-                      <p className="mt-1 text-[10px] text-ink-500">
+                    <div className="border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
+                      <h3 className="text-[13px] font-semibold text-ql-ink">{L('Customers & suppliers', 'গ্রাহক ও সরবরাহকারী')}</h3>
+                      <p className="mt-0.5 text-xs text-ql-ink-muted">
                         {L(
                           `${filteredParties.length} of ${parties.length} parties · BIN 13 digits · e-TIN 12 digits`,
                           `${parties.length}-এর মধ্যে ${filteredParties.length}টি পক্ষ · বিআইএন ১৩ সংখ্যা · ই-টিআইএন ১২ সংখ্যা`,
                         )}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 border-b border-line/70 px-3 py-2">
+                    <div className="flex items-center gap-2 border-b border-ql-border px-3 py-2">
                       <div className="relative min-w-0 flex-1">
-                        <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+                        <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ql-ink-muted" />
                         <input
                           value={query}
                           onChange={(event) => setQuery(event.target.value)}
                           placeholder={L('Search name, code, BIN or e-TIN…', 'নাম, কোড, বিআইএন বা ই-টিআইএন খুঁজুন…')}
-                          className="ql-input !py-1.5 !pl-8 !text-[11px]"
+                          className="ql-input !py-1.5 !pl-8 !text-xs"
                           aria-label={L('Search parties', 'পক্ষ খুঁজুন')}
                         />
                       </div>
@@ -1001,9 +1045,9 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         type="button"
                         onClick={resetParty}
                         disabled={!canManage}
-                        className="ql-btn ql-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[10.5px]"
+                        className="ql-btn ql-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs"
                       >
-                        <Plus size={12} /> {L('New', 'নতুন')}
+                        <Plus size={13} /> {L('New', 'নতুন')}
                       </button>
                     </div>
                     <div className="max-h-[430px] overflow-y-auto">
@@ -1018,40 +1062,40 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         </thead>
                         <tbody>
                           {filteredParties.map((party) => (
-                            <tr key={party.id} className={editingParty === party.id ? 'bg-emerald-500/[0.06]' : ''}>
+                            <tr key={party.id} className={editingParty === party.id ? 'bg-ql-success-soft/60' : ''}>
                               <td>
-                                <span className="block text-[11.5px] font-semibold text-ink-800">
+                                <span className="block text-[13px] font-semibold text-ql-ink">
                                   {isBn ? party.name_bn : party.name_en}
                                 </span>
-                                <span className="block font-mono text-[9px] text-ink-400">
+                                <span className="block font-mono text-xs text-ql-ink-muted">
                                   {party.code} · {party.mobile || L('no mobile', 'মোবাইল নেই')}
                                 </span>
                               </td>
                               <td>
-                                <span className="ql-badge ql-badge-neutral !px-2 !py-0.5 !text-[9px]">
+                                <span className="ql-badge ql-badge-neutral">
                                   {L(...PARTY_TYPE_LABELS[party.type])}
                                 </span>
                               </td>
                               <td>
-                                <span className="block font-mono text-[9.5px] text-ink-600">{party.bin || 'BIN —'}</span>
-                                <span className="block font-mono text-[9.5px] text-ink-400">{party.tin || 'TIN —'}</span>
+                                <span className="block font-mono text-xs text-ql-ink">{party.bin || 'BIN —'}</span>
+                                <span className="block font-mono text-xs text-ql-ink-muted">{party.tin || 'TIN —'}</span>
                               </td>
                               <td className="text-right">
                                 <button
                                   type="button"
                                   onClick={() => editParty(party)}
                                   disabled={!canManage}
-                                  className="rounded-lg p-1 text-ink-400 transition hover:bg-ink-100 hover:text-ink-800 disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                                  className="rounded-lg p-1.5 text-ql-ink-muted transition hover:bg-ql-surface-muted hover:text-ql-ink disabled:opacity-40"
                                   aria-label={L(`Edit ${party.name_en}`, `${party.name_en} সম্পাদনা`)}
                                 >
-                                  <Pencil size={11} />
+                                  <Pencil size={13} />
                                 </button>
                               </td>
                             </tr>
                           ))}
                           {filteredParties.length === 0 ? (
                             <tr>
-                              <td colSpan={4} className="py-8 text-center text-[11px] text-ink-400">
+                              <td colSpan={4} className="py-8 text-center text-xs text-ql-ink-muted">
                                 {L('No party matches that search.', 'সেই খোঁজে কোনো পক্ষ নেই।')}
                               </td>
                             </tr>
@@ -1062,12 +1106,12 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                   </section>
 
                   <section className="ql-card overflow-hidden">
-                    <div className="flex items-start justify-between gap-2 border-b border-line/80 bg-surface-2 px-4 py-2.5">
+                    <div className="flex items-start justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
                       <div>
-                        <p className="ql-kicker">
+                        <h3 className="text-[13px] font-semibold text-ql-ink">
                           {editingParty ? L('Edit party', 'পক্ষ সম্পাদনা') : L('New customer or supplier', 'নতুন গ্রাহক বা সরবরাহকারী')}
-                        </p>
-                        <p className="mt-1 text-[10px] text-ink-500">
+                        </h3>
+                        <p className="mt-0.5 text-xs text-ql-ink-muted">
                           {editingParty
                             ? L('Keep BIN and e-TIN aligned with NBR records', 'এনবিআর রেকর্ডের সঙ্গে বিআইএন ও ই-টিআইএন মিলিয়ে রাখুন')
                             : L('Capture statutory identity once', 'সংবিধিবদ্ধ পরিচয় একবারই লিপিবদ্ধ করুন')}
@@ -1077,7 +1121,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         <button
                           type="button"
                           onClick={resetParty}
-                          className="rounded-lg px-2 py-1 text-[10px] font-semibold text-ink-500 transition hover:bg-ink-100 hover:text-ink-800 dark:hover:bg-white/[0.06]"
+                          className="rounded-lg px-2.5 py-1 text-xs font-semibold text-ql-ink-muted transition hover:bg-ql-surface hover:text-ql-ink"
                         >
                           {L('Cancel', 'বাতিল')}
                         </button>
@@ -1194,43 +1238,43 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                           />
                         </Field>
                         <div className="flex flex-col justify-end gap-1.5 pb-1">
-                          <label className="flex items-center gap-2 text-[10.5px] text-ink-600">
+                          <label className="flex items-center gap-2 text-xs text-ql-ink">
                             <input
                               type="checkbox"
                               checked={partyForm.is_withholding_buyer}
                               onChange={(event) =>
                                 setPartyForm((form) => ({ ...form, is_withholding_buyer: event.target.checked }))
                               }
-                              className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+                              className="h-4 w-4 rounded border-ql-border accent-ql-brand"
                             />
                             {L('Withholding buyer (VDS)', 'কর্তনকারী ক্রেতা (ভিডিএস)')}
                           </label>
-                          <label className="flex items-center gap-2 text-[10.5px] text-ink-600">
+                          <label className="flex items-center gap-2 text-xs text-ql-ink">
                             <input
                               type="checkbox"
                               checked={partyForm.is_government}
                               onChange={(event) => setPartyForm((form) => ({ ...form, is_government: event.target.checked }))}
-                              className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+                              className="h-4 w-4 rounded border-ql-border accent-ql-brand"
                             />
                             {L('Government / bank entity', 'সরকারি / ব্যাংক প্রতিষ্ঠান')}
                           </label>
                         </div>
                       </div>
-                      <label className="flex items-center gap-2 rounded-xl border border-line/70 bg-surface-2/50 px-2.5 py-2 text-[11px] text-ink-600">
+                      <label className="flex items-center gap-2 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2 text-xs text-ql-ink">
                         <input
                           type="checkbox"
                           checked={partyForm.is_active}
                           onChange={(event) => setPartyForm((form) => ({ ...form, is_active: event.target.checked }))}
-                          className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+                          className="h-4 w-4 rounded border-ql-border accent-ql-brand"
                         />
                         {L('Active counterparty', 'সক্রিয় পক্ষ')}
                       </label>
                       {formError ? <ErrorBanner message={formError} /> : null}
-                      <button type="button" onClick={submitParty} disabled={!canManage} className="ql-btn ql-btn-primary w-full !py-2 !text-[12px]">
-                        <Save size={13} />
+                      <button type="button" onClick={submitParty} disabled={!canManage} className="ql-btn ql-btn-primary w-full !py-2 !text-xs">
+                        <Save size={14} />
                         {editingParty ? L('Update party', 'পক্ষ হালনাগাদ') : L('Create party', 'পক্ষ তৈরি')}
                       </button>
-                      <p className="text-center text-[9px] leading-relaxed text-ink-400">
+                      <p className="text-center text-xs leading-relaxed text-ql-ink-muted">
                         {L(
                           'A valid 13-digit BIN protects input-credit eligibility under s.46.',
                           'বৈধ ১৩-সংখ্যার বিআইএন ধারা ৪৬-এর ইনপুট ক্রেডিট যোগ্যতা রক্ষা করে।',
@@ -1269,23 +1313,23 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
 
                   <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
                     <section className="ql-card overflow-hidden">
-                      <div className="border-b border-line/80 bg-surface-2 px-4 py-2.5">
-                        <p className="ql-kicker">{L('Inventory items', 'মজুদ আইটেম')}</p>
-                        <p className="mt-1 text-[10px] text-ink-500">
+                      <div className="border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
+                        <h3 className="text-[13px] font-semibold text-ql-ink">{L('Inventory items', 'মজুদ আইটেম')}</h3>
+                        <p className="mt-0.5 text-xs text-ql-ink-muted">
                           {L(
                             `${filteredItems.length} of ${items.length} items · live qty_on_hand and unit_cost_poisha`,
                             `${items.length}-এর মধ্যে ${filteredItems.length}টি আইটেম · লাইভ qty_on_hand ও unit_cost_poisha`,
                           )}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 border-b border-line/70 px-3 py-2">
+                      <div className="flex items-center gap-2 border-b border-ql-border px-3 py-2">
                         <div className="relative min-w-0 flex-1">
-                          <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+                          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ql-ink-muted" />
                           <input
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             placeholder={L('Search SKU, HS code or item…', 'এসকেইউ, এইচএস কোড বা আইটেম খুঁজুন…')}
-                            className="ql-input !py-1.5 !pl-8 !text-[11px]"
+                            className="ql-input !py-1.5 !pl-8 !text-xs"
                             aria-label={L('Search items', 'আইটেম খুঁজুন')}
                           />
                         </div>
@@ -1293,9 +1337,9 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                           type="button"
                           onClick={resetItem}
                           disabled={!canManage}
-                          className="ql-btn ql-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[10.5px]"
+                          className="ql-btn ql-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs"
                         >
-                          <Plus size={12} /> {L('New', 'নতুন')}
+                          <Plus size={13} /> {L('New', 'নতুন')}
                         </button>
                       </div>
                       <div className="max-h-[430px] overflow-y-auto">
@@ -1316,31 +1360,31 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                               const qty = item.qty_on_hand ?? 0;
                               const low = stock && qty <= 10;
                               return (
-                                <tr key={item.id} className={editingItem === item.id ? 'bg-emerald-500/[0.06]' : ''}>
+                                <tr key={item.id} className={editingItem === item.id ? 'bg-ql-success-soft/60' : ''}>
                                   <td>
-                                    <span className="block text-[11.5px] font-semibold text-ink-800">
+                                    <span className="block text-[13px] font-semibold text-ql-ink">
                                       {isBn ? item.name_bn : item.name_en}
                                     </span>
-                                    <span className="block font-mono text-[9px] text-ink-400">
+                                    <span className="block font-mono text-xs text-ql-ink-muted">
                                       {item.sku} · {item.hs_code || L('no HS code', 'এইচএস কোড নেই')}
                                     </span>
                                   </td>
                                   <td>
                                     {stock ? (
-                                      <span className={`ql-badge !px-2 !py-0.5 !text-[9px] ${low ? 'ql-badge-danger' : 'ql-badge-success'}`}>
+                                      <span className={`ql-badge ${low ? 'ql-badge-danger' : 'ql-badge-success'}`}>
                                         {low ? L('Low', 'কম') : L('Stock', 'স্টক')}
                                       </span>
                                     ) : (
-                                      <span className="ql-badge ql-badge-neutral !px-2 !py-0.5 !text-[9px]">{L('Service', 'সেবা')}</span>
+                                      <span className="ql-badge ql-badge-neutral">{L('Service', 'সেবা')}</span>
                                     )}
                                   </td>
-                                  <td className="text-right font-mono text-[10px] tabular-nums text-ink-700">
+                                  <td className="text-right font-mono text-xs tabular-nums text-ql-ink">
                                     {stock ? formatQty(qty) : '—'}
                                   </td>
-                                  <td className="text-right font-mono text-[10px] tabular-nums text-ink-600">
+                                  <td className="text-right font-mono text-xs tabular-nums text-ql-ink-muted">
                                     {stock && item.unit_cost_poisha !== undefined ? money(item.unit_cost_poisha) : '—'}
                                   </td>
-                                  <td className="text-right font-mono text-[10px] tabular-nums text-ink-800">
+                                  <td className="text-right font-mono text-xs tabular-nums text-ql-ink">
                                     {stock ? money(stockValuePoisha(qty, item.unit_cost_poisha)) : '—'}
                                   </td>
                                   <td className="text-right">
@@ -1348,10 +1392,10 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                       type="button"
                                       onClick={() => editItem(item)}
                                       disabled={!canManage}
-                                      className="rounded-lg p-1 text-ink-400 transition hover:bg-ink-100 hover:text-ink-800 disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                                      className="rounded-lg p-1.5 text-ql-ink-muted transition hover:bg-ql-surface-muted hover:text-ql-ink disabled:opacity-40"
                                       aria-label={L(`Edit ${item.name_en}`, `${item.name_en} সম্পাদনা`)}
                                     >
-                                      <Pencil size={11} />
+                                      <Pencil size={13} />
                                     </button>
                                   </td>
                                 </tr>
@@ -1359,7 +1403,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                             })}
                             {filteredItems.length === 0 ? (
                               <tr>
-                                <td colSpan={6} className="py-8 text-center text-[11px] text-ink-400">
+                                <td colSpan={6} className="py-8 text-center text-xs text-ql-ink-muted">
                                   {L('No item matches that search.', 'সেই খোঁজে কোনো আইটেম নেই।')}
                                 </td>
                               </tr>
@@ -1370,12 +1414,12 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                     </section>
 
                     <section className="ql-card overflow-hidden">
-                      <div className="flex items-start justify-between gap-2 border-b border-line/80 bg-surface-2 px-4 py-2.5">
+                      <div className="flex items-start justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-4 py-2.5">
                         <div>
-                          <p className="ql-kicker">
+                          <h3 className="text-[13px] font-semibold text-ql-ink">
                             {editingItem ? L('Edit inventory item', 'মজুদ আইটেম সম্পাদনা') : L('New inventory item', 'নতুন মজুদ আইটেম')}
-                          </p>
-                          <p className="mt-1 text-[10px] text-ink-500">
+                          </h3>
+                          <p className="mt-0.5 text-xs text-ql-ink-muted">
                             {editingItem
                               ? L('Quantities and costs feed COGS immediately', 'পরিমাণ ও ব্যয় সঙ্গে সঙ্গে সিওজিএস-এ যায়')
                               : L('Stock items carry qty_on_hand and weighted-average cost', 'স্টক আইটেমে qty_on_hand ও ভারিত-গড় ব্যয় থাকে')}
@@ -1385,7 +1429,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                           <button
                             type="button"
                             onClick={resetItem}
-                            className="rounded-lg px-2 py-1 text-[10px] font-semibold text-ink-500 transition hover:bg-ink-100 hover:text-ink-800 dark:hover:bg-white/[0.06]"
+                            className="rounded-lg px-2.5 py-1 text-xs font-semibold text-ql-ink-muted transition hover:bg-ql-surface hover:text-ql-ink"
                           >
                             {L('Cancel', 'বাতিল')}
                           </button>
@@ -1513,7 +1557,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                             ))}
                           </select>
                         </Field>
-                        <label className="flex items-center gap-2 rounded-xl border border-line/70 bg-surface-2/50 px-2.5 py-2 text-[11px] text-ink-600">
+                        <label className="flex items-center gap-2 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2 text-xs text-ql-ink">
                           <input
                             type="checkbox"
                             checked={itemForm.is_stock_item}
@@ -1530,17 +1574,17 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                     : form.inventory_account,
                               }))
                             }
-                            className="h-3.5 w-3.5 rounded border-line accent-emerald-600"
+                            className="h-4 w-4 rounded border-ql-border accent-ql-brand"
                           />
                           {L('Stock item — perpetual inventory & COGS', 'স্টক আইটেম — চিরস্থায়ী মজুদ ও সিওজিএস')}
                         </label>
                         {formError ? <ErrorBanner message={formError} /> : null}
-                        <button type="button" onClick={submitItem} disabled={!canManage} className="ql-btn ql-btn-primary w-full !py-2 !text-[12px]">
-                          <Save size={13} />
+                        <button type="button" onClick={submitItem} disabled={!canManage} className="ql-btn ql-btn-primary w-full !py-2 !text-xs">
+                          <Save size={14} />
                           {editingItem ? L('Update item', 'আইটেম হালনাগাদ') : L('Create item', 'আইটেম তৈরি')}
                         </button>
-                        <p className="flex items-center justify-center gap-1 text-center text-[9px] leading-relaxed text-ink-400">
-                          <BadgeCheck size={10} className="shrink-0 text-emerald-500" />
+                        <p className="flex items-center justify-center gap-1 text-center text-xs leading-relaxed text-ql-ink-muted">
+                          <BadgeCheck size={13} className="shrink-0 text-ql-success" />
                           {L(
                             'Saving a stock item recalculates valuation without touching posted journals.',
                             'স্টক আইটেম সংরক্ষণ করলে পোস্টেড জার্নাল স্পর্শ না করেই মূল্যায়ন পুনঃগণনা হয়।',
@@ -1553,15 +1597,15 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
               ) : null}
             </div>
 
-            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/60 px-4 py-2.5 sm:px-5">
-              <p className="flex items-center gap-1.5 text-[9.5px] text-ink-400">
-                <ShieldCheck size={10} className={canManage ? 'text-emerald-500' : 'text-amber-500'} />
+            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-ql-border bg-ql-surface-muted px-4 py-2.5 sm:px-5">
+              <p className="flex items-center gap-1.5 text-xs text-ql-ink-muted">
+                <ShieldCheck size={13} className={canManage ? 'text-ql-success' : 'text-ql-warning'} />
                 {L(
                   'Every change is permission-checked and persisted with the vault snapshot.',
                   'প্রতিটি পরিবর্তন অনুমতি-যাচাইকৃত এবং ভল্ট স্ন্যাপশটে সংরক্ষিত।',
                 )}
               </p>
-              <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary !px-3 !py-1.5 !text-[11px]">
+              <button type="button" onClick={onClose} className="ql-btn ql-btn-secondary !px-3 !py-1.5 !text-xs">
                 {L('Close', 'বন্ধ করুন')}
               </button>
             </footer>

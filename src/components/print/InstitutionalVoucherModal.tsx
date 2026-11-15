@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ArrowLeft, Languages, Printer, ShieldCheck } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { Dialog } from '../ui/Dialog';
 import {
   formatPoishaBdt,
   poishaToWords,
@@ -103,18 +103,31 @@ export interface InstitutionalVoucherModalProps extends Partial<InstitutionalVou
 const VOUCHER_PRINT_CSS = `
 @media print {
   @page { size: A4 portrait; margin: 10mm 10mm 12mm; }
-  html, body { background: #ffffff !important; }
+  html, body { background: white !important; }
   #root { display: none !important; }
-  .ql-voucher-print-overlay {
+  .ql-voucher-dialog {
     position: static !important;
-    inset: auto !important;
-    display: block !important;
-    background: #ffffff !important;
+    max-height: none !important;
+    max-width: none !important;
+    width: auto !important;
+    border: 0 !important;
     padding: 0 !important;
-    backdrop-filter: none !important;
+    box-shadow: none !important;
+    background: white !important;
+  }
+  .ql-voucher-dialog > div:first-child { display: none !important; }
+  .ql-voucher-dialog > div:nth-child(2) {
+    margin-top: 0 !important;
+    overflow: visible !important;
   }
   .ql-voucher-print-chrome { display: none !important; }
-  .ql-voucher-print-scroll { overflow: visible !important; padding: 0 !important; margin: 0 !important; }
+  .ql-voucher-print-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    background: white !important;
+  }
   .ql-mushak-paper {
     width: auto !important;
     min-height: 0 !important;
@@ -259,18 +272,6 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
     setPrintLocale(initialLocale);
   }, [initialLocale]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   const data: InstitutionalVoucherData = {
@@ -352,19 +353,27 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
     data.auditHash ?? '',
   ].join('|');
 
-  const content = (
-    <div
-      className="ql-voucher-print-overlay fixed inset-0 z-[75] flex flex-col bg-ink-900/75 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label={L(data.titleEn ?? cfg.titleEn, data.titleBn ?? cfg.titleBn)}
-      data-testid="institutional-voucher-modal"
-    >
-      <style>{VOUCHER_PRINT_CSS}</style>
+  const modalTitle = L(data.titleEn ?? cfg.titleEn, data.titleBn ?? cfg.titleBn);
+  const modalDescription = L(
+    'A4 Institutional Voucher · Exact Poisha precision · NBR & BFRS compliant layout',
+    'এ৪ প্রাতিষ্ঠানিক ভাউচার · নিখুঁত পয়সা নির্ভুলতা · এনবিআর ও বিএফআরএস বিন্যাস',
+  );
 
-      {/* Top Interactive Bar (Hidden in Print) */}
-      <div className="ql-voucher-print-chrome flex flex-wrap items-center justify-between gap-3 border-b border-ql-border bg-ql-surface px-4 py-2.5 text-ql-ink">
-        <div className="flex items-center gap-2.5">
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="full"
+      title={modalTitle}
+      description={modalDescription}
+      closeLabel={L('Close dialog', 'ডায়ালগ বন্ধ করুন')}
+      className="ql-voucher-dialog"
+    >
+      <div className="flex flex-col gap-3" data-testid="institutional-voucher-modal">
+        <style>{VOUCHER_PRINT_CSS}</style>
+
+        {/* Top Interactive Bar (Hidden in Print) */}
+        <div className="ql-voucher-print-chrome flex flex-wrap items-center justify-between gap-3 rounded-ql-panel border border-ql-border bg-ql-surface-muted px-3 py-2 text-ql-ink">
           <button
             type="button"
             onClick={onClose}
@@ -374,102 +383,90 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
             <ArrowLeft size={15} />
             {L('Back', 'ফিরে যান')}
           </button>
-          <div>
-            <p className="text-[13px] font-bold text-ql-ink">
-              {L(data.titleEn ?? cfg.titleEn, data.titleBn ?? cfg.titleBn)}
-            </p>
-            <p className="text-[11.5px] text-ql-ink-muted">
-              {L(
-                'A4 Institutional Voucher · Exact Poisha precision · NBR & BFRS compliant layout',
-                'এ৪ প্রাতিষ্ঠানিক ভাউচার · নিখুঁত পয়সা নির্ভুলতা · এনবিআর ও বিএফআরএস বিন্যাস',
-              )}
-            </p>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPrintLocale((cur) => (cur === 'bn-BD' ? 'en-BD' : 'bn-BD'))}
+              className="ql-btn ql-btn-secondary ql-btn-sm"
+              data-testid="voucher-locale-toggle"
+            >
+              <Languages size={14} />
+              {printLocale === 'bn-BD' ? 'English (EN)' : 'বাংলা (BN)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="ql-btn ql-btn-primary ql-btn-sm"
+              data-testid="voucher-print-trigger"
+            >
+              <Printer size={14} />
+              {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPrintLocale((cur) => (cur === 'bn-BD' ? 'en-BD' : 'bn-BD'))}
-            className="ql-btn ql-btn-secondary ql-btn-sm"
-            data-testid="voucher-locale-toggle"
-          >
-            <Languages size={14} />
-            {printLocale === 'bn-BD' ? 'English (EN)' : 'বাংলা (BN)'}
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="ql-btn ql-btn-primary ql-btn-sm"
-            data-testid="voucher-print-trigger"
-          >
-            <Printer size={14} />
-            {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable A4 Sheet Container */}
-      <div className="ql-voucher-print-scroll flex-1 overflow-y-auto bg-ink-200/65 p-4 sm:p-6">
-        <div className="ql-mushak-paper mx-auto min-h-[297mm] w-full max-w-[210mm] p-8 text-[9.5pt] leading-snug text-black">
-          {/* Header Banner */}
-          <header className="border-b-2 border-black pb-3">
-            {cfg.isMushak ? (
-              <div className="flex items-start justify-between gap-4">
-                <div className="w-24 text-[8pt] font-semibold text-black/70">
-                  {L('NBR Statutory Form', 'জাতীয় রাজস্ব বোর্ড ফরম')}
+        {/* Scrollable A4 Sheet Container */}
+        <div className="ql-voucher-print-scroll rounded-ql-panel border border-ql-border bg-ql-surface-muted p-4 sm:p-6">
+          <div className="ql-mushak-paper mx-auto min-h-[297mm] w-full max-w-[210mm] p-8 text-[9.5pt] leading-snug text-black">
+            {/* Header Banner */}
+            <header className="border-b-2 border-black pb-3">
+              {cfg.isMushak ? (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="w-24 text-[8pt] font-semibold text-black/70">
+                    {L('NBR Statutory Form', 'জাতীয় রাজস্ব বোর্ড ফরম')}
+                  </div>
+                  <div className="flex-1 text-center">
+                    <p className="text-[10pt] font-bold uppercase tracking-[0.06em]">
+                      {L(
+                        'Government of the People’s Republic of Bangladesh',
+                        'গণপ্রজাতন্ত্রী বাংলাদেশ সরকার',
+                      )}
+                    </p>
+                    <p className="text-[9.5pt] font-semibold">
+                      {L('National Board of Revenue, Dhaka', 'জাতীয় রাজস্ব বোর্ড, ঢাকা')}
+                    </p>
+                    <h1 className="mt-1 text-[13.5pt] font-extrabold">
+                      {modalTitle}
+                    </h1>
+                    <p className="mt-0.5 text-[8pt] text-black/75">
+                      {L(cfg.lawSubtitleEn, cfg.lawSubtitleBn)}
+                    </p>
+                  </div>
+                  <div className="w-28 text-right">
+                    <span className="inline-block border-2 border-black px-2 py-1 font-mono text-[9.5pt] font-extrabold">
+                      {L(cfg.formBadge ?? 'Mushak', cfg.formBadgeBn ?? 'মূসক')}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex-1 text-center">
-                  <p className="text-[10pt] font-bold uppercase tracking-[0.06em]">
-                    {L(
-                      'Government of the People’s Republic of Bangladesh',
-                      'গণপ্রজাতন্ত্রী বাংলাদেশ সরকার',
-                    )}
-                  </p>
-                  <p className="text-[9.5pt] font-semibold">
-                    {L('National Board of Revenue, Dhaka', 'জাতীয় রাজস্ব বোর্ড, ঢাকা')}
-                  </p>
-                  <h1 className="mt-1 text-[13.5pt] font-extrabold">
-                    {L(data.titleEn ?? cfg.titleEn, data.titleBn ?? cfg.titleBn)}
-                  </h1>
-                  <p className="mt-0.5 text-[8pt] text-black/75">
-                    {L(cfg.lawSubtitleEn, cfg.lawSubtitleBn)}
-                  </p>
+              ) : (
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-[8.5pt] font-bold uppercase tracking-[0.14em] text-black/80">
+                      {L(cfg.lawSubtitleEn, cfg.lawSubtitleBn)}
+                    </p>
+                    <h1 className="mt-0.5 text-[15pt] font-extrabold text-black">
+                      {data.companyName}
+                    </h1>
+                    {data.companyAddress ? (
+                      <p className="text-[8.5pt] text-black/80">{data.companyAddress}</p>
+                    ) : null}
+                    <p className="mt-0.5 font-mono text-[8.5pt] text-black/80">
+                      {data.companyBin ? `BIN: ${data.companyBin}` : ''}
+                      {data.companyBin && data.companyTin ? ' · ' : ''}
+                      {data.companyTin ? `e-TIN: ${data.companyTin}` : ''}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-block rounded border-2 border-black bg-black/5 px-2.5 py-1 font-mono text-[9.5pt] font-extrabold">
+                      {L(cfg.formBadge ?? data.kind, cfg.formBadgeBn ?? data.kind)}
+                    </span>
+                    <p className="mt-1 text-[11pt] font-bold">
+                      {modalTitle}
+                    </p>
+                  </div>
                 </div>
-                <div className="w-28 text-right">
-                  <span className="inline-block border-2 border-black px-2 py-1 font-mono text-[9.5pt] font-extrabold">
-                    {L(cfg.formBadge ?? 'Mushak', cfg.formBadgeBn ?? 'মূসক')}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-[8.5pt] font-bold uppercase tracking-[0.14em] text-[#082d58]">
-                    {L(cfg.lawSubtitleEn, cfg.lawSubtitleBn)}
-                  </p>
-                  <h1 className="mt-0.5 text-[15pt] font-extrabold text-black">
-                    {data.companyName}
-                  </h1>
-                  {data.companyAddress ? (
-                    <p className="text-[8.5pt] text-black/80">{data.companyAddress}</p>
-                  ) : null}
-                  <p className="mt-0.5 font-mono text-[8.5pt] text-black/80">
-                    {data.companyBin ? `BIN: ${data.companyBin}` : ''}
-                    {data.companyBin && data.companyTin ? ' · ' : ''}
-                    {data.companyTin ? `e-TIN: ${data.companyTin}` : ''}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span className="inline-block rounded border-2 border-black bg-black/5 px-2.5 py-1 font-mono text-[9.5pt] font-extrabold">
-                    {L(cfg.formBadge ?? data.kind, cfg.formBadgeBn ?? data.kind)}
-                  </span>
-                  <p className="mt-1 text-[11pt] font-bold">
-                    {L(data.titleEn ?? cfg.titleEn, data.titleBn ?? cfg.titleBn)}
-                  </p>
-                </div>
-              </div>
-            )}
+              )}
 
             {cfg.isMushak ? (
               <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-black/40 pt-2 text-[8.5pt]">
@@ -609,37 +606,38 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
 
           {/* Commercial / Statutory Line Items Table */}
           {lines.length > 0 ? (
-            <section className="mt-3">
+            <section className="mt-3 overflow-x-auto">
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('Voucher line items', 'ভাউচার লাইন আইটেম')}</caption>
                 <thead>
                   <tr className="bg-black/[0.04]">
-                    <th className="border border-black px-1.5 py-1 text-center">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-center">
                       {L('SL', 'ক্রমিক')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-left">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-left">
                       {L('Description / Particulars', 'পণ্য বা সেবার বর্ণনা')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-center">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-center">
                       {L('Unit', 'একক')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('Qty', 'পরিমাণ')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('Unit Price', 'একক মূল্য')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('Assessable Value', 'মোট মূল্য')}
                     </th>
                     {sdPoisha > 0n || cfg.isMushak ? (
-                      <th className="border border-black px-1.5 py-1 text-right">
+                      <th scope="col" className="border border-black px-1.5 py-1 text-right">
                         {L('SD', 'সম্পূরক শুল্ক')}
                       </th>
                     ) : null}
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('VAT', 'মূসক / ভ্যাট')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('Total (BDT)', 'সর্বমোট মূল্য')}
                     </th>
                   </tr>
@@ -666,26 +664,26 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
                         <td className="border border-black px-1.5 py-1 text-center">
                           {line.unit ?? '—'}
                         </td>
-                        <td className="border border-black px-1.5 py-1 text-right font-mono">
+                        <td className="border border-black px-1.5 py-1 text-right ql-num">
                           {line.quantity ?? '1'}
                         </td>
-                        <td className="border border-black px-1.5 py-1 text-right font-mono">
+                        <td className="border border-black px-1.5 py-1 text-right ql-num">
                           {line.unitPricePoisha !== undefined && line.unitPricePoisha !== null
                             ? formatPoishaBdt(line.unitPricePoisha, printLocale)
                             : '—'}
                         </td>
-                        <td className="border border-black px-1.5 py-1 text-right font-mono">
+                        <td className="border border-black px-1.5 py-1 text-right ql-num">
                           {formatPoishaBdt(base, printLocale)}
                         </td>
                         {sdPoisha > 0n || cfg.isMushak ? (
-                          <td className="border border-black px-1.5 py-1 text-right font-mono">
+                          <td className="border border-black px-1.5 py-1 text-right ql-num">
                             {formatPoishaBdt(sd, printLocale)}
                           </td>
                         ) : null}
-                        <td className="border border-black px-1.5 py-1 text-right font-mono">
+                        <td className="border border-black px-1.5 py-1 text-right ql-num">
                           {formatPoishaBdt(vat, printLocale)}
                         </td>
-                        <td className="border border-black px-1.5 py-1 text-right font-mono font-bold">
+                        <td className="border border-black px-1.5 py-1 text-right ql-num font-bold">
                           {formatPoishaBdt(lineTotal, printLocale)}
                         </td>
                       </tr>
@@ -697,18 +695,18 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
                     <td colSpan={5} className="border border-black px-1.5 py-1 text-right">
                       {L('Total', 'সর্বমোট')}
                     </td>
-                    <td className="border border-black px-1.5 py-1 text-right font-mono">
+                    <td className="border border-black px-1.5 py-1 text-right ql-num">
                       {formatPoishaBdt(subtotalPoisha, printLocale)}
                     </td>
                     {sdPoisha > 0n || cfg.isMushak ? (
-                      <td className="border border-black px-1.5 py-1 text-right font-mono">
+                      <td className="border border-black px-1.5 py-1 text-right ql-num">
                         {formatPoishaBdt(sdPoisha, printLocale)}
                       </td>
                     ) : null}
-                    <td className="border border-black px-1.5 py-1 text-right font-mono">
+                    <td className="border border-black px-1.5 py-1 text-right ql-num">
                       {formatPoishaBdt(vatPoisha, printLocale)}
                     </td>
-                    <td className="border border-black px-1.5 py-1 text-right font-mono">
+                    <td className="border border-black px-1.5 py-1 text-right ql-num">
                       {formatPoishaBdt(primaryTotalPoisha, printLocale)}
                     </td>
                   </tr>
@@ -720,7 +718,7 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
                       >
                         {L('Less: Withholding Tax (VDS / TDS at Source)', 'বাদ: উৎসে কর কর্তন (VDS / TDS)')}
                       </td>
-                      <td className="border border-black px-1.5 py-1 text-right font-mono">
+                      <td className="border border-black px-1.5 py-1 text-right ql-num">
                         -{formatPoishaBdt(withholdingPoisha, printLocale)}
                       </td>
                     </tr>
@@ -732,26 +730,27 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
 
           {/* Double-Entry General Ledger Distribution Table */}
           {glLines.length > 0 ? (
-            <section className="mt-3.5">
+            <section className="mt-3.5 overflow-x-auto">
               <h2 className="mb-1 text-[9pt] font-bold uppercase tracking-[0.08em]">
                 {L('General Ledger Double-Entry Distribution', 'জেনারেল লেজার ডাবল-এন্ট্রি বিভাজন')}
               </h2>
               <table className="w-full border-collapse text-[8.5pt]">
+                <caption className="sr-only">{L('General ledger double-entry distribution', 'জেনারেল লেজার ডাবল-এন্ট্রি বিভাজন')}</caption>
                 <thead>
                   <tr className="bg-black/[0.04]">
-                    <th className="border border-black px-1.5 py-1 text-left">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-left">
                       {L('Account Code', 'হিসাব কোড')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-left">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-left">
                       {L('Account Title', 'হিসাবের নাম')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-left">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-left">
                       {L('Line Memo', 'লাইন নোট')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('Debit (BDT)', 'ডেবিট (টাকা)')}
                     </th>
-                    <th className="border border-black px-1.5 py-1 text-right">
+                    <th scope="col" className="border border-black px-1.5 py-1 text-right">
                       {L('Credit (BDT)', 'ক্রেডিট (টাকা)')}
                     </th>
                   </tr>
@@ -766,12 +765,12 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
                       <td className="border border-black px-1.5 py-1 text-black/75">
                         {gl.memo ?? '—'}
                       </td>
-                      <td className="border border-black px-1.5 py-1 text-right font-mono">
+                      <td className="border border-black px-1.5 py-1 text-right ql-num">
                         {toBigIntSafe(gl.debitPoisha) > 0n
                           ? formatPoishaBdt(gl.debitPoisha, printLocale)
                           : '—'}
                       </td>
-                      <td className="border border-black px-1.5 py-1 text-right font-mono">
+                      <td className="border border-black px-1.5 py-1 text-right ql-num">
                         {toBigIntSafe(gl.creditPoisha) > 0n
                           ? formatPoishaBdt(gl.creditPoisha, printLocale)
                           : '—'}
@@ -784,10 +783,10 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
                     <td colSpan={3} className="border border-black px-1.5 py-1 text-right">
                       {L('Total Double-Entry Proof', 'মোট ডাবল-এন্ট্রি প্রমাণ')}
                     </td>
-                    <td className="border border-black px-1.5 py-1 text-right font-mono">
+                    <td className="border border-black px-1.5 py-1 text-right ql-num">
                       {formatPoishaBdt(computedGlDebit, printLocale)}
                     </td>
-                    <td className="border border-black px-1.5 py-1 text-right font-mono">
+                    <td className="border border-black px-1.5 py-1 text-right ql-num">
                       {formatPoishaBdt(computedGlCredit, printLocale)}
                     </td>
                   </tr>
@@ -863,9 +862,8 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
         </div>
       </div>
     </div>
+    </Dialog>
   );
-
-  return createPortal(content, document.body);
 }
 
 export default InstitutionalVoucherModal;

@@ -25,10 +25,10 @@ const RIGHT_X = 848;
 
 const CHANNEL_GAP = 18;
 const SINK_GAP = 13;
-const LABEL_GAP = 35;
+const LABEL_GAP = 40;
 
-const CHANNEL_TONES = ['#6366f1', '#8b5cf6', '#a855f7', '#14b8a6'];
-const SINK_TONES = ['#312e81', '#8b5cf6', '#6366f1', '#a855f7', '#f472b6', '#64748b'];
+const CHANNEL_TONES = ['#082D58', '#0F5298', '#007A70', '#00B9A8'];
+const SINK_TONES = ['#06203E', '#0B4A82', '#007A70', '#009688', '#B54708', '#536A7E'];
 
 export interface MoneyFlowSankeyChannel {
   id: string;
@@ -162,7 +162,7 @@ const SANKEY_CSS = `
 .ql-sankey--full .ql-sankey-node { animation: ql-sankey-fade 520ms ease both; }
 .ql-sankey--lite .ql-sankey-node { animation: ql-sankey-fade 200ms ease both; }
 .ql-sankey--off .ql-sankey-node { animation: none; }
-.ql-sankey-node:focus-visible { outline: 2px solid #6366f1; outline-offset: 4px; border-radius: 8px; }
+.ql-sankey-node:focus-visible { outline: 2px solid rgb(var(--ql-focus)); outline-offset: 4px; border-radius: 8px; }
 @keyframes ql-sankey-sweep {
   0% { opacity: 0; clip-path: inset(0 100% 0 0); }
   100% { opacity: 1; clip-path: inset(0 0 0 0); }
@@ -260,7 +260,7 @@ export function MoneyFlowSankey({
         amount: inflowTotal,
         share: '100.0',
         hint: inflowHint ?? `${channels.length} streams · ${sinks.length} applications`,
-        tone: '#6366f1',
+        tone: '#082D58',
         shareLabel: L('of gross inflow', 'মোট আগমনের'),
       };
     }
@@ -336,7 +336,7 @@ export function MoneyFlowSankey({
     return (
       <div className={['ql-sankey', `ql-sankey--${tierClass}`, className].filter(Boolean).join(' ')}>
         <style>{SANKEY_CSS}</style>
-        <div className="grid h-44 place-items-center rounded-2xl border border-dashed border-line bg-surface-2/50 px-4 text-center">
+        <div className="grid h-44 place-items-center rounded-ql border border-dashed border-ql-border bg-ql-surface-muted px-4 text-center">
           <p className="ql-hint">{L(emptyLabel, 'এই সময়ের জন্য কোনো অর্থপ্রবাহ নেই।')}</p>
         </div>
       </div>
@@ -375,7 +375,7 @@ export function MoneyFlowSankey({
                   </linearGradient>
                   <linearGradient id={`${uid}-ch-link-${index}`} x1="0" y1="0" x2="1" y2="0">
                     <stop offset="0%" stopColor={tone} stopOpacity="0.55" />
-                    <stop offset="100%" stopColor="#6366f1" stopOpacity="0.38" />
+                    <stop offset="100%" stopColor="#082D58" stopOpacity="0.34" />
                   </linearGradient>
                 </g>
               );
@@ -389,20 +389,20 @@ export function MoneyFlowSankey({
                     <stop offset="100%" stopColor={tone} stopOpacity="0.6" />
                   </linearGradient>
                   <linearGradient id={`${uid}-sn-link-${index}`} x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stopColor="#6366f1" stopOpacity="0.38" />
+                    <stop offset="0%" stopColor="#082D58" stopOpacity="0.34" />
                     <stop offset="100%" stopColor={tone} stopOpacity="0.55" />
                   </linearGradient>
                 </g>
               );
             })}
             <linearGradient id={`${uid}-inflow`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#a855f7" />
-              <stop offset="52%" stopColor="#6366f1" />
-              <stop offset="100%" stopColor="#0a0a16" />
+              <stop offset="0%" stopColor="#00B9A8" />
+              <stop offset="44%" stopColor="#007A70" />
+              <stop offset="100%" stopColor="#082D58" />
             </linearGradient>
             <linearGradient id={`${uid}-inflow-edge`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#e9d5ff" />
-              <stop offset="100%" stopColor="#a855f7" />
+              <stop offset="0%" stopColor="#4DCFC3" />
+              <stop offset="100%" stopColor="#082D58" />
             </linearGradient>
           </defs>
 
@@ -418,35 +418,60 @@ export function MoneyFlowSankey({
           </g>
 
           {/* Stage headers */}
-          <g fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif" fontSize="8.4" fontWeight="600" letterSpacing="1.6">
-            <text x={24} y={30} className="fill-ink-400">
+          <g
+            fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
+            fontSize="12"
+            fontWeight="600"
+            letterSpacing="0.8"
+            style={{ fill: 'rgb(var(--ql-ink-subtle))' }}
+          >
+            <text x={24} y={28}>
               {L('REVENUE STREAMS', 'আয়ের উৎস')}
             </text>
-            <text x={346} y={30} className="fill-ink-400">
+            <text x={346} y={28}>
               {L('GROSS INFLOW', 'মোট আগমন')}
             </text>
-            <text x={738} y={30} className="fill-ink-400">
+            <text x={738} y={28}>
               {L('APPLICATIONS', 'প্রয়োগ')}
             </text>
           </g>
-          <text x={24} y={46} fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif" fontSize="9.4" className="fill-ink-500">
+          <text
+            x={24}
+            y={46}
+            fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
+            fontSize="12"
+            style={{ fill: 'rgb(var(--ql-ink-muted))' }}
+          >
             {L(`${N(channels.length)} revenue streams`, `${N(channels.length)} আয়ের উৎস`)}
           </text>
-          <text x={346} y={46} fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif" fontSize="9.4" className="fill-ink-500">
+          <text
+            x={346}
+            y={46}
+            fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
+            fontSize="12"
+            style={{ fill: 'rgb(var(--ql-ink-muted))' }}
+          >
             {L(`${N(sinks.length)} proportional outflows`, `${N(sinks.length)} আনুপাতিক বহির্গমন`)}
           </text>
           <text
             x={VIEW_W - 24}
-            y={30}
+            y={28}
             textAnchor="end"
-            fontFamily="ui-monospace, SFMono-Regular, monospace"
-            fontSize="8.2"
-            letterSpacing="0.6"
-            className="fill-ink-400"
+            fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
+            fontSize="12"
+            letterSpacing="0.4"
+            style={{ fill: 'rgb(var(--ql-ink-subtle))', fontVariantNumeric: 'tabular-nums' }}
           >
             {L('BDT · POISHA-EXACT', 'বিডিটি · পয়সা-নির্ভুল')}
           </text>
-          <text x={VIEW_W - 24} y={46} textAnchor="end" fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif" fontSize="9.4" className="fill-ink-500">
+          <text
+            x={VIEW_W - 24}
+            y={46}
+            textAnchor="end"
+            fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
+            fontSize="12"
+            style={{ fill: 'rgb(var(--ql-ink-muted))' }}
+          >
             {L(`${compact(inflowTotal)} conserved`, `${compact(inflowTotal)} সংরক্ষিত`)}
           </text>
 
@@ -496,9 +521,9 @@ export function MoneyFlowSankey({
             const lines = wrapLabel(channel.label, 21);
             const isActive = active === key;
             const bandHeight = Math.max(3, band.y1 - band.y0);
-            const blockHeight = lines.length * 13 + 16;
-            const labelStart = band.y0 + Math.max(13, (bandHeight - blockHeight) / 2 + 12);
-            const amountY = labelStart + lines.length * 13 + 3;
+            const blockHeight = lines.length * 15 + 18;
+            const labelStart = band.y0 + Math.max(14, (bandHeight - blockHeight) / 2 + 12);
+            const amountY = labelStart + lines.length * 15 + 2;
             return (
               <g
                 key={`ch-node-${channel.id}`}
@@ -524,37 +549,38 @@ export function MoneyFlowSankey({
                   height={bandHeight}
                   rx={5}
                   fill={`url(#${uid}-ch-node-${index})`}
-                  stroke={isActive ? '#c4b5fd' : 'transparent'}
-                  strokeWidth={1.5}
+                  stroke={isActive ? 'rgb(var(--ql-accent))' : 'transparent'}
+                  strokeWidth={1.75}
                   opacity={opacityForNode(key)}
-                  style={{ filter: isActive ? 'drop-shadow(0 0 8px rgba(217,119,6,0.35))' : undefined }}
                 />
                 <rect x={LEFT_X + 3} y={band.y0 + 3} width={3} height={Math.max(0, bandHeight - 6)} rx={2} fill="#ffffff" fillOpacity="0.18" />
                 {lines.map((line, lineIndex) => (
                   <text
                     key={lineIndex}
-                    className="ql-sankey-label fill-ink-900"
+                    className="ql-sankey-label"
                     x={LEFT_X - 16}
-                    y={labelStart + lineIndex * 13}
+                    y={labelStart + lineIndex * 15}
                     textAnchor="end"
                     fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
-                    fontSize="11"
+                    fontSize="12"
                     fontWeight="600"
                     letterSpacing="-0.01em"
                     opacity={opacityForNode(key)}
+                    style={{ fill: 'rgb(var(--ql-ink))' }}
                   >
                     {line}
                   </text>
                 ))}
                 <text
-                  className="ql-sankey-label fill-ink-500"
+                  className="ql-sankey-label"
                   x={LEFT_X - 16}
                   y={amountY}
                   textAnchor="end"
-                  fontFamily="ui-monospace, SFMono-Regular, monospace"
-                  fontSize="9.2"
-                  letterSpacing="0.02em"
+                  fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif"
+                  fontSize="12"
+                  letterSpacing="0.01em"
                   opacity={opacityForNode(key)}
+                  style={{ fill: 'rgb(var(--ql-ink-muted))', fontVariantNumeric: 'tabular-nums' }}
                 >
                   {compact(channel.amount_poisha)}
                 </text>
@@ -581,19 +607,18 @@ export function MoneyFlowSankey({
               fill={`url(#${uid}-inflow)`}
               stroke={`url(#${uid}-inflow-edge)`}
               strokeWidth={active === 'inflow' ? 2.6 : 1.2}
-              strokeOpacity={active === 'inflow' ? 1 : 0.55}
-              style={{ filter: active === 'inflow' ? 'drop-shadow(0 0 12px rgba(217,119,6,0.35))' : undefined }}
+              strokeOpacity={active === 'inflow' ? 1 : 0.65}
             />
-            <rect x={MID_X + 4} y={TOP + 8} width={3} height={USABLE - 16} rx={2} fill="#c4b5fd" fillOpacity="0.34" />
+            <rect x={MID_X + 4} y={TOP + 8} width={3} height={USABLE - 16} rx={2} fill="#4DCFC3" fillOpacity="0.42" />
             <text
               x={inflowMid}
-              y={TOP - 40}
+              y={TOP - 44}
               textAnchor="middle"
               fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
-              fontSize="9"
+              fontSize="12"
               fontWeight="600"
-              letterSpacing="1.8"
-              className="fill-ink-500"
+              letterSpacing="1"
+              style={{ fill: 'rgb(var(--ql-ink-muted))' }}
             >
               {inflowLabel.toUpperCase()}
             </text>
@@ -605,8 +630,7 @@ export function MoneyFlowSankey({
               fontSize="20"
               fontWeight="600"
               letterSpacing="-0.035em"
-              className="fill-ink-900"
-              style={{ fontVariantNumeric: 'tabular-nums' }}
+              style={{ fill: 'rgb(var(--ql-ink))', fontVariantNumeric: 'tabular-nums' }}
             >
               {money(inflowTotal)}
             </text>
@@ -615,19 +639,19 @@ export function MoneyFlowSankey({
               y={BOTTOM + 24}
               textAnchor="middle"
               fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
-              fontSize="8.2"
-              letterSpacing="1.2"
-              className="fill-ink-400"
+              fontSize="12"
+              letterSpacing="0.5"
+              style={{ fill: 'rgb(var(--ql-ink-subtle))' }}
             >
               {L(`${N(channels.length)} IN → ${N(sinks.length)} OUT`, `${N(channels.length)} আগমন → ${N(sinks.length)} প্রয়োগ`)}
             </text>
             <text
               x={inflowMid}
-              y={BOTTOM + 38}
+              y={BOTTOM + 41}
               textAnchor="middle"
-              fontFamily="ui-monospace, SFMono-Regular, monospace"
-              fontSize="8"
-              className="fill-ink-400"
+              fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif"
+              fontSize="12"
+              style={{ fill: 'rgb(var(--ql-ink-muted))', fontVariantNumeric: 'tabular-nums' }}
             >
               {compact(inflowTotal)}
             </text>
@@ -678,37 +702,38 @@ export function MoneyFlowSankey({
                   height={bandHeight}
                   rx={5}
                   fill={`url(#${uid}-sn-node-${index})`}
-                  stroke={isActive ? '#c4b5fd' : 'transparent'}
-                  strokeWidth={1.5}
+                  stroke={isActive ? 'rgb(var(--ql-accent))' : 'transparent'}
+                  strokeWidth={1.75}
                   opacity={opacityForNode(key)}
-                  style={{ filter: isActive ? 'drop-shadow(0 0 8px rgba(217,119,6,0.32))' : undefined }}
                 />
                 <rect x={RIGHT_X + 3} y={band.y0 + 3} width={3} height={Math.max(0, bandHeight - 6)} rx={2} fill="#ffffff" fillOpacity="0.16" />
                 {lines.map((line, lineIndex) => (
                   <text
                     key={lineIndex}
-                    className="ql-sankey-label fill-ink-900"
+                    className="ql-sankey-label"
                     x={labelX}
-                    y={labelCenter - (lines.length > 1 ? 5 : 1) + lineIndex * 13}
+                    y={labelCenter - (lines.length > 1 ? 6 : 2) + lineIndex * 15}
                     fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
-                    fontSize="10.8"
+                    fontSize="12"
                     fontWeight="600"
                     letterSpacing="-0.005em"
                     opacity={opacityForNode(key)}
+                    style={{ fill: 'rgb(var(--ql-ink))' }}
                   >
                     {line}
                   </text>
                 ))}
                 <text
-                  className="ql-sankey-label fill-ink-500"
+                  className="ql-sankey-label"
                   x={labelX}
-                  y={labelCenter + (lines.length > 1 ? 16 : 13)}
-                  fontFamily="ui-monospace, SFMono-Regular, monospace"
-                  fontSize="9"
+                  y={labelCenter + (lines.length > 1 ? 22 : 14)}
+                  fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif"
+                  fontSize="12"
                   opacity={opacityForNode(key)}
+                  style={{ fill: 'rgb(var(--ql-ink-muted))', fontVariantNumeric: 'tabular-nums' }}
                 >
                   {compact(sink.amount_poisha)}
-                  <tspan className="fill-ink-400" dx="6" fontSize="8.2">
+                  <tspan dx="6" fontSize="12" style={{ fill: 'rgb(var(--ql-ink-subtle))' }}>
                     {sharePct(sink.amount_poisha, sinkTotal)}%
                   </tspan>
                 </text>
@@ -721,45 +746,45 @@ export function MoneyFlowSankey({
       {/* Hover tooltip */}
       {detail && tooltip ? (
         <div
-          className="ql-tooltip absolute z-20 w-[228px]"
+          className="ql-tooltip absolute z-20 w-[236px]"
           style={{ left: tooltip.x, top: tooltip.y }}
           role="status"
         >
           <div className="flex items-start gap-2">
-            <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: detail.tone }} />
+            <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: detail.tone }} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[11px] font-semibold text-ink-900">{detail.label}</p>
-              {detail.hint ? <p className="mt-0.5 text-[9px] leading-snug text-ink-500">{detail.hint}</p> : null}
+              <p className="truncate text-xs font-semibold text-ql-ink">{detail.label}</p>
+              {detail.hint ? <p className="mt-0.5 text-xs leading-snug text-ql-ink-muted">{detail.hint}</p> : null}
             </div>
-            <span className="font-mono text-[9px] text-ink-400">{detail.share}%</span>
+            <span className="font-mono text-xs text-ql-ink-subtle">{detail.share}%</span>
           </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-line/70 pt-1.5">
-            <span className="font-money text-[12px] font-semibold text-ink-900">{money(detail.amount)}</span>
-            <span className="font-mono text-[9px] text-ink-500">{compact(detail.amount)}</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-ql-border pt-1.5">
+            <span className="font-money text-[13px] font-semibold text-ql-ink">{money(detail.amount)}</span>
+            <span className="font-mono text-xs text-ql-ink-muted">{compact(detail.amount)}</span>
           </div>
-          <p className="mt-0.5 text-[8.5px] text-ink-400">
+          <p className="mt-0.5 text-xs text-ql-ink-subtle">
             {detail.share}% {detail.shareLabel} · {L('click to pin', 'পিন করতে ক্লিক করুন')}
           </p>
         </div>
       ) : null}
 
       {/* Detail rail */}
-      <div className="mt-1 flex min-h-[42px] flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-line/70 bg-surface-2/60 px-3 py-2">
+      <div className="mt-1 flex min-h-[44px] flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ql border border-ql-border bg-ql-surface-muted px-3 py-2">
         {detail ? (
           <>
-            <span className="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold text-ink-800">
+            <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-ql-ink">
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: detail.tone }} />
               <span className="truncate">{detail.label}</span>
               {detail.hint ? (
-                <span className="hidden truncate text-[10px] font-normal text-ink-500 sm:inline">{detail.hint}</span>
+                <span className="hidden truncate text-xs font-normal text-ql-ink-muted sm:inline">{detail.hint}</span>
               ) : null}
               <span className="ql-badge ql-badge-neutral hidden !py-0.5 sm:inline-flex">
                 {detail.share}% {detail.shareLabel}
               </span>
             </span>
             <span className="flex shrink-0 items-baseline gap-2">
-              <span className="font-money text-[12px] font-semibold text-ink-900">{money(detail.amount)}</span>
-              <span className="font-mono text-[10px] text-ink-500">{compact(detail.amount)}</span>
+              <span className="font-money text-[13px] font-semibold text-ql-ink">{money(detail.amount)}</span>
+              <span className="font-mono text-xs text-ql-ink-muted">{compact(detail.amount)}</span>
             </span>
           </>
         ) : (
@@ -780,18 +805,18 @@ export function MoneyFlowSankey({
               onClick={() => setPinned((current) => (current === key ? null : key))}
               onMouseEnter={() => setHover(key)}
               onMouseLeave={() => setHover(null)}
-              className={`group flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
+              className={`group flex items-center gap-2 rounded-ql-control border px-2.5 py-1.5 text-left transition ${
                 isActive
-                  ? 'border-line-strong bg-surface shadow-sm'
-                  : 'border-transparent hover:border-line hover:bg-surface/70'
+                  ? 'border-ql-border-strong bg-ql-surface shadow-sm'
+                  : 'border-transparent hover:border-ql-border hover:bg-ql-surface'
               }`}
             >
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: tone }} />
-              <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-ink-600">{sink.label}</span>
-              <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-ink-500">
+              <span className="min-w-0 flex-1 truncate text-xs font-medium text-ql-ink-muted">{sink.label}</span>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-ql-ink-muted">
                 {compact(sink.amount_poisha)}
               </span>
-              <span className="w-9 shrink-0 text-right font-mono text-[8.5px] tabular-nums text-ink-400">
+              <span className="w-11 shrink-0 text-right font-mono text-xs tabular-nums text-ql-ink-subtle">
                 {sharePct(sink.amount_poisha, sinkTotal)}%
               </span>
             </button>

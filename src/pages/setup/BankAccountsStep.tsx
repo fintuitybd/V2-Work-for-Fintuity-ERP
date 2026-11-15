@@ -1,15 +1,33 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { CheckCircle2, Landmark, Loader2, Plus, Star } from 'lucide-react';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { localized, type Locale } from '../../core/i18n';
+import { bdtToPoisha, formatPoisha } from '../../core/money';
 import { setupApi, type BankAccount, type SetupAccount } from '../../setup/api';
-import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from './setupUi';
+import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, SELECT_CLASS } from './setupUi';
 
-const KIND_LABEL: Record<string, string> = {
-  BANK: 'Bank',
-  MFS: 'Mobile financial service',
-  CASH: 'Cash',
-};
+function bankKindLabel(kind: string, locale: Locale): string {
+  if (kind === 'BANK') return localized(locale, 'Bank', 'ব্যাংক');
+  if (kind === 'MFS') return localized(locale, 'Mobile financial service', 'মোবাইল ফিন্যান্সিয়াল সার্ভিস');
+  if (kind === 'CASH') return localized(locale, 'Cash', 'নগদ');
+  return humanizeEnumLabel(kind, locale);
+}
+
+function formatOpeningAmount(
+  raw: string,
+  locale: Locale,
+  numeral: 'latin' | 'bn',
+  grouping: 'LAKH_CRORE' | 'MILLIONS',
+): string {
+  try {
+    return formatPoisha(bdtToPoisha(raw), { locale, numeral, grouping });
+  } catch {
+    return raw;
+  }
+}
 
 export default function BankAccountsStep({
   companyId,
@@ -24,7 +42,7 @@ export default function BankAccountsStep({
   canManage: boolean;
   onChanged: () => Promise<void>;
 }) {
-  const { locale } = usePreferences();
+  const { locale, numeralScript, grouping } = usePreferences();
   const glOptions = useMemo(
     () =>
       accounts.filter(
@@ -44,6 +62,11 @@ export default function BankAccountsStep({
   });
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'principal'; account: BankAccount }
+    | { kind: 'status'; account: BankAccount; status: 'ACTIVE' | 'INACTIVE' }
+    | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,56 +92,85 @@ export default function BankAccountsStep({
         openingBalance: form.openingBalance || '0.00',
         isPrincipal: form.isPrincipal,
       });
-      setNotice('Bank, cash, or MFS account added and linked to your ledger.');
-      setForm({ name: '', kind: 'BANK', provider: '', maskedNumber: '', branch: '', glAccountId: '', openingBalance: '0.00', isPrincipal: false });
+      setNotice(
+        localized(
+          locale,
+          'Bank, cash, or MFS account added and linked to your ledger.',
+          'ব্যাংক, নগদ বা এমএফএস হিসাব যুক্ত হয়ে লেজারের সাথে সংযুক্ত হয়েছে।',
+        ),
+      );
+      setForm({
+        name: '',
+        kind: 'BANK',
+        provider: '',
+        maskedNumber: '',
+        branch: '',
+        glAccountId: '',
+        openingBalance: '0.00',
+        isPrincipal: false,
+      });
       await onChanged();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
     } finally {
       setSaving(false);
     }
   };
 
-  const setPrincipal = async (account: BankAccount): Promise<void> => {
+  const requestPrincipal = (account: BankAccount): void => {
     if (!canManage || account.isPrincipal) return;
-    if (!window.confirm(`Make ${account.name} the principal bank/cash account? The current principal will be replaced.`)) return;
-    setBusyId(account.id);
-    setError(null);
-    setNotice(null);
-    try {
-      await setupApi.updateBankAccount(companyId, account.id, { isPrincipal: true });
-      setNotice(`${account.name} is now the principal account.`);
-      await onChanged();
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
-      setDetails((caught as { details?: unknown }).details);
-    } finally {
-      setBusyId(null);
-    }
+    setConfirmAction({ kind: 'principal', account });
   };
 
-  const setStatus = async (account: BankAccount, status: 'ACTIVE' | 'INACTIVE'): Promise<void> => {
+  const requestStatus = (account: BankAccount, status: 'ACTIVE' | 'INACTIVE'): void => {
     if (!canManage) return;
     if (account.isPrincipal && status === 'INACTIVE') {
-      setError('Assign another principal account before deactivating the current principal account.');
+      setError(
+        localized(
+          locale,
+          'Assign another principal account before deactivating the current principal account.',
+          'বর্তমান প্রধান হিসাব নিষ্ক্রিয় করার আগে অন্য একটি হিসাবকে প্রধান হিসেবে নির্ধারণ করুন।',
+        ),
+      );
       return;
     }
-    const consequence =
-      status === 'ACTIVE'
-        ? `Reactivate ${account.name}? It will be selectable for new transactions.`
-        : `Deactivate ${account.name}? Existing history remains, but it cannot be selected for new transactions.`;
-    if (!window.confirm(consequence)) return;
+    setConfirmAction({ kind: 'status', account, status });
+  };
+
+  const executeConfirmed = async (): Promise<void> => {
+    if (!confirmAction || !canManage) return;
+    const { account } = confirmAction;
     setBusyId(account.id);
     setError(null);
+    setDetails(undefined);
     setNotice(null);
     try {
-      await setupApi.updateBankAccount(companyId, account.id, { status });
-      setNotice(`${account.name} is now ${status.toLowerCase()}.`);
+      if (confirmAction.kind === 'principal') {
+        await setupApi.updateBankAccount(companyId, account.id, { isPrincipal: true });
+        setConfirmAction(null);
+        setNotice(
+          localized(
+            locale,
+            `${account.name} is now the principal account.`,
+            `${account.name} এখন প্রধান হিসাব হিসেবে নির্ধারিত হয়েছে।`,
+          ),
+        );
+      } else {
+        const nextStatus = confirmAction.status;
+        await setupApi.updateBankAccount(companyId, account.id, { status: nextStatus });
+        setConfirmAction(null);
+        setNotice(
+          nextStatus === 'ACTIVE'
+            ? localized(locale, `${account.name} is now active.`, `${account.name} এখন সক্রিয় হয়েছে।`)
+            : localized(locale, `${account.name} is now inactive.`, `${account.name} এখন নিষ্ক্রিয় করা হয়েছে।`),
+        );
+      }
       await onChanged();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      setConfirmAction(null);
     } finally {
       setBusyId(null);
     }
@@ -127,129 +179,285 @@ export default function BankAccountsStep({
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ink-900">Banks, cash & MFS wallets</h2>
-        <p className="mt-1 text-[13px] text-ink-500">
-          Connect your business bank accounts, petty cash, and bKash/Nagad wallets to their ledger accounts. Add at
-          least one active principal account to wrap up this step.
+        <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ql-ink">
+          {localized(locale, 'Banks, cash & MFS wallets', 'ব্যাংক, নগদ ও এমএফএস ওয়ালেট')}
+        </h2>
+        <p className="mt-1 text-[13px] text-ql-ink-muted">
+          {localized(
+            locale,
+            'Connect your business bank accounts, petty cash, and bKash/Nagad wallets to their ledger accounts. Add at least one active principal account to wrap up this step.',
+            'আপনার ব্যবসার ব্যাংক হিসাব, পেটি ক্যাশ এবং বিকাশ/নগদ ওয়ালেটগুলো লেজার হিসাবের সাথে সংযুক্ত করুন। এই ধাপটি সম্পন্ন করতে অন্তত একটি সক্রিয় প্রধান হিসাব যুক্ত করুন।',
+          )}
         </p>
       </div>
 
-      {error ? <ErrorBanner message={error} details={details} /> : null}
+      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <Notice
-        message="This opening figure is a quick setup reference. Once your opening balances batch is submitted, ledger balances take over automatically."
+        message={localized(
+          locale,
+          'This opening figure is a quick setup reference. Once your opening balances batch is submitted, ledger balances take over automatically.',
+          'এই প্রারম্ভিক অঙ্কটি কেবল সেটআপের প্রাথমিক তথ্য। প্রারম্ভিক ব্যালেন্স ব্যাচ জমা দেওয়ার পর লেজারের জের স্বয়ংক্রিয়ভাবে কার্যকর হবে।',
+        )}
       />
 
       {canManage ? (
-        <form onSubmit={create} className="grid gap-3 rounded-2xl border border-line bg-surface-2/40 p-4 md:grid-cols-3">
-          <Field label="Account name" required>
-            <input className={INPUT_CLASS} value={form.name} onChange={(event) => set('name', event.target.value)} required maxLength={120} disabled={saving} />
+        <form onSubmit={create} className="grid gap-3 rounded-2xl border border-ql-border bg-ql-surface-muted/60 p-4 md:grid-cols-3">
+          <Field label={localized(locale, 'Account name', 'হিসাবের নাম')} required>
+            <input
+              className={INPUT_CLASS}
+              value={form.name}
+              onChange={(event) => set('name', event.target.value)}
+              required
+              maxLength={120}
+              disabled={saving}
+            />
           </Field>
-          <Field label="Kind" required>
-            <select className={INPUT_CLASS} value={form.kind} onChange={(event) => set('kind', event.target.value)} disabled={saving}>
-              <option value="BANK">Bank</option>
-              <option value="MFS">Mobile financial service</option>
-              <option value="CASH">Cash</option>
+          <Field label={localized(locale, 'Kind', 'ধরন')} required>
+            <select
+              className={SELECT_CLASS}
+              value={form.kind}
+              onChange={(event) => set('kind', event.target.value)}
+              disabled={saving}
+            >
+              <option value="BANK">{localized(locale, 'Bank', 'ব্যাংক')}</option>
+              <option value="MFS">{localized(locale, 'Mobile financial service', 'মোবাইল ফিন্যান্সিয়াল সার্ভিস')}</option>
+              <option value="CASH">{localized(locale, 'Cash', 'নগদ')}</option>
             </select>
           </Field>
-          <Field label="Provider" hint="Required for bank and MFS accounts.">
-            <input className={INPUT_CLASS} value={form.provider} onChange={(event) => set('provider', event.target.value)} maxLength={120} disabled={saving} />
+          <Field
+            label={localized(locale, 'Provider', 'প্রতিষ্ঠান / সেবা প্রদানকারী')}
+            hint={localized(locale, 'Required for bank and MFS accounts.', 'ব্যাংক ও এমএফএস হিসাবের জন্য প্রযোজ্য।')}
+          >
+            <input
+              className={INPUT_CLASS}
+              value={form.provider}
+              onChange={(event) => set('provider', event.target.value)}
+              maxLength={120}
+              disabled={saving}
+            />
           </Field>
-          <Field label="Masked number" required hint="Keep account numbers private by masking (example: •••• 4471).">
-            <input className={INPUT_CLASS} value={form.maskedNumber} onChange={(event) => set('maskedNumber', event.target.value)} maxLength={40} disabled={saving} />
+          <Field
+            label={localized(locale, 'Masked number', 'আংশিক নম্বর')}
+            required
+            hint={localized(
+              locale,
+              'Keep account numbers private by masking (example: •••• 4471).',
+              'হিসাব নম্বর গোপন রাখতে আংশিকভাবে লিখুন (যেমন: •••• ৪৪৭১)।',
+            )}
+          >
+            <input
+              className={`${INPUT_CLASS} font-mono`}
+              value={form.maskedNumber}
+              onChange={(event) => set('maskedNumber', event.target.value)}
+              maxLength={40}
+              disabled={saving}
+            />
           </Field>
-          <Field label="Branch">
-            <input className={INPUT_CLASS} value={form.branch} onChange={(event) => set('branch', event.target.value)} maxLength={120} disabled={saving} />
+          <Field label={localized(locale, 'Branch', 'শাখা')}>
+            <input
+              className={INPUT_CLASS}
+              value={form.branch}
+              onChange={(event) => set('branch', event.target.value)}
+              maxLength={120}
+              disabled={saving}
+            />
           </Field>
-          <Field label="GL account" required hint={glOptions.length === 0 ? 'Add an active Bank & MFS asset account in your Chart of Accounts first.' : 'Showing active Bank & MFS asset accounts.'}>
-            <select className={INPUT_CLASS} value={form.glAccountId} onChange={(event) => set('glAccountId', event.target.value)} required disabled={saving || glOptions.length === 0}>
-              <option value="">Choose GL account</option>
-              {glOptions.map((account) => (
-                <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
-              ))}
+          <Field
+            label={localized(locale, 'GL account', 'জিএল হিসাব')}
+            required
+            hint={
+              glOptions.length === 0
+                ? localized(
+                    locale,
+                    'Add an active Bank & MFS asset account in your Chart of Accounts first.',
+                    'প্রথমে চার্ট অব অ্যাকাউন্টসে একটি সক্রিয় ব্যাংক ও এমএফএস সম্পদ হিসাব যুক্ত করুন।',
+                  )
+                : localized(
+                    locale,
+                    'Showing active Bank & MFS asset accounts.',
+                    'সক্রিয় ব্যাংক ও এমএফএস সম্পদ হিসাবগুলো দেখানো হচ্ছে।',
+                  )
+            }
+          >
+            <select
+              className={SELECT_CLASS}
+              value={form.glAccountId}
+              onChange={(event) => set('glAccountId', event.target.value)}
+              required
+              disabled={saving || glOptions.length === 0}
+            >
+              <option value="">{localized(locale, 'Choose GL account', 'জিএল হিসাব নির্বাচন করুন')}</option>
+              {glOptions.map((account) => {
+                const accountName = locale === 'bn-BD' && account.nameBn ? account.nameBn : account.nameEn;
+                return (
+                  <option key={account.id} value={account.id}>
+                    {account.code} — {accountName}
+                  </option>
+                );
+              })}
             </select>
           </Field>
-          <Field label="Opening balance (BDT)" hint="Optional setup reference before posting opening balances.">
-            <input className={INPUT_CLASS} value={form.openingBalance} onChange={(event) => set('openingBalance', event.target.value)} inputMode="decimal" disabled={saving} />
+          <Field
+            label={localized(locale, 'Opening balance (BDT)', 'প্রারম্ভিক জের (টাকা)')}
+            hint={localized(
+              locale,
+              'Optional setup reference before posting opening balances.',
+              'প্রারম্ভিক ব্যালেন্স পোস্ট করার আগের ঐচ্ছিক সেটআপ তথ্য।',
+            )}
+          >
+            <input
+              className={`${INPUT_CLASS} ql-num`}
+              value={form.openingBalance}
+              onChange={(event) => set('openingBalance', event.target.value)}
+              inputMode="decimal"
+              disabled={saving}
+            />
           </Field>
-          <label className="flex min-h-11 items-center gap-2 self-end text-[13px] text-ink-700">
-            <input type="checkbox" checked={form.isPrincipal} onChange={(event) => set('isPrincipal', event.target.checked)} disabled={saving} />
-            Principal account
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 self-end text-[13px] text-ql-ink">
+            <input
+              type="checkbox"
+              checked={form.isPrincipal}
+              onChange={(event) => set('isPrincipal', event.target.checked)}
+              disabled={saving}
+              className="h-4 w-4 rounded accent-ql-brand"
+            />
+            {localized(locale, 'Principal account', 'প্রধান হিসাব')}
           </label>
           <div className="self-end">
-            <button type="submit" disabled={saving || glOptions.length === 0} className="ql-btn ql-btn-primary min-h-11 w-full text-[14px]">
-              {saving ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-              Add account
+            <button
+              type="submit"
+              disabled={saving || glOptions.length === 0}
+              className="ql-btn ql-btn-primary min-h-11 w-full text-[14px]"
+            >
+              {saving ? (
+                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Plus size={16} aria-hidden="true" />
+              )}
+              {localized(locale, 'Add account', 'হিসাব যোগ করুন')}
             </button>
           </div>
         </form>
       ) : (
-        <Notice message="You have view-only access to bank, cash, and MFS accounts." tone="warning" />
+        <Notice
+          message={localized(
+            locale,
+            'You have view-only access to bank, cash, and MFS accounts.',
+            'ব্যাংক, নগদ ও এমএফএস হিসাব দেখার কেবল পাঠযোগ্য অনুমতি আপনার রয়েছে।',
+          )}
+          tone="warning"
+        />
       )}
 
       {bankAccounts.length === 0 ? (
-        <Notice message="No bank, cash or MFS account exists yet. Add at least one and mark it principal." />
+        <Notice
+          message={localized(
+            locale,
+            'No bank, cash or MFS account exists yet. Add at least one and mark it principal.',
+            'এখনো কোনো ব্যাংক, নগদ বা এমএফএস হিসাব নেই। অন্তত একটি যোগ করে প্রধান হিসেবে চিহ্নিত করুন।',
+          )}
+        />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-line">
-          <table className="w-full min-w-[860px] text-left text-[12px]">
-            <thead className="bg-surface-2/40 text-ink-400">
+        <DataTableContainer>
+          <table className="ql-table w-full text-left text-[12.5px]">
+            <caption className="sr-only">
+              {localized(locale, 'Configured bank, cash and MFS accounts', 'সংযুক্ত ব্যাংক, নগদ ও এমএফএস হিসাবসমূহ')}
+            </caption>
+            <thead>
               <tr>
-                <th scope="col" className="px-3 py-2.5 font-semibold">Account</th>
-                <th scope="col" className="px-3 py-2.5 font-semibold">Masked number</th>
-                <th scope="col" className="px-3 py-2.5 font-semibold">GL mapping</th>
-                <th scope="col" className="px-3 py-2.5 text-right font-semibold">Opening metadata</th>
-                <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
-                <th scope="col" className="px-3 py-2.5 text-right font-semibold">Actions</th>
+                <th scope="col">{localized(locale, 'Account', 'হিসাব')}</th>
+                <th scope="col">{localized(locale, 'Masked number', 'আংশিক নম্বর')}</th>
+                <th scope="col">{localized(locale, 'GL mapping', 'জিএল সংযোগ')}</th>
+                <th scope="col" className="text-right">{localized(locale, 'Opening metadata', 'প্রারম্ভিক তথ্য')}</th>
+                <th scope="col">{localized(locale, 'Status', 'অবস্থা')}</th>
+                <th scope="col" className="text-right">{localized(locale, 'Actions', 'কার্যক্রম')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-line/60">
+            <tbody>
               {bankAccounts.map((account) => (
-                <tr key={account.id} className={account.status === 'ACTIVE' ? '' : 'bg-surface-2/20 text-ink-400'}>
-                  <td className="px-3 py-2.5">
-                    <span className="flex items-center gap-2 font-semibold text-ink-900">
-                      <Landmark size={14} className="text-brand-bright" />
+                <tr
+                  key={account.id}
+                  className={account.status === 'ACTIVE' ? '' : 'bg-ql-surface-muted/50 text-ql-ink-subtle'}
+                >
+                  <td>
+                    <span className="flex items-center gap-2 font-semibold text-ql-ink">
+                      <Landmark size={14} className="text-ql-brand" aria-hidden="true" />
                       {account.name}
                     </span>
-                    <span className="mt-0.5 block text-ink-500">{KIND_LABEL[account.kind]}{account.provider ? ` · ${account.provider}` : ''}{account.branch ? ` · ${account.branch}` : ''}</span>
+                    <span className="mt-0.5 block text-ql-ink-muted">
+                      {bankKindLabel(account.kind, locale)}
+                      {account.provider ? ` · ${account.provider}` : ''}
+                      {account.branch ? ` · ${account.branch}` : ''}
+                    </span>
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-ink-700">{account.maskedNumber ?? '—'}</td>
-                  <td className="px-3 py-2.5">
-                    <span className="font-mono text-ink-700">{account.glAccountCode}</span>
-                    <span className="ml-2 text-ink-500">{account.glAccountName}</span>
+                  <td className="font-mono text-ql-ink">{account.maskedNumber ?? '—'}</td>
+                  <td>
+                    <span className="font-mono text-ql-ink">{account.glAccountCode}</span>
+                    <span className="ml-2 text-ql-ink-muted">{account.glAccountName}</span>
                   </td>
-                  <td className="px-3 py-2.5 text-right font-money text-ink-900">{account.openingBdt}</td>
-                  <td className="px-3 py-2.5">
-                    <span className={`ql-badge text-[12px] ${account.status === 'ACTIVE' ? 'ql-badge-success' : 'ql-badge-neutral'}`}>{humanizeEnumLabel(account.status, locale)}</span>
+                  <td className="ql-num text-right text-ql-ink">
+                    {formatOpeningAmount(account.openingBdt, locale, numeralScript, grouping)}
+                  </td>
+                  <td>
+                    <span className={`ql-badge text-[12px] ${account.status === 'ACTIVE' ? 'ql-badge-success' : 'ql-badge-neutral'}`}>
+                      {humanizeEnumLabel(account.status, locale)}
+                    </span>
                     {account.isPrincipal ? (
-                      <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[12px] font-semibold text-amber-800 dark:text-amber-200">
-                        <Star size={11} /> Principal
+                      <span className="ql-badge ql-badge-warning ml-1.5 text-[12px]">
+                        <Star size={12} aria-hidden="true" />
+                        {localized(locale, 'Principal', 'প্রধান')}
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td>
                     <div className="flex justify-end gap-1.5">
                       {canManage ? (
                         <>
                           {!account.isPrincipal && account.status === 'ACTIVE' ? (
-                            <button type="button" onClick={() => void setPrincipal(account)} disabled={busyId === account.id} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-600 hover:border-line-strong hover:text-ink-900 disabled:opacity-50">
-                              {busyId === account.id ? <Loader2 size={13} className="animate-spin" /> : 'Set principal'}
+                            <button
+                              type="button"
+                              onClick={() => requestPrincipal(account)}
+                              disabled={busyId === account.id}
+                              className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
+                            >
+                              {busyId === account.id ? (
+                                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                              ) : (
+                                localized(locale, 'Set principal', 'প্রধান করুন')
+                              )}
                             </button>
                           ) : null}
                           {account.status === 'ACTIVE' && !account.isPrincipal ? (
-                            <button type="button" onClick={() => void setStatus(account, 'INACTIVE')} disabled={busyId === account.id} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-600 hover:border-rose-400 hover:text-rose-600 disabled:opacity-50">
-                              Deactivate
+                            <button
+                              type="button"
+                              onClick={() => requestStatus(account, 'INACTIVE')}
+                              disabled={busyId === account.id}
+                              className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px] hover:border-ql-danger/50 hover:text-ql-danger"
+                            >
+                              {localized(locale, 'Deactivate', 'নিষ্ক্রিয় করুন')}
                             </button>
                           ) : null}
                           {account.status === 'INACTIVE' ? (
-                            <button type="button" onClick={() => void setStatus(account, 'ACTIVE')} disabled={busyId === account.id} className="rounded-lg border border-line px-2 py-1 text-[12px] font-semibold text-ink-600 hover:border-line-strong hover:text-ink-900 disabled:opacity-50">
-                              Reactivate
+                            <button
+                              type="button"
+                              onClick={() => requestStatus(account, 'ACTIVE')}
+                              disabled={busyId === account.id}
+                              className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
+                            >
+                              {localized(locale, 'Reactivate', 'সক্রিয় করুন')}
                             </button>
                           ) : null}
-                          {account.isPrincipal ? <span className="inline-flex items-center gap-1 px-1 text-[12px] text-emerald-700 dark:text-emerald-300"><CheckCircle2 size={12} /> Required principal</span> : null}
+                          {account.isPrincipal ? (
+                            <span className="inline-flex items-center gap-1 px-1 text-[12px] text-ql-success">
+                              <CheckCircle2 size={12} aria-hidden="true" />
+                              {localized(locale, 'Required principal', 'নির্ধারিত প্রধান হিসাব')}
+                            </span>
+                          ) : null}
                         </>
                       ) : (
-                        <span className="text-ink-400">Read-only</span>
+                        <span className="text-ql-ink-subtle">{localized(locale, 'Read-only', 'শুধু দেখার জন্য')}</span>
                       )}
                     </div>
                   </td>
@@ -257,8 +465,56 @@ export default function BankAccountsStep({
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableContainer>
       )}
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        locale={locale}
+        tone={confirmAction?.kind === 'status' && confirmAction.status === 'INACTIVE' ? 'danger' : 'brand'}
+        title={
+          confirmAction?.kind === 'principal'
+            ? localized(locale, 'Change principal account', 'প্রধান হিসাব পরিবর্তন করুন')
+            : confirmAction?.status === 'ACTIVE'
+              ? localized(locale, 'Reactivate bank or cash account', 'হিসাব পুনরায় সক্রিয় করুন')
+              : localized(locale, 'Deactivate bank or cash account', 'হিসাব নিষ্ক্রিয় করুন')
+        }
+        description={
+          confirmAction
+            ? confirmAction.kind === 'principal'
+              ? localized(
+                  locale,
+                  `Make ${confirmAction.account.name} the principal bank/cash account? The current principal will be replaced.`,
+                  `${confirmAction.account.name}-কে প্রধান ব্যাংক বা নগদ হিসাব করবেন? বর্তমান প্রধান হিসাবটির পরিবর্তে এটি ব্যবহৃত হবে।`,
+                )
+              : confirmAction.status === 'ACTIVE'
+                ? localized(
+                    locale,
+                    `Reactivate ${confirmAction.account.name}? It will be selectable for new transactions.`,
+                    `${confirmAction.account.name} পুনরায় সক্রিয় করবেন? এটি নতুন লেনদেনের জন্য নির্বাচনযোগ্য হবে।`,
+                  )
+                : localized(
+                    locale,
+                    `Deactivate ${confirmAction.account.name}? Existing history remains, but it cannot be selected for new transactions.`,
+                    `${confirmAction.account.name} নিষ্ক্রিয় করবেন? পূর্বের লেনদেন অক্ষুণ্ণ থাকবে, তবে নতুন লেনদেনে এটি ব্যবহার করা যাবে না।`,
+                  )
+            : undefined
+        }
+        confirmLabel={
+          confirmAction?.kind === 'principal'
+            ? localized(locale, 'Set as principal', 'প্রধান হিসাব করুন')
+            : confirmAction?.status === 'ACTIVE'
+              ? localized(locale, 'Reactivate', 'সক্রিয় করুন')
+              : localized(locale, 'Deactivate', 'নিষ্ক্রিয় করুন')
+        }
+        loading={confirmAction !== null && busyId === confirmAction.account.id}
+        onCancel={() => {
+          if (!busyId) setConfirmAction(null);
+        }}
+        onConfirm={() => {
+          void executeConfirmed();
+        }}
+      />
     </div>
   );
 }

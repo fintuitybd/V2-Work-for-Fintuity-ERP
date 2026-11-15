@@ -52,12 +52,12 @@ export const ROLE_LABELS: Record<
 };
 
 export const ROLE_TONE: Record<ServerRole, string> = {
-  OWNER: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  ADMIN: 'bg-vault-100 text-vault-700 dark:bg-vault-500/15 dark:text-vault-300',
-  CONTROLLER: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
-  ACCOUNTANT: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  OPERATOR: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  AUDITOR: 'bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  OWNER: 'bg-ql-warning-soft text-ql-warning',
+  ADMIN: 'bg-ql-brand-soft text-ql-brand',
+  CONTROLLER: 'bg-ql-info-soft text-ql-info',
+  ACCOUNTANT: 'bg-ql-accent-soft text-ql-accent',
+  OPERATOR: 'bg-ql-warning-soft text-ql-warning',
+  AUDITOR: 'bg-ql-danger-soft text-ql-danger',
 };
 
 export const PERMISSION_LABELS: Record<ServerPermission, { en: string; bn: string }> = {

@@ -1,4 +1,4 @@
-// Fintuity Accounting Suite — W12 firm cockpit + rule-pack "What Changed?" impact simulator.
+// Fintuity Accounting Suite — W12 multi-client firm practice overview + rule-pack "What Changed?" impact simulator.
 //
 // Left brain of a practising chartered-accountancy firm: 60 concurrent clients, their statutory
 // deadlines, filing readiness and the one click that moves the working context. Right brain: the
@@ -18,7 +18,7 @@ import {
   Gavel,
   Info,
   Search,
-  Sparkles,
+  Scale,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -111,10 +111,10 @@ function buildClients(): FirmClient[] {
 const CLIENTS = buildClients();
 
 const STATUS_META: Record<ClientStatus, { en: string; bn: string; tone: string; bar: string }> = {
-  READY: { en: 'Filing ready', bn: 'দাখিল প্রস্তুত', tone: 'ql-badge-success', bar: 'bg-vault-600' },
-  IN_PROGRESS: { en: 'In progress', bn: 'চলমান', tone: 'ql-badge-warn', bar: 'bg-gold-500' },
-  AT_RISK: { en: 'At risk', bn: 'ঝুঁকিতে', tone: 'ql-badge-danger', bar: 'bg-rose-500' },
-  BLOCKED: { en: 'Blocked', bn: 'অবরুদ্ধ', tone: 'bg-rose-100 text-rose-800', bar: 'bg-rose-700' },
+  READY: { en: 'Filing ready', bn: 'দাখিল প্রস্তুত', tone: 'ql-badge-success', bar: 'bg-ql-brand' },
+  IN_PROGRESS: { en: 'In progress', bn: 'চলমান', tone: 'ql-badge-warn', bar: 'bg-ql-warning' },
+  AT_RISK: { en: 'At risk', bn: 'ঝুঁকিতে', tone: 'ql-badge-danger', bar: 'bg-ql-danger-soft0' },
+  BLOCKED: { en: 'Blocked', bn: 'অবরুদ্ধ', tone: 'bg-ql-danger-soft text-ql-danger', bar: 'bg-rose-700' },
 };
 
 export function FirmCockpit() {
@@ -192,8 +192,8 @@ export function FirmCockpit() {
     <section className="ql-card overflow-hidden">
       <div className="ql-card-header">
         <div>
-          <p className="ql-kicker flex items-center gap-1.5"><Users size={12} /> {L('Multi-client firm cockpit', 'মাল্টি-ক্লায়েন্ট ফার্ম ককপিট')}</p>
-          <h2 className="mt-1 text-base font-semibold text-ink-900">{FIRM_NAME}</h2>
+          <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Users size={12} /> {L('Multi-client practice overview', 'মাল্টি-ক্লায়েন্ট প্র্যাকটিস সারসংক্ষেপ')}</p>
+          <h2 className="mt-1 text-base font-semibold text-ql-ink">{FIRM_NAME}</h2>
           <p className="ql-hint mt-1">
             {CLIENTS.length} {L('live engagements', 'সক্রিয় এনগেজমেন্ট')} · {summary.next7.length} {L('due this week', 'এই সপ্তাহে বাকি')} ·{' '}
             {summary.overdue.length} {L('overdue', 'বিলম্বিত')} · {activeRules('2026-11-02').length} {L('active rules in', 'সক্রিয় নিয়ম')} {RULE_PACK_VERSION}
@@ -208,8 +208,8 @@ export function FirmCockpit() {
 
       <div className="grid gap-0 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         {/* 60-client deadline matrix */}
-        <div className="border-b border-ink-100 xl:border-b-0 xl:border-r">
-          <div className="flex flex-wrap items-center gap-2 border-b border-ink-100 bg-ink-50/50 px-4 py-2.5">
+        <div className="border-b border-ql-border xl:border-b-0 xl:border-r">
+          <div className="flex flex-wrap items-center gap-2 border-b border-ql-border bg-ql-surface-muted/70 px-4 py-2.5">
             <div className="flex flex-wrap gap-1">
               {([
                 ['ALL', L('All 60', 'সব ৬০')],
@@ -222,24 +222,24 @@ export function FirmCockpit() {
                   key={key}
                   type="button"
                   onClick={() => setFilter(key)}
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                    filter === key ? 'bg-vault-800 text-white' : 'bg-white text-ink-500 hover:bg-vault-50 hover:text-vault-800'
+                  className={`rounded-full px-2 py-0.5 text-xs font-semibold transition ${
+                    filter === key ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-surface text-ql-ink-muted hover:bg-ql-brand-soft hover:text-ql-brand-hover'
                   }`}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <label className="ml-auto flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2 py-1">
-              <Search size={11} className="text-ink-400" />
+            <label className="ml-auto flex items-center gap-1.5 rounded-lg border border-ql-border bg-ql-surface px-2 py-1">
+              <Search size={11} className="text-ql-ink-subtle" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={L('Client, manager or engagement', 'ক্লায়েন্ট, ম্যানেজার বা এনগেজমেন্ট')}
-                className="w-44 bg-transparent text-[10px] text-ink-800 outline-none placeholder:text-ink-400"
+                className="w-44 bg-transparent text-xs text-ql-ink outline-none placeholder:text-ql-ink-subtle"
               />
             </label>
-            <span className="text-[10px] text-ink-400"><Filter size={10} className="mr-1 inline" />{filtered.length} / 60</span>
+            <span className="text-xs text-ql-ink-subtle"><Filter size={10} className="mr-1 inline" />{filtered.length} / 60</span>
           </div>
 
           <div className="max-h-[390px] overflow-auto">
@@ -263,29 +263,29 @@ export function FirmCockpit() {
                     <tr
                       key={client.id}
                       onClick={() => switchClient(client)}
-                      className={`cursor-pointer transition-colors ${selected ? 'bg-vault-50' : 'hover:bg-ink-50'}`}
+                      className={`cursor-pointer transition-colors ${selected ? 'bg-ql-brand-soft' : 'hover:bg-ql-surface-muted'}`}
                     >
                       <td>
-                        <p className="text-[11px] font-semibold text-ink-900">{isBn ? client.name_bn : client.name_en}</p>
-                        <p className="font-mono text-[9px] text-ink-400">{client.id} · {client.manager}</p>
+                        <p className="text-xs font-semibold text-ql-ink">{isBn ? client.name_bn : client.name_en}</p>
+                        <p className="font-mono text-xs text-ql-ink-subtle">{client.id} · {client.manager}</p>
                       </td>
-                      <td className="text-[10px] text-ink-600">{L(client.engagement.en, client.engagement.bn)}</td>
+                      <td className="text-xs text-ql-ink-muted">{L(client.engagement.en, client.engagement.bn)}</td>
                       <td>
-                        <p className="text-[10px] text-ink-800">{formatDate(client.due, vault.locale)}</p>
-                        <p className={`text-[9px] ${days < 0 ? 'text-rose-600' : days <= 7 ? 'text-amber-700' : 'text-ink-400'}`}>
+                        <p className="text-xs text-ql-ink">{formatDate(client.due, vault.locale)}</p>
+                        <p className={`text-xs ${days < 0 ? 'text-ql-danger' : days <= 7 ? 'text-ql-warning' : 'text-ql-ink-subtle'}`}>
                           {days < 0 ? `${Math.abs(days)}d ${L('late', 'বিলম্ব')}` : `${days}d ${L('left', 'বাকি')}`}
                         </p>
                       </td>
                       <td>
                         <div className="flex items-center justify-end gap-1.5">
-                          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-ink-100">
+                          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-ql-surface-muted">
                             <div className={`h-full rounded-full ${meta.bar}`} style={{ width: `${client.readiness}%` }} />
                           </div>
-                          <span className="font-money w-7 text-right text-[9px] text-ink-500">{client.readiness}%</span>
+                          <span className="font-money w-7 text-right text-xs text-ql-ink-muted">{client.readiness}%</span>
                         </div>
                       </td>
                       <td>
-                        <span className={`ql-badge ${meta.tone} !px-1.5 !py-0 text-[9px]`}>{L(meta.en, meta.bn)}</span>
+                        <span className={`ql-badge ${meta.tone} !px-1.5 !py-0 text-xs`}>{L(meta.en, meta.bn)}</span>
                       </td>
                       <td className="text-right">
                         <button
@@ -294,8 +294,8 @@ export function FirmCockpit() {
                             event.stopPropagation();
                             switchClient(client);
                           }}
-                          className={`rounded-md px-1.5 py-0.5 text-[9px] font-semibold transition ${
-                            selected ? 'bg-vault-800 text-white' : 'text-vault-700 hover:bg-vault-50'
+                          className={`rounded-md px-1.5 py-0.5 text-xs font-semibold transition ${
+                            selected ? 'bg-ql-brand text-ql-brand-ink' : 'text-ql-brand hover:bg-ql-brand-soft'
                           }`}
                         >
                           {selected ? L('Active', 'সক্রিয়') : L('Open', 'খুলুন')} <ArrowRight size={9} className="inline" />
@@ -307,7 +307,7 @@ export function FirmCockpit() {
               </tbody>
             </table>
             {filtered.length === 0 && (
-              <p className="px-4 py-8 text-center text-[11px] text-ink-500">{L('No client matches this filter.', 'এই ফিল্টারে কোনো ক্লায়েন্ট নেই।')}</p>
+              <p className="px-4 py-8 text-center text-xs text-ql-ink-muted">{L('No client matches this filter.', 'এই ফিল্টারে কোনো ক্লায়েন্ট নেই।')}</p>
             )}
           </div>
         </div>
@@ -316,9 +316,9 @@ export function FirmCockpit() {
         <div className="px-4 py-4">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-vault-600">{active.id} · {active.period}</p>
-              <h3 className="mt-0.5 text-sm font-semibold text-ink-900">{isBn ? active.name_bn : active.name_en}</h3>
-              <p className="mt-0.5 text-[10px] text-ink-500">
+              <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-ql-brand">{active.id} · {active.period}</p>
+              <h3 className="mt-0.5 text-sm font-semibold text-ql-ink">{isBn ? active.name_bn : active.name_en}</h3>
+              <p className="mt-0.5 text-xs text-ql-ink-muted">
                 {L(active.engagement.en, active.engagement.bn)} · {active.entity.replace(/_/g, ' ')} · {active.manager}
               </p>
             </div>
@@ -326,33 +326,33 @@ export function FirmCockpit() {
           </div>
 
           <div className="mt-3 grid grid-cols-3 gap-2">
-            <div className="rounded-lg bg-ink-50 px-2 py-1.5">
-              <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Readiness', 'প্রস্তুতি')}</p>
-              <p className="font-money mt-0.5 text-[13px] font-semibold text-ink-900">{active.readiness}%</p>
+            <div className="rounded-lg bg-ql-surface-muted px-2 py-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Readiness', 'প্রস্তুতি')}</p>
+              <p className="font-money mt-0.5 text-[13px] font-semibold text-ql-ink">{active.readiness}%</p>
             </div>
-            <div className="rounded-lg bg-ink-50 px-2 py-1.5">
-              <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Deadline', 'সময়সীমা')}</p>
-              <p className={`font-money mt-0.5 text-[12px] font-semibold ${daysToDue < 0 ? 'text-rose-600' : daysToDue <= 7 ? 'text-amber-700' : 'text-ink-900'}`}>
+            <div className="rounded-lg bg-ql-surface-muted px-2 py-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Deadline', 'সময়সীমা')}</p>
+              <p className={`font-money mt-0.5 text-xs font-semibold ${daysToDue < 0 ? 'text-ql-danger' : daysToDue <= 7 ? 'text-ql-warning' : 'text-ql-ink'}`}>
                 {daysToDue < 0 ? `${Math.abs(daysToDue)}d ${L('late', 'বিলম্ব')}` : `${daysToDue}d`}
               </p>
             </div>
-            <div className="rounded-lg bg-ink-50 px-2 py-1.5">
-              <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Fee', 'ফি')}</p>
-              <p className="font-money mt-0.5 text-[12px] font-semibold text-ink-900">{vault.money(active.fee_poisha)}</p>
+            <div className="rounded-lg bg-ql-surface-muted px-2 py-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Fee', 'ফি')}</p>
+              <p className="font-money mt-0.5 text-xs font-semibold text-ql-ink">{vault.money(active.fee_poisha)}</p>
             </div>
           </div>
 
           <div className="mt-3">
-            <p className="ql-kicker flex items-center gap-1.5"><FileCheck2 size={11} /> {L('Filing readiness checklist', 'দাখিল প্রস্তুতি চেকলিস্ট')}</p>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><FileCheck2 size={11} /> {L('Filing readiness checklist', 'দাখিল প্রস্তুতি চেকলিস্ট')}</p>
             <ul className="mt-1.5 space-y-1">
               {active.checklist.map((item) => (
-                <li key={item.en} className="flex items-start gap-1.5 text-[10px]">
+                <li key={item.en} className="flex items-start gap-1.5 text-xs">
                   {item.done ? (
-                    <CheckCircle2 size={11} className="mt-0.5 shrink-0 text-vault-600" />
+                    <CheckCircle2 size={11} className="mt-0.5 shrink-0 text-ql-brand" />
                   ) : (
-                    <XCircle size={11} className="mt-0.5 shrink-0 text-ink-300" />
+                    <XCircle size={11} className="mt-0.5 shrink-0 text-ql-ink-subtle" />
                   )}
-                  <span className={item.done ? 'text-ink-700' : 'text-ink-400'}>{L(item.en, item.bn)}</span>
+                  <span className={item.done ? 'text-ql-ink-muted' : 'text-ql-ink-subtle'}>{L(item.en, item.bn)}</span>
                 </li>
               ))}
             </ul>
@@ -361,11 +361,11 @@ export function FirmCockpit() {
           <div className="mt-3 grid gap-1.5">
             <button
               type="button"
-              className="ql-btn ql-btn-primary !py-1.5 text-[11px]"
+              className="ql-btn ql-btn-primary !py-1.5 text-xs"
               onClick={() => {
                 vault.publishToast({
                   tone: 'success',
-                  title: L('Close cockpit opened for the client', 'ক্লায়েন্টের সমাপনী ককপিট খোলা হয়েছে'),
+                  title: L('Period close opened for the client', 'ক্লায়েন্টের সমাপনী ওয়ার্কস্পেস খোলা হয়েছে'),
                   message: `${active.name_en} · ${L(active.engagement.en, active.engagement.bn)}`,
                 });
                 navigate('W09');
@@ -374,21 +374,21 @@ export function FirmCockpit() {
               <ClipboardCheck size={13} /> {L('Open close & control', 'সমাপনী ও নিয়ন্ত্রণ খুলুন')}
             </button>
             <div className="grid grid-cols-2 gap-1.5">
-              <button type="button" className="ql-btn ql-btn-ghost !py-1 text-[10px]" onClick={() => navigate('W08')}>
+              <button type="button" className="ql-btn ql-btn-ghost !py-1 text-xs" onClick={() => navigate('W08')}>
                 <FileCheck2 size={11} /> {L('Statements', 'বিবরণী')}
               </button>
-              <button type="button" className="ql-btn ql-btn-ghost !py-1 text-[10px]" onClick={() => navigate('W11')}>
+              <button type="button" className="ql-btn ql-btn-ghost !py-1 text-xs" onClick={() => navigate('W11')}>
                 <Gavel size={11} /> {L('Notices', 'নোটিশ')}
               </button>
             </div>
             {active.persona && (
-              <button type="button" className="ql-btn ql-btn-secondary !py-1 text-[10px]" onClick={() => loadLedger(active)}>
+              <button type="button" className="ql-btn ql-btn-secondary !py-1 text-xs" onClick={() => loadLedger(active)}>
                 <ArrowUpRight size={11} /> {L('Load this client ledger', 'এই ক্লায়েন্টের খতিয়ান লোড')}
               </button>
             )}
           </div>
 
-          <p className="mt-2 text-[9px] leading-relaxed text-ink-400">
+          <p className="mt-2 text-xs leading-relaxed text-ql-ink-subtle">
             {L(
               'One click moves the working context for all 60 engagements. Two clients carry seeded demo ledgers; the rest keep their statutory profile and readiness state.',
               'এক ক্লিকে ৬০টি এনগেজমেন্টের কার্যপ্রসঙ্গ পরিবর্তিত হয়। দুটি ক্লায়েন্টে সিডেড ডেমো খতিয়ান আছে; বাকিরা বিধিবদ্ধ প্রোফাইল ও প্রস্তুতি অবস্থা ধরে রাখে।',
@@ -509,8 +509,8 @@ export function RuleImpactSimulator() {
     <section className="ql-card overflow-hidden">
       <div className="ql-card-header">
         <div>
-          <p className="ql-kicker flex items-center gap-1.5"><Sparkles size={12} /> {L('What changed?', 'কী পরিবর্তন হলো?')}</p>
-          <h2 className="mt-1 text-base font-semibold text-ink-900">
+          <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Scale size={12} /> {L('What changed?', 'কী পরিবর্তন হলো?')}</p>
+          <h2 className="mt-1 text-base font-semibold text-ql-ink">
             {PRIOR_PACK} → {RULE_PACK_VERSION} {L('impact simulator', 'প্রভাব সিমুলেটর')}
           </h2>
           <p className="ql-hint mt-1">
@@ -524,11 +524,11 @@ export function RuleImpactSimulator() {
       </div>
 
       <div className="grid gap-0 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-        <div className="space-y-3 border-b border-ink-100 px-5 py-4 xl:border-b-0 xl:border-r">
+        <div className="space-y-3 border-b border-ql-border px-5 py-4 xl:border-b-0 xl:border-r">
           <div className="grid gap-2 sm:grid-cols-2">
             {inputs.map((input) => (
               <label key={input.label_en} className="block">
-                <span className="ql-kicker">{L(input.label_en, input.label_bn)}</span>
+                <span className="text-xs font-semibold text-ql-ink-muted">{L(input.label_en, input.label_bn)}</span>
                 <input
                   type="number"
                   min={0}
@@ -539,12 +539,12 @@ export function RuleImpactSimulator() {
                     const next = Number(event.target.value);
                     input.setValue(Number.isFinite(next) ? Math.max(0, next) : 0);
                   }}
-                  className="ql-input mt-0.5 w-full !py-1 text-right font-mono text-[11px]"
+                  className="ql-input mt-0.5 w-full !py-1 text-right font-mono text-xs"
                 />
               </label>
             ))}
             <label className="block sm:col-span-2">
-              <span className="ql-kicker">{L('Working-capital cost of money (bps)', 'কার্যকরী মূলধন ব্যয় (বেসিস পয়েন্ট)')}</span>
+              <span className="text-xs font-semibold text-ql-ink-muted">{L('Working-capital cost of money (bps)', 'কার্যকরী মূলধন ব্যয় (বেসিস পয়েন্ট)')}</span>
               <input
                 type="range"
                 min={0}
@@ -554,30 +554,30 @@ export function RuleImpactSimulator() {
                 onChange={(event) => setDiscountBps(Number(event.target.value))}
                 className="ql-range mt-1 w-full"
               />
-              <span className="font-money text-[10px] text-ink-500">{(discountBps / 100).toFixed(2)}%</span>
+              <span className="font-money text-xs text-ql-ink-muted">{(discountBps / 100).toFixed(2)}%</span>
             </label>
           </div>
 
-          <div className="rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5">
-            <p className="ql-kicker">{L('Annualised cost of the change', 'পরিবর্তনের বার্ষিক ব্যয়')}</p>
-            <p className="font-money mt-1 border-b-4 border-double border-ink-900 pb-0.5 text-lg font-semibold text-ink-900">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2.5">
+            <p className="text-xs font-semibold text-ql-ink-muted">{L('Annualised cost of the change', 'পরিবর্তনের বার্ষিক ব্যয়')}</p>
+            <p className="font-money mt-1 border-b-4 border-double border-ql-ink pb-0.5 text-lg font-semibold text-ql-ink">
               {vault.money(totalCost)}
             </p>
             <div className="mt-2 grid grid-cols-3 gap-2">
               <div>
-                <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Filing effort', 'ফাইলিং পরিশ্রম')}</p>
-                <p className="font-money mt-0.5 text-[11px] font-semibold text-ink-800">{vault.money(extraFilingCost)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Filing effort', 'ফাইলিং পরিশ্রম')}</p>
+                <p className="font-money mt-0.5 text-xs font-semibold text-ql-ink">{vault.money(extraFilingCost)}</p>
               </div>
               <div>
-                <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('Cash timing', 'নগদ সময়')}</p>
-                <p className="font-money mt-0.5 text-[11px] font-semibold text-ink-800">{vault.money(financingCost)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('Cash timing', 'নগদ সময়')}</p>
+                <p className="font-money mt-0.5 text-xs font-semibold text-ql-ink">{vault.money(financingCost)}</p>
               </div>
               <div>
-                <p className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">{L('No-TIN TDS', 'টিআইএন-বিহীন টিডিএস')}</p>
-                <p className="font-money mt-0.5 text-[11px] font-semibold text-amber-700">{vault.money(tdsGap)}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{L('No-TIN TDS', 'টিআইএন-বিহীন টিডিএস')}</p>
+                <p className="font-money mt-0.5 text-xs font-semibold text-ql-warning">{vault.money(tdsGap)}</p>
               </div>
             </div>
-            <p className="mt-2 text-[9px] leading-relaxed text-ink-500">
+            <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">
               {L(
                 `${extraReturns.toLocaleString('en-US')} extra returns a year (${priorReturns} → ${currentReturns} per client). Cash timing values the one-month acceleration of VAT at the discount rate above.`,
                 `বছরে ${extraReturns.toLocaleString('en-US')}টি অতিরিক্ত রিটার্ন (প্রতি ক্লায়েন্টে ${priorReturns} → ${currentReturns})। নগদ সময় উপরের ছাড় হারে ভ্যাটের এক মাস আগাম পরিশোধের মূল্য।`,
@@ -588,22 +588,22 @@ export function RuleImpactSimulator() {
 
         <div className="space-y-2 px-5 py-4">
           {changes.map((change) => (
-            <article key={change.title_en} className="rounded-xl border border-ink-100 bg-white px-3 py-2.5">
+            <article key={change.title_en} className="rounded-xl border border-ql-border bg-ql-surface px-3 py-2.5">
               <div className="flex items-start justify-between gap-2">
-                <p className="text-[11px] font-semibold text-ink-900">{L(change.title_en, change.title_bn)}</p>
-                <span className="ql-badge ql-badge-neutral !px-1.5 !py-0 text-[8px]">{change.domain}</span>
+                <p className="text-xs font-semibold text-ql-ink">{L(change.title_en, change.title_bn)}</p>
+                <span className="ql-badge ql-badge-neutral !px-1.5 !py-0 text-xs">{change.domain}</span>
               </div>
               <div className="mt-1.5 grid gap-1 sm:grid-cols-2">
-                <p className="rounded-md bg-ink-50 px-2 py-1 text-[9px] leading-relaxed text-ink-500">
-                  <span className="font-semibold text-ink-600">{PRIOR_PACK}: </span>
+                <p className="rounded-md bg-ql-surface-muted px-2 py-1 text-xs leading-relaxed text-ql-ink-muted">
+                  <span className="font-semibold text-ql-ink-muted">{PRIOR_PACK}: </span>
                   {L(change.prior_en, change.prior_bn)}
                 </p>
-                <p className="rounded-md bg-vault-50 px-2 py-1 text-[9px] leading-relaxed text-vault-900">
+                <p className="rounded-md bg-ql-brand-soft px-2 py-1 text-xs leading-relaxed text-ql-ink">
                   <span className="font-semibold">{RULE_PACK_VERSION}: </span>
                   {L(change.now_en, change.now_bn)}
                 </p>
               </div>
-              <p className="mt-1 flex items-center gap-1 font-mono text-[8px] text-ink-400"><Info size={9} /> {change.citation}</p>
+              <p className="mt-1 flex items-center gap-1 font-mono text-xs text-ql-ink-subtle"><Info size={9} /> {change.citation}</p>
             </article>
           ))}
         </div>

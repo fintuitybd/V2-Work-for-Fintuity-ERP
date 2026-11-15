@@ -126,10 +126,8 @@ function writeEnvFile(filePath, envMap) {
 function isPortOpen(host, port, timeoutMs = 1500) {
   return new Promise((resolve) => {
     const socket = new net.Socket();
-    let status = false;
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => {
-      status = true;
       socket.destroy();
       resolve(true);
     });
@@ -377,11 +375,11 @@ async function bootstrapAdmin(databaseUrl) {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
 
-  let userCount = 0;
+  let userCount;
   try {
     const res = await client.query('SELECT count(*) as count FROM users');
     userCount = parseInt(res.rows[0].count, 10);
-  } catch (err) {
+  } catch {
     userCount = 0;
   }
   await client.end();
@@ -686,7 +684,7 @@ ${c.green}${c.bold}════════════════════�
     const startCmd = isWindows ? 'start http://localhost:3000' : process.platform === 'darwin' ? 'open http://localhost:3000' : 'xdg-open http://localhost:3000';
     exec(startCmd);
     logSuccess('Opened http://localhost:3000 in your default web browser.');
-  } catch (err) {
+  } catch {
     logWarn('Could not automatically launch browser. Please open http://localhost:3000 manually.');
   }
 

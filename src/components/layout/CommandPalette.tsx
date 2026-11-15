@@ -3,12 +3,12 @@
 // Ctrl/⌘ + K opens a single glass command surface: quick transaction actions, then every one of the
 // twelve workspaces grouped into its four chapters. Search understands English, Bangla and Banglish
 // — "kroy" lands on Purchases, "bikroy" on Sales, "mushak" on the VAT registers, "beton" on
-// payroll, "ifrs" on the statements studio. Scoring is shared with the i18n dictionary.
+// payroll, "ifrs" on the financial statements. Scoring is shared with the i18n dictionary.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Command, CornerDownLeft, Sparkles } from 'lucide-react';
+import { ArrowRight, Command, CornerDownLeft } from 'lucide-react';
 
 import { banglishCandidates, fuzzyScore, normalizeSearch } from '../../core/i18n';
 import {
@@ -171,7 +171,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
       <>
         {parts.map((part, index) =>
           part.toLowerCase() === trimmed.toLowerCase() ? (
-            <mark key={index} className="rounded-[3px] bg-saffron/20 px-0.5 text-inherit">
+            <mark key={index} className="rounded-[3px] bg-ql-accent-soft px-0.5 text-inherit">
               {part}
             </mark>
           ) : (
@@ -192,6 +192,7 @@ type Row =
 export function CommandPalette({ open, onClose, onNavigate, className = '' }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -212,10 +213,16 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
     setActiveIndex(0);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 30);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
+    };
   }, [open]);
 
   useEffect(() => {
@@ -251,6 +258,26 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
       onClose();
       return;
     }
+    if (event.key === 'Tab') {
+      const container = dialogRef.current;
+      if (!container) return;
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActiveIndex((current) => (rows.length === 0 ? 0 : (current + 1) % rows.length));
@@ -274,12 +301,13 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.16 }}
-        className={`fixed inset-0 z-[90] flex items-start justify-center bg-ink-950/55 px-3 pt-[9vh] backdrop-blur-xl sm:px-4 ${className}`}
+        className={`fixed inset-0 z-[90] flex items-start justify-center bg-ql-ink/55 px-3 pt-[9vh] sm:px-4 ${className}`}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
       >
         <motion.div
+          ref={dialogRef}
           initial={{ opacity: 0, y: 14, scale: 0.985 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
@@ -287,13 +315,12 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
           aria-modal="true"
           aria-label="Command palette"
           onKeyDown={handleKeyDown}
-          className="glass-panel relative w-full max-w-2xl overflow-hidden rounded-[26px] border-line/80"
+          className="relative w-full max-w-2xl overflow-hidden rounded-ql-modal border border-ql-border bg-ql-surface shadow-ql-popover"
         >
-          <span className="brand-gradient absolute inset-x-10 top-0 h-px opacity-70" aria-hidden />
           {/* Search bar */}
-          <div className="relative border-b border-line/70 px-4 py-4 sm:px-5">
+          <div className="relative border-b border-ql-border px-4 py-4 sm:px-5">
             <div className="flex items-center gap-3">
-              <span className="brand-gradient grid h-9 w-9 shrink-0 place-items-center rounded-[11px] text-white shadow-lift ring-1 ring-white/20">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-brand text-ql-brand-ink">
                 <Command size={16} />
               </span>
               <input
@@ -305,12 +332,11 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                 }}
                 placeholder="Search workspaces, actions, “kroy”, “bikroy”, “mushak”, “beton”…"
                 aria-label="Search workspaces and actions in English, Bangla or Banglish"
-                className="min-w-0 flex-1 bg-transparent text-[15px] font-medium tracking-[-0.01em] text-ink-900 outline-none placeholder:text-ink-400"
+                className="min-w-0 flex-1 bg-transparent text-[15px] font-medium tracking-[-0.01em] text-ql-ink outline-none placeholder:text-ql-ink-subtle"
               />
               <kbd className="ql-kbd hidden sm:inline-flex">esc</kbd>
             </div>
-            <div className="mt-2 flex items-center gap-2 pl-12 text-[10px] text-ink-400">
-              <Sparkles size={10} className="text-saffron" />
+            <div className="mt-2 flex items-center gap-2 pl-12 text-xs text-ql-ink-muted">
               <span>
                 {queryTrimmed
                   ? `${rows.length} result${rows.length === 1 ? '' : 's'} · English · বাংলা · Banglish`
@@ -323,7 +349,7 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
           <div ref={listRef} className="max-h-[58vh] overflow-y-auto px-2 py-2" role="listbox" aria-label="Command results">
             {rows.length === 0 && (
               <div className="px-5 py-12 text-center">
-                <p className="text-sm font-semibold text-ink-800">No match for “{query.trim()}”.</p>
+                <p className="text-sm font-semibold text-ql-ink">No match for “{query.trim()}”.</p>
                 <p className="ql-hint mt-1">
                   Try English (“sales”, “close”), Bangla (“বিক্রয়”, “বেতন”) or Banglish (“bikroy”, “borton”).
                 </p>
@@ -373,42 +399,42 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                       aria-selected={active}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => choose(row)}
-                      className={`group relative flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition ${
-                        active ? 'text-white' : 'text-ink-800 hover:bg-ink-100/60 dark:hover:bg-white/[0.045]'
+                      className={`group relative flex w-full items-center gap-3 rounded-ql-control px-2.5 py-2.5 text-left transition ${
+                        active ? 'text-ql-brand-ink' : 'text-ql-ink hover:bg-ql-surface-muted'
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="paletteActiveRow"
-                          className="ql-nav-pill absolute inset-0 rounded-xl"
+                          className="absolute inset-0 rounded-ql-control bg-ql-brand"
                           transition={{ type: 'spring', stiffness: 600, damping: 45 }}
                         />
                       )}
                       <span
-                        className={`relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-[10px] ${
-                          active ? 'bg-white/15 text-white' : 'bg-surface-2 text-ink-500 ring-1 ring-inset ring-line/70'
+                        className={`relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-ql-control ${
+                          active ? 'bg-ql-brand-ink/15 text-ql-brand-ink' : 'border border-ql-border bg-ql-surface-muted text-ql-ink-muted'
                         }`}
                       >
                         <Icon size={15} />
                       </span>
                       <span className="relative z-10 min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <span className="truncate text-[12.5px] font-semibold">
+                          <span className="truncate text-[13px] font-semibold">
                             <HighlightedText text={row.action.label_en} query={queryTrimmed} />
                           </span>
-                          <span className={`truncate text-[11px] ${active ? 'text-white/70' : 'text-ink-400'}`}>
+                          <span className={`truncate text-xs ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-muted'}`}>
                             {row.action.label_bn}
                           </span>
                         </span>
-                        <span className={`mt-0.5 block truncate text-[10px] ${active ? 'text-white/60' : 'text-ink-400'}`}>
+                        <span className={`mt-0.5 block truncate text-xs ${active ? 'text-ql-brand-ink/75' : 'text-ql-ink-subtle'}`}>
                           {row.action.hint_en} · {row.action.hint_bn}
                         </span>
                       </span>
                       <span className="relative z-10 flex shrink-0 items-center gap-2">
-                        <span className={`font-mono text-[9px] ${active ? 'text-white/60' : 'text-ink-400'}`}>
+                        <span className={`font-mono text-xs ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'}`}>
                           {row.action.key}
                         </span>
-                        <ArrowRight size={13} className={active ? 'text-white/80' : 'text-ink-300'} />
+                        <ArrowRight size={14} className={active ? 'text-ql-brand-ink/85' : 'text-ql-ink-subtle'} />
                       </span>
                     </button>
                   </div>
@@ -427,37 +453,37 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                     aria-selected={active}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => choose(row)}
-                    className={`group relative flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition ${
-                      active ? 'text-white' : 'text-ink-800 hover:bg-ink-100/60 dark:hover:bg-white/[0.045]'
+                    className={`group relative flex w-full items-center gap-3 rounded-ql-control px-2.5 py-2.5 text-left transition ${
+                      active ? 'text-ql-brand-ink' : 'text-ql-ink hover:bg-ql-surface-muted'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="paletteActiveRow"
-                        className="ql-nav-pill absolute inset-0 rounded-xl"
+                        className="absolute inset-0 rounded-ql-control bg-ql-brand"
                         transition={{ type: 'spring', stiffness: 600, damping: 45 }}
                       />
                     )}
                     <span
-                      className={`relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-[10px] ${
-                        active ? 'bg-white/15 text-white' : 'bg-surface-2 text-ink-500 ring-1 ring-inset ring-line/70'
+                      className={`relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-ql-control ${
+                        active ? 'bg-ql-brand-ink/15 text-ql-brand-ink' : 'border border-ql-border bg-ql-surface-muted text-ql-ink-muted'
                       }`}
                     >
                       <Icon size={15} />
                     </span>
                     <span className="relative z-10 min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
-                        <span className={`font-mono text-[9px] font-semibold ${active ? 'text-white/60' : 'text-ink-400'}`}>
+                        <span className={`font-mono text-xs font-semibold ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'}`}>
                           {workspace.code}
                         </span>
-                        <span className="truncate text-[12.5px] font-semibold">
+                        <span className="truncate text-[13px] font-semibold">
                           <HighlightedText text={workspace.label_en} query={queryTrimmed} />
                         </span>
-                        <span className={`truncate text-[11px] ${active ? 'text-white/70' : 'text-ink-500'}`}>
+                        <span className={`truncate text-xs ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-muted'}`}>
                           {workspace.label_bn}
                         </span>
                       </span>
-                      <span className={`mt-0.5 block truncate text-[10px] ${active ? 'text-white/60' : 'text-ink-400'}`}>
+                      <span className={`mt-0.5 block truncate text-xs ${active ? 'text-ql-brand-ink/75' : 'text-ql-ink-subtle'}`}>
                         {queryTrimmed
                           ? `${GROUP_META.get(workspace.group)?.label_en ?? ''} · matched “${matched}”`
                           : workspace.hint_en}
@@ -465,13 +491,13 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                     </span>
                     <span className="relative z-10 flex shrink-0 items-center gap-2">
                       <kbd
-                        className={`hidden font-mono text-[8.5px] sm:inline ${
-                          active ? 'text-white/60' : 'text-ink-400'
+                        className={`hidden font-mono text-xs sm:inline ${
+                          active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'
                         }`}
                       >
                         {workspace.shortcut}
                       </kbd>
-                      <ArrowRight size={13} className={active ? 'text-white/80' : 'text-ink-300'} />
+                      <ArrowRight size={14} className={active ? 'text-ql-brand-ink/85' : 'text-ql-ink-subtle'} />
                     </span>
                   </button>
                 </div>
@@ -480,24 +506,24 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
           </div>
 
           {/* Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 bg-ink-50/55 px-4 py-2.5 text-[9.5px] text-ink-500 sm:px-5 dark:bg-white/[0.02]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border bg-ql-surface-muted px-4 py-2.5 text-xs text-ql-ink-muted sm:px-5">
             <span className="flex flex-wrap items-center gap-3">
               <span className="flex items-center gap-1">
-                <kbd className="ql-kbd !px-1 !py-0.5">↑</kbd>
-                <kbd className="ql-kbd !px-1 !py-0.5">↓</kbd>
+                <kbd className="ql-kbd !px-1.5 !py-0.5">↑</kbd>
+                <kbd className="ql-kbd !px-1.5 !py-0.5">↓</kbd>
                 navigate
               </span>
               <span className="flex items-center gap-1">
-                <CornerDownLeft size={10} /> open
+                <CornerDownLeft size={12} /> open
               </span>
               <span className="flex items-center gap-1">
-                <Command size={10} /> K toggle
+                <Command size={12} /> K toggle
               </span>
               <span className="flex items-center gap-1">
-                <kbd className="ql-kbd !px-1 !py-0.5">esc</kbd> close
+                <kbd className="ql-kbd !px-1.5 !py-0.5">esc</kbd> close
               </span>
             </span>
-            <span className="font-mono text-[12px] uppercase tracking-[0.08em] text-ink-400">
+            <span className="font-mono text-xs text-ql-ink-subtle">
               Fintuity Accounting Suite · 12 workspaces · English / Bangla
             </span>
           </div>
@@ -511,9 +537,9 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
 function SectionHeader({ label, caption, count }: { label: string; caption: string; count: number }) {
   return (
     <div className="mt-2 flex items-center gap-2 px-2.5 pb-1 pt-2 first:mt-0">
-      <span className="text-[8.5px] font-semibold uppercase tracking-[0.18em] text-ink-500">{label}</span>
-      {caption ? <span className="text-[8.5px] text-ink-400">· {caption}</span> : null}
-      <span className="ml-auto font-mono text-[8.5px] tabular-nums text-ink-400">{String(count).padStart(2, '0')}</span>
+      <span className="text-xs font-semibold text-ql-ink">{label}</span>
+      {caption ? <span className="text-xs text-ql-ink-subtle">· {caption}</span> : null}
+      <span className="ml-auto font-mono text-xs tabular-nums text-ql-ink-subtle">{String(count).padStart(2, '0')}</span>
     </div>
   );
 }

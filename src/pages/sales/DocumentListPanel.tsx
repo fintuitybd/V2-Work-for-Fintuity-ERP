@@ -3,7 +3,8 @@ import { FilePlus2, RefreshCw, Search } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { salesApi, type SalesDocumentStatus, type SalesDocumentSummary, type SalesDocumentType } from '../../sales/api';
-import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import {
   ColumnPicker,
   SavedViews,
@@ -96,11 +97,10 @@ export function DocumentListPanel({
     <section className="ql-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">{docType === 'SALES_INVOICE' ? L('Receivables', 'প্রাপ্য') : L('Mushak 6.7 concept', 'মূসক ৬.৭ ধারণা')}</p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
+          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
             {docType === 'SALES_INVOICE' ? L('Sales invoices', 'বিক্রয় চালান') : L('Credit notes', 'ক্রেডিট নোট')}
           </h2>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ql-ink-muted">
             {docType === 'SALES_INVOICE'
               ? L('Drafts persist on the server. Posted invoices create AR open items, VAT evidence and stock/COGS in one transaction.', 'খসড়া সার্ভারে সংরক্ষিত থাকে। পোস্টকৃত চালান এক লেনদেনে এআর ওপেন আইটেম, ভ্যাট প্রমাণ এবং স্টক/সিওজিএস তৈরি করে।')
               : L('Credit notes have their own number and 6.7-style serial series. They never consume a 6.3 invoice serial.', 'ক্রেডিট নোটের নিজস্ব নম্বর ও ৬.৭-ধাঁচের সিরিজ আছে। তারা কখনও ৬.৩ চালান সিরিয়াল ব্যবহার করে না।')}
@@ -114,7 +114,7 @@ export function DocumentListPanel({
       </div>
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-soft">
           {L('Status', 'স্ট্যাটাস')}
           <select value={status} onChange={(event) => { setStatus(event.target.value as SalesDocumentStatus | ''); setOffset(0); }} className={`${SALES_SELECT} mt-1`}>
             <option value="">{L('All statuses', 'সব স্ট্যাটাস')}</option>
@@ -124,24 +124,24 @@ export function DocumentListPanel({
             <option value="REVERSED">{L('Reversed', 'বাতিল')}</option>
           </select>
         </label>
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-soft">
           {L('From', 'থেকে')}
           <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setOffset(0); }} className={`${SALES_INPUT} mt-1`} />
         </label>
-        <label className="block text-[12px] font-semibold text-ink-600">
+        <label className="block text-[12px] font-semibold text-ql-ink-soft">
           {L('To', 'পর্যন্ত')}
           <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setOffset(0); }} className={`${SALES_INPUT} mt-1`} />
         </label>
-        <label className="block text-[12px] font-semibold text-ink-600 sm:col-span-2">
+        <label className="block text-[12px] font-semibold text-ql-ink-soft sm:col-span-2">
           {L('Search document, serial or customer', 'ডকুমেন্ট, সিরিয়াল বা গ্রাহক খুঁজুন')}
           <span className="relative mt-1 block">
-            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ql-ink-muted" />
             <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} className={`${SALES_INPUT} pl-9`} placeholder={L('Invoice number, M63 serial or customer', 'চালান নম্বর, M63 সিরিয়াল বা গ্রাহক')} />
           </span>
         </label>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ql-border pt-3">
         <SavedViews
           storageKey={`sales-${docType}`}
           currentState={currentViewState}
@@ -166,7 +166,7 @@ export function DocumentListPanel({
       {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
 
       <div className="mt-4 flex items-center justify-between gap-2">
-        <p className="text-[12px] text-ink-500">
+        <p className="text-[12px] text-ql-ink-muted">
           {total} {L('document(s)', 'ডকুমেন্ট')} · {L('page', 'পৃষ্ঠা')} {page}/{pages}
         </p>
         <button type="button" onClick={() => void load()} disabled={loading} className="ql-btn ql-btn-secondary min-h-10 text-[12px]">
@@ -174,7 +174,13 @@ export function DocumentListPanel({
         </button>
       </div>
 
-      {entries.length === 0 && !loading ? (
+      {loading && entries.length === 0 ? (
+        <div className="mt-4 space-y-2.5" aria-busy="true" aria-label={L('Loading sales documents', 'বিক্রয় ডকুমেন্ট লোড হচ্ছে')}>
+          <div className="ql-skeleton h-10 w-full rounded-ql-control" />
+          <div className="ql-skeleton h-12 w-full rounded-ql-control" />
+          <div className="ql-skeleton h-12 w-full rounded-ql-control" />
+        </div>
+      ) : entries.length === 0 ? (
         <div className="mt-4">
           <EmptyState
             title={docType === 'SALES_INVOICE' ? L('No sales invoices yet', 'এখনও কোনো বিক্রয় চালান নেই') : L('No credit notes yet', 'এখনও কোনো ক্রেডিট নোট নেই')}
@@ -185,7 +191,7 @@ export function DocumentListPanel({
           />
         </div>
       ) : (
-        <div className="mt-3 overflow-x-auto">
+        <DataTableContainer className="mt-3">
           <table className="ql-table w-full min-w-[980px] text-[13px]">
             <caption className="sr-only">{L('Sales documents', 'বিক্রয় ডকুমেন্ট')}</caption>
             <thead>
@@ -201,32 +207,50 @@ export function DocumentListPanel({
             </thead>
             <tbody>
               {entries.map((entry) => (
-                <tr key={entry.id} className="cursor-pointer hover:bg-surface-2/60" onClick={() => onOpen(entry.id)}>
+                <tr
+                  key={entry.id}
+                  tabIndex={0}
+                  onClick={() => onOpen(entry.id)}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      onOpen(entry.id);
+                    }
+                  }}
+                  className="cursor-pointer transition-colors hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-accent/40"
+                >
                   {visibleSet.has('document') ? (
                     <td>
-                      <button type="button" onClick={() => onOpen(entry.id)} className="text-left font-semibold text-brand-bright underline-offset-2 hover:underline">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpen(entry.id);
+                        }}
+                        className="text-left font-semibold text-ql-accent underline-offset-2 hover:underline"
+                      >
                         {entry.documentNo ?? L('Draft', 'খসড়া')}
                       </button>
-                      <p className="mt-0.5 font-mono text-[12px] text-ink-400">{entry.statutorySerial ?? (docType === 'CREDIT_NOTE' ? 'M67 pending' : 'M63 pending')}</p>
-                      {entry.originalDocumentNo ? <p className="mt-0.5 text-[12px] text-ink-500">{L('Against', 'বিরুদ্ধে')} {entry.originalDocumentNo}</p> : null}
+                      <p className="mt-0.5 font-mono text-[12px] text-ql-ink-muted">{entry.statutorySerial ?? (docType === 'CREDIT_NOTE' ? L('M67 pending', 'M67 অপেক্ষমাণ') : L('M63 pending', 'M63 অপেক্ষমাণ'))}</p>
+                      {entry.originalDocumentNo ? <p className="mt-0.5 text-[12px] text-ql-ink-muted">{L('Against', 'বিরুদ্ধে')} {entry.originalDocumentNo}</p> : null}
                     </td>
                   ) : null}
                   {visibleSet.has('customer') ? (
                     <td>
-                      <p className="font-medium text-ink-800">{entry.partyNameEn}</p>
-                      <p className="mt-0.5 font-mono text-[12px] text-ink-400">{entry.partyCode}</p>
+                      <p className="font-medium text-ql-ink">{entry.partyNameEn}</p>
+                      <p className="mt-0.5 font-mono text-[12px] text-ql-ink-muted">{entry.partyCode}</p>
                     </td>
                   ) : null}
                   {visibleSet.has('date') ? <td className="whitespace-nowrap">{formatDate(entry.docDate)}</td> : null}
                   {visibleSet.has('due') ? <td className="whitespace-nowrap">{formatDate(entry.dueDate)}</td> : null}
-                  {visibleSet.has('gross') ? <td className="text-right font-money tabular-nums">{entry.grossBdt}</td> : null}
-                  {visibleSet.has('outstanding') ? <td className="text-right font-money tabular-nums">{entry.outstandingBdt ?? '—'}</td> : null}
+                  {visibleSet.has('gross') ? <td className="ql-num text-right">{entry.grossBdt}</td> : null}
+                  {visibleSet.has('outstanding') ? <td className="ql-num text-right">{entry.outstandingBdt ?? '—'}</td> : null}
                   {visibleSet.has('status') ? <td><StatusChip status={entry.status} /></td> : null}
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableContainer>
       )}
 
       {total > limit ? (
@@ -239,7 +263,6 @@ export function DocumentListPanel({
           </button>
         </div>
       ) : null}
-      {loading ? <div className="mt-3"><Notice message={L('Loading sales documents…', 'বিক্রয় ডকুমেন্ট লোড হচ্ছে…')} tone="info" /></div> : null}
     </section>
   );
 }

@@ -120,7 +120,13 @@ export function TaxPolicyPanel({
         rulePackVersion: policy.pack.version,
       });
       setPolicy(response.policy);
-      setNotice('Reviewer approval recorded for this exact pack version and account mapping.');
+      setNotice(
+        localized(
+          locale,
+          'Reviewer approval recorded for this exact pack version and account mapping.',
+          'এই প্যাক সংস্করণ ও হিসাব ম্যাপিংয়ের জন্য নিরীক্ষকের অনুমোদন সংরক্ষিত হয়েছে।',
+        ),
+      );
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -129,30 +135,35 @@ export function TaxPolicyPanel({
   };
 
   if (loading) {
-    return <SectionCard title="Purchase tax policy"><p className="py-8 text-center text-[13px] text-ink-500">Loading tax policy…</p></SectionCard>;
+    return (
+      <SectionCard title={localized(locale, 'Purchase tax policy', 'ক্রয় কর নীতি')}>
+        <div className="space-y-3 py-6" aria-busy="true" aria-label={localized(locale, 'Loading tax policy…', 'কর নীতি লোড হচ্ছে…')}>
+          <div className="ql-skeleton h-5 w-48" />
+          <div className="ql-skeleton h-4 w-full" />
+          <div className="ql-skeleton h-4 w-2/3" />
+        </div>
+      </SectionCard>
+    );
   }
   if (!policy) {
-    return <SectionCard title="Purchase tax policy"><ErrorBanner message={error ?? 'Tax policy could not be loaded.'} /></SectionCard>;
+    return (
+      <SectionCard title={localized(locale, 'Purchase tax policy', 'ক্রয় কর নীতি')}>
+        <ErrorBanner message={error ?? localized(locale, 'Tax policy could not be loaded.', 'কর নীতি লোড করা যায়নি।')} />
+      </SectionCard>
+    );
   }
 
   return (
     <div className="space-y-4">
-      <SectionCard
-        title={localized(locale, 'Purchase tax policy', 'ক্রয় কর নীতি')}
-        kicker={localized(
-          locale,
-          'Posting requires an approved statutory tax pack and control accounts',
-          'পোস্টিংয়ের আগে অনুমোদিত বিধিবদ্ধ কর প্যাক ও কন্ট্রোল হিসাব নির্ধারণ প্রয়োজন',
-        )}
-      >
+      <SectionCard title={localized(locale, 'Purchase tax policy', 'ক্রয় কর নীতি')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-[13px] text-ink-500">{localized(locale, 'Rule pack', 'নিয়ম প্যাক')}</p>
-            <p className="mt-1 font-mono text-[15px] font-semibold text-ink-900">{policy.pack.version}</p>
-            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">{policy.pack.titleEn}</p>
+            <p className="text-[13px] text-ql-ink-muted">{localized(locale, 'Rule pack', 'নিয়ম প্যাক')}</p>
+            <p className="mt-1 font-mono text-[15px] font-semibold text-ql-ink">{policy.pack.version}</p>
+            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">{policy.pack.titleEn}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <span className="ql-badge ql-badge-warn">
+            <span className="ql-badge ql-badge-warning">
               {humanizeEnumLabel(policy.pack.reviewerStatus, locale)}
             </span>
             <span className={`ql-badge ${policy.canPost ? 'ql-badge-success' : 'ql-badge-danger'}`}>
@@ -165,7 +176,7 @@ export function TaxPolicyPanel({
         {policy.blockingReason ? (
           <div className="mt-4"><Notice message={policy.blockingReason} tone="warning" /></div>
         ) : null}
-        <p className="mt-3 text-[12px] leading-relaxed text-ink-500">
+        <p className="mt-3 text-[12px] leading-relaxed text-ql-ink-muted">
           {localized(
             locale,
             'Record your external tax reviewer or finance controller’s sign-off alongside the control accounts used for Input VAT, VDS, TDS, and reverse-charge VAT.',
@@ -174,56 +185,65 @@ export function TaxPolicyPanel({
         </p>
       </SectionCard>
 
-      <SectionCard
-        title={localized(locale, 'Record reviewer approval', 'নিরীক্ষকের অনুমোদন সংরক্ষণ')}
-        kicker={localized(
-          locale,
-          'Links the selected tax pack version to your VAT & withholding accounts',
-          'নির্বাচিত কর প্যাক সংস্করণটি আপনার ভ্যাট ও উৎসে কর হিসাবের সাথে যুক্ত হয়',
-        )}
-      >
+      <SectionCard title={localized(locale, 'Record reviewer approval', 'নিরীক্ষকের অনুমোদন সংরক্ষণ')}>
         {error ? <ErrorBanner message={error} /> : null}
         {notice ? <div className="mt-3"><Notice message={notice} tone="success" /></div> : null}
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <Field label="Reviewer name" required>
+          <Field label={localized(locale, 'Reviewer name', 'নিরীক্ষকের নাম')} required>
             <input className={INPUT_CLASS} value={reviewerName} onChange={(event) => setReviewerName(event.target.value)} />
           </Field>
-          <Field label="Reviewer qualification" required>
+          <Field label={localized(locale, 'Reviewer qualification', 'নিরীক্ষকের যোগ্যতা')} required>
             <input className={INPUT_CLASS} value={reviewerQualification} onChange={(event) => setReviewerQualification(event.target.value)} />
           </Field>
-          <Field label="Source / engagement reference" required>
+          <Field label={localized(locale, 'Source / engagement reference', 'উৎস / চুক্তি রেফারেন্স')} required>
             <input className={INPUT_CLASS} value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} />
           </Field>
-          <Field label="Review date" required>
+          <Field label={localized(locale, 'Review date', 'পর্যালোচনার তারিখ')} required>
             <input type="date" className={INPUT_CLASS} value={reviewedAt} onChange={(event) => setReviewedAt(event.target.value)} />
           </Field>
-          <Field label="Input VAT account" hint="Active ASSET with VAT_CURRENT_ACCOUNT control." required>
+          <Field
+            label={localized(locale, 'Input VAT account', 'ইনপুট ভ্যাট হিসাব')}
+            hint={localized(locale, 'Active ASSET with VAT_CURRENT_ACCOUNT control.', 'সক্রিয় সম্পদ হিসাব (VAT_CURRENT_ACCOUNT)।')}
+            required
+          >
             <select className={INPUT_CLASS} value={inputVatAccountId} onChange={(event) => setInputVatAccountId(event.target.value)}>
-              <option value="">Choose account</option>
+              <option value="">{localized(locale, 'Choose account', 'হিসাব নির্বাচন করুন')}</option>
               {inputVatAccounts.map((account) => (
                 <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
               ))}
             </select>
           </Field>
-          <Field label="VDS payable account" hint="Active LIABILITY with VDS_PAYABLE control." required>
+          <Field
+            label={localized(locale, 'VDS payable account', 'ভিডিএস প্রদেয় হিসাব')}
+            hint={localized(locale, 'Active LIABILITY with VDS_PAYABLE control.', 'সক্রিয় দায় হিসাব (VDS_PAYABLE)।')}
+            required
+          >
             <select className={INPUT_CLASS} value={vdsPayableAccountId} onChange={(event) => setVdsPayableAccountId(event.target.value)}>
-              <option value="">Choose account</option>
+              <option value="">{localized(locale, 'Choose account', 'হিসাব নির্বাচন করুন')}</option>
               {vdsAccounts.map((account) => (
                 <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
               ))}
             </select>
           </Field>
-          <Field label="TDS payable account" hint="Active LIABILITY with TDS_PAYABLE control." required>
+          <Field
+            label={localized(locale, 'TDS payable account', 'টিডিএস প্রদেয় হিসাব')}
+            hint={localized(locale, 'Active LIABILITY with TDS_PAYABLE control.', 'সক্রিয় দায় হিসাব (TDS_PAYABLE)।')}
+            required
+          >
             <select className={INPUT_CLASS} value={tdsPayableAccountId} onChange={(event) => setTdsPayableAccountId(event.target.value)}>
-              <option value="">Choose account</option>
+              <option value="">{localized(locale, 'Choose account', 'হিসাব নির্বাচন করুন')}</option>
               {tdsAccounts.map((account) => (
                 <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
               ))}
             </select>
           </Field>
-          <Field label="Reverse-charge VAT payable account" hint="Active LIABILITY account." required>
+          <Field
+            label={localized(locale, 'Reverse-charge VAT payable account', 'রিভার্স-চার্জ ভ্যাট প্রদেয় হিসাব')}
+            hint={localized(locale, 'Active LIABILITY account.', 'সক্রিয় দায় হিসাব।')}
+            required
+          >
             <select className={INPUT_CLASS} value={reverseChargePayableAccountId} onChange={(event) => setReverseChargePayableAccountId(event.target.value)}>
-              <option value="">Choose account</option>
+              <option value="">{localized(locale, 'Choose account', 'হিসাব নির্বাচন করুন')}</option>
               {liabilityAccounts.map((account) => (
                 <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
               ))}
@@ -233,7 +253,11 @@ export function TaxPolicyPanel({
         {inputVatAccounts.length === 0 || vdsAccounts.length === 0 || tdsAccounts.length === 0 ? (
           <div className="mt-3">
             <Notice
-              message="One or more required control accounts are missing. Add an active VAT current account, VDS payable and TDS payable in the chart of accounts before approving the policy."
+              message={localized(
+                locale,
+                'One or more required control accounts are missing. Add an active VAT current account, VDS payable and TDS payable in the chart of accounts before approving the policy.',
+                'এক বা একাধিক প্রয়োজনীয় কন্ট্রোল হিসাব অনুপস্থিত। নীতি অনুমোদনের আগে হিসাব তালিকায় সক্রিয় ভ্যাট কারেন্ট, ভিডিএস প্রদেয় ও টিডিএস প্রদেয় হিসাব যোগ করুন।',
+              )}
               tone="warning"
             />
           </div>
@@ -244,22 +268,26 @@ export function TaxPolicyPanel({
           disabled={!canManage || saving || !reviewerName || !reviewerQualification || !sourceReference || !inputVatAccountId || !vdsPayableAccountId || !tdsPayableAccountId || !reverseChargePayableAccountId}
           onClick={() => void approve()}
         >
-          <ShieldCheck size={15} /> {saving ? 'Recording…' : 'Record approval'}
+          <ShieldCheck size={15} /> {saving ? localized(locale, 'Recording…', 'সংরক্ষণ হচ্ছে…') : localized(locale, 'Record approval', 'অনুমোদন সংরক্ষণ করুন')}
         </button>
-        {!canManage ? <p className="mt-2 text-[12px] font-semibold text-amber-700 dark:text-amber-300">You do not have permission to manage company settings.</p> : null}
+        {!canManage ? (
+          <p className="mt-2 text-[12px] font-semibold text-ql-warning">
+            {localized(locale, 'You do not have permission to manage company settings.', 'কোম্পানি সেটিংস পরিচালনার অনুমতি আপনার নেই।')}
+          </p>
+        ) : null}
 
         {policy.approval ? (
-          <div className="mt-5 rounded-xl border border-line bg-surface-2/40 p-4 text-[13px]">
-            <p className="font-semibold text-ink-900">Recorded approval</p>
+          <div className="mt-5 rounded-xl border border-ql-border bg-ql-surface-muted p-4 text-[13px]">
+            <p className="font-semibold text-ql-ink">{localized(locale, 'Recorded approval', 'সংরক্ষিত অনুমোদন')}</p>
             <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-              <div><dt className="text-ink-400">Reviewer</dt><dd className="mt-1 text-ink-800">{policy.approval.reviewerName} · {policy.approval.reviewerQualification}</dd></div>
-              <div><dt className="text-ink-400">Reviewed</dt><dd className="mt-1 text-ink-800">{policy.approval.reviewedAt}</dd></div>
-              <div><dt className="text-ink-400">Source</dt><dd className="mt-1 text-ink-800">{policy.approval.sourceReference}</dd></div>
-              <div><dt className="text-ink-400">Pack</dt><dd className="mt-1 font-mono text-ink-800">{policy.approval.packVersion}</dd></div>
-              <div><dt className="text-ink-400">Input VAT</dt><dd className="mt-1 text-ink-800">{policy.approval.inputVatAccountCode} — {policy.approval.inputVatAccountName}</dd></div>
-              <div><dt className="text-ink-400">VDS payable</dt><dd className="mt-1 text-ink-800">{policy.approval.vdsPayableAccountCode} — {policy.approval.vdsPayableAccountName}</dd></div>
-              <div><dt className="text-ink-400">TDS payable</dt><dd className="mt-1 text-ink-800">{policy.approval.tdsPayableAccountCode} — {policy.approval.tdsPayableAccountName}</dd></div>
-              <div><dt className="text-ink-400">Reverse charge payable</dt><dd className="mt-1 text-ink-800">{policy.approval.reverseChargePayableAccountCode} — {policy.approval.reverseChargePayableAccountName}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'Reviewer', 'নিরীক্ষক')}</dt><dd className="mt-1 text-ql-ink">{policy.approval.reviewerName} · {policy.approval.reviewerQualification}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'Reviewed', 'পর্যালোচনার তারিখ')}</dt><dd className="mt-1 text-ql-ink">{policy.approval.reviewedAt}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'Source', 'উৎস')}</dt><dd className="mt-1 text-ql-ink">{policy.approval.sourceReference}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'Pack', 'প্যাক')}</dt><dd className="mt-1 font-mono text-ql-ink">{policy.approval.packVersion}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'Input VAT', 'ইনপুট ভ্যাট')}</dt><dd className="mt-1 text-ql-ink"><span className="font-mono">{policy.approval.inputVatAccountCode}</span> — {policy.approval.inputVatAccountName}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'VDS payable', 'ভিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="font-mono">{policy.approval.vdsPayableAccountCode}</span> — {policy.approval.vdsPayableAccountName}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'TDS payable', 'টিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="font-mono">{policy.approval.tdsPayableAccountCode}</span> — {policy.approval.tdsPayableAccountName}</dd></div>
+              <div><dt className="text-ql-ink-muted">{localized(locale, 'Reverse charge payable', 'রিভার্স-চার্জ প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="font-mono">{policy.approval.reverseChargePayableAccountCode}</span> — {policy.approval.reverseChargePayableAccountName}</dd></div>
             </dl>
           </div>
         ) : null}

@@ -43,7 +43,6 @@ import {
   ReceiptText,
   Scale,
   ShieldCheck,
-  Sparkles,
   Store,
   Wand2,
   X,
@@ -918,16 +917,16 @@ export function TransactionComposer({
   const net = absBig(decision.net_payable_poisha);
   const treasury = absBig(decision.treasury_payable_poisha);
   const barScale = [base, gross, net, vds, tds, vat, sd].reduce((max, value) => (value > max ? value : max), 1n);
-  const toneForNet = theme === 'DARK' ? '#34d399' : '#10b981';
+  const toneForNet = theme === 'DARK' ? '#34d399' : '#067647';
 
   const waterfallRows: WaterfallRow[] = [
-    { key: 'base', label: L('Taxable value', 'করযোগ্য মূল্য'), amount: base, tone: '#6366f1', sign: '' },
-    { key: 'vat', label: `${L('VAT', 'ভ্যাট')} · ${bpsLabel(decision.vat_bps)}`, amount: vat, tone: '#8b5cf6', sign: '+', hidden: vat === 0n },
-    { key: 'sd', label: `${L('Supplementary duty', 'সম্পূরক শুল্ক')} · ${bpsLabel(decision.sd_bps)}`, amount: sd, tone: '#c084fc', sign: '+', hidden: sd === 0n },
+    { key: 'base', label: L('Taxable value', 'করযোগ্য মূল্য'), amount: base, tone: theme === 'DARK' ? '#60A5FA' : '#082D58', sign: '' },
+    { key: 'vat', label: `${L('VAT', 'ভ্যাট')} · ${bpsLabel(decision.vat_bps)}`, amount: vat, tone: theme === 'DARK' ? '#2DD4BF' : '#007A70', sign: '+', hidden: vat === 0n },
+    { key: 'sd', label: `${L('Supplementary duty', 'সম্পূরক শুল্ক')} · ${bpsLabel(decision.sd_bps)}`, amount: sd, tone: theme === 'DARK' ? '#93C5FD' : '#175CD3', sign: '+', hidden: sd === 0n },
     { key: 'gross', label: L('Gross invoice value', 'মোট চালান মূল্য'), amount: gross, tone: toneForNet, sign: '=', emphasis: true },
-    { key: 'vds', label: `${L('VDS withheld', 'ভিডিএস আটকানো')} · ${bpsLabel(decision.vds_bps)}`, amount: vds, tone: '#f59e0b', sign: '−', hidden: vds === 0n },
-    { key: 'tds', label: `${L('TDS withheld', 'টিডিএস আটকানো')} · ${bpsLabel(decision.tds_bps)}`, amount: tds, tone: '#f472b6', sign: '−', hidden: tds === 0n },
-    { key: 'net', label: L('Net cash to party', 'পক্ষকে নিট নগদ'), amount: net, tone: '#10b981', sign: '=', emphasis: true },
+    { key: 'vds', label: `${L('VDS withheld', 'ভিডিএস আটকানো')} · ${bpsLabel(decision.vds_bps)}`, amount: vds, tone: theme === 'DARK' ? '#FBBF24' : '#B54708', sign: '−', hidden: vds === 0n },
+    { key: 'tds', label: `${L('TDS withheld', 'টিডিএস আটকানো')} · ${bpsLabel(decision.tds_bps)}`, amount: tds, tone: theme === 'DARK' ? '#FB7185' : '#B42318', sign: '−', hidden: tds === 0n },
+    { key: 'net', label: L('Net cash to party', 'পক্ষকে নিট নগদ'), amount: net, tone: toneForNet, sign: '=', emphasis: true },
   ];
   const visibleWaterfall = waterfallRows.filter((row) => !row.hidden);
 
@@ -1085,28 +1084,20 @@ export function TransactionComposer({
 
   return (
     <section
-      className={`relative overflow-hidden rounded-[26px] border border-line/90 bg-surface shadow-card ${className}`}
+      className={`relative overflow-hidden rounded-[22px] border border-ql-border bg-ql-surface shadow-ql-card ${className}`}
       aria-label={L('Natural language transaction composer', 'স্বাভাবিক ভাষার লেনদেন কম্পোজার')}
     >
-      <div className="ql-aurora" />
-      <div className="ql-grain pointer-events-none absolute inset-0" />
-
       {/* Header */}
-      <header className="relative flex flex-wrap items-start justify-between gap-3 border-b border-line/70 px-4 py-4 sm:px-6 sm:py-5">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-ql-border px-4 py-4 sm:px-6 sm:py-5">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="brand-gradient relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-2xl text-white shadow-lift ring-1 ring-white/20">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-ql-brand/20 bg-ql-brand text-ql-brand-ink">
             <Wand2 size={19} strokeWidth={1.8} />
-            <span className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/35 to-transparent" />
           </span>
           <div className="min-w-0">
-            <p className="ql-kicker flex items-center gap-1.5">
-              <Sparkles size={11} className="text-gold-500" />
-              {L('Natural-language journal', 'স্বাভাবিক ভাষার জার্নাল')}
-            </p>
-            <h2 className="mt-0.5 text-[19px] font-semibold leading-tight tracking-[-0.025em] text-ink-900 sm:text-[21px]">
+            <h2 className="text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ql-ink sm:text-[21px]">
               {L('Describe it. We will balance it.', 'লিখুন। আমরা ভারসাম্য করব।')}
             </h2>
-            <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-ink-500">
+            <p className="mt-1 max-w-xl text-xs leading-relaxed text-ql-ink-muted">
               {L(
                 'English, বাংলা or Banglish · deterministic parse, no model call · the journal is computed before you post.',
                 'English, বাংলা বা Banglish · নির্ধারিত পার্সিং, এআই কল নেই · পোস্টের আগেই জার্নাল গণনা হয়।',
@@ -1116,29 +1107,29 @@ export function TransactionComposer({
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <span className="ql-badge ql-badge-neutral">
-            <Languages size={10} />
+            <Languages size={12} />
             {parsed.language}
           </span>
           <span className="ql-badge ql-badge-warn">
-            <Scale size={10} />
+            <Scale size={12} />
             {parsed.confidence}% {L('confidence', 'নির্ভরযোগ্যতা')}
           </span>
           <span className="ql-badge ql-badge-success">
-            <ShieldCheck size={10} />
+            <ShieldCheck size={12} />
             {L('Audit sealed', 'অডিট সিল')}
           </span>
         </div>
       </header>
 
       {/* Scenarios */}
-      <div className="relative border-b border-line/60 px-4 py-3 sm:px-6">
+      <div className="border-b border-ql-border px-4 py-3 sm:px-6">
         <div className="mb-2 flex items-center gap-2">
-          <Zap size={11} className="text-gold-500" />
-          <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-ink-500">
+          <Zap size={13} className="text-ql-accent" />
+          <span className="text-xs font-semibold text-ql-ink-muted">
             {L('1-tap scenarios', '১-ট্যাপ দৃশ্যপট')}
           </span>
-          <span className="text-[9px] text-ink-300">·</span>
-          <span className="text-[9px] text-ink-400">{L('EN · বাংলা · Banglish', 'ইংরেজি · বাংলা · বাংলিশ')}</span>
+          <span className="text-xs text-ql-ink-subtle">·</span>
+          <span className="text-xs text-ql-ink-subtle">{L('EN · বাংলা · Banglish', 'ইংরেজি · বাংলা · বাংলিশ')}</span>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
           {DEMO_CHIPS.map((chip) => {
@@ -1148,29 +1139,29 @@ export function TransactionComposer({
                 key={chip.id}
                 type="button"
                 onClick={() => chooseScenario(chip)}
-                className={`group relative flex h-full flex-col items-start gap-1 rounded-xl border px-2.5 py-2 text-left transition ${
+                className={`group relative flex h-full flex-col items-start gap-1 rounded-xl border px-3 py-2 text-left transition ${
                   active
-                    ? 'border-vault-400/45 bg-vault-50/60 shadow-sm dark:border-vault-500/30 dark:bg-vault-500/[0.07]'
-                    : 'border-line/80 bg-surface-2/40 hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface'
+                    ? 'border-ql-brand bg-ql-brand-soft'
+                    : 'border-ql-border bg-ql-surface-muted/70 hover:border-ql-border-strong hover:bg-ql-surface'
                 }`}
               >
                 <span className="flex w-full items-center justify-between gap-2">
-                  <span className="truncate text-[10.5px] font-semibold text-ink-800">
+                  <span className="truncate text-xs font-semibold text-ql-ink">
                     {isBn ? chip.labelBn : chip.labelEn}
                   </span>
                   <span
-                    className={`rounded px-1 py-px font-mono text-[8px] font-semibold ${
+                    className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${
                       chip.tag === 'বাংলা'
-                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        ? 'bg-ql-success-soft text-ql-success'
                         : chip.tag === 'Banglish'
-                          ? 'bg-gold-500/10 text-gold-600 dark:text-gold-300'
-                          : 'bg-ink-100 text-ink-500 dark:bg-white/[0.06]'
+                          ? 'bg-ql-warning-soft text-ql-warning'
+                          : 'bg-ql-surface text-ql-ink-muted border border-ql-border'
                     }`}
                   >
                     {chip.tag}
                   </span>
                 </span>
-                <span className="line-clamp-1 w-full text-[9.5px] leading-snug text-ink-400 transition group-hover:text-ink-500">
+                <span className="line-clamp-1 w-full text-xs leading-snug text-ql-ink-muted transition group-hover:text-ql-ink">
                   {chip.text}
                 </span>
               </button>
@@ -1180,20 +1171,16 @@ export function TransactionComposer({
       </div>
 
       {/* Command bar */}
-      <div className="relative px-4 py-4 sm:px-6">
+      <div className="px-4 py-4 sm:px-6">
         <div
-          className="rounded-2xl p-[1.5px] transition-all duration-300"
-          style={{
-            background: focused
-              ? 'linear-gradient(120deg, rgb(var(--ql-brand)), rgb(var(--ql-accent)) 65%, rgb(var(--ql-accent)))'
-              : 'rgb(var(--ql-border))',
-            boxShadow: focused ? '0 24px 70px -36px rgba(79,70,229,0.55)' : 'none',
-          }}
+          className={`rounded-2xl border bg-ql-surface transition-colors duration-200 ${
+            focused ? 'border-ql-brand ring-2 ring-ql-brand/20' : 'border-ql-border-strong'
+          }`}
         >
-          <div className="rounded-[15px] bg-surface">
+          <div className="rounded-[15px] bg-ql-surface">
             <div className="flex items-start gap-3 px-3.5 py-3 sm:px-4">
-              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-ink-100 text-ink-500 dark:bg-white/[0.05]">
-                <Sparkles size={15} className={focused ? 'text-gold-500' : 'text-ink-400'} />
+              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-ql-border bg-ql-surface-muted text-ql-ink-muted">
+                <Wand2 size={15} className={focused ? 'text-ql-brand' : 'text-ql-ink-muted'} />
               </span>
               <textarea
                 ref={inputRef}
@@ -1209,7 +1196,7 @@ export function TransactionComposer({
                   'e.g. Paid BDT 1,00,000 consultancy fee to Rahim Advisory via City Bank',
                   'যেমন: বিকাশে ৫০,০০০ টাকা অফিস ভাড়া দিলাম',
                 )}
-                className="min-h-[54px] w-full resize-none bg-transparent pt-1 text-[15px] font-medium leading-relaxed tracking-[-0.01em] text-ink-900 outline-none placeholder:text-ink-400 sm:text-[16px]"
+                className="min-h-[54px] w-full resize-none bg-transparent pt-1 text-[15px] font-medium leading-relaxed tracking-[-0.01em] text-ql-ink outline-none placeholder:text-ql-ink-subtle sm:text-[16px]"
                 aria-label={L('Describe a transaction', 'লেনদেন বর্ণনা করুন')}
               />
               <div className="flex shrink-0 flex-col items-end gap-1.5">
@@ -1222,7 +1209,7 @@ export function TransactionComposer({
                       setResult(null);
                       inputRef.current?.focus();
                     }}
-                    className="rounded-lg p-1.5 text-ink-400 transition hover:bg-ink-100 hover:text-ink-700 dark:hover:bg-white/[0.06]"
+                    className="rounded-lg p-1.5 text-ql-ink-muted transition hover:bg-ql-surface-muted hover:text-ql-ink"
                     aria-label={L('Clear', 'মুছুন')}
                   >
                     <X size={14} />
@@ -1231,23 +1218,23 @@ export function TransactionComposer({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-3.5 py-2 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ql-border px-3.5 py-2.5 sm:px-4">
               <div className="flex flex-wrap items-center gap-1.5">
                 <ParsedChip
                   active
-                  icon={direction === 'SALE' ? <Store size={9} /> : <Building2 size={9} />}
+                  icon={direction === 'SALE' ? <Store size={12} /> : <Building2 size={12} />}
                   label={direction === 'SALE' ? L('Sale', 'বিক্রয়') : L('Purchase', 'ক্রয়')}
                   tone="emerald"
                 />
                 <ParsedChip
                   active={hasAmount}
-                  icon={<Coins size={9} />}
+                  icon={<Coins size={12} />}
                   label={hasAmount ? money(parsed.amount_poisha) : L('no amount', 'অঙ্ক নেই')}
                   tone={hasAmount ? 'neutral' : 'danger'}
                 />
                 <ParsedChip
                   active={Boolean(selectedParty || parsed.party_query)}
-                  icon={<FileText size={9} />}
+                  icon={<FileText size={12} />}
                   label={selectedParty ? (isBn ? selectedParty.name_bn : selectedParty.name_en) : parsed.party_query ?? L('no party yet', 'পক্ষ নেই')}
                   tone={selectedParty ? 'neutral' : 'warn'}
                 />
@@ -1256,11 +1243,11 @@ export function TransactionComposer({
                     active
                     icon={
                       method === 'CREDIT_CARD' ? (
-                        <CreditCard size={9} />
+                        <CreditCard size={12} />
                       ) : method === 'CASH' ? (
-                        <Banknote size={9} />
+                        <Banknote size={12} />
                       ) : (
-                        <Landmark size={9} />
+                        <Landmark size={12} />
                       )
                     }
                     label={humanLabel(method)}
@@ -1268,7 +1255,7 @@ export function TransactionComposer({
                   />
                   <ParsedChip
                     active
-                    icon={<ChevronRight size={9} />}
+                    icon={<ChevronRight size={12} />}
                     label={humanLabel(category)}
                     tone="gold"
                   />
@@ -1276,7 +1263,7 @@ export function TransactionComposer({
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="hidden text-[9px] text-ink-400 md:inline">
+                <span className="hidden text-xs text-ql-ink-muted md:inline">
                   {canPost
                     ? L('Ready to post', 'পোস্টের জন্য প্রস্তুত')
                     : L('Party + amount required', 'পক্ষ ও অঙ্ক প্রয়োজন')}
@@ -1285,12 +1272,11 @@ export function TransactionComposer({
                   type="button"
                   onClick={handlePost}
                   disabled={!canPost}
-                  className="brand-gradient group relative inline-flex items-center gap-1.5 overflow-hidden rounded-xl px-3 py-2 text-[11px] font-semibold text-white shadow-lift transition hover:-translate-y-px hover:shadow-glow disabled:cursor-not-allowed disabled:opacity-50 sm:px-3.5"
+                  className="group inline-flex items-center gap-1.5 rounded-xl bg-ql-brand px-3.5 py-2 text-xs font-semibold text-ql-brand-ink transition hover:bg-ql-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <span className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/20 to-transparent opacity-0 transition group-hover:opacity-100" />
-                  <ShieldCheck size={13} className="relative z-10 text-white/80" />
-                  <span className="relative z-10">{L('Approve & Post to Ledger', 'খতিয়ানে অনুমোদন ও পোস্ট')}</span>
-                  <ArrowRight size={12} className="relative z-10 transition group-hover:translate-x-0.5" />
+                  <ShieldCheck size={14} className="opacity-85" />
+                  <span>{L('Approve & Post to Ledger', 'খতিয়ানে অনুমোদন ও পোস্ট')}</span>
+                  <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
                 </button>
               </div>
             </div>
@@ -1298,16 +1284,16 @@ export function TransactionComposer({
         </div>
 
         {parsed.notes.length > 0 ? (
-          <details className="group mt-2 rounded-xl border border-line/60 bg-surface-2/40 px-3 py-1.5">
-            <summary className="cursor-pointer list-none text-[9.5px] font-semibold uppercase tracking-[0.1em] text-ink-400 transition hover:text-ink-600">
+          <details className="group mt-2 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2">
+            <summary className="cursor-pointer list-none text-xs font-semibold text-ql-ink-muted transition hover:text-ql-ink">
               <span className="inline-flex items-center gap-1.5">
-                <ChevronRight size={10} className="transition group-open:rotate-90" />
+                <ChevronRight size={12} className="transition group-open:rotate-90" />
                 {L('How this was parsed', 'কীভাবে পার্স হলো')} · {parsed.notes.length}
               </span>
             </summary>
             <ul className="mt-1.5 space-y-0.5 pb-1">
               {parsed.notes.map((note) => (
-                <li key={note} className="font-mono text-[9.5px] leading-relaxed text-ink-500">
+                <li key={note} className="font-mono text-xs leading-relaxed text-ql-ink-muted">
                   · {note}
                 </li>
               ))}
@@ -1316,13 +1302,13 @@ export function TransactionComposer({
         ) : null}
 
         {/* Core draft fields */}
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           <label className="block">
-            <span className="ql-label !mb-1 !text-[9px]">{L('Counterparty', 'প্রতিপক্ষ')}</span>
+            <span className="ql-label !mb-1">{L('Counterparty', 'প্রতিপক্ষ')}</span>
             <select
               value={partyId}
               onChange={(event) => setPartyId(event.target.value)}
-              className={`ql-select !py-1.5 !text-[11px] ${partyId ? '' : '!border-amber-400/60 !bg-amber-500/[0.04]'}`}
+              className={`ql-select !py-2 !text-xs ${partyId ? '' : '!border-ql-warning/50 !bg-ql-warning-soft'}`}
             >
               <option value="">{L('— select party —', '— পক্ষ নির্বাচন —')}</option>
               {eligibleParties.map((party) => (
@@ -1335,11 +1321,11 @@ export function TransactionComposer({
           </label>
 
           <label className="block">
-            <span className="ql-label !mb-1 !text-[9px]">{L('Settlement', 'নিষ্পত্তি')}</span>
+            <span className="ql-label !mb-1">{L('Settlement', 'নিষ্পত্তি')}</span>
             <select
               value={method}
               onChange={(event) => setMethod(event.target.value as PaymentMethod)}
-              className="ql-select !py-1.5 !text-[11px]"
+              className="ql-select !py-2 !text-xs"
             >
               {PAYMENT_METHODS.map((entry) => (
                 <option key={entry} value={entry}>
@@ -1350,11 +1336,11 @@ export function TransactionComposer({
           </label>
 
           <label className="block">
-            <span className="ql-label !mb-1 !text-[9px]">{L('VAT category', 'ভ্যাট শ্রেণি')}</span>
+            <span className="ql-label !mb-1">{L('VAT category', 'ভ্যাট শ্রেণি')}</span>
             <select
               value={category}
               onChange={(event) => setCategory(event.target.value as TaxCategory)}
-              className="ql-select !py-1.5 !text-[11px]"
+              className="ql-select !py-2 !text-xs"
             >
               {CATEGORIES.map((entry) => (
                 <option key={entry} value={entry}>
@@ -1365,34 +1351,34 @@ export function TransactionComposer({
           </label>
 
           <label className="block">
-            <span className="ql-label !mb-1 !text-[9px]">{L('Posting date', 'পোস্টিং তারিখ')}</span>
+            <span className="ql-label !mb-1">{L('Posting date', 'পোস্টিং তারিখ')}</span>
             <div className="relative">
-              <CalendarDays size={12} className="pointer-events-none absolute right-2.5 top-2 text-ink-400" />
+              <CalendarDays size={13} className="pointer-events-none absolute right-2.5 top-2.5 text-ql-ink-muted" />
               <input
                 type="date"
                 value={postingDate}
                 onChange={(event) => setPostingDate(event.target.value)}
-                className="ql-input !py-1.5 !pr-8 !text-[11px]"
+                className="ql-input !py-2 !pr-8 !text-xs"
               />
             </div>
           </label>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setDraftOpen((open) => !open)}
-            className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[9.5px] font-semibold text-ink-500 transition hover:bg-ink-100/60 hover:text-ink-800 dark:hover:bg-white/[0.05]"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-ql-ink-muted transition hover:bg-ql-surface-muted hover:text-ql-ink"
           >
-            <ChevronRight size={10} className={`transition ${draftOpen ? 'rotate-90' : ''}`} />
+            <ChevronRight size={12} className={`transition ${draftOpen ? 'rotate-90' : ''}`} />
             {L('Advanced draft parameters', 'উন্নত খসড়া প্যারামিটার')}
           </button>
-          <span className="text-[9px] text-ink-300">·</span>
-          <span className="text-[9px] text-ink-400">
+          <span className="text-xs text-ql-ink-subtle">·</span>
+          <span className="text-xs text-ql-ink-muted">
             {isBn ? DOC_TYPE_LABEL_BN[docType] ?? docType : docType.replaceAll('_', ' ').toLowerCase()} · {parsed.quantity > 0 ? parsed.quantity : 0}{' '}
             {parsed.unit ?? L('unit', 'একক')} · {L('unit price', 'একক মূল্য')} {money(parsed.unit_price_poisha ?? 0n)}
           </span>
-          <span className="pro-only ml-auto font-mono text-[9px] text-ink-400">
+          <span className="pro-only ml-auto font-mono text-xs text-ql-ink-muted">
             {selectedParty?.code ?? '—'} · {binUnit?.id ?? '—'}
           </span>
         </div>
@@ -1406,13 +1392,13 @@ export function TransactionComposer({
               transition={{ duration, ease: [0.16, 1, 0.3, 1] }}
               className="overflow-hidden"
             >
-              <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl border border-line/60 bg-surface-2/40 p-3 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl border border-ql-border bg-ql-surface-muted p-3 sm:grid-cols-2 xl:grid-cols-3">
                 <label className="block">
-                  <span className="ql-label !mb-1 !text-[9px]">{L('TDS nature', 'টিডিএস প্রকৃতি')}</span>
+                  <span className="ql-label !mb-1">{L('TDS nature', 'টিডিএস প্রকৃতি')}</span>
                   <select
                     value={tdsNature}
                     onChange={(event) => setTdsNature(event.target.value as TdsNature)}
-                    className="ql-select !py-1.5 !text-[11px]"
+                    className="ql-select !py-2 !text-xs"
                   >
                     {TDS_NATURES.map((entry) => (
                       <option key={entry} value={entry}>
@@ -1422,8 +1408,8 @@ export function TransactionComposer({
                   </select>
                 </label>
                 <label className="block">
-                  <span className="ql-label !mb-1 !text-[9px]">{L('BIN unit', 'বিআইএন ইউনিট')}</span>
-                  <select value={binUnit?.id ?? ''} disabled className="ql-select !py-1.5 !text-[11px]">
+                  <span className="ql-label !mb-1">{L('BIN unit', 'বিআইএন ইউনিট')}</span>
+                  <select value={binUnit?.id ?? ''} disabled className="ql-select !py-2 !text-xs">
                     {(tenant.bin_units.length > 0 ? tenant.bin_units : []).map((unit) => (
                       <option key={unit.id} value={unit.id}>
                         {unit.unit_name_en} · {unit.bin_number}
@@ -1432,7 +1418,7 @@ export function TransactionComposer({
                   </select>
                 </label>
                 <div className="flex items-end">
-                  <p className="ql-hint text-[9.5px]">
+                  <p className="ql-hint text-xs">
                     {L(
                       'The engine re-derives VAT, VDS, TDS and every journal line on each keystroke.',
                       'প্রতিটি কীস্ট্রোকে ইঞ্জিন ভ্যাট, ভিডিএস, টিডিএস ও প্রতিটি জার্নাল লাইন পুনরায় নির্ণয় করে।',
@@ -1445,8 +1431,8 @@ export function TransactionComposer({
         </AnimatePresence>
 
         {!selectedParty && hasAmount ? (
-          <p className="mt-2 flex items-center gap-1.5 text-[9.5px] font-medium text-amber-700 dark:text-amber-300">
-            <CircleAlert size={10} />
+          <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-ql-warning">
+            <CircleAlert size={13} />
             {L(
               'A counterparty is required before posting — the suggested party appears above when the name is recognised.',
               'পোস্ট করার আগে প্রতিপক্ষ প্রয়োজন — নাম শনাক্ত হলে উপরে প্রস্তাবিত পক্ষ দেখাবে।',
@@ -1463,23 +1449,23 @@ export function TransactionComposer({
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: duration + 0.06, ease: [0.16, 1, 0.3, 1] }}
-            className="overflow-hidden border-t border-line/70"
+            className="overflow-hidden border-t border-ql-border"
           >
             <div className="grid gap-3 p-3 sm:p-4 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
               {/* Tax waterfall */}
-              <div className="rounded-2xl border border-line/70 bg-surface-2/35 p-3.5">
+              <div className="rounded-2xl border border-ql-border bg-ql-surface-muted p-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className="ql-kicker flex items-center gap-1.5">
-                      <ReceiptText size={11} className="text-gold-500" />
+                    <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-ql-ink">
+                      <ReceiptText size={14} className="text-ql-accent" />
                       {L('Live tax waterfall', 'লাইভ কর ওয়াটারফল')}
-                    </p>
-                    <p className="mt-1 text-[11px] font-medium text-ink-800">
+                    </h3>
+                    <p className="mt-0.5 text-xs text-ql-ink-muted">
                       {L('How the gross becomes cash', 'যেভাবে মোট নগদ হয়')}
                     </p>
                   </div>
                   <span className={`ql-badge ${tone.className}`}>
-                    <Scale size={10} />
+                    <Scale size={12} />
                     {L(tone.en, tone.bn)}
                   </span>
                 </div>
@@ -1488,25 +1474,25 @@ export function TransactionComposer({
                   {visibleWaterfall.map((row) => {
                     const width = Number((row.amount * 1000n) / barScale) / 10;
                     return (
-                      <div key={row.key} className={row.emphasis ? 'border-t border-line/60 pt-2' : ''}>
+                      <div key={row.key} className={row.emphasis ? 'border-t border-ql-border pt-2' : ''}>
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className={`font-mono text-[9px] ${
-                              row.emphasis ? 'font-semibold text-ink-700' : 'text-ink-500'
+                            className={`font-mono text-xs ${
+                              row.emphasis ? 'font-semibold text-ql-ink' : 'text-ql-ink-muted'
                             }`}
                           >
-                            {row.sign ? <span className="mr-1 inline-block w-2 text-ink-300">{row.sign}</span> : null}
+                            {row.sign ? <span className="mr-1 inline-block w-2 text-ql-ink-subtle">{row.sign}</span> : null}
                             {row.label}
                           </span>
                           <span
-                            className={`font-money shrink-0 text-[10.5px] tabular-nums ${
-                              row.emphasis ? 'font-semibold text-ink-900' : 'text-ink-700'
+                            className={`font-money shrink-0 text-xs tabular-nums ${
+                              row.emphasis ? 'font-semibold text-ql-ink' : 'text-ql-ink'
                             }`}
                           >
                             {money(row.amount)}
                           </span>
                         </div>
-                        <div className="mt-1 h-[3px] overflow-hidden rounded-full bg-ink-100/80 dark:bg-white/[0.06]">
+                        <div className="mt-1 h-[3px] overflow-hidden rounded-full bg-ql-border">
                           <motion.div
                             className="h-full rounded-full"
                             style={{ background: row.tone }}
@@ -1520,7 +1506,7 @@ export function TransactionComposer({
                   })}
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-line/60 pt-2.5">
+                <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-ql-border pt-2.5">
                   <MiniStat label={L('Treasury payable', 'কোষাগারে প্রদেয়')} value={money(treasury)} tone="gold" />
                   <MiniStat label={L('Input credit claimable', 'ইনপুট ক্রেডিট দাবিযোগ্য')} value={money(absBig(decision.input_credit.claimable_poisha))} tone="emerald" />
                   <MiniStat label={L('Net to party', 'পক্ষকে নিট')} value={money(net)} tone="neutral" />
@@ -1531,8 +1517,8 @@ export function TransactionComposer({
                     mono
                   />
                 </div>
-                <p className="mt-2 flex items-start gap-1.5 text-[9px] leading-relaxed text-ink-400">
-                  <ShieldCheck size={10} className="mt-0.5 shrink-0 text-emerald-500" />
+                <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
+                  <ShieldCheck size={13} className="mt-0.5 shrink-0 text-ql-success" />
                   {decision.explanations_en?.[0]
                     ? isBn
                       ? decision.explanations_bn?.[0] ?? decision.explanations_en[0]
@@ -1545,14 +1531,14 @@ export function TransactionComposer({
               </div>
 
               {/* Double-entry preview */}
-              <div className="rounded-2xl border border-line/70 bg-surface-2/35 p-3.5">
+              <div className="rounded-2xl border border-ql-border bg-ql-surface-muted p-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className="ql-kicker flex items-center gap-1.5">
-                      <BookOpen size={11} className="text-emerald-500" />
+                    <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-ql-ink">
+                      <BookOpen size={14} className="text-ql-success" />
                       {L('Double-entry preview', 'দ্বৈত-এন্ট্রি প্রিভিউ')}
-                    </p>
-                    <p className="mt-1 text-[11px] font-medium text-ink-800">
+                    </h3>
+                    <p className="mt-0.5 text-xs text-ql-ink-muted">
                       {L('Exactly what will hit the ledger', 'খতিয়ানে ঠিক যা পোস্ট হবে')}
                     </p>
                   </div>
@@ -1561,7 +1547,7 @@ export function TransactionComposer({
                       journalTotals.debit === journalTotals.credit ? 'ql-badge-success' : 'ql-badge-danger'
                     }`}
                   >
-                    <Check size={10} />
+                    <Check size={12} />
                     {L('Balanced', 'সুষম')}
                   </span>
                 </div>
@@ -1572,23 +1558,23 @@ export function TransactionComposer({
                       key={groupEntry.id}
                       type="button"
                       onClick={() => setJournalTab(groupEntry.id)}
-                      className={`rounded-lg px-2 py-1 text-[9px] font-semibold transition ${
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                         (activeGroup?.id ?? 'DOCUMENT') === groupEntry.id
-                          ? 'bg-vault-900 text-white shadow-sm'
-                          : 'text-ink-500 hover:bg-ink-100/70 dark:hover:bg-white/[0.05]'
+                          ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
+                          : 'text-ql-ink-muted hover:bg-ql-surface hover:text-ql-ink'
                       }`}
                     >
                       {groupEntry.id === 'DOCUMENT' ? L('Document', 'ডকুমেন্ট') : L('Settlement', 'নিষ্পত্তি')}
-                      <span className="ml-1 font-mono opacity-60">{groupEntry.lines.length}</span>
+                      <span className="ml-1 font-mono opacity-65">{groupEntry.lines.length}</span>
                     </button>
                   ))}
-                  <span className="ml-auto font-mono text-[8.5px] text-ink-400">
+                  <span className="ml-auto font-mono text-xs text-ql-ink-muted">
                     {L('DR', 'ডেবিট')} = {L('CR', 'ক্রেডিট')}
                   </span>
                 </div>
 
-                <div className="mt-1.5 overflow-hidden rounded-xl border border-line/70 bg-surface/70">
-                  <div className="grid grid-cols-[minmax(0,1fr)_70px_70px] gap-1 border-b border-line/70 bg-ink-50/60 px-2.5 py-1.5 text-[8px] font-semibold uppercase tracking-[0.1em] text-ink-400 dark:bg-white/[0.03]">
+                <div className="mt-1.5 overflow-hidden rounded-xl border border-ql-border bg-ql-surface">
+                  <div className="grid grid-cols-[minmax(0,1fr)_84px_84px] gap-1 border-b border-ql-border bg-ql-surface-muted px-2.5 py-1.5 text-xs font-semibold text-ql-ink-muted">
                     <span>{L('Account', 'হিসাব')}</span>
                     <span className="text-right">{L('Debit', 'ডেবিট')}</span>
                     <span className="text-right">{L('Credit', 'ক্রেডিট')}</span>
@@ -1597,34 +1583,34 @@ export function TransactionComposer({
                     {displayLines.map((line, index) => (
                       <div
                         key={`${line.account_code}-${line.line_no}-${index}`}
-                        className={`grid grid-cols-[minmax(0,1fr)_70px_70px] items-center gap-1 px-2.5 py-[5px] ${
-                          index % 2 === 0 ? '' : 'bg-ink-50/35 dark:bg-white/[0.015]'
+                        className={`grid grid-cols-[minmax(0,1fr)_84px_84px] items-center gap-1 px-2.5 py-1.5 ${
+                          index % 2 === 0 ? '' : 'bg-ql-surface-muted/45'
                         }`}
                         title={line.memo_en}
                       >
                         <span className="min-w-0">
                           <span className="flex items-center gap-1.5">
-                            <span className="pro-only shrink-0 rounded bg-ink-100 px-1 py-px font-mono text-[7.5px] text-ink-500 dark:bg-white/[0.06]">
+                            <span className="pro-only shrink-0 rounded border border-ql-border bg-ql-surface-muted px-1.5 py-px font-mono text-xs text-ql-ink-muted">
                               {line.account_code}
                             </span>
-                            <span className="truncate text-[10px] font-medium text-ink-700">
+                            <span className="truncate text-xs font-medium text-ql-ink">
                               {isBn ? line.account_name_bn : line.account_name_en}
                             </span>
                           </span>
-                          <span className="mt-0.5 block truncate text-[8px] leading-tight text-ink-400">
+                          <span className="mt-0.5 block truncate text-xs leading-tight text-ql-ink-muted">
                             {isBn ? line.memo_bn : line.memo_en}
                           </span>
                         </span>
-                        <span className="font-money text-right text-[10px] tabular-nums text-ink-800">
-                          {line.debit > 0n ? money(line.debit) : <span className="text-ink-300">—</span>}
+                        <span className="font-money text-right text-xs tabular-nums text-ql-ink">
+                          {line.debit > 0n ? money(line.debit) : <span className="text-ql-ink-subtle">—</span>}
                         </span>
-                        <span className="font-money text-right text-[10px] tabular-nums text-ink-800">
-                          {line.credit > 0n ? money(line.credit) : <span className="text-ink-300">—</span>}
+                        <span className="font-money text-right text-xs tabular-nums text-ql-ink">
+                          {line.credit > 0n ? money(line.credit) : <span className="text-ql-ink-subtle">—</span>}
                         </span>
                       </div>
                     ))}
                   </div>
-                  <div className="grid grid-cols-[minmax(0,1fr)_70px_70px] items-center gap-1 border-t border-line/70 bg-ink-50/60 px-2.5 py-1.5 text-[9.5px] font-semibold text-ink-700 dark:bg-white/[0.03]">
+                  <div className="grid grid-cols-[minmax(0,1fr)_84px_84px] items-center gap-1 border-t border-ql-border bg-ql-surface-muted px-2.5 py-1.5 text-xs font-semibold text-ql-ink">
                     <span>
                       {L('Totals', 'মোট')} · {displayLines.length} {L('lines', 'লাইন')}
                     </span>
@@ -1634,14 +1620,14 @@ export function TransactionComposer({
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="ql-badge ql-badge-neutral !text-[9px]">
-                    <ShieldCheck size={9} />
+                  <span className="ql-badge ql-badge-neutral">
+                    <ShieldCheck size={12} />
                     SHA-256 {L('chain', 'চেইন')}
                   </span>
-                  <span className="ql-badge ql-badge-neutral !text-[9px]">
+                  <span className="ql-badge ql-badge-neutral">
                     {L('Mushak serial auto-allocated', 'মূসক সিরিয়াল স্বয়ংক্রিয়')}
                   </span>
-                  <span className="ql-badge ql-badge-neutral !text-[9px]">
+                  <span className="ql-badge ql-badge-neutral">
                     {preview.groups.length > 1 ? L('+ settlement journal', '+ নিষ্পত্তি জার্নাল') : L('single journal', 'একক জার্নাল')}
                   </span>
                 </div>
@@ -1652,26 +1638,26 @@ export function TransactionComposer({
       </AnimatePresence>
 
       {/* Footer / result */}
-      <footer className="relative border-t border-line/70 bg-surface-2/35 px-4 py-3 sm:px-6">
+      <footer className="border-t border-ql-border bg-ql-surface-muted px-4 py-3 sm:px-6">
         {result ? (
           <div
             className={`mb-2.5 flex items-start gap-2 rounded-xl border px-3 py-2 ${
               result.ok
-                ? 'border-emerald-500/25 bg-emerald-500/[0.06]'
-                : 'border-rose-500/25 bg-rose-500/[0.06]'
+                ? 'border-ql-success/25 bg-ql-success-soft'
+                : 'border-ql-danger/25 bg-ql-danger-soft'
             }`}
           >
             {result.ok ? (
-              <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-ql-success" />
             ) : (
-              <CircleAlert size={14} className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" />
+              <CircleAlert size={15} className="mt-0.5 shrink-0 text-ql-danger" />
             )}
-            <div className="min-w-0 flex-1 text-[10.5px] leading-relaxed">
-              <p className={`font-semibold ${result.ok ? 'text-emerald-800 dark:text-emerald-200' : 'text-rose-800 dark:text-rose-200'}`}>
+            <div className="min-w-0 flex-1 text-xs leading-relaxed">
+              <p className={`font-semibold ${result.ok ? 'text-ql-success' : 'text-ql-danger'}`}>
                 {result.message}
               </p>
               {result.detail ? (
-                <p className={result.ok ? 'text-emerald-700 dark:text-emerald-300/80' : 'text-rose-700 dark:text-rose-300/80'}>
+                <p className={result.ok ? 'text-ql-ink' : 'text-ql-danger'}>
                   {result.detail}
                 </p>
               ) : null}
@@ -1680,10 +1666,10 @@ export function TransactionComposer({
               <button
                 type="button"
                 onClick={() => (onOpenJournal ? onOpenJournal('') : navigate(registerTarget))}
-                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-500/25 bg-surface px-2 py-1 text-[9px] font-semibold text-emerald-800 transition hover:border-emerald-500/40 dark:text-emerald-200"
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg border border-ql-success/25 bg-ql-surface px-2.5 py-1 text-xs font-semibold text-ql-success transition hover:border-ql-success/50"
               >
                 {L('Open register', 'রেজিস্টার খুলুন')}
-                <ArrowUpRight size={10} />
+                <ArrowUpRight size={12} />
               </button>
             ) : null}
           </div>
@@ -1691,36 +1677,33 @@ export function TransactionComposer({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-[9.5px] text-ink-500">
-              <span className="relative flex h-1.5 w-1.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50" />
-                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              </span>
+            <p className="flex items-center gap-1.5 text-xs text-ql-ink-muted">
+              <CheckCircle2 size={13} className="shrink-0 text-ql-success" />
               {L(
-                'Posting updates the ledger, the statements, the VAT return and every cockpit KPI instantly.',
-                'পোস্ট করলে খতিয়ান, বিবরণী, ভ্যাট রিটার্ন ও ককপিটের সব কেপিআই তাৎক্ষণিক হালনাগাদ হয়।',
+                'Posting updates the ledger, the statements, the VAT return and every overview KPI immediately.',
+                'পোস্ট করলে খতিয়ান, বিবরণী, ভ্যাট রিটার্ন ও ওভারভিউয়ের সব কেপিআই তাৎক্ষণিক হালনাগাদ হয়।',
               )}
             </p>
             {recent.length > 0 ? (
-              <p className="mt-1 truncate font-mono text-[9px] text-ink-400">
+              <p className="mt-1 truncate font-mono text-xs text-ql-ink-muted">
                 {L('Latest', 'সর্বশেষ')}: {recent[0].doc_number} · {money(recent[0].gross_poisha)} ·{' '}
                 {recent[0].status}
               </p>
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden items-center gap-1 text-[9px] text-ink-400 sm:flex">
-              <kbd className="ql-kbd !px-1 !py-0.5 !text-[8px]">⌘</kbd>
-              <kbd className="ql-kbd !px-1 !py-0.5 !text-[8px]">↵</kbd>
+            <span className="hidden items-center gap-1 text-xs text-ql-ink-muted sm:flex">
+              <kbd className="ql-kbd">⌘</kbd>
+              <kbd className="ql-kbd">↵</kbd>
               {L('to post', 'পোস্ট')}
             </span>
             <button
               type="button"
               onClick={() => setDraftOpen((open) => !open)}
-              className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[9.5px] font-semibold text-ink-500 transition hover:text-ink-800"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-ql-ink-muted transition hover:text-ql-ink"
             >
               {mode === 'GUIDED' ? L('Guided draft', 'নির্দেশিত খসড়া') : L('Pro draft', 'প্রো খসড়া')}
-              <ChevronRight size={9} className={`transition ${draftOpen ? 'rotate-90' : ''}`} />
+              <ChevronRight size={12} className={`transition ${draftOpen ? 'rotate-90' : ''}`} />
             </button>
           </div>
         </div>
@@ -1742,14 +1725,14 @@ function MiniStat({
 }) {
   const color =
     tone === 'gold'
-      ? 'text-gold-600 dark:text-gold-300'
+      ? 'text-ql-accent'
       : tone === 'emerald'
-        ? 'text-emerald-700 dark:text-emerald-300'
-        : 'text-ink-800';
+        ? 'text-ql-success'
+        : 'text-ql-ink';
   return (
-    <div className="rounded-lg border border-line/60 bg-surface/60 px-2 py-1.5">
-      <p className="text-[8px] font-semibold uppercase tracking-[0.08em] text-ink-400">{label}</p>
-      <p className={`mt-0.5 truncate ${mono ? 'font-mono text-[9.5px]' : 'font-money text-[10.5px] font-semibold'} ${color}`}>
+    <div className="rounded-lg border border-ql-border bg-ql-surface px-2.5 py-1.5">
+      <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+      <p className={`mt-0.5 truncate ${mono ? 'font-mono text-xs' : 'font-money text-xs font-semibold'} ${color}`}>
         {value}
       </p>
     </div>
@@ -1769,17 +1752,17 @@ function ParsedChip({
 }) {
   const toneClass =
     tone === 'emerald'
-      ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-300'
+      ? 'border-ql-success/25 bg-ql-success-soft text-ql-success'
       : tone === 'gold'
-        ? 'bg-gold-500/10 text-gold-600 ring-gold-500/20 dark:text-gold-300'
+        ? 'border-ql-accent/25 bg-ql-accent-soft text-ql-accent'
         : tone === 'danger'
-          ? 'bg-rose-500/10 text-rose-700 ring-rose-500/20 dark:text-rose-300'
+          ? 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'
           : tone === 'warn'
-            ? 'bg-amber-500/10 text-amber-700 ring-amber-500/20 dark:text-amber-300'
-            : 'bg-surface text-ink-600 ring-line';
+            ? 'border-ql-warning/25 bg-ql-warning-soft text-ql-warning'
+            : 'border-ql-border bg-ql-surface text-ql-ink-muted';
   return (
     <span
-      className={`inline-flex max-w-[190px] items-center gap-1 truncate rounded-full px-1.5 py-0.5 text-[9px] font-semibold ring-1 ring-inset ${toneClass} ${
+      className={`inline-flex max-w-[200px] items-center gap-1 truncate rounded-full border px-2 py-0.5 text-xs font-semibold ${toneClass} ${
         active ? '' : 'opacity-45'
       }`}
       title={label}

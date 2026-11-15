@@ -36,7 +36,6 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Wallet,
   XCircle,
 } from 'lucide-react';
@@ -106,7 +105,7 @@ interface CalculationRow {
   amount: bigint;
   formula: string;
   ruleId: string;
-  tone: 'emerald' | 'indigo' | 'violet' | 'amber' | 'ink';
+  tone: 'emerald' | 'brand' | 'info' | 'amber' | 'ink';
 }
 
 export function TaxAdvisorCard({
@@ -189,10 +188,10 @@ export function TaxAdvisorCard({
       noteBn: 'পক্ষের প্রাপ্য, ভ্যাটের পূর্বে',
       amount: netConsideration,
       pct: shareOf(netConsideration, gross),
-      bar: 'bg-gradient-to-r from-emerald-600 to-emerald-400',
-      dot: 'bg-emerald-500',
-      text: 'text-emerald-700',
-      chip: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+      bar: 'bg-ql-success',
+      dot: 'bg-ql-success',
+      text: 'text-ql-success',
+      chip: 'bg-ql-success-soft text-ql-success',
     },
     {
       key: 'vat',
@@ -202,10 +201,10 @@ export function TaxAdvisorCard({
       noteBn: 'মূসক ৯.১-এর সঙ্গে প্রদেয় আউটপুট কর',
       amount: vat,
       pct: shareOf(vat, gross),
-      bar: 'bg-gradient-to-r from-indigo-600 to-indigo-400',
-      dot: 'bg-indigo-500',
-      text: 'text-indigo-700',
-      chip: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+      bar: 'bg-ql-brand',
+      dot: 'bg-ql-brand',
+      text: 'text-ql-brand',
+      chip: 'bg-ql-brand-soft text-ql-brand',
     },
     {
       key: 'vds',
@@ -215,10 +214,10 @@ export function TaxAdvisorCard({
       noteBn: 'মূসক ৬.৬ চালানে জমা',
       amount: vds,
       pct: shareOf(vds, gross),
-      bar: 'bg-gradient-to-r from-violet-600 to-violet-400',
-      dot: 'bg-violet-500',
-      text: 'text-violet-700',
-      chip: 'bg-violet-50 text-violet-700 ring-violet-200',
+      bar: 'bg-ql-info',
+      dot: 'bg-ql-info',
+      text: 'text-ql-info',
+      chip: 'bg-ql-info-soft text-ql-info',
     },
     {
       key: 'tds',
@@ -228,10 +227,10 @@ export function TaxAdvisorCard({
       noteBn: 'ধারা ৮৯–১০৯ অনুযায়ী আয়কর কর্তন',
       amount: tds,
       pct: shareOf(tds, gross),
-      bar: 'bg-gradient-to-r from-amber-500 to-amber-400',
-      dot: 'bg-amber-500',
-      text: 'text-amber-700',
-      chip: 'bg-amber-50 text-amber-700 ring-amber-200',
+      bar: 'bg-ql-warning',
+      dot: 'bg-ql-warning',
+      text: 'text-ql-warning',
+      chip: 'bg-ql-warning-soft text-ql-warning',
     },
   ];
 
@@ -293,7 +292,7 @@ export function TaxAdvisorCard({
       amount: sd,
       formula: `${money(base, { symbol: false })} × 20.00% = ${money(sd, { symbol: false })}`,
       ruleId: RULE_IDS.SD_SECOND_SCHEDULE_STD,
-      tone: 'indigo',
+      tone: 'brand',
     },
     {
       key: 'vat',
@@ -304,7 +303,7 @@ export function TaxAdvisorCard({
         ? `${money(base, { symbol: false })} × 15.00% (self-assessed) = ${money(vat, { symbol: false })}`
         : `(${money(base, { symbol: false })} + SD ${money(sd, { symbol: false })}) × ${formatPercentBps(decision.vat_bps, 'latin')} = ${money(vat, { symbol: false })}`,
       ruleId: ruleCode(vatRuleId),
-      tone: 'indigo',
+      tone: 'brand',
     },
     {
       key: 'vds',
@@ -313,7 +312,7 @@ export function TaxAdvisorCard({
       amount: vds,
       formula: `Base ${money(base, { symbol: false })} × ${formatPercentBps(decision.vds_bps, 'latin')} = ${money(vds, { symbol: false })}`,
       ruleId: RULE_IDS.VDS_WITHHOLDING_S49,
-      tone: 'violet',
+      tone: 'info',
     },
     {
       key: 'tds',
@@ -351,45 +350,41 @@ export function TaxAdvisorCard({
 
   return (
     <section
-      className={`ql-card overflow-hidden ${compact ? 'text-[12px]' : ''} ${className}`}
+      className={`ql-card overflow-hidden ${compact ? 'text-xs' : ''} ${className}`}
       aria-label={L('Tax advisor', 'কর উপদেষ্টা')}
     >
       {/* ---------------------------------------------------------------------------------- */}
       {/* Header                                                                              */}
       {/* ---------------------------------------------------------------------------------- */}
-      <header className="relative overflow-hidden border-b border-ink-100 bg-gradient-to-br from-vault-950 via-vault-900 to-vault-800 px-5 py-4 text-white">
-        <div className="pointer-events-none absolute -right-14 -top-14 h-40 w-40 rounded-full bg-gold-400/10 blur-2xl" />
-        <div className="relative flex flex-wrap items-start justify-between gap-3">
+      <header className="border-b border-ql-border bg-ql-surface-muted px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 text-gold-300 ring-1 ring-white/15">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
               <Scale size={18} strokeWidth={1.8} />
             </span>
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-vault-200">
-                {L('Live pre-save tax advisor', 'সংরক্ষণের পূর্বে লাইভ কর উপদেষ্টা')}
-              </p>
-              <h3 className="mt-0.5 text-[15px] font-semibold tracking-tight text-white">
+              <h3 className="text-[15px] font-semibold tracking-tight text-ql-ink">
                 {isBn ? titleBn ?? 'কর নির্ধারণ ও যাচাই' : titleEn ?? 'Tax determination & validation'}
               </h3>
-              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-vault-200">
-                <span className="font-semibold text-gold-200">
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ql-ink-muted">
+                <span className="font-semibold text-ql-ink">
                   {isBn ? DIRECTION_COPY[input.direction].bn : DIRECTION_COPY[input.direction].en}
                 </span>
                 <span aria-hidden>·</span>
                 <span>{input.tax_category.replaceAll('_', ' ')}</span>
                 <span aria-hidden>·</span>
                 <span className="inline-flex items-center gap-1 font-mono">
-                  <Hash size={10} /> {decision.trace_id.slice(0, 14)}
+                  <Hash size={12} /> {decision.trace_id.slice(0, 14)}
                 </span>
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             <DecisionChip state={decision.decision} isBn={isBn} />
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-vault-100 ring-1 ring-inset ring-white/20">
-              <Lock size={9} /> {decision.rule_pack_version}
+            <span className="ql-badge ql-badge-neutral text-xs">
+              <Lock size={12} /> {decision.rule_pack_version}
             </span>
-            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-vault-100 ring-1 ring-inset ring-white/20">
+            <span className="ql-badge ql-badge-neutral text-xs">
               {input.payment_method.replaceAll('_', ' ')}
             </span>
           </div>
@@ -398,9 +393,9 @@ export function TaxAdvisorCard({
 
       {gross === 0n ? (
         <div className="flex items-start gap-3 px-5 py-10">
-          <Calculator className="mt-0.5 shrink-0 text-ink-400" size={18} />
+          <Calculator className="mt-0.5 shrink-0 text-ql-ink-subtle" size={18} />
           <div>
-            <p className="text-sm font-semibold text-ink-800">
+            <p className="text-sm font-semibold text-ql-ink">
               {L('Enter a value to see the tax breakdown', 'কর বিভাজন দেখতে একটি মূল্য লিখুন')}
             </p>
             <p className="ql-hint mt-1">
@@ -416,23 +411,23 @@ export function TaxAdvisorCard({
           {/* ------------------------------------------------------------------------------ */}
           {/* Animated tax waterfall                                                          */}
           {/* ------------------------------------------------------------------------------ */}
-          <div className={`border-b border-ink-100 ${compact ? 'px-4 py-4' : 'px-5 py-5'}`}>
+          <div className={`border-b border-ql-border ${compact ? 'px-4 py-4' : 'px-5 py-5'}`}>
             <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
               <div>
-                <p className="ql-kicker flex items-center gap-1.5">
-                  <Sparkles size={11} className="text-violet-500" /> {L('Tax waterfall', 'কর জলপ্রপাত')}
-                </p>
-                <h4 className="text-sm font-semibold tracking-tight text-ink-900">
+                <h4 className="text-sm font-semibold tracking-tight text-ql-ink">
                   {L('Where every Taka of the gross invoice lands', 'মোট চালানের প্রতিটি টাকা কোথায় যায়')}
                 </h4>
+                <p className="mt-0.5 text-xs text-ql-ink-muted">
+                  {L('Tax allocation breakdown across counterparty, VAT, VDS and TDS', 'প্রতিদান, ভ্যাট, ভিডিএস ও টিডিএস বিভাজন')}
+                </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-ink-50 px-2.5 py-1 text-[11px] font-semibold text-ink-700 ring-1 ring-ink-200">
-                <Coins size={12} className="text-gold-600" /> {money(gross)}
-                <span className="font-normal text-ink-400">100%</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-xs font-semibold text-ql-ink">
+                <Coins size={13} className="text-ql-warning" /> {money(gross)}
+                <span className="font-normal text-ql-ink-muted">100%</span>
               </span>
             </div>
 
-            <motion.div layout className="relative flex h-9 w-full overflow-hidden rounded-2xl bg-ink-100 ring-1 ring-inset ring-ink-200/80">
+            <motion.div layout className="relative flex h-9 w-full overflow-hidden rounded-ql bg-ql-surface-muted ring-1 ring-inset ring-ql-border">
               <AnimatePresence initial={false}>
                 {visibleSegments.map((segment) => (
                   <motion.div
@@ -449,14 +444,13 @@ export function TaxAdvisorCard({
                     title={`${isBn ? segment.labelBn : segment.labelEn} · ${money(segment.amount)} · ${segment.pct.toFixed(1)}%`}
                   >
                     {segment.pct > 9 ? (
-                      <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold uppercase tracking-[0.12em] text-white/90">
+                      <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-white">
                         {segment.pct.toFixed(0)}%
                       </span>
                     ) : null}
                   </motion.div>
                 ))}
               </AnimatePresence>
-              <span className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/20" />
             </motion.div>
 
             <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
@@ -466,40 +460,40 @@ export function TaxAdvisorCard({
                   type="button"
                   onMouseEnter={() => setHovered(segment.key)}
                   onMouseLeave={() => setHovered(null)}
-                  className={`rounded-xl border px-2.5 py-2 text-left transition ${
-                    hovered === segment.key ? 'border-ink-300 bg-white shadow-sm' : 'border-ink-100 bg-ink-50/50'
+                  className={`rounded-ql-control border px-2.5 py-2 text-left transition ${
+                    hovered === segment.key ? 'border-ql-border-strong bg-ql-surface shadow-sm' : 'border-ql-border bg-ql-surface-muted/60'
                   }`}
                 >
                   <span className="flex items-center gap-1.5">
                     <span className={`h-2 w-2 rounded-full ${segment.dot}`} />
-                    <span className="text-[9px] font-bold uppercase tracking-[0.1em] text-ink-500">
+                    <span className="text-xs font-semibold text-ql-ink-muted">
                       {isBn ? segment.labelBn : segment.labelEn}
                     </span>
                   </span>
-                  <span className="mt-1 block font-money text-[12px] font-semibold text-ink-900">
+                  <span className="mt-1 block font-money text-[13px] font-semibold text-ql-ink">
                     {money(segment.amount)}
                   </span>
-                  <span className="text-[10px] text-ink-400">{segment.pct.toFixed(1)}% {L('of gross', 'গ্রসের')}</span>
+                  <span className="text-xs text-ql-ink-subtle">{segment.pct.toFixed(1)}% {L('of gross', 'গ্রসের')}</span>
                 </button>
               ))}
             </div>
 
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ink-900 px-3 py-2 text-[10px] text-vault-100">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-xs text-ql-ink">
               <span className="flex items-center gap-1.5">
-                <Receipt size={11} className="text-gold-300" />
+                <Receipt size={13} className="text-ql-brand" />
                 <span className="font-mono">
                   {money(base, { symbol: false })} + SD {money(sd, { symbol: false })} + VAT {money(vat, { symbol: false })} = {money(gross, { symbol: false })}
                 </span>
               </span>
-              <span className="flex items-center gap-1.5 text-vault-300">
-                <Wallet size={11} /> {L('Net cash', 'নিট নগদ')} {money(net)}
-                <ArrowRight size={10} /> {L('party', 'পক্ষ')}
+              <span className="flex items-center gap-1.5 font-medium text-ql-success">
+                <Wallet size={13} /> {L('Net cash', 'নিট নগদ')} {money(net)}
+                <ArrowRight size={12} /> {L('party', 'পক্ষ')}
               </span>
             </div>
 
             {selectedSegment ? (
-              <p className="mt-2 flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-500">
-                <CircleAlert size={11} className="mt-0.5 shrink-0" />
+              <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
+                <CircleAlert size={13} className="mt-0.5 shrink-0" />
                 {isBn ? selectedSegment.noteBn : selectedSegment.noteEn} · {money(selectedSegment.amount)} ·{' '}
                 {selectedSegment.pct.toFixed(2)}%
               </p>
@@ -509,54 +503,54 @@ export function TaxAdvisorCard({
           {/* ------------------------------------------------------------------------------ */}
           {/* Money split + statutory provenance grid                                         */}
           {/* ------------------------------------------------------------------------------ */}
-          <div className={`grid gap-0 border-b border-ink-100 lg:grid-cols-2 ${compact ? 'text-[11px]' : ''}`}>
+          <div className={`grid gap-0 border-b border-ql-border lg:grid-cols-2 ${compact ? 'text-xs' : ''}`}>
             {/* Left: exact money split */}
-            <div className="border-b border-ink-100 lg:border-b-0 lg:border-r">
-              <div className="flex items-center justify-between gap-2 bg-ink-50/60 px-4 py-2">
-                <p className="ql-kicker flex items-center gap-1.5">
-                  <Coins size={11} className="text-vault-600" /> {L('Money split', 'অর্থ বিভাজন')}
+            <div className="border-b border-ql-border lg:border-b-0 lg:border-r">
+              <div className="flex items-center justify-between gap-2 bg-ql-surface-muted px-4 py-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
+                  <Coins size={13} className="text-ql-brand" /> {L('Money split', 'অর্থ বিভাজন')}
                 </p>
-                <span className="font-mono text-[9px] text-ink-400">poisha-accurate</span>
+                <span className="font-mono text-xs text-ql-ink-subtle">poisha-accurate</span>
               </div>
-              <dl className="divide-y divide-ink-100">
+              <dl className="divide-y divide-ql-border">
                 {[
-                  { label: L('Base net', 'নিট ভিত্তি'), value: base, tag: 'TAXABLE_VALUE', tone: 'text-ink-900' },
-                  { label: L('Supplementary duty (SD)', 'সম্পূরক শুল্ক (এসডি)'), value: sd, tag: 'SD', tone: 'text-ink-900' },
-                  { label: L('VAT', 'ভ্যাট'), value: vat, tag: agentVatTag(decision.vat_bps), tone: 'text-indigo-700' },
-                  { label: L('VDS deducted at source', 'উৎসে কর্তিত ভিডিএস'), value: vds, tag: 'VDS_S49', tone: 'text-violet-700' },
-                  { label: L('TDS deducted at source', 'উৎসে কর্তিত টিডিএস'), value: tds, tag: tdsPenalised ? 'TDS+50%' : 'TDS', tone: 'text-amber-700' },
-                  { label: L('Net cash to party', 'পক্ষের নিট নগদ'), value: net, tag: 'NET_SETTLEMENT', tone: 'text-emerald-700' },
-                  { label: L('Total payable to NBR treasury', 'এনবিআর কোষাগারে মোট প্রদেয়'), value: treasury, tag: 'TREASURY', tone: 'text-ink-900' },
+                  { label: L('Base net', 'নিট ভিত্তি'), value: base, tag: 'TAXABLE_VALUE', tone: 'text-ql-ink' },
+                  { label: L('Supplementary duty (SD)', 'সম্পূরক শুল্ক (এসডি)'), value: sd, tag: 'SD', tone: 'text-ql-ink' },
+                  { label: L('VAT', 'ভ্যাট'), value: vat, tag: agentVatTag(decision.vat_bps), tone: 'text-ql-brand' },
+                  { label: L('VDS deducted at source', 'উৎসে কর্তিত ভিডিএস'), value: vds, tag: 'VDS_S49', tone: 'text-ql-info' },
+                  { label: L('TDS deducted at source', 'উৎসে কর্তিত টিডিএস'), value: tds, tag: tdsPenalised ? 'TDS+50%' : 'TDS', tone: 'text-ql-warning' },
+                  { label: L('Net cash to party', 'পক্ষের নিট নগদ'), value: net, tag: 'NET_SETTLEMENT', tone: 'text-ql-success' },
+                  { label: L('Total payable to NBR treasury', 'এনবিআর কোষাগারে মোট প্রদেয়'), value: treasury, tag: 'TREASURY', tone: 'text-ql-ink' },
                 ].map((row) => (
                   <div key={row.label} className="flex items-center justify-between gap-2 px-4 py-2">
                     <dt className="min-w-0">
-                      <span className="block truncate text-[11px] text-ink-600">{row.label}</span>
-                      <span className="font-mono text-[8.5px] uppercase tracking-[0.08em] text-ink-300">{row.tag}</span>
+                      <span className="block truncate text-xs text-ql-ink-muted">{row.label}</span>
+                      <span className="font-mono text-xs text-ql-ink-subtle">{row.tag}</span>
                     </dt>
-                    <dd className={`font-money shrink-0 text-[12px] font-semibold ${row.tone}`}>{money(row.value)}</dd>
+                    <dd className={`font-money shrink-0 text-[13px] font-semibold ${row.tone}`}>{money(row.value)}</dd>
                   </div>
                 ))}
               </dl>
-              <div className="flex flex-wrap items-center gap-1.5 bg-ink-50/60 px-4 py-2">
-                <span className="ql-badge ql-badge-neutral font-mono">{decision.rule_pack_version}</span>
-                <span className="ql-badge ql-badge-neutral font-mono">{decision.trace_id.slice(0, 12)}</span>
-                {input.is_credit_note ? <span className="ql-badge ql-badge-danger">{L('Mushak 6.7 credit note', 'মূসক ৬.৭ ক্রেডিট নোট')}</span> : null}
+              <div className="flex flex-wrap items-center gap-1.5 bg-ql-surface-muted px-4 py-2">
+                <span className="ql-badge ql-badge-neutral font-mono text-xs">{decision.rule_pack_version}</span>
+                <span className="ql-badge ql-badge-neutral font-mono text-xs">{decision.trace_id.slice(0, 12)}</span>
+                {input.is_credit_note ? <span className="ql-badge ql-badge-danger text-xs">{L('Mushak 6.7 credit note', 'মূসক ৬.৭ ক্রেডিট নোট')}</span> : null}
               </div>
             </div>
 
             {/* Right: live guardrails */}
             <div>
-              <div className="flex items-center justify-between gap-2 bg-ink-50/60 px-4 py-2">
-                <p className="ql-kicker flex items-center gap-1.5">
-                  <ShieldCheck size={11} className="text-vault-600" /> {L('Statutory guardrails', 'সংবিধিবদ্ধ সতর্কতা')}
+              <div className="flex items-center justify-between gap-2 bg-ql-surface-muted px-4 py-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
+                  <ShieldCheck size={13} className="text-ql-brand" /> {L('Statutory guardrails', 'সংবিধিবদ্ধ সতর্কতা')}
                 </p>
-                <span className="truncate text-[10px] text-ink-400">{input.party_name}</span>
+                <span className="truncate text-xs text-ql-ink-muted">{input.party_name}</span>
               </div>
               <div className="grid gap-2 p-3">
                 <GuardrailCard
                   ok={binValid}
                   tone={binValid ? 'ok' : 'danger'}
-                  icon={binValid ? <BadgeCheck size={13} /> : <ShieldAlert size={13} />}
+                  icon={binValid ? <BadgeCheck size={14} /> : <ShieldAlert size={14} />}
                   title={L('13-digit BIN', '১৩ সংখ্যার বিআইএন')}
                   pill={binValid ? L('Validated', 'যাচাইকৃত') : L('Missing / invalid', 'অনুপস্থিত / অকার্যকর')}
                   value={input.party_bin ?? L('Not provided', 'প্রদান করা হয়নি')}
@@ -570,7 +564,7 @@ export function TaxAdvisorCard({
                 <GuardrailCard
                   ok={tinValid && !tinMissing}
                   tone={tinValid && !tinMissing ? 'ok' : tds > 0n ? 'warn' : 'danger'}
-                  icon={tinValid && !tinMissing ? <ShieldCheck size={13} /> : <AlertTriangle size={13} />}
+                  icon={tinValid && !tinMissing ? <ShieldCheck size={14} /> : <AlertTriangle size={14} />}
                   title={L('12-digit e-TIN · +50% penalty upscale', '১২ সংখ্যার ই-টিআইএন · +৫০% জরিমানা বৃদ্ধি')}
                   pill={tinMissing ? L('Penalty TDS applied', 'জরিমানা টিডিএস প্রযোজ্য') : L('Validated', 'যাচাইকৃত')}
                   value={input.party_tin ?? L('Missing', 'অনুপস্থিত')}
@@ -593,10 +587,10 @@ export function TaxAdvisorCard({
                       aria-checked={tinMissing}
                       disabled={!tinValid}
                       onClick={toggleTinPenalty}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-2 py-0.5 text-[9px] font-semibold text-ink-600 transition hover:border-ink-300 disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-ql-border bg-ql-surface px-2.5 py-1 text-xs font-semibold text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink disabled:cursor-not-allowed"
                     >
-                      <span className={`relative h-3.5 w-6 rounded-full transition ${tinMissing ? 'bg-rose-500' : previewPenalty ? 'bg-amber-500' : 'bg-ink-300'}`}>
-                        <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow transition-all ${tinMissing || previewPenalty ? 'left-3' : 'left-0.5'}`} />
+                      <span className={`relative h-3.5 w-6 rounded-full transition ${tinMissing ? 'bg-ql-danger' : previewPenalty ? 'bg-ql-warning' : 'bg-ql-border-strong'}`}>
+                        <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-ql-surface shadow transition-all ${tinMissing || previewPenalty ? 'left-3' : 'left-0.5'}`} />
                       </span>
                       {tinMissing ? L('Automatic', 'স্বয়ংক্রিয়') : L('Preview upscale', 'বৃদ্ধি প্রাকদর্শন')}
                     </button>
@@ -606,7 +600,7 @@ export function TaxAdvisorCard({
                 <GuardrailCard
                   ok={!cashRisk}
                   tone={cashRisk ? 'danger' : 'ok'}
-                  icon={cashRisk ? <XCircle size={13} /> : <Banknote size={13} />}
+                  icon={cashRisk ? <XCircle size={14} /> : <Banknote size={14} />}
                   title={L('Banking channel vs cash > BDT 1,00,000', 'ব্যাংকিং চ্যানেল বনাম নগদ > ১,০০,০০০ টাকা')}
                   pill={
                     input.direction === 'SALE'
@@ -631,7 +625,7 @@ export function TaxAdvisorCard({
                 <GuardrailCard
                   ok={mushakOk}
                   tone={mushakOk ? 'ok' : 'warn'}
-                  icon={mushakOk ? <FileCheck2 size={13} /> : <CircleAlert size={13} />}
+                  icon={mushakOk ? <FileCheck2 size={14} /> : <CircleAlert size={14} />}
                   title={L('Mushak 6.3 attachment status', 'মূসক ৬.৩ সংযুক্তি অবস্থা')}
                   pill={mushakOk ? L('Attached', 'সংযুক্ত') : L('Missing', 'অনুপস্থিত')}
                   value={
@@ -655,13 +649,13 @@ export function TaxAdvisorCard({
               </div>
 
               {claimable > 0n || disallowed > 0n ? (
-                <div className="mx-3 mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-vault-50 px-3 py-2 text-[10px] text-vault-800 ring-1 ring-inset ring-vault-200">
-                  <Sparkles size={12} />
+                <div className="mx-3 mb-3 flex flex-wrap items-center gap-2 rounded-ql-control border border-ql-border bg-ql-brand-soft/60 px-3 py-2 text-xs text-ql-ink">
+                  <BadgeCheck size={14} className="text-ql-brand" />
                   <span className="font-semibold">{L('Claimable', 'দাবিযোগ্য')}: {money(claimable)}</span>
                   {disallowed > 0n ? (
-                    <span className="font-semibold text-rose-600">{L('Disallowed', 'বাতিল')}: {money(disallowed)}</span>
+                    <span className="font-semibold text-ql-danger">{L('Disallowed', 'বাতিল')}: {money(disallowed)}</span>
                   ) : null}
-                  <span className="text-vault-600">{L('VAT current account · Note 18', 'ভ্যাট চলতি হিসাব · নোট ১৮')}</span>
+                  <span className="text-ql-ink-muted">{L('VAT current account · Note 18', 'ভ্যাট চলতি হিসাব · নোট ১৮')}</span>
                 </div>
               ) : null}
             </div>
@@ -670,22 +664,22 @@ export function TaxAdvisorCard({
           {/* ------------------------------------------------------------------------------ */}
           {/* Explain this calculation                                                        */}
           {/* ------------------------------------------------------------------------------ */}
-          <div className="border-b border-ink-100">
+          <div className="border-b border-ql-border">
             <button
               type="button"
               onClick={() => setExplainOpen((open) => !open)}
               aria-expanded={explainOpen}
-              className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-ink-50/70"
+              className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-ql-surface-muted"
             >
               <span className="flex flex-wrap items-center gap-2">
-                <BookOpen size={15} className="text-vault-700" />
-                <span className="text-sm font-semibold text-ink-900">
+                <BookOpen size={15} className="text-ql-brand" />
+                <span className="text-sm font-semibold text-ql-ink">
                   {L('Explain this calculation', 'এই হিসাব ব্যাখ্যা করুন')}
                 </span>
-                <span className="ql-badge ql-badge-neutral">{activeRuleIds.length} {L('rules', 'নিয়ম')}</span>
-                <span className="ql-badge ql-badge-warn">{decision.rule_pack_version}</span>
+                <span className="ql-badge ql-badge-neutral text-xs">{activeRuleIds.length} {L('rules', 'নিয়ম')}</span>
+                <span className="ql-badge ql-badge-warn text-xs">{decision.rule_pack_version}</span>
               </span>
-              <ChevronDown size={16} className={`shrink-0 text-ink-400 transition-transform ${explainOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown size={16} className={`shrink-0 text-ql-ink-subtle transition-transform ${explainOpen ? 'rotate-180' : ''}`} />
             </button>
 
             <AnimatePresence initial={false}>
@@ -695,17 +689,17 @@ export function TaxAdvisorCard({
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                  className="overflow-hidden bg-ink-50/40"
+                  className="overflow-hidden bg-ql-surface-muted/40"
                 >
                   <div className="space-y-3 px-5 pb-5 pt-1">
-                    <div className="overflow-hidden rounded-xl border border-ink-200 bg-white">
-                      <div className="flex items-center justify-between gap-2 border-b border-ink-100 bg-ink-50/70 px-3 py-2">
-                        <p className="ql-kicker flex items-center gap-1.5">
-                          <Calculator size={11} className="text-vault-600" /> {L('Calculation ledger', 'হিসাব খতিয়ান')}
+                    <div className="overflow-hidden rounded-ql-control border border-ql-border bg-ql-surface">
+                      <div className="flex items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-3 py-2">
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
+                          <Calculator size={13} className="text-ql-brand" /> {L('Calculation ledger', 'হিসাব খতিয়ান')}
                         </p>
-                        <span className="font-mono text-[9px] text-ink-400">{decision.trace_id}</span>
+                        <span className="font-mono text-xs text-ql-ink-subtle">{decision.trace_id}</span>
                       </div>
-                      <ul className="divide-y divide-ink-100">
+                      <ul className="divide-y divide-ql-border">
                         {calculationRows
                           .filter((row) => row.amount !== 0n || row.key === 'base')
                           .map((row) => {
@@ -714,23 +708,23 @@ export function TaxAdvisorCard({
                               <li key={row.key} className="px-3 py-2.5">
                                 <div className="flex flex-wrap items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <p className="text-[11px] font-semibold text-ink-800">
+                                    <p className="text-xs font-semibold text-ql-ink">
                                       {isBn ? row.labelBn : row.labelEn}
-                                      <span className="ml-2 rounded bg-ink-900 px-1.5 py-0.5 font-mono text-[8.5px] font-normal text-vault-200">
+                                      <span className="ml-2 rounded bg-ql-surface-muted px-1.5 py-0.5 font-mono text-xs font-normal text-ql-ink-muted">
                                         {row.ruleId}
                                       </span>
                                       {rule && rule.verify_flag ? (
-                                        <span className="ml-1 rounded bg-amber-100 px-1 py-0.5 font-mono text-[8px] font-semibold text-amber-700">[VERIFY]</span>
+                                        <span className="ml-1 rounded bg-ql-warning-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-ql-warning">[VERIFY]</span>
                                       ) : null}
                                     </p>
-                                    <p className="mt-1 font-mono text-[10px] leading-relaxed text-ink-500">{row.formula}</p>
+                                    <p className="mt-1 font-mono text-xs leading-relaxed text-ql-ink-muted">{row.formula}</p>
                                     {rule ? (
-                                      <p className="mt-0.5 text-[9.5px] leading-snug text-ink-400">
-                                        <span className="font-semibold text-ink-500">{rule.instrument}</span> · {rule.citation}
+                                      <p className="mt-0.5 text-xs leading-snug text-ql-ink-subtle">
+                                        <span className="font-semibold text-ql-ink-muted">{rule.instrument}</span> · {rule.citation}
                                       </p>
                                     ) : null}
                                   </div>
-                                  <span className="font-money shrink-0 text-[12px] font-semibold text-ink-900">{money(row.amount)}</span>
+                                  <span className="font-money shrink-0 text-[13px] font-semibold text-ql-ink">{money(row.amount)}</span>
                                 </div>
                               </li>
                             );
@@ -739,19 +733,19 @@ export function TaxAdvisorCard({
                     </div>
 
                     <div className="grid gap-3 lg:grid-cols-2">
-                      <div className="rounded-xl border border-ink-200 bg-white p-3">
-                        <p className="ql-kicker mb-1.5 flex items-center gap-1.5">
-                          <Gavel size={11} className="text-gold-600" /> {L('Statutory provenance', 'সংবিধিবদ্ধ উৎস')}
+                      <div className="rounded-ql-control border border-ql-border bg-ql-surface p-3">
+                        <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
+                          <Gavel size={13} className="text-ql-warning" /> {L('Statutory provenance', 'সংবিধিবদ্ধ উৎস')}
                         </p>
                         <ul className="space-y-1.5">
                           {activeRuleIds.map((ruleId) => {
                             const rule = getRule(ruleId);
                             return (
-                              <li key={ruleId} className="flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-600">
-                                <span className="mt-0.5 rounded bg-ink-100 px-1 py-0.5 font-mono text-[8.5px] text-ink-600">{ruleId}</span>
+                              <li key={ruleId} className="flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
+                                <span className="mt-0.5 rounded bg-ql-surface-muted px-1.5 py-0.5 font-mono text-xs text-ql-ink-muted">{ruleId}</span>
                                 <span className="min-w-0">
-                                  <span className="block font-semibold text-ink-700">{rule?.title_en ?? L('Resolved by the engine', 'ইঞ্জিন কর্তৃক নির্ধারিত')}</span>
-                                  <span className="block text-ink-400">{rule?.citation ?? decision.citations[0] ?? '—'}</span>
+                                  <span className="block font-semibold text-ql-ink">{rule?.title_en ?? L('Resolved by the engine', 'ইঞ্জিন কর্তৃক নির্ধারিত')}</span>
+                                  <span className="block text-ql-ink-subtle">{rule?.citation ?? decision.citations[0] ?? '—'}</span>
                                 </span>
                               </li>
                             );
@@ -760,19 +754,19 @@ export function TaxAdvisorCard({
                       </div>
 
                       <div className="space-y-3">
-                        <div className="rounded-xl border border-ink-200 bg-white p-3">
-                          <p className="ql-kicker mb-1.5">{L('Rule pack trace', 'রুল প্যাক ট্রেস')}</p>
-                          <dl className="space-y-1 font-mono text-[10px] text-ink-600">
-                            <div className="flex justify-between gap-3"><dt className="text-ink-400">rule_pack</dt><dd className="text-ink-800">{decision.rule_pack_version}</dd></div>
-                            <div className="flex justify-between gap-3"><dt className="text-ink-400">trace_id</dt><dd className="truncate text-ink-800" title={decision.trace_id}>{decision.trace_id}</dd></div>
-                            <div className="flex justify-between gap-3"><dt className="text-ink-400">evaluated_at</dt><dd className="truncate text-ink-800">{decision.evaluated_at}</dd></div>
-                            <div className="flex justify-between gap-3"><dt className="text-ink-400">direction</dt><dd className="text-ink-800">{decision.direction}</dd></div>
+                        <div className="rounded-ql-control border border-ql-border bg-ql-surface p-3">
+                          <p className="mb-1.5 text-xs font-semibold text-ql-ink">{L('Rule pack trace', 'রুল প্যাক ট্রেস')}</p>
+                          <dl className="space-y-1 font-mono text-xs text-ql-ink-muted">
+                            <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">rule_pack</dt><dd className="text-ql-ink">{decision.rule_pack_version}</dd></div>
+                            <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">trace_id</dt><dd className="truncate text-ql-ink" title={decision.trace_id}>{decision.trace_id}</dd></div>
+                            <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">evaluated_at</dt><dd className="truncate text-ql-ink">{decision.evaluated_at}</dd></div>
+                            <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">direction</dt><dd className="text-ql-ink">{decision.direction}</dd></div>
                           </dl>
                         </div>
 
                         {decision.conditions.length > 0 ? (
-                          <div className="rounded-xl border border-ink-200 bg-white p-3">
-                            <p className="ql-kicker mb-1.5">{L('Conditions & guardrails', 'শর্ত ও সতর্কতা')}</p>
+                          <div className="rounded-ql-control border border-ql-border bg-ql-surface p-3">
+                            <p className="mb-1.5 text-xs font-semibold text-ql-ink">{L('Conditions & guardrails', 'শর্ত ও সতর্কতা')}</p>
                             <ul className="space-y-1">
                               {decision.conditions.slice(0, 5).map((condition) => (
                                 <ConditionRow key={condition.code} condition={condition} isBn={isBn} />
@@ -786,12 +780,12 @@ export function TaxAdvisorCard({
                     </div>
 
                     {(isBn ? decision.explanations_bn : decision.explanations_en).length > 0 ? (
-                      <div className="rounded-xl border border-ink-200 bg-white p-3">
-                        <p className="ql-kicker mb-1.5">{L('Why the engine decided this', 'ইঞ্জিন কেন এই সিদ্ধান্ত নিল')}</p>
+                      <div className="rounded-ql-control border border-ql-border bg-ql-surface p-3">
+                        <p className="mb-1.5 text-xs font-semibold text-ql-ink">{L('Why the engine decided this', 'ইঞ্জিন কেন এই সিদ্ধান্ত নিল')}</p>
                         <ol className="space-y-1.5">
                           {(isBn ? decision.explanations_bn : decision.explanations_en).slice(0, 5).map((explanation, index) => (
-                            <li key={`${index}-${explanation.slice(0, 10)}`} className="flex items-start gap-2 text-[10.5px] leading-relaxed text-ink-600">
-                              <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-vault-100 text-[8px] font-bold text-vault-800">{index + 1}</span>
+                            <li key={`${index}-${explanation.slice(0, 10)}`} className="flex items-start gap-2 text-xs leading-relaxed text-ql-ink-muted">
+                              <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ql-brand-soft text-xs font-bold text-ql-brand">{index + 1}</span>
                               <span>{explanation}</span>
                             </li>
                           ))}
@@ -800,30 +794,30 @@ export function TaxAdvisorCard({
                     ) : null}
 
                     {filing ? (
-                      <div className="flex items-start gap-2.5 rounded-xl border border-gold-200 bg-gold-50 p-3">
-                        <Landmark size={14} className="mt-0.5 shrink-0 text-gold-700" />
-                        <div className="text-[12px] leading-relaxed text-gold-700">
-                          <p className="font-semibold">
+                      <div className="flex items-start gap-2.5 rounded-ql-control border border-ql-border bg-ql-warning-soft p-3">
+                        <Landmark size={15} className="mt-0.5 shrink-0 text-ql-warning" />
+                        <div className="text-xs leading-relaxed text-ql-ink">
+                          <p className="font-semibold text-ql-warning">
                             {L(
                               'Filing deadline pending tax-counsel verification',
                               'দাখিলের সময়সীমা কর পরামর্শকের যাচাইয়ের অপেক্ষায়',
                             )}
                           </p>
-                          <p className="mt-0.5">
+                          <p className="mt-0.5 text-ql-ink-muted">
                             {L(
                               'This demo does not assert a filing deadline, filing frequency or statutory acknowledgement.',
                               'এই ডেমো কোনো দাখিলের সময়সীমা, ফাইলিং ফ্রিকোয়েন্সি বা সংবিধিবদ্ধ স্বীকৃতি দাবি করে না।',
                             )}
                           </p>
-                          <p className="mt-1 font-mono text-[12px] text-gold-700/80">
+                          <p className="mt-1 font-mono text-xs text-ql-ink-muted">
                             {L('Rule pack status', 'রুল প্যাক অবস্থা')}: PENDING_TAX_COUNSEL
                           </p>
                         </div>
                       </div>
                     ) : null}
 
-                    <p className="flex items-start gap-1.5 text-[9.5px] leading-relaxed text-ink-400">
-                      <CircleAlert size={10} className="mt-0.5 shrink-0" />
+                    <p className="flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-subtle">
+                      <CircleAlert size={13} className="mt-0.5 shrink-0" />
                       {L(
                         'Educational replica of the bd-2026-v1 rule pack. Every citation carries a [VERIFY] flag until tax counsel signs off — confirm against the NBR gazette before filing.',
                         'bd-2026-v1 রুল প্যাকের শিক্ষামূলক প্রতিরূপ। কর পরামর্শকের অনুমোদনের আগে প্রতিটি উদ্ধৃতিতে [VERIFY] চিহ্ন থাকে — ফাইলিংয়ের আগে এনবিআর গেজেটে যাচাই করুন।',
@@ -843,16 +837,16 @@ export function TaxAdvisorCard({
               type="button"
               onClick={() => setJournalOpen((open) => !open)}
               aria-expanded={journalOpen}
-              className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-ink-50/70"
+              className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-ql-surface-muted"
             >
               <span className="flex flex-wrap items-center gap-2">
-                <Receipt size={15} className="text-vault-700" />
-                <span className="text-sm font-semibold text-ink-900">{L('Journal preview', 'জার্নাল প্রাকদর্শন')}</span>
-                <span className={`ql-badge ${journal.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                <Receipt size={15} className="text-ql-brand" />
+                <span className="text-sm font-semibold text-ql-ink">{L('Journal preview', 'জার্নাল প্রাকদর্শন')}</span>
+                <span className={`ql-badge text-xs ${journal.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                   {journal.balanced ? L('balanced', 'সমতাবদ্ধ') : L('unbalanced', 'অসমতাবদ্ধ')}
                 </span>
               </span>
-              <ChevronDown size={16} className={`shrink-0 text-ink-400 transition-transform ${journalOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown size={16} className={`shrink-0 text-ql-ink-subtle transition-transform ${journalOpen ? 'rotate-180' : ''}`} />
             </button>
 
             <AnimatePresence initial={false}>
@@ -865,13 +859,13 @@ export function TaxAdvisorCard({
                 >
                   <div className="space-y-3 px-5 pb-5">
                     {journal.groups.map((group) => (
-                      <div key={group.id} className="overflow-hidden rounded-xl border border-ink-200">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-200 bg-ink-50/80 px-3 py-2">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-600">
+                      <div key={group.id} className="overflow-hidden rounded-ql-control border border-ql-border">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-3 py-2">
+                          <p className="text-xs font-semibold text-ql-ink">
                             {isBn ? group.title_bn : group.title_en}
-                            <span className="ml-2 font-mono text-[9px] font-normal text-ink-400">{group.id}</span>
+                            <span className="ml-2 font-mono text-xs font-normal text-ql-ink-subtle">{group.id}</span>
                           </p>
-                          <span className={`ql-badge ${group.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                          <span className={`ql-badge text-xs ${group.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                             {money(group.total_debit_poisha)} = {money(group.total_credit_poisha)}
                           </span>
                         </div>
@@ -887,20 +881,20 @@ export function TaxAdvisorCard({
                           <tbody>
                             {group.lines.map((line) => (
                               <tr key={`${group.id}-${line.line_no}`}>
-                                <td className="font-mono text-[10px] text-ink-400">{line.line_no}</td>
+                                <td className="font-mono text-xs text-ql-ink-subtle">{line.line_no}</td>
                                 <td>
                                   <div className="flex items-baseline gap-1.5">
-                                    <span className="font-mono text-[9px] text-ink-400">{line.account_code}</span>
-                                    <span className="text-[11px] font-medium text-ink-800">
+                                    <span className="font-mono text-xs text-ql-ink-subtle">{line.account_code}</span>
+                                    <span className="text-xs font-medium text-ql-ink">
                                       {isBn ? line.account_name_bn : line.account_name_en}
                                     </span>
                                   </div>
                                 </td>
-                                <td className="font-money text-right text-[11px] text-ink-900">
-                                  {line.debit_poisha > 0n ? money(line.debit_poisha) : <span className="text-ink-300">—</span>}
+                                <td className="font-money text-right text-xs text-ql-ink">
+                                  {line.debit_poisha > 0n ? money(line.debit_poisha) : <span className="text-ql-ink-subtle">—</span>}
                                 </td>
-                                <td className="font-money text-right text-[11px] text-ink-900">
-                                  {line.credit_poisha > 0n ? money(line.credit_poisha) : <span className="text-ink-300">—</span>}
+                                <td className="font-money text-right text-xs text-ql-ink">
+                                  {line.credit_poisha > 0n ? money(line.credit_poisha) : <span className="text-ql-ink-subtle">—</span>}
                                 </td>
                               </tr>
                             ))}
@@ -916,7 +910,7 @@ export function TaxAdvisorCard({
         </>
       )}
 
-      {footer ? <div className="border-t border-ink-100 bg-ink-50/60 px-5 py-3">{footer}</div> : null}
+      {footer ? <div className="border-t border-ql-border bg-ql-surface-muted px-5 py-3">{footer}</div> : null}
     </section>
   );
 }
@@ -935,18 +929,18 @@ function agentVatTag(bps: number): string {
 
 function DecisionChip({ state, isBn }: { state: TaxDecision['decision']; isBn: boolean }) {
   const map: Record<TaxDecision['decision'], { en: string; bn: string; className: string }> = {
-    SUPPORTED: { en: 'Supported', bn: 'সমর্থিত', className: 'bg-emerald-400/20 text-emerald-100 ring-emerald-300/30' },
-    SUPPORTED_WITH_CONDITIONS: { en: 'Supported · conditions', bn: 'সমর্থিত · শর্তসাপেক্ষ', className: 'bg-gold-400/20 text-gold-100 ring-gold-300/30' },
-    MANUAL_REVIEW: { en: 'Manual review', bn: 'ম্যানুয়াল যাচাই', className: 'bg-amber-400/20 text-amber-100 ring-amber-300/30' },
-    NOT_SUPPORTED: { en: 'Not supported', bn: 'সমর্থিত নয়', className: 'bg-rose-500/20 text-rose-100 ring-rose-300/30' },
-    SOURCE_DISPUTED_OR_EXPIRED: { en: 'Source disputed', bn: 'উৎস বিতর্কিত', className: 'bg-rose-500/20 text-rose-100 ring-rose-300/30' },
+    SUPPORTED: { en: 'Supported', bn: 'সমর্থিত', className: 'ql-badge-success' },
+    SUPPORTED_WITH_CONDITIONS: { en: 'Supported · conditions', bn: 'সমর্থিত · শর্তসাপেক্ষ', className: 'ql-badge-warn' },
+    MANUAL_REVIEW: { en: 'Manual review', bn: 'ম্যানুয়াল যাচাই', className: 'ql-badge-warn' },
+    NOT_SUPPORTED: { en: 'Not supported', bn: 'সমর্থিত নয়', className: 'ql-badge-danger' },
+    SOURCE_DISPUTED_OR_EXPIRED: { en: 'Source disputed', bn: 'উৎস বিতর্কিত', className: 'ql-badge-danger' },
   };
   const entry = map[state];
   const ok = state === 'SUPPORTED';
   const warn = state === 'SUPPORTED_WITH_CONDITIONS' || state === 'MANUAL_REVIEW';
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${entry.className}`}>
-      {ok ? <CheckCircle2 size={10} /> : warn ? <AlertTriangle size={10} /> : <XCircle size={10} />}
+    <span className={`ql-badge text-xs ${entry.className}`}>
+      {ok ? <CheckCircle2 size={12} /> : warn ? <AlertTriangle size={12} /> : <XCircle size={12} />}
       {isBn ? entry.bn : entry.en}
     </span>
   );
@@ -973,32 +967,32 @@ function GuardrailCard({
 }) {
   const frame =
     tone === 'ok'
-      ? 'border-emerald-200 bg-emerald-50/60'
+      ? 'border-ql-border bg-ql-success-soft/45'
       : tone === 'danger'
-        ? 'border-rose-200 bg-rose-50/70'
-        : 'border-amber-200 bg-amber-50/70';
+        ? 'border-ql-danger-soft bg-ql-danger-soft/50'
+        : 'border-ql-warning-soft bg-ql-warning-soft/50';
   const chip =
     tone === 'ok'
-      ? 'bg-emerald-100 text-emerald-700 ring-emerald-200'
+      ? 'bg-ql-success-soft text-ql-success'
       : tone === 'danger'
-        ? 'bg-rose-100 text-rose-700 ring-rose-200'
-        : 'bg-amber-100 text-amber-700 ring-amber-200';
+        ? 'bg-ql-danger-soft text-ql-danger'
+        : 'bg-ql-warning-soft text-ql-warning';
   const iconChip =
-    tone === 'ok' ? 'bg-emerald-100 text-emerald-700' : tone === 'danger' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700';
+    tone === 'ok' ? 'bg-ql-success-soft text-ql-success' : tone === 'danger' ? 'bg-ql-danger-soft text-ql-danger' : 'bg-ql-warning-soft text-ql-warning';
   return (
-    <div className={`rounded-xl border p-2.5 ${frame}`}>
-      <div className="flex items-start gap-2">
+    <div className={`rounded-ql-control border p-3 ${frame}`}>
+      <div className="flex items-start gap-2.5">
         <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${iconChip}`}>{icon}</span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-1">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-ink-500">{title}</p>
-            <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${chip}`}>
-              {ok ? <CheckCircle2 size={8} /> : <AlertTriangle size={8} />} {pill}
+            <p className="text-xs font-semibold text-ql-ink-muted">{title}</p>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${chip}`}>
+              {ok ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {pill}
             </span>
           </div>
-          <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-ink-900" title={value}>{value}</p>
-          <p className="mt-0.5 text-[9.5px] leading-snug text-ink-500">{detail}</p>
-          {action ? <div className="mt-1.5">{action}</div> : null}
+          <p className="mt-1 truncate font-mono text-xs font-semibold text-ql-ink" title={value}>{value}</p>
+          <p className="mt-0.5 text-xs leading-snug text-ql-ink-muted">{detail}</p>
+          {action ? <div className="mt-2">{action}</div> : null}
         </div>
       </div>
     </div>
@@ -1008,15 +1002,15 @@ function GuardrailCard({
 function ConditionRow({ condition, isBn }: { condition: TaxCondition; isBn: boolean }) {
   const tone =
     condition.severity === 'BLOCKER'
-      ? { icon: <XCircle size={10} />, className: 'text-rose-600', chip: 'bg-rose-100 text-rose-700' }
+      ? { icon: <XCircle size={12} />, className: 'text-ql-danger', chip: 'bg-ql-danger-soft text-ql-danger' }
       : condition.severity === 'WARNING'
-        ? { icon: <AlertTriangle size={10} />, className: 'text-amber-600', chip: 'bg-amber-100 text-amber-700' }
-        : { icon: <CircleAlert size={10} />, className: 'text-ink-400', chip: 'bg-ink-100 text-ink-600' };
+        ? { icon: <AlertTriangle size={12} />, className: 'text-ql-warning', chip: 'bg-ql-warning-soft text-ql-warning' }
+        : { icon: <CircleAlert size={12} />, className: 'text-ql-ink-subtle', chip: 'bg-ql-surface-muted text-ql-ink-muted' };
   return (
-    <li className="flex items-start gap-1.5 text-[10px] leading-relaxed text-ink-600">
+    <li className="flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
       <span className={`mt-0.5 shrink-0 ${tone.className}`}>{tone.icon}</span>
       <span>
-        <span className={`mr-1 rounded px-1 py-0.5 font-mono text-[8px] uppercase ${tone.chip}`}>{condition.severity}</span>
+        <span className={`mr-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium ${tone.chip}`}>{condition.severity}</span>
         {isBn ? condition.message_bn : condition.message_en}
       </span>
     </li>
@@ -1034,24 +1028,24 @@ function InputCreditPanel({
 }) {
   const labels = isBn ? outcome.reason_labels_bn : outcome.reason_labels_en;
   return (
-    <div className="rounded-xl border border-ink-200 bg-white p-3">
-      <p className="ql-kicker mb-1.5">{isBn ? 'ইনপুট রিবেট ফলাফল' : 'Input rebate outcome'}</p>
-      <div className="flex flex-wrap items-center gap-2 text-[10px]">
-        <span className={`ql-badge ${outcome.eligible ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+    <div className="rounded-ql-control border border-ql-border bg-ql-surface p-3">
+      <p className="mb-1.5 text-xs font-semibold text-ql-ink">{isBn ? 'ইনপুট রিবেট ফলাফল' : 'Input rebate outcome'}</p>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className={`ql-badge text-xs ${outcome.eligible ? 'ql-badge-success' : 'ql-badge-danger'}`}>
           {outcome.eligible ? (isBn ? 'যোগ্য' : 'Eligible') : isBn ? 'অযোগ্য' : 'Not eligible'}
         </span>
-        <span className="text-ink-600">
-          {isBn ? 'দাবিযোগ্য' : 'Claimable'}: <b className="font-money text-ink-900">{money(ABS(outcome.claimable_poisha))}</b>
+        <span className="text-ql-ink-muted">
+          {isBn ? 'দাবিযোগ্য' : 'Claimable'}: <b className="font-money text-ql-ink">{money(ABS(outcome.claimable_poisha))}</b>
         </span>
-        <span className="text-ink-600">
-          {isBn ? 'অগ্রহণযোগ্য' : 'Disallowed'}: <b className="font-money text-rose-700">{money(ABS(outcome.disallowed_poisha))}</b>
+        <span className="text-ql-ink-muted">
+          {isBn ? 'অগ্রহণযোগ্য' : 'Disallowed'}: <b className="font-money text-ql-danger">{money(ABS(outcome.disallowed_poisha))}</b>
         </span>
       </div>
       {labels.length > 0 ? (
         <ul className="mt-1.5 space-y-0.5">
           {labels.map((label) => (
-            <li key={label} className="flex items-start gap-1.5 text-[9.5px] text-ink-500">
-              <Percent size={9} className="mt-0.5 shrink-0 text-ink-400" /> {label}
+            <li key={label} className="flex items-start gap-1.5 text-xs text-ql-ink-muted">
+              <Percent size={12} className="mt-0.5 shrink-0 text-ql-ink-subtle" /> {label}
             </li>
           ))}
         </ul>

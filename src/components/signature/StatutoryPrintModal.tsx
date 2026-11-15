@@ -17,9 +17,10 @@
 // sheet itself carries `.ql-print-sheet` and owns the A4 geometry. Pages are hard-broken with
 // `page-break-after`, so the pack prints 1:1 with the statutory forms.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Boxes,
   Building2,
@@ -158,6 +159,8 @@ export function StatutoryPrintModal({
 
   const [activeMode, setActiveMode] = useState<StatutoryDocMode>(modeProp ?? initialMode);
   const isOpen = open ?? true;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (modeProp) setActiveMode(modeProp);
@@ -165,15 +168,59 @@ export function StatutoryPrintModal({
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKeyDown);
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    const focusFirst = () => {
+      const root = dialogRef.current;
+      if (!root) return;
+      const first = root.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (first ?? root).focus();
+    };
+    const frame = window.requestAnimationFrame(focusFirst);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = dialogRef.current;
+      if (!root) return;
+      const focusable = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !root.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !root.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
     return () => {
+      window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previous;
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
     };
   }, [isOpen, onClose]);
 
@@ -241,37 +288,39 @@ export function StatutoryPrintModal({
 
   const content = (
     <div
-      className="ql-print-overlay fixed inset-0 z-50 flex flex-col bg-ink-900/60 backdrop-blur-sm"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="ql-print-overlay fixed inset-0 z-50 flex flex-col bg-black/60 outline-none"
       role="dialog"
       aria-modal="true"
-      aria-label={label('Statutory documents', 'সংবিধিবদ্ধ ডকুমেন্ট')}
+      aria-labelledby={titleId}
     >
       <style>{PRINT_CSS}</style>
 
       {/* ------------------------------------------------------------------------------ */}
       {/* Toolbar (never printed)                                                         */}
       {/* ------------------------------------------------------------------------------ */}
-      <div className="ql-print-chrome flex flex-wrap items-center justify-between gap-2 border-b border-ink-800 bg-vault-950 px-4 py-2.5 text-white">
+      <div className="ql-print-chrome flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface px-4 py-2.5 text-ql-ink">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-white/10 p-1.5 text-vault-100 ring-1 ring-white/15 transition hover:bg-white/20"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-ql-border bg-ql-surface-muted text-ql-ink transition hover:border-ql-border-strong sm:h-9 sm:w-9"
             aria-label={label('Back', 'ফিরে যান')}
           >
             <ArrowLeft size={15} />
           </button>
           <div className="min-w-0">
-            <p className="truncate text-[12px] font-semibold">
+            <p id={titleId} className="truncate text-sm font-semibold text-ql-ink">
               {label('Statutory A4 print pack', 'সংবিধিবদ্ধ এ৪ প্রিন্ট প্যাক')}
             </p>
-            <p className="text-[10px] text-vault-300">
+            <p className="text-xs text-ql-ink-muted">
               {label('210 × 297 mm · letter-exact replica', '২১০ × ২৯৭ মিমি · হুবহু প্রতিরূপ')}
             </p>
           </div>
         </div>
 
-        <div className="ql-seg !border-white/15 !bg-white/5">
+        <div className="ql-seg">
           {MODES.map((entry) => (
             <button
               key={entry.id}
@@ -279,7 +328,7 @@ export function StatutoryPrintModal({
               onClick={() => handleMode(entry.id)}
               data-active={activeMode === entry.id ? 'true' : 'false'}
               className={`ql-seg-item ${
-                activeMode === entry.id ? '!bg-gold-400 !text-vault-950' : '!text-vault-200 hover:!text-white'
+                activeMode === entry.id ? '!bg-ql-brand !text-ql-brand-ink' : ''
               }`}
             >
               {entry.icon}
@@ -294,16 +343,16 @@ export function StatutoryPrintModal({
             type="button"
             onClick={() => window.print()}
             title="window.print()"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gold-400 px-3 py-1.5 text-[12px] font-semibold text-vault-950 transition hover:bg-gold-300"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-ql-brand px-3.5 text-xs font-semibold text-ql-brand-ink transition hover:opacity-95 sm:h-9"
           >
-            <Printer size={13} />
+            <Printer size={14} />
             {label('Print / Save as PDF', 'প্রিন্ট / পিডিএফ')}
-            <span className="hidden font-mono text-[9px] font-normal opacity-70 lg:inline">window.print()</span>
+            <span className="hidden font-mono text-xs font-normal opacity-75 lg:inline">window.print()</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-white/10 p-1.5 text-vault-100 ring-1 ring-white/15 transition hover:bg-white/20"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-ql-border bg-ql-surface-muted text-ql-ink transition hover:border-ql-border-strong sm:h-9 sm:w-9"
             aria-label={label('Close', 'বন্ধ করুন')}
           >
             <X size={15} />
@@ -314,7 +363,7 @@ export function StatutoryPrintModal({
       {/* ------------------------------------------------------------------------------ */}
       {/* Sheet viewport                                                                  */}
       {/* ------------------------------------------------------------------------------ */}
-      <div className="ql-print-scroll min-h-0 flex-1 overflow-auto bg-ink-200/70 px-3 py-6">
+      <div className="ql-print-scroll min-h-0 flex-1 overflow-auto bg-ql-surface-muted px-3 py-6">
         <div className="ql-print-shell mx-auto w-fit max-w-full space-y-6">
           {activeMode === 'MUSHAK_6_3' ? (
             activeDoc ? (
@@ -1052,11 +1101,14 @@ function Mushak43Sheet({
       {/* Section 46(3) Abnormal Wastage Notice if applicable */}
       {declaration.hasAbnormalWastage ? (
         <div className="mt-2.5 rounded border border-amber-600 bg-amber-50 p-2 text-[7.5pt] text-amber-950">
-          <p className="font-bold">
-            {label(
-              '⚠️ Statutory Notice (Section 46(3) Wastage Guardrail):',
-              '⚠️ সংবিধিবদ্ধ সতর্কতা (ধারা ৪৬(৩) অপচয় গার্ডরেল):',
-            )}
+          <p className="flex items-center gap-1 font-bold">
+            <AlertTriangle size={11} className="shrink-0" />
+            <span>
+              {label(
+                'Statutory Notice (Section 46(3) Wastage Guardrail):',
+                'সংবিধিবদ্ধ সতর্কতা (ধারা ৪৬(৩) অপচয় গার্ডরেল):',
+              )}
+            </span>
           </p>
           <p>
             {label(

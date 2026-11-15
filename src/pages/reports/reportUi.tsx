@@ -28,9 +28,9 @@ export function ReportAmount({
   muted?: boolean;
 }) {
   const poisha = BigInt(value);
-  if (poisha === 0n) return <span className="text-ink-300">—</span>;
+  if (poisha === 0n) return <span className="ql-num text-ql-ink-subtle">—</span>;
   return (
-    <span className={`font-money tabular-nums ${muted ? 'text-ink-500' : 'text-ink-900'}`}>
+    <span className={`ql-num ${muted ? 'text-ql-ink-muted' : 'text-ql-ink'}`}>
       {money(poisha)}
     </span>
   );
@@ -88,19 +88,23 @@ export function CheckList({
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {checks.map((check) => {
-        const tone = check.passed ? 'border-emerald-200 bg-emerald-50/60' : check.blocksExport ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60';
+        const tone = check.passed
+          ? 'border-ql-success/35 bg-ql-success-soft'
+          : check.blocksExport
+            ? 'border-ql-danger/35 bg-ql-danger-soft'
+            : 'border-ql-warning/35 bg-ql-warning-soft';
         const Icon = check.passed ? CircleCheck : check.blocksExport ? CircleAlert : Info;
         return (
           <div key={check.key} className={`rounded-xl border p-3 ${tone}`}>
-            <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ink-900">
-              <Icon size={13} className={check.passed ? 'mt-0.5 text-emerald-700' : check.blocksExport ? 'mt-0.5 text-rose-700' : 'mt-0.5 text-amber-700'} />
+            <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ql-ink">
+              <Icon size={13} className={check.passed ? 'mt-0.5 text-ql-success' : check.blocksExport ? 'mt-0.5 text-ql-danger' : 'mt-0.5 text-ql-warning'} aria-hidden />
               <span>{localized(locale, check.labelEn, check.labelBn)}</span>
             </p>
-            <p className="mt-1 text-[12px] leading-relaxed text-ink-600">
+            <p className="mt-1 text-[12px] leading-relaxed text-ql-ink-muted">
               {localized(locale, check.detailEn, check.detailBn)}
             </p>
             {check.differencePoisha !== null && check.differencePoisha !== '0' ? (
-              <p className="mt-1 font-mono text-[12px] font-semibold text-rose-700">
+              <p className="ql-num mt-1 text-[12px] font-semibold text-ql-danger">
                 {localized(locale, 'Difference (poisha)', 'পার্থক্য (পয়সা)')}: {check.differencePoisha}
               </p>
             ) : null}
@@ -120,9 +124,9 @@ export function ExceptionList({
 }) {
   if (exceptions.length === 0) {
     return (
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-[12px] text-emerald-900">
+      <div className="rounded-xl border border-ql-success/35 bg-ql-success-soft p-3 text-[12px] text-ql-ink">
         <p className="flex items-center gap-1.5 font-semibold">
-          <CircleCheck size={13} /> {localized(locale, 'No exceptions recorded', 'কোনো ব্যতিক্রম নেই')}
+          <CircleCheck size={13} className="text-ql-success" aria-hidden /> {localized(locale, 'No exceptions recorded', 'কোনো ব্যতিক্রম নেই')}
         </p>
       </div>
     );
@@ -132,13 +136,13 @@ export function ExceptionList({
       {exceptions.map((entry) => (
         <div
           key={entry.code}
-          className={`rounded-xl border p-3 ${entry.severity === 'BLOCKER' ? 'border-rose-200 bg-rose-50/60' : entry.severity === 'WARNING' ? 'border-amber-200 bg-amber-50/60' : 'border-line bg-surface-2/40'}`}
+          className={`rounded-xl border p-3 ${entry.severity === 'BLOCKER' ? 'border-ql-danger/35 bg-ql-danger-soft' : entry.severity === 'WARNING' ? 'border-ql-warning/35 bg-ql-warning-soft' : 'border-ql-border bg-ql-surface-muted/40'}`}
         >
-          <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ink-900">
-            {entry.severity === 'BLOCKER' ? <CircleAlert size={13} className="mt-0.5 text-rose-700" /> : <Info size={13} className="mt-0.5 text-amber-700" />}
+          <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ql-ink">
+            {entry.severity === 'BLOCKER' ? <CircleAlert size={13} className="mt-0.5 text-ql-danger" aria-hidden /> : <Info size={13} className="mt-0.5 text-ql-warning" aria-hidden />}
             <span>{humanizeEnumLabel(entry.code, locale)}</span>
           </p>
-          <p className="mt-1 text-[12px] leading-relaxed text-ink-600">
+          <p className="mt-1 text-[12px] leading-relaxed text-ql-ink-muted">
             {localized(locale, entry.messageEn, entry.messageBn)}
           </p>
         </div>
@@ -165,15 +169,16 @@ export function SectionTable({
   onDrillDown?: (target: { noteRef?: string; accountCode?: string; accountId?: string; title?: string }) => void;
 }) {
   return (
-    <section className="overflow-hidden rounded-xl border border-line">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 bg-surface-2/50 px-3 py-2">
-        <h3 className="text-[13px] font-semibold text-ink-900">
+    <section className="overflow-hidden rounded-xl border border-ql-border">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 bg-ql-surface-muted/50 px-3 py-2">
+        <h3 className="text-[13px] font-semibold text-ql-ink">
           {localized(locale, section.titleEn, section.titleBn)}
         </h3>
-        <p className="font-money text-[12px] font-semibold text-ink-700">{money(BigInt(section.totalPoisha))}</p>
+        <p className="ql-num text-[12px] font-semibold text-ql-ink-muted">{money(BigInt(section.totalPoisha))}</p>
       </div>
-      <div className="hidden md:block overflow-x-auto">
+      <div className="hidden overflow-x-auto md:block">
         <table className="ql-table w-full min-w-[560px] text-[12px]">
+          <caption className="sr-only">{localized(locale, section.titleEn, section.titleBn)}</caption>
           <thead>
             <tr>
               <th scope="col" className="text-left">{localized(locale, 'Account', 'হিসাব')}</th>
@@ -184,7 +189,7 @@ export function SectionTable({
           <tbody>
             {section.lines.length === 0 ? (
               <tr>
-                <td colSpan={3} className="text-center text-ink-500">
+                <td colSpan={3} className="text-center text-ql-ink-muted">
                   {localized(locale, 'No posted balance in this section.', 'এই অংশে কোনো পোস্টকৃত ব্যালেন্স নেই।')}
                 </td>
               </tr>
@@ -192,7 +197,7 @@ export function SectionTable({
               section.lines.map((line) => (
                 <tr key={`${section.key}:${line.accountId ?? line.accountNameEn}`}>
                   <td>
-                    <span className="font-mono text-[12px] text-ink-500">{line.accountCode ?? '—'}</span>{' '}
+                    <span className="font-mono text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
                     {onDrillDown ? (
                       <button
                         type="button"
@@ -204,8 +209,7 @@ export function SectionTable({
                             title: line.accountNameEn,
                           })
                         }
-                        className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline cursor-pointer"
-                        title="Click to drill down (IAS/IFRS Studio)"
+                        className="cursor-pointer text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"
                       >
                         {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                       </button>
@@ -213,12 +217,12 @@ export function SectionTable({
                       <button
                         type="button"
                         onClick={() => onDrillAccount(line.accountId!)}
-                        className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline"
+                        className="text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"
                       >
                         {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                       </button>
                     ) : (
-                      <span className="text-ink-900">{localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}</span>
+                      <span className="text-ql-ink">{localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}</span>
                     )}
                     {line.note && onDrillDown ? (
                       <button
@@ -226,11 +230,10 @@ export function SectionTable({
                         onClick={() =>
                           onDrillDown({
                             noteRef: line.note!,
-                            title: `${line.note} Drill-Down`,
+                            title: `${line.note} — ${localized(locale, 'Drill-down', 'বিস্তারিত')}`,
                           })
                         }
-                        className="ml-2 rounded-full border border-ql-border bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-brand-600 dark:text-brand-400 hover:bg-surface-3 cursor-pointer"
-                        title={`Click to inspect ${line.note} underlying GL & documents`}
+                        className="ml-2 cursor-pointer rounded-full border border-ql-border bg-ql-surface-muted px-2 py-0.5 text-[12px] font-semibold text-ql-brand hover:bg-ql-brand-soft"
                       >
                         {line.note}
                       </button>
@@ -248,8 +251,8 @@ export function SectionTable({
             )}
           </tbody>
           <tfoot>
-            <tr className="bg-surface-2/40">
-              <th scope="row" className="text-right text-[12px] uppercase tracking-[0.04em] text-ink-500">
+            <tr className="bg-ql-surface-muted/40">
+              <th scope="row" className="text-right text-[12px] uppercase tracking-[0.04em] text-ql-ink-muted">
                 {localized(locale, 'Section total', 'অংশের মোট')}
               </th>
               <td className="text-right font-semibold"><ReportAmount value={section.totalPoisha} money={money} /></td>
@@ -258,17 +261,17 @@ export function SectionTable({
           </tfoot>
         </table>
       </div>
-      <div className="md:hidden space-y-2 p-2">
+      <div className="space-y-2 p-2 md:hidden">
         {section.lines.length === 0 ? (
-          <p className="text-center text-[12px] text-ink-500 py-2">
+          <p className="py-2 text-center text-[12px] text-ql-ink-muted">
             {localized(locale, 'No posted balance in this section.', 'এই অংশে কোনো পোস্টকৃত ব্যালেন্স নেই।')}
           </p>
         ) : (
           section.lines.map((line) => (
-            <div key={`${section.key}:${line.accountId ?? line.accountNameEn}`} className="ql-card p-2.5 text-[12px] space-y-1">
+            <div key={`${section.key}:${line.accountId ?? line.accountNameEn}`} className="ql-card space-y-1 p-2.5 text-[12px]">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <span className="font-mono text-[11px] text-ink-500">{line.accountCode ?? '—'}</span>{' '}
+                  <span className="font-mono text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
                   {onDrillDown ? (
                     <button
                       type="button"
@@ -280,8 +283,7 @@ export function SectionTable({
                           title: line.accountNameEn,
                         })
                       }
-                      className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline cursor-pointer"
-                      title="Click to drill down (IAS/IFRS Studio)"
+                      className="cursor-pointer text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"
                     >
                       {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                     </button>
@@ -289,12 +291,12 @@ export function SectionTable({
                     <button
                       type="button"
                       onClick={() => onDrillAccount(line.accountId!)}
-                      className="text-left font-medium text-ink-900 hover:text-brand-bright hover:underline"
+                      className="text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"
                     >
                       {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                     </button>
                   ) : (
-                    <span className="text-ink-900">{localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}</span>
+                    <span className="text-ql-ink">{localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}</span>
                   )}
                   {line.note && onDrillDown ? (
                     <button
@@ -302,11 +304,10 @@ export function SectionTable({
                       onClick={() =>
                         onDrillDown({
                           noteRef: line.note!,
-                          title: `${line.note} Drill-Down`,
+                          title: `${line.note} — ${localized(locale, 'Drill-down', 'বিস্তারিত')}`,
                         })
                       }
-                      className="ml-2 rounded-full border border-ql-border bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-brand-600 dark:text-brand-400 hover:bg-surface-3 cursor-pointer"
-                      title={`Click to inspect ${line.note} underlying GL & documents`}
+                      className="ml-2 cursor-pointer rounded-full border border-ql-border bg-ql-surface-muted px-2 py-0.5 text-[12px] font-semibold text-ql-brand hover:bg-ql-brand-soft"
                     >
                       {line.note}
                     </button>
@@ -318,14 +319,14 @@ export function SectionTable({
                   ) : null}
                 </div>
               </div>
-              <div className="flex items-center justify-between pt-1 border-t border-line/60">
-                <span className="text-ink-400 text-[11px]">{currentLabel}:</span>
-                <span className="ql-mono font-semibold text-ink-900"><ReportAmount value={line.amountPoisha} money={money} /></span>
+              <div className="flex items-center justify-between border-t border-ql-border/60 pt-1">
+                <span className="text-[12px] text-ql-ink-muted">{currentLabel}:</span>
+                <span className="ql-num font-semibold text-ql-ink"><ReportAmount value={line.amountPoisha} money={money} /></span>
               </div>
               {line.comparativePoisha ? (
-                <div className="flex items-center justify-between text-ink-500 text-[11px]">
+                <div className="flex items-center justify-between text-[12px] text-ql-ink-muted">
                   <span>{comparativeLabel}:</span>
-                  <span className="ql-mono"><ReportAmount value={line.comparativePoisha} money={money} muted /></span>
+                  <span className="ql-num"><ReportAmount value={line.comparativePoisha} money={money} muted /></span>
                 </div>
               ) : null}
             </div>
@@ -338,7 +339,7 @@ export function SectionTable({
 
 export function ReportEmpty({ messageEn, messageBn, locale }: { messageEn: string; messageBn: string; locale: 'en-BD' | 'bn-BD' }) {
   return (
-    <div className="rounded-xl border border-line bg-surface-2/30 p-6 text-center text-[13px] text-ink-500">
+    <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-6 text-center text-[13px] text-ql-ink-muted">
       {localized(locale, messageEn, messageBn)}
     </div>
   );

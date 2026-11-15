@@ -370,7 +370,7 @@ export const SALES_TAX_SCENARIOS: readonly SalesTaxScenario[] = [
     accountantBn:
       'ধারা ২৪-এ শূন্য-হার সরবরাহে আউটপুট ভ্যাট ০% হলেও ধারা ৪৬ অনুযায়ী ইনপুট ভ্যাট রেয়াত বা রিফান্ডের অধিকার অক্ষুণ্ণ থাকে।',
     cfoEn:
-      'Zero-rated revenue improves export competitiveness while unlocking refundable input VAT credits on domestic overhead.',
+      'Zero-rated revenue improves export competitiveness while preserving refundable input VAT credits on domestic overhead.',
     cfoBn:
       'জিরো-রেটেড রপ্তানি মূল্য প্রতিযোগিতা বাড়ায় এবং দেশীয় ব্যয়ের ওপর প্রদত্ত ভ্যাট ফেরত পাওয়ার সুযোগ খোলে।',
   },

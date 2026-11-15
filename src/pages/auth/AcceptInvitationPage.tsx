@@ -91,7 +91,7 @@ export default function AcceptInvitationPage() {
         ui={ui}
         title={ui.L('Invitation unavailable', 'আমন্ত্রণ পাওয়া যাচ্ছে না')}
         subtitle={ui.L('Ask an organisation administrator to send a fresh invitation.', 'প্রতিষ্ঠানের প্রশাসককে নতুন আমন্ত্রণ পাঠাতে বলুন।')}
-        footer={<Link to="/login" className="font-semibold text-ql-brand hover:underline">{ui.L('Go to sign in', 'সাইন ইনে যান')}</Link>}
+        footer={<Link to="/login" className="ql-link font-semibold">{ui.L('Go to sign in', 'সাইন ইনে যান')}</Link>}
       >
         <AuthError message={loadError} />
       </AuthLayout>
@@ -101,8 +101,8 @@ export default function AcceptInvitationPage() {
   if (!details) {
     return (
       <AuthLayout ui={ui} title={ui.L('Loading invitation', 'আমন্ত্রণ লোড হচ্ছে')} subtitle={ui.L('Checking the single-use link.', 'একক-ব্যবহারের লিংক যাচাই করা হচ্ছে।')}>
-        <div className="flex items-center gap-2 text-[14px] text-ql-ink-muted">
-          <Loader2 size={18} className="animate-spin" /> {ui.L('Please wait…', 'অপেক্ষা করুন…')}
+        <div className="flex items-center gap-2 text-[14px] text-ql-ink-muted" role="status" aria-live="polite">
+          <Loader2 size={18} className="animate-spin" aria-hidden="true" /> {ui.L('Please wait…', 'অপেক্ষা করুন…')}
         </div>
       </AuthLayout>
     );
@@ -120,7 +120,7 @@ export default function AcceptInvitationPage() {
         ui={ui}
         title={ui.L('Invitation no longer active', 'আমন্ত্রণ আর সক্রিয় নয়')}
         subtitle={details.organisationName}
-        footer={<Link to="/login" className="font-semibold text-ql-brand hover:underline">{ui.L('Go to sign in', 'সাইন ইনে যান')}</Link>}
+        footer={<Link to="/login" className="ql-link font-semibold">{ui.L('Go to sign in', 'সাইন ইনে যান')}</Link>}
       >
         <AuthError message={message} />
       </AuthLayout>
@@ -132,11 +132,11 @@ export default function AcceptInvitationPage() {
       ui={ui}
       title={ui.L('Accept your invitation', 'আপনার আমন্ত্রণ গ্রহণ করুন')}
       subtitle={ui.L('Review the organisation and role before joining.', 'যোগ দেওয়ার আগে প্রতিষ্ঠান ও ভূমিকা যাচাই করুন।')}
-      footer={<Link to="/login" className="inline-flex items-center gap-1.5 font-semibold text-ql-brand hover:underline"><ArrowLeft size={14} /> {ui.L('Back to sign in', 'সাইন ইনে ফিরে যান')}</Link>}
+      footer={<Link to="/login" className="ql-link inline-flex items-center gap-1.5 font-semibold"><ArrowLeft size={14} aria-hidden="true" /> {ui.L('Back to sign in', 'সাইন ইনে ফিরে যান')}</Link>}
     >
       <div className="mb-5 rounded-ql border border-ql-border bg-ql-surface-muted p-4">
         <p className="flex items-center gap-2 text-[14px] font-semibold text-ql-ink">
-          <Building2 size={16} className="text-ql-brand" /> {details.organisationName}
+          <Building2 size={16} className="text-ql-brand" aria-hidden="true" /> {details.organisationName}
         </p>
         <dl className="mt-3 grid gap-2 text-[13px] sm:grid-cols-2">
           <div>
@@ -149,7 +149,7 @@ export default function AcceptInvitationPage() {
           </div>
           <div>
             <dt className="text-ql-ink-subtle">{ui.L('Expires', 'মেয়াদ শেষ')}</dt>
-            <dd className="font-medium text-ql-ink">{new Date(details.expiresAt).toLocaleString(ui.locale)}</dd>
+            <dd className="ql-num font-medium text-ql-ink">{new Date(details.expiresAt).toLocaleString(ui.locale)}</dd>
           </div>
         </dl>
       </div>
@@ -167,7 +167,7 @@ export default function AcceptInvitationPage() {
           </p>
           <form onSubmit={accept} className="space-y-3">
             <button type="submit" disabled={pending} className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]">
-              {pending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
+              {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <UserPlus size={16} aria-hidden="true" />}
               {ui.L('Accept invitation', 'আমন্ত্রণ গ্রহণ করুন')}
             </button>
           </form>
@@ -178,7 +178,7 @@ export default function AcceptInvitationPage() {
                 await auth.logout().catch(() => undefined);
                 setError(null);
               }}
-              className="font-semibold text-ql-brand hover:underline"
+              className="ql-link font-semibold"
             >
               {ui.L('Sign out and use a different account', 'সাইন আউট করে অন্য অ্যাকাউন্ট ব্যবহার করুন')}
             </button>
@@ -212,12 +212,12 @@ export default function AcceptInvitationPage() {
             />
           </Field>
           <button type="submit" disabled={pending} className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]">
-            {pending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
+            {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <UserPlus size={16} aria-hidden="true" />}
             {ui.L('Accept invitation', 'আমন্ত্রণ গ্রহণ করুন')}
           </button>
           <p className="text-center text-[13px] text-ql-ink-muted">
             {ui.L('Already have an account?', 'আগে থেকেই অ্যাকাউন্ট আছে?')}{' '}
-            <Link to={loginLink} className="font-semibold text-ql-brand hover:underline">
+            <Link to={loginLink} className="ql-link font-semibold">
               {ui.L('Sign in first', 'আগে সাইন ইন করুন')}
             </Link>
           </p>

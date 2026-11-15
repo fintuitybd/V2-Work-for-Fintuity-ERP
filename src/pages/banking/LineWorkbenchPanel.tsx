@@ -5,7 +5,6 @@ import {
   Ban,
   CheckCircle2,
   FilePlus2,
-  Loader2,
   RefreshCw,
   ShieldCheck,
   Split,
@@ -13,17 +12,30 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
-import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
-import type { BankGlRequest, BankMatchType, BankStatementLine, BankStatementMatch, MatchCandidate } from '../../banking/api';
+import type {
+  BankGlRequest,
+  BankMatchType,
+  BankStatementLine,
+  BankStatementMatch,
+  MatchCandidate,
+} from '../../banking/api';
 import { bankingApi } from '../../banking/api';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DataTableContainer } from '../../components/ui/DataTable';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type { Party } from '../../masters/api';
-import type { SetupAccount } from '../../setup/api';
-import type { BankAccount } from '../../setup/api';
 import { usePreferences } from '../../preferences/AppPreferences';
+import type { BankAccount, SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, poishaToBdtString } from '../setup/setupUi';
 import { formatDate, newKey, statusChip } from './bankingUi';
 
 type StatusFilter = 'ALL' | 'UNMATCHED' | 'PARTIALLY_MATCHED' | 'MATCHED' | 'CATEGORIZED' | 'EXCLUDED';
+
+type PendingConfirmAction =
+  | { kind: 'unmatch' }
+  | { kind: 'exclude' }
+  | { kind: 'postFee' }
+  | { kind: 'glAction'; request: BankGlRequest; action: 'approve' | 'cancel' | 'reject' };
 
 function activeMatches(matches: BankStatementMatch[]): BankStatementMatch[] {
   return matches.filter((match) => match.status === 'ACTIVE');
@@ -66,7 +78,9 @@ export function LineWorkbenchPanel({
   onChanged: () => void;
 }) {
   const auth = useAuth();
-  const { money } = usePreferences();
+  const { locale, money } = usePreferences();
+  const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
+
   const [lines, setLines] = useState<BankStatementLine[]>([]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
@@ -98,6 +112,8 @@ export function LineWorkbenchPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmAction | null>(null);
+  const [glActionReason, setGlActionReason] = useState('');
 
   const expenseAccounts = useMemo(
     () => accounts.filter((account) => account.isActive && account.accountType === 'EXPENSE'),
@@ -202,10 +218,14 @@ export function LineWorkbenchPanel({
     setMatchAmount(poishaToBdtString(minBigInt(available, remainingPoisha).toString()));
     setMatchReason(
       selectedCandidate.score >= 80
-        ? 'Exact amount, date and reference agree with the posted journal.'
-        : 'Manual reconciliation after checking the statement line and journal evidence.',
+        ? locale === 'bn-BD'
+          ? 'পোস্টকৃত জার্নালের সাথে সঠিক পরিমাণ, তারিখ ও রেফারেন্স মিলেছে।'
+          : 'Exact amount, date and reference agree with the posted journal.'
+        : locale === 'bn-BD'
+          ? 'বিবরণীর লাইন ও জার্নাল প্রমাণ যাচাইয়ের পর ম্যানুয়াল সমন্বয়।'
+          : 'Manual reconciliation after checking the statement line and journal evidence.',
     );
-  }, [selectedCandidate, remainingPoisha]);
+  }, [selectedCandidate, remainingPoisha, locale]);
 
   useEffect(() => {
     if (!selectedLine) return;
@@ -231,11 +251,11 @@ export function LineWorkbenchPanel({
 
   const doMatch = async (): Promise<void> => {
     if (!selectedLine || !selectedCandidate) {
-      setError('Select a journal candidate first.');
+      setError(L('Select a journal candidate first.', 'প্রথমে একটি জার্নাল প্রার্থী নির্বাচন করুন।'));
       return;
     }
     if (matchReason.trim().length < 3) {
-      setError('Enter a matching reason of at least 3 characters.');
+      setError(L('Enter a matching reason of at least 3 characters.', 'কমপক্ষে ৩ অক্ষরের সমন্বয়ের কারণ লিখুন।'));
       return;
     }
     setBusy(true);
@@ -255,7 +275,11 @@ export function LineWorkbenchPanel({
       });
       setSelectedLine(response.line);
       setMatches(response.matches);
-      setNotice(`Line ${response.line.status === 'MATCHED' ? 'fully matched' : 'partially matched'}. The journal was not changed.`);
+      setNotice(
+        response.line.status === 'MATCHED'
+          ? L('Line fully matched. The journal was not changed.', 'লাইনটি সম্পূর্ণভাবে মিলিত হয়েছে। জার্নালে কোনো পরিবর্তন হয়নি।')
+          : L('Line partially matched. The journal was not changed.', 'লাইনটি আংশিকভাবে মিলিত হয়েছে। জার্নালে কোনো পরিবর্তন হয়নি।'),
+      );
       await loadLines();
       onChanged();
     } catch (caught) {
@@ -265,19 +289,17 @@ export function LineWorkbenchPanel({
     }
   };
 
-  const doUnmatch = async (): Promise<void> => {
+  const requestUnmatch = (): void => {
     if (!selectedLine) return;
     if (unmatchReason.trim().length < 3) {
-      setError('Enter an unmatch reason of at least 3 characters.');
+      setError(L('Enter an unmatch reason of at least 3 characters.', 'অমিল করার কমপক্ষে ৩ অক্ষরের কারণ লিখুন।'));
       return;
     }
-    if (
-      !window.confirm(
-        'Remove the reconciliation link(s) for this statement line?\n\nThe posted journal is not reversed. The line becomes partially or fully unmatched again.',
-      )
-    ) {
-      return;
-    }
+    setPendingConfirm({ kind: 'unmatch' });
+  };
+
+  const executeUnmatch = async (): Promise<void> => {
+    if (!selectedLine) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -286,7 +308,13 @@ export function LineWorkbenchPanel({
       setSelectedLine(response.line);
       setMatches(response.matches);
       setUnmatchReason('');
-      setNotice('Reconciliation link removed. The original journal and its audit trail remain.');
+      setPendingConfirm(null);
+      setNotice(
+        L(
+          'Reconciliation link removed. The original journal and its audit trail remain.',
+          'সমন্বয় সংযোগ অপসারণ করা হয়েছে। মূল জার্নাল এবং এর অডিট ট্রেইল অক্ষুণ্ণ রয়েছে।',
+        ),
+      );
       await loadLines();
       onChanged();
     } catch (caught) {
@@ -296,19 +324,17 @@ export function LineWorkbenchPanel({
     }
   };
 
-  const doExclude = async (): Promise<void> => {
+  const requestExclude = (): void => {
     if (!selectedLine) return;
     if (excludeReason.trim().length < 3) {
-      setError('Enter an exclusion reason of at least 3 characters.');
+      setError(L('Enter an exclusion reason of at least 3 characters.', 'বাদ দেওয়ার কমপক্ষে ৩ অক্ষরের কারণ লিখুন।'));
       return;
     }
-    if (
-      !window.confirm(
-        'Exclude this statement line from the reconciliation?\n\nThe line remains in the retained statement evidence and will be counted as excluded, with your reason and audit event.',
-      )
-    ) {
-      return;
-    }
+    setPendingConfirm({ kind: 'exclude' });
+  };
+
+  const executeExclude = async (): Promise<void> => {
+    if (!selectedLine) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -316,7 +342,13 @@ export function LineWorkbenchPanel({
       const response = await bankingApi.exclude(companyId, selectedLine.id, excludeReason.trim());
       setSelectedLine(response.line);
       setExcludeReason('');
-      setNotice('Statement line excluded with a reason and audit event.');
+      setPendingConfirm(null);
+      setNotice(
+        L(
+          'Statement line excluded with a reason and audit event.',
+          'কারণ ও অডিট ইভেন্টসহ বিবরণীর লাইনটি বাদ দেওয়া হয়েছে।',
+        ),
+      );
       await loadLines();
       onChanged();
     } catch (caught) {
@@ -329,7 +361,7 @@ export function LineWorkbenchPanel({
   const doAssignToMe = async (): Promise<void> => {
     if (!selectedLine || !auth.user?.id) return;
     if (exceptionNote.trim().length < 3) {
-      setError('Enter an exception note of at least 3 characters.');
+      setError(L('Enter an exception note of at least 3 characters.', 'কমপক্ষে ৩ অক্ষরের ব্যতিক্রম নোট লিখুন।'));
       return;
     }
     setBusy(true);
@@ -337,7 +369,7 @@ export function LineWorkbenchPanel({
     try {
       const response = await bankingApi.assignException(companyId, selectedLine.id, auth.user.id, exceptionNote.trim());
       setSelectedLine(response.line);
-      setNotice('Exception owner and note updated.');
+      setNotice(L('Exception owner and note updated.', 'ব্যতিক্রমের দায়িত্বপ্রাপ্ত ও নোট হালনাগাদ হয়েছে।'));
       await loadDetail();
     } catch (caught) {
       setError(apiErrorMessage(caught));
@@ -349,11 +381,16 @@ export function LineWorkbenchPanel({
   const doCreateGl = async (): Promise<void> => {
     if (!selectedLine) return;
     if (!glPrimaryAccountId || glReason.trim().length < 3) {
-      setError('Choose the primary account and enter a reason of at least 3 characters.');
+      setError(
+        L(
+          'Choose the primary account and enter a reason of at least 3 characters.',
+          'মূল হিসাব নির্বাচন করুন এবং কমপক্ষে ৩ অক্ষরের কারণ লিখুন।',
+        ),
+      );
       return;
     }
     if (glTaxEnabled && !glTaxAccountId) {
-      setError('Choose the tax account when tax is included.');
+      setError(L('Choose the tax account when tax is included.', 'কর অন্তর্ভুক্ত থাকলে কর হিসাব নির্বাচন করুন।'));
       return;
     }
     setBusy(true);
@@ -374,50 +411,11 @@ export function LineWorkbenchPanel({
         newKey('bank-gl'),
       );
       setGlRequests((current) => [response.request, ...current.filter((request) => request.id !== response.request.id)]);
-      setNotice(`Draft journal ${response.request.journalNumber ?? ''} created. It must be submitted and approved by a different user before posting.`);
-      await loadDetail();
-      await loadLines();
-      onChanged();
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const doGlAction = async (request: BankGlRequest, action: 'submit' | 'approve' | 'cancel' | 'reject'): Promise<void> => {
-    let reason = '';
-    if (action === 'cancel' || action === 'reject') {
-      reason =
-        window.prompt(
-          `Enter the ${action === 'cancel' ? 'cancellation' : 'rejection'} reason (at least 3 characters):`,
-        )?.trim() ?? '';
-      if (reason.length < 3) return;
-    }
-    if (
-      action === 'approve' &&
-      !window.confirm(
-        `Approve and post journal ${request.journalNumber ?? ''}?\n\nThis posts the journal to the GL and matches it to the statement line. The action is audited.`,
-      )
-    ) {
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      if (action === 'submit') await bankingApi.submitGl(companyId, request.id);
-      if (action === 'approve') await bankingApi.approveGl(companyId, request.id);
-      if (action === 'cancel') await bankingApi.cancelGl(companyId, request.id, reason);
-      if (action === 'reject') await bankingApi.rejectGl(companyId, request.id, reason);
       setNotice(
-        action === 'submit'
-          ? 'Create-GL request submitted for a different controller to approve.'
-          : action === 'approve'
-            ? 'Journal approved, posted and matched to the statement line.'
-            : action === 'cancel'
-              ? 'Create-GL request cancelled; the draft journal was removed.'
-              : 'Create-GL request rejected. The unposted journal remains in the audit trail and cannot be posted by the banking flow.',
+        L(
+          `Draft journal ${response.request.journalNumber ?? ''} created. It must be submitted and approved by a different user before posting.`,
+          `খসড়া জার্নাল ${response.request.journalNumber ?? ''} তৈরি হয়েছে। পোস্ট করার আগে এটি জমা দিতে হবে এবং অন্য একজন ব্যবহারকারীকে অনুমোদন করতে হবে।`,
+        ),
       );
       await loadDetail();
       await loadLines();
@@ -429,15 +427,54 @@ export function LineWorkbenchPanel({
     }
   };
 
-  const doPostFee = async (): Promise<void> => {
-    if (!selectedLine) return;
-    if (
-      !window.confirm(
-        'Post this fee journal entry now?\n\nEach statement line allows one fee entry (debit fee expense, credit bank). You can review it anytime alongside your bank line.',
-      )
-    ) {
+  const executeGlAction = async (
+    request: BankGlRequest,
+    action: 'submit' | 'approve' | 'cancel' | 'reject',
+    reason = '',
+  ): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (action === 'submit') await bankingApi.submitGl(companyId, request.id);
+      if (action === 'approve') await bankingApi.approveGl(companyId, request.id);
+      if (action === 'cancel') await bankingApi.cancelGl(companyId, request.id, reason);
+      if (action === 'reject') await bankingApi.rejectGl(companyId, request.id, reason);
+      setPendingConfirm(null);
+      setGlActionReason('');
+      setNotice(
+        action === 'submit'
+          ? L('Create-GL request submitted for a different controller to approve.', 'অন্য একজন কন্ট্রোলারের অনুমোদনের জন্য জিএল অনুরোধ জমা দেওয়া হয়েছে।')
+          : action === 'approve'
+            ? L('Journal approved, posted and matched to the statement line.', 'জার্নাল অনুমোদিত, পোস্টকৃত এবং বিবরণীর লাইনের সাথে মিলিত হয়েছে।')
+            : action === 'cancel'
+              ? L('Create-GL request cancelled; the draft journal was removed.', 'জিএল অনুরোধ বাতিল করা হয়েছে; খসড়া জার্নাল মুছে ফেলা হয়েছে।')
+              : L(
+                  'Create-GL request rejected. The unposted journal remains in the audit trail and cannot be posted by the banking flow.',
+                  'জিএল অনুরোধ প্রত্যাখ্যাত হয়েছে। অপোস্টকৃত জার্নাল অডিট ট্রেইলে সংরক্ষিত থাকবে এবং ব্যাংকিং প্রবাহ থেকে পোস্ট করা যাবে না।',
+                ),
+      );
+      await loadDetail();
+      await loadLines();
+      onChanged();
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGlActionClick = (request: BankGlRequest, action: 'submit' | 'approve' | 'cancel' | 'reject'): void => {
+    if (action === 'submit') {
+      void executeGlAction(request, 'submit');
       return;
     }
+    setGlActionReason('');
+    setPendingConfirm({ kind: 'glAction', request, action });
+  };
+
+  const executePostFee = async (): Promise<void> => {
+    if (!selectedLine) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -454,7 +491,13 @@ export function LineWorkbenchPanel({
         newKey('bank-fee'),
       );
       setFeePosting(response.posting);
-      setNotice(`Fee ${response.posting.amountBdt} BDT posted as journal ${response.posting.journalNumber ?? ''}. Duplicate postings are automatically prevented.`);
+      setPendingConfirm(null);
+      setNotice(
+        L(
+          `Fee ${response.posting.amountBdt} BDT posted as journal ${response.posting.journalNumber ?? ''}. Duplicate postings are automatically prevented.`,
+          `${response.posting.amountBdt} টাকা ফি জার্নাল ${response.posting.journalNumber ?? ''} হিসেবে পোস্ট হয়েছে। দ্বৈত পোস্টিং স্বয়ংক্রিয়ভাবে প্রতিরোধ করা হয়।`,
+        ),
+      );
       await loadDetail();
       onChanged();
     } catch (caught) {
@@ -464,8 +507,30 @@ export function LineWorkbenchPanel({
     }
   };
 
+  const handleConfirm = (): void => {
+    if (!pendingConfirm) return;
+    if (pendingConfirm.kind === 'unmatch') {
+      void executeUnmatch();
+    } else if (pendingConfirm.kind === 'exclude') {
+      void executeExclude();
+    } else if (pendingConfirm.kind === 'postFee') {
+      void executePostFee();
+    } else if (pendingConfirm.kind === 'glAction') {
+      const trimmed = glActionReason.trim();
+      if ((pendingConfirm.action === 'cancel' || pendingConfirm.action === 'reject') && trimmed.length < 3) {
+        return;
+      }
+      void executeGlAction(pendingConfirm.request, pendingConfirm.action, trimmed);
+    }
+  };
+
   if (!canView) {
-    return <Notice message="Your role cannot view bank statement lines." tone="warning" />;
+    return (
+      <Notice
+        message={L('Your role cannot view bank statement lines.', 'আপনার ভূমিকায় ব্যাংক বিবরণীর লাইন দেখার অনুমতি নেই।')}
+        tone="warning"
+      />
+    );
   }
 
   return (
@@ -473,19 +538,25 @@ export function LineWorkbenchPanel({
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">Statement queue</p>
-            <h2 className="mt-1 text-[20px] font-semibold text-ink-900">{bank.name}</h2>
-            <p className="mt-1 text-[12px] text-ink-500">
-              {bank.glAccountCode} · {humanizeEnumLabel(bank.kind)} · {bank.provider ?? '—'} · {bank.maskedNumber ?? '—'}
+            <h2 className="text-lg font-semibold text-ql-ink">{bank.name}</h2>
+            <p className="mt-1 text-xs text-ql-ink-muted">
+              <span className="font-mono">{bank.glAccountCode}</span> · {humanizeEnumLabel(bank.kind, locale)} ·{' '}
+              {bank.provider ?? '—'} · <span className="font-mono">{bank.maskedNumber ?? '—'}</span>
             </p>
           </div>
-          <button type="button" onClick={() => void loadLines()} disabled={loading} className="ql-btn ql-btn-secondary min-h-11 text-[12px]">
-            {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Refresh
+          <button
+            type="button"
+            onClick={() => void loadLines()}
+            disabled={loading}
+            className="ql-btn ql-btn-secondary min-h-10 text-xs"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {L('Refresh', 'রিফ্রেশ')}
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-          <label className="text-[12px] font-semibold text-ink-600" htmlFor="bank-line-status">
-            Status
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-ql-border px-4 py-3">
+          <label className="text-xs font-semibold text-ql-ink-secondary" htmlFor="bank-line-status">
+            {L('Status', 'অবস্থা')}
           </label>
           <select
             id="bank-line-status"
@@ -493,103 +564,149 @@ export function LineWorkbenchPanel({
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
           >
-            <option value="ALL">All lines</option>
-            <option value="UNMATCHED">Unmatched</option>
-            <option value="PARTIALLY_MATCHED">Partially matched</option>
-            <option value="MATCHED">Matched</option>
-            <option value="CATEGORIZED">Categorised (GL request open)</option>
-            <option value="EXCLUDED">Excluded</option>
+            <option value="ALL">{L('All lines', 'সকল লাইন')}</option>
+            <option value="UNMATCHED">{L('Unmatched', 'অমিলিত')}</option>
+            <option value="PARTIALLY_MATCHED">{L('Partially matched', 'আংশিক মিলিত')}</option>
+            <option value="MATCHED">{L('Matched', 'মিলিত')}</option>
+            <option value="CATEGORIZED">{L('Categorised (GL request open)', 'শ্রেণীবদ্ধ (জিএল অনুরোধ চলমান)')}</option>
+            <option value="EXCLUDED">{L('Excluded', 'বাদকৃত')}</option>
           </select>
-          <span className="ml-auto text-[12px] text-ink-400">{lines.length} line(s) in this view</span>
+          <span className="ql-num ml-auto text-xs text-ql-ink-muted">
+            {L(`${lines.length} line(s) in this view`, `এই তালিকায় ${lines.length}টি লাইন`)}
+          </span>
         </div>
-        {error ? <div className="p-4"><ErrorBanner message={error} /></div> : null}
-        {notice ? <div className="p-4 pb-0"><Notice message={notice} tone="success" /></div> : null}
-        <div className="max-h-[700px] overflow-auto">
-          <table className="ql-table min-w-[760px]">
-            <caption className="sr-only">Imported bank statement lines</caption>
-            <thead>
-              <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Description / reference</th>
-                <th scope="col" className="text-right">Amount</th>
-                <th scope="col">Status</th>
-                <th scope="col">Owner</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((line) => {
-                const activeLine = selectedLineId === line.id;
-                const isDebit = BigInt(line.debitPoisha) > 0n;
-                return (
-                  <tr
-                    key={line.id}
-                    onClick={() => setSelectedLineId(line.id)}
-                    className={`cursor-pointer ${activeLine ? 'bg-brand/5 ring-1 ring-inset ring-brand/20' : ''}`}
-                  >
-                    <td className="whitespace-nowrap">{formatDate(line.valueDate)}</td>
-                    <td>
-                      <p className="max-w-[280px] truncate font-medium text-ink-800">{line.description}</p>
-                      <p className="font-mono text-[12px] text-ink-400">{line.reference ?? 'no reference'}</p>
-                    </td>
-                    <td className={`font-money whitespace-nowrap text-right font-semibold ${isDebit ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {isDebit ? '+' : '−'}
-                      {money(BigInt(isDebit ? line.debitPoisha : line.creditPoisha), { symbol: false })}
-                    </td>
-                    <td>{statusChip(line.status)}</td>
-                    <td className="text-[12px] text-ink-500">{line.exceptionOwnerName ?? 'Unassigned'}</td>
-                  </tr>
-                );
-              })}
-              {lines.length === 0 ? (
+
+        {error ? (
+          <div className="p-4">
+            <ErrorBanner message={error} />
+          </div>
+        ) : null}
+        {notice ? (
+          <div className="p-4 pb-0">
+            <Notice message={notice} tone="success" />
+          </div>
+        ) : null}
+
+        {loading && lines.length === 0 ? (
+          <div className="space-y-3 p-6" aria-busy="true" aria-label={L('Loading statement lines', 'বিবরণীর লাইন লোড হচ্ছে')}>
+            <div className="ql-skeleton h-9 w-full" />
+            <div className="ql-skeleton h-9 w-5/6" />
+            <div className="ql-skeleton h-9 w-4/5" />
+          </div>
+        ) : (
+          <DataTableContainer maxHeightClassName="max-h-[700px]">
+            <table className="ql-table min-w-[760px]">
+              <caption className="sr-only">
+                {L('Imported bank statement lines', 'আমদানিকৃত ব্যাংক বিবরণীর লাইনসমূহ')}
+              </caption>
+              <thead>
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-[13px] text-ink-400">
-                    No statement lines in this view. Import a statement or change the status filter.
-                  </td>
+                  <th scope="col">{L('Date', 'তারিখ')}</th>
+                  <th scope="col">{L('Description / reference', 'বিবরণ / রেফারেন্স')}</th>
+                  <th scope="col" className="text-right">{L('Amount', 'পরিমাণ')}</th>
+                  <th scope="col">{L('Status', 'অবস্থা')}</th>
+                  <th scope="col">{L('Owner', 'দায়িত্বপ্রাপ্ত')}</th>
                 </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {lines.map((line) => {
+                  const activeLine = selectedLineId === line.id;
+                  const isDebit = BigInt(line.debitPoisha) > 0n;
+                  return (
+                    <tr
+                      key={line.id}
+                      onClick={() => setSelectedLineId(line.id)}
+                      className={`cursor-pointer ${activeLine ? 'bg-ql-brand-soft/30 ring-1 ring-inset ring-ql-brand/30' : ''}`}
+                    >
+                      <td className="ql-num whitespace-nowrap">{formatDate(line.valueDate)}</td>
+                      <td>
+                        <p className="max-w-[300px] break-words font-medium text-ql-ink">{line.description}</p>
+                        <p className="font-mono text-xs text-ql-ink-muted">
+                          {line.reference ?? L('no reference', 'রেফারেন্স নেই')}
+                        </p>
+                      </td>
+                      <td
+                        className={`ql-num whitespace-nowrap text-right font-semibold ${
+                          isDebit ? 'text-ql-success' : 'text-ql-danger'
+                        }`}
+                      >
+                        {isDebit ? '+' : '−'}
+                        {money(BigInt(isDebit ? line.debitPoisha : line.creditPoisha), { symbol: false })}
+                      </td>
+                      <td>{statusChip(line.status, locale)}</td>
+                      <td className="text-xs text-ql-ink-muted">
+                        {line.exceptionOwnerName ?? L('Unassigned', 'অনির্ধারিত')}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {lines.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-[13px] text-ql-ink-muted">
+                      {L(
+                        'No statement lines in this view. Import a statement or change the status filter.',
+                        'এই দৃশ্যে কোনো বিবরণীর লাইন নেই। একটি বিবরণী আমদানি করুন অথবা অবস্থার ফিল্টার পরিবর্তন করুন।',
+                      )}
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </DataTableContainer>
+        )}
       </section>
 
       <section className="ql-card overflow-hidden xl:sticky xl:top-24 xl:self-start">
-        <div className="border-b border-line bg-gradient-to-r from-ink-900 via-vault-950 to-vault-900 px-4 py-3 text-white">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-vault-200">Exception workbench</p>
-          <h2 className="mt-1 text-[16px] font-semibold">Statement line → journal / GL</h2>
+        <div className="ql-card-header">
+          <div>
+            <h2 className="text-base font-semibold text-ql-ink">
+              {L('Statement line → journal / GL', 'বিবরণীর লাইন → জার্নাল / জিএল')}
+            </h2>
+            <p className="mt-0.5 text-xs text-ql-ink-muted">
+              {L('Match candidates, create GL draft, post fee or manage exceptions', 'প্রার্থী মেলান, জিএল খসড়া তৈরি করুন, ফি পোস্ট করুন অথবা ব্যতিক্রম পরিচালনা করুন')}
+            </p>
+          </div>
         </div>
         {!selectedLine ? (
-          <div className="px-4 py-12 text-center text-[13px] text-ink-400">
-            Select a statement line to review candidates, match it, create an approved GL journal or resolve a fee.
+          <div className="px-4 py-12 text-center text-[13px] text-ql-ink-muted">
+            {L(
+              'Select a statement line to review candidates, match it, create an approved GL journal or resolve a fee.',
+              'প্রার্থী পর্যালোচনা করতে, মেলাতে, অনুমোদিত জিএল জার্নাল তৈরি করতে বা ফি নিষ্পত্তি করতে একটি বিবরণীর লাইন নির্বাচন করুন।',
+            )}
           </div>
         ) : (
           <div className="space-y-4 p-4">
-            <div className="rounded-xl border border-line bg-surface-2/50 p-3">
+            <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="truncate text-[13px] font-semibold text-ink-900">{selectedLine.description}</p>
-                  <p className="font-mono text-[12px] text-ink-500">
-                    {selectedLine.reference ?? 'no reference'} · {formatDate(selectedLine.valueDate)}
+                  <p className="break-words text-[13px] font-semibold text-ql-ink">{selectedLine.description}</p>
+                  <p className="mt-0.5 text-xs text-ql-ink-muted">
+                    <span className="font-mono">{selectedLine.reference ?? L('no reference', 'রেফারেন্স নেই')}</span> ·{' '}
+                    <span className="ql-num">{formatDate(selectedLine.valueDate)}</span>
                   </p>
                 </div>
-                {statusChip(selectedLine.status)}
+                {statusChip(selectedLine.status, locale)}
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg bg-white px-2 py-2 ring-1 ring-line">
-                  <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">Statement</p>
-                  <p className="font-money text-[14px] font-semibold text-ink-900">{money(totalPoisha)}</p>
+                <div className="rounded-lg border border-ql-border bg-ql-surface px-2 py-2">
+                  <p className="text-xs font-medium text-ql-ink-muted">{L('Statement', 'বিবরণী')}</p>
+                  <p className="ql-num mt-0.5 text-sm font-semibold text-ql-ink">{money(totalPoisha)}</p>
                 </div>
-                <div className="rounded-lg bg-white px-2 py-2 ring-1 ring-line">
-                  <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">Matched</p>
-                  <p className="font-money text-[14px] font-semibold text-emerald-700">{money(matchedPoisha)}</p>
+                <div className="rounded-lg border border-ql-border bg-ql-surface px-2 py-2">
+                  <p className="text-xs font-medium text-ql-ink-muted">{L('Matched', 'মিলিত')}</p>
+                  <p className="ql-num mt-0.5 text-sm font-semibold text-ql-success">{money(matchedPoisha)}</p>
                 </div>
-                <div className="rounded-lg bg-white px-2 py-2 ring-1 ring-line">
-                  <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">Remaining</p>
-                  <p className="font-money text-[14px] font-semibold text-amber-700">{money(remainingPoisha)}</p>
+                <div className="rounded-lg border border-ql-border bg-ql-surface px-2 py-2">
+                  <p className="text-xs font-medium text-ql-ink-muted">{L('Remaining', 'অবশিষ্ট')}</p>
+                  <p className="ql-num mt-0.5 text-sm font-semibold text-ql-warning">{money(remainingPoisha)}</p>
                 </div>
               </div>
               {selectedLine.exceptionOwnerName || selectedLine.exceptionNote ? (
-                <p className="mt-2 text-[12px] leading-relaxed text-ink-500">
-                  Exception owner: <strong className="text-ink-800">{selectedLine.exceptionOwnerName ?? 'Unassigned'}</strong>
+                <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">
+                  {L('Exception owner:', 'ব্যতিক্রমের দায়িত্বপ্রাপ্ত:')}{' '}
+                  <strong className="text-ql-ink">
+                    {selectedLine.exceptionOwnerName ?? L('Unassigned', 'অনির্ধারিত')}
+                  </strong>
                   {selectedLine.exceptionNote ? ` · ${selectedLine.exceptionNote}` : ''}
                 </p>
               ) : null}
@@ -597,23 +714,30 @@ export function LineWorkbenchPanel({
 
             {openGlRequest ? (
               <Notice
-                message={`Journal request is ${humanizeEnumLabel(openGlRequest.status).toLowerCase()} for ${openGlRequest.amountBdt} BDT. Manual matching resumes once it is approved or cancelled.`}
+                message={L(
+                  `Journal request is ${humanizeEnumLabel(openGlRequest.status, locale).toLowerCase()} for ${openGlRequest.amountBdt} BDT. Manual matching resumes once it is approved or cancelled.`,
+                  `${openGlRequest.amountBdt} টাকার জার্নাল অনুরোধটি ${humanizeEnumLabel(openGlRequest.status, locale)} অবস্থায় রয়েছে। অনুমোদিত বা বাতিল হলে ম্যানুয়াল সমন্বয় পুনরায় চালু হবে।`,
+                )}
                 tone="warning"
               />
             ) : null}
 
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="ql-kicker">Journal candidates</p>
-                <label className="flex items-center gap-2 text-[12px] text-ink-500">
-                  Date window
+                <h3 className="text-sm font-semibold text-ql-ink">
+                  {L('Journal candidates', 'জার্নাল প্রার্থীসমূহ')}
+                </h3>
+                <label className="flex items-center gap-2 text-xs text-ql-ink-muted">
+                  {L('Date window', 'তারিখের পরিসর')}
                   <select
-                    className="ql-select min-h-9 text-[12px]"
+                    className="ql-select min-h-9 text-xs"
                     value={windowDays}
                     onChange={(event) => setWindowDays(Number(event.target.value))}
                   >
                     {[0, 3, 7, 14, 31].map((days) => (
-                      <option key={days} value={days}>{days} day(s)</option>
+                      <option key={days} value={days}>
+                        {L(`${days} day(s)`, `${days} দিন`)}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -622,7 +746,11 @@ export function LineWorkbenchPanel({
                 {candidates.map((candidate) => (
                   <label
                     key={candidate.journalLineId}
-                    className={`block cursor-pointer rounded-xl border p-3 ${candidateId === candidate.journalLineId ? 'border-brand/40 bg-brand/5' : 'border-line bg-white'}`}
+                    className={`block cursor-pointer rounded-xl border p-3 ${
+                      candidateId === candidate.journalLineId
+                        ? 'border-ql-brand/50 bg-ql-brand-soft/20'
+                        : 'border-ql-border bg-ql-surface'
+                    }`}
                   >
                     <span className="flex items-start justify-between gap-2">
                       <span className="flex min-w-0 items-start gap-2">
@@ -634,48 +762,67 @@ export function LineWorkbenchPanel({
                           onChange={() => setCandidateId(candidate.journalLineId)}
                         />
                         <span className="min-w-0">
-                          <span className="block font-mono text-[13px] font-semibold text-ink-900">
-                            {candidate.journalNumber ?? candidate.journalId.slice(0, 8)} · {humanizeEnumLabel(candidate.sourceModule)}
+                          <span className="block font-mono text-[13px] font-semibold text-ql-ink">
+                            {candidate.journalNumber ?? candidate.journalId.slice(0, 8)} ·{' '}
+                            {humanizeEnumLabel(candidate.sourceModule, locale)}
                           </span>
-                          <span className="mt-0.5 block truncate text-[12px] text-ink-500">{candidate.narration}</span>
-                          <span className="mt-1 block text-[12px] leading-relaxed text-ink-500">{candidate.reason}</span>
+                          <span className="mt-0.5 block break-words text-xs text-ql-ink-secondary">
+                            {candidate.narration}
+                          </span>
+                          <span className="mt-1 block text-xs leading-relaxed text-ql-ink-muted">
+                            {candidate.reason}
+                          </span>
                         </span>
                       </span>
-                      <span className={`ql-badge ${candidate.score >= 80 ? 'ql-badge-success' : candidate.score >= 50 ? 'ql-badge-warn' : 'ql-badge-neutral'}`}>
-                        score {candidate.score}
+                      <span
+                        className={`ql-badge shrink-0 ${
+                          candidate.score >= 80
+                            ? 'ql-badge-success'
+                            : candidate.score >= 50
+                              ? 'ql-badge-warning'
+                              : 'ql-badge-neutral'
+                        }`}
+                      >
+                        {L(`score ${candidate.score}`, `স্কোর ${candidate.score}`)}
                       </span>
                     </span>
-                    <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-500">
-                      <span>{formatDate(candidate.postingDate)}</span>
-                      <span>Available {money(BigInt(candidate.availablePoisha))}</span>
-                      <span>{candidate.sourceDocRef ?? 'no source document'}</span>
+                    <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ql-ink-muted">
+                      <span className="ql-num">{formatDate(candidate.postingDate)}</span>
+                      <span className="ql-num">
+                        {L('Available', 'উপলব্ধ')} {money(BigInt(candidate.availablePoisha))}
+                      </span>
+                      <span>{candidate.sourceDocRef ?? L('no source document', 'উৎস নথি নেই')}</span>
                       {candidate.usesOtherStatementLines ? (
-                        <span className="ql-badge ql-badge-warn"><Split size={11} /> split required</span>
+                        <span className="ql-badge ql-badge-warning">
+                          <Split size={12} /> {L('split required', 'বিভাজন প্রয়োজন')}
+                        </span>
                       ) : null}
                     </span>
                   </label>
                 ))}
                 {candidates.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-line px-3 py-4 text-[13px] text-ink-500">
-                    No posted journal line has an available amount on this bank GL account in the selected date window. Create a
-                    GL journal with a reason, or widen the window.
+                  <p className="rounded-xl border border-dashed border-ql-border px-3 py-4 text-[13px] text-ql-ink-muted">
+                    {L(
+                      'No posted journal line has an available amount on this bank GL account in the selected date window. Create a GL journal with a reason, or widen the window.',
+                      'নির্বাচিত তারিখের পরিসরে এই ব্যাংক জিএল হিসাবে কোনো পোস্টকৃত জার্নাল লাইনের অবশিষ্ট পরিমাণ নেই। কারণসহ একটি জিএল জার্নাল তৈরি করুন অথবা পরিসর বাড়ান।',
+                    )}
                   </p>
                 ) : null}
               </div>
             </div>
 
             {candidates.length > 0 && !openGlRequest && selectedLine.status !== 'MATCHED' && selectedLine.status !== 'EXCLUDED' ? (
-              <div className="rounded-xl border border-line bg-surface-2/40 p-3">
+              <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,0.4fr)_minmax(0,1fr)]">
-                  <Field label="Match amount (BDT)" required>
+                  <Field label={L('Match amount (BDT)', 'সমন্বয় পরিমাণ (টাকা)')} required>
                     <input
-                      className={INPUT_CLASS}
+                      className={`${INPUT_CLASS} ql-num`}
                       value={matchAmount}
                       onChange={(event) => setMatchAmount(event.target.value)}
                       inputMode="decimal"
                     />
                   </Field>
-                  <Field label="Matching reason" required>
+                  <Field label={L('Matching reason', 'সমন্বয়ের কারণ')} required>
                     <input
                       className={INPUT_CLASS}
                       value={matchReason}
@@ -684,45 +831,73 @@ export function LineWorkbenchPanel({
                     />
                   </Field>
                 </div>
-                <button type="button" onClick={() => void doMatch()} disabled={busy || !canPost} className="ql-btn ql-btn-primary mt-3 min-h-11 w-full text-[13px]">
-                  {busy ? <Loader2 size={15} className="animate-spin" /> : <ArrowRightLeft size={15} />}
-                  Match {effectiveMatchType().toLowerCase()}
+                <button
+                  type="button"
+                  onClick={() => void doMatch()}
+                  disabled={busy || !canPost}
+                  className="ql-btn ql-btn-primary mt-3 min-h-11 w-full text-[13px]"
+                >
+                  <ArrowRightLeft size={15} /> {L('Match', 'মেলান')}{' '}
+                  {humanizeEnumLabel(effectiveMatchType(), locale).toLowerCase()}
                 </button>
-                {!canPost ? <p className="mt-2 text-[12px] text-ink-400">Your role is read-only for matching.</p> : null}
+                {!canPost ? (
+                  <p className="mt-2 text-xs text-ql-ink-muted">
+                    {L('Your role is read-only for matching.', 'আপনার ভূমিকা সমন্বয়ের জন্য শুধুমাত্র পঠনযোগ্য।')}
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
             {matches.length > 0 ? (
               <div>
-                <p className="ql-kicker">Reconciliation links</p>
+                <h3 className="text-sm font-semibold text-ql-ink">
+                  {L('Reconciliation links', 'সমন্বয় সংযোগসমূহ')}
+                </h3>
                 <div className="mt-2 space-y-2">
                   {matches.map((match) => (
-                    <div key={match.id} className="rounded-xl border border-line bg-white p-3">
+                    <div key={match.id} className="rounded-xl border border-ql-border bg-ql-surface p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-[13px] font-semibold text-ink-900">{match.journalNumber ?? match.journalId}</span>
+                        <span className="font-mono text-[13px] font-semibold text-ql-ink">
+                          {match.journalNumber ?? match.journalId}
+                        </span>
                         <span className="flex items-center gap-2">
-                          <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(match.matchType)}</span>
-                          {statusChip(match.status)}
+                          <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(match.matchType, locale)}</span>
+                          {statusChip(match.status, locale)}
                         </span>
                       </div>
-                      <p className="mt-1 text-[12px] text-ink-500">
-                        {match.amountBdt} BDT · score {match.matchScore} · {humanizeEnumLabel(match.journalSourceModule)}
-                        {match.journalSourceDocRef ? ` · ${match.journalSourceDocRef}` : ''} · {match.matchedByName} · {formatDate(match.matchedAt)}
+                      <p className="mt-1 text-xs text-ql-ink-muted">
+                        <span className="ql-num">{match.amountBdt} BDT</span> · {L('score', 'স্কোর')}{' '}
+                        <span className="ql-num">{match.matchScore}</span> ·{' '}
+                        {humanizeEnumLabel(match.journalSourceModule, locale)}
+                        {match.journalSourceDocRef ? ` · ${match.journalSourceDocRef}` : ''} · {match.matchedByName} ·{' '}
+                        <span className="ql-num">{formatDate(match.matchedAt)}</span>
                       </p>
-                      <p className="mt-1 text-[12px] leading-relaxed text-ink-500">{match.reason}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-ql-ink-secondary">{match.reason}</p>
                       {match.status === 'REVERSED' ? (
-                        <p className="mt-1 text-[12px] text-rose-700">Reversed: {match.reversalReason}</p>
+                        <p className="mt-1 text-xs text-ql-danger">
+                          {L('Reversed:', 'উল্টানো হয়েছে:')} {match.reversalReason}
+                        </p>
                       ) : null}
                     </div>
                   ))}
                 </div>
                 {active.length > 0 && canPost ? (
-                  <div className="mt-3 rounded-xl border border-line bg-surface-2/40 p-3">
-                    <Field label="Unmatch reason" required>
-                      <input className={INPUT_CLASS} value={unmatchReason} onChange={(event) => setUnmatchReason(event.target.value)} maxLength={500} />
+                  <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
+                    <Field label={L('Unmatch reason', 'অমিল করার কারণ')} required>
+                      <input
+                        className={INPUT_CLASS}
+                        value={unmatchReason}
+                        onChange={(event) => setUnmatchReason(event.target.value)}
+                        maxLength={500}
+                      />
                     </Field>
-                    <button type="button" onClick={() => void doUnmatch()} disabled={busy} className="ql-btn ql-btn-secondary mt-2 min-h-11 w-full text-[13px]">
-                      <Ban size={15} /> Remove reconciliation link (journal is not reversed)
+                    <button
+                      type="button"
+                      onClick={requestUnmatch}
+                      disabled={busy}
+                      className="ql-btn ql-btn-secondary mt-2 min-h-11 w-full text-[13px]"
+                    >
+                      <Ban size={15} /> {L('Remove reconciliation link (journal is not reversed)', 'সমন্বয় সংযোগ সরান (জার্নাল উল্টানো হবে না)')}
                     </button>
                   </div>
                 ) : null}
@@ -730,109 +905,193 @@ export function LineWorkbenchPanel({
             ) : null}
 
             {selectedLine.status !== 'MATCHED' && selectedLine.status !== 'EXCLUDED' && !openGlRequest ? (
-              <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-                <p className="ql-kicker flex items-center gap-1.5"><FilePlus2 size={13} /> Create GL from this line</p>
-                <p className="mt-1 text-[12px] leading-relaxed text-ink-500">
-                  Choose a real asset, liability, revenue or expense account. Equity is rejected. The draft journal must be approved by
-                  a different user before it posts and matches.
+              <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ql-ink">
+                  <FilePlus2 size={14} /> {L('Create GL from this line', 'এই লাইন থেকে জিএল তৈরি করুন')}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">
+                  {L(
+                    'Choose a real asset, liability, revenue or expense account. Equity is rejected. The draft journal must be approved by a different user before it posts and matches.',
+                    'একটি প্রকৃত সম্পদ, দায়, আয় বা ব্যয় হিসাব নির্বাচন করুন। ইকুইটি অনুমোদিত নয়। পোস্ট ও সমন্বয় করার আগে খসড়া জার্নালটি অন্য ব্যবহারকারীর দ্বারা অনুমোদিত হতে হবে।',
+                  )}
                 </p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <Field label="Amount from statement (BDT)" required>
-                    <input className={INPUT_CLASS} value={glAmount} onChange={(event) => setGlAmount(event.target.value)} inputMode="decimal" />
+                  <Field label={L('Amount from statement (BDT)', 'বিবরণী থেকে পরিমাণ (টাকা)')} required>
+                    <input
+                      className={`${INPUT_CLASS} ql-num`}
+                      value={glAmount}
+                      onChange={(event) => setGlAmount(event.target.value)}
+                      inputMode="decimal"
+                    />
                   </Field>
-                  <Field label="Primary account" required>
-                    <select className={INPUT_CLASS} value={glPrimaryAccountId} onChange={(event) => setGlPrimaryAccountId(event.target.value)}>
-                      <option value="">Choose account</option>
+                  <Field label={L('Primary account', 'মূল হিসাব')} required>
+                    <select
+                      className={INPUT_CLASS}
+                      value={glPrimaryAccountId}
+                      onChange={(event) => setGlPrimaryAccountId(event.target.value)}
+                    >
+                      <option value="">{L('Choose account', 'হিসাব নির্বাচন করুন')}</option>
                       {primaryAccounts.map((account) => (
-                        <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
+                        <option key={account.id} value={account.id}>
+                          {account.code} — {account.nameEn}
+                        </option>
                       ))}
                     </select>
                   </Field>
-                  <Field label="Party (optional)">
-                    <select className={INPUT_CLASS} value={glPartyId} onChange={(event) => setGlPartyId(event.target.value)}>
-                      <option value="">No party</option>
+                  <Field label={L('Party (optional)', 'পক্ষ (ঐচ্ছিক)')}>
+                    <select
+                      className={INPUT_CLASS}
+                      value={glPartyId}
+                      onChange={(event) => setGlPartyId(event.target.value)}
+                    >
+                      <option value="">{L('No party', 'কোনো পক্ষ নেই')}</option>
                       {parties.map((party) => (
-                        <option key={party.id} value={party.id}>{party.code} — {party.nameEn}</option>
+                        <option key={party.id} value={party.id}>
+                          {party.code} — {party.nameEn}
+                        </option>
                       ))}
                     </select>
                   </Field>
-                  <Field label="Reason" required>
-                    <input className={INPUT_CLASS} value={glReason} onChange={(event) => setGlReason(event.target.value)} maxLength={500} />
+                  <Field label={L('Reason', 'কারণ')} required>
+                    <input
+                      className={INPUT_CLASS}
+                      value={glReason}
+                      onChange={(event) => setGlReason(event.target.value)}
+                      maxLength={500}
+                    />
                   </Field>
-                  <Field label="Evidence reference">
-                    <input className={INPUT_CLASS} value={glEvidence} onChange={(event) => setGlEvidence(event.target.value)} maxLength={500} />
+                  <Field label={L('Evidence reference', 'প্রমাণ রেফারেন্স')}>
+                    <input
+                      className={INPUT_CLASS}
+                      value={glEvidence}
+                      onChange={(event) => setGlEvidence(event.target.value)}
+                      maxLength={500}
+                    />
                   </Field>
                   <div className="flex items-end">
-                    <label className="flex min-h-11 items-center gap-2 text-[13px] text-ink-700">
-                      <input type="checkbox" checked={glTaxEnabled} onChange={(event) => setGlTaxEnabled(event.target.checked)} />
-                      Tax included in the statement amount
+                    <label className="flex min-h-11 items-center gap-2 text-[13px] text-ql-ink-secondary">
+                      <input
+                        type="checkbox"
+                        checked={glTaxEnabled}
+                        onChange={(event) => setGlTaxEnabled(event.target.checked)}
+                      />
+                      {L('Tax included in the statement amount', 'বিবরণীর পরিমাণে কর অন্তর্ভুক্ত')}
                     </label>
                   </div>
                   {glTaxEnabled ? (
                     <>
-                      <Field label="Tax amount (BDT)">
-                        <input className={INPUT_CLASS} value={glTaxAmount} onChange={(event) => setGlTaxAmount(event.target.value)} inputMode="decimal" />
+                      <Field label={L('Tax amount (BDT)', 'করের পরিমাণ (টাকা)')}>
+                        <input
+                          className={`${INPUT_CLASS} ql-num`}
+                          value={glTaxAmount}
+                          onChange={(event) => setGlTaxAmount(event.target.value)}
+                          inputMode="decimal"
+                        />
                       </Field>
-                      <Field label="Tax account">
-                        <select className={INPUT_CLASS} value={glTaxAccountId} onChange={(event) => setGlTaxAccountId(event.target.value)}>
-                          <option value="">Choose tax account</option>
+                      <Field label={L('Tax account', 'কর হিসাব')}>
+                        <select
+                          className={INPUT_CLASS}
+                          value={glTaxAccountId}
+                          onChange={(event) => setGlTaxAccountId(event.target.value)}
+                        >
+                          <option value="">{L('Choose tax account', 'কর হিসাব নির্বাচন করুন')}</option>
                           {taxAccounts.map((account) => (
-                            <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
+                            <option key={account.id} value={account.id}>
+                              {account.code} — {account.nameEn}
+                            </option>
                           ))}
                         </select>
                       </Field>
                     </>
                   ) : null}
                 </div>
-                <button type="button" onClick={() => void doCreateGl()} disabled={busy || !canPost} className="ql-btn ql-btn-primary mt-3 min-h-11 w-full text-[13px]">
-                  {busy ? <Loader2 size={15} className="animate-spin" /> : <FilePlus2 size={15} />} Create draft journal
+                <button
+                  type="button"
+                  onClick={() => void doCreateGl()}
+                  disabled={busy || !canPost}
+                  className="ql-btn ql-btn-primary mt-3 min-h-11 w-full text-[13px]"
+                >
+                  <FilePlus2 size={15} /> {L('Create draft journal', 'খসড়া জার্নাল তৈরি করুন')}
                 </button>
               </div>
             ) : null}
 
             {glRequests.length > 0 ? (
               <div>
-                <p className="ql-kicker">Create-GL requests</p>
+                <h3 className="text-sm font-semibold text-ql-ink">
+                  {L('Create-GL requests', 'জিএল তৈরির অনুরোধসমূহ')}
+                </h3>
                 <div className="mt-2 space-y-2">
                   {glRequests.map((request) => (
-                    <div key={request.id} className="rounded-xl border border-line bg-white p-3">
+                    <div key={request.id} className="rounded-xl border border-ql-border bg-ql-surface p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-[13px] font-semibold text-ink-900">{request.journalNumber ?? 'draft journal'}</span>
-                        {statusChip(request.status)}
+                        <span className="font-mono text-[13px] font-semibold text-ql-ink">
+                          {request.journalNumber ?? L('draft journal', 'খসড়া জার্নাল')}
+                        </span>
+                        {statusChip(request.status, locale)}
                       </div>
-                      <p className="mt-1 text-[12px] text-ink-500">
-                        {request.amountBdt} BDT · {request.primaryAccountCode} {request.primaryAccountName}
-                        {request.taxPoisha !== '0' ? ` · tax ${request.taxBdt}` : ''}
+                      <p className="mt-1 text-xs text-ql-ink-muted">
+                        <span className="ql-num">{request.amountBdt} BDT</span> ·{' '}
+                        <span className="font-mono">{request.primaryAccountCode}</span> {request.primaryAccountName}
+                        {request.taxPoisha !== '0' ? (
+                          <span className="ql-num"> · {L('tax', 'কর')} {request.taxBdt}</span>
+                        ) : (
+                          ''
+                        )}
                       </p>
-                      <p className="mt-1 text-[12px] leading-relaxed text-ink-500">{request.reason}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-ql-ink-secondary">{request.reason}</p>
                       {request.status === 'REVERSED' ? (
-                        <p className="mt-1 text-[12px] text-rose-700">
-                          Reversed by journal {request.reversalJournalNumber ?? request.reversalJournalId}: {request.reversalReason}
+                        <p className="mt-1 text-xs text-ql-danger">
+                          {L('Reversed by journal', 'উল্টানো হয়েছে জার্নাল')}{' '}
+                          <span className="font-mono">{request.reversalJournalNumber ?? request.reversalJournalId}</span>:{' '}
+                          {request.reversalReason}
                         </p>
                       ) : null}
                       <div className="mt-2 flex flex-wrap gap-2">
                         {request.status === 'DRAFT' && canPost ? (
-                          <button type="button" onClick={() => void doGlAction(request, 'submit')} disabled={busy} className="ql-btn ql-btn-secondary min-h-9 text-[12px]">
-                            Submit for approval
+                          <button
+                            type="button"
+                            onClick={() => handleGlActionClick(request, 'submit')}
+                            disabled={busy}
+                            className="ql-btn ql-btn-secondary min-h-9 text-xs"
+                          >
+                            {L('Submit for approval', 'অনুমোদনের জন্য জমা দিন')}
                           </button>
                         ) : null}
                         {request.status === 'SUBMITTED' && canApprove && request.createdBy !== auth.user?.id ? (
                           <>
-                            <button type="button" onClick={() => void doGlAction(request, 'approve')} disabled={busy} className="ql-btn ql-btn-primary min-h-9 text-[12px]">
-                              <ShieldCheck size={13} /> Approve & post
+                            <button
+                              type="button"
+                              onClick={() => handleGlActionClick(request, 'approve')}
+                              disabled={busy}
+                              className="ql-btn ql-btn-primary min-h-9 text-xs"
+                            >
+                              <ShieldCheck size={13} /> {L('Approve & post', 'অনুমোদন ও পোস্ট')}
                             </button>
-                            <button type="button" onClick={() => void doGlAction(request, 'reject')} disabled={busy} className="ql-btn ql-btn-secondary min-h-9 text-[12px]">
-                              Reject
+                            <button
+                              type="button"
+                              onClick={() => handleGlActionClick(request, 'reject')}
+                              disabled={busy}
+                              className="ql-btn ql-btn-secondary min-h-9 text-xs"
+                            >
+                              {L('Reject', 'প্রত্যাখ্যান')}
                             </button>
                           </>
                         ) : null}
                         {request.status === 'DRAFT' && request.createdBy === auth.user?.id ? (
-                          <button type="button" onClick={() => void doGlAction(request, 'cancel')} disabled={busy} className="ql-btn ql-btn-secondary min-h-9 text-[12px]">
-                            Cancel
+                          <button
+                            type="button"
+                            onClick={() => handleGlActionClick(request, 'cancel')}
+                            disabled={busy}
+                            className="ql-btn ql-btn-secondary min-h-9 text-xs"
+                          >
+                            {L('Cancel', 'বাতিল')}
                           </button>
                         ) : null}
                         {request.status === 'SUBMITTED' && request.createdBy !== auth.user?.id && !canApprove ? (
-                          <span className="text-[12px] text-ink-400">Awaiting a controller or administrator.</span>
+                          <span className="text-xs text-ql-ink-muted">
+                            {L('Awaiting a controller or administrator.', 'একজন কন্ট্রোলার বা প্রশাসকের অপেক্ষায়।')}
+                          </span>
                         ) : null}
                       </div>
                     </div>
@@ -841,89 +1100,257 @@ export function LineWorkbenchPanel({
               </div>
             ) : null}
 
-            <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-              <p className="ql-kicker flex items-center gap-1.5"><Wallet size={13} /> MFS / bank fee</p>
+            <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ql-ink">
+                <Wallet size={14} /> {L('MFS / bank fee', 'এমএফএস / ব্যাংক ফি')}
+              </h3>
               {feePosting?.status === 'POSTED' ? (
-                <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12px] text-emerald-800">
-                  <p className="flex items-center gap-1.5 font-semibold"><CheckCircle2 size={13} /> Fee posted once</p>
-                  <p className="mt-1">
-                    {feePosting.amountBdt} BDT · {feePosting.feeAccountCode} {feePosting.feeAccountName} · journal{' '}
-                    {feePosting.journalNumber ?? feePosting.journalId}
+                <div className="mt-2 rounded-lg border border-ql-success/30 bg-ql-success-soft/30 px-3 py-2 text-xs text-ql-ink">
+                  <p className="flex items-center gap-1.5 font-semibold text-ql-success">
+                    <CheckCircle2 size={13} /> {L('Fee posted once', 'ফি একবার পোস্ট হয়েছে')}
                   </p>
-                  {feePosting.overrideReason ? <p className="mt-1">Override: {feePosting.overrideReason} · {feePosting.evidenceReference}</p> : null}
+                  <p className="mt-1 text-ql-ink-secondary">
+                    <span className="ql-num">{feePosting.amountBdt} BDT</span> ·{' '}
+                    <span className="font-mono">{feePosting.feeAccountCode}</span> {feePosting.feeAccountName} ·{' '}
+                    {L('journal', 'জার্নাল')}{' '}
+                    <span className="font-mono">{feePosting.journalNumber ?? feePosting.journalId}</span>
+                  </p>
+                  {feePosting.overrideReason ? (
+                    <p className="mt-1 text-ql-ink-muted">
+                      {L('Override:', 'ওভাররাইড:')} {feePosting.overrideReason} · {feePosting.evidenceReference}
+                    </p>
+                  ) : null}
                 </div>
               ) : selectedLine.status === 'MATCHED' || selectedLine.status === 'EXCLUDED' ? (
-                <p className="mt-2 text-[12px] text-ink-500">Resolve the fee before fully matching or excluding a line.</p>
+                <p className="mt-2 text-xs text-ql-ink-muted">
+                  {L('Resolve the fee before fully matching or excluding a line.', 'লাইনটি সম্পূর্ণভাবে মেলানো বা বাদ দেওয়ার আগে ফি নিষ্পত্তি করুন।')}
+                </p>
               ) : (
                 <>
                   {feePosting?.status === 'REVERSED' ? (
-                    <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-800">
-                      <p className="font-semibold">Previous fee was reversed</p>
-                      <p className="mt-1">
-                        {feePosting.amountBdt} BDT · journal {feePosting.journalNumber ?? feePosting.journalId} · reversal{' '}
-                        {feePosting.reversalJournalNumber ?? feePosting.reversalJournalId}
+                    <div className="mt-2 rounded-lg border border-ql-danger/30 bg-ql-danger-soft/30 px-3 py-2 text-xs text-ql-ink">
+                      <p className="font-semibold text-ql-danger">
+                        {L('Previous fee was reversed', 'পূর্ববর্তী ফি উল্টানো হয়েছিল')}
                       </p>
-                      <p className="mt-1">{feePosting.reversalReason}</p>
+                      <p className="mt-1 text-ql-ink-secondary">
+                        <span className="ql-num">{feePosting.amountBdt} BDT</span> · {L('journal', 'জার্নাল')}{' '}
+                        <span className="font-mono">{feePosting.journalNumber ?? feePosting.journalId}</span> ·{' '}
+                        {L('reversal', 'রিভার্সাল')}{' '}
+                        <span className="font-mono">{feePosting.reversalJournalNumber ?? feePosting.reversalJournalId}</span>
+                      </p>
+                      <p className="mt-1 text-ql-ink-muted">{feePosting.reversalReason}</p>
                     </div>
                   ) : null}
-                  <p className="mt-1 text-[12px] leading-relaxed text-ink-500">
-                    Leave the override blank to use the active fee rule for this account. A manual override requires a reason and
-                    evidence and is posted only once.
+                  <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">
+                    {L(
+                      'Leave the override blank to use the active fee rule for this account. A manual override requires a reason and evidence and is posted only once.',
+                      'এই হিসাবের সক্রিয় ফি নিয়ম ব্যবহার করতে ওভাররাইড খালি রাখুন। ম্যানুয়াল ওভাররাইডের জন্য কারণ ও প্রমাণ প্রয়োজন এবং এটি কেবল একবার পোস্ট হয়।',
+                    )}
                   </p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <Field label="Override amount (BDT)">
-                      <input className={INPUT_CLASS} value={feeOverrideAmount} onChange={(event) => setFeeOverrideAmount(event.target.value)} inputMode="decimal" />
+                    <Field label={L('Override amount (BDT)', 'ওভাররাইড পরিমাণ (টাকা)')}>
+                      <input
+                        className={`${INPUT_CLASS} ql-num`}
+                        value={feeOverrideAmount}
+                        onChange={(event) => setFeeOverrideAmount(event.target.value)}
+                        inputMode="decimal"
+                      />
                     </Field>
-                    <Field label="Fee expense account (required if no rule applies)">
-                      <select className={INPUT_CLASS} value={feeAccountId} onChange={(event) => setFeeAccountId(event.target.value)}>
-                        <option value="">Use rule account</option>
+                    <Field label={L('Fee expense account (required if no rule applies)', 'ফি ব্যয় হিসাব (কোনো নিয়ম প্রযোজ্য না হলে আবশ্যক)')}>
+                      <select
+                        className={INPUT_CLASS}
+                        value={feeAccountId}
+                        onChange={(event) => setFeeAccountId(event.target.value)}
+                      >
+                        <option value="">{L('Use rule account', 'নিয়মের হিসাব ব্যবহার করুন')}</option>
                         {expenseAccounts.map((account) => (
-                          <option key={account.id} value={account.id}>{account.code} — {account.nameEn}</option>
+                          <option key={account.id} value={account.id}>
+                            {account.code} — {account.nameEn}
+                          </option>
                         ))}
                       </select>
                     </Field>
-                    <Field label="Override reason">
-                      <input className={INPUT_CLASS} value={feeOverrideReason} onChange={(event) => setFeeOverrideReason(event.target.value)} maxLength={500} />
+                    <Field label={L('Override reason', 'ওভাররাইড কারণ')}>
+                      <input
+                        className={INPUT_CLASS}
+                        value={feeOverrideReason}
+                        onChange={(event) => setFeeOverrideReason(event.target.value)}
+                        maxLength={500}
+                      />
                     </Field>
-                    <Field label="Override evidence">
-                      <input className={INPUT_CLASS} value={feeEvidence} onChange={(event) => setFeeEvidence(event.target.value)} maxLength={500} />
+                    <Field label={L('Override evidence', 'ওভাররাইড প্রমাণ')}>
+                      <input
+                        className={INPUT_CLASS}
+                        value={feeEvidence}
+                        onChange={(event) => setFeeEvidence(event.target.value)}
+                        maxLength={500}
+                      />
                     </Field>
                   </div>
-                  <button type="button" onClick={() => void doPostFee()} disabled={busy || !canPost} className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full text-[13px]">
-                    <Wallet size={15} /> Post fee journal once
+                  <button
+                    type="button"
+                    onClick={() => setPendingConfirm({ kind: 'postFee' })}
+                    disabled={busy || !canPost}
+                    className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full text-[13px]"
+                  >
+                    <Wallet size={15} /> {L('Post fee journal once', 'ফি জার্নাল একবার পোস্ট করুন')}
                   </button>
                 </>
               )}
             </div>
 
             {selectedLine.status !== 'MATCHED' && selectedLine.status !== 'EXCLUDED' ? (
-              <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-                <p className="ql-kicker flex items-center gap-1.5"><UserCheck size={13} /> Exception ownership and exclusion</p>
+              <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ql-ink">
+                  <UserCheck size={14} /> {L('Exception ownership and exclusion', 'ব্যতিক্রমের দায়িত্ব ও বাদ দেওয়া')}
+                </h3>
                 <div className="mt-2 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-                  <Field label="Exception note">
-                    <input className={INPUT_CLASS} value={exceptionNote} onChange={(event) => setExceptionNote(event.target.value)} maxLength={500} />
+                  <Field label={L('Exception note', 'ব্যতিক্রম নোট')}>
+                    <input
+                      className={INPUT_CLASS}
+                      value={exceptionNote}
+                      onChange={(event) => setExceptionNote(event.target.value)}
+                      maxLength={500}
+                    />
                   </Field>
-                  <button type="button" onClick={() => void doAssignToMe()} disabled={busy || !canPost || !auth.user?.id} className="ql-btn ql-btn-secondary min-h-11 self-end text-[13px]">
-                    Assign to me
+                  <button
+                    type="button"
+                    onClick={() => void doAssignToMe()}
+                    disabled={busy || !canPost || !auth.user?.id}
+                    className="ql-btn ql-btn-secondary min-h-11 self-end text-[13px]"
+                  >
+                    {L('Assign to me', 'আমার নামে নির্ধারণ করুন')}
                   </button>
                 </div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-                  <Field label="Exclusion reason" required>
-                    <input className={INPUT_CLASS} value={excludeReason} onChange={(event) => setExcludeReason(event.target.value)} maxLength={500} />
+                  <Field label={L('Exclusion reason', 'বাদ দেওয়ার কারণ')} required>
+                    <input
+                      className={INPUT_CLASS}
+                      value={excludeReason}
+                      onChange={(event) => setExcludeReason(event.target.value)}
+                      maxLength={500}
+                    />
                   </Field>
-                  <button type="button" onClick={() => void doExclude()} disabled={busy || !canPost} className="ql-btn ql-btn-secondary min-h-11 self-end text-[13px]">
-                    Exclude line
+                  <button
+                    type="button"
+                    onClick={requestExclude}
+                    disabled={busy || !canPost}
+                    className="ql-btn ql-btn-secondary min-h-11 self-end text-[13px]"
+                  >
+                    {L('Exclude line', 'লাইন বাদ দিন')}
                   </button>
                 </div>
-                <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-ink-400">
+                <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
                   <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                  Excluding is not deletion. The line stays in the retained statement, is counted as excluded and requires a reason.
+                  {L(
+                    'Excluding is not deletion. The line stays in the retained statement, is counted as excluded and requires a reason.',
+                    'বাদ দেওয়া মানে মুছে ফেলা নয়। লাইনটি সংরক্ষিত বিবরণীতে থাকে, বাদকৃত হিসেবে গণনা করা হয় এবং এর জন্য একটি কারণ আবশ্যক।',
+                  )}
                 </p>
               </div>
             ) : null}
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        onClose={() => {
+          setPendingConfirm(null);
+          setGlActionReason('');
+        }}
+        onConfirm={handleConfirm}
+        locale={locale}
+        loading={busy}
+        tone={
+          pendingConfirm?.kind === 'unmatch' ||
+          pendingConfirm?.kind === 'exclude' ||
+          (pendingConfirm?.kind === 'glAction' && pendingConfirm.action !== 'approve')
+            ? 'danger'
+            : 'brand'
+        }
+        confirmDisabled={
+          pendingConfirm?.kind === 'glAction' &&
+          (pendingConfirm.action === 'cancel' || pendingConfirm.action === 'reject') &&
+          glActionReason.trim().length < 3
+        }
+        title={
+          pendingConfirm?.kind === 'unmatch'
+            ? L('Remove reconciliation link?', 'সমন্বয় সংযোগ অপসারণ করবেন?')
+            : pendingConfirm?.kind === 'exclude'
+              ? L('Exclude this statement line?', 'এই বিবরণীর লাইনটি বাদ দেবেন?')
+              : pendingConfirm?.kind === 'postFee'
+                ? L('Post fee journal entry now?', 'ফি জার্নাল এন্ট্রি এখনই পোস্ট করবেন?')
+                : pendingConfirm?.kind === 'glAction' && pendingConfirm.action === 'approve'
+                  ? L(
+                      `Approve and post journal ${pendingConfirm.request.journalNumber ?? ''}?`,
+                      `জার্নাল ${pendingConfirm.request.journalNumber ?? ''} অনুমোদন ও পোস্ট করবেন?`,
+                    )
+                  : pendingConfirm?.kind === 'glAction' && pendingConfirm.action === 'cancel'
+                    ? L('Cancel Create-GL request', 'জিএল তৈরির অনুরোধ বাতিল করুন')
+                    : L('Reject Create-GL request', 'জিএল তৈরির অনুরোধ প্রত্যাখ্যান করুন')
+        }
+        description={
+          pendingConfirm?.kind === 'unmatch'
+            ? L(
+                'The posted journal is not reversed. The line becomes partially or fully unmatched again.',
+                'পোস্টকৃত জার্নাল উল্টানো হবে না। লাইনটি পুনরায় আংশিক বা সম্পূর্ণ অমিলিত হয়ে যাবে।',
+              )
+            : pendingConfirm?.kind === 'exclude'
+              ? L(
+                  'The line remains in the retained statement evidence and will be counted as excluded, with your reason and audit event.',
+                  'লাইনটি সংরক্ষিত বিবরণীর প্রমাণে থাকবে এবং আপনার কারণ ও অডিট ইভেন্টসহ বাদকৃত হিসেবে গণনা করা হবে।',
+                )
+              : pendingConfirm?.kind === 'postFee'
+                ? L(
+                    'Each statement line allows one fee entry (debit fee expense, credit bank). You can review it anytime alongside your bank line.',
+                    'প্রতিটি বিবরণী লাইনে একটি ফি এন্ট্রির অনুমতি রয়েছে (ডেবিট ফি ব্যয়, ক্রেডিট ব্যাংক)। আপনি যেকোনো সময় এটি পর্যালোচনা করতে পারবেন।',
+                  )
+                : pendingConfirm?.kind === 'glAction' && pendingConfirm.action === 'approve'
+                  ? L(
+                      'This posts the journal to the GL and matches it to the statement line. The action is audited.',
+                      'এটি জার্নালকে জিএল-এ পোস্ট করে এবং বিবরণীর লাইনের সাথে মেলায়। এই কাজটি অডিট করা হয়।',
+                    )
+                  : pendingConfirm?.kind === 'glAction' && pendingConfirm.action === 'cancel'
+                    ? L('Enter the cancellation reason (at least 3 characters).', 'বাতিলের কারণ লিখুন (কমপক্ষে ৩ অক্ষর)।')
+                    : L('Enter the rejection reason (at least 3 characters).', 'প্রত্যাখ্যানের কারণ লিখুন (কমপক্ষে ৩ অক্ষর)।')
+        }
+        confirmLabel={
+          pendingConfirm?.kind === 'unmatch'
+            ? L('Remove link', 'সংযোগ সরান')
+            : pendingConfirm?.kind === 'exclude'
+              ? L('Exclude line', 'লাইন বাদ দিন')
+              : pendingConfirm?.kind === 'postFee'
+                ? L('Post fee journal', 'ফি জার্নাল পোস্ট করুন')
+                : pendingConfirm?.kind === 'glAction' && pendingConfirm.action === 'approve'
+                  ? L('Approve & post', 'অনুমোদন ও পোস্ট')
+                  : pendingConfirm?.kind === 'glAction' && pendingConfirm.action === 'cancel'
+                    ? L('Cancel request', 'অনুরোধ বাতিল করুন')
+                    : L('Reject request', 'অনুরোধ প্রত্যাখ্যান করুন')
+        }
+      >
+        {pendingConfirm?.kind === 'glAction' &&
+        (pendingConfirm.action === 'cancel' || pendingConfirm.action === 'reject') ? (
+          <Field
+            label={
+              pendingConfirm.action === 'cancel'
+                ? L('Cancellation reason', 'বাতিলের কারণ')
+                : L('Rejection reason', 'প্রত্যাখ্যানের কারণ')
+            }
+            required
+          >
+            <input
+              type="text"
+              className={INPUT_CLASS}
+              value={glActionReason}
+              onChange={(event) => setGlActionReason(event.target.value)}
+              placeholder={L('Minimum 3 characters…', 'কমপক্ষে ৩ অক্ষর…')}
+              maxLength={500}
+              autoFocus
+            />
+          </Field>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

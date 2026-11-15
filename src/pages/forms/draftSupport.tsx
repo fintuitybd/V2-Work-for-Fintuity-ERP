@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 
 /**
  * Browser-level unsaved-change guard.
@@ -8,9 +9,16 @@ import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react';
  * `BrowserRouter`. The hook therefore covers refresh/close and same-origin link navigation, which
  * are the two ways a user normally leaves a form. Server-side drafts remain the source of truth.
  */
-export function useUnsavedChangesGuard(dirty: boolean, message: string): void {
+export function useUnsavedChangesGuard(dirty: boolean, message: string): ReactNode {
+  const [pendingAnchor, setPendingAnchor] = useState<HTMLAnchorElement | null>(null);
+  const bypassRef = useRef(false);
+
   useEffect(() => {
-    if (!dirty || typeof window === 'undefined') return undefined;
+    if (!dirty) {
+      setPendingAnchor(null);
+      return undefined;
+    }
+    if (typeof window === 'undefined') return undefined;
 
     const onBeforeUnload = (event: BeforeUnloadEvent): string => {
       event.preventDefault();
@@ -19,6 +27,7 @@ export function useUnsavedChangesGuard(dirty: boolean, message: string): void {
     };
 
     const onClick = (event: MouseEvent): void => {
+      if (bypassRef.current) return;
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
@@ -29,10 +38,9 @@ export function useUnsavedChangesGuard(dirty: boolean, message: string): void {
       if (!href || href.startsWith('#')) return;
       const url = new URL(target.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (!window.confirm(message)) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingAnchor(target);
     };
 
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -42,6 +50,31 @@ export function useUnsavedChangesGuard(dirty: boolean, message: string): void {
       document.removeEventListener('click', onClick, true);
     };
   }, [dirty, message]);
+
+  const isBangla = typeof document !== 'undefined' && document.documentElement.lang === 'bn-BD';
+
+  return (
+    <ConfirmDialog
+      open={Boolean(pendingAnchor)}
+      title={isBangla ? 'অসংরক্ষিত পরিবর্তন' : 'Unsaved changes'}
+      description={message}
+      tone="warning"
+      confirmLabel={isBangla ? 'পরিবর্তন বাদ দিয়ে যান' : 'Leave without saving'}
+      cancelLabel={isBangla ? 'এখানেই থাকুন' : 'Stay on page'}
+      onCancel={() => setPendingAnchor(null)}
+      onConfirm={() => {
+        const anchor = pendingAnchor;
+        setPendingAnchor(null);
+        if (anchor && anchor.isConnected) {
+          bypassRef.current = true;
+          queueMicrotask(() => {
+            anchor.click();
+            bypassRef.current = false;
+          });
+        }
+      }}
+    />
+  );
 }
 
 export type DraftSaveState = 'IDLE' | 'DIRTY' | 'SAVING' | 'SAVED' | 'ERROR' | 'INCOMPLETE';

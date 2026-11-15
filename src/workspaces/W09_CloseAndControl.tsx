@@ -45,12 +45,12 @@ import { useVault } from '../context/VaultContext';
 import type { CloseStep } from '../core/types';
 
 const KEY_TONE: Record<SubledgerProofRow['key'], string> = {
-  AR: 'bg-vault-100 text-vault-800',
-  AP: 'bg-amber-100 text-amber-800',
-  BANK_MFS: 'bg-sky-100 text-sky-800',
-  VAT_CURRENT_ACCOUNT: 'bg-emerald-100 text-emerald-800',
-  VDS_PAYABLE: 'bg-indigo-100 text-indigo-800',
-  TDS_PAYABLE: 'bg-rose-100 text-rose-800',
+  AR: 'bg-ql-brand-soft text-ql-brand',
+  AP: 'bg-ql-warning-soft text-ql-warning',
+  BANK_MFS: 'bg-ql-info-soft text-ql-info',
+  VAT_CURRENT_ACCOUNT: 'bg-ql-success-soft text-ql-success',
+  VDS_PAYABLE: 'bg-ql-accent-soft text-ql-accent',
+  TDS_PAYABLE: 'bg-ql-danger-soft text-ql-danger',
 };
 
 const PROOF_ICON: Record<SubledgerProofRow['key'], typeof Landmark> = {
@@ -344,8 +344,8 @@ export default function W09_CloseAndControl() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><CalendarCheck2 size={12} /> {L('Close cockpit', 'সমাপনী ককপিট')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><CalendarCheck2 size={12} /> {L('Month-end close', 'মাস শেষ সমাপনী')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">
               {L('Month-end control for', 'মাস শেষ নিয়ন্ত্রণ')} {isBn ? statements.period.label_bn : statements.period.label_en}
             </h2>
             <p className="ql-hint mt-1">
@@ -356,12 +356,12 @@ export default function W09_CloseAndControl() {
             <div className="flex items-center gap-2">
               <CryptographicSealSvg size={54} variant={locked ? 'locked' : 'audit'} verified={vault.auditChain.valid} />
               <div>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-400">{L('Period status', 'সময়কাল অবস্থা')}</p>
-                <p className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[12px] font-semibold text-ink-700">
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-subtle">{L('Period status', 'সময়কাল অবস্থা')}</p>
+                <p className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-xs font-semibold text-ql-ink-muted">
                   {locked ? <Lock size={12} /> : <LockOpen size={12} />}
                   {periodStatus}
                 </p>
-                <a href="/app/close" className="mt-1 block text-[12px] font-semibold text-vault-700 hover:text-vault-900">
+                <a href="/app/close" className="mt-1 block text-xs font-semibold text-ql-brand hover:text-ql-brand-hover">
                   {L('Open controlled close', 'নিয়ন্ত্রিত সমাপনী খুলুন')} →
                 </a>
               </div>
@@ -373,7 +373,7 @@ export default function W09_CloseAndControl() {
           </div>
         </div>
 
-        <div className="grid gap-3 border-t border-ink-100 px-5 py-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-5">
           {[
             { label: L('Control difference', 'নিয়ন্ত্রণ পার্থক্য'), value: money(reconciliation.total_difference_poisha, { sign: true }), bad: reconciliation.total_difference_poisha !== 0n },
             { label: L('Suspense balance', 'সাসপেন্স ব্যালেন্স'), value: money(reconciliation.suspense_balance_poisha), bad: reconciliation.suspense_balance_poisha !== 0n },
@@ -381,9 +381,9 @@ export default function W09_CloseAndControl() {
             { label: L('Wizard progress', 'উইজার্ড অগ্রগতি'), value: `${passedCount} / ${steps.length}`, bad: !ready },
             { label: L('Period status', 'সময়কাল অবস্থা'), value: periodStatus, bad: locked },
           ].map((tile) => (
-            <div key={tile.label} className="rounded-xl bg-ink-50/70 px-3 py-2.5">
-              <p className="ql-kicker">{tile.label}</p>
-              <p className={`font-money mt-1 text-sm font-semibold ${tile.bad ? 'text-rose-600' : 'text-vault-800'}`}>{tile.value}</p>
+            <div key={tile.label} className="rounded-xl bg-ql-surface-muted px-3 py-2.5">
+              <p className="text-xs font-semibold text-ql-ink-muted">{tile.label}</p>
+              <p className={`font-money mt-1 text-sm font-semibold ${tile.bad ? 'text-ql-danger' : 'text-ql-brand'}`}>{tile.value}</p>
             </div>
           ))}
         </div>
@@ -393,14 +393,14 @@ export default function W09_CloseAndControl() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><Scale size={12} /> {L('Control matrix', 'নিয়ন্ত্রণ ম্যাট্রিক্স')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Subledger-to-GL reconciliation', 'সাবলেজার-থেকে-জিএল মিলন')}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Scale size={12} /> {L('Control matrix', 'নিয়ন্ত্রণ ম্যাট্রিক্স')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Subledger-to-GL reconciliation', 'সাবলেজার-থেকে-জিএল মিলন')}</h2>
             <p className="ql-hint mt-1">{L('GL side is derived from journals; the subledger side from documents, registers and challans.', 'জিএল দিক জার্নাল থেকে, সাবলেজার দিক নথি, রেজিস্টার ও চালান থেকে।')}</p>
           </div>
           <span className="ql-badge ql-badge-neutral">{reconciliation.rows.length} {L('controls', 'নিয়ন্ত্রণ')}</span>
         </div>
 
-        <div className="grid gap-3 border-t border-ink-100 px-5 py-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-3">
           {reconciliation.rows.map((row) => {
             const Icon = PROOF_ICON[row.key] ?? Landmark;
             const open = expandedRow === row.key;
@@ -411,9 +411,9 @@ export default function W09_CloseAndControl() {
                 onClick={() => setExpandedRow(open ? null : row.key)}
                 className={`rounded-xl border px-3.5 py-3 text-left transition ${
                   row.reconciled
-                    ? 'border-vault-200 bg-vault-50/60 hover:border-vault-400'
-                    : 'border-rose-200 bg-rose-50/70 hover:border-rose-400'
-                } ${open ? 'ring-2 ring-vault-400' : ''}`}
+                    ? 'border-ql-brand/25 bg-ql-brand-soft/60 hover:border-ql-brand'
+                    : 'border-ql-danger/30 bg-ql-danger-soft/70 hover:border-ql-danger'
+                } ${open ? 'ring-2 ring-ql-brand' : ''}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -421,29 +421,29 @@ export default function W09_CloseAndControl() {
                       <Icon size={14} />
                     </span>
                     <div>
-                      <p className="text-[11px] font-semibold text-ink-900">{isBn ? row.label_bn : row.label_en}</p>
-                      <p className="font-mono text-[9px] text-ink-400">{row.account_codes.join(' · ')}</p>
+                      <p className="text-xs font-semibold text-ql-ink">{isBn ? row.label_bn : row.label_en}</p>
+                      <p className="font-mono text-xs text-ql-ink-subtle">{row.account_codes.join(' · ')}</p>
                     </div>
                   </div>
-                  <span className={`ql-badge ${row.reconciled ? 'ql-badge-success' : 'ql-badge-danger'} !px-1.5 !py-0 text-[9px]`}>
+                  <span className={`ql-badge ${row.reconciled ? 'ql-badge-success' : 'ql-badge-danger'} !px-1.5 !py-0 text-xs`}>
                     {row.reconciled ? L('agrees', 'মিলে') : L('exception', 'ব্যতিক্রম')}
                   </span>
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <div>
-                    <p className="ql-kicker">{L('GL control', 'জিএল নিয়ন্ত্রণ')}</p>
-                    <p className="font-money mt-0.5 text-[12px] font-semibold text-ink-900">{money(row.gl_balance_poisha)}</p>
+                    <p className="text-xs font-semibold text-ql-ink-muted">{L('GL control', 'জিএল নিয়ন্ত্রণ')}</p>
+                    <p className="font-money mt-0.5 text-xs font-semibold text-ql-ink">{money(row.gl_balance_poisha)}</p>
                   </div>
                   <div>
-                    <p className="ql-kicker">{L('Subledger', 'সাবলেজার')}</p>
-                    <p className="font-money mt-0.5 text-[12px] text-ink-700">{money(row.subledger_balance_poisha)}</p>
+                    <p className="text-xs font-semibold text-ql-ink-muted">{L('Subledger', 'সাবলেজার')}</p>
+                    <p className="font-money mt-0.5 text-xs text-ql-ink-muted">{money(row.subledger_balance_poisha)}</p>
                   </div>
                 </div>
-                <div className="mt-2 flex items-baseline justify-between border-t border-ink-100 pt-1.5">
-                  <span className="text-[9px] font-semibold uppercase tracking-wide text-ink-400">
+                <div className="mt-2 flex items-baseline justify-between border-t border-ql-border pt-1.5">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">
                     {L('Difference', 'পার্থক্য')} · {row.open_items} {L('open', 'খোলা')}
                   </span>
-                  <span className={`font-money border-b-2 border-double pb-0.5 text-[12px] font-semibold ${row.difference_poisha === 0n ? 'border-ink-200 text-ink-400' : 'border-rose-400 text-rose-600'}`}>
+                  <span className={`font-money border-b-2 border-double pb-0.5 text-xs font-semibold ${row.difference_poisha === 0n ? 'border-ql-border text-ql-ink-subtle' : 'border-ql-danger text-ql-danger'}`}>
                     {money(row.difference_poisha, { sign: true })}
                   </span>
                 </div>
@@ -470,20 +470,20 @@ export default function W09_CloseAndControl() {
                 const open = expandedRow === row.key;
                 return (
                   <Fragment key={row.key}>
-                    <tr className={open ? 'bg-vault-50/60' : ''}>
+                    <tr className={open ? 'bg-ql-brand-soft/60' : ''}>
                       <td>
                         <div className="flex items-center gap-2">
-                          <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold ${KEY_TONE[row.key]}`}>{row.key}</span>
-                          <span className="text-[12px] font-medium text-ink-800">{isBn ? row.label_bn : row.label_en}</span>
+                          <span className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${KEY_TONE[row.key]}`}>{row.key}</span>
+                          <span className="text-xs font-medium text-ql-ink">{isBn ? row.label_bn : row.label_en}</span>
                         </div>
-                        <p className="mt-0.5 font-mono text-[10px] text-ink-400">{row.account_codes.join(' · ')}</p>
+                        <p className="mt-0.5 font-mono text-xs text-ql-ink-subtle">{row.account_codes.join(' · ')}</p>
                       </td>
-                      <td className="font-money text-right text-[12px] text-ink-900">{money(row.gl_balance_poisha)}</td>
-                      <td className="font-money text-right text-[12px] text-ink-700">{money(row.subledger_balance_poisha)}</td>
-                      <td className={`font-money text-right text-[12px] font-semibold ${row.difference_poisha === 0n ? 'text-ink-400' : 'text-rose-600'}`}>
+                      <td className="font-money text-right text-xs text-ql-ink">{money(row.gl_balance_poisha)}</td>
+                      <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.subledger_balance_poisha)}</td>
+                      <td className={`font-money text-right text-xs font-semibold ${row.difference_poisha === 0n ? 'text-ql-ink-subtle' : 'text-ql-danger'}`}>
                         {money(row.difference_poisha, { sign: true })}
                       </td>
-                      <td className="font-money text-right text-[12px] text-ink-600">{row.open_items}</td>
+                      <td className="font-money text-right text-xs text-ql-ink-muted">{row.open_items}</td>
                       <td>
                         <span className={`ql-badge ${row.reconciled ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                           {row.reconciled ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
@@ -493,7 +493,7 @@ export default function W09_CloseAndControl() {
                       <td className="text-right">
                         <button
                           type="button"
-                          className="text-[11px] font-semibold text-vault-700 hover:text-vault-900"
+                          className="text-xs font-semibold text-ql-brand hover:text-ql-brand-hover"
                           onClick={() => setExpandedRow(open ? null : row.key)}
                           aria-expanded={open}
                         >
@@ -502,27 +502,27 @@ export default function W09_CloseAndControl() {
                       </td>
                     </tr>
                     {open && (
-                      <tr key={`${row.key}-detail`} className="bg-vault-50/80">
+                      <tr key={`${row.key}-detail`} className="bg-ql-brand-soft/70">
                         <td colSpan={7}>
                           <div className="grid gap-3 py-1 sm:grid-cols-3">
                             <div>
-                              <p className="ql-kicker">{L('Opening control', 'প্রারম্ভিক নিয়ন্ত্রণ')}</p>
-                              <p className="font-money mt-0.5 text-[12px]">{money(row.opening_control_poisha)}</p>
+                              <p className="text-xs font-semibold text-ql-ink-muted">{L('Opening control', 'প্রারম্ভিক নিয়ন্ত্রণ')}</p>
+                              <p className="font-money mt-0.5 text-xs">{money(row.opening_control_poisha)}</p>
                             </div>
                             <div>
-                              <p className="ql-kicker">{L('Period movement', 'কালীন চলাচল')}</p>
-                              <p className="font-money mt-0.5 text-[12px]">{money(row.movement_poisha, { sign: true })}</p>
+                              <p className="text-xs font-semibold text-ql-ink-muted">{L('Period movement', 'কালীন চলাচল')}</p>
+                              <p className="font-money mt-0.5 text-xs">{money(row.movement_poisha, { sign: true })}</p>
                             </div>
                             <div>
-                              <p className="ql-kicker">{L('Conversion / ageing', 'রূপান্তর / বয়স')}</p>
-                              <p className="font-money mt-0.5 text-[12px]">
+                              <p className="text-xs font-semibold text-ql-ink-muted">{L('Conversion / ageing', 'রূপান্তর / বয়স')}</p>
+                              <p className="font-money mt-0.5 text-xs">
                                 {row.subledger_balance_poisha === 0n
                                   ? '—'
                                   : `${Number((row.gl_balance_poisha * 10000n) / row.subledger_balance_poisha) / 10000}x`}
                               </p>
                             </div>
                           </div>
-                          <p className="mt-2 border-t border-vault-100 pt-2 text-[11px] leading-relaxed text-vault-900">
+                          <p className="mt-2 border-t border-ql-brand/20 pt-2 text-xs leading-relaxed text-ql-ink">
                             {isBn ? row.detail_bn : row.detail_en}
                           </p>
                         </td>
@@ -540,8 +540,8 @@ export default function W09_CloseAndControl() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><TriangleAlert size={12} /> {L('Exception queue', 'ব্যতিক্রম সারি')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Suspense & unapplied cash (2190)', 'সাসপেন্স ও অপ্রয়োজিত নগদ (২১৯০)')}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><TriangleAlert size={12} /> {L('Exception queue', 'ব্যতিক্রম সারি')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Suspense & unapplied cash (2190)', 'সাসপেন্স ও অপ্রয়োজিত নগদ (২১৯০)')}</h2>
             <p className="ql-hint mt-1">{L('Balances are surfaced, never plugged. Every item is drillable to its journal.', 'ব্যালেন্স দেখানো হয়, কখনো সমন্বয় করা হয় না। প্রতিটি আইটেম জার্নাল পর্যন্ত।')}</p>
           </div>
           <span className={`ql-badge ${reconciliation.suspense_items.length === 0 ? 'ql-badge-success' : 'ql-badge-warn'}`}>
@@ -549,18 +549,18 @@ export default function W09_CloseAndControl() {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 border-b border-ink-100 px-5 py-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 border-b border-ql-border px-5 py-3 sm:grid-cols-4">
           {ageingBuckets.map((bucket) => (
-            <div key={bucket.key} className="rounded-lg bg-ink-50 px-3 py-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-400">{isBn ? bucket.bn : bucket.en}</p>
-              <p className="font-money mt-0.5 text-[12px] font-semibold text-ink-900">{money(bucket.total)}</p>
-              <p className="text-[10px] text-ink-400">{bucket.count} {L('items', 'আইটেম')}</p>
+            <div key={bucket.key} className="rounded-lg bg-ql-surface-muted px-3 py-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ql-ink-subtle">{isBn ? bucket.bn : bucket.en}</p>
+              <p className="font-money mt-0.5 text-xs font-semibold text-ql-ink">{money(bucket.total)}</p>
+              <p className="text-xs text-ql-ink-subtle">{bucket.count} {L('items', 'আইটেম')}</p>
             </div>
           ))}
         </div>
 
         {reconciliation.suspense_items.length === 0 ? (
-          <p className="px-5 py-6 text-center text-sm text-vault-700">
+          <p className="px-5 py-6 text-center text-sm text-ql-brand">
             <CheckCircle2 size={14} className="mr-1 inline" />
             {L('Suspense account is clean for this period.', 'এই সময়কালে সাসপেন্স হিসাব পরিষ্কার।')}
           </p>
@@ -581,9 +581,9 @@ export default function W09_CloseAndControl() {
               <tbody>
                 {reconciliation.suspense_items.map((item) => (
                   <tr key={item.id}>
-                    <td className="font-mono text-[11px] font-semibold text-vault-700">{item.journal_number}</td>
-                    <td className="text-[11px] text-ink-600">{formatDate(item.date, locale)}</td>
-                    <td className="max-w-[280px] truncate text-[12px] text-ink-800" title={isBn ? item.description_bn : item.description_en}>
+                    <td className="font-mono text-xs font-semibold text-ql-brand">{item.journal_number}</td>
+                    <td className="text-xs text-ql-ink-muted">{formatDate(item.date, locale)}</td>
+                    <td className="max-w-[280px] truncate text-xs text-ql-ink" title={isBn ? item.description_bn : item.description_en}>
                       {isBn ? item.description_bn : item.description_en}
                     </td>
                     <td className="text-right">
@@ -591,14 +591,14 @@ export default function W09_CloseAndControl() {
                         {item.age_days}d
                       </span>
                     </td>
-                    <td className="font-money text-right text-[12px] font-semibold text-ink-900">{money(item.amount_poisha)}</td>
+                    <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(item.amount_poisha)}</td>
                     <td className="text-right">
-                      <a href="/app/close" className="text-[12px] font-semibold text-vault-700 hover:text-vault-900">
+                      <a href="/app/close" className="text-xs font-semibold text-ql-brand hover:text-ql-brand-hover">
                         {L('Resolve with approval', 'অনুমোদনসহ নিষ্পত্তি')} →
                       </a>
                     </td>
                     <td className="text-right">
-                      <button type="button" className="text-[11px] font-semibold text-vault-700 hover:text-vault-900" onClick={() => setLensJournalId(item.journal_id)}>
+                      <button type="button" className="text-xs font-semibold text-ql-brand hover:text-ql-brand-hover" onClick={() => setLensJournalId(item.journal_id)}>
                         {L('Open', 'খুলুন')} ↗
                       </button>
                     </td>
@@ -608,7 +608,7 @@ export default function W09_CloseAndControl() {
             </table>
           </div>
         )}
-        <p className="border-t border-ink-100 bg-ink-50/60 px-5 py-2 text-[10px] leading-relaxed text-ink-500">
+        <p className="border-t border-ql-border bg-ql-surface-muted px-5 py-2 text-xs leading-relaxed text-ql-ink-muted">
           {L(
             'Allocations post a balanced journal: debit 2190, credit the identified control or equity account. The queue nets clearing debits against the oldest unexplained credits, so the balance falls to zero in front of you.',
             'বরাদ্দ একটি সুষম জার্নাল পোস্ট করে: ২১৯০ ডেবিট, চিহ্নিত নিয়ন্ত্রণ বা ইকুইটি হিসাব ক্রেডিট। সারি পুরোনো অজ্ঞাত ক্রেডিটের বিপরীতে নিষ্পত্তি ডেবিট নিট করে, ফলে ব্যালেন্স আপনার সামনেই শূন্য হয়।',
@@ -620,23 +620,23 @@ export default function W09_CloseAndControl() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><GitBranch size={12} /> {L('11-step close', '১১ ধাপ সমাপনী')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Month-end close wizard', 'মাস শেষ সমাপনী উইজার্ড')}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><GitBranch size={12} /> {L('11-step close', '১১ ধাপ সমাপনী')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Month-end close wizard', 'মাস শেষ সমাপনী উইজার্ড')}</h2>
             <p className="ql-hint mt-1">{L('Signals are recomputed from the live ledger on every render.', 'প্রতিবার রেন্ডারে সংকেত লাইভ খতিয়ান থেকে পুনঃগণনা হয়।')}</p>
           </div>
           <div className="min-w-[160px]">
-            <div className="flex items-center justify-between text-[10px] font-semibold text-ink-500">
+            <div className="flex items-center justify-between text-xs font-semibold text-ql-ink-muted">
               <span>{L('Progress', 'অগ্রগতি')}</span>
               <span className="font-money">{passedCount}/{steps.length}</span>
             </div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-ink-100">
-              <div className="h-full rounded-full bg-vault-600 transition-all" style={{ width: `${(passedCount / steps.length) * 100}%` }} />
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-ql-surface-muted">
+              <div className="h-full rounded-full bg-ql-brand transition-all" style={{ width: `${(passedCount / steps.length) * 100}%` }} />
             </div>
           </div>
         </div>
 
         <div className="grid gap-0 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-          <ol className="divide-y divide-ink-100 border-b border-ink-100 lg:border-b-0 lg:border-r">
+          <ol className="divide-y divide-ql-border border-b border-ql-border lg:border-b-0 lg:border-r">
             {steps.map((step) => {
               const status = step.status;
               const selected = step.id === activeStep;
@@ -646,19 +646,19 @@ export default function W09_CloseAndControl() {
                     type="button"
                     onClick={() => setActiveStep(step.id)}
                     aria-current={selected}
-                    className={`flex w-full items-start gap-3 px-5 py-2.5 text-left transition ${selected ? 'bg-vault-50' : 'hover:bg-ink-50'}`}
+                    className={`flex w-full items-start gap-3 px-5 py-2.5 text-left transition ${selected ? 'bg-ql-brand-soft' : 'hover:bg-ql-surface-muted'}`}
                   >
-                    <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-[10px] font-semibold ${
-                      status === 'PASSED' ? 'bg-vault-700 text-white' : status === 'WARNING' ? 'bg-rose-100 text-rose-700' : 'bg-ink-100 text-ink-500'
+                    <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
+                      status === 'PASSED' ? 'bg-ql-brand text-ql-brand-ink' : status === 'WARNING' ? 'bg-rose-100 text-ql-danger' : 'bg-ql-surface-muted text-ql-ink-muted'
                     }`}>
                       {status === 'PASSED' ? <CheckCircle2 size={13} /> : status === 'WARNING' ? <CircleAlert size={13} /> : step.id}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
-                        <span className="truncate text-[12px] font-semibold text-ink-900">{isBn ? step.title_bn : step.title_en}</span>
-                        {!step.automated && <span className="ql-badge ql-badge-warn shrink-0 !px-1 !py-0 text-[9px]">{L('manual', 'ম্যানুয়াল')}</span>}
+                        <span className="truncate text-xs font-semibold text-ql-ink">{isBn ? step.title_bn : step.title_en}</span>
+                        {!step.automated && <span className="ql-badge ql-badge-warn shrink-0 !px-1 !py-0 text-xs">{L('manual', 'ম্যানুয়াল')}</span>}
                       </span>
-                      <span className="mt-0.5 block truncate text-[10px] text-ink-400">
+                      <span className="mt-0.5 block truncate text-xs text-ql-ink-subtle">
                         {status === 'WARNING' ? L('Needs attention', 'মনোযোগ প্রয়োজন') : status === 'PASSED' ? L('Passed', 'সম্পন্ন') : L('Pending', 'বাকি')}
                       </span>
                     </span>
@@ -669,31 +669,31 @@ export default function W09_CloseAndControl() {
           </ol>
 
           <div className="px-5 py-4">
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-wide text-vault-600">
+            <p className="font-mono text-xs font-semibold uppercase tracking-wide text-ql-brand">
               {L('Step', 'ধাপ')} {active.id} / {steps.length}
             </p>
-            <h3 className="mt-1 text-sm font-semibold text-ink-900">{isBn ? active.title_bn : active.title_en}</h3>
-            <p className="mt-1 text-[11px] leading-relaxed text-ink-500">{isBn ? active.description_bn : active.description_en}</p>
+            <h3 className="mt-1 text-sm font-semibold text-ql-ink">{isBn ? active.title_bn : active.title_en}</h3>
+            <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">{isBn ? active.description_bn : active.description_en}</p>
 
             <div className={`mt-3 rounded-xl px-3 py-2.5 ${
-              active.status === 'PASSED' ? 'bg-vault-50' : active.status === 'WARNING' ? 'bg-rose-50' : 'bg-amber-50'
+              active.status === 'PASSED' ? 'bg-ql-brand-soft' : active.status === 'WARNING' ? 'bg-ql-danger-soft' : 'bg-ql-warning-soft'
             }`}>
-              <p className={`text-[12px] leading-relaxed ${
-                active.status === 'PASSED' ? 'text-vault-900' : active.status === 'WARNING' ? 'text-rose-900' : 'text-amber-900'
+              <p className={`text-xs leading-relaxed ${
+                active.status === 'PASSED' ? 'text-ql-ink' : active.status === 'WARNING' ? 'text-ql-danger' : 'text-ql-warning'
               }`}>
                 {isBn ? active.detail_bn : active.detail_en}
               </p>
             </div>
 
-            <div className="mt-3 rounded-xl border border-ink-200 bg-white px-3 py-2.5">
-              <p className="text-[13px] font-semibold text-ink-900">{L('Controlled sign-off is server-side', 'নিয়ন্ত্রিত স্বাক্ষর সার্ভারে হয়')}</p>
-              <p className="mt-1 text-[12px] leading-relaxed text-ink-600">
+            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface px-3 py-2.5">
+              <p className="text-[13px] font-semibold text-ql-ink">{L('Controlled sign-off is server-side', 'নিয়ন্ত্রিত স্বাক্ষর সার্ভারে হয়')}</p>
+              <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">
                 {L(
                   'This demo workspace does not record sign-offs. In the production workspace the signed-in maker prepares a persisted close run, a different authorised checker approves it, and the period locks with an audit trail and exportable close pack.',
                   'এই ডেমো ওয়ার্কস্পেস স্বাক্ষর সংরক্ষণ করে না। প্রোডাকশন ওয়ার্কস্পেসে সাইন-ইন করা মেকার সংরক্ষিত সমাপনী রান প্রস্তুত করেন, ভিন্ন অনুমোদিত চেকার তা অনুমোদন করেন এবং অডিট ট্রেইল ও রপ্তানযোগ্য সমাপনী প্যাকসহ হিসাবকাল লক হয়।',
                 )}
               </p>
-              <a href="/app/close" className="ql-btn ql-btn-primary mt-2 !px-2 !py-1 text-[12px]">
+              <a href="/app/close" className="ql-btn ql-btn-primary mt-2 !px-2 !py-1 text-xs">
                 <ShieldCheck size={12} /> {L('Open controlled close', 'নিয়ন্ত্রিত সমাপনী খুলুন')}
               </a>
             </div>
@@ -701,7 +701,7 @@ export default function W09_CloseAndControl() {
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="ql-btn ql-btn-ghost !px-2 !py-1 text-[12px]"
+                className="ql-btn ql-btn-ghost !px-2 !py-1 text-xs"
                 disabled={activeStep === 1}
                 onClick={() => setActiveStep((current) => Math.max(1, current - 1))}
               >
@@ -709,18 +709,18 @@ export default function W09_CloseAndControl() {
               </button>
               <button
                 type="button"
-                className="ql-btn ql-btn-secondary !px-2 !py-1 text-[12px]"
+                className="ql-btn ql-btn-secondary !px-2 !py-1 text-xs"
                 disabled={activeStep === steps.length}
                 onClick={() => setActiveStep((current) => Math.min(steps.length, current + 1))}
               >
                 {L('Next step', 'পরবর্তী ধাপ')} <ArrowRight size={12} />
               </button>
-              <span className="ml-auto text-[12px] text-ink-400">
+              <span className="ml-auto text-xs text-ql-ink-subtle">
                 {active.automated ? L('Automated check', 'স্বয়ংক্রিয় যাচাই') : L('Manual evidence step', 'ম্যানুয়াল প্রমাণ ধাপ')}
               </span>
             </div>
 
-            <p className="mt-3 border-t border-ink-100 pt-2 text-[10px] leading-relaxed text-ink-400">
+            <p className="mt-3 border-t border-ql-border pt-2 text-xs leading-relaxed text-ql-ink-subtle">
               {L(
                 'No sign-off is recorded in this demo. The production close enforces maker-checker on the server and the posting service rejects every CLOSED or LOCKED period.',
                 'এই ডেমোতে কোনো স্বাক্ষর সংরক্ষিত হয় না। প্রোডাকশন সমাপনী সার্ভারে মেকার-চেকার প্রয়োগ করে এবং পোস্টিং সেবা প্রতিটি CLOSED বা LOCKED সময়কাল প্রত্যাখ্যান করে।',
@@ -734,8 +734,8 @@ export default function W09_CloseAndControl() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker flex items-center gap-1.5"><Fingerprint size={12} /> {L('Tamper evidence', 'সংশোধন প্রমাণ')}</p>
-            <h2 className="mt-1 text-base font-semibold text-ink-900">{L('Live SHA-256 audit chain verifier', 'লাইভ শা-২৫৬ অডিট চেইন যাচাইকারী')}</h2>
+            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Fingerprint size={12} /> {L('Tamper evidence', 'সংশোধন প্রমাণ')}</p>
+            <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Live SHA-256 audit chain verifier', 'লাইভ শা-২৫৬ অডিট চেইন যাচাইকারী')}</h2>
             <p className="ql-hint mt-1">
               {verifiedAt
                 ? `${L('Last re-hash', 'সর্বশেষ পুনঃহ্যাশ')}: ${verifiedAt.slice(0, 19).replace('T', ' ')}`
@@ -750,14 +750,14 @@ export default function W09_CloseAndControl() {
           </div>
         </div>
 
-        <div className={`flex flex-wrap items-center gap-2 border-b border-ink-100 px-5 py-3 ${verification.valid ? 'bg-vault-50' : 'bg-rose-50'}`}>
-          {verification.valid ? <CheckCircle2 size={15} className="text-vault-700" /> : <TriangleAlert size={15} className="text-rose-600" />}
-          <p className={`text-[12px] font-semibold ${verification.valid ? 'text-vault-900' : 'text-rose-900'}`}>
+        <div className={`flex flex-wrap items-center gap-2 border-b border-ql-border px-5 py-3 ${verification.valid ? 'bg-ql-brand-soft' : 'bg-ql-danger-soft'}`}>
+          {verification.valid ? <CheckCircle2 size={15} className="text-ql-brand" /> : <TriangleAlert size={15} className="text-ql-danger" />}
+          <p className={`text-xs font-semibold ${verification.valid ? 'text-ql-ink' : 'text-ql-danger'}`}>
             {verification.valid
               ? L(`${verification.checkedCount} journals re-hashed, chain intact`, `${verification.checkedCount} জার্নাল পুনঃহ্যাশ, চেইন অটুট`)
               : L(`Broken link at ${verification.brokenAtId ?? 'unknown'}`, `${verification.brokenAtId ?? 'অজানা'} স্থানে ভাঙা লিংক`)}
           </p>
-          <span className="ml-auto font-mono text-[10px] text-ink-500">
+          <span className="ml-auto font-mono text-xs text-ql-ink-muted">
             genesis {shortHash(GENESIS_AUDIT_HASH, 8)} → head {shortHash(vault.journals[vault.journals.length - 1]?.audit_hash ?? GENESIS_AUDIT_HASH, 12)}
           </span>
         </div>
@@ -781,12 +781,12 @@ export default function W09_CloseAndControl() {
                 return (
                   <tr key={journal.id}>
                     <td>
-                      <p className="font-mono text-[11px] font-semibold text-ink-800">{journal.journal_number}</p>
-                      <p className="text-[10px] text-ink-400">{journal.book_type.replace(/_/g, ' ')}</p>
+                      <p className="font-mono text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
+                      <p className="text-xs text-ql-ink-subtle">{journal.book_type.replace(/_/g, ' ')}</p>
                     </td>
-                    <td className="text-[11px] text-ink-600">{formatDate(journal.posting_date, locale)}</td>
-                    <td className="font-mono text-[10px] text-ink-500">{shortHash(journal.prev_audit_hash)}</td>
-                    <td className="font-mono text-[10px] text-vault-800">{shortHash(journal.audit_hash)}</td>
+                    <td className="text-xs text-ql-ink-muted">{formatDate(journal.posting_date, locale)}</td>
+                    <td className="font-mono text-xs text-ql-ink-muted">{shortHash(journal.prev_audit_hash)}</td>
+                    <td className="font-mono text-xs text-ql-brand">{shortHash(journal.audit_hash)}</td>
                     <td>
                       <span className={`ql-badge ${digestOk ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                         {digestOk ? <CheckCircle2 size={10} /> : <XCircle size={10} />}
@@ -796,7 +796,7 @@ export default function W09_CloseAndControl() {
                     <td className="text-right">
                       <button
                         type="button"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-vault-700 hover:text-vault-900"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-ql-brand hover:text-ql-brand-hover"
                         onClick={() => setLensJournalId(journal.id)}
                       >
                         <ArrowDownToLine size={11} /> {L('GL', 'খতিয়ান')}
@@ -808,7 +808,7 @@ export default function W09_CloseAndControl() {
             </tbody>
           </table>
         </div>
-        <p className="border-t border-ink-100 px-5 py-2 text-[10px] text-ink-400">
+        <p className="border-t border-ql-border px-5 py-2 text-xs text-ql-ink-subtle">
           {L(
             'Each digest is SHA-256 over the previous hash, journal id, posting date and canonical BigInt lines.',
             'প্রতিটি ডাইজেস্ট পূর্ববর্তী হ্যাশ, জার্নাল আইডি, পোস্টিং তারিখ ও বিগইন্ট লাইনগুলোর ওপর শা-২৫৬।',

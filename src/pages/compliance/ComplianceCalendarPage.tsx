@@ -304,13 +304,13 @@ export default function ComplianceCalendarPage() {
   const bodyBadgeClass = (body: StatutoryBody) => {
     switch (body) {
       case 'NBR_VAT':
-        return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800';
+        return 'bg-ql-info-soft text-ql-ink border-ql-info/35';
       case 'NBR_TAX':
-        return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800';
+        return 'bg-ql-brand-soft text-ql-ink border-ql-brand/35';
       case 'RJSC':
-        return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800';
+        return 'bg-ql-warning-soft text-ql-ink border-ql-warning/35';
       default:
-        return 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800';
+        return 'bg-ql-surface-muted text-ql-ink-muted border-ql-border';
     }
   };
 
@@ -318,34 +318,34 @@ export default function ComplianceCalendarPage() {
     if (status === 'FILED') {
       return (
         <span className="ql-badge ql-badge-success flex items-center gap-1">
-          <CheckCircle2 size={12} /> {L('Filed', 'দাখিলকৃত')}
+          <CheckCircle2 size={12} aria-hidden /> {L('Filed', 'দাখিলকৃত')}
         </span>
       );
     }
     if (status === 'PREPARED') {
       return (
         <span className="ql-badge ql-badge-info flex items-center gap-1">
-          <Clock size={12} /> {L('Prepared', 'প্রস্তুত')}
+          <Clock size={12} aria-hidden /> {L('Prepared', 'প্রস্তুত')}
         </span>
       );
     }
     if (status === 'OVERDUE' || daysRemaining < 0) {
       return (
-        <span className="ql-badge ql-badge-danger flex items-center gap-1 animate-pulse">
-          <AlertTriangle size={12} /> {L('Overdue', 'বিলম্বিত')}
+        <span className="ql-badge ql-badge-danger flex items-center gap-1">
+          <AlertTriangle size={12} aria-hidden /> {L('Overdue', 'বিলম্বিত')}
         </span>
       );
     }
     if (daysRemaining <= 7) {
       return (
         <span className="ql-badge ql-badge-warn flex items-center gap-1">
-          <Clock size={12} /> {L('Due Soon', 'শীঘ্রই প্রদেয়')}
+          <Clock size={12} aria-hidden /> {L('Due Soon', 'শীঘ্রই প্রদেয়')}
         </span>
       );
     }
     return (
       <span className="ql-badge ql-badge-neutral flex items-center gap-1">
-        <Clock size={12} /> {L('Pending', 'অপেক্ষমান')}
+        <Clock size={12} aria-hidden /> {L('Pending', 'অপেক্ষমান')}
       </span>
     );
   };
@@ -353,27 +353,27 @@ export default function ComplianceCalendarPage() {
   const countdownBadge = (daysRemaining: number) => {
     if (daysRemaining > 7) {
       return (
-        <span className="ql-badge ql-badge-success text-[11px]">
+        <span className="ql-badge ql-badge-success text-[12px]">
           {L(`Due in ${daysRemaining}d`, `${daysRemaining} দিনে বাকি`)}
         </span>
       );
     }
     if (daysRemaining > 0) {
       return (
-        <span className="ql-badge ql-badge-warn text-[11px] animate-pulse">
+        <span className="ql-badge ql-badge-warn text-[12px]">
           {L(`Due in ${daysRemaining}d`, `${daysRemaining} দিনে বাকি`)}
         </span>
       );
     }
     if (daysRemaining === 0) {
       return (
-        <span className="ql-badge ql-badge-warn text-[11px] font-bold animate-pulse">
+        <span className="ql-badge ql-badge-warn text-[12px] font-bold">
           {L('Due Today', 'আজকেই প্রদেয়')}
         </span>
       );
     }
     return (
-      <span className="ql-badge ql-badge-danger text-[11px] font-bold animate-pulse">
+      <span className="ql-badge ql-badge-danger text-[12px] font-bold">
         {L(`${Math.abs(daysRemaining)}d overdue`, `${Math.abs(daysRemaining)} দিন বিলম্বিত`)}
       </span>
     );
@@ -391,7 +391,7 @@ export default function ComplianceCalendarPage() {
             <h1 className="text-xl font-bold tracking-tight text-ql-ink sm:text-2xl">
               {L('Statutory Compliance Calendar', 'সংবিধিবদ্ধ সম্মতি ক্যালেন্ডার')}
             </h1>
-            <span className="ql-badge ql-badge-brand text-[11px]">Ordinance 38/2026</span>
+            <span className="ql-badge ql-badge-brand text-[12px]">Ordinance 38/2026</span>
           </div>
           <p className="mt-1 text-[13px] text-ql-ink-muted">
             {L(
@@ -401,31 +401,33 @@ export default function ComplianceCalendarPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Dual View Mode Switcher */}
           <div className="flex rounded-ql-control border border-ql-border bg-ql-surface p-0.5">
             <button
               type="button"
+              aria-pressed={viewMode === 'TIMELINE'}
               onClick={() => setViewMode('TIMELINE')}
-              className={`flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[13px] font-medium transition-all ${
+              className={`flex min-h-9 items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[13px] font-medium transition-colors ${
                 viewMode === 'TIMELINE'
-                  ? 'bg-ql-brand text-white shadow-sm'
+                  ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
                   : 'text-ql-ink-muted hover:text-ql-ink'
               }`}
             >
-              <CalendarDays size={15} />
+              <CalendarDays size={15} aria-hidden />
               <span>{L('Timeline Grid', 'টাইমলাইন গ্রিড')}</span>
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'MATRIX'}
               onClick={() => setViewMode('MATRIX')}
-              className={`flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[13px] font-medium transition-all ${
+              className={`flex min-h-9 items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[13px] font-medium transition-colors ${
                 viewMode === 'MATRIX'
-                  ? 'bg-ql-brand text-white shadow-sm'
+                  ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
                   : 'text-ql-ink-muted hover:text-ql-ink'
               }`}
             >
-              <CalendarCheck2 size={15} />
+              <CalendarCheck2 size={15} aria-hidden />
               <span>{L('Calendar Matrix', 'ক্যালেন্ডার ম্যাট্রিক্স')}</span>
             </button>
           </div>
@@ -435,32 +437,32 @@ export default function ComplianceCalendarPage() {
             type="button"
             onClick={handleGenerate}
             disabled={generating}
-            className="flex h-9 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] font-medium text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted disabled:opacity-50"
-            title={L('Recalculate statutory deadlines and holiday shifts', 'সংবিধিবদ্ধ সময়সীমা ও ছুটির সমন্বয় পুনঃগণনা')}
+            aria-label={L('Recalculate statutory deadlines and holiday shifts', 'সংবিধিবদ্ধ সময়সীমা ও ছুটির সমন্বয় পুনঃগণনা')}
+            className="flex min-h-10 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] font-medium text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted disabled:opacity-50"
           >
-            <RefreshCw size={14} className={generating ? 'animate-spin' : ''} />
+            <RefreshCw size={14} className={generating ? 'animate-spin' : ''} aria-hidden />
             <span className="hidden sm:inline">{L('Refresh Schedule', 'তফসিল রিফ্রেশ')}</span>
           </button>
         </div>
       </div>
 
       {/* 2. Quick Return & Treasury Workbenches Strip */}
-      <div className="ql-apple-card flex flex-wrap items-center justify-between gap-2 p-3">
+      <div className="ql-card flex flex-wrap items-center justify-between gap-2 p-3">
         <span className="text-[12px] font-semibold text-ql-ink-muted">
           {L('Direct Return & Challan Workbenches:', 'সরাসরি রিটার্ন ও চালান ওয়ার্কবেঞ্চ:')}
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/app/reports?report=VAT_RETURN_DRAFT" className="ql-scenario-chip hover:border-ql-brand">
-            <FileCheck2 size={12} /> {L('Mushak 9.1 Return', 'মূসক ৯.১ রিটার্ন')}
+          <Link to="/app/reports?report=VAT_RETURN_DRAFT" className="ql-scenario-chip min-h-9 hover:border-ql-brand">
+            <FileCheck2 size={12} aria-hidden /> {L('Mushak 9.1 Return', 'মূসক ৯.১ রিটার্ন')}
           </Link>
-          <Link to="/app/reports?report=SECTION_177_RETURN" className="ql-scenario-chip hover:border-ql-brand">
-            <Scale size={12} /> {L('Monthly TDS (s.177)', 'মাসিক টিডিএস (ধারা ১৭৭)')}
+          <Link to="/app/reports?report=SECTION_177_RETURN" className="ql-scenario-chip min-h-9 hover:border-ql-brand">
+            <Scale size={12} aria-hidden /> {L('Monthly TDS (s.177)', 'মাসিক টিডিএস (ধারা ১৭৭)')}
           </Link>
-          <Link to="/app/reports?report=QUARTERLY_TAX_RETURN" className="ql-scenario-chip hover:border-ql-brand">
-            <CalendarDays size={12} /> {L('Quarterly Return (Q1–Q4)', 'ত্রৈমাসিক রিটার্ন (Q1–Q4)')}
+          <Link to="/app/reports?report=QUARTERLY_TAX_RETURN" className="ql-scenario-chip min-h-9 hover:border-ql-brand">
+            <CalendarDays size={12} aria-hidden /> {L('Quarterly Return (Q1–Q4)', 'ত্রৈমাসিক রিটার্ন (Q1–Q4)')}
           </Link>
-          <Link to="/app/treasury" className="ql-scenario-chip hover:border-ql-brand">
-            <Building2 size={12} /> {L('Treasury Challans', 'ট্রেজারি চালান')}
+          <Link to="/app/treasury" className="ql-scenario-chip min-h-9 hover:border-ql-brand">
+            <Building2 size={12} aria-hidden /> {L('Treasury Challans', 'ট্রেজারি চালান')}
           </Link>
         </div>
       </div>
@@ -473,35 +475,35 @@ export default function ComplianceCalendarPage() {
             <span className="text-[12px] font-semibold text-ql-ink-muted">
               {L('Next Statutory Deadline', 'পরবর্তী সংবিধিবদ্ধ সময়সীমা')}
             </span>
-            <span className="grid h-7 w-7 place-items-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400">
-              <CalendarClock size={15} />
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-ql-info-soft text-ql-info">
+              <CalendarClock size={15} aria-hidden />
             </span>
           </div>
           <div className="mt-3">
             {summary?.nextDeadline ? (
               <>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-base font-bold text-ql-ink">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-base font-bold text-ql-ink">
                     {summary.nextDeadline.titleEn.split('(')[0]?.trim()}
                   </span>
                   {countdownBadge(summary.nextDeadline.daysRemaining)}
                 </div>
                 <div className="mt-1 flex items-baseline gap-2">
-                  <span className="ql-mono text-sm font-semibold text-ql-brand">
+                  <span className="ql-num text-sm font-semibold text-ql-brand">
                     {summary.nextDeadline.adjustedDeadline}
                   </span>
                   {summary.nextDeadline.isShifted ? (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                      +{summary.nextDeadline.shiftDays}d Shift
+                    <span className="rounded bg-ql-warning-soft px-1.5 py-0.5 text-[12px] font-bold text-ql-ink">
+                      +{summary.nextDeadline.shiftDays}d {L('Shift', 'সমন্বিত')}
                     </span>
                   ) : null}
                 </div>
                 {summary.nextDeadline.shiftCallout ? (
-                  <p className="mt-1 truncate text-[11px] text-amber-700 dark:text-amber-400">
+                  <p className="mt-1 text-[12px] text-ql-warning">
                     {summary.nextDeadline.shiftCallout}
                   </p>
                 ) : (
-                  <p className="mt-1 text-[11px] text-ql-ink-subtle">
+                  <p className="mt-1 text-[12px] text-ql-ink-muted">
                     {summary.nextDeadline.periodLabel ?? L('Current tax period', 'বর্তমান কর মেয়াদ')}
                   </p>
                 )}
@@ -518,19 +520,19 @@ export default function ComplianceCalendarPage() {
             <span className="text-[12px] font-semibold text-ql-ink-muted">
               {L('Pending Withheld TDS/VDS (BDT)', 'জমা বাকি মোট উৎসে ভ্যাট ও কর')}
             </span>
-            <span className="grid h-7 w-7 place-items-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
-              <Scale size={15} />
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-ql-warning-soft text-ql-warning">
+              <Scale size={15} aria-hidden />
             </span>
           </div>
           <div className="mt-3">
-            <p className="ql-mono text-xl font-bold tracking-tight text-ql-ink">
+            <p className="ql-num text-xl font-bold tracking-tight text-ql-ink">
               {formatPoisha(BigInt(summary?.totalWithheldPendingDepositPoisha ?? '0'), {
                 locale,
                 showSymbol: true,
                 grouping: 'LAKH_CRORE',
               })}
             </p>
-            <p className="mt-1 text-[11px] text-ql-ink-muted">
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
               {L('Pending A-Challan deposit (GL 2130, 2140, 2141)', 'এ-চালান জমাকৃত ব্যতিরেকে (খতিয়ান ২১৩০, ২১৪০, ২১৪১)')}
             </p>
           </div>
@@ -542,20 +544,20 @@ export default function ComplianceCalendarPage() {
             <span className="text-[12px] font-semibold text-ql-ink-muted">
               {L('Holiday-Shifted Deadlines', 'ছুটির কারণে স্থানান্তরিত সময়সীমা')}
             </span>
-            <span className="grid h-7 w-7 place-items-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-              <ShieldCheck size={15} />
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-ql-success-soft text-ql-success">
+              <ShieldCheck size={15} aria-hidden />
             </span>
           </div>
           <div className="mt-3">
             <div className="flex items-baseline gap-2">
-              <span className="ql-mono text-xl font-bold text-ql-ink">
+              <span className="ql-num text-xl font-bold text-ql-ink">
                 {summary?.holidayShiftedCount ?? 0}
               </span>
               <span className="text-[12px] text-ql-ink-muted">
                 {L('obligations advanced', 'সময়সীমা সমন্বিত')}
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+            <p className="mt-1 text-[12px] text-ql-success">
               {L('Friday-Saturday weekend & gazetted holiday immunity applied.', 'শুক্র-শনিবার ও সরকারি ছুটির দায়মুক্তি কার্যকর।')}
             </p>
           </div>
@@ -567,20 +569,20 @@ export default function ComplianceCalendarPage() {
             <span className="text-[12px] font-semibold text-ql-ink-muted">
               {L('Filed On-Time Rate', 'যথাসময়ে দাখিলের হার')}
             </span>
-            <span className="grid h-7 w-7 place-items-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-              <CheckCircle2 size={15} />
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-ql-success-soft text-ql-success">
+              <CheckCircle2 size={15} aria-hidden />
             </span>
           </div>
           <div className="mt-3">
             <div className="flex items-baseline gap-2">
-              <span className="ql-mono text-xl font-bold text-ql-ink">
+              <span className="ql-num text-xl font-bold text-ql-ink">
                 {summary?.filedOnTimeRate ?? 100}%
               </span>
-              <span className="ql-badge ql-badge-success text-[10px]">
-                {L('100% Compliant', 'শতভাগ সম্মত')}
+              <span className="ql-badge ql-badge-success text-[12px]">
+                {L('On schedule', 'সম্মত')}
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-ql-ink-muted">
+            <p className="mt-1 text-[12px] text-ql-ink-muted">
               {L(
                 `${summary?.counts.filed ?? 0} of ${summary?.counts.total ?? 0} filed within adjusted deadlines.`,
                 `${summary?.counts.total ?? 0}টির মধ্যে ${summary?.counts.filed ?? 0}টি যথাসময়ে দাখিল করা হয়েছে।`,
@@ -594,14 +596,15 @@ export default function ComplianceCalendarPage() {
       <div className="flex flex-col gap-3 rounded-ql border border-ql-border bg-ql-surface p-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex items-center gap-1 text-[12px] font-semibold text-ql-ink-muted">
-            <Filter size={14} /> {L('Filters:', 'ফিল্টার:')}
+            <Filter size={14} aria-hidden /> {L('Filters:', 'ফিল্টার:')}
           </span>
 
           {/* Authority Filter */}
           <select
+            aria-label={L('Filter by statutory authority', 'কর্তৃপক্ষ অনুযায়ী ফিল্টার')}
             value={filterBody}
             onChange={(e) => setFilterBody(e.target.value as StatutoryBody | 'ALL')}
-            className="h-8 rounded-ql-control border border-ql-border bg-ql-surface px-2 text-[12px] text-ql-ink hover:border-ql-border-strong focus:outline-none"
+            className="min-h-11 rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] text-ql-ink hover:border-ql-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
           >
             <option value="ALL">{L('All Authorities', 'সকল কর্তৃপক্ষ')}</option>
             <option value="NBR_VAT">NBR VAT (মূসক)</option>
@@ -611,9 +614,10 @@ export default function ComplianceCalendarPage() {
 
           {/* Status Filter */}
           <select
+            aria-label={L('Filter by filing status', 'অবস্থা অনুযায়ী ফিল্টার')}
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value as ComplianceStatus | 'ALL')}
-            className="h-8 rounded-ql-control border border-ql-border bg-ql-surface px-2 text-[12px] text-ql-ink hover:border-ql-border-strong focus:outline-none"
+            className="min-h-11 rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] text-ql-ink hover:border-ql-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
           >
             <option value="ALL">{L('All Statuses', 'সকল অবস্থা')}</option>
             <option value="PENDING">{L('Pending', 'অপেক্ষমান')}</option>
@@ -627,21 +631,23 @@ export default function ComplianceCalendarPage() {
         <div className="w-full sm:w-64">
           <input
             type="text"
+            aria-label={L('Search obligations or forms', 'দায় বা ফরম খুঁজুন')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={L('Search obligations, forms…', 'দায় বা ফরম খুঁজুন…')}
-            className="h-8 w-full rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[12px] text-ql-ink placeholder:text-ql-ink-subtle focus:border-ql-brand focus:outline-none"
+            className="min-h-11 w-full rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] text-ql-ink placeholder:text-ql-ink-subtle focus-visible:border-ql-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
           />
         </div>
       </div>
 
       {/* 4. Main Body: Timeline Grid or Calendar Matrix */}
       {loading ? (
-        <div className="grid h-64 place-items-center rounded-ql border border-ql-border bg-ql-surface">
-          <p className="flex items-center gap-2 text-[13px] text-ql-ink-muted">
-            <RefreshCw size={16} className="animate-spin text-ql-brand" />
-            {L('Loading statutory compliance calendar…', 'সংবিধিবদ্ধ সম্মতি ক্যালেন্ডার লোড হচ্ছে…')}
-          </p>
+        <div className="ql-card ql-card-pad space-y-3" aria-busy="true" aria-live="polite">
+          <span className="sr-only">{L('Loading statutory compliance calendar…', 'সংবিধিবদ্ধ সম্মতি ক্যালেন্ডার লোড হচ্ছে…')}</span>
+          <div className="ql-skeleton h-5 w-52" />
+          <div className="ql-skeleton h-16 w-full" />
+          <div className="ql-skeleton h-16 w-full" />
+          <div className="ql-skeleton h-16 w-full" />
         </div>
       ) : viewMode === 'TIMELINE' ? (
         /* ======================== VIEW 1: STATUTORY TIMELINE GRID ======================== */
@@ -675,7 +681,7 @@ export default function ComplianceCalendarPage() {
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${bodyBadgeClass(
+                            className={`inline-flex items-center rounded border px-2 py-0.5 text-[12px] font-semibold ${bodyBadgeClass(
                               evt.statutoryBody,
                             )}`}
                           >
@@ -689,7 +695,7 @@ export default function ComplianceCalendarPage() {
                             {L(evt.titleEn, evt.titleBn)}
                           </span>
                           {evt.periodLabel ? (
-                            <span className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[11px] text-ql-ink-muted">
+                            <span className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[12px] text-ql-ink-muted">
                               {evt.periodLabel}
                             </span>
                           ) : null}
@@ -699,18 +705,18 @@ export default function ComplianceCalendarPage() {
                         {/* Statutory vs Adjusted Dates & Holiday Shift Callout */}
                         <div className="flex flex-wrap items-center gap-2 text-[12px]">
                           {evt.isShifted ? (
-                            <div className="flex items-center gap-1.5 rounded bg-amber-50 px-2 py-0.5 border border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300">
-                              <ShieldCheck size={13} className="text-amber-600 dark:text-amber-400" />
+                            <div className="flex flex-wrap items-center gap-1.5 rounded border border-ql-warning/35 bg-ql-warning-soft px-2 py-0.5 text-ql-ink">
+                              <ShieldCheck size={13} className="text-ql-warning" aria-hidden />
                               <span className="font-semibold">{evt.shiftCallout}</span>
-                              <span className="rounded bg-amber-200/80 px-1 py-0.2 font-mono text-[10px] font-bold dark:bg-amber-900">
-                                +{evt.shiftDays}d Shift
+                              <span className="ql-num rounded bg-ql-surface/80 px-1.5 py-0.5 text-[12px] font-bold text-ql-ink">
+                                +{evt.shiftDays}d {L('Shift', 'সমন্বিত')}
                               </span>
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5 text-ql-ink-muted">
                               <span>
                                 {L('Statutory Deadline:', 'সংবিধিবদ্ধ সময়সীমা:')}{' '}
-                                <strong className="text-ql-ink">{evt.adjustedDeadline}</strong>
+                                <strong className="ql-num text-ql-ink">{evt.adjustedDeadline}</strong>
                               </span>
                             </div>
                           )}
@@ -721,10 +727,10 @@ export default function ComplianceCalendarPage() {
 
                       {/* Middle: Live GL Estimated Liability */}
                       <div className="shrink-0 text-left lg:text-right">
-                        <p className="text-[11px] font-medium text-ql-ink-muted">
+                        <p className="text-[12px] font-medium text-ql-ink-muted">
                           {L('Estimated Liability', 'আনুমানিক প্রদেয় দায়')}
                         </p>
-                        <p className="ql-mono text-sm font-bold text-ql-ink">
+                        <p className="ql-num text-sm font-bold text-ql-ink">
                           {formatPoisha(BigInt(evt.estimatedLiabilityPoisha), {
                             locale,
                             showSymbol: true,
@@ -738,19 +744,19 @@ export default function ComplianceCalendarPage() {
                         {evt.category === 'VAT_91' ? (
                           <Link
                             to="/app/reports?report=VAT_RETURN_DRAFT"
-                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
                           >
-                            <FileCheck2 size={13} />
-                            <span>{L('Open Mushak 9.1 Studio', 'মূসক ৯.১ স্টুডিও খুলুন')}</span>
+                            <FileCheck2 size={13} aria-hidden />
+                            <span>{L('Open Mushak 9.1 Return', 'মূসক ৯.১ রিটার্ন খুলুন')}</span>
                           </Link>
                         ) : null}
 
                         {evt.category === 'VDS_DEPOSIT' || evt.category === 'TDS_MONTHLY' ? (
                           <Link
                             to="/app/treasury"
-                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
                           >
-                            <Building2 size={13} />
+                            <Building2 size={13} aria-hidden />
                             <span>{L('Assemble A-Challan', 'এ-চালান তৈরি করুন')}</span>
                           </Link>
                         ) : null}
@@ -758,9 +764,9 @@ export default function ComplianceCalendarPage() {
                         {evt.category === 'TDS_177' ? (
                           <Link
                             to="/app/reports?report=SECTION_177_RETURN"
-                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
                           >
-                            <Scale size={13} />
+                            <Scale size={13} aria-hidden />
                             <span>{L('Open Sec 177 Return', 'ধারা ১৭৭ রিটার্ন খুলুন')}</span>
                           </Link>
                         ) : null}
@@ -768,9 +774,9 @@ export default function ComplianceCalendarPage() {
                         {evt.category === 'AIT_Q' ? (
                           <Link
                             to="/app/reports?report=QUARTERLY_TAX_RETURN"
-                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
                           >
-                            <CalendarDays size={13} />
+                            <CalendarDays size={13} aria-hidden />
                             <span>{L('Open Quarterly Return', 'ত্রৈমাসিক রিটার্ন খুলুন')}</span>
                           </Link>
                         ) : null}
@@ -778,25 +784,25 @@ export default function ComplianceCalendarPage() {
                         {evt.category === 'ANNUAL_TAX' ? (
                           <Link
                             to="/app/reports?report=CORPORATE_TAX"
-                            className="flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border px-2.5 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
                           >
-                            <Scale size={13} />
+                            <Scale size={13} aria-hidden />
                             <span>{L('Open Corporate Tax s.163', 'কর্পোরেট কর ধারা ১৬৩')}</span>
                           </Link>
                         ) : null}
 
                         {evt.status === 'FILED' ? (
-                          <div className="flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-                            <CheckCircle2 size={12} />
-                            <span className="font-semibold">ACK #{evt.filingReference}</span>
+                          <div className="flex min-h-9 items-center gap-1 rounded border border-ql-success/35 bg-ql-success-soft px-2.5 py-1 text-[12px] text-ql-ink">
+                            <CheckCircle2 size={12} className="text-ql-success" aria-hidden />
+                            <span className="font-mono font-semibold">ACK #{evt.filingReference}</span>
                           </div>
                         ) : (
                           <button
                             type="button"
                             onClick={() => openFilingModal(evt)}
-                            className="flex h-8 items-center gap-1.5 rounded-ql-control bg-ql-brand px-3 text-[12px] font-medium text-white shadow-sm hover:opacity-90"
+                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control bg-ql-brand px-3 text-[12px] font-medium text-ql-brand-ink shadow-sm hover:opacity-90"
                           >
-                            <Lock size={13} />
+                            <Lock size={13} aria-hidden />
                             <span>{L('Record NBR ACK # & Lock Period', 'এনবিআর রিসিট নথিভুক্ত ও লক')}</span>
                           </button>
                         )}
@@ -812,118 +818,118 @@ export default function ComplianceCalendarPage() {
         /* ======================== VIEW 2: INTERACTIVE CALENDAR MATRIX ======================== */
         <div className="overflow-hidden rounded-ql border border-ql-border bg-ql-surface shadow-sm">
           {/* Matrix Header Navigation */}
-          <div className="flex items-center justify-between border-b border-ql-border bg-ql-surface-muted/60 px-4 py-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted/60 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-base font-bold text-ql-ink">
                 {L(matrixMonthLabelEn, matrixMonthLabelBn)}
               </h2>
-              <span className="ql-badge ql-badge-neutral text-[11px]">
+              <span className="ql-badge ql-badge-neutral text-[12px]">
                 {L('Friday & Saturday: Bangladesh Statutory Weekend', 'শুক্রবার ও শনিবার: সাপ্তাহিক সংবিধিবদ্ধ ছুটি')}
               </span>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setMatrixDate(new Date(Date.UTC(matrixYear, matrixMonth - 1, 1)))}
-                className="grid h-8 w-8 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink hover:bg-ql-surface-muted"
-                aria-label="Previous month"
+                className="grid h-9 w-9 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink hover:bg-ql-surface-muted"
+                aria-label={L('Previous month', 'পূর্ববর্তী মাস')}
               >
-                <ChevronLeft size={16} />
+                <ChevronLeft size={16} aria-hidden />
               </button>
               <button
                 type="button"
                 onClick={() => setMatrixDate(new Date('2026-11-01T00:00:00Z'))}
-                className="rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                className="min-h-9 rounded-ql-control border border-ql-border bg-ql-surface px-3 py-1 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
               >
                 {L('Today', 'আজ')}
               </button>
               <button
                 type="button"
                 onClick={() => setMatrixDate(new Date(Date.UTC(matrixYear, matrixMonth + 1, 1)))}
-                className="grid h-8 w-8 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink hover:bg-ql-surface-muted"
-                aria-label="Next month"
+                className="grid h-9 w-9 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink hover:bg-ql-surface-muted"
+                aria-label={L('Next month', 'পরবর্তী মাস')}
               >
-                <ChevronRight size={16} />
+                <ChevronRight size={16} aria-hidden />
               </button>
             </div>
           </div>
 
-          {/* Day of Week Headers */}
-          <div className="grid grid-cols-7 border-b border-ql-border bg-ql-surface-muted/40 text-center text-[12px] font-bold text-ql-ink-muted">
-            <div className="py-2">{L('Sun', 'রবি')}</div>
-            <div className="py-2">{L('Mon', 'সোম')}</div>
-            <div className="py-2">{L('Tue', 'মঙ্গল')}</div>
-            <div className="py-2">{L('Wed', 'বুধ')}</div>
-            <div className="py-2">{L('Thu', 'বৃহ')}</div>
-            <div className="py-2 bg-amber-50/50 text-amber-900 dark:bg-amber-950/20 dark:text-amber-300">
-              {L('Fri (Weekend)', 'শুক্র (সাপ্তাহিক ছুটি)')}
-            </div>
-            <div className="py-2 bg-amber-50/50 text-amber-900 dark:bg-amber-950/20 dark:text-amber-300">
-              {L('Sat (Weekend)', 'শনি (সাপ্তাহিক ছুটি)')}
-            </div>
-          </div>
-
-          {/* Matrix Cells */}
-          <div className="grid grid-cols-7 divide-x divide-y divide-ql-border bg-ql-surface">
-            {daysInMatrixMonth.map((cell) => {
-              const isToday = cell.dateIso === new Date().toISOString().slice(0, 10);
-              return (
-                <div
-                  key={cell.dateIso}
-                  className={`min-h-[105px] p-1.5 transition-colors ${
-                    cell.isCurrentMonth ? 'bg-ql-surface' : 'bg-ql-surface-muted/20 text-ql-ink-subtle'
-                  } ${cell.isWeekend ? 'bg-amber-50/15 dark:bg-amber-950/10' : ''}`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`grid h-6 w-6 place-items-center rounded-full text-[12px] font-semibold ${
-                        isToday
-                          ? 'bg-ql-brand text-white font-bold'
-                          : cell.isCurrentMonth
-                            ? 'text-ql-ink'
-                            : 'text-ql-ink-subtle'
-                      }`}
-                    >
-                      {cell.dayNumber}
-                    </span>
-
-                    {cell.holiday ? (
-                      <span
-                        className="truncate rounded bg-rose-100 px-1 py-0.5 text-[9px] font-bold text-rose-800 dark:bg-rose-950/80 dark:text-rose-300"
-                        title={L(cell.holiday.nameEn, cell.holiday.nameBn)}
-                      >
-                        {L(cell.holiday.nameEn, cell.holiday.nameBn).slice(0, 14)}…
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {/* Obligations on this day */}
-                  <div className="mt-1 space-y-1">
-                    {cell.events.map((evt) => (
-                      <button
-                        key={evt.id}
-                        type="button"
-                        onClick={() => openFilingModal(evt)}
-                        className={`w-full truncate rounded border px-1.5 py-0.5 text-left text-[11px] font-medium transition-all hover:scale-[1.02] ${
-                          evt.status === 'FILED'
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            : evt.daysRemaining < 0
-                              ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 font-bold'
-                              : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
-                        }`}
-                        title={`${evt.titleEn} - Due ${evt.adjustedDeadline}`}
-                      >
-                        <span className="mr-1 font-bold">
-                          {evt.category === 'VAT_91' ? '9.1' : evt.category === 'VDS_DEPOSIT' ? 'VDS' : 'TDS'}
-                        </span>
-                        <span>{evt.titleEn.split('(')[0]?.trim()}</span>
-                      </button>
-                    ))}
-                  </div>
+          <div className="overflow-x-auto">
+            <div className="min-w-[700px]">
+              {/* Day of Week Headers */}
+              <div className="grid grid-cols-7 border-b border-ql-border bg-ql-surface-muted/40 text-center text-[12px] font-bold text-ql-ink-muted">
+                <div className="py-2">{L('Sun', 'রবি')}</div>
+                <div className="py-2">{L('Mon', 'সোম')}</div>
+                <div className="py-2">{L('Tue', 'মঙ্গল')}</div>
+                <div className="py-2">{L('Wed', 'বুধ')}</div>
+                <div className="py-2">{L('Thu', 'বৃহ')}</div>
+                <div className="bg-ql-warning-soft py-2 text-ql-ink">
+                  {L('Fri (Weekend)', 'শুক্র (সাপ্তাহিক ছুটি)')}
                 </div>
-              );
-            })}
+                <div className="bg-ql-warning-soft py-2 text-ql-ink">
+                  {L('Sat (Weekend)', 'শনি (সাপ্তাহিক ছুটি)')}
+                </div>
+              </div>
+
+              {/* Matrix Cells */}
+              <div className="grid grid-cols-7 divide-x divide-y divide-ql-border bg-ql-surface">
+                {daysInMatrixMonth.map((cell) => {
+                  const isToday = cell.dateIso === new Date().toISOString().slice(0, 10);
+                  return (
+                    <div
+                      key={cell.dateIso}
+                      className={`min-h-[112px] p-1.5 transition-colors ${
+                        cell.isCurrentMonth ? 'bg-ql-surface' : 'bg-ql-surface-muted/30 text-ql-ink-subtle'
+                      } ${cell.isWeekend ? 'bg-ql-warning-soft/35' : ''}`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span
+                          className={`ql-num grid h-6 w-6 place-items-center rounded-full text-[12px] font-semibold ${
+                            isToday
+                              ? 'bg-ql-brand font-bold text-ql-brand-ink'
+                              : cell.isCurrentMonth
+                                ? 'text-ql-ink'
+                                : 'text-ql-ink-subtle'
+                          }`}
+                        >
+                          {cell.dayNumber}
+                        </span>
+
+                        {cell.holiday ? (
+                          <span className="rounded bg-ql-danger-soft px-1.5 py-0.5 text-[12px] font-semibold leading-tight text-ql-danger">
+                            {L(cell.holiday.nameEn, cell.holiday.nameBn)}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {/* Obligations on this day */}
+                      <div className="mt-1 space-y-1">
+                        {cell.events.map((evt) => (
+                          <button
+                            key={evt.id}
+                            type="button"
+                            onClick={() => openFilingModal(evt)}
+                            className={`w-full rounded border px-1.5 py-1 text-left text-[12px] font-medium leading-snug text-ql-ink transition-colors hover:border-ql-brand ${
+                              evt.status === 'FILED'
+                                ? 'border-ql-success/35 bg-ql-success-soft'
+                                : evt.daysRemaining < 0
+                                  ? 'border-ql-danger/35 bg-ql-danger-soft font-bold'
+                                  : 'border-ql-info/35 bg-ql-info-soft'
+                            }`}
+                          >
+                            <span className="mr-1 font-bold">
+                              {evt.category === 'VAT_91' ? '9.1' : evt.category === 'VDS_DEPOSIT' ? 'VDS' : 'TDS'}
+                            </span>
+                            <span>{L(evt.titleEn, evt.titleBn).split('(')[0]?.trim()}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -942,18 +948,18 @@ export default function ComplianceCalendarPage() {
           <div className="space-y-4 pt-2">
             {/* Obligation Summary Banner */}
             <div className="rounded-ql border border-ql-border bg-ql-surface-muted/50 p-3 text-[13px]">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-ql-ink">{filingModalEvent.titleEn}</span>
-                <span className="ql-badge ql-badge-brand text-[10px]">{humanizeEnumLabel(filingModalEvent.category, locale)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-ql-ink">{L(filingModalEvent.titleEn, filingModalEvent.titleBn)}</span>
+                <span className="ql-badge ql-badge-brand text-[12px]">{humanizeEnumLabel(filingModalEvent.category, locale)}</span>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2 text-[12px] text-ql-ink-muted">
                 <div>
                   <span>{L('Adjusted Deadline:', 'সমন্বিত সময়সীমা:')}</span>{' '}
-                  <strong className="text-ql-ink">{filingModalEvent.adjustedDeadline}</strong>
+                  <strong className="ql-num text-ql-ink">{filingModalEvent.adjustedDeadline}</strong>
                 </div>
                 <div>
                   <span>{L('Estimated Liability:', 'আনুমানিক দায়:')}</span>{' '}
-                  <strong className="ql-mono text-ql-ink">
+                  <strong className="ql-num text-ql-ink">
                     {formatPoisha(BigInt(filingModalEvent.estimatedLiabilityPoisha), {
                       locale,
                       showSymbol: true,
@@ -963,7 +969,7 @@ export default function ComplianceCalendarPage() {
                 </div>
               </div>
               {filingModalEvent.shiftCallout ? (
-                <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+                <p className="mt-1.5 text-[12px] text-ql-warning">
                   {filingModalEvent.shiftCallout}
                 </p>
               ) : null}
@@ -971,22 +977,22 @@ export default function ComplianceCalendarPage() {
 
             {/* Input: NBR ACK Number */}
             <div className="space-y-1">
-              <label className="block text-[12px] font-semibold text-ql-ink">
+              <label htmlFor="compliance-ack-ref" className="block text-[12px] font-semibold text-ql-ink">
                 {L('NBR Acknowledgement / Filing Reference *', 'এনবিআর প্রাপ্তি স্বীকার / দাখিল রেফারেন্স নম্বর *')}
               </label>
               <input
+                id="compliance-ack-ref"
                 type="text"
                 value={filingAckRef}
                 onChange={(e) => setFilingAckRef(e.target.value)}
                 placeholder="e.g. NBR-ACK-2026-11-0984"
-                className="h-9 w-full rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] text-ql-ink focus:border-ql-brand focus:outline-none"
-                autoFocus
+                className="min-h-11 w-full rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] text-ql-ink focus-visible:border-ql-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
               />
             </div>
 
             {/* Checkbox: Lock Accounting Period */}
             {filingModalEvent.periodId ? (
-              <label className="flex items-start gap-2.5 rounded border border-ql-border p-3 text-[12px] text-ql-ink hover:bg-ql-surface-muted/40 cursor-pointer">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded border border-ql-border p-3 text-[12px] text-ql-ink hover:bg-ql-surface-muted/40">
                 <input
                   type="checkbox"
                   checked={filingLockPeriod}
@@ -997,7 +1003,7 @@ export default function ComplianceCalendarPage() {
                   <span className="font-semibold text-ql-ink">
                     {L('Lock accounting period upon filing confirmation', 'দাখিল সাপেক্ষে হিসাবকাল লক করুন')}
                   </span>
-                  <p className="text-[11px] text-ql-ink-muted">
+                  <p className="text-[12px] text-ql-ink-muted">
                     {L(
                       'Closes the accounting period after filing to preserve audit-ready financial records under VAT Act Section 64.',
                       'ভ্যাট আইন ধারা ৬৪ অনুযায়ী অডিট-প্রস্তুত আর্থিক রেকর্ড সংরক্ষণে দাখিলের পর হিসাবকাল বন্ধ রাখা হবে।',
@@ -1009,15 +1015,16 @@ export default function ComplianceCalendarPage() {
 
             {/* Input: Remarks / Notes */}
             <div className="space-y-1">
-              <label className="block text-[12px] font-medium text-ql-ink-muted">
+              <label htmlFor="compliance-notes" className="block text-[12px] font-medium text-ql-ink-muted">
                 {L('Notes / Remarks (Optional)', 'মন্তব্য (ঐচ্ছিক)')}
               </label>
               <textarea
+                id="compliance-notes"
                 value={filingNotes}
                 onChange={(e) => setFilingNotes(e.target.value)}
                 placeholder={L('Any filing notes or treasury deposit details…', 'দাখিল বা ট্রেজারি চালান সংক্রান্ত বিবরণ…')}
                 rows={2}
-                className="w-full rounded-ql-control border border-ql-border bg-ql-surface p-2.5 text-[12px] text-ql-ink focus:border-ql-brand focus:outline-none"
+                className="w-full rounded-ql-control border border-ql-border bg-ql-surface p-2.5 text-[12px] text-ql-ink focus-visible:border-ql-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
               />
             </div>
 
@@ -1026,7 +1033,7 @@ export default function ComplianceCalendarPage() {
               <button
                 type="button"
                 onClick={() => setFilingModalEvent(null)}
-                className="h-9 rounded-ql-control border border-ql-border px-3 text-[13px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                className="min-h-11 rounded-ql-control border border-ql-border px-4 text-[13px] font-medium text-ql-ink hover:bg-ql-surface-muted"
               >
                 {L('Cancel', 'বাতিল')}
               </button>
@@ -1034,9 +1041,9 @@ export default function ComplianceCalendarPage() {
                 type="button"
                 onClick={handleConfirmFiling}
                 disabled={filingSubmitting || !filingAckRef.trim()}
-                className="flex h-9 items-center gap-1.5 rounded-ql-control bg-ql-brand px-4 text-[13px] font-medium text-white shadow-sm hover:opacity-90 disabled:opacity-50"
+                className="flex min-h-11 items-center gap-1.5 rounded-ql-control bg-ql-brand px-4 text-[13px] font-medium text-ql-brand-ink shadow-sm hover:opacity-90 disabled:opacity-50"
               >
-                {filingSubmitting ? <RefreshCw size={13} className="animate-spin" /> : <Lock size={13} />}
+                {filingSubmitting ? <RefreshCw size={13} className="animate-spin" aria-hidden /> : <Lock size={13} aria-hidden />}
                 <span>{L('Confirm & Lock', 'নিশ্চিত ও লক করুন')}</span>
               </button>
             </div>

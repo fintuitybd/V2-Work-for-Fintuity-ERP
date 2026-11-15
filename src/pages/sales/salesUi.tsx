@@ -117,11 +117,11 @@ export function TaxStateChip({ state, locale = 'en-BD' }: { state: string | null
 
 export function SectionCard({
   title,
-  kicker,
   children,
   action,
 }: {
   title: string;
+  /** @deprecated Eyebrow kickers are omitted under Operate-mode craft rules. */
   kicker?: string;
   children: ReactNode;
   action?: ReactNode;
@@ -130,8 +130,7 @@ export function SectionCard({
     <section className="ql-card p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          {kicker ? <p className="ql-kicker">{kicker}</p> : null}
-          <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-ink-900">{title}</h2>
+          <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-ql-ink">{title}</h2>
         </div>
         {action}
       </div>
@@ -142,9 +141,9 @@ export function SectionCard({
 
 export function EmptyState({ title, hint }: { title: string; hint: string }) {
   return (
-    <div className="rounded-xl border border-dashed border-line bg-surface-2/40 px-4 py-8 text-center">
-      <p className="text-[14px] font-semibold text-ink-800">{title}</p>
-      <p className="mx-auto mt-1 max-w-lg text-[12px] leading-relaxed text-ink-500">{hint}</p>
+    <div className="rounded-ql-card border border-dashed border-ql-border bg-ql-surface-muted px-4 py-8 text-center">
+      <p className="text-[14px] font-semibold text-ql-ink">{title}</p>
+      <p className="mx-auto mt-1 max-w-lg text-[12.5px] leading-relaxed text-ql-ink-muted">{hint}</p>
     </div>
   );
 }

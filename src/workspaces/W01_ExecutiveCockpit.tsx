@@ -1,4 +1,4 @@
-// Fintuity Accounting Suite — W01 Executive & CFO cockpit.
+// Fintuity Accounting Suite — W01 Executive & CFO overview.
 //
 // The board-level landing screen, deliberately reduced to four financial KPI cards and one action
 // inbox, with the composer, money-flow Sankey and 13-week stress lab tucked behind collapsible tabs.
@@ -21,6 +21,7 @@ import {
   FileText,
   Landmark,
   Package,
+  PenLine,
   Percent,
   ReceiptText,
   RotateCcw,
@@ -28,7 +29,6 @@ import {
   ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
-  Sparkles,
   TrendingDown,
   TriangleAlert,
   Wallet,
@@ -54,38 +54,34 @@ const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 type CockpitPanel = 'COMPOSE' | 'FLOW' | 'FORECAST';
 type KpiTone = 'emerald' | 'gold' | 'rose' | 'sky';
 
-const KPI_TONES: Record<KpiTone, { icon: string; bar: string; chip: string; glow: string }> = {
+const KPI_TONES: Record<KpiTone, { icon: string; chip: string; dot: string }> = {
   emerald: {
-    icon: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/15',
-    bar: 'from-emerald-500 via-emerald-400/50 to-transparent',
+    icon: 'bg-ql-success-soft text-ql-success border border-ql-success/20',
     chip: 'ql-badge-success',
-    glow: 'bg-emerald-500',
+    dot: 'bg-ql-success',
   },
   gold: {
-    icon: 'bg-gold-50 text-gold-600 dark:bg-gold-500/10 dark:text-gold-300 ring-1 ring-inset ring-gold-500/15',
-    bar: 'from-gold-500 via-gold-400/50 to-transparent',
+    icon: 'bg-ql-warning-soft text-ql-warning border border-ql-warning/20',
     chip: 'ql-badge-warn',
-    glow: 'bg-gold-500',
+    dot: 'bg-ql-warning',
   },
   rose: {
-    icon: 'bg-rose-500/10 text-rose-600 dark:text-rose-300 ring-1 ring-inset ring-rose-500/15',
-    bar: 'from-rose-500 via-rose-400/50 to-transparent',
+    icon: 'bg-ql-danger-soft text-ql-danger border border-ql-danger/20',
     chip: 'ql-badge-danger',
-    glow: 'bg-rose-500',
+    dot: 'bg-ql-danger',
   },
   sky: {
-    icon: 'bg-sky-500/10 text-sky-600 dark:text-sky-300 ring-1 ring-inset ring-sky-500/15',
-    bar: 'from-sky-500 via-sky-400/50 to-transparent',
+    icon: 'bg-ql-info-soft text-ql-info border border-ql-info/20',
     chip: 'ql-badge-neutral',
-    glow: 'bg-sky-500',
+    dot: 'bg-ql-info',
   },
 };
 
 const INBOX_TONES: Record<KpiTone, string> = {
-  emerald: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300',
-  gold: 'bg-gold-50 text-gold-600 dark:bg-gold-500/10 dark:text-gold-300',
-  rose: 'bg-rose-500/10 text-rose-600 dark:text-rose-300',
-  sky: 'bg-sky-500/10 text-sky-600 dark:text-sky-300',
+  emerald: 'bg-ql-success-soft text-ql-success',
+  gold: 'bg-ql-warning-soft text-ql-warning',
+  rose: 'bg-ql-danger-soft text-ql-danger',
+  sky: 'bg-ql-info-soft text-ql-info',
 };
 
 /** Allocate a BigInt total across weights; the last slice absorbs integer-division residue. */
@@ -667,7 +663,7 @@ export default function W01_ExecutiveCockpit() {
 
   const panelTabs: ReadonlyArray<{
     key: CockpitPanel;
-    icon: typeof Sparkles;
+    icon: typeof PenLine;
     title_en: string;
     title_bn: string;
     hint_en: string;
@@ -675,7 +671,7 @@ export default function W01_ExecutiveCockpit() {
   }> = [
     {
       key: 'COMPOSE',
-      icon: Sparkles,
+      icon: PenLine,
       title_en: 'Composer',
       title_bn: 'কম্পোজার',
       hint_en: 'Describe a transaction',
@@ -710,32 +706,26 @@ export default function W01_ExecutiveCockpit() {
 
   return (
     <div className="space-y-4">
-      {/* Masthead (Kimi Deep Architectural Navy + Teal) -------------------------------------- */}
+      {/* Masthead (Quiet Ledger Deep Navy + Teal) -------------------------------------- */}
       <section
         className="relative overflow-hidden rounded-[22px] border border-white/[0.1] shadow-[0_24px_60px_-20px_rgba(4,24,48,0.45)]"
         style={{
-          backgroundImage:
-            'radial-gradient(900px 480px at 6% -10%, rgba(0,190,169,0.28), transparent 60%), radial-gradient(720px 460px at 100% -6%, rgba(11,65,109,0.55), transparent 58%), linear-gradient(135deg, #082d58 0%, #062140 56%, #041830 100%)',
+          backgroundImage: 'linear-gradient(135deg, #082d58 0%, #062140 56%, #041830 100%)',
         }}
       >
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full bg-[#00bea9]/20 blur-[95px]"
-        />
-
         <div className="relative grid gap-6 p-6 sm:p-7 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center xl:gap-8">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
               <BrandMark size={36} glow={false} className="!rounded-xl ring-white/25" />
               <div className="min-w-0">
-                <p className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#22d3bf]">
-                  {L('Workspace 01 · Executive cockpit', 'ওয়ার্কস্পেস ০১ · নির্বাহী ককপিট')}
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#00bea9]" />
-                  <span className="font-bold normal-case tracking-[-0.01em] text-white/75">
+                <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#4DCFC3]">
+                  {L('Workspace 01 · Executive overview', 'ওয়ার্কস্পেস ০১ · নির্বাহী সংক্ষিপ্তসার')}
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#4DCFC3]" />
+                  <span className="font-medium text-white/80">
                     {tenant.fiscal_year_label}
                   </span>
                 </p>
-                <p className="mt-0.5 text-[12.5px] font-medium text-white/75">
+                <p className="mt-0.5 text-[13px] font-medium text-white/80">
                   {L(tenant.name_en, tenant.name_bn)}
                   <span className="mx-1.5 text-white/30">·</span>
                   {entityTypeLabel(tenant.entity_type, isBn)}
@@ -746,7 +736,7 @@ export default function W01_ExecutiveCockpit() {
             <h1 className="mt-4 font-display text-[30px] font-extrabold leading-[1.06] tracking-[-0.04em] text-white text-balance sm:text-[36px]">
               {L(`Good morning, ${firstName}.`, `শুভ সকাল, ${firstName}।`)}
             </h1>
-            <p className="mt-2.5 max-w-2xl text-[13.5px] font-medium leading-relaxed text-white/75">
+            <p className="mt-2.5 max-w-2xl text-[13.5px] font-medium leading-relaxed text-white/80">
               {L(
                 `${statements.period.label_en} management accounts are live from the posted ledger. The VAT template and filing deadline are not verified; the return remains an internal draft.`,
                 `${statements.period.label_bn} ব্যবস্থাপনা হিসাব পোস্টকৃত খতিয়ান থেকে লাইভ। ভ্যাট টেমপ্লেট ও দাখিলের সময়সীমা যাচাইকৃত নয়; রিটার্ন অভ্যন্তরীণ খসড়া হিসেবে থাকছে।`,
@@ -754,26 +744,26 @@ export default function W01_ExecutiveCockpit() {
             </p>
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11.5px] font-semibold text-white/85">
-                <CalendarClock size={12} className="text-[#22d3bf]" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/90">
+                <CalendarClock size={12} className="text-[#4DCFC3]" />
                 {L(statements.period.label_en, statements.period.label_bn)}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00bea9]/35 bg-[#00bea9]/15 px-3 py-1 text-[11.5px] font-bold text-[#22d3bf]">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00bea9]/35 bg-[#00bea9]/15 px-3 py-1 text-xs font-semibold text-[#4DCFC3]">
                 <ShieldCheck size={12} />
                 {auditChain.valid ? L('Audit chain intact', 'অডিট চেইন অটুট') : L('Audit chain review', 'অডিট চেইন পর্যালোচনা')}
               </span>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-bold ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
                   statements.balance_sheet.balanced
-                    ? 'border-[#00bea9]/35 bg-[#00bea9]/15 text-[#22d3bf]'
+                    ? 'border-[#00bea9]/35 bg-[#00bea9]/15 text-[#4DCFC3]'
                     : 'border-rose-400/35 bg-rose-400/15 text-rose-200'
                 }`}
               >
                 <Scale size={12} />
                 {statements.balance_sheet.balanced ? L('Books balanced', 'বই সুষম') : L('Books out', 'বই অসুষম')}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11.5px] font-semibold text-white/80">
-                <Building2 size={12} className="text-white/60" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/85">
+                <Building2 size={12} className="text-white/70" />
                 {entityTypeLabel(tenant.entity_type, isBn)}
               </span>
             </div>
@@ -782,42 +772,42 @@ export default function W01_ExecutiveCockpit() {
               <button
                 type="button"
                 onClick={() => navigate('W08')}
-                className="group inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[12.5px] font-extrabold text-[#082d58] shadow-sm transition hover:-translate-y-px hover:bg-[#f0fdfa]"
+                className="group inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#082d58] shadow-sm transition hover:bg-[#f0fdfa]"
               >
                 <ReceiptText size={14} />
                 {L('Board pack', 'বোর্ড প্যাক')}
-                <ArrowUpRight size={13} className="opacity-60 transition group-hover:opacity-100" />
+                <ArrowUpRight size={13} className="opacity-70 transition group-hover:opacity-100" />
               </button>
               <button
                 type="button"
                 onClick={() => navigate('W09')}
-                className="group inline-flex items-center gap-1.5 rounded-xl bg-white/[0.1] px-4 py-2 text-[12.5px] font-bold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
+                className="group inline-flex items-center gap-1.5 rounded-xl bg-white/[0.1] px-4 py-2 text-[13px] font-semibold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
               >
-                <ShieldCheck size={14} className="text-[#22d3bf]" />
+                <ShieldCheck size={14} className="text-[#4DCFC3]" />
                 {L('Close checklist', 'সমাপনী চেকলিস্ট')}
-                <ArrowUpRight size={13} className="text-white/60 transition group-hover:text-white" />
+                <ArrowUpRight size={13} className="text-white/70 transition group-hover:text-white" />
               </button>
-              <span className="ml-1 hidden items-center gap-1.5 text-[11.5px] font-medium text-white/55 sm:inline-flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#00bea9]" />
+              <span className="ml-1 hidden items-center gap-1.5 text-xs font-medium text-white/70 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4DCFC3]" />
                 {L('Live from the immutable ledger', 'অপরিবর্তনীয় খতিয়ান থেকে লাইভ')}
               </span>
             </div>
           </div>
 
           {/* VAT template review status */}
-          <aside className="relative rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-md">
+          <aside className="rounded-2xl border border-white/15 bg-white/[0.08] p-5">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#22d3bf]">
+              <p className="text-xs font-semibold text-[#4DCFC3]">
                 {L('VAT 9.1 · internal draft', 'ভ্যাট ৯.১ · অভ্যন্তরীণ খসড়া')}
               </p>
-              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-amber-200 ring-1 ring-inset ring-amber-400/35">
+              <span className="rounded-full bg-amber-400/20 px-2.5 py-0.5 text-xs font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/35">
                 {L('Review', 'পর্যালোচনা')}
               </span>
             </div>
             <p className="mt-3 font-display text-[21px] font-extrabold leading-none tracking-[-0.03em] text-white">
               {L('DRAFT — NOT FILED', 'খসড়া — দাখিল হয়নি')}
             </p>
-            <p className="mt-2 text-[12px] leading-relaxed text-white/70">
+            <p className="mt-2 text-xs leading-relaxed text-white/80">
               {L(
                 'The statutory template, line labels and filing deadline are not verified. Tax counsel must review the register mapping and GL proof before any external filing.',
                 'সংবিধিবদ্ধ টেমপ্লেট, লাইন লেবেল ও দাখিলের সময়সীমা যাচাইকৃত নয়। কোনো বাহ্যিক দাখিলের আগে কর পরামর্শককে রেজিস্টার ম্যাপিং ও জিএল প্রমাণ পর্যালোচনা করতে হবে।',
@@ -829,14 +819,14 @@ export default function W01_ExecutiveCockpit() {
               className="group mt-3.5 flex w-full items-center justify-between gap-2 rounded-xl bg-white/[0.1] px-3.5 py-2.5 text-left ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
             >
               <span className="min-w-0">
-                <span className="block text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/60">
+                <span className="block text-xs font-semibold text-white/75">
                   {L('Net tax payable', 'নিট কর প্রদেয়')}
                 </span>
                 <span className="font-money mt-0.5 block truncate text-[15px] font-extrabold text-white">
                   {money(taxPayable)}
                 </span>
               </span>
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#00bea9]/25 text-[#22d3bf] transition group-hover:bg-[#00bea9]/40 group-hover:text-white">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#00bea9]/25 text-[#4DCFC3] transition group-hover:bg-[#00bea9]/40 group-hover:text-white">
                 <ArrowUpRight size={14} />
               </span>
             </button>
@@ -929,29 +919,23 @@ export default function W01_ExecutiveCockpit() {
         </div>
 
         {/* Action Required Inbox */}
-        <aside className="ql-card relative flex flex-col overflow-hidden" aria-label={L('Action required inbox', 'করণীয় ইনবক্স')}>
-          <div
-            aria-hidden
-            className="pointer-events-none absolute -right-12 -top-16 h-40 w-40 rounded-full bg-gold-500/[0.07] blur-3xl"
-          />
-          <div className="relative flex flex-wrap items-start justify-between gap-2 border-b border-line/70 px-4 py-3.5">
+        <aside className="ql-card flex flex-col overflow-hidden" aria-label={L('Action required inbox', 'করণীয় ইনবক্স')}>
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-ql-border px-4 py-3.5">
             <div>
-              <p className="ql-kicker flex items-center gap-1.5">
-                <CircleAlert size={11} className="text-gold-500" />
-                {L('Action required inbox', 'করণীয় ইনবক্স')}
-              </p>
-              <h2 className="mt-1 text-[14px] font-semibold tracking-[-0.025em] text-ink-900">
+              <h2 className="flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-ql-ink">
+                <CircleAlert size={14} className="text-ql-warning" />
                 {L('What needs you today', 'আজ আপনার যা দরকার')}
               </h2>
+              <p className="mt-0.5 text-xs text-ql-ink-muted">{L('Action required inbox', 'করণীয় ইনবক্স')}</p>
             </div>
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[9px] font-semibold ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
                 totalActions > 0
-                  ? 'border-rose-500/20 bg-rose-500/[0.07] text-rose-600 dark:text-rose-300'
-                  : 'border-emerald-500/20 bg-emerald-500/[0.07] text-emerald-600 dark:text-emerald-300'
+                  ? 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'
+                  : 'border-ql-success/25 bg-ql-success-soft text-ql-success'
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${totalActions > 0 ? 'bg-rose-500' : 'bg-emerald-500'}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${totalActions > 0 ? 'bg-ql-danger' : 'bg-ql-success'}`} />
               {formatCount(totalActions, numeralScript)} {L('open', 'খোলা')}
             </span>
           </div>
@@ -966,43 +950,37 @@ export default function W01_ExecutiveCockpit() {
                   type="button"
                   onClick={() => navigate(item.target)}
                   aria-label={L(`Open ${item.label}`, `${item.label} খুলুন`)}
-                  className="group relative flex flex-col overflow-hidden rounded-xl border border-line/70 bg-surface-2/35 p-3 text-left transition duration-200 hover:-translate-y-px hover:border-line-strong hover:bg-surface hover:shadow-sm"
+                  className="group flex flex-col overflow-hidden rounded-xl border border-ql-border bg-ql-surface-muted/70 p-3 text-left transition duration-200 hover:border-ql-border-strong hover:bg-ql-surface hover:shadow-sm"
                 >
-                  <span
-                    aria-hidden
-                    className={`pointer-events-none absolute -right-6 -top-6 h-16 w-16 rounded-full opacity-[0.08] blur-xl ${
-                      clear ? 'bg-emerald-500' : KPI_TONES[item.tone].glow
-                    }`}
-                  />
                   <span className="flex items-center justify-between gap-2">
                     <span
                       className={`grid h-7 w-7 place-items-center rounded-[9px] ${
-                        clear ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : INBOX_TONES[item.tone]
+                        clear ? 'bg-ql-success-soft text-ql-success' : INBOX_TONES[item.tone]
                       }`}
                     >
-                      {clear ? <CheckCircle2 size={13} /> : <Icon size={13} />}
+                      {clear ? <CheckCircle2 size={14} /> : <Icon size={14} />}
                     </span>
                     <ArrowUpRight
-                      size={12}
-                      className="text-ink-300 transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-brand-bright"
+                      size={13}
+                      className="text-ql-ink-subtle transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-ql-brand"
                     />
                   </span>
                   <span className="mt-2.5 flex items-end gap-1.5">
                     <span
                       className={`font-money text-[23px] font-semibold leading-none tabular-nums ${
-                        clear ? 'text-ink-300' : 'text-ink-900'
+                        clear ? 'text-ql-ink-subtle' : 'text-ql-ink'
                       }`}
                     >
                       {formatCount(item.count, numeralScript)}
                     </span>
                     {!clear ? (
-                      <span className="mb-0.5 h-1 w-1 rounded-full bg-rose-400/80" aria-hidden />
+                      <span className="mb-0.5 h-1.5 w-1.5 rounded-full bg-ql-danger" aria-hidden />
                     ) : null}
                   </span>
-                  <span className="mt-1.5 block text-[9.5px] font-semibold leading-tight text-ink-700">
+                  <span className="mt-1.5 block text-xs font-semibold leading-tight text-ql-ink">
                     {item.label}
                   </span>
-                  <span className="mt-0.5 block truncate text-[8px] leading-snug text-ink-400">
+                  <span className="mt-0.5 block truncate text-xs leading-snug text-ql-ink-muted">
                     {clear ? L('All clear', 'সব পরিষ্কার') : item.hint}
                   </span>
                 </button>
@@ -1010,8 +988,8 @@ export default function W01_ExecutiveCockpit() {
             })}
           </div>
 
-          <p className="mt-auto flex items-center gap-1.5 border-t border-line/70 px-4 py-2.5 text-[8.5px] leading-relaxed text-ink-400">
-            <ShieldCheck size={9} className="shrink-0 text-emerald-500" />
+          <p className="mt-auto flex items-center gap-1.5 border-t border-ql-border px-4 py-2.5 text-xs leading-relaxed text-ql-ink-muted">
+            <ShieldCheck size={13} className="shrink-0 text-ql-success" />
             {L(
               'Every count is live from the immutable ledger — click a card to open its queue.',
               'প্রতিটি সংখ্যা অপরিবর্তনীয় খতিয়ান থেকে লাইভ — কিউ খুলতে কার্ডে ক্লিক করুন।',
@@ -1021,7 +999,7 @@ export default function W01_ExecutiveCockpit() {
       </div>
 
       {/* Composer · Sankey · forecast — one calm, collapsible tab at a time ------------------ */}
-      <section className="space-y-2.5" aria-label={L('Cockpit detail views', 'ককপিট বিস্তারিত দৃশ্য')}>
+      <section className="space-y-2.5" aria-label={L('Overview detail views', 'সংক্ষিপ্তসার বিস্তারিত দৃশ্য')}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="ql-seg !p-1" role="tablist" aria-label={L('Detail views', 'বিস্তারিত দৃশ্য')}>
             {panelTabs.map((tab) => {
@@ -1038,14 +1016,14 @@ export default function W01_ExecutiveCockpit() {
                   className="ql-seg-item"
                   data-active={active}
                 >
-                  <Icon size={12} />
+                  <Icon size={13} />
                   <span>{L(tab.title_en, tab.title_bn)}</span>
-                  <span className="hidden text-[8px] font-medium opacity-70 lg:inline">
+                  <span className="hidden text-xs font-medium opacity-75 lg:inline">
                     {L(tab.hint_en, tab.hint_bn)}
                   </span>
                   {active ? (
                     <ChevronDown
-                      size={10}
+                      size={12}
                       className={`transition-transform ${panelOpen ? 'rotate-180' : ''}`}
                     />
                   ) : null}
@@ -1053,7 +1031,7 @@ export default function W01_ExecutiveCockpit() {
               );
             })}
           </div>
-          <p className="text-[9px] text-ink-400">
+          <p className="text-xs text-ql-ink-muted">
             {panelOpen
               ? L('Click the active view to collapse it.', 'সংকুচিত করতে সক্রিয় দৃশ্যে ক্লিক করুন।')
               : L('Collapsed — pick a tab to reopen.', 'সংকুচিত — খুলতে ট্যাব বেছে নিন।')}
@@ -1077,14 +1055,11 @@ export default function W01_ExecutiveCockpit() {
                 <section className="ql-card overflow-hidden">
                   <div className="ql-card-header">
                     <div>
-                      <p className="ql-kicker flex items-center gap-1.5">
-                        <Activity size={11} className="text-brand-bright" />
-                        {L('Money-flow Sankey', 'অর্থপ্রবাহ সাঙ্কি')}
-                      </p>
-                      <h2 className="mt-0.5 text-[15px] font-semibold tracking-[-0.02em] text-ink-900">
-                        {L('Revenue → costs, tax and retained cash', 'আয় → ব্যয়, কর ও সঞ্চিত নগদ')}
+                      <h2 className="flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-ql-ink">
+                        <Activity size={15} className="text-ql-brand dark:text-ql-accent" />
+                        {L('Money-flow Sankey · Revenue to retained cash', 'অর্থপ্রবাহ সাঙ্কি · আয় থেকে সঞ্চিত নগদ')}
                       </h2>
-                      <p className="mt-1 text-[10.5px] text-ink-500">
+                      <p className="mt-1 text-xs text-ql-ink-muted">
                         {L(
                           'Cubic-Bézier ribbons · BigInt poisha · hover or focus a node to trace its exact flow',
                           'কিউবিক-বেজিয়ে রিবন · বিগইন্ট পয়সা · সঠিক প্রবাহ দেখতে নোডে হোভার বা ফোকাস করুন',
@@ -1093,15 +1068,15 @@ export default function W01_ExecutiveCockpit() {
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="ql-badge ql-badge-neutral">
-                        <CircleDollarSign size={10} />
+                        <CircleDollarSign size={12} />
                         {compactMoney(flow.revenue)} {L('inflow', 'আগমন')}
                       </span>
                       <span className="ql-badge ql-badge-warn">
-                        <Landmark size={10} />
+                        <Landmark size={12} />
                         {compactMoney(flow.treasuryTotal)} {L('treasury', 'কোষাগার')}
                       </span>
                       <span className="ql-badge ql-badge-success">
-                        <ShieldCheck size={10} />
+                        <ShieldCheck size={12} />
                         {L('Conserved to the poisha', 'পয়সা-নির্ভুল')}
                       </span>
                     </div>
@@ -1132,14 +1107,11 @@ export default function W01_ExecutiveCockpit() {
                 <section className="ql-card overflow-hidden">
                   <div className="ql-card-header">
                     <div>
-                      <p className="ql-kicker flex items-center gap-1.5">
-                        <Beaker size={11} className="text-gold-500" />
-                        {L('Liquidity lab · stress sandbox', 'তারল্য ল্যাব · স্ট্রেস স্যান্ডবক্স')}
-                      </p>
-                      <h2 className="mt-0.5 text-[15px] font-semibold tracking-[-0.02em] text-ink-900">
-                        {L('13-week CFO cash forecast', '১৩-সপ্তাহের সিএফও নগদ পূর্বাভাস')}
+                      <h2 className="flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-ql-ink">
+                        <Beaker size={15} className="text-ql-accent" />
+                        {L('13-week CFO cash forecast · stress sandbox', '১৩-সপ্তাহের সিএফও নগদ পূর্বাভাস')}
                       </h2>
-                      <p className="mt-1 text-[10.5px] text-ink-500">
+                      <p className="mt-1 text-xs text-ql-ink-muted">
                         {L(
                           'Move a slider — every week, the trough, the runway and the safety floor recalculate in BigInt poisha.',
                           'স্লাইডার সরান — প্রতিটি সপ্তাহ, সর্বনিম্ন বিন্দু, রানওয়ে ও নিরাপত্তা সীমা বিগইন্ট পয়সায় পুনর্গণনা হয়।',
@@ -1148,7 +1120,7 @@ export default function W01_ExecutiveCockpit() {
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="ql-badge ql-badge-neutral">
-                        <CalendarClock size={10} />
+                        <CalendarClock size={12} />
                         {L('13 weeks from', '১৩ সপ্তাহ শুরু')} {formatDate(TODAY, locale)}
                       </span>
                       <span
@@ -1156,11 +1128,11 @@ export default function W01_ExecutiveCockpit() {
                           belowFloorWeeks.length === 0
                             ? 'ql-badge-success'
                             : belowFloorWeeks.length <= 3
-                              ? 'ql-badge bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              ? 'ql-badge-warn'
                               : 'ql-badge-danger'
                         }`}
                       >
-                        {belowFloorWeeks.length === 0 ? <ShieldCheck size={10} /> : <TriangleAlert size={10} />}
+                        {belowFloorWeeks.length === 0 ? <ShieldCheck size={12} /> : <TriangleAlert size={12} />}
                         {belowFloorWeeks.length === 0
                           ? L('Above safety floor', 'নিরাপত্তা সীমার উপরে')
                           : L(`${belowFloorWeeks.length} weeks below floor`, `${belowFloorWeeks.length} সপ্তাহ সীমার নিচে`)}
@@ -1185,50 +1157,50 @@ export default function W01_ExecutiveCockpit() {
                           label={L('Week 13 closing', 'সপ্তাহ ১৩ সমাপনী')}
                           value={money(closingCash)}
                           tone={closingCash < 0n ? 'rose' : closingCash < safetyFloor ? 'gold' : 'emerald'}
-                          icon={<Wallet size={11} />}
+                          icon={<Wallet size={13} />}
                           hint={cushion >= 0n ? `${compactMoney(cushion)} ${L('above floor', 'সীমার উপরে')}` : `${compactMoney(absBig(cushion))} ${L('below floor', 'সীমার নিচে')}`}
                         />
                         <ForecastMetric
                           label={L('Minimum trough', 'সর্বনিম্ন বিন্দু')}
                           value={money(trough.closing_poisha)}
                           tone={trough.closing_poisha < 0n ? 'rose' : trough.closing_poisha < safetyFloor ? 'gold' : 'emerald'}
-                          icon={<TrendingDown size={11} />}
+                          icon={<TrendingDown size={13} />}
                           hint={`${L('Week', 'সপ্তাহ')} ${formatCount(trough.week, numeralScript)}`}
                         />
                         <ForecastMetric
                           label={L('Runway to floor', 'সীমা পর্যন্ত রানওয়ে')}
                           value={runwayWeeks ? `${formatCount(runwayWeeks, numeralScript)} ${L('wks', 'সপ্তাহ')}` : `13+ ${L('wks', 'সপ্তাহ')}`}
                           tone={runwayWeeks ? 'rose' : 'emerald'}
-                          icon={<Clock3 size={11} />}
+                          icon={<Clock3 size={13} />}
                           hint={runwayWeeks ? L('before first breach', 'প্রথম লঙ্ঘনের আগে') : L('no breach in horizon', 'সময়সীমায় লঙ্ঘন নেই')}
                         />
                         <ForecastMetric
                           label={L('Negative weeks', 'ঋণাত্মক সপ্তাহ')}
                           value={`${formatCount(negativeWeeks.length, numeralScript)} / ${formatCount(HORIZON, numeralScript)}`}
                           tone={negativeWeeks.length ? 'rose' : 'emerald'}
-                          icon={negativeWeeks.length ? <TriangleAlert size={11} /> : <CheckCircle2 size={11} />}
+                          icon={negativeWeeks.length ? <TriangleAlert size={13} /> : <CheckCircle2 size={13} />}
                           hint={L('closing cash below zero', 'সমাপনী নগদ শূন্যের নিচে')}
                         />
                       </div>
                     </div>
 
-                    <aside className="border-t border-line/70 bg-surface-2/35 p-3.5 sm:p-4 xl:border-l xl:border-t-0">
+                    <aside className="border-t border-ql-border bg-ql-surface-muted p-3.5 sm:p-4 xl:border-l xl:border-t-0">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="ql-kicker flex items-center gap-1.5">
-                          <SlidersHorizontal size={11} className="text-gold-500" />
+                        <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
+                          <SlidersHorizontal size={13} className="text-ql-accent" />
                           {L('Stress levers', 'স্ট্রেস লিভার')}
-                        </p>
+                        </h3>
                         <button
                           type="button"
                           onClick={() => applyPreset('BASE')}
-                          className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[8.5px] font-semibold text-ink-500 transition hover:bg-ink-100/60 hover:text-ink-800 dark:hover:bg-white/[0.05]"
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-ql-ink-muted transition hover:bg-ql-surface hover:text-ql-ink"
                         >
-                          <RotateCcw size={9} />
+                          <RotateCcw size={12} />
                           {L('Reset', 'রিসেট')}
                         </button>
                       </div>
 
-                      <div className="mt-2 flex flex-wrap gap-1">
+                      <div className="mt-2 flex flex-wrap gap-1.5">
                         {(
                           [
                             { id: 'BASE', label: L('Base', 'ভিত্তি') },
@@ -1241,7 +1213,7 @@ export default function W01_ExecutiveCockpit() {
                             key={preset.id}
                             type="button"
                             onClick={() => applyPreset(preset.id)}
-                            className="rounded-full border border-line/70 bg-surface px-2 py-0.5 text-[8.5px] font-semibold text-ink-500 transition hover:border-line-strong hover:text-ink-800"
+                            className="rounded-full border border-ql-border bg-ql-surface px-2.5 py-0.5 text-xs font-medium text-ql-ink-muted transition hover:border-ql-border-strong hover:text-ql-ink"
                           >
                             {preset.label}
                           </button>
@@ -1254,11 +1226,11 @@ export default function W01_ExecutiveCockpit() {
                           return (
                             <label key={slider.id} className="block">
                               <span className="flex items-center justify-between gap-2">
-                                <span className="flex items-center gap-1.5 text-[10px] font-semibold text-ink-700">
-                                  <span className="text-ink-400">{slider.icon}</span>
+                                <span className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
+                                  <span className="text-ql-ink-muted">{slider.icon}</span>
                                   {slider.label}
                                 </span>
-                                <span className="font-mono text-[9.5px] font-semibold tabular-nums text-ink-800">
+                                <span className="font-mono text-xs font-semibold tabular-nums text-ql-ink">
                                   {formatCount(slider.value, numeralScript)}
                                   {slider.suffix}
                                 </span>
@@ -1274,28 +1246,28 @@ export default function W01_ExecutiveCockpit() {
                                 style={{ ['--ql-range-fill' as string]: fill } as CSSProperties}
                                 aria-label={slider.label}
                               />
-                              <span className="mt-0.5 block text-[8.5px] leading-snug text-ink-400">{slider.hint}</span>
+                              <span className="mt-0.5 block text-xs leading-snug text-ql-ink-muted">{slider.hint}</span>
                             </label>
                           );
                         })}
                       </div>
 
-                      <div className="mt-3 rounded-xl border border-line/70 bg-surface/60 px-2.5 py-2">
-                        <p className="flex items-center justify-between gap-2 text-[9px] font-semibold text-ink-600">
+                      <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface px-3 py-2">
+                        <p className="flex items-center justify-between gap-2 text-xs font-semibold text-ql-ink">
                           <span className="flex items-center gap-1.5">
-                            <ShieldCheck size={10} className="text-emerald-500" />
+                            <ShieldCheck size={13} className="text-ql-success" />
                             {L('Safety floor', 'নিরাপত্তা সীমা')}
                           </span>
-                          <span className="font-money tabular-nums text-ink-900">{money(safetyFloor)}</span>
+                          <span className="font-money tabular-nums text-ql-ink">{money(safetyFloor)}</span>
                         </p>
-                        <p className="mt-0.5 font-mono text-[8px] leading-relaxed text-ink-400">
+                        <p className="mt-0.5 font-mono text-xs leading-relaxed text-ql-ink-muted">
                           {L('5% maximum drawdown · 4-week opex floor', 'সর্বোচ্চ ৫% ড্রডাউন · ৪ সপ্তাহের পরিচালন সীমা')} ·{' '}
                           {compactMoney(opexFloor)}
                         </p>
                       </div>
 
-                      <p className="mt-2 flex items-start gap-1.5 text-[8.5px] leading-relaxed text-ink-400">
-                        <CircleAlert size={9} className="mt-0.5 shrink-0 text-ink-400" />
+                      <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
+                        <CircleAlert size={13} className="mt-0.5 shrink-0 text-ql-ink-muted" />
                         {L(
                           'Scenario only. Authoritative balances remain the immutable journal; sliders never write to the ledger.',
                           'শুধু দৃশ্যপট। প্রামাণিক ব্যালেন্স অপরিবর্তনীয় জার্নালেই থাকে; স্লাইডার কখনও খতিয়ানে লেখে না।',
@@ -1345,36 +1317,31 @@ function KpiCard({
     <button
       type="button"
       onClick={onClick}
-      className="ql-card ql-card-interactive group relative flex flex-col overflow-hidden p-4 text-left"
+      className="ql-card ql-card-interactive group flex flex-col overflow-hidden p-4 text-left"
     >
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute -right-10 -top-12 h-28 w-28 rounded-full opacity-[0.08] blur-2xl ${palette.glow}`}
-      />
-      <span className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r ${palette.bar}`} />
-      <span className="relative flex items-start justify-between gap-2">
+      <span className="flex items-start justify-between gap-2">
         <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-[11px] ${palette.icon}`}>
-          <Icon size={15} />
+          <Icon size={16} />
         </span>
         <span className={`ql-badge !py-1 ${palette.chip}`}>{chip}</span>
       </span>
-      <span className="relative mt-3.5 block text-[11px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+      <span className="mt-3.5 block text-xs font-semibold text-ql-ink-muted">
         {title}
       </span>
-      <span className="font-money relative mt-1.5 block font-display text-[26px] font-extrabold leading-none tracking-[-0.035em] text-ql-ink sm:text-[28px]">
+      <span className="font-money mt-1.5 block font-display text-[26px] font-extrabold leading-none tracking-[-0.035em] text-ql-ink sm:text-[28px]">
         {value}
       </span>
-      <span className="relative mt-2 block text-[12.5px] font-medium leading-relaxed text-ql-ink-muted">{caption}</span>
-      <span className="relative mt-auto flex items-end justify-between gap-2 pt-3">
-        <span className="min-w-0 text-[11.5px] leading-snug text-ql-ink-subtle">{detail}</span>
-        <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-bold text-ql-brand dark:text-ql-accent transition group-hover:text-ql-accent">
+      <span className="mt-2 block text-[13px] font-medium leading-relaxed text-ql-ink-muted">{caption}</span>
+      <span className="mt-auto flex items-end justify-between gap-2 pt-3">
+        <span className="min-w-0 text-xs leading-snug text-ql-ink-subtle">{detail}</span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-ql-brand transition group-hover:text-ql-accent">
           {cta}
-          <ArrowUpRight size={12} className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+          <ArrowUpRight size={13} className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
         </span>
       </span>
-      <span className="relative mt-2.5 flex items-center justify-between gap-2 border-t border-ql-border pt-2 text-[11px] font-medium text-ql-ink-muted">
+      <span className="mt-2.5 flex items-center justify-between gap-2 border-t border-ql-border pt-2 text-xs font-medium text-ql-ink-muted">
         <span className="truncate">{footer}</span>
-        <span className={`h-1.5 w-6 shrink-0 rounded-full ${palette.glow} opacity-75`} />
+        <span className={`h-1.5 w-6 shrink-0 rounded-full ${palette.dot} opacity-75`} />
       </span>
     </button>
   );
@@ -1395,18 +1362,18 @@ function ForecastMetric({
 }) {
   const color =
     tone === 'emerald'
-      ? 'text-emerald-700 dark:text-emerald-300'
+      ? 'text-ql-success'
       : tone === 'gold'
-        ? 'text-amber-700 dark:text-amber-300'
-        : 'text-rose-700 dark:text-rose-300';
+        ? 'text-ql-warning'
+        : 'text-ql-danger';
   return (
-    <div className="rounded-xl border border-line/60 bg-surface-2/40 px-2.5 py-2">
-      <p className="flex items-center gap-1 text-[8px] font-semibold uppercase tracking-[0.08em] text-ink-400">
+    <div className="rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-ql-ink-muted">
         <span className={color}>{icon}</span>
         {label}
       </p>
       <p className={`font-money mt-1 truncate text-[13px] font-semibold tabular-nums ${color}`}>{value}</p>
-      <p className="mt-0.5 truncate text-[8px] text-ink-400">{hint}</p>
+      <p className="mt-0.5 truncate text-xs text-ql-ink-subtle">{hint}</p>
     </div>
   );
 }
@@ -1436,12 +1403,12 @@ function ForecastChart({
   const [hover, setHover] = useState<number | null>(null);
   const width = 980;
   const height = 318;
-  const plotLeft = 62;
+  const plotLeft = 72;
   const plotRight = 18;
   const plotTop = 18;
-  const plotBottom = 202;
-  const barTop = 228;
-  const barBottom = 272;
+  const plotBottom = 200;
+  const barTop = 226;
+  const barBottom = 268;
   const plotWidth = width - plotLeft - plotRight;
   const plotHeight = plotBottom - plotTop;
   const step = plotWidth / Math.max(1, weeks.length);
@@ -1486,187 +1453,189 @@ function ForecastChart({
 
   return (
     <div className="relative">
-      <div className="relative overflow-hidden rounded-2xl border border-line/60 bg-surface-2/25">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/50 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-3 text-[8.5px] font-medium text-ink-400">
+      <div className="relative overflow-hidden rounded-2xl border border-ql-border bg-ql-surface-muted/40">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-3 py-2">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-ql-ink-muted">
             <span className="flex items-center gap-1.5">
-              <span className="h-1.5 w-4 rounded-full bg-indigo-500" /> {L2(locale, 'Closing cash', 'সমাপনী নগদ')}
+              <span className="h-1.5 w-4 rounded-full bg-ql-brand" /> {L2(locale, 'Closing cash', 'সমাপনী নগদ')}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-[2px] w-4 border-t border-dashed border-amber-500" /> {L2(locale, 'Safety floor', 'নিরাপত্তা সীমা')}
-              <span className="text-ink-300">· {compactMoney(safetyFloor)}</span>
+              <span className="h-[2px] w-4 border-t border-dashed border-ql-warning" /> {L2(locale, 'Safety floor', 'নিরাপত্তা সীমা')}
+              <span className="text-ql-ink-subtle">· {compactMoney(safetyFloor)}</span>
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-1.5 w-2 rounded-sm bg-indigo-500/70" /> {L2(locale, 'Inflow', 'আগমন')}
+              <span className="h-2 w-2 rounded-sm bg-ql-brand/75" /> {L2(locale, 'Inflow', 'আগমন')}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-1.5 w-2 rounded-sm bg-rose-500/70" /> {L2(locale, 'Outflow', 'বহির্গমন')}
+              <span className="h-2 w-2 rounded-sm bg-ql-danger/75" /> {L2(locale, 'Outflow', 'বহির্গমন')}
             </span>
           </div>
-          <span className="font-mono text-[8px] uppercase tracking-[0.1em] text-ink-400">
+          <span className="font-mono text-xs text-ql-ink-subtle">
             {L2(locale, 'Hover a week for the full bridge', 'পূর্ণ সেতু দেখতে সপ্তাহে হোভার করুন')}
           </span>
         </div>
 
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="h-auto w-full min-w-[640px]"
-          role="img"
-          aria-label={`13-week closing cash forecast. Minimum trough ${money(troughWeek?.closing_poisha ?? 0n)} in week ${troughWeek?.week ?? 1}. Safety floor ${money(safetyFloor)}.`}
-          onMouseLeave={() => setHover(null)}
-        >
-          <title>13-week cash forecast and stress test</title>
-          <defs>
-            <linearGradient id={`${uid}-fill`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.26" />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.015" />
-            </linearGradient>
-            <linearGradient id={`${uid}-line`} x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#6366f1" />
-              <stop offset="100%" stopColor="#a855f7" />
-            </linearGradient>
-          </defs>
+        <div className="overflow-x-auto">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            className="h-auto w-full min-w-[640px]"
+            role="img"
+            aria-label={`13-week closing cash forecast. Minimum trough ${money(troughWeek?.closing_poisha ?? 0n)} in week ${troughWeek?.week ?? 1}. Safety floor ${money(safetyFloor)}.`}
+            onMouseLeave={() => setHover(null)}
+          >
+            <title>13-week cash forecast and stress test</title>
+            <defs>
+              <linearGradient id={`${uid}-fill`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="rgb(var(--ql-brand))" stopOpacity="0.24" />
+                <stop offset="100%" stopColor="rgb(var(--ql-brand))" stopOpacity="0.02" />
+              </linearGradient>
+              <linearGradient id={`${uid}-line`} x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="rgb(var(--ql-brand))" />
+                <stop offset="100%" stopColor="rgb(var(--ql-accent))" />
+              </linearGradient>
+            </defs>
 
-          {/* grid */}
-          {ticks.map((tick, index) => {
-            const y = yFor(tick);
-            return (
-              <g key={`tick-${index}`}>
-                <line x1={plotLeft} y1={y} x2={width - plotRight} y2={y} stroke="rgb(var(--ql-border))" strokeWidth="0.6" strokeDasharray="1 6" />
-                <text x={plotLeft - 8} y={y + 3} textAnchor="end" fontFamily="ui-monospace, monospace" fontSize="8.2" fill="rgb(var(--ql-ink-subtle))">
-                  {compactMoney(tick)}
+            {/* grid */}
+            {ticks.map((tick, index) => {
+              const y = yFor(tick);
+              return (
+                <g key={`tick-${index}`}>
+                  <line x1={plotLeft} y1={y} x2={width - plotRight} y2={y} stroke="rgb(var(--ql-border))" strokeWidth="0.6" strokeDasharray="1 6" />
+                  <text x={plotLeft - 8} y={y + 4} textAnchor="end" fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif" fontSize="12" fill="rgb(var(--ql-ink-subtle))">
+                    {compactMoney(tick)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* below-floor bands */}
+            {weeks.map((week, index) =>
+              belowSet.has(week.week) ? (
+                <rect
+                  key={`band-${week.week}`}
+                  x={xFor(index) - step / 2}
+                  y={plotTop}
+                  width={step}
+                  height={plotBottom - plotTop}
+                  fill="rgb(var(--ql-danger))"
+                  opacity="0.06"
+                />
+              ) : null,
+            )}
+
+            {/* zero and safety lines */}
+            {min < 0n && max > 0n ? (
+              <line x1={plotLeft} y1={zeroY} x2={width - plotRight} y2={zeroY} stroke="rgb(var(--ql-border-strong))" strokeWidth="1" />
+            ) : null}
+            {floorVisible ? (
+              <>
+                <line x1={plotLeft} y1={floorY} x2={width - plotRight} y2={floorY} stroke="rgb(var(--ql-warning))" strokeWidth="1.2" strokeDasharray="4 4" opacity="0.85" />
+                <text x={width - plotRight - 2} y={floorY - 6} textAnchor="end" fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif" fontSize="12" fontWeight="600" fill="rgb(var(--ql-warning))">
+                  {L2(locale, 'SAFETY FLOOR', 'নিরাপত্তা সীমা')}
                 </text>
-              </g>
-            );
-          })}
+              </>
+            ) : null}
 
-          {/* below-floor bands */}
-          {weeks.map((week, index) =>
-            belowSet.has(week.week) ? (
+            {/* area + line */}
+            <motion.path d={area} fill={`url(#${uid}-fill)`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: motionTier === 'OFF' ? 0 : 0.5 }} />
+            <motion.path
+              d={line}
+              fill="none"
+              stroke={`url(#${uid}-line)`}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              initial={motionTier === 'OFF' ? false : { pathLength: 0 }}
+              animate={{ pathLength: 1, d: line }}
+              transition={{ duration: motionTier === 'OFF' ? 0 : 0.7, ease: EASE }}
+            />
+
+            {/* weekly dots and below-floor marks */}
+            {points.map((point, index) => {
+              const week = weeks[index];
+              const below = belowSet.has(week.week);
+              return (
+                <g key={`dot-${week.week}`}>
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r={hover === index ? 4.5 : below ? 3.5 : 2.5}
+                    fill={below ? 'rgb(var(--ql-danger))' : 'rgb(var(--ql-brand))'}
+                    stroke="rgb(var(--ql-surface))"
+                    strokeWidth="1.4"
+                    style={{ transition: 'r 150ms ease' }}
+                  />
+                  {week.week === troughWeek?.week ? (
+                    <circle cx={point.x} cy={point.y} r="7" fill="none" stroke={below ? 'rgb(var(--ql-danger))' : 'rgb(var(--ql-warning))'} strokeWidth="1.2" opacity="0.7" />
+                  ) : null}
+                </g>
+              );
+            })}
+
+            {/* hover guide */}
+            {hover !== null && points[hover] ? (
+              <g pointerEvents="none">
+                <line x1={points[hover].x} y1={plotTop} x2={points[hover].x} y2={barBottom + 8} stroke="rgb(var(--ql-ink-subtle))" strokeWidth="0.8" strokeDasharray="2 4" opacity="0.65" />
+                <circle cx={points[hover].x} cy={points[hover].y} r="5.5" fill="none" stroke="rgb(var(--ql-brand))" strokeWidth="1.5" />
+              </g>
+            ) : null}
+
+            {/* bars */}
+            {weeks.map((week, index) => {
+              const center = xFor(index);
+              const inflowHeight = barHeight(week.inflow_poisha);
+              const outflowHeight = barHeight(week.outflow_poisha);
+              return (
+                <g key={`bar-${week.week}`}>
+                  <motion.rect
+                    x={center - 8}
+                    width="7"
+                    rx="1.8"
+                    fill="rgb(var(--ql-brand))"
+                    fillOpacity="0.8"
+                    initial={false}
+                    animate={{ y: barBottom - inflowHeight, height: inflowHeight }}
+                    transition={{ duration: motionTier === 'OFF' ? 0 : 0.4, ease: EASE }}
+                  />
+                  <motion.rect
+                    x={center + 1}
+                    width="7"
+                    rx="1.8"
+                    fill="rgb(var(--ql-danger))"
+                    fillOpacity="0.6"
+                    initial={false}
+                    animate={{ y: barBottom - outflowHeight, height: outflowHeight }}
+                    transition={{ duration: motionTier === 'OFF' ? 0 : 0.4, ease: EASE }}
+                  />
+                  <text
+                    x={center}
+                    y={barBottom + 16}
+                    textAnchor="middle"
+                    fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif"
+                    fontSize="12"
+                    fill={belowSet.has(week.week) ? 'rgb(var(--ql-danger))' : 'rgb(var(--ql-ink-subtle))'}
+                    fontWeight={belowSet.has(week.week) ? '700' : '400'}
+                  >
+                    W{week.week}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* hover hit areas */}
+            {weeks.map((week, index) => (
               <rect
-                key={`band-${week.week}`}
+                key={`hit-${week.week}`}
                 x={xFor(index) - step / 2}
                 y={plotTop}
                 width={step}
-                height={plotBottom - plotTop}
-                fill="#f43f5e"
-                opacity="0.045"
+                height={barBottom - plotTop + 14}
+                fill="transparent"
+                onMouseEnter={() => setHover(index)}
+                style={{ cursor: 'pointer' }}
               />
-            ) : null,
-          )}
-
-          {/* zero and safety lines */}
-          {min < 0n && max > 0n ? (
-            <line x1={plotLeft} y1={zeroY} x2={width - plotRight} y2={zeroY} stroke="rgb(var(--ql-border-strong))" strokeWidth="1" />
-          ) : null}
-          {floorVisible ? (
-            <>
-              <line x1={plotLeft} y1={floorY} x2={width - plotRight} y2={floorY} stroke="#f59e0b" strokeWidth="1.2" strokeDasharray="4 4" opacity="0.8" />
-              <text x={width - plotRight - 2} y={floorY - 5} textAnchor="end" fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif" fontSize="7.8" fontWeight="600" fill="#b45309">
-                {L2(locale, 'SAFETY FLOOR', 'নিরাপত্তা সীমা')}
-              </text>
-            </>
-          ) : null}
-
-          {/* area + line */}
-          <motion.path d={area} fill={`url(#${uid}-fill)`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: motionTier === 'OFF' ? 0 : 0.5 }} />
-          <motion.path
-            d={line}
-            fill="none"
-            stroke={`url(#${uid}-line)`}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            initial={motionTier === 'OFF' ? false : { pathLength: 0 }}
-            animate={{ pathLength: 1, d: line }}
-            transition={{ duration: motionTier === 'OFF' ? 0 : 0.7, ease: EASE }}
-          />
-
-          {/* weekly dots and below-floor marks */}
-          {points.map((point, index) => {
-            const week = weeks[index];
-            const below = belowSet.has(week.week);
-            return (
-              <g key={`dot-${week.week}`}>
-                <circle
-                  cx={point.x}
-                  cy={point.y}
-                  r={hover === index ? 4 : below ? 3.1 : 2.2}
-                  fill={below ? '#f43f5e' : '#6366f1'}
-                  stroke="rgb(var(--ql-surface))"
-                  strokeWidth="1.4"
-                  style={{ transition: 'r 150ms ease' }}
-                />
-                {week.week === troughWeek?.week ? (
-                  <circle cx={point.x} cy={point.y} r="7" fill="none" stroke={below ? '#f43f5e' : '#f59e0b'} strokeWidth="1" opacity="0.55" />
-                ) : null}
-              </g>
-            );
-          })}
-
-          {/* hover guide */}
-          {hover !== null && points[hover] ? (
-            <g pointerEvents="none">
-              <line x1={points[hover].x} y1={plotTop} x2={points[hover].x} y2={barBottom + 8} stroke="rgb(var(--ql-ink-subtle))" strokeWidth="0.8" strokeDasharray="2 4" opacity="0.65" />
-              <circle cx={points[hover].x} cy={points[hover].y} r="5" fill="none" stroke="#6366f1" strokeWidth="1.4" />
-            </g>
-          ) : null}
-
-          {/* bars */}
-          {weeks.map((week, index) => {
-            const center = xFor(index);
-            const inflowHeight = barHeight(week.inflow_poisha);
-            const outflowHeight = barHeight(week.outflow_poisha);
-            return (
-              <g key={`bar-${week.week}`}>
-                <motion.rect
-                  x={center - 8}
-                  width="7"
-                  rx="1.8"
-                  fill="#6366f1"
-                  fillOpacity="0.8"
-                  initial={false}
-                  animate={{ y: barBottom - inflowHeight, height: inflowHeight }}
-                  transition={{ duration: motionTier === 'OFF' ? 0 : 0.4, ease: EASE }}
-                />
-                <motion.rect
-                  x={center + 1}
-                  width="7"
-                  rx="1.8"
-                  fill="#f43f5e"
-                  fillOpacity="0.55"
-                  initial={false}
-                  animate={{ y: barBottom - outflowHeight, height: outflowHeight }}
-                  transition={{ duration: motionTier === 'OFF' ? 0 : 0.4, ease: EASE }}
-                />
-                <text
-                  x={center}
-                  y={barBottom + 13}
-                  textAnchor="middle"
-                  fontFamily="ui-monospace, monospace"
-                  fontSize="7.4"
-                  fill={belowSet.has(week.week) ? '#f43f5e' : 'rgb(var(--ql-ink-subtle))'}
-                  fontWeight={belowSet.has(week.week) ? '700' : '400'}
-                >
-                  W{week.week}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* hover hit areas */}
-          {weeks.map((week, index) => (
-            <rect
-              key={`hit-${week.week}`}
-              x={xFor(index) - step / 2}
-              y={plotTop}
-              width={step}
-              height={barBottom - plotTop + 12}
-              fill="transparent"
-              onMouseEnter={() => setHover(index)}
-              style={{ cursor: 'pointer' }}
-            />
-          ))}
-        </svg>
+            ))}
+          </svg>
+        </div>
 
         {/* hover card */}
         <AnimatePresence>
@@ -1676,34 +1645,34 @@ function ForecastChart({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 2 }}
               transition={{ duration: 0.15 }}
-              className="pointer-events-none absolute right-3 top-12 w-[218px] rounded-xl border border-line bg-surface/95 p-2.5 shadow-panel backdrop-blur-md"
+              className="pointer-events-none absolute right-3 top-12 w-[230px] rounded-xl border border-ql-border bg-ql-surface p-3 shadow-ql-popover"
             >
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-ink-500">
+                <p className="text-xs font-semibold text-ql-ink-muted">
                   {L2(locale, 'Week', 'সপ্তাহ')} {active.week}
                 </p>
-                <p className="font-mono text-[8px] text-ink-400">{formatDate(active.week_start, locale)}</p>
+                <p className="font-mono text-xs text-ql-ink-subtle">{formatDate(active.week_start, locale)}</p>
               </div>
-              <p className={`font-money mt-1 text-[15px] font-semibold tabular-nums ${active.closing_poisha < 0n ? 'text-rose-600 dark:text-rose-400' : active.closing_poisha < safetyFloor ? 'text-amber-700 dark:text-amber-300' : 'text-ink-900'}`}>
+              <p className={`font-money mt-1 text-[15px] font-semibold tabular-nums ${active.closing_poisha < 0n ? 'text-ql-danger' : active.closing_poisha < safetyFloor ? 'text-ql-warning' : 'text-ql-ink'}`}>
                 {money(active.closing_poisha)}
               </p>
-              <div className="mt-1.5 space-y-0.5 border-t border-line/70 pt-1.5 text-[8.5px]">
-                <p className="flex justify-between gap-2 text-ink-500">
+              <div className="mt-1.5 space-y-0.5 border-t border-ql-border pt-1.5 text-xs">
+                <p className="flex justify-between gap-2 text-ql-ink-muted">
                   <span>{L2(locale, 'Inflow', 'আগমন')}</span>
-                  <span className="font-money tabular-nums text-ink-700">{money(active.inflow_poisha)}</span>
+                  <span className="font-money tabular-nums text-ql-ink">{money(active.inflow_poisha)}</span>
                 </p>
-                <p className="flex justify-between gap-2 text-ink-500">
+                <p className="flex justify-between gap-2 text-ql-ink-muted">
                   <span>{L2(locale, 'Outflow', 'বহির্গমন')}</span>
-                  <span className="font-money tabular-nums text-ink-700">{money(active.outflow_poisha)}</span>
+                  <span className="font-money tabular-nums text-ql-ink">{money(active.outflow_poisha)}</span>
                 </p>
-                <p className="flex justify-between gap-2 text-ink-500">
+                <p className="flex justify-between gap-2 text-ql-ink-muted">
                   <span>{L2(locale, 'Net', 'নিট')}</span>
-                  <span className={`font-money tabular-nums ${active.net_poisha < 0n ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                  <span className={`font-money tabular-nums ${active.net_poisha < 0n ? 'text-ql-danger' : 'text-ql-success'}`}>
                     {money(active.net_poisha, { sign: true })}
                   </span>
                 </p>
               </div>
-              <p className="mt-1 text-[7.5px] font-semibold uppercase tracking-[0.08em] text-ink-400">
+              <p className="mt-1 text-xs font-medium text-ql-ink-subtle">
                 {active.closing_poisha < safetyFloor
                   ? L2(locale, 'Below safety floor', 'নিরাপত্তা সীমার নিচে')
                   : L2(locale, 'Above safety floor', 'নিরাপত্তা সীমার উপরে')}

@@ -98,12 +98,12 @@ export default function LoginPage() {
         <div className="flex items-center justify-between gap-3">
           <Link
             to="/forgot-password"
-            className="text-[13px] font-semibold text-ql-brand underline-offset-2 hover:underline"
+            className="ql-link text-[13px] font-semibold"
           >
             {ui.L('Forgot password?', 'পাসওয়ার্ড ভুলে গেছেন?')}
           </Link>
           <span className="flex items-center gap-1 text-[12px] text-ql-ink-subtle">
-            <ShieldCheck size={13} /> {ui.L('Protected session', 'সুরক্ষিত সেশন')}
+            <ShieldCheck size={13} aria-hidden="true" /> {ui.L('Protected session', 'সুরক্ষিত সেশন')}
           </span>
         </div>
 
@@ -112,9 +112,9 @@ export default function LoginPage() {
           disabled={pending || auth.demoMode}
           className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]"
         >
-          {pending ? <Loader2 size={16} className="animate-spin" /> : null}
+          {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
           {ui.L('Sign in', 'সাইন ইন')}
-          {!pending ? <ArrowRight size={16} /> : null}
+          {!pending ? <ArrowRight size={16} aria-hidden="true" /> : null}
         </button>
       </form>
 

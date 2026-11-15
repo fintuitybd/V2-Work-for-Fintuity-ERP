@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
 import type { TaxCategory } from '../../core/types';
@@ -7,6 +7,7 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import type { SalesDocument, SalesDocumentType, SalesDraftInput } from '../../sales/api';
 import { salesApi } from '../../sales/api';
 import { setupApi } from '../../setup/api';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import {
@@ -493,7 +494,7 @@ export function InvoiceFormPanel({
     return () => window.clearTimeout(timer);
   }, [canAutosave, fingerprint, loading, savedFingerprint]);
 
-  useUnsavedChangesGuard(
+  const unsavedGuardDialog = useUnsavedChangesGuard(
     fingerprint !== savedFingerprint,
     L(
       'This draft has unsaved changes. Leave without saving them?',
@@ -591,14 +592,7 @@ export function InvoiceFormPanel({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="ql-kicker">
-            {isCredit
-              ? L('Mushak 6.7 concept', 'মূসক ৬.৭ ধারণা')
-              : activeDocType === 'SALES_QUOTATION' || activeDocType === 'PROFORMA_INVOICE'
-                ? L('Quote-to-cash pipeline', 'কোট-টু-ক্যাশ পাইপলাইন')
-                : L('Order-to-cash · Mushak 6.3', 'অর্ডার-টু-ক্যাশ · মূসক ৬.৩')}
-          </p>
-          <h2 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink-900">
+          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
             {initialDocument
               ? L('Edit draft', 'খসড়া সম্পাদনা')
               : isCredit
@@ -609,7 +603,7 @@ export function InvoiceFormPanel({
                     ? L('New proforma invoice', 'নতুন প্রোফর্মা চালান')
                     : L('New sales invoice', 'নতুন বিক্রয় চালান')}
           </h2>
-          <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-500">
+          <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
             {isCredit
               ? L(
                   'A credit note links directly to the original posted invoice. Enter only the returned quantity and the line value and Mushak 6.7 VAT adjustment follow automatically.',
@@ -622,7 +616,7 @@ export function InvoiceFormPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <div className="hidden items-center gap-1.5 text-[11.5px] text-ql-ink-muted sm:flex">
+          <div className="hidden items-center gap-1.5 text-[12px] text-ql-ink-muted sm:flex">
             <span className="ql-kbd">Alt+Enter</span>
             <span>{L('Add line', 'লাইন যোগ')}</span>
             <span className="mx-1">·</span>
@@ -637,7 +631,7 @@ export function InvoiceFormPanel({
             labels={{
               idle: L('No changes', 'কোনো পরিবর্তন নেই'),
               dirty: L('Unsaved changes', 'অসংরক্ষিত পরিবর্তন'),
-              saving: L('Saving draft…', 'খসড়া সংরক্ষণ হচ্ছে…'),
+              saving: L('Saving draft…', 'খসড়া সংরক্ষক্ষণ হচ্ছে…'),
               saved: L('Draft saved', 'খসড়া সংরক্ষিত'),
               error: L('Draft not saved', 'খসড়া সংরক্ষিত হয়নি'),
               incomplete: L('Complete the required fields to autosave', 'স্বয়ংক্রিয় সংরক্ষণের জন্য আবশ্যক ঘরগুলো পূরণ করুন'),
@@ -674,7 +668,7 @@ export function InvoiceFormPanel({
                 data-active={active}
                 className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${
                   active
-                    ? 'bg-ql-brand text-white shadow-xs'
+                    ? 'bg-ql-brand text-ql-brand-ink shadow-xs'
                     : 'text-ql-ink-soft hover:bg-ql-surface hover:text-ql-ink'
                 }`}
               >
@@ -687,14 +681,13 @@ export function InvoiceFormPanel({
 
       {/* 1-Click Sales Tax Scenario Pills */}
       {!isCredit ? (
-        <div className="ql-apple-card mt-4 p-3.5 sm:p-4" data-testid="sales-scenario-picker">
+        <div className="ql-card mt-4 p-3.5 sm:p-4" data-testid="sales-scenario-picker">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ql-brand">
-                <Sparkles size={13} />
+              <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-ql-accent">
                 {L('1-Click Bangladesh Sales VAT Scenario', 'এক ক্লিকে বিক্রয় ভ্যাট ধরন')}
               </p>
-              <p className="mt-0.5 text-[12.5px] text-ink-600">
+              <p className="mt-0.5 text-[12.5px] text-ql-ink-soft">
                 {L(
                   'Choose how this sale is taxed to apply the right VAT rate and preview corporate buyer VDS/AIT deductions — lines stay manually editable.',
                   'এই বিক্রয়ের কর ধরন নির্বাচন করলে সঠিক ভ্যাট হার ও কর্পোরেট ক্রেতার ভিডিএস/এআইটি প্রিভিউ দেখাবে—প্রতিটি লাইন পরে সম্পাদনাযোগ্য থাকবে।',
@@ -704,7 +697,7 @@ export function InvoiceFormPanel({
             {selectedScenario ? (
               <button
                 type="button"
-                className="ql-btn ql-btn-ghost min-h-8 px-2.5 text-[11.5px]"
+                className="ql-btn ql-btn-ghost min-h-10 px-3 text-[12px]"
                 onClick={() => {
                   setSelectedScenarioId(null);
                   setWithholdingPreviewForced(false);
@@ -732,7 +725,7 @@ export function InvoiceFormPanel({
                   className="ql-scenario-chip text-left"
                 >
                   <span className="font-semibold">{L(scenario.labelEn, scenario.labelBn)}</span>
-                  <span className="ml-1.5 text-[11px] opacity-75">
+                  <span className="ml-1.5 text-[12px] opacity-80">
                     · {L(scenario.badgeEn, scenario.badgeBn)}
                   </span>
                 </button>
@@ -742,7 +735,7 @@ export function InvoiceFormPanel({
 
           {selectedScenarioId === 'truncated_reduced' ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-medium text-ink-600">
+              <span className="text-[12px] font-medium text-ql-ink-soft">
                 {L('Reduced VAT rate:', 'হ্রাসকৃত ভ্যাট হার:')}
               </span>
               <div className="ql-pill-switch" role="tablist" aria-label={L('Reduced VAT rate', 'হ্রাসকৃত ভ্যাট হার')}>
@@ -777,12 +770,12 @@ export function InvoiceFormPanel({
           ) : null}
 
           {selectedScenario ? (
-            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface/80 px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-700">
+            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-soft">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-ink-900">
+                <span className="font-semibold text-ql-ink">
                   {L(selectedScenario.labelEn, selectedScenario.labelBn)}
                 </span>
-                <span className="ql-badge ql-badge-neutral text-[11px]">
+                <span className="ql-badge ql-badge-neutral text-[12px]">
                   {L(selectedScenario.statutoryRefEn, selectedScenario.statutoryRefBn)}
                 </span>
               </div>
@@ -795,20 +788,20 @@ export function InvoiceFormPanel({
       {isTaxPolicyError ? (
         <div
           role="alert"
-          className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-[13px] text-amber-900 dark:text-amber-200"
+          className="mt-4 rounded-xl border border-ql-warning/40 bg-ql-warning-soft p-4 text-[13px] text-ql-ink"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
-              <ShieldAlert className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" size={18} />
+              <ShieldAlert className="mt-0.5 shrink-0 text-ql-warning" size={18} />
               <div>
-                <p className="font-semibold text-amber-900 dark:text-amber-100">
+                <p className="font-semibold text-ql-ink">
                   {L(
                     'The Bangladesh statutory tax baseline (bd-2026-v1) is required before posting sales invoices.',
                     'বিক্রয় চালান পোস্ট করার আগে বাংলাদেশ সংবিধিবদ্ধ কর বেসলাইন (bd-2026-v1) অনুমোদন আবশ্যক।',
                   )}
                 </p>
                 {error && !error.includes('SALES_TAX_POLICY_NOT_APPROVED') ? (
-                  <p className="mt-1 text-[12px] opacity-90">{error}</p>
+                  <p className="mt-1 text-[12px] text-ql-ink-soft">{error}</p>
                 ) : null}
               </div>
             </div>
@@ -821,7 +814,7 @@ export function InvoiceFormPanel({
               <ShieldCheck size={15} />
               {adoptingTax
                 ? L('Adopting…', 'অনুমোদন হচ্ছে…')
-                : L('Adopt & Approve Tax Baseline (bd-2026-v1)', 'Adopt & Approve Tax Baseline (bd-2026-v1)')}
+                : L('Adopt & Approve Tax Baseline (bd-2026-v1)', 'কর বেসলাইন (bd-2026-v1) গ্রহণ ও অনুমোদন করুন')}
             </button>
           </div>
         </div>
@@ -843,7 +836,7 @@ export function InvoiceFormPanel({
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {isCredit ? (
               <label className="block xl:col-span-2">
-                <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Original posted invoice', 'মূল পোস্টকৃত চালান')} <span className="text-rose-500">*</span></span>
+                <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Original posted invoice', 'মূল পোস্টকৃত চালান')} <span className="text-ql-danger">*</span></span>
                 <select
                   id="invoice-original"
                   value={originalDocumentId}
@@ -869,35 +862,20 @@ export function InvoiceFormPanel({
               </label>
             ) : null}
             <div className="block xl:col-span-2">
-              <label htmlFor="invoice-party" className="mb-1.5 block text-[13px] font-semibold text-ink-700">
-                {L('Customer', 'গ্রাহক')} <span className="text-rose-500">*</span>
+              <label htmlFor="invoice-party" className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">
+                {L('Customer', 'গ্রাহক')} <span className="text-ql-danger">*</span>
               </label>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <select
-                  id="invoice-party"
-                  value={partyId}
-                  onChange={(event) => setPartyId(event.target.value)}
-                  disabled={isCredit}
-                  className={SALES_SELECT}
-                  aria-invalid={showErrors && fieldErrors.has('party') || undefined}
-                  aria-describedby={showErrors && fieldErrors.has('party') ? 'invoice-party-error' : undefined}
-                >
-                  <option value="">{L('Choose a customer', 'গ্রাহক নির্বাচন করুন')}</option>
-                  {customers.map((party) => (
-                    <option key={party.id} value={party.id}>{party.code} · {party.nameEn}</option>
-                  ))}
-                </select>
-                <EntityCombobox
-                  options={customerComboboxOptions}
-                  value={partyId}
-                  onChange={(nextId) => setPartyId(nextId)}
-                  disabled={isCredit}
-                  placeholder={L('Quick search BIN / code / name…', 'বিআইএন / কোড / নাম খুঁজুন…')}
-                  ariaLabel={L('Quick search customer', 'দ্রুত গ্রাহক অনুসন্ধান')}
-                />
-              </div>
+              <EntityCombobox
+                id="invoice-party"
+                options={customerComboboxOptions}
+                value={partyId}
+                onChange={(nextId) => setPartyId(nextId)}
+                disabled={isCredit}
+                placeholder={L('Search customer by BIN / code / name…', 'বিআইএন / কোড / নাম দিয়ে গ্রাহক খুঁজুন…')}
+                ariaLabel={L('Customer', 'গ্রাহক')}
+              />
               {selectedCustomer ? (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span className="ql-badge ql-badge-neutral font-mono">
                     BIN: {selectedCustomer.bin ?? L('Unregistered', 'অনিবন্ধিত')}
                   </span>
@@ -906,7 +884,7 @@ export function InvoiceFormPanel({
                       e-TIN: {selectedCustomer.tin}
                     </span>
                   ) : null}
-                  <span className="ql-badge ql-badge-brand font-mono">
+                  <span className="ql-badge ql-badge-brand ql-num">
                     {L('Credit Limit:', 'ক্রেডিট সীমা:')}{' '}
                     {toBigIntSafe(selectedCustomer.creditLimitPoisha) > 0n
                       ? formatPoishaBdt(selectedCustomer.creditLimitPoisha, locale)
@@ -919,7 +897,7 @@ export function InvoiceFormPanel({
               ) : null}
             </div>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Branch', 'শাখা')}</span>
+              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Branch', 'শাখা')}</span>
               <select value={branchId} onChange={(event) => setBranchId(event.target.value)} className={SALES_SELECT}>
                 <option value="">{L('No branch', 'শাখা নেই')}</option>
                 {refs.branches.filter((branch) => branch.status === 'ACTIVE').map((branch) => (
@@ -928,17 +906,17 @@ export function InvoiceFormPanel({
               </select>
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Document date', 'ডকুমেন্ট তারিখ')} <span className="text-rose-500">*</span></span>
+              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Document date', 'ডকুমেন্ট তারিখ')} <span className="text-ql-danger">*</span></span>
               <input type="date" value={docDate} onChange={(event) => setDocDate(event.target.value)} className={SALES_INPUT} />
             </label>
             {!isCredit ? (
               <>
                 <label className="block">
-                  <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Due date', 'পরিশোধের তারিখ')}</span>
+                  <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Due date', 'পরিশোধের তারিখ')}</span>
                   <input type="date" value={dueDate} min={docDate} onChange={(event) => setDueDate(event.target.value)} className={SALES_INPUT} />
                 </label>
                 <label className="block">
-                  <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Payment terms (days)', 'পরিশোধের শর্ত (দিন)')}</span>
+                  <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Payment terms (days)', 'পরিশোধের শর্ত (দিন)')}</span>
                   <input type="number" min={0} max={3650} value={paymentTermsDays} onChange={(event) => {
                     const days = Math.max(0, Math.min(3650, Number(event.target.value) || 0));
                     setPaymentTermsDays(String(days));
@@ -948,7 +926,7 @@ export function InvoiceFormPanel({
               </>
             ) : (
               <label className="block xl:col-span-2">
-                <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Credit reason', 'ক্রেডিটের কারণ')} <span className="text-rose-500">*</span></span>
+                <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Credit reason', 'ক্রেডিটের কারণ')} <span className="text-ql-danger">*</span></span>
                 <input
                   id="invoice-credit-reason"
                   value={creditReason}
@@ -965,7 +943,7 @@ export function InvoiceFormPanel({
               </label>
             )}
             <label className="block xl:col-span-2">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Narration', 'বিবরণ')} <span className="text-rose-500">*</span></span>
+              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Narration', 'বিবরণ')} <span className="text-ql-danger">*</span></span>
               <input
                 id="invoice-narration"
                 value={narrationEn}
@@ -980,16 +958,16 @@ export function InvoiceFormPanel({
               ) : null}
             </label>
             <label className="block xl:col-span-2">
-              <span className="mb-1.5 block text-[13px] font-semibold text-ink-700">{L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}</span>
+              <span className="mb-1.5 block text-[13px] font-semibold text-ql-ink-soft">{L('Attachment / evidence reference', 'সংযুক্তি / প্রমাণের রেফারেন্স')}</span>
               <input value={attachmentReference} onChange={(event) => setAttachmentReference(event.target.value)} maxLength={500} className={SALES_INPUT} placeholder={L('Delivery note, return slip or file reference', 'ডেলিভারি নোট, ফেরত স্লিপ বা ফাইলের রেফারেন্স')} />
             </label>
           </div>
 
           {/* Credit Limit Override Guard */}
           {liveCalculation.isCreditLimitExceeded ? (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-[13px]">
+            <div className="rounded-xl border border-ql-danger/35 bg-ql-danger-soft p-3.5 text-[13px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 font-bold text-rose-800 dark:text-rose-200">
+                <label className="flex items-center gap-2 font-bold text-ql-danger">
                   <input
                     type="checkbox"
                     checked={creditLimitOverride}
@@ -1000,7 +978,7 @@ export function InvoiceFormPanel({
                     'এই গ্রাহকের জন্য ক্রেডিট সীমা ওভাররাইড অনুমোদন করুন',
                   )}
                 </label>
-                <span className="ql-badge ql-badge-danger font-mono">
+                <span className="ql-badge ql-badge-danger ql-num">
                   {L('Excess:', 'অতিরিক্ত:')}{' '}
                   {formatPoishaBdt(
                     liveCalculation.projectedExposurePoisha - liveCalculation.creditLimitPoisha,
@@ -1025,7 +1003,7 @@ export function InvoiceFormPanel({
             </div>
           ) : null}
 
-          <div className="overflow-x-auto">
+          <DataTableContainer>
             <table className="ql-table w-full min-w-[1000px] text-[13px]">
               <caption className="sr-only">{L('Sales document lines', 'বিক্রয় ডকুমেন্ট লাইন')}</caption>
               <thead>
@@ -1049,8 +1027,8 @@ export function InvoiceFormPanel({
                       <td className="min-w-[260px]">
                         {isCredit ? (
                           <div>
-                            <p className="font-semibold text-ink-900">{line.descriptionEn}</p>
-                            <p className="mt-0.5 text-[12px] text-ink-500">{line.originalLabel}</p>
+                            <p className="font-semibold text-ql-ink">{line.descriptionEn}</p>
+                            <p className="mt-0.5 text-[12px] text-ql-ink-muted">{line.originalLabel}</p>
                           </div>
                         ) : (
                           <div className="space-y-1.5">
@@ -1065,22 +1043,22 @@ export function InvoiceFormPanel({
                         )}
                       </td>
                       <td className="w-[130px]">
-                        <input value={line.quantity} onChange={(event) => updateLine(index, { quantity: event.target.value })} inputMode="decimal" className={SALES_INPUT} aria-label={L('Quantity', 'পরিমাণ')} />
-                        {isCredit ? <p className="mt-1 text-[12px] text-ink-400">{L('Remaining is validated on save', 'বাকি পরিমাণ সংরক্ষণে যাচাই হবে')}</p> : null}
+                        <input value={line.quantity} onChange={(event) => updateLine(index, { quantity: event.target.value })} inputMode="decimal" className={`${SALES_INPUT} ql-num`} aria-label={L('Quantity', 'পরিমাণ')} />
+                        {isCredit ? <p className="mt-1 text-[12px] text-ql-ink-muted">{L('Remaining is validated on save', 'বাকি পরিমাণ সংরক্ষণে যাচাই হবে')}</p> : null}
                       </td>
                       <td className="w-[100px]">
-                        {isCredit ? <span className="text-[13px] text-ink-700">{line.unit}</span> : <input value={line.unit} onChange={(event) => updateLine(index, { unit: event.target.value })} className={SALES_INPUT} maxLength={20} aria-label={L('Unit', 'একক')} />}
+                        {isCredit ? <span className="text-[13px] text-ql-ink-soft">{line.unit}</span> : <input value={line.unit} onChange={(event) => updateLine(index, { unit: event.target.value })} className={SALES_INPUT} maxLength={20} aria-label={L('Unit', 'একক')} />}
                       </td>
                       <td className="w-[140px]">
-                        {isCredit ? <span className="font-money text-[13px] text-ink-700">{line.unitPrice}</span> : <input value={line.unitPrice} onChange={(event) => updateLine(index, { unitPrice: event.target.value })} inputMode="decimal" className={SALES_INPUT} aria-label={L('Unit price', 'একক মূল্য')} />}
+                        {isCredit ? <span className="ql-num text-[13px] text-ql-ink-soft">{line.unitPrice}</span> : <input value={line.unitPrice} onChange={(event) => updateLine(index, { unitPrice: event.target.value })} inputMode="decimal" className={`${SALES_INPUT} ql-num`} aria-label={L('Unit price', 'একক মূল্য')} />}
                       </td>
                       <td className="w-[120px]">
-                        {isCredit ? <span className="text-[13px] text-ink-400">—</span> : (
+                        {isCredit ? <span className="text-[13px] text-ql-ink-muted">—</span> : (
                           <input
                             value={line.discount}
                             onChange={(event) => updateLine(index, { discount: event.target.value })}
                             inputMode="decimal"
-                            className={SALES_INPUT}
+                            className={`${SALES_INPUT} ql-num`}
                             aria-label={L('Discount', 'ছাড়')}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && !e.shiftKey && index === lines.length - 1) {
@@ -1096,7 +1074,7 @@ export function InvoiceFormPanel({
                       </td>
                       <td className="w-[150px]">
                         {isCredit ? (
-                          <span className="text-[13px] text-ink-700">
+                          <span className="text-[13px] text-ql-ink-soft">
                             {humanizeEnumLabel(line.taxCategory, locale)}
                           </span>
                         ) : (
@@ -1108,7 +1086,7 @@ export function InvoiceFormPanel({
                         )}
                       </td>
                       <td className="min-w-[190px]">
-                        {isCredit ? <span className="text-[13px] text-ink-700">{line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}</span> : (
+                        {isCredit ? <span className="text-[13px] text-ql-ink-soft">{line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}</span> : (
                           <select
                             value={line.revenueAccountId}
                             onChange={(event) => updateLine(index, { revenueAccountId: event.target.value })}
@@ -1154,11 +1132,11 @@ export function InvoiceFormPanel({
                             ))}
                           </select>
                         ) : (
-                          <span className="text-[13px] text-ink-400">{isCredit ? line.originalLabel ?? '—' : L('No stock movement', 'স্টক মুভমেন্ট নেই')}</span>
+                          <span className="text-[13px] text-ql-ink-muted">{isCredit ? line.originalLabel ?? '—' : L('No stock movement', 'স্টক মুভমেন্ট নেই')}</span>
                         )}
                       </td>
                       <td className="text-right">
-                        <button type="button" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} disabled={lines.length <= 1 || isCredit} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-line px-2 text-[12px] font-semibold text-ink-600 disabled:cursor-not-allowed disabled:opacity-40" aria-label={L('Remove line', 'লাইন সরান')}>
+                        <button type="button" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} disabled={lines.length <= 1 || isCredit} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-ql-border px-2.5 text-[12px] font-semibold text-ql-ink-soft hover:bg-ql-surface-muted disabled:cursor-not-allowed disabled:opacity-40" aria-label={L('Remove line', 'লাইন সরান')}>
                           <Trash2 size={13} /> {L('Remove', 'সরান')}
                         </button>
                       </td>
@@ -1167,7 +1145,7 @@ export function InvoiceFormPanel({
                 })}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
 
           {showErrors && fieldErrors.has('lines') ? (
             <p role="alert" className="ql-field-error mt-3">
@@ -1177,16 +1155,16 @@ export function InvoiceFormPanel({
 
           {/* Expected Collection & Withholding Preview for Corporate / Government Buyers */}
           {showWithholdingPreview ? (
-            <div className="ql-apple-card mt-4 p-4" data-testid="sales-collection-preview">
+            <div className="ql-card mt-4 p-4" data-testid="sales-collection-preview">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
                 <div>
-                  <p className="text-[12.5px] font-bold tracking-tight text-ink-900">
+                  <p className="text-[12.5px] font-bold tracking-tight text-ql-ink">
                     {L(
                       'Expected Collection & Buyer Withholding Preview',
                       'সম্ভাব্য আদায় ও ক্রেতার উৎসে কর কর্তন প্রিভিউ',
                     )}
                   </p>
-                  <p className="mt-0.5 text-[12px] text-ink-500">
+                  <p className="mt-0.5 text-[12px] text-ql-ink-muted">
                     {customerIsWithholding
                       ? L(
                           `${selectedCustomer?.nameEn ?? 'This customer'} is marked as a withholding / government buyer in Masters.`,
@@ -1225,47 +1203,47 @@ export function InvoiceFormPanel({
               </div>
 
               <div className="mt-3.5 grid gap-3 sm:grid-cols-4 text-[12.5px]">
-                <div className="rounded-xl border border-ql-border bg-surface-2/60 p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-ink-muted">
                     {L('Gross Invoice Total', 'মোট চালান মূল্য')}
                   </p>
-                  <p className="mt-1 font-mono text-[16px] font-bold text-ink-900">
+                  <p className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
                     ৳{collectionPreview.grossInvoice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+                <div className="rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-3">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-warning">
                     {L('Buyer VDS (Mushak 6.6)', 'ক্রেতার ভিডিএস (মূসক ৬.৬)')}
                   </p>
-                  <p className="mt-1 font-mono text-[16px] font-bold text-amber-700 dark:text-amber-300">
+                  <p className="ql-num mt-1 text-[16px] font-bold text-ql-warning">
                     −৳{collectionPreview.vdsDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-purple-500/30 bg-purple-500/[0.06] p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-purple-800 dark:text-purple-300">
+                <div className="rounded-xl border border-ql-info/35 bg-ql-info-soft p-3">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-info">
                     {L(
                       `Buyer AIT (${collectionPreview.aitRatePercent}%)`,
                       `ক্রেতার এআইটি (${collectionPreview.aitRatePercent}%)`,
                     )}
                   </p>
-                  <p className="mt-1 font-mono text-[16px] font-bold text-purple-700 dark:text-purple-300">
+                  <p className="ql-num mt-1 text-[16px] font-bold text-ql-info">
                     −৳{collectionPreview.aitDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                <div className="rounded-xl border border-ql-success/35 bg-ql-success-soft p-3">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-success">
                     {L('Expected Cash to Bank', 'ব্যাংকে সম্ভাব্য নগদ আদায়')}
                   </p>
-                  <p className="mt-1 font-mono text-[17px] font-bold text-emerald-700 dark:text-emerald-400">
+                  <p className="ql-num mt-1 text-[17px] font-bold text-ql-success">
                     ৳{collectionPreview.expectedNetCash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
               </div>
 
-              <p className="mt-2.5 text-[12px] text-ink-600">
+              <p className="mt-2.5 text-[12px] text-ql-ink-soft">
                 {experienceMode === 'cfo'
                   ? L(
                       'Note: Buyer-deducted AIT sits as advance tax credit and under ITA 2023 s.163 often sets your minimum corporate income tax liability for those receipts.',
@@ -1279,7 +1257,7 @@ export function InvoiceFormPanel({
             </div>
           ) : null}
 
-          <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface/95 py-3 backdrop-blur">
+          <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface py-3">
             {!isCredit ? (
               <button type="button" onClick={addLine} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
                 <Plus size={15} /> {L('Add line', 'লাইন যোগ')}
@@ -1294,7 +1272,7 @@ export function InvoiceFormPanel({
               </button>
             </div>
           </div>
-          <p className="text-[12px] leading-relaxed text-ink-500">
+          <p className="text-[12px] leading-relaxed text-ql-ink-muted">
             {L(
               'Drafts autosave once required fields are filled in. Review the full VAT and ledger breakdown before posting.',
               'আবশ্যক ঘর পূরণ হলেই খসড়া স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়। পোস্ট করার আগে সম্পূর্ণ ভ্যাট ও লেজার বিভাজন পর্যালোচনা করুন।',
@@ -1327,11 +1305,11 @@ export function InvoiceFormPanel({
 
           <div className="ql-surface-elevated p-3.5 text-[12px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11.5px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
+              <span className="flex items-center gap-1.5 text-[12px] font-extrabold uppercase tracking-[0.08em] text-ql-ink-muted">
                 <BookOpen size={13} className="text-ql-brand" />
                 {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
               </span>
-              <span className="ql-badge ql-badge-neutral text-[10.5px]">
+              <span className="ql-badge ql-badge-neutral text-[12px]">
                 {activeDocType === 'CREDIT_NOTE'
                   ? 'Mushak 6.7'
                   : activeDocType === 'SALES_QUOTATION' || activeDocType === 'PROFORMA_INVOICE'
@@ -1340,48 +1318,48 @@ export function InvoiceFormPanel({
               </span>
             </div>
 
-            <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 font-mono text-[11.5px]">
+            <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 text-[12px]">
               {isCredit ? (
                 <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-ql-ink">Dr 4100 Sales Return</span>
-                    <span className="font-bold text-ql-ink">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-ql-ink">Dr 4100 Sales Return</span>
+                    <span className="ql-num font-bold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.netPoisha, locale)}
                     </span>
                   </div>
                   {liveCalculation.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between">
-                      <span className="text-ql-ink">Dr 2140 Output VAT Adj.</span>
-                      <span className="font-bold text-ql-ink">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-ql-ink">Dr 2140 Output VAT Adj.</span>
+                      <span className="ql-num font-bold text-ql-ink">
                         {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
                       </span>
                     </div>
                   ) : null}
-                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span>Cr 1210 Accounts Receivable</span>
-                    <span className="font-bold text-ql-ink">
+                  <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
+                    <span className="font-mono">Cr 1210 Accounts Receivable</span>
+                    <span className="ql-num font-bold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
                     </span>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-ql-ink">Dr 1210 Accounts Receivable</span>
-                    <span className="font-bold text-ql-ink">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-ql-ink">Dr 1210 Accounts Receivable</span>
+                    <span className="ql-num font-bold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span>Cr 4100 Sales Revenue</span>
-                    <span className="font-bold text-ql-ink">
+                  <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
+                    <span className="font-mono">Cr 4100 Sales Revenue</span>
+                    <span className="ql-num font-bold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.netPoisha, locale)}
                     </span>
                   </div>
                   {liveCalculation.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                      <span>Cr 2140 Output VAT Payable</span>
-                      <span className="font-bold text-ql-ink">
+                    <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
+                      <span className="font-mono">Cr 2140 Output VAT Payable</span>
+                      <span className="ql-num font-bold text-ql-ink">
                         {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
                       </span>
                     </div>
@@ -1390,12 +1368,13 @@ export function InvoiceFormPanel({
               )}
             </div>
 
-            <p className="mt-2.5 border-t border-ql-border pt-2 text-[11px] italic text-ql-ink-muted">
+            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] italic text-ql-ink-muted">
               {poishaToWords(liveCalculation.grossPoisha, locale)}
             </p>
           </div>
         </aside>
       </div>
+      {unsavedGuardDialog}
     </section>
   );
 }

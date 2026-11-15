@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, Loader2, LockKeyhole, Printer, ShieldCheck } from 'lucide-react';
+import { localized } from '../../core/i18n';
 import { useAuth } from '../../auth/AuthContext';
 import type { BankReconciliation } from '../../banking/api';
 import { bankingApi } from '../../banking/api';
 import type { FiscalPeriod } from '../../setup/api';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { InstitutionalVoucherModal } from '../../components/print/InstitutionalVoucherModal';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, statusChip } from './bankingUi';
@@ -37,6 +40,7 @@ export function ReconciliationPanel({
 }) {
   const auth = useAuth();
   const { locale, money } = usePreferences();
+  const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [reconciliation, setReconciliation] = useState<BankReconciliation | null>(null);
   const [history, setHistory] = useState<BankReconciliation[]>([]);
   const [note, setNote] = useState('');
@@ -45,6 +49,7 @@ export function ReconciliationPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [printBrsOpen, setPrintBrsOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'PREPARE' | 'REVIEW' | null>(null);
 
   const load = useCallback(async () => {
     if (!companyId || !bankAccountId || !periodId) {
@@ -80,23 +85,23 @@ export function ReconciliationPanel({
 
   const prepare = async (): Promise<void> => {
     if (!companyId || !bankAccountId || !periodId) return;
-    if (
-      !window.confirm(
-        `Prepare the ${selectedPeriod?.code ?? ''} reconciliation for ${bankName}?\n\nThe snapshot records the statement and GL counts, movement and difference. It is not a sign-off.`,
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const response = await bankingApi.prepareReconciliation(companyId, bankAccountId, periodId);
       setReconciliation(response.reconciliation);
+      setConfirmAction(null);
       setNotice(
         response.reconciliation.status === 'PREPARED'
-          ? 'Reconciliation prepared with no blockers. It now needs a different user to review and sign off.'
-          : 'Draft reconciliation saved. Resolve the listed blockers, then prepare again.',
+          ? L(
+              'Reconciliation prepared with no blockers. It now needs a different user to review and sign off.',
+              'কোনো প্রতিবন্ধকতা ছাড়াই মিলকরণ প্রস্তুত হয়েছে। স্বাক্ষরের জন্য এখন অন্য একজন ব্যবহারকারীর পর্যালোচনা প্রয়োজন।',
+            )
+          : L(
+              'Draft reconciliation saved. Resolve the listed blockers, then prepare again.',
+              'খসড়া মিলকরণ সংরক্ষিত হয়েছে। তালিকাভুক্ত প্রতিবন্ধকতাগুলো সমাধান করে আবার প্রস্তুত করুন।',
+            ),
       );
       await load();
       onChanged();
@@ -109,13 +114,6 @@ export function ReconciliationPanel({
 
   const review = async (): Promise<void> => {
     if (!reconciliation?.id) return;
-    if (
-      !window.confirm(
-        `Sign off the ${selectedPeriod?.code ?? ''} reconciliation for ${bankName}?\n\nThis is an audited reviewer sign-off. It is locked when the accounting period is closed.`,
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -125,10 +123,17 @@ export function ReconciliationPanel({
         evidenceReference: evidenceReference.trim() || null,
       });
       setReconciliation(response.reconciliation);
+      setConfirmAction(null);
       setNotice(
         response.reconciliation.status === 'LOCKED'
-          ? 'Reconciliation reviewed and immediately locked because the period is already closed.'
-          : 'Reconciliation reviewed and signed off. The preparation and review are separately audited.',
+          ? L(
+              'Reconciliation reviewed and immediately locked because the period is already closed.',
+              'হিসাবকাল ইতোমধ্যে বন্ধ থাকায় মিলকরণ পর্যালোচনা করে তাৎক্ষণিক লক করা হয়েছে।',
+            )
+          : L(
+              'Reconciliation reviewed and signed off. The preparation and review are separately audited.',
+              'মিলকরণ পর্যালোচনা ও স্বাক্ষর সম্পন্ন হয়েছে। প্রস্তুতি ও পর্যালোচনা পৃথকভাবে অডিট করা হয়েছে।',
+            ),
       );
       await load();
       onChanged();
@@ -152,7 +157,7 @@ export function ReconciliationPanel({
       link.download = response.filename;
       link.click();
       URL.revokeObjectURL(url);
-      setNotice('Reconciliation report exported and audited.');
+      setNotice(L('Reconciliation report exported and audited.', 'মিলকরণ প্রতিবেদন এক্সপোর্ট ও অডিট হয়েছে।'));
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -161,28 +166,29 @@ export function ReconciliationPanel({
   };
 
   const periodOptions = useMemo(
-    () => periods.map((period) => ({ value: period.id, label: `${period.code} — ${period.label} (${humanizeEnumLabel(period.status)})` })),
-    [periods],
+    () => periods.map((period) => ({ value: period.id, label: `${period.code} — ${period.label} (${humanizeEnumLabel(period.status, locale)})` })),
+    [periods, locale],
   );
 
   if (!companyId) return null;
 
   return (
     <div className="space-y-4">
-      <section className="ql-card p-4 sm:p-5">
+      <section className="ql-card ql-card-pad">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="ql-kicker">Monthly reconciliation</p>
-            <h2 className="mt-1 text-[20px] font-semibold text-ink-900">{bankName}</h2>
-            <p className="mt-1 text-[13px] leading-relaxed text-ink-500">
-              Compare your imported statement against general ledger balances, prepare your reconciliation summary, and
-              send it to a teammate to review and finalize for the period.
+            <h2 className="text-[20px] font-semibold text-ql-ink">{bankName}</h2>
+            <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-muted">
+              {L(
+                'Compare your imported statement against general ledger balances, prepare your reconciliation summary, and send it to a teammate to review and finalize for the period.',
+                'আমদানিকৃত স্টেটমেন্টের সাথে জেনারেল লেজার ব্যালেন্স তুলনা করুন, মিলকরণ সারাংশ প্রস্তুত করুন এবং সহকর্মীর পর্যালোচনা ও চূড়ান্ত অনুমোদনের জন্য পাঠান।',
+              )}
             </p>
           </div>
-          <label className="min-w-[260px] text-[12px] font-semibold text-ink-600">
-            Accounting period
+          <label className="min-w-[260px] text-xs font-semibold text-ql-ink-muted">
+            {L('Accounting period', 'হিসাবকাল')}
             <select className="ql-select mt-1 min-h-11 w-full text-[13px]" value={periodId} onChange={(event) => onPeriodChange(event.target.value)}>
-              <option value="">Choose period</option>
+              <option value="">{L('Choose period', 'হিসাবকাল নির্বাচন করুন')}</option>
               {periodOptions.map((option) => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
@@ -193,127 +199,147 @@ export function ReconciliationPanel({
         {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
         {periods.length === 0 ? (
-          <div className="mt-4"><Notice message="No accounting period exists. Generate the fiscal year before reconciling." tone="warning" /></div>
+          <div className="mt-4">
+            <Notice
+              message={L('No accounting period exists. Generate the fiscal year before reconciling.', 'কোনো হিসাবকাল নেই। মিলকরণের আগে অর্থবছর তৈরি করুন।')}
+              tone="warning"
+            />
+          </div>
         ) : null}
 
         {reconciliation ? (
           <>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <article className="rounded-xl border border-line bg-surface-2/50 p-3">
-                <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">Reconciliation</p>
-                <div className="mt-1">{statusChip(reconciliation.status)}</div>
-                <p className="mt-2 text-[12px] text-ink-500">
-                  {reconciliation.periodCode} · {humanizeEnumLabel(reconciliation.periodStatus)}
+              <article className="rounded-xl border border-ql-border bg-ql-surface-2/50 p-3">
+                <p className="text-xs font-medium text-ql-ink-muted">{L('Reconciliation', 'মিলকরণ')}</p>
+                <div className="mt-1">{statusChip(reconciliation.status, locale)}</div>
+                <p className="mt-2 text-xs text-ql-ink-muted">
+                  <span className="font-mono">{reconciliation.periodCode}</span> · {humanizeEnumLabel(reconciliation.periodStatus, locale)}
                 </p>
               </article>
-              <article className="rounded-xl border border-line bg-surface-2/50 p-3">
-                <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">Statement closing</p>
-                <p className="font-money mt-1 text-[16px] font-semibold text-ink-900">
-                  {reconciliation.proof.statement.closingBalanceBdt ?? 'not supplied'}
+              <article className="rounded-xl border border-ql-border bg-ql-surface-2/50 p-3">
+                <p className="text-xs font-medium text-ql-ink-muted">{L('Statement closing', 'স্টেটমেন্ট সমাপনী')}</p>
+                <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">
+                  {reconciliation.proof.statement.closingBalanceBdt ?? L('not supplied', 'সরবরাহ করা হয়নি')}
                 </p>
-                <p className="mt-1 text-[12px] text-ink-400">
-                  Movement {money(BigInt(reconciliation.proof.statement.movementPoisha))}
+                <p className="ql-num mt-1 text-xs text-ql-ink-muted">
+                  {L('Movement', 'লেনদেন')} {money(BigInt(reconciliation.proof.statement.movementPoisha))}
                 </p>
               </article>
-              <article className="rounded-xl border border-line bg-surface-2/50 p-3">
-                <p className="text-[12px] uppercase tracking-[0.08em] text-ink-400">GL closing</p>
-                <p className="font-money mt-1 text-[16px] font-semibold text-ink-900">{reconciliation.proof.gl.closingBalanceBdt}</p>
-                <p className="mt-1 text-[12px] text-ink-400">Movement {money(BigInt(reconciliation.proof.gl.movementPoisha))}</p>
+              <article className="rounded-xl border border-ql-border bg-ql-surface-2/50 p-3">
+                <p className="text-xs font-medium text-ql-ink-muted">{L('GL closing', 'জিএল সমাপনী')}</p>
+                <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{reconciliation.proof.gl.closingBalanceBdt}</p>
+                <p className="ql-num mt-1 text-xs text-ql-ink-muted">{L('Movement', 'লেনদেন')} {money(BigInt(reconciliation.proof.gl.movementPoisha))}</p>
               </article>
-              <article className={`rounded-xl border p-3 ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'border-emerald-200 bg-emerald-50' : 'border-rose-200 bg-rose-50'}`}>
-                <p className="text-[12px] uppercase tracking-[0.08em] text-ink-500">Difference</p>
-                <p className={`font-money mt-1 text-[16px] font-semibold ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'text-emerald-700' : 'text-rose-700'}`}>
+              <article className={`rounded-xl border p-3 ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'border-ql-success/40 bg-ql-success-soft/50' : 'border-ql-danger/40 bg-ql-danger-soft/50'}`}>
+                <p className="text-xs font-medium text-ql-ink-muted">{L('Difference', 'পার্থক্য')}</p>
+                <p className={`ql-num mt-1 text-[16px] font-semibold ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
                   {reconciliation.proof.differenceBdt}
                 </p>
-                <p className="mt-1 text-[12px] text-ink-500">{humanizeEnumLabel(reconciliation.proof.differenceBasis)}</p>
+                <p className="mt-1 text-xs text-ql-ink-muted">{humanizeEnumLabel(reconciliation.proof.differenceBasis, locale)}</p>
               </article>
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
               {[
-                { label: 'Lines', value: reconciliation.proof.statement.lineCount },
-                { label: 'Matched', value: reconciliation.proof.statement.matchedCount },
-                { label: 'Partial', value: reconciliation.proof.statement.partialCount },
-                { label: 'Unmatched', value: reconciliation.proof.statement.unmatchedCount },
-                { label: 'Categorised', value: reconciliation.proof.statement.categorizedCount },
-                { label: 'Excluded', value: reconciliation.proof.statement.excludedCount },
+                { label: L('Lines', 'সারি'), value: reconciliation.proof.statement.lineCount },
+                { label: L('Matched', 'মিলিত'), value: reconciliation.proof.statement.matchedCount },
+                { label: L('Partial', 'আংশিক'), value: reconciliation.proof.statement.partialCount },
+                { label: L('Unmatched', 'অমিলিত'), value: reconciliation.proof.statement.unmatchedCount },
+                { label: L('Categorised', 'শ্রেণীবদ্ধ'), value: reconciliation.proof.statement.categorizedCount },
+                { label: L('Excluded', 'বাদকৃত'), value: reconciliation.proof.statement.excludedCount },
               ].map((entry) => (
-                <div key={entry.label} className="rounded-lg border border-line bg-white px-3 py-2">
-                  <p className="text-[12px] text-ink-400">{entry.label}</p>
-                  <p className="font-money mt-1 text-[16px] font-semibold text-ink-900">{entry.value}</p>
+                <div key={entry.label} className="rounded-lg border border-ql-border bg-ql-surface px-3 py-2">
+                  <p className="text-xs text-ql-ink-muted">{entry.label}</p>
+                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{entry.value}</p>
                 </div>
               ))}
             </div>
 
             {blockers.length > 0 ? (
-              <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[13px] text-rose-800">
-                <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle size={15} /> Sign-off blockers</p>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-[12px]">
+              <div className="ql-alert ql-alert-danger mt-4 text-[13px]">
+                <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle size={15} aria-hidden="true" /> {L('Sign-off blockers', 'স্বাক্ষরের প্রতিবন্ধকতা')}</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
                   {blockers.map((blocker) => (
-                    <li key={blocker.code}><strong>{blocker.code}</strong>: {blocker.message}</li>
+                    <li key={blocker.code}><strong className="font-mono">{blocker.code}</strong>: {blocker.message}</li>
                   ))}
                 </ul>
               </div>
             ) : (
-              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[13px] text-emerald-800">
-                <p className="flex items-center gap-1.5 font-semibold"><CheckCircle2 size={15} /> No blockers</p>
-                <p className="mt-1 text-[12px]">
-                  All lines in the period are matched or explicitly excluded and the GL/statement difference is zero.
+              <div className="ql-alert ql-alert-success mt-4 text-[13px]">
+                <p className="flex items-center gap-1.5 font-semibold"><CheckCircle2 size={15} aria-hidden="true" /> {L('No blockers', 'কোনো প্রতিবন্ধকতা নেই')}</p>
+                <p className="mt-1 text-xs">
+                  {L(
+                    'All lines in the period are matched or explicitly excluded and the GL/statement difference is zero.',
+                    'এই হিসাবকালের সকল সারি মিলানো বা সুস্পষ্টভাবে বাদ দেওয়া হয়েছে এবং জিএল ও স্টেটমেন্টের পার্থক্য শূন্য।',
+                  )}
                 </p>
               </div>
             )}
 
             {warnings.length > 0 ? (
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
+              <div className="ql-alert ql-alert-warning mt-3 text-xs">
                 {warnings.map((warning) => (
-                  <p key={warning} className="flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> {warning}</p>
+                  <p key={warning} className="flex items-start gap-1.5"><AlertTriangle size={13} aria-hidden="true" className="mt-0.5 shrink-0" /> {warning}</p>
                 ))}
               </div>
             ) : null}
 
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
-              <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-                <p className="ql-kicker flex items-center gap-1.5"><ShieldCheck size={13} /> Preparer</p>
-                <p className="mt-1 text-[13px] font-semibold text-ink-900">{reconciliation.preparedByName ?? 'Not prepared'}</p>
-                <p className="mt-1 text-[12px] text-ink-500">{reconciliation.preparedAt ? formatDate(reconciliation.preparedAt) : 'Prepare the reconciliation to record the maker.'}</p>
+              <div className="rounded-xl border border-ql-border bg-ql-surface-2/40 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink-muted">
+                  <ShieldCheck size={13} aria-hidden="true" /> {L('Preparer', 'প্রস্তুতকারী')}
+                </p>
+                <p className="mt-1 text-[13px] font-semibold text-ql-ink">{reconciliation.preparedByName ?? L('Not prepared', 'প্রস্তুত হয়নি')}</p>
+                <p className="mt-1 text-xs text-ql-ink-muted">
+                  {reconciliation.preparedAt
+                    ? <span className="ql-num">{formatDate(reconciliation.preparedAt)}</span>
+                    : L('Prepare the reconciliation to record the maker.', 'প্রস্তুতকারী হিসেবে নথিভুক্ত করতে মিলকরণ প্রস্তুত করুন।')}
+                </p>
                 <button
                   type="button"
-                  onClick={() => void prepare()}
+                  onClick={() => setConfirmAction('PREPARE')}
                   disabled={busy || !canPrepare || reconciliation.status === 'REVIEWED' || reconciliation.status === 'LOCKED'}
                   className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full text-[13px]"
                 >
-                  {busy ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-                  {reconciliation.status === 'DRAFT' ? 'Prepare reconciliation' : 'Re-prepare reconciliation'}
+                  {busy ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <CheckCircle2 size={15} aria-hidden="true" />}
+                  {reconciliation.status === 'DRAFT' ? L('Prepare reconciliation', 'মিলকরণ প্রস্তুত করুন') : L('Re-prepare reconciliation', 'পুনরায় প্রস্তুত করুন')}
                 </button>
               </div>
-              <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-                <p className="ql-kicker flex items-center gap-1.5"><LockKeyhole size={13} /> Reviewer sign-off</p>
-                <p className="mt-1 text-[13px] font-semibold text-ink-900">{reconciliation.reviewedByName ?? 'Awaiting review'}</p>
-                <p className="mt-1 text-[12px] text-ink-500">{reconciliation.reviewedAt ? formatDate(reconciliation.reviewedAt) : 'A different controller or administrator must review.'}</p>
+              <div className="rounded-xl border border-ql-border bg-ql-surface-2/40 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink-muted">
+                  <LockKeyhole size={13} aria-hidden="true" /> {L('Reviewer sign-off', 'পর্যালোচকের স্বাক্ষর')}
+                </p>
+                <p className="mt-1 text-[13px] font-semibold text-ql-ink">{reconciliation.reviewedByName ?? L('Awaiting review', 'পর্যালোচনার অপেক্ষায়')}</p>
+                <p className="mt-1 text-xs text-ql-ink-muted">
+                  {reconciliation.reviewedAt
+                    ? <span className="ql-num">{formatDate(reconciliation.reviewedAt)}</span>
+                    : L('A different controller or administrator must review.', 'অন্য একজন কন্ট্রোলার বা প্রশাসকের পর্যালোচনা প্রয়োজন।')}
+                </p>
                 {reconciliation.status === 'PREPARED' ? (
                   <div className="mt-3 space-y-2">
-                    <Field label="Review note">
+                    <Field label={L('Review note', 'পর্যালোচনা নোট')}>
                       <input className={INPUT_CLASS} value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} />
                     </Field>
-                    <Field label="Evidence reference">
+                    <Field label={L('Evidence reference', 'প্রমাণ রেফারেন্স')}>
                       <input className={INPUT_CLASS} value={evidenceReference} onChange={(event) => setEvidenceReference(event.target.value)} maxLength={500} />
                     </Field>
-                    <button type="button" onClick={() => void review()} disabled={busy || !canSelfReview} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
-                      {busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />} Review and sign off
+                    <button type="button" onClick={() => setConfirmAction('REVIEW')} disabled={busy || !canSelfReview} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
+                      {busy ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <ShieldCheck size={15} aria-hidden="true" />} {L('Review and sign off', 'পর্যালোচনা ও স্বাক্ষর করুন')}
                     </button>
                     {!canSelfReview ? (
-                      <p className="text-[12px] text-ink-400">
+                      <p className="text-xs text-ql-ink-muted">
                         {reconciliation.preparedBy === auth.user?.id
-                          ? 'You prepared this reconciliation. A different reviewer must sign it off.'
-                          : 'A controller or administrator with approval permission must review it.'}
+                          ? L('You prepared this reconciliation. A different reviewer must sign it off.', 'আপনি এটি প্রস্তুত করেছেন। অন্য একজন পর্যালোচককে স্বাক্ষর করতে হবে।')
+                          : L('A controller or administrator with approval permission must review it.', 'অনুমোদন ক্ষমতাসম্পন্ন কন্ট্রোলার বা প্রশাসকের পর্যালোচনা প্রয়োজন।')}
                       </p>
                     ) : null}
                   </div>
                 ) : null}
                 {reconciliation.status === 'REVIEWED' || reconciliation.status === 'LOCKED' ? (
-                  <p className="mt-3 flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700">
-                    <CheckCircle2 size={13} /> Signed off
-                    {reconciliation.status === 'LOCKED' ? ' · locked by the closed period' : ''}
+                  <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-ql-success">
+                    <CheckCircle2 size={13} aria-hidden="true" /> {L('Signed off', 'স্বাক্ষরিত')}
+                    {reconciliation.status === 'LOCKED' ? ` · ${L('locked by the closed period', 'বন্ধ হিসাবকাল দ্বারা লককৃত')}` : ''}
                   </p>
                 ) : null}
               </div>
@@ -326,24 +352,28 @@ export function ReconciliationPanel({
                 className="ql-btn ql-btn-primary min-h-11 text-[13px]"
                 data-testid="print-brs-signoff-btn"
               >
-                <Printer size={15} /> Print BRS Sign-Off
+                <Printer size={15} aria-hidden="true" /> {L('Print BRS Sign-Off', 'বিআরএস স্বাক্ষরপত্র প্রিন্ট')}
               </button>
               <button type="button" onClick={() => void download()} disabled={busy || !canExport || !reconciliation.id} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-                <Download size={15} /> Export reconciliation report (CSV)
+                <Download size={15} aria-hidden="true" /> {L('Export reconciliation report (CSV)', 'মিলকরণ প্রতিবেদন এক্সপোর্ট (CSV)')}
               </button>
-              {!canExport ? <span className="self-center text-[12px] text-ink-400">Export permission is required.</span> : null}
+              {!canExport ? (
+                <span className="self-center text-xs text-ql-ink-muted">
+                  {L('Export permission is required.', 'এক্সপোর্ট অনুমতি প্রয়োজন।')}
+                </span>
+              ) : null}
             </div>
           </>
         ) : (
           <div className="mt-4 space-y-3">
-            <Notice message="Choose an accounting period to load its reconciliation." />
+            <Notice message={L('Choose an accounting period to load its reconciliation.', 'মিলকরণ লোড করতে একটি হিসাবকাল নির্বাচন করুন।')} />
             <button
               type="button"
               onClick={() => setPrintBrsOpen(true)}
               className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
               data-testid="print-brs-signoff-btn"
             >
-              <Printer size={15} /> Print BRS Sign-Off
+              <Printer size={15} aria-hidden="true" /> {L('Print BRS Sign-Off', 'বিআরএস স্বাক্ষরপত্র প্রিন্ট')}
             </button>
           </div>
         )}
@@ -379,7 +409,7 @@ export function ReconciliationPanel({
             {
               labelEn: 'Accounting Period',
               labelBn: 'হিসাবকাল',
-              value: `${reconciliation?.periodCode ?? selectedPeriod?.code ?? '—'} (${humanizeEnumLabel(reconciliation?.periodStatus ?? selectedPeriod?.status ?? 'OPEN')})`,
+              value: `${reconciliation?.periodCode ?? selectedPeriod?.code ?? '—'} (${humanizeEnumLabel(reconciliation?.periodStatus ?? selectedPeriod?.status ?? 'OPEN', locale)})`,
             },
             {
               labelEn: 'Statement Matching',
@@ -454,45 +484,76 @@ export function ReconciliationPanel({
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="ql-kicker">Sign-off history</p>
-            <h2 className="mt-1 text-[18px] font-semibold text-ink-900">{bankName}</h2>
+            <h2 className="text-[18px] font-semibold text-ql-ink">{L('Sign-off history', 'স্বাক্ষরের ইতিহাস')} · {bankName}</h2>
           </div>
-          <span className="ql-badge ql-badge-neutral">{history.length} reconciliation(s)</span>
+          <span className="ql-badge ql-badge-neutral ql-num">{history.length} {L('reconciliation(s)', 'টি মিলকরণ')}</span>
         </div>
         {history.length === 0 ? (
-          <p className="px-4 py-6 text-[13px] text-ink-500">No reconciliation has been prepared for this account.</p>
+          <p className="px-4 py-6 text-[13px] text-ql-ink-muted">
+            {L('No reconciliation has been prepared for this account.', 'এই হিসাবের জন্য এখনও কোনো মিলকরণ প্রস্তুত করা হয়নি।')}
+          </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-[12px]">
-              <caption className="sr-only">Reconciliation history</caption>
-              <thead className="bg-surface-2/60 text-ink-500">
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[720px] text-left text-xs">
+              <caption className="sr-only">{L('Reconciliation history', 'মিলকরণের ইতিহাস')}</caption>
+              <thead>
                 <tr>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Period</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Prepared by</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Reviewed by</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-semibold">Difference</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Locked</th>
+                  <th scope="col">{L('Period', 'হিসাবকাল')}</th>
+                  <th scope="col">{L('Status', 'অবস্থা')}</th>
+                  <th scope="col">{L('Prepared by', 'প্রস্তুতকারী')}</th>
+                  <th scope="col">{L('Reviewed by', 'পর্যালোচক')}</th>
+                  <th scope="col" className="text-right">{L('Difference', 'পার্থক্য')}</th>
+                  <th scope="col">{L('Locked', 'লক তারিখ')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60">
+              <tbody>
                 {history.map((entry) => (
                   <tr key={entry.id ?? entry.periodId}>
-                    <td className="px-3 py-2.5 font-semibold text-ink-900">{entry.periodCode}</td>
-                    <td className="px-3 py-2.5">{statusChip(entry.status)}</td>
-                    <td className="px-3 py-2.5">{entry.preparedByName ?? '—'}</td>
-                    <td className="px-3 py-2.5">{entry.reviewedByName ?? '—'}</td>
-                    <td className={`font-money px-3 py-2.5 text-right ${BigInt(entry.differencePoisha) === 0n ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    <td className="font-mono font-semibold text-ql-ink">{entry.periodCode}</td>
+                    <td>{statusChip(entry.status, locale)}</td>
+                    <td>{entry.preparedByName ?? '—'}</td>
+                    <td>{entry.reviewedByName ?? '—'}</td>
+                    <td className={`ql-num text-right ${BigInt(entry.differencePoisha) === 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
                       {entry.differenceBdt}
                     </td>
-                    <td className="px-3 py-2.5">{entry.lockedAt ? formatDate(entry.lockedAt) : '—'}</td>
+                    <td className="ql-num">{entry.lockedAt ? formatDate(entry.lockedAt) : '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </DataTableContainer>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => void (confirmAction === 'PREPARE' ? prepare() : review())}
+        locale={locale}
+        loading={busy}
+        tone="brand"
+        title={
+          confirmAction === 'PREPARE'
+            ? L('Prepare reconciliation snapshot?', 'মিলকরণ স্ন্যাপশট প্রস্তুত করবেন?')
+            : L('Review and sign off reconciliation?', 'মিলকরণ পর্যালোচনা ও স্বাক্ষর করবেন?')
+        }
+        description={
+          confirmAction === 'PREPARE'
+            ? L(
+                `Prepare the ${selectedPeriod?.code ?? ''} reconciliation for ${bankName}? The snapshot records the statement and GL counts, movement and difference. It is not a sign-off.`,
+                `${bankName}-এর ${selectedPeriod?.code ?? ''} হিসাবকালের মিলকরণ প্রস্তুত করবেন? এতে স্টেটমেন্ট ও জিএল-এর সংখ্যা, লেনদেন ও পার্থক্য রেকর্ড হবে। এটি চূড়ান্ত স্বাক্ষর নয়।`,
+              )
+            : L(
+                `Sign off the ${selectedPeriod?.code ?? ''} reconciliation for ${bankName}? This is an audited reviewer sign-off. It is locked when the accounting period is closed.`,
+                `${bankName}-এর ${selectedPeriod?.code ?? ''} হিসাবকালের মিলকরণ স্বাক্ষর করবেন? এটি অডিটকৃত পর্যালোচকের স্বাক্ষর এবং হিসাবকাল বন্ধ হলে লক হয়ে যায়।`,
+              )
+        }
+        confirmLabel={
+          confirmAction === 'PREPARE'
+            ? L('Prepare reconciliation', 'প্রস্তুত করুন')
+            : L('Sign off reconciliation', 'স্বাক্ষর করুন')
+        }
+      />
     </div>
   );
 }
