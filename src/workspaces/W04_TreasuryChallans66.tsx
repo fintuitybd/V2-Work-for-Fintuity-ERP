@@ -232,19 +232,20 @@ export default function W04_TreasuryChallans66() {
       />
 
       <main className="space-y-5">
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section className="ql-terra-stat-grid sm:grid-cols-2 xl:grid-cols-4">
           {[
-            { label: L('Pending VDS', 'অপেক্ষমাণ ভিডিএস'), value: pendingVds, icon: <Banknote size={15} />, tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', bar: 'from-ql-warning via-ql-warning/40', hint: L('Mushak 6.6 withholding', 'মূসক ৬.৬ কর্তন') },
-            { label: L('Pending TDS', 'অপেক্ষমাণ টিডিএস'), value: pendingTds, icon: <Coins size={15} />, tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', bar: 'from-ql-warning via-ql-warning/40', hint: L('Income Tax Act 2023', 'আয়কর আইন ২০২৩') },
-            { label: L('Deposited to treasury', 'কোষাগারে জমাকৃত'), value: sum(deposited), icon: <CircleCheck size={15} />, tone: 'text-ql-brand', iconTone: 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20', bar: 'from-ql-brand via-ql-brand/40', hint: `${deposited.length} ${L('receipts', 'রসিদ')}` },
-            { label: L('Customer 6.6 received', 'গ্রাহক ৬.৬ প্রাপ্ত'), value: receivedValue, icon: <FileCheck2 size={15} />, tone: 'text-ql-success', iconTone: 'bg-ql-success-soft text-ql-success ring-ql-success/20', bar: 'from-ql-success via-ql-success/40', hint: L('Feeds 9.1 Part 6 decreasing adjustment', '৯.১ অংশ ৬ হ্রাস সমন্বয়ে যায়') },
+            { label: L('Pending VDS', 'অপেক্ষমাণ ভিডিএস'), value: pendingVds, icon: <Banknote size={15} />, tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', hint: L('Mushak 6.6 withholding', 'মূসক ৬.৬ কর্তন') },
+            { label: L('Pending TDS', 'অপেক্ষমাণ টিডিএস'), value: pendingTds, icon: <Coins size={15} />, tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', hint: L('Income Tax Act 2023', 'আয়কর আইন ২০২৩') },
+            { label: L('Deposited to treasury', 'কোষাগারে জমাকৃত'), value: sum(deposited), icon: <CircleCheck size={15} />, tone: 'text-ql-brand', iconTone: 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20', hint: `${deposited.length} ${L('receipts', 'রসিদ')}` },
+            { label: L('Customer 6.6 received', 'গ্রাহক ৬.৬ প্রাপ্ত'), value: receivedValue, icon: <FileCheck2 size={15} />, tone: 'text-ql-success', iconTone: 'bg-ql-success-soft text-ql-success ring-ql-success/20', hint: L('Feeds 9.1 Part 6 decreasing adjustment', '৯.১ অংশ ৬ হ্রাস সমন্বয়ে যায়') },
           ].map((card) => (
-            <article key={card.label} className="ql-card ql-card-interactive relative overflow-hidden p-4">
-              
-              
+            <article key={card.label} className="relative bg-ql-surface p-4">
               <div className="relative flex items-start justify-between gap-2">
-                <p className="text-xs font-bold uppercase tracking-[0.15em] text-ql-ink-subtle">{card.label}</p>
-                <span className={`grid h-8 w-8 place-items-center rounded-[10px] ring-1 ring-inset ${card.iconTone}`}>{card.icon}</span>
+                <p className="ql-terra-eyebrow">
+                  <span className="ql-terra-diamond" aria-hidden="true" />
+                  <span>{card.label}</span>
+                </p>
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-[10px] ring-1 ring-inset ${card.iconTone}`}>{card.icon}</span>
               </div>
               <p className={`font-money relative mt-3 text-[25px] font-semibold leading-none tracking-[-0.045em] ${card.tone}`}>{money(card.value)}</p>
               <p className="relative mt-2 text-xs leading-relaxed text-ql-ink-muted">{card.hint}</p>
@@ -316,12 +317,12 @@ export default function W04_TreasuryChallans66() {
                             </button>
                           </td>
                           <td>
-                            <p className="font-mono text-xs font-semibold text-ql-ink">{challan.challan_number}</p>
+                            <p className="ql-num text-xs font-semibold text-ql-ink">{challan.challan_number}</p>
                             <p className="max-w-[240px] truncate text-xs text-ql-ink-subtle">{challan.narration}</p>
                           </td>
                           <td><span className={`ql-badge ${challan.type === 'VDS' ? 'ql-badge-warn' : 'ql-badge-neutral'}`}>{challan.type}</span></td>
-                          <td className="font-mono text-xs">{challan.period_code}</td>
-                          <td className="font-mono text-xs text-ql-ink-muted">{ECONOMIC_CODE[challan.type]}</td>
+                          <td className="ql-num text-xs">{challan.period_code}</td>
+                          <td className="ql-num text-xs text-ql-ink-muted">{ECONOMIC_CODE[challan.type]}</td>
                           <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(challan.amount_poisha)}</td>
                           <td><span className="ql-badge ql-badge-neutral">{challan.status}</span></td>
                           <td>
@@ -381,14 +382,14 @@ export default function W04_TreasuryChallans66() {
                     </label>
                     <label className="block">
                       <span className="ql-label">{L('Challan no.', 'চালান নং')}</span>
-                      <input className="ql-input font-mono" value={batchReference} readOnly />
+                      <input className="ql-input ql-num" value={batchReference} readOnly />
                     </label>
                   </div>
                   <div>
                     <span className="ql-label">{L('Auto-filled economic deposit code', 'স্বয়ংক্রিয় অর্থনৈতিক জমা কোড')}</span>
                     <div className="flex flex-wrap gap-1">
                       {selectedCodes.length > 0 ? selectedCodes.map((code) => (
-                        <span key={code} className="rounded bg-ql-brand px-1.5 py-0.5 font-mono text-xs text-ql-brand-ink">{code}</span>
+                        <span key={code} className="rounded bg-ql-brand px-1.5 py-0.5 ql-num text-xs text-ql-brand-ink">{code}</span>
                       )) : (
                         <span className="text-xs text-ql-ink-subtle">{L('Select challans to resolve the code', 'কোড পেতে চালান নির্বাচন করুন')}</span>
                       )}
@@ -410,7 +411,7 @@ export default function W04_TreasuryChallans66() {
                     )}
                   </p>
                   {feedback ? (
-                    <div className={`rounded-xl border p-2.5 text-xs ${feedback.tone === 'success' ? 'border-ql-success/30 bg-emerald-50 text-ql-success' : 'border-ql-danger/30 bg-ql-danger-soft text-ql-danger'}`}>
+                    <div className={`rounded-xl border p-2.5 text-xs ${feedback.tone === 'success' ? 'border-ql-success/30 bg-ql-success-soft text-ql-success' : 'border-ql-danger/30 bg-ql-danger-soft text-ql-danger'}`}>
                       {feedback.text}
                     </div>
                   ) : null}
@@ -420,7 +421,7 @@ export default function W04_TreasuryChallans66() {
 
             {lastBatch ? (
               <section className="ql-card overflow-hidden border-ql-success/30">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-success/25 bg-emerald-50 px-4 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-success/25 bg-ql-success-soft px-4 py-2.5">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-success">
                     <CircleCheck size={14} /> {L('Batch posted', 'ব্যাচ পোস্ট হয়েছে')} · {lastBatch.ref} · {lastBatch.journal} · {money(lastBatch.total)}
                   </p>
@@ -466,12 +467,12 @@ export default function W04_TreasuryChallans66() {
                     {deposited.slice().reverse().map((challan) => (
                       <tr key={challan.id}>
                         <td>
-                          <p className="font-mono text-xs font-semibold text-ql-ink">{challan.challan_number}</p>
-                          <p className="font-mono text-xs text-ql-ink-subtle">{challan.batch_reference ?? '—'}</p>
+                          <p className="ql-num text-xs font-semibold text-ql-ink">{challan.challan_number}</p>
+                          <p className="ql-num text-xs text-ql-ink-subtle">{challan.batch_reference ?? '—'}</p>
                         </td>
                         <td><span className={`ql-badge ${challan.type === 'VDS' ? 'ql-badge-warn' : 'ql-badge-neutral'}`}>{challan.type}</span></td>
-                        <td className="font-mono text-xs">{challan.period_code}</td>
-                        <td className="font-mono text-xs">{ECONOMIC_CODE[challan.type]}</td>
+                        <td className="ql-num text-xs">{challan.period_code}</td>
+                        <td className="ql-num text-xs">{ECONOMIC_CODE[challan.type]}</td>
                         <td className="text-xs text-ql-ink-muted">{challan.bank_branch ?? 'City Bank · Banani'}</td>
                         <td className="whitespace-nowrap text-xs">{challan.deposit_date ? formatDate(challan.deposit_date, locale) : '—'}</td>
                         <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(challan.amount_poisha)}</td>
@@ -510,7 +511,7 @@ export default function W04_TreasuryChallans66() {
               </div>
 
               {chaseNote ? (
-                <div className="border-b border-ql-success/25 bg-emerald-50 px-4 py-2 text-xs font-semibold text-ql-success">{chaseNote}</div>
+                <div className="border-b border-ql-success/25 bg-ql-success-soft px-4 py-2 text-xs font-semibold text-ql-success">{chaseNote}</div>
               ) : null}
 
               <div className="divide-y divide-ql-border">
@@ -521,10 +522,10 @@ export default function W04_TreasuryChallans66() {
                     <div key={certificate.id} className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${received ? 'bg-ql-success-soft/50' : ''}`}>
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-ql-ink">{certificate.party_name_en}</p>
-                        <p className="font-mono text-xs text-ql-ink-subtle">{certificate.certificate_number} · {certificate.related_doc_ref}</p>
+                        <p className="ql-num text-xs text-ql-ink-subtle">{certificate.certificate_number} · {certificate.related_doc_ref}</p>
                         <p className="mt-0.5 flex items-center gap-2 text-xs text-ql-ink-subtle">
                           <Clock size={9} /> {formatDate(certificate.certificate_date, locale)} · {age}d
-                          {certificate.party_bin ? <span className="font-mono">BIN {certificate.party_bin}</span> : null}
+                          {certificate.party_bin ? <span className="ql-num">BIN {certificate.party_bin}</span> : null}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -581,7 +582,7 @@ export default function W04_TreasuryChallans66() {
                   {economicCodes.map((entry) => (
                     <li key={entry.code} className="flex items-center justify-between gap-2 rounded-lg bg-ql-surface-muted px-2.5 py-2">
                       <div>
-                        <p className="font-mono text-xs font-semibold text-ql-brand">{entry.code}</p>
+                        <p className="ql-num text-xs font-semibold text-ql-brand">{entry.code}</p>
                         <p className="text-xs text-ql-ink-muted">{entry.count} {L('challans', 'চালান')} · {Array.from(entry.types).join(' / ')}</p>
                       </div>
                       <p className="font-money text-xs font-semibold text-ql-ink">{money(entry.total)}</p>

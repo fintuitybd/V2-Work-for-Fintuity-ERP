@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  Building2,
   CalendarClock,
   Check,
   ChevronDown,
+  ChevronRight,
   CircleHelp,
   Contrast,
   Languages,
@@ -191,38 +193,35 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-ql-border/80 bg-ql-surface/85 backdrop-blur-xl supports-[backdrop-filter]:bg-ql-surface/75">
-      <div className="flex min-h-[63px] items-center gap-2.5 px-3 sm:px-5 lg:px-8">
+    <header className="sticky top-0 z-40 border-b border-ql-border/80 bg-ql-paper/90 backdrop-blur-md dark:bg-ql-surface/85 [.hc_&]:bg-ql-surface [.hc_&]:backdrop-blur-none">
+      <div className="mx-auto flex min-h-[64px] w-full max-w-[1600px] items-center gap-2.5 px-3 sm:px-6 lg:px-8">
         <button
           ref={menuTriggerRef}
           type="button"
           onClick={onOpenMenu}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-ql-control border border-ql-border text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:hidden"
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:hidden"
           aria-label={L('Open navigation', 'নেভিগেশন খুলুন')}
         >
-          <Menu size={20} aria-hidden="true" />
+          <Menu size={19} aria-hidden="true" />
         </button>
 
-        <div className="hidden min-w-0 flex-1 items-center gap-2 text-[12.5px] font-semibold text-ql-ink-muted sm:flex">
+        <nav aria-label={L('Breadcrumb', 'ব্রেডক্রাম্ব')} className="hidden min-w-0 flex-1 items-center gap-1.5 text-[12.5px] font-medium text-ql-ink-muted sm:flex">
           <Link
             to="/app"
-            className="hidden shrink-0 items-center whitespace-nowrap rounded-md px-1.5 py-1 text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus 2xl:inline-flex"
+            className="hidden min-w-0 max-w-[180px] items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-ql-ink-subtle transition-colors hover:bg-ql-surface hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:inline-flex"
           >
-            {L('Workspace', 'কার্যস্থান')}
+            <Building2 size={14} aria-hidden="true" className="shrink-0 text-ql-accent" />
+            <span className="truncate">{auth.activeCompany?.legalName ? auth.activeCompany.legalName : L('Workspace', 'কার্যস্থান')}</span>
           </Link>
           {group && section && section.key !== 'HOME' ? (
             <>
-              <span className="hidden shrink-0 text-ql-border-strong 2xl:inline" aria-hidden="true">
-                /
-              </span>
+              <ChevronRight size={13} aria-hidden="true" className="hidden shrink-0 text-ql-border-strong lg:inline" />
               <span className="hidden shrink-0 whitespace-nowrap text-ql-ink-subtle 2xl:inline-flex">
                 {L(group.labelEn, group.labelBn)}
               </span>
-              <span className="hidden shrink-0 text-ql-border-strong 2xl:inline" aria-hidden="true">
-                /
-              </span>
+              <ChevronRight size={13} aria-hidden="true" className="hidden shrink-0 text-ql-border-strong 2xl:inline" />
               <span
-                className="min-w-0 truncate font-bold tracking-[-0.02em] text-ql-ink"
+                className="min-w-0 truncate font-semibold tracking-[-0.015em] text-ql-ink"
                 aria-current="page"
               >
                 {L(section.labelEn, section.labelBn)}
@@ -230,24 +229,22 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
             </>
           ) : (
             <>
-              <span className="hidden shrink-0 text-ql-border-strong 2xl:inline" aria-hidden="true">
-                /
-              </span>
+              <ChevronRight size={13} aria-hidden="true" className="hidden shrink-0 text-ql-border-strong lg:inline" />
               <span
-                className="min-w-0 truncate font-bold tracking-[-0.02em] text-ql-ink"
+                className="min-w-0 truncate font-semibold tracking-[-0.015em] text-ql-ink"
                 aria-current="page"
               >
                 {L('Executive Overview', 'নির্বাহী সারসংক্ষেপ')}
               </span>
             </>
           )}
-        </div>
+        </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <div
             role="group"
             aria-label={L('Experience view', 'কাজের ধরন')}
-            className="hidden xl:inline-flex items-center rounded-[10px] border border-ql-border bg-ql-surface-muted/70 p-0.5"
+            className="hidden xl:inline-flex items-center rounded-[9px] border border-ql-border bg-ql-surface-muted/85 p-0.5"
           >
             {EXPERIENCE_LENSES.map((lens) => {
               const active = experienceMode === lens.key;
@@ -258,10 +255,10 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
                   onClick={() => setExperienceMode(lens.key)}
                   title={L(lens.hintEn, lens.hintBn)}
                   aria-pressed={active}
-                  className={`min-h-8 rounded-[8px] px-2.5 py-1 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+                  className={`min-h-8 rounded-[7px] px-2.5 py-1 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
                     active
-                      ? 'bg-ql-surface text-ql-ink shadow-sm'
-                      : 'text-ql-ink-muted hover:text-ql-ink'
+                      ? 'border border-ql-border/70 bg-ql-surface text-ql-ink shadow-sm'
+                      : 'border border-transparent text-ql-ink-muted hover:text-ql-ink'
                   }`}
                 >
                   {L(lens.en, lens.bn)}
@@ -273,9 +270,9 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
           {nextDeadline ? (
             <Link
               to="/app/compliance"
-              className={`hidden sm:inline-flex min-h-10 items-center gap-1.5 rounded-ql-control border px-2.5 py-1.5 text-[12px] font-semibold transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+              className={`hidden sm:inline-flex min-h-9 items-center gap-1.5 rounded-ql-control border px-2.5 py-1 text-[12px] font-semibold transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
                 nextDeadline.daysRemaining > 7
-                  ? 'border-ql-accent/40 bg-ql-accent-soft text-ql-ink'
+                  ? 'border-ql-accent/35 bg-ql-accent-soft text-ql-ink'
                   : nextDeadline.daysRemaining >= 0
                     ? 'border-ql-warning/40 bg-ql-warning-soft text-ql-ink'
                     : 'border-ql-danger/40 bg-ql-danger-soft text-ql-ink'
@@ -301,15 +298,15 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
           <button
             type="button"
             onClick={onOpenPalette}
-            className="flex h-10 shrink-0 items-center gap-2.5 rounded-ql-control border border-ql-border bg-ql-surface-muted/50 px-3 text-[12.5px] font-semibold text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            className="flex h-9 shrink-0 items-center gap-2 rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[12.5px] font-medium text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
           >
-            <Search size={15} aria-hidden="true" className="shrink-0 text-ql-accent" />
+            <Search size={14} aria-hidden="true" className="shrink-0 text-ql-accent" />
             <span className="sr-only">{L('Search or jump to', 'খুঁজুন বা যান')}</span>
             <span className="hidden whitespace-nowrap md:inline 2xl:hidden" aria-hidden="true">
               {L('Search…', 'খুঁজুন…')}
             </span>
             <span className="hidden whitespace-nowrap 2xl:inline" aria-hidden="true">
-              {L('Search entries, parties, Mushak…', 'এন্ট্রি, পক্ষ, মূসক খুঁজুন…')}
+              {L('Search your workspace…', 'কার্যস্থান খুঁজুন…')}
             </span>
             <kbd className="ql-kbd hidden sm:inline" aria-hidden="true">
               ⌘K
@@ -319,19 +316,19 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
           <button
             type="button"
             onClick={() => setLocale(locale === 'bn-BD' ? 'en-BD' : 'bn-BD')}
-            className="flex h-10 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 text-[12.5px] font-semibold text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            className="flex h-9 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 text-[12.5px] font-semibold text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
             aria-label={
               locale === 'bn-BD' ? 'বাংলা — ইংরেজিতে পরিবর্তন করুন' : 'English — switch to Bangla'
             }
           >
-            <Languages size={15} aria-hidden="true" className="text-ql-accent" />
+            <Languages size={14} aria-hidden="true" className="text-ql-accent" />
             <span className="hidden sm:inline">{locale === 'bn-BD' ? 'বাংলা' : 'EN'}</span>
           </button>
 
           <button
             type="button"
             onClick={toggleTheme}
-            className="grid h-10 w-10 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            className="grid h-9 w-9 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
             aria-label={
               theme === 'DARK'
                 ? L('Use light theme', 'হালকা থিম ব্যবহার করুন')
@@ -341,21 +338,21 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
             }
           >
             {theme === 'DARK' ? (
-              <Sun size={16} aria-hidden="true" />
+              <Sun size={15} aria-hidden="true" />
             ) : theme === 'CONTRAST' ? (
-              <Contrast size={16} aria-hidden="true" />
+              <Contrast size={15} aria-hidden="true" />
             ) : (
-              <Moon size={16} aria-hidden="true" />
+              <Moon size={15} aria-hidden="true" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="grid h-10 w-10 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            className="grid h-9 w-9 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
             aria-label={L('Help and keyboard shortcuts', 'সহায়তা ও কীবোর্ড শর্টকাট')}
           >
-            <CircleHelp size={16} aria-hidden="true" />
+            <CircleHelp size={15} aria-hidden="true" />
           </button>
 
           <div className="relative" ref={menuContainerRef}>
@@ -363,13 +360,13 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
               ref={menuTriggerBtnRef}
               type="button"
               onClick={() => setMenuOpen((open) => !open)}
-              className="flex h-10 items-center gap-2 rounded-ql-control border border-ql-border bg-ql-surface pl-1.5 pr-2.5 text-left transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+              className="flex h-9 items-center gap-2 rounded-ql-control border border-ql-border bg-ql-surface pl-1.5 pr-2.5 text-left transition-colors hover:border-ql-border-strong hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-controls={menuOpen ? menuId : undefined}
               aria-label={L('Account and display settings', 'অ্যাকাউন্ট ও প্রদর্শন সেটিংস')}
             >
-              <span className="grid h-7 w-7 place-items-center rounded-md bg-ql-brand text-[12px] font-bold text-ql-brand-ink">
+              <span className="relative grid h-6 w-6 place-items-center rounded-md bg-ql-brand text-[12px] font-bold text-ql-brand-ink">
                 {initials(auth.user?.name ?? auth.user?.email ?? '?')}
               </span>
               <span className="hidden min-w-0 sm:block">
@@ -377,7 +374,7 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
                   {auth.user?.name ?? L('Signed in', 'সাইন ইন করা')}
                 </span>
               </span>
-              <ChevronDown size={14} aria-hidden="true" className="text-ql-ink-subtle" />
+              <ChevronDown size={13} aria-hidden="true" className="text-ql-ink-subtle" />
             </button>
 
             {menuOpen ? (

@@ -27,8 +27,8 @@ const CHANNEL_GAP = 18;
 const SINK_GAP = 13;
 const LABEL_GAP = 40;
 
-const CHANNEL_TONES = ['#082D58', '#0F5298', '#007A70', '#00B9A8'];
-const SINK_TONES = ['#06203E', '#0B4A82', '#007A70', '#009688', '#B54708', '#536A7E'];
+const CHANNEL_TONES = ['#0A2B54', '#163D67', '#0A8172', '#0FAE9A'];
+const SINK_TONES = ['#071F36', '#0A2B54', '#0A8172', '#0FAE9A', '#A96D16', '#55696C'];
 
 export interface MoneyFlowSankeyChannel {
   id: string;
@@ -260,7 +260,7 @@ export function MoneyFlowSankey({
         amount: inflowTotal,
         share: '100.0',
         hint: inflowHint ?? `${channels.length} streams · ${sinks.length} applications`,
-        tone: '#082D58',
+        tone: '#0A2B54',
         shareLabel: L('of gross inflow', 'মোট আগমনের'),
       };
     }
@@ -375,7 +375,7 @@ export function MoneyFlowSankey({
                   </linearGradient>
                   <linearGradient id={`${uid}-ch-link-${index}`} x1="0" y1="0" x2="1" y2="0">
                     <stop offset="0%" stopColor={tone} stopOpacity="0.55" />
-                    <stop offset="100%" stopColor="#082D58" stopOpacity="0.34" />
+                    <stop offset="100%" stopColor="#0A2B54" stopOpacity="0.34" />
                   </linearGradient>
                 </g>
               );
@@ -389,20 +389,20 @@ export function MoneyFlowSankey({
                     <stop offset="100%" stopColor={tone} stopOpacity="0.6" />
                   </linearGradient>
                   <linearGradient id={`${uid}-sn-link-${index}`} x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stopColor="#082D58" stopOpacity="0.34" />
+                    <stop offset="0%" stopColor="#0A2B54" stopOpacity="0.34" />
                     <stop offset="100%" stopColor={tone} stopOpacity="0.55" />
                   </linearGradient>
                 </g>
               );
             })}
             <linearGradient id={`${uid}-inflow`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#00B9A8" />
-              <stop offset="44%" stopColor="#007A70" />
-              <stop offset="100%" stopColor="#082D58" />
+              <stop offset="0%" stopColor="#0FAE9A" />
+              <stop offset="44%" stopColor="#0A8172" />
+              <stop offset="100%" stopColor="#0A2B54" />
             </linearGradient>
             <linearGradient id={`${uid}-inflow-edge`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#4DCFC3" />
-              <stop offset="100%" stopColor="#082D58" />
+              <stop offset="0%" stopColor="#58D8C8" />
+              <stop offset="100%" stopColor="#0A2B54" />
             </linearGradient>
           </defs>
 
@@ -609,7 +609,7 @@ export function MoneyFlowSankey({
               strokeWidth={active === 'inflow' ? 2.6 : 1.2}
               strokeOpacity={active === 'inflow' ? 1 : 0.65}
             />
-            <rect x={MID_X + 4} y={TOP + 8} width={3} height={USABLE - 16} rx={2} fill="#4DCFC3" fillOpacity="0.42" />
+            <rect x={MID_X + 4} y={TOP + 8} width={3} height={USABLE - 16} rx={2} fill="#58D8C8" fillOpacity="0.42" />
             <text
               x={inflowMid}
               y={TOP - 44}
@@ -756,11 +756,11 @@ export function MoneyFlowSankey({
               <p className="truncate text-xs font-semibold text-ql-ink">{detail.label}</p>
               {detail.hint ? <p className="mt-0.5 text-xs leading-snug text-ql-ink-muted">{detail.hint}</p> : null}
             </div>
-            <span className="font-mono text-xs text-ql-ink-subtle">{detail.share}%</span>
+            <span className="ql-num text-xs text-ql-ink-subtle">{detail.share}%</span>
           </div>
           <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-ql-border pt-1.5">
             <span className="font-money text-[13px] font-semibold text-ql-ink">{money(detail.amount)}</span>
-            <span className="font-mono text-xs text-ql-ink-muted">{compact(detail.amount)}</span>
+            <span className="ql-num text-xs text-ql-ink-muted">{compact(detail.amount)}</span>
           </div>
           <p className="mt-0.5 text-xs text-ql-ink-subtle">
             {detail.share}% {detail.shareLabel} · {L('click to pin', 'পিন করতে ক্লিক করুন')}
@@ -784,7 +784,7 @@ export function MoneyFlowSankey({
             </span>
             <span className="flex shrink-0 items-baseline gap-2">
               <span className="font-money text-[13px] font-semibold text-ql-ink">{money(detail.amount)}</span>
-              <span className="font-mono text-xs text-ql-ink-muted">{compact(detail.amount)}</span>
+              <span className="ql-num text-xs text-ql-ink-muted">{compact(detail.amount)}</span>
             </span>
           </>
         ) : (
@@ -813,10 +813,10 @@ export function MoneyFlowSankey({
             >
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: tone }} />
               <span className="min-w-0 flex-1 truncate text-xs font-medium text-ql-ink-muted">{sink.label}</span>
-              <span className="shrink-0 font-mono text-xs tabular-nums text-ql-ink-muted">
+              <span className="shrink-0 ql-num text-xs text-ql-ink-muted">
                 {compact(sink.amount_poisha)}
               </span>
-              <span className="w-11 shrink-0 text-right font-mono text-xs tabular-nums text-ql-ink-subtle">
+              <span className="w-11 shrink-0 text-right ql-num text-xs text-ql-ink-subtle">
                 {sharePct(sink.amount_poisha, sinkTotal)}%
               </span>
             </button>

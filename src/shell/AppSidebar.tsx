@@ -5,6 +5,7 @@ import {
   BookOpen,
   Boxes,
   Building2,
+  ChevronsUpDown,
   ClipboardCheck,
   Database,
   FileBarChart,
@@ -126,6 +127,7 @@ export function AppSidebar({
 
   const company = auth.activeCompany;
   const role = company ? ROLE_LABELS[company.role] : null;
+  const companyInitial = (company?.legalName?.trim().charAt(0) || 'F').toUpperCase();
 
   useEffect(() => {
     const companyId = company?.id;
@@ -159,12 +161,12 @@ export function AppSidebar({
     <aside
       ref={asideRef}
       aria-label={L('Main navigation', 'প্রধান নেভিগেশন')}
-      className={`fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col border-r border-[#0f3966] bg-[#082a4e] text-[#9db4c7] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
-        rail ? 'lg:w-[76px]' : 'lg:w-[272px]'
+      className={`ql-terra-sidebar-texture fixed inset-y-0 left-0 z-50 flex w-[264px] flex-col border-r border-white/[0.08] text-[#b3c4c8] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        rail ? 'lg:w-[74px]' : 'lg:w-[264px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
     >
       <div
-        className={`flex min-h-[63px] items-center gap-3 border-b border-white/[0.09] px-4 py-3 ${
+        className={`relative z-10 flex min-h-[64px] items-center gap-2.5 border-b border-white/[0.08] px-4 py-3 ${
           rail ? 'lg:flex-col lg:justify-center lg:gap-2 lg:px-2 lg:py-3' : ''
         }`}
       >
@@ -172,14 +174,14 @@ export function AppSidebar({
           <FintuityMark size={34} title="" className="fintuity-mark-glow" />
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <FintuityMark size={34} title="" className="shrink-0 shadow-[0_6px_18px_rgba(0,185,168,0.22)]" />
+            <FintuityMark size={34} title="" className="shrink-0 shadow-[0_6px_18px_rgba(15,174,154,0.22)]" />
             <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-0.5 text-[19px] font-extrabold leading-none tracking-[-0.045em] text-white">
+              <div className="flex items-baseline gap-0.5 text-[18px] font-bold leading-none tracking-[-0.04em] text-white">
                 <span>Fintuity</span>
-                <span className="text-[#04c2b1]">.</span>
+                <span className="text-[#26cfb9]">.</span>
               </div>
-              <p className="mt-1 truncate text-[12px] font-medium leading-4 text-[#88a8c0]">
-                {L('Accounting & tax workspace', 'হিসাব ও কর কার্যস্থান')}
+              <p className="mt-1 truncate text-[12px] font-medium leading-4 text-[#8aa2a8]">
+                {L('Accounting & tax', 'হিসাব ও কর')}
               </p>
             </div>
           </div>
@@ -192,98 +194,128 @@ export function AppSidebar({
               ? L('Expand navigation', 'নেভিগেশন প্রসারিত করুন')
               : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')
           }
+          title={
+            rail
+              ? L('Expand navigation', 'নেভিগেশন প্রসারিত করুন')
+              : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')
+          }
           aria-pressed={rail}
-          className="hidden h-10 w-10 shrink-0 place-items-center rounded-lg text-[#9db4c7] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] lg:grid"
+          className="hidden h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.10] bg-white/[0.04] text-[#b3c4c8] transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] lg:grid"
         >
-          {rail ? <PanelLeftOpen size={17} aria-hidden="true" /> : <PanelLeftClose size={17} aria-hidden="true" />}
+          {rail ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
         </button>
         <button
           ref={closeBtnRef}
           type="button"
           onClick={dismissDrawer}
           aria-label={L('Close navigation', 'নেভিগেশন বন্ধ করুন')}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[#9db4c7] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] lg:hidden"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[#b3c4c8] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] lg:hidden"
         >
           <X size={20} aria-hidden="true" />
         </button>
       </div>
 
-      <div className={`border-b border-white/[0.09] px-3.5 py-3 ${rail ? 'lg:hidden' : ''}`}>
-        <label className="block">
-          <span className="mb-1.5 block text-[12px] font-semibold tracking-tight text-[#88a8c0]">
-            {L('Active company', 'সক্রিয় কোম্পানি')}
-          </span>
+      <div className={`relative z-10 border-b border-white/[0.08] px-3.5 py-3 ${rail ? 'lg:hidden' : ''}`}>
+        <div className="mb-1.5 flex items-center justify-between px-0.5 text-[12px] font-semibold tracking-tight text-[#8aa2a8]">
+          <span>{L('Workspace', 'কার্যস্থান')}</span>
+          {company ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-white/65">
+              <span className="ql-terra-live-dot" aria-hidden="true" />
+              {L('Active', 'সক্রিয়')}
+            </span>
+          ) : null}
+        </div>
+        <div className="rounded-[10px] border border-white/[0.10] bg-white/[0.055] p-2 transition-colors hover:border-white/[0.20] hover:bg-white/[0.085]">
           {auth.companies.length > 1 ? (
-            <select
-              value={company?.id ?? ''}
-              onChange={(event) => void changeCompany(event.target.value)}
-              className="w-full min-h-10 cursor-pointer rounded-[9px] border border-white/[0.14] bg-white/[0.06] py-2 pl-3 pr-8 text-[13px] font-semibold text-white outline-none transition hover:border-white/[0.24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] [&>option]:bg-[#082a4e] [&>option]:text-white"
-              aria-label={L('Switch company', 'কোম্পানি পরিবর্তন করুন')}
-            >
-              {auth.companies.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.legalName}
-                </option>
-              ))}
-            </select>
+            <label className="relative flex cursor-pointer items-center gap-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-[#6aa7a5]/30 bg-[#d9eee7]/10 font-serif text-[16px] text-white">
+                {companyInitial}
+              </span>
+              <span className="relative min-w-0 flex-1">
+                <select
+                  value={company?.id ?? ''}
+                  onChange={(event) => void changeCompany(event.target.value)}
+                  className="w-full cursor-pointer appearance-none bg-transparent py-0.5 pr-6 text-[13px] font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] [&>option]:bg-[#071f36] [&>option]:text-white"
+                  aria-label={L('Switch company', 'কোম্পানি পরিবর্তন করুন')}
+                >
+                  {auth.companies.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.legalName}
+                    </option>
+                  ))}
+                </select>
+                {role ? (
+                  <span className="block truncate text-[12px] leading-4 text-[#8aa2a8]">
+                    {L(role.label_en, role.label_bn)}
+                  </span>
+                ) : null}
+              </span>
+              <ChevronsUpDown size={14} aria-hidden="true" className="pointer-events-none shrink-0 text-white/45" />
+            </label>
           ) : (
-            <p className="truncate rounded-[9px] border border-white/[0.12] bg-white/[0.05] px-3 py-2 text-[13px] font-semibold text-white">
-              {company?.legalName ?? L('No company access', 'কোম্পানি প্রবেশাধিকার নেই')}
-            </p>
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-[#6aa7a5]/30 bg-[#d9eee7]/10 font-serif text-[16px] text-white">
+                {companyInitial}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-semibold text-white">
+                  {company?.legalName ?? L('No company access', 'কোম্পানি প্রবেশাধিকার নেই')}
+                </p>
+                {role ? (
+                  <p className="truncate text-[12px] leading-4 text-[#8aa2a8]">
+                    {L(role.label_en, role.label_bn)}
+                  </p>
+                ) : null}
+              </div>
+            </div>
           )}
-        </label>
+        </div>
         {company && branches.length > 0 ? (
           <label className="mt-2.5 block">
-            <span className="mb-1 block text-[12px] font-semibold tracking-tight text-[#88a8c0]">
-              {L('Default branch for new documents', 'নতুন নথির ডিফল্ট শাখা')}
+            <span className="mb-1 block px-0.5 text-[12px] font-semibold tracking-tight text-[#8aa2a8]">
+              {L('Default branch', 'ডিফল্ট শাখা')}
             </span>
-            <select
-              value={defaultBranchId ?? ''}
-              onChange={(event) => setDefaultBranchId(event.target.value || null)}
-              className="w-full min-h-10 cursor-pointer rounded-[9px] border border-white/[0.14] bg-white/[0.06] py-1.5 pl-3 pr-8 text-[12.5px] font-semibold text-[#e2f1f8] outline-none transition hover:border-white/[0.24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] [&>option]:bg-[#082a4e] [&>option]:text-white"
-              aria-label={L('Default branch for new documents', 'নতুন নথির ডিফল্ট শাখা')}
-            >
-              <option value="">{L('No default branch', 'কোনো ডিফল্ট শাখা নেই')}</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.code} · {branch.nameEn}
-                </option>
-              ))}
-            </select>
-            <span className="mt-1 block text-[12px] leading-4 text-[#88a8c0]">
-              {L(
-                'Used automatically on new drafts.',
-                'নতুন খসড়ায় স্বয়ংক্রিয়ভাবে ব্যবহৃত হয়।',
-              )}
-            </span>
+            <div className="relative">
+              <select
+                value={defaultBranchId ?? ''}
+                onChange={(event) => setDefaultBranchId(event.target.value || null)}
+                className="w-full min-h-9 cursor-pointer appearance-none rounded-[8px] border border-white/[0.10] bg-white/[0.045] py-1.5 pl-2.5 pr-7 text-[12.5px] font-medium text-[#e2f1f8] outline-none transition hover:border-white/[0.22] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] [&>option]:bg-[#071f36] [&>option]:text-white"
+                aria-label={L('Default branch for new documents', 'নতুন নথির ডিফল্ট শাখা')}
+              >
+                <option value="">{L('No default branch', 'কোনো ডিফল্ট শাখা নেই')}</option>
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.code} · {branch.nameEn}
+                  </option>
+                ))}
+              </select>
+              <ChevronsUpDown size={13} aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-white/40" />
+            </div>
           </label>
         ) : null}
-        {company && role ? (
-          <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-[#9db4c7]">
-            <ShieldCheck size={14} aria-hidden="true" className="shrink-0 text-[#2ed3bf]" />
-            <span className="font-semibold text-[#e6f4f1]">{L(role.label_en, role.label_bn)}</span>
-            {company.explicitScope ? (
-              <span className="text-[#88a8c0]">· {L('active workspace', 'সক্রিয় কার্যস্থান')}</span>
-            ) : null}
+        {company && role && company.explicitScope ? (
+          <p className="mt-2 flex items-center gap-1.5 px-0.5 text-[12px] text-[#8aa2a8]">
+            <ShieldCheck size={13} aria-hidden="true" className="shrink-0 text-[#26cfb9]" />
+            <span>{L('Scoped workspace active', 'নির্দিষ্ট পরিধি সক্রিয়')}</span>
           </p>
         ) : null}
       </div>
 
-      <div className={`px-3.5 py-2.5 ${rail ? 'lg:px-2' : ''}`}>
+      <div className={`relative z-10 px-3.5 py-2.5 ${rail ? 'lg:px-2' : ''}`}>
         <button
           type="button"
           onClick={onOpenPalette}
-          className={`flex min-h-10 w-full items-center gap-2.5 rounded-[9px] border border-white/[0.12] bg-white/[0.05] px-3 py-2 text-left text-[12.5px] font-medium text-[#b4cadb] transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] ${
+          className={`flex min-h-9 w-full items-center gap-2.5 rounded-[8px] border border-white/[0.10] bg-white/[0.045] px-3 py-1.5 text-left text-[12.5px] font-medium text-[#b3c4c8] transition-colors hover:border-white/[0.20] hover:bg-white/[0.085] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] ${
             rail ? 'lg:justify-center lg:px-0' : ''
           }`}
         >
-          <Search size={14} aria-hidden="true" className="shrink-0 text-[#2ed3bf]" />
+          <Search size={14} aria-hidden="true" className="shrink-0 text-[#26cfb9]" />
           <span className="sr-only">{L('Search or jump to', 'খুঁজুন বা যান')}</span>
           <span className={`flex-1 truncate ${rail ? 'lg:hidden' : ''}`} aria-hidden="true">
             {L('Search or jump to…', 'খুঁজুন বা যান…')}
           </span>
           <kbd
-            className={`rounded border border-white/[0.16] bg-white/[0.08] px-1.5 py-0.5 font-sans text-[12px] font-semibold leading-4 text-[#cfe2ef] tabular-nums ${
+            className={`rounded border border-white/[0.14] bg-white/[0.07] px-1.5 py-0.5 font-sans text-[12px] font-semibold leading-4 text-[#cfe2ef] tabular-nums ${
               rail ? 'lg:hidden' : ''
             }`}
             aria-hidden="true"
@@ -294,13 +326,13 @@ export function AppSidebar({
       </div>
 
       <nav
-        className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4"
+        className="no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3 pb-4"
         aria-label={L('Workspace sections', 'কার্যস্থান বিভাগ')}
       >
         {grouped.map(({ group, items }) => (
-          <div key={group.key} className="mb-3">
+          <div key={group.key} className="mb-3.5">
             <p
-              className={`px-3 pb-1 pt-2.5 text-[12px] font-semibold tracking-tight text-[#7f9fb8] ${
+              className={`px-2.5 pb-1.5 pt-2 text-[12px] font-semibold tracking-[0.04em] text-[#8aa2a8]/80 ${
                 rail ? 'lg:sr-only' : ''
               }`}
             >
@@ -324,28 +356,30 @@ export function AppSidebar({
       </nav>
 
       <div
-        className={`border-t border-white/[0.09] px-4 py-3 text-[12px] leading-5 text-[#88a8c0] ${
+        className={`relative z-10 mt-auto shrink-0 px-3.5 pb-3.5 pt-2 ${
           rail ? 'lg:hidden' : ''
         }`}
       >
-        <p className="flex items-center gap-2 font-semibold text-white">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-[#10b981]" aria-hidden="true" />
-          {L('Live ledger synced', 'লাইভ খতিয়ান সংযুক্ত')}
-        </p>
-        <p className="mt-0.5 text-[12px] text-[#88a8c0]">
-          {L(
-            'NBR VAT & ITA 2023 rules ready',
-            'এনবিআর ভ্যাট ও আয়কর ২০২৩ প্রস্তুত',
-          )}
-        </p>
+        <div className="rounded-[10px] border border-white/[0.10] bg-white/[0.04] px-3 py-2.5 text-[12px] leading-5 text-[#8aa2a8]">
+          <p className="flex items-center justify-between gap-2 font-semibold text-white">
+            <span className="flex items-center gap-2">
+              <span className="ql-terra-live-dot" aria-hidden="true" />
+              {L('Live ledger synced', 'লাইভ খতিয়ান সংযুক্ত')}
+            </span>
+            <span className="text-[12px] font-semibold text-[#54d8c5]">{L('Ready', 'প্রস্তুত')}</span>
+          </p>
+          <p className="mt-0.5 text-[12px] text-[#8aa2a8]">
+            {L('NBR VAT & ITA 2023 rules ready', 'এনবিআর ভ্যাট ও আয়কর ২০২৩ প্রস্তুত')}
+          </p>
+        </div>
       </div>
 
       {rail ? (
         <div
-          className="hidden border-t border-white/[0.09] py-3 lg:flex lg:justify-center"
+          className="relative z-10 hidden border-t border-white/[0.08] py-3 lg:flex lg:justify-center"
           title={L('Live ledger synced · NBR VAT & ITA 2023 rules ready', 'লাইভ খতিয়ান সংযুক্ত')}
         >
-          <span className="h-2 w-2 rounded-full bg-[#10b981]" aria-hidden="true" />
+          <span className="ql-terra-live-dot" aria-hidden="true" />
         </div>
       ) : null}
     </aside>
@@ -372,22 +406,23 @@ function NavLinkItem({
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       title={rail ? label : undefined}
-      className={`relative flex min-h-10 items-center gap-2.5 rounded-[9px] px-3 text-[13px] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4] ${
+      className={`group relative flex min-h-10 items-center gap-2.5 rounded-[8px] border px-3 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] ${
         active
-          ? 'bg-white/[0.09] font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-          : 'font-medium text-[#9db4c7] hover:bg-white/[0.05] hover:text-white'
+          ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+          : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.045] hover:text-white'
       } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
     >
       {active && (
         <span
           aria-hidden="true"
-          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-[#00bea9]"
+          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]"
         />
       )}
       <Icon
-        size={17}
+        size={16}
+        strokeWidth={1.85}
         aria-hidden="true"
-        className={`shrink-0 transition-colors ${active ? 'text-[#2ed3bf]' : 'text-[#7da0ba]'}`}
+        className={`shrink-0 transition-colors ${active ? 'text-[#3cddc5]' : 'text-[#88a5ac] group-hover:text-white/80'}`}
       />
       <span className={rail ? 'lg:sr-only' : 'truncate tracking-[-0.01em]'}>{label}</span>
     </Link>

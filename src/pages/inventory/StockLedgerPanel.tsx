@@ -230,9 +230,9 @@ export function StockLedgerPanel({
               <tr><td colSpan={10} className="py-8 text-center text-[13px] text-ql-ink-muted">{L('No stock movements match the filters.', 'ফিল্টারে কোনো স্টক মুভমেন্ট নেই।')}</td></tr>
             ) : entries.map((movement) => (
               <tr key={movement.id} className="align-top">
-                <td className="ql-num text-[12.5px] text-ql-ink-muted">{movement.movementDate}</td>
+                <td className="ql-num text-[12px] text-ql-ink-muted">{movement.movementDate}</td>
                 <td>
-                  <p className="font-mono font-semibold text-ql-ink">{movement.itemSku}</p>
+                  <p className="ql-num font-semibold text-ql-ink">{movement.itemSku}</p>
                   <p className="text-[12px] text-ql-ink-muted">{movement.warehouseCode} · {movement.warehouseName}</p>
                 </td>
                 <td className={`font-semibold ${movementTone(movement.movementType)}`}>
@@ -248,7 +248,7 @@ export function StockLedgerPanel({
                   <br />
                   <span className="text-[12px] text-ql-ink-muted">{movement.balanceAfterValueBdt}</span>
                 </td>
-                <td className="font-mono text-[12px] text-ql-ink-muted">{movement.journalNumber ?? '—'}</td>
+                <td className="ql-num text-[12px] text-ql-ink-muted">{movement.journalNumber ?? '—'}</td>
                 <td className="text-[12px] text-ql-ink-muted">
                   {movement.sourceRef ?? movement.sourceType}
                   <br />

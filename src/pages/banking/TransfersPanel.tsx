@@ -162,7 +162,7 @@ export function TransfersPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card ql-card-pad">
+      <section className="ql-apple-card ql-card-pad">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[20px] font-semibold text-ql-ink">
@@ -269,7 +269,7 @@ export function TransfersPanel({
         ) : null}
       </section>
 
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h2 className="flex items-center gap-2 text-[18px] font-semibold text-ql-ink">
@@ -300,9 +300,9 @@ export function TransfersPanel({
               </thead>
               <tbody>
                 {transfers.map((transfer) => (
-                  <tr key={transfer.id} className={transfer.status === 'REVERSED' ? 'bg-ql-surface-2/40 text-ql-ink-muted' : ''}>
+                  <tr key={transfer.id} className={transfer.status === 'REVERSED' ? 'bg-ql-surface-muted/30 text-ql-ink-muted' : ''}>
                     <td>
-                      <span className="font-mono font-semibold text-ql-ink">{transfer.transferNumber}</span>
+                      <span className="ql-num font-semibold text-ql-ink">{transfer.transferNumber}</span>
                       <span className="mt-0.5 block text-ql-ink-muted">{transfer.reference}</span>
                     </td>
                     <td>
@@ -311,10 +311,10 @@ export function TransfersPanel({
                     <td className="ql-num">{formatDate(transfer.transferDate)}</td>
                     <td className="ql-num text-right font-semibold text-ql-ink">{money(BigInt(transfer.amountPoisha))}</td>
                     <td>
-                      <span className="font-mono">{transfer.journalNumber ?? transfer.journalId.slice(0, 8)}</span>
+                      <span className="ql-num">{transfer.journalNumber ?? transfer.journalId.slice(0, 8)}</span>
                       {transfer.reversalJournalNumber ? (
                         <span className="mt-0.5 block text-ql-danger">
-                          {L('reversed by', 'রিভার্স করেছে')} <span className="font-mono">{transfer.reversalJournalNumber}</span>
+                          {L('reversed by', 'রিভার্স করেছে')} <span className="ql-num">{transfer.reversalJournalNumber}</span>
                         </span>
                       ) : null}
                     </td>

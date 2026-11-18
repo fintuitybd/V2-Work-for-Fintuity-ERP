@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { JournalStatus } from '../../ledger/api';
@@ -92,4 +93,53 @@ export function formatDate(value: string | null, locale: Locale): string {
     dateStyle: 'medium',
     timeZone: 'UTC',
   }).format(date);
+}
+
+export function LedgerKpiCard({
+  label,
+  value,
+  hint,
+  tone = 'neutral',
+  icon,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  tone?: 'neutral' | 'accent' | 'positive' | 'warning' | 'negative';
+  icon?: ReactNode;
+}) {
+  const valueClass =
+    tone === 'positive'
+      ? 'text-ql-success'
+      : tone === 'accent'
+        ? 'text-ql-accent'
+        : tone === 'warning'
+          ? 'text-ql-warning'
+          : tone === 'negative'
+            ? 'text-ql-danger'
+            : 'text-ql-ink';
+  const wellClass =
+    tone === 'positive' || tone === 'accent'
+      ? 'bg-ql-accent-soft text-ql-accent'
+      : tone === 'warning'
+        ? 'bg-ql-warning-soft text-ql-warning'
+        : tone === 'negative'
+          ? 'bg-ql-danger-soft text-ql-danger'
+          : 'bg-ql-brand-soft text-ql-brand';
+  return (
+    <article className="ql-apple-card ql-card-pad">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+          <p className={`ql-num mt-1.5 text-[21px] font-semibold tracking-tight ${valueClass}`}>{value}</p>
+        </div>
+        {icon ? (
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control ${wellClass}`} aria-hidden="true">
+            {icon}
+          </span>
+        ) : null}
+      </div>
+      {hint ? <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">{hint}</p> : null}
+    </article>
+  );
 }

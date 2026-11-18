@@ -151,14 +151,14 @@ export function JournalDetail({
   const canReverseJournal = journal.status === 'POSTED' && canReverse && !journal.reversalOfJournalId;
 
   return (
-    <section className="ql-card p-4 sm:p-6">
+    <section className="ql-apple-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <button type="button" onClick={onBack} className="mb-2 inline-flex items-center gap-1 text-[12px] font-semibold text-ql-accent hover:underline">
-            <ArrowLeft size={13} /> {L('Back to journal list', 'জার্নাল তালিকায় ফিরুন')}
+            <ArrowLeft size={13} aria-hidden="true" /> {L('Close inspector', 'পরিদর্শক বন্ধ করুন')}
           </button>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-mono text-[22px] font-semibold tracking-[-0.02em] text-ql-ink">
+            <h2 className="ql-num text-[22px] font-semibold tracking-[-0.02em] text-ql-ink">
               {journal.journalNumber ?? L('Unnumbered draft', 'সংখ্যাহীন খসড়া')}
             </h2>
             <StatusChip status={journal.status} />
@@ -176,31 +176,31 @@ export function JournalDetail({
             className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
             data-testid="print-journal-voucher-btn"
           >
-            <Printer size={14} /> {L('Print Journal Voucher', 'জার্নাল ভাউচার প্রিন্ট')}
+            <Printer size={14} aria-hidden="true" /> {L('Print Journal Voucher', 'জার্নাল ভাউচার প্রিন্ট')}
           </button>
           {canEditDraft ? (
             <button type="button" onClick={onEdit} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-              <Pencil size={14} /> {L('Edit draft', 'খসড়া সম্পাদনা')}
+              <Pencil size={14} aria-hidden="true" /> {L('Edit draft', 'খসড়া সম্পাদনা')}
             </button>
           ) : null}
           {canSubmitJournal ? (
             <button type="button" onClick={submit} disabled={busy !== null} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-              <Send size={14} /> {busy === 'submit' ? L('Submitting…', 'জমা হচ্ছে…') : L('Submit', 'জমা দিন')}
+              <Send size={14} aria-hidden="true" /> {busy === 'submit' ? L('Submitting…', 'জমা হচ্ছে…') : L('Submit', 'জমা দিন')}
             </button>
           ) : null}
           {canApproveJournal ? (
             <button type="button" onClick={approve} disabled={busy !== null} className="ql-btn ql-btn-accent min-h-11 text-[13px]">
-              <CheckCircle2 size={14} /> {busy === 'approve' ? L('Approving…', 'অনুমোদন হচ্ছে…') : L('Approve', 'অনুমোদন')}
+              <CheckCircle2 size={14} aria-hidden="true" /> {busy === 'approve' ? L('Approving…', 'অনুমোদন হচ্ছে…') : L('Approve', 'অনুমোদন')}
             </button>
           ) : null}
           {canPostJournal ? (
             <button type="button" onClick={post} disabled={busy !== null} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
-              <UploadCloud size={14} /> {busy === 'post' ? L('Posting…', 'পোস্ট হচ্ছে…') : L('Post to ledger', 'লেজারে পোস্ট')}
+              <UploadCloud size={14} aria-hidden="true" /> {busy === 'post' ? L('Posting…', 'পোস্ট হচ্ছে…') : L('Post to ledger', 'লেজারে পোস্ট')}
             </button>
           ) : null}
           {canReverseJournal ? (
             <button type="button" onClick={() => setReversalOpen((open) => !open)} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-              <RotateCcw size={14} /> {L('Reverse', 'রিভার্স')}
+              <RotateCcw size={14} aria-hidden="true" /> {L('Reverse', 'রিভার্স')}
             </button>
           ) : null}
         </div>
@@ -218,44 +218,44 @@ export function JournalDetail({
       ) : null}
       {error ? <div className="mt-4"><ErrorBanner message={error} details={details} /></div> : null}
 
-      <dl className="mt-5 grid gap-x-6 gap-y-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+      <dl className="mt-5 grid gap-3 rounded-xl border border-ql-border bg-ql-surface-muted/35 p-3.5 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Posting date', 'পোস্টিং তারিখ')}</dt>
-          <dd className="mt-1 text-ql-ink">{formatDate(journal.postingDate, locale)}</dd>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Posting date', 'পোস্টিং তারিখ')}</dt>
+          <dd className="ql-num mt-1 font-medium text-ql-ink">{formatDate(journal.postingDate, locale)}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Period', 'হিসাবকাল')}</dt>
-          <dd className="mt-1 font-mono text-ql-ink">{journal.periodCode}</dd>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Period', 'হিসাবকাল')}</dt>
+          <dd className="ql-num mt-1 font-medium text-ql-ink">{journal.periodCode}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Source', 'উৎস')}</dt>
-          <dd className="mt-1 text-ql-ink">{sourceLabel(journal.sourceModule, locale)}</dd>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Source', 'উৎস')}</dt>
+          <dd className="mt-1 font-medium text-ql-ink">{sourceLabel(journal.sourceModule, locale)}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Evidence reference', 'প্রমাণের রেফারেন্স')}</dt>
-          <dd className="mt-1 break-words text-ql-ink">{journal.attachmentReference ?? journal.sourceDocRef ?? '—'}</dd>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Evidence reference', 'প্রমাণের রেফারেন্স')}</dt>
+          <dd className="ql-num mt-1 break-words text-ql-ink">{journal.attachmentReference ?? journal.sourceDocRef ?? '—'}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Created by', 'তৈরি করেছেন')}</dt>
-          <dd className="mt-1 text-ql-ink">{journal.createdByName} · {formatDateTime(journal.createdAt, locale)}</dd>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Created by', 'তৈরি করেছেন')}</dt>
+          <dd className="mt-1 text-ql-ink">{journal.createdByName} · <span className="ql-num">{formatDateTime(journal.createdAt, locale)}</span></dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Submitted by', 'জমা দিয়েছেন')}</dt>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Submitted by', 'জমা দিয়েছেন')}</dt>
           <dd className="mt-1 text-ql-ink">{journal.submittedByName ?? '—'}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Approved by', 'অনুমোদন করেছেন')}</dt>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Approved by', 'অনুমোদন করেছেন')}</dt>
           <dd className="mt-1 text-ql-ink">{journal.approvedByName ?? '—'}</dd>
         </div>
         <div>
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Posted by', 'পোস্ট করেছেন')}</dt>
+          <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Posted by', 'পোস্ট করেছেন')}</dt>
           <dd className="mt-1 text-ql-ink">{journal.postedByName ?? '—'}</dd>
         </div>
       </dl>
 
       {journal.reversedByJournalId ? (
         <div className="mt-4 rounded-xl border border-ql-danger/30 bg-ql-danger-soft px-3 py-2.5 text-[13px] text-ql-danger">
-          {L('Reversed', 'বাতিল')} {journal.reversalJournalNumber ?? ''} · {journal.reversalReason ?? ''}{' '}
+          {L('Reversed', 'বাতিল')} <span className="ql-num">{journal.reversalJournalNumber ?? ''}</span> · {journal.reversalReason ?? ''}{' '}
           <button type="button" onClick={() => onOpenJournal(journal.reversedByJournalId!)} className="font-semibold underline">
             {L('Open reversal', 'রিভার্সাল খুলুন')}
           </button>
@@ -264,7 +264,7 @@ export function JournalDetail({
       {journal.reversalOfJournalId ? (
         <div className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2.5 text-[13px] text-ql-ink-muted">
           {L('Reversal of', 'রিভার্সাল')}{' '}
-          <button type="button" onClick={() => onOpenJournal(journal.reversalOfJournalId!)} className="font-semibold text-ql-accent underline">
+          <button type="button" onClick={() => onOpenJournal(journal.reversalOfJournalId!)} className="ql-num font-semibold text-ql-accent underline">
             {journal.originalJournalNumber ?? journal.reversalOfJournalId}
           </button>
           {journal.reversalReason ? ` · ${journal.reversalReason}` : ''}
@@ -290,7 +290,7 @@ export function JournalDetail({
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" onClick={reverse} disabled={busy !== null} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
-              <RotateCcw size={14} /> {busy === 'reverse' ? L('Reversing…', 'রিভার্স হচ্ছে…') : L('Post reversal', 'রিভার্সাল পোস্ট')}
+              <RotateCcw size={14} aria-hidden="true" /> {busy === 'reverse' ? L('Reversing…', 'রিভার্স হচ্ছে…') : L('Post reversal', 'রিভার্সাল পোস্ট')}
             </button>
             <button type="button" onClick={() => setReversalOpen(false)} disabled={busy !== null} className="ql-btn ql-btn-ghost min-h-11 text-[13px]">
               {L('Cancel', 'বাতিল')}
@@ -299,8 +299,8 @@ export function JournalDetail({
         </div>
       ) : null}
 
-      <DataTableContainer className="mt-6">
-        <table className="ql-table w-full min-w-[720px] text-[13px]">
+      <DataTableContainer className="mt-5">
+        <table className="ql-table w-full min-w-[640px] text-[13px]">
           <caption className="sr-only">{L('Journal lines', 'জার্নাল লাইন')}</caption>
           <thead>
             <tr>
@@ -314,24 +314,24 @@ export function JournalDetail({
           <tbody>
             {journal.lines.map((line) => (
               <tr key={line.id}>
-                <td className="align-top font-mono text-ql-ink-muted">{line.lineNo}</td>
+                <td className="align-top ql-num text-ql-ink-muted">{line.lineNo}</td>
                 <td className="align-top">
-                  <span className="font-mono text-ql-ink-muted">{line.accountCode}</span>
-                  <span className="ml-2 text-ql-ink">{line.accountNameEn}</span>
+                  <span className="ql-num font-medium text-ql-ink-muted">{line.accountCode}</span>
+                  <span className="ml-2 font-medium text-ql-ink">{line.accountNameEn}</span>
                 </td>
                 <td className="align-top text-ql-ink-muted">
                   {[line.partyName, line.partyReference, line.costCenter, line.projectCode, line.memo].filter(Boolean).join(' · ') || '—'}
                 </td>
-                <td className="align-top text-right ql-num">{line.debitBdt === '0.00' ? '—' : line.debitBdt}</td>
-                <td className="align-top text-right ql-num">{line.creditBdt === '0.00' ? '—' : line.creditBdt}</td>
+                <td className="align-top text-right ql-num font-medium">{line.debitBdt === '0.00' ? '—' : line.debitBdt}</td>
+                <td className="align-top text-right ql-num font-medium">{line.creditBdt === '0.00' ? '—' : line.creditBdt}</td>
               </tr>
             ))}
           </tbody>
           <tfoot>
-            <tr>
-              <th scope="row" colSpan={3} className="text-right text-[12px] uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Totals', 'মোট')}</th>
-              <td className="text-right ql-num font-semibold">{poishaToBdtString(totalDebit)}</td>
-              <td className="text-right ql-num font-semibold">{poishaToBdtString(totalCredit)}</td>
+            <tr className="bg-ql-surface-muted/40">
+              <th scope="row" colSpan={3} className="text-right text-[12px] font-semibold text-ql-ink-muted">{L('Totals', 'মোট')}</th>
+              <td className="text-right ql-num font-semibold text-ql-ink">{poishaToBdtString(totalDebit)}</td>
+              <td className="text-right ql-num font-semibold text-ql-ink">{poishaToBdtString(totalCredit)}</td>
             </tr>
             <tr>
               <td colSpan={5} className="border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">

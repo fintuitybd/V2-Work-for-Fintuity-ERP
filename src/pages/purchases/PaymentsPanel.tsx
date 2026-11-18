@@ -25,7 +25,7 @@ import { autoAllocateFifo, normalizeNumericPaste } from '../../core/automation/e
 import { bdtToPoisha } from '../../core/money';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import type { PurchaseRefs } from './purchasesRefs';
-import { EmptyState, SectionCard, formatDate, newKey } from './purchasesUi';
+import { EmptyState, SectionCard, TERRA_THEAD_ROW_CLASS, capsTrackingClass, formatDate, newKey, thLabelClass } from './purchasesUi';
 
 export function PaymentsPanel({
   companyId,
@@ -494,16 +494,16 @@ export function PaymentsPanel({
               <table className="ql-table w-full min-w-[850px] text-left text-[13px]">
                 <caption className="sr-only">{localized(locale, 'Supplier payments', 'সরবরাহকারী পরিশোধ তালিকা')}</caption>
                 <thead>
-                  <tr>
-                    <th scope="col">{localized(locale, 'Payment', 'পরিশোধ')}</th>
-                    <th scope="col">{localized(locale, 'Supplier', 'সরবরাহকারী')}</th>
-                    <th scope="col">{localized(locale, 'Date', 'তারিখ')}</th>
-                    <th scope="col">{localized(locale, 'Bank / cash', 'ব্যাংক / নগদ')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'Cash BDT', 'নগদ (টাকা)')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</th>
-                    <th scope="col">{localized(locale, 'Reference', 'রেফারেন্স')}</th>
-                    <th scope="col">{localized(locale, 'Status', 'অবস্থা')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'Voucher', 'ভাউচার')}</th>
+                  <tr className={TERRA_THEAD_ROW_CLASS}>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Payment', 'পরিশোধ')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Supplier', 'সরবরাহকারী')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Date', 'তারিখ')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Bank / cash', 'ব্যাংক / নগদ')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Cash BDT', 'নগদ (টাকা)')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Reference', 'রেফারেন্স')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Status', 'অবস্থা')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Voucher', 'ভাউচার')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -518,7 +518,7 @@ export function PaymentsPanel({
                           void openPayment(entry.id);
                         }
                       }}
-                      className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                      className="cursor-pointer transition-colors hover:bg-[#FAFBF9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus dark:hover:bg-ql-surface-muted/50"
                     >
                       <td className="font-semibold text-ql-ink">
                         <button
@@ -527,19 +527,31 @@ export function PaymentsPanel({
                             ev.stopPropagation();
                             void openPayment(entry.id);
                           }}
-                          className="rounded font-mono font-semibold text-ql-ink hover:text-ql-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                          className="ql-num rounded font-semibold text-ql-brand hover:text-ql-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
                         >
                           {entry.paymentNumber}
                         </button>
                       </td>
-                      <td className="text-ql-ink-soft">{entry.partyNameEn}</td>
-                      <td className="text-ql-ink-muted">{formatDate(entry.paymentDate)}</td>
+                      <td className="font-medium text-ql-ink">{entry.partyNameEn}</td>
+                      <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(entry.paymentDate)}</td>
                       <td className="text-ql-ink-muted">{entry.bankName}</td>
-                      <td className="ql-num text-right">{entry.amountBdt}</td>
+                      <td className="ql-num text-right font-medium text-ql-ink">{entry.amountBdt}</td>
                       <td className="ql-num text-right">{entry.allocatedBdt}</td>
-                      <td className="font-mono text-ql-ink-muted">{entry.reference ?? '—'}</td>
+                      <td className="ql-num text-ql-ink-muted">{entry.reference ?? '—'}</td>
                       <td>
-                        <span className={`ql-badge ${entry.status === 'POSTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                        <span
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[12px] font-semibold leading-4 ${
+                            entry.status === 'POSTED'
+                              ? 'border-ql-accent/25 bg-ql-accent-soft text-ql-accent'
+                              : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              entry.status === 'POSTED' ? 'bg-ql-accent' : 'bg-ql-danger'
+                            }`}
+                            aria-hidden="true"
+                          />
                           {entry.status === 'POSTED' ? localized(locale, 'Posted', 'পোস্টকৃত') : localized(locale, 'Reversed', 'রিভার্সকৃত')}
                         </span>
                       </td>
@@ -550,7 +562,7 @@ export function PaymentsPanel({
                             ev.stopPropagation();
                             void printPaymentSummary(entry, ev);
                           }}
-                          className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                          className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
                         >
                           <Printer size={13} /> {localized(locale, 'Print Payment Voucher', 'পেমেন্ট ভাউচার প্রিন্ট')}
                         </button>
@@ -565,42 +577,44 @@ export function PaymentsPanel({
       </SectionCard>
 
       {selected ? (
-        <SectionCard title={`${localized(locale, 'Payment', 'পরিশোধ')} ${selected.paymentNumber}`}>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <dl className="grid gap-3 text-[13px] sm:grid-cols-2 xl:grid-cols-4">
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Supplier', 'সরবরাহকারী')}</dt><dd className="mt-1 font-semibold text-ql-ink">{selected.partyNameEn}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Date', 'তারিখ')}</dt><dd className="mt-1 text-ql-ink">{formatDate(selected.paymentDate)}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Cash paid', 'নগদ পরিশোধ')}</dt><dd className="ql-num mt-1 text-ql-ink">{selected.amountBdt}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</dt><dd className="ql-num mt-1 text-ql-ink">{selected.allocatedBdt}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'VDS', 'ভিডিএস')}</dt><dd className="ql-num mt-1 text-ql-ink">{selected.vdsBdt}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'TDS', 'টিডিএস')}</dt><dd className="ql-num mt-1 text-ql-ink">{selected.tdsBdt}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Journal', 'জার্নাল')}</dt><dd className="mt-1 font-mono text-ql-ink">{selected.journalNumber ?? '—'}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Approved by', 'অনুমোদনকারী')}</dt><dd className="mt-1 text-ql-ink">{selected.approvedByName ?? localized(locale, 'Direct posting', 'সরাসরি পোস্টিং')}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Attachment', 'সংযুক্তি')}</dt><dd className="mt-1 break-all text-ql-ink">{selected.attachmentReference ?? '—'}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Status', 'অবস্থা')}</dt><dd className="mt-1"><span className={`ql-badge ${selected.status === 'POSTED' ? 'ql-badge-success' : 'ql-badge-danger'}`}>{humanizeEnumLabel(selected.status, locale)}</span></dd></div>
-            </dl>
+        <SectionCard
+          title={`${localized(locale, 'Payment', 'পরিশোধ')} ${selected.paymentNumber}`}
+          action={
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
+                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
                 onClick={() => setPrintingPayment(selected)}
                 data-testid="print-payment-voucher-btn"
               >
                 <Printer size={15} /> {localized(locale, 'Print Payment Voucher', 'পেমেন্ট ভাউচার প্রিন্ট')}
               </button>
-              <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px]" onClick={() => setSelected(null)}>
+              <button type="button" className="ql-btn ql-btn-ghost min-h-10 text-[13px]" onClick={() => setSelected(null)}>
                 {localized(locale, 'Close detail', 'বিস্তারিত বন্ধ করুন')}
               </button>
               {canReverse && selected.status === 'POSTED' ? (
-                <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px] text-ql-danger" onClick={() => setReversalOpen(true)}>
+                <button type="button" className="ql-btn ql-btn-ghost min-h-10 text-[13px] text-ql-danger" onClick={() => setReversalOpen(true)}>
                   <RotateCcw size={15} /> {localized(locale, 'Reverse', 'রিভার্স')}
                 </button>
               ) : null}
             </div>
-          </div>
+          }
+        >
+          <dl className="grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[13px] sm:grid-cols-2 xl:grid-cols-5">
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Supplier', 'সরবরাহকারী')}</dt><dd className="mt-0.5 font-semibold text-ql-ink">{selected.partyNameEn}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Date', 'তারিখ')}</dt><dd className="mt-0.5 text-ql-ink">{formatDate(selected.paymentDate)}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Cash paid', 'নগদ পরিশোধ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selected.amountBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-accent">{selected.allocatedBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Status', 'অবস্থা')}</dt><dd className="mt-0.5"><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${selected.status === 'POSTED' ? 'border-ql-accent/25 bg-ql-accent-soft text-ql-accent' : 'border-ql-danger/25 bg-ql-danger-soft text-ql-danger'}`}><span className={`h-1.5 w-1.5 rounded-full ${selected.status === 'POSTED' ? 'bg-ql-accent' : 'bg-ql-danger'}`} aria-hidden="true" />{humanizeEnumLabel(selected.status, locale)}</span></dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'VDS', 'ভিডিএস')}</dt><dd className="ql-num mt-0.5 text-ql-ink">{selected.vdsBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'TDS', 'টিডিএস')}</dt><dd className="ql-num mt-0.5 text-ql-ink">{selected.tdsBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Journal', 'জার্নাল')}</dt><dd className="ql-num mt-0.5 text-ql-ink">{selected.journalNumber ?? '—'}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Approved by', 'অনুমোদনকারী')}</dt><dd className="mt-0.5 text-ql-ink">{selected.approvedByName ?? localized(locale, 'Direct posting', 'সরাসরি পোস্টিং')}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Attachment', 'সংযুক্তি')}</dt><dd className="mt-0.5 break-all text-ql-ink">{selected.attachmentReference ?? '—'}</dd></div>
+          </dl>
 
           {reversalOpen ? (
-            <div className="mt-4 rounded-xl border border-ql-danger-border bg-ql-danger-soft p-4 text-[13px] text-ql-danger">
+            <div className="mt-4 rounded-xl border border-ql-danger/35 bg-ql-danger-soft p-4 text-[13px] text-ql-danger">
               <p className="font-semibold">{localized(locale, 'Reverse this payment?', 'এই পরিশোধটি রিভার্স করবেন?')}</p>
               <p className="mt-1">
                 {localized(
@@ -635,21 +649,21 @@ export function PaymentsPanel({
               <table className="ql-table w-full min-w-[750px] text-left text-[13px]">
                 <caption className="sr-only">{localized(locale, 'Payment allocations', 'পরিশোধ বরাদ্দের বিবরণ')}</caption>
                 <thead>
-                  <tr>
-                    <th scope="col">{localized(locale, 'Bill', 'বিল')}</th>
-                    <th scope="col">{localized(locale, 'Supplier invoice', 'সরবরাহকারী চালান')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'Allocated', 'বরাদ্দকৃত')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'Taxable base', 'করযোগ্য মূল্য')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'VDS', 'ভিডিএস')}</th>
-                    <th scope="col" className="text-right">{localized(locale, 'TDS', 'টিডিএস')}</th>
+                  <tr className={TERRA_THEAD_ROW_CLASS}>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Bill', 'বিল')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Supplier invoice', 'সরবরাহকারী চালান')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Allocated', 'বরাদ্দকৃত')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Taxable base', 'করযোগ্য মূল্য')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'VDS', 'ভিডিএস')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'TDS', 'টিডিএস')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {selected.allocations.map((allocation) => (
-                    <tr key={allocation.id}>
-                      <td className="font-mono font-medium text-ql-ink">{allocation.documentNo ?? '—'}</td>
-                      <td className="font-mono text-ql-ink-muted">{allocation.supplierInvoiceNo}</td>
-                      <td className="ql-num text-right">{allocation.amountBdt}</td>
+                    <tr key={allocation.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                      <td className="ql-num font-medium text-ql-ink">{allocation.documentNo ?? '—'}</td>
+                      <td className="ql-num text-ql-ink-muted">{allocation.supplierInvoiceNo}</td>
+                      <td className="ql-num text-right font-medium text-ql-ink">{allocation.amountBdt}</td>
                       <td className="ql-num text-right">{allocation.baseBdt}</td>
                       <td className="ql-num text-right">{allocation.vdsBdt}</td>
                       <td className="ql-num text-right">{allocation.tdsBdt}</td>
@@ -680,7 +694,7 @@ export function PaymentsPanel({
             tone="info"
           />
           <label className="mt-3 block max-w-xl">
-            <span className="mb-1 block text-[12px] font-semibold text-ql-ink-soft">
+            <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted">
               {localized(locale, 'Approval or rejection reason', 'অনুমোদন বা বাতিলের কারণ')}
             </span>
             <input
@@ -702,32 +716,32 @@ export function PaymentsPanel({
                 <table className="ql-table w-full min-w-[1000px] text-left text-[13px]">
                   <caption className="sr-only">{localized(locale, 'Pending payment approvals', 'অপেক্ষমান পরিশোধ অনুমোদন তালিকা')}</caption>
                   <thead>
-                    <tr>
-                      <th scope="col">{localized(locale, 'Requested by', 'অনুরোধকারী')}</th>
-                      <th scope="col">{localized(locale, 'Supplier', 'সরবরাহকারী')}</th>
-                      <th scope="col">{localized(locale, 'Date', 'তারিখ')}</th>
-                      <th scope="col" className="text-right">{localized(locale, 'Cash', 'নগদ')}</th>
-                      <th scope="col" className="text-right">{localized(locale, 'VDS', 'ভিডিএস')}</th>
-                      <th scope="col" className="text-right">{localized(locale, 'TDS', 'টিডিএস')}</th>
-                      <th scope="col" className="text-right">{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</th>
-                      <th scope="col">{localized(locale, 'Reference', 'রেফারেন্স')}</th>
-                      <th scope="col"><span className="sr-only">{localized(locale, 'Actions', 'কার্যক্রম')}</span></th>
+                    <tr className={TERRA_THEAD_ROW_CLASS}>
+                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Requested by', 'অনুরোধকারী')}</th>
+                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Supplier', 'সরবরাহকারী')}</th>
+                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Date', 'তারিখ')}</th>
+                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Cash', 'নগদ')}</th>
+                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'VDS', 'ভিডিএস')}</th>
+                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'TDS', 'টিডিএস')}</th>
+                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</th>
+                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Reference', 'রেফারেন্স')}</th>
+                      <th scope="col" className="!bg-transparent"><span className="sr-only">{localized(locale, 'Actions', 'কার্যক্রম')}</span></th>
                     </tr>
                   </thead>
                   <tbody>
                     {approvals.map((approval) => (
-                      <tr key={approval.id}>
-                        <td className="text-ql-ink-soft">
+                      <tr key={approval.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                        <td className="text-ql-ink-muted">
                           {approval.requestedByName}
                           <span className="block text-[12px] text-ql-ink-muted">{formatDate(approval.requestedAt.slice(0, 10))}</span>
                         </td>
-                        <td className="text-ql-ink">{approval.partyNameEn}</td>
-                        <td className="text-ql-ink-muted">{formatDate(approval.paymentDate)}</td>
-                        <td className="ql-num text-right">{approval.amountBdt}</td>
+                        <td className="font-medium text-ql-ink">{approval.partyNameEn}</td>
+                        <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(approval.paymentDate)}</td>
+                        <td className="ql-num text-right font-medium text-ql-ink">{approval.amountBdt}</td>
                         <td className="ql-num text-right">{approval.vdsBdt}</td>
                         <td className="ql-num text-right">{approval.tdsBdt}</td>
                         <td className="ql-num text-right">{approval.allocatedBdt}</td>
-                        <td className="font-mono text-ql-ink-muted">{approval.reference ?? '—'}</td>
+                        <td className="ql-num text-ql-ink-muted">{approval.reference ?? '—'}</td>
                         <td>
                           <div className="flex flex-wrap justify-end gap-1">
                             <button
@@ -924,7 +938,7 @@ export function PaymentsPanel({
             <Calculator size={15} /> {busy ? localized(locale, 'Calculating…', 'হিসাব হচ্ছে…') : localized(locale, 'Calculate withholding & cash', 'উৎসে কর ও নগদ হিসাব করুন')}
           </button>
           {preview ? (
-            <span className="ql-num text-[13px] text-ql-ink-soft">
+            <span className="ql-num text-[13px] text-ql-ink-muted">
               {localized(locale, 'Allocated', 'বরাদ্দ')} {preview.totalAllocationBdt} · {localized(locale, 'VDS', 'ভিডিএস')} {preview.totalVdsBdt} · {localized(locale, 'TDS', 'টিডিএস')} {preview.totalTdsBdt} · {localized(locale, 'cash', 'নগদ')} {preview.totalCashBdt}
             </span>
           ) : null}
@@ -934,7 +948,7 @@ export function PaymentsPanel({
           <div className="ql-card mt-4 border border-ql-border bg-ql-surface p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-ql-ink-muted">
+                <span className={`text-[12px] font-bold text-ql-ink-muted ${capsTrackingClass(locale)}`}>
                   {localized(locale, 'Statutory Split Breakdown (Settlement & Withholding)', 'বিধিবদ্ধ বিভাজন (নিষ্পত্তি ও উৎসে কর)')}
                 </span>
                 {(() => {
@@ -955,29 +969,29 @@ export function PaymentsPanel({
               </span>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
-              <div>
+            <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[12px] sm:grid-cols-4">
+              <div className="bg-ql-surface px-3.5 py-3">
                 <span className="text-ql-ink-muted">{localized(locale, 'Gross AP Allocation', 'মোট প্রদেয় বরাদ্দ')}</span>
                 <p className="ql-num mt-0.5 text-[15px] font-bold text-ql-ink">৳{preview.totalAllocationBdt}</p>
               </div>
-              <div>
+              <div className="bg-ql-warning-soft/45 px-3.5 py-3">
                 <span className="text-ql-ink-muted">{localized(locale, '- VDS Withheld at Source', '- উৎসে ভ্যাট কর্তন (ভিডিএস)')}</span>
                 <p className="ql-num mt-0.5 text-[15px] font-bold text-ql-warning">৳{preview.totalVdsBdt}</p>
                 <span className="text-[12px] text-ql-ink-muted">{localized(locale, 'Mushak 6.6 A-Challan', 'মূসক ৬.৬ এ-চালান')}</span>
               </div>
-              <div>
+              <div className="bg-ql-info-soft/45 px-3.5 py-3">
                 <span className="text-ql-ink-muted">{localized(locale, '- TDS Withheld at Source', '- উৎসে আয়কর কর্তন (টিডিএস)')}</span>
                 <p className="ql-num mt-0.5 text-[15px] font-bold text-ql-info">৳{preview.totalTdsBdt}</p>
                 <span className="text-[12px] text-ql-ink-muted">{localized(locale, 'Sec 177 Schedules', 'ধারা ১৭৭ তফসিল')}</span>
               </div>
-              <div className="rounded-lg bg-ql-surface-muted p-2">
-                <span className="text-[12px] font-semibold text-ql-success">{localized(locale, '= Net Cash Payable', '= নিট নগদ প্রদেয়')}</span>
-                <p className="ql-num text-[16px] font-bold text-ql-success">৳{preview.totalCashBdt}</p>
+              <div className="bg-ql-accent-soft/55 px-3.5 py-3">
+                <span className="text-[12px] font-semibold text-ql-accent">{localized(locale, '= Net Cash Payable', '= নিট নগদ প্রদেয়')}</span>
+                <p className="ql-num mt-0.5 text-[16px] font-bold text-ql-accent">৳{preview.totalCashBdt}</p>
               </div>
             </div>
 
             <label className="mt-3 block max-w-xs">
-              <span className="mb-1 block text-[12px] font-semibold text-ql-ink-soft">
+              <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted">
                 {localized(locale, 'Net cash disbursement amount', 'নিট নগদ পরিশোধের পরিমাণ')}
               </span>
               <input className={INPUT_CLASS} value={cashAmount} readOnly />

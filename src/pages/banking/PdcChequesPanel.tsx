@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, FileCheck2, Plus, Send, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Clock3, FileCheck2, Plus, Send, ShieldAlert } from 'lucide-react';
 import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -11,7 +11,7 @@ import { bankingApi, type PdcCheque, type PdcStatus } from '../../banking/api';
 import type { Party } from '../../masters/api';
 import type { BankAccount, SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
-import { formatDate } from './bankingUi';
+import { formatDate, StatCard } from './bankingUi';
 
 function pdcBadge(status: PdcStatus, locale: Locale) {
   const label = humanizeEnumLabel(status, locale);
@@ -47,7 +47,7 @@ export function PdcChequesPanel({
   refreshKey: number;
   onChanged: () => void;
 }) {
-  const { locale } = usePreferences();
+  const { locale, money } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [cheques, setCheques] = useState<PdcCheque[]>([]);
   const [loading, setLoading] = useState(true);
@@ -189,10 +189,68 @@ export function PdcChequesPanel({
     }
   };
 
+  const summary = useMemo(() => {
+    let inClearingPoisha = 0n;
+    let inClearingCount = 0;
+    let inboundActivePoisha = 0n;
+    let outboundActivePoisha = 0n;
+    let clearedCount = 0;
+    let bouncedCount = 0;
+    for (const chq of cheques) {
+      const amt = BigInt(chq.amountPoisha);
+      if (chq.status === 'CLEARED') clearedCount += 1;
+      if (chq.status === 'BOUNCED') bouncedCount += 1;
+      if (chq.status === 'IN_HAND' || chq.status === 'ISSUED_PENDING' || chq.status === 'DEPOSITED_IN_CLEARING') {
+        inClearingPoisha += amt;
+        inClearingCount += 1;
+        if (chq.direction === 'INBOUND') inboundActivePoisha += amt;
+        else outboundActivePoisha += amt;
+      }
+    }
+    return {
+      inClearingPoisha,
+      inClearingCount,
+      inboundActivePoisha,
+      outboundActivePoisha,
+      clearedCount,
+      bouncedCount,
+    };
+  }, [cheques]);
+
   return (
     <div className="space-y-4">
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
+
+      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label={L('Open clearing exposure', 'চলমান ক্লিয়ারিং পরিমাণ')}
+          value={money(summary.inClearingPoisha)}
+          hint={L(`${summary.inClearingCount} active post-dated cheque(s)`, `${summary.inClearingCount}টি সক্রিয় পিডিসি চেক`)}
+          icon={<Clock3 size={17} />}
+        />
+        <StatCard
+          label={L('Inbound receivable PDC', 'প্রাপ্তব্য পিডিসি চেক')}
+          value={money(summary.inboundActivePoisha)}
+          hint={L('Pending deposit / BACPS clearing', 'জমা ও ক্লিয়ারিংয়ের অপেক্ষায়')}
+          tone="accent"
+          icon={<ArrowDownLeft size={17} />}
+        />
+        <StatCard
+          label={L('Outbound issued PDC', 'প্রদত্ত পিডিসি চেক')}
+          value={money(summary.outboundActivePoisha)}
+          hint={L('Unpresented vendor instruments', 'উপস্থাপনের অপেক্ষায় চেক')}
+          tone="warning"
+          icon={<ArrowUpRight size={17} />}
+        />
+        <StatCard
+          label={L('Settled / dishonored', 'নিষ্পত্তি / বাউন্স')}
+          value={`${summary.clearedCount} / ${summary.bouncedCount}`}
+          hint={L('Cleared to bank GL / bounced reversed', 'ব্যাংক জিএলে ক্লিয়ার / বাউন্স রিভার্সড')}
+          tone={summary.bouncedCount > 0 ? 'negative' : 'positive'}
+          icon={<CheckCircle2 size={17} />}
+        />
+      </div>
 
       {canPost ? (
         <form onSubmit={handleRegister}>
@@ -359,7 +417,7 @@ export function PdcChequesPanel({
       ) : null}
 
       {actionTargetId && actionMode ? (
-        <form onSubmit={handleConfirmAction} className="ql-card border-ql-brand/40 bg-ql-surface-2/50 p-4 space-y-3">
+        <form onSubmit={handleConfirmAction} className="ql-apple-card border-ql-accent/40 bg-ql-surface-muted/40 p-4 space-y-3">
           <h3 className="text-[15px] font-semibold text-ql-ink">
             {actionMode === 'CLEAR'
               ? L('Confirm BACPS Cheque Clearance', 'বিএসিপিএস চেক ক্লিয়ারেন্স নিশ্চিত করুন')
@@ -414,7 +472,7 @@ export function PdcChequesPanel({
         </form>
       ) : null}
 
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h3 className="text-[18px] font-semibold text-ql-ink">
@@ -454,7 +512,7 @@ export function PdcChequesPanel({
               <tbody>
                 {cheques.map((chq) => (
                   <tr key={chq.id}>
-                    <td className="font-mono font-semibold text-ql-ink">
+                    <td className="ql-num font-semibold text-ql-ink">
                       {chq.chequeNumber}
                       {chq.bacpsBatchNo ? (
                         <span className="block text-xs font-normal text-ql-ink-muted">{chq.bacpsBatchNo}</span>

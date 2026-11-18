@@ -32,51 +32,70 @@ export function formatDate(value: string | null): string {
 
 export function statusChip(status: string, locale: Locale = 'en-BD'): ReactNode {
   const label = humanizeEnumLabel(status, locale);
-  if (status === 'MATCHED' || status === 'POSTED' || status === 'REVIEWED' || status === 'ACTIVE' || status === 'IMPORTED') {
+  if (
+    status === 'MATCHED' ||
+    status === 'POSTED' ||
+    status === 'REVIEWED' ||
+    status === 'ACTIVE' ||
+    status === 'IMPORTED' ||
+    status === 'CLEARED' ||
+    status === 'SETTLED' ||
+    status === 'CLOSED'
+  ) {
     return (
       <span className="ql-badge ql-badge-success">
-        <CheckCircle2 size={12} /> {label}
+        <CheckCircle2 size={12} aria-hidden="true" /> {label}
       </span>
     );
   }
-  if (status === 'PARTIALLY_MATCHED' || status === 'PREPARED' || status === 'SUBMITTED') {
+  if (
+    status === 'PARTIALLY_MATCHED' ||
+    status === 'PREPARED' ||
+    status === 'SUBMITTED' ||
+    status === 'UNMATCHED' ||
+    status === 'PARTIAL' ||
+    status === 'PENDING' ||
+    status === 'DEPOSITED'
+  ) {
     return (
       <span className="ql-badge ql-badge-warn">
-        <Clock3 size={12} /> {label}
+        <Clock3 size={12} aria-hidden="true" /> {label}
       </span>
     );
   }
-  if (status === 'LOCKED' || status === 'REVERSED' || status === 'REJECTED' || status === 'INACTIVE' || status === 'EXCLUDED') {
+  if (
+    status === 'LOCKED' ||
+    status === 'REVERSED' ||
+    status === 'REJECTED' ||
+    status === 'INACTIVE' ||
+    status === 'EXCLUDED' ||
+    status === 'BOUNCED' ||
+    status === 'VOIDED' ||
+    status === 'CANCELLED'
+  ) {
     return (
       <span className="ql-badge ql-badge-danger">
-        <CircleSlash size={12} /> {label}
+        <CircleSlash size={12} aria-hidden="true" /> {label}
       </span>
     );
   }
-  if (status === 'CATEGORIZED') {
+  if (status === 'CATEGORIZED' || status === 'REPLACED') {
     return (
-      <span className="ql-badge ql-badge-warn">
-        <FileQuestion size={12} /> {label}
+      <span className="ql-badge ql-badge-brand">
+        <FileQuestion size={12} aria-hidden="true" /> {label}
       </span>
     );
   }
-  if (status === 'UNMATCHED' || status === 'DRAFT') {
+  if (status === 'DRAFT') {
     return (
-      <span className="ql-badge ql-badge-danger">
-        <AlertTriangle size={12} /> {label}
-      </span>
-    );
-  }
-  if (status === 'PARTIAL') {
-    return (
-      <span className="ql-badge ql-badge-warn">
-        <AlertTriangle size={12} /> {label}
+      <span className="ql-badge ql-badge-neutral">
+        <AlertTriangle size={12} aria-hidden="true" /> {label}
       </span>
     );
   }
   return (
     <span className="ql-badge ql-badge-neutral">
-      <ShieldCheck size={12} /> {label}
+      <ShieldCheck size={12} aria-hidden="true" /> {label}
     </span>
   );
 }
@@ -84,9 +103,43 @@ export function statusChip(status: string, locale: Locale = 'en-BD'): ReactNode 
 export function boolChip(value: boolean, trueLabel: string, falseLabel: string): ReactNode {
   return (
     <span className={`ql-badge ${value ? 'ql-badge-success' : 'ql-badge-danger'}`}>
-      {value ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
+      {value ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
       {value ? trueLabel : falseLabel}
     </span>
+  );
+}
+
+export function TerraProgressBar({
+  value,
+  max = 100,
+  tone = 'accent',
+  height = 'md',
+}: {
+  value: number;
+  max?: number;
+  tone?: 'accent' | 'brand' | 'warning' | 'danger';
+  height?: 'sm' | 'md';
+}) {
+  const safeMax = max <= 0 ? 100 : max;
+  const pct = Math.max(0, Math.min(100, Math.round((value / safeMax) * 100)));
+  const fillClass =
+    tone === 'brand'
+      ? 'bg-ql-brand'
+      : tone === 'warning'
+        ? 'bg-ql-warning'
+        : tone === 'danger'
+          ? 'bg-ql-danger'
+          : 'bg-ql-accent';
+  return (
+    <div
+      className={`w-full overflow-hidden rounded-full bg-ql-surface-muted ${height === 'sm' ? 'h-1.5' : 'h-2'}`}
+      role="progressbar"
+      aria-valuenow={pct}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div className={`h-full rounded-full transition-all duration-300 ${fillClass}`} style={{ width: `${pct}%` }} />
+    </div>
   );
 }
 
@@ -95,11 +148,13 @@ export function StatCard({
   value,
   hint,
   tone = 'neutral',
+  icon,
 }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
-  tone?: 'neutral' | 'positive' | 'negative' | 'warning';
+  tone?: 'neutral' | 'positive' | 'negative' | 'warning' | 'accent';
+  icon?: ReactNode;
 }) {
   const toneClass =
     tone === 'positive'
@@ -108,12 +163,31 @@ export function StatCard({
         ? 'text-ql-danger'
         : tone === 'warning'
           ? 'text-ql-warning'
-          : 'text-ql-ink';
+          : tone === 'accent'
+            ? 'text-ql-accent'
+            : 'text-ql-ink';
+  const wellClass =
+    tone === 'positive' || tone === 'accent'
+      ? 'bg-ql-accent-soft text-ql-accent'
+      : tone === 'negative'
+        ? 'bg-ql-danger-soft text-ql-danger'
+        : tone === 'warning'
+          ? 'bg-ql-warning-soft text-ql-warning'
+          : 'bg-ql-brand-soft text-ql-brand';
   return (
-    <article className="ql-card ql-card-pad">
-      <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
-      <p className={`ql-num mt-2 text-[20px] font-semibold ${toneClass}`}>{value}</p>
-      {hint ? <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">{hint}</p> : null}
+    <article className="ql-apple-card ql-card-pad">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
+          <p className={`ql-num mt-2 text-[22px] font-semibold tracking-tight ${toneClass}`}>{value}</p>
+        </div>
+        {icon ? (
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control ${wellClass}`} aria-hidden="true">
+            {icon}
+          </span>
+        ) : null}
+      </div>
+      {hint ? <p className="mt-2 text-xs leading-relaxed text-ql-ink-muted">{hint}</p> : null}
     </article>
   );
 }

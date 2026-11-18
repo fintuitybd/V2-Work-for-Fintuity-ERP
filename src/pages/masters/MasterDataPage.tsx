@@ -54,6 +54,7 @@ export default function MasterDataPage() {
   return (
     <div className="space-y-4">
       <PageHeader
+        eyebrow={L('Master Registry & Directory', 'মাস্টার রেজিস্ট্রি ও ডিরেক্টরি')}
         title={L('Parties, items and stock locations', 'পক্ষ, আইটেম ও স্টক অবস্থান')}
         description={L(
           'Manage customers, suppliers, products, warehouses, and branches cleanly in one place. Records linked to past invoices or stock are archived instead of deleted so history stays complete.',
@@ -66,7 +67,7 @@ export default function MasterDataPage() {
           </>
         }
       />
-      <nav className="flex flex-wrap gap-1.5" aria-label={L('Master data sections', 'মাস্টার ডেটা বিভাগ')}>
+      <nav className="ql-card flex flex-wrap items-center gap-1.5 bg-ql-surface-muted/45 p-2" aria-label={L('Master data sections', 'মাস্টার ডেটা বিভাগ')}>
         {TABS.map((entry) => {
           const Icon = entry.icon;
           const active = tab === entry.key;
@@ -76,8 +77,8 @@ export default function MasterDataPage() {
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => selectTab(entry.key)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-ql-control border px-3 text-[13px] font-semibold transition-colors ${
-                active ? 'border-ql-brand bg-ql-brand text-ql-brand-ink' : 'border-ql-border bg-ql-surface text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted'
+              className={`inline-flex min-h-10 items-center gap-2 rounded-full px-4 text-[13px] font-semibold transition-colors ${
+                active ? 'bg-ql-brand text-ql-brand-ink shadow-sm' : 'text-ql-ink-muted hover:bg-ql-surface hover:text-ql-ink'
               }`}
             >
               <Icon size={15} aria-hidden />

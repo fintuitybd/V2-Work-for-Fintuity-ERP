@@ -118,12 +118,12 @@ function RegisterTable({
           <tbody>
             {filtered.map((row) => (
               <tr key={`${row.serial}-${row.doc_number}`}>
-                <td className="font-mono text-xs text-ql-ink-subtle">{row.serial}</td>
+                <td className="ql-num text-xs text-ql-ink-subtle">{row.serial}</td>
                 <td className="whitespace-nowrap text-xs">{formatDate(row.date, locale)}</td>
-                <td className="font-mono text-xs font-semibold text-ql-ink">{row.doc_number}</td>
+                <td className="ql-num text-xs font-semibold text-ql-ink">{row.doc_number}</td>
                 <td>
                   <p className="max-w-[190px] truncate text-xs font-medium text-ql-ink">{row.party_name}</p>
-                  <p className="font-mono text-xs text-ql-ink-subtle">{row.party_bin || '—'}</p>
+                  <p className="ql-num text-xs text-ql-ink-subtle">{row.party_bin || '—'}</p>
                 </td>
                 <td className="max-w-[220px] truncate text-xs text-ql-ink-muted" title={row.description}>{row.description}</td>
                 <td className="font-money text-right text-xs">{money(row.value_poisha)}</td>
@@ -146,7 +146,7 @@ function RegisterTable({
           </tbody>
           <tfoot>
             <tr className="bg-ql-surface-muted/80 font-semibold">
-              <td colSpan={5} className="px-3 py-2 text-right text-xs uppercase tracking-[0.12em] text-ql-ink-muted">{L('Register totals', 'রেজিস্টার মোট')}</td>
+              <td colSpan={5} className={`px-3 py-2 text-right text-xs text-ql-ink-muted ${isBn ? '' : 'uppercase tracking-[0.12em]'}`}>{L('Register totals', 'রেজিস্টার মোট')}</td>
               <td className="font-money px-3 py-2 text-right text-xs text-ql-ink">{money(sumRows(filtered, (row) => row.value_poisha), { symbol: false })}</td>
               <td className="font-money px-3 py-2 text-right text-xs">{money(sumRows(filtered, (row) => row.sd_poisha), { symbol: false })}</td>
               <td className="font-money px-3 py-2 text-right text-xs text-ql-info">{money(sumRows(filtered, (row) => row.vat_poisha), { symbol: false })}</td>
@@ -535,7 +535,7 @@ export default function W05_VatRegisters91() {
 
       <main className="space-y-5">
         <section className="rounded-2xl border-2 border-dashed border-ql-danger/40 bg-ql-danger-soft/60 p-4 text-ql-danger">
-          <p className="text-[13px] font-bold uppercase tracking-[0.12em]">{L('DRAFT — NOT FILED', 'খসড়া — দাখিল হয়নি')}</p>
+          <p className={`text-[13px] font-bold ${isBn ? '' : 'uppercase tracking-[0.12em]'}`}>{L('DRAFT — NOT FILED', 'খসড়া — দাখিল হয়নি')}</p>
           <p className="mt-1 text-xs leading-relaxed">
             {L(
               'This is an internal VAT workbook, not a filed return or a government receipt. The statutory template, line labels and filing deadline are pending tax-counsel review. Do not rely on it for filing until that review is recorded.',
@@ -543,19 +543,20 @@ export default function W05_VatRegisters91() {
             )}
           </p>
         </section>
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section className="ql-terra-stat-grid sm:grid-cols-2 xl:grid-cols-4">
           {[
-            { label: L('Output VAT', 'আউটপুট ভ্যাট'), value: return91.output_tax_poisha, hint: L('Mushak 6.2 register', 'মূসক ৬.২ রেজিস্টার'), tone: 'text-ql-info', iconTone: 'bg-ql-info-soft text-ql-info ring-ql-info/20', bar: 'from-ql-info via-ql-info/40', icon: <Landmark size={14} /> },
-            { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, hint: L('Mushak 6.1 register', 'মূসক ৬.১ রেজিস্টার'), tone: 'text-ql-brand', iconTone: 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20', bar: 'from-ql-brand via-ql-brand/40', icon: <BadgeCheck size={14} /> },
-            { label: L('Customer 6.6 received', 'গ্রাহক ৬.৬ প্রাপ্ত'), value: books.decreasing, hint: L('9.1 Part 6 decreasing adjustment', '৯.১ অংশ ৬ হ্রাস সমন্বয়'), tone: 'text-ql-accent', iconTone: 'bg-ql-accent-soft text-ql-accent ring-ql-accent/20', bar: 'from-ql-accent via-ql-accent/40', icon: <FileSpreadsheet size={14} /> },
-            { label: L('Net VAT payable', 'নিট ভ্যাট প্রদেয়'), value: return91.net_payable_poisha, hint: L('Deadline not verified', 'সময়সীমা যাচাইকৃত নয়'), tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', bar: 'from-ql-warning via-ql-warning/40', icon: <Calculator size={14} /> },
+            { label: L('Output VAT', 'আউটপুট ভ্যাট'), value: return91.output_tax_poisha, hint: L('Mushak 6.2 register', 'মূসক ৬.২ রেজিস্টার'), tone: 'text-ql-info', iconTone: 'bg-ql-info-soft text-ql-info ring-ql-info/20', icon: <Landmark size={14} /> },
+            { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, hint: L('Mushak 6.1 register', 'মূসক ৬.১ রেজিস্টার'), tone: 'text-ql-brand', iconTone: 'bg-ql-brand-soft text-ql-brand ring-ql-brand/20', icon: <BadgeCheck size={14} /> },
+            { label: L('Customer 6.6 received', 'গ্রাহক ৬.৬ প্রাপ্ত'), value: books.decreasing, hint: L('9.1 Part 6 decreasing adjustment', '৯.১ অংশ ৬ হ্রাস সমন্বয়'), tone: 'text-ql-accent', iconTone: 'bg-ql-accent-soft text-ql-accent ring-ql-accent/20', icon: <FileSpreadsheet size={14} /> },
+            { label: L('Net VAT payable', 'নিট ভ্যাট প্রদেয়'), value: return91.net_payable_poisha, hint: L('Deadline not verified', 'সময়সীমা যাচাইকৃত নয়'), tone: 'text-ql-warning', iconTone: 'bg-ql-warning-soft text-ql-warning ring-ql-warning/20', icon: <Calculator size={14} /> },
           ].map((card) => (
-            <article key={card.label} className="ql-card ql-card-interactive relative overflow-hidden p-4">
-              
-              
+            <article key={card.label} className="relative bg-ql-surface p-4">
               <div className="relative flex items-start justify-between gap-2">
-                <p className="text-xs font-bold uppercase tracking-[0.15em] text-ql-ink-subtle">{card.label}</p>
-                <span className={`grid h-8 w-8 place-items-center rounded-[10px] ring-1 ring-inset ${card.iconTone}`}>{card.icon}</span>
+                <p className="ql-terra-eyebrow">
+                  <span className="ql-terra-diamond" aria-hidden="true" />
+                  <span>{card.label}</span>
+                </p>
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-[10px] ring-1 ring-inset ${card.iconTone}`}>{card.icon}</span>
               </div>
               <p className={`font-money relative mt-3 text-[25px] font-semibold leading-none tracking-[-0.045em] ${card.tone}`}>{money(card.value)}</p>
               <p className="relative mt-2 text-xs leading-relaxed text-ql-ink-muted">{card.hint}</p>
@@ -651,7 +652,7 @@ export default function W05_VatRegisters91() {
                   ].map((row) => (
                     <tr key={row.label}>
                       <td className="text-xs">{row.label}</td>
-                      <td className="font-mono text-xs text-ql-ink-muted">{row.code}</td>
+                      <td className="ql-num text-xs text-ql-ink-muted">{row.code}</td>
                       <td className="font-money text-right text-xs text-ql-brand">{row.debit > 0n ? money(row.debit, { symbol: false }) : '—'}</td>
                       <td className="font-money text-right text-xs text-ql-info">{row.credit > 0n ? money(row.credit, { symbol: false }) : '—'}</td>
                       <td className="font-money text-right text-xs font-semibold text-ql-ink">{money(row.balance, { symbol: false })}</td>
@@ -691,7 +692,7 @@ export default function W05_VatRegisters91() {
                 <p className="text-xs font-semibold text-ql-ink-muted">{L('Movement visual', 'পরিবর্তনের ভিজ্যুয়াল')}</p>
                 <div className="mt-3 space-y-2">
                   {[
-                    { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, tone: 'bg-ql-brand-soft0' },
+                    { label: L('Input rebate', 'ইনপুট রিবেট'), value: return91.input_rebate_poisha, tone: 'bg-ql-brand' },
                     { label: L('Customer 6.6', 'গ্রাহক ৬.৬'), value: books.decreasing, tone: 'bg-ql-accent' },
                     { label: L('Output tax', 'আউটপুট কর'), value: return91.output_tax_poisha, tone: 'bg-ql-info' },
                   ].map((row) => {

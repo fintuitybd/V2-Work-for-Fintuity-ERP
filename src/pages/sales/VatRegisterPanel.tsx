@@ -6,7 +6,7 @@ import { salesApi, type VatRegister } from '../../sales/api';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { DataTableContainer } from '../../components/ui/DataTable';
-import { EmptyState, SALES_INPUT, formatDate } from './salesUi';
+import { EmptyState, SALES_INPUT, TERRA_THEAD_ROW_CLASS, formatDate, thLabelClass } from './salesUi';
 
 export function VatRegisterPanel({ companyId }: { companyId: string }) {
   const { locale } = usePreferences();
@@ -86,11 +86,11 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
         </button>
       </div>
       <div className="mt-4 grid gap-2 sm:grid-cols-3">
-        <label className="block text-[12px] font-semibold text-ql-ink-soft">
+        <label className="block text-[12px] font-semibold text-ql-ink-muted">
           {L('From', 'থেকে')}
           <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className={`${SALES_INPUT} mt-1`} />
         </label>
-        <label className="block text-[12px] font-semibold text-ql-ink-soft">
+        <label className="block text-[12px] font-semibold text-ql-ink-muted">
           {L('To', 'পর্যন্ত')}
           <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className={`${SALES_INPUT} mt-1`} />
         </label>
@@ -107,14 +107,14 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
             <span className="ql-badge ql-badge-warn">{register.label}</span>
             <span className="text-[12px] text-ql-ink-muted">{register.from} → {register.to}</span>
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
-              <p className="text-[12px] text-ql-ink-muted">{L('Taxable value', 'করযোগ্য মূল্য')}</p>
-              <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{register.totals.baseBdt}</p>
+          <div className="mt-3 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border sm:grid-cols-2">
+            <div className="bg-ql-surface px-4 py-3">
+              <p className="text-[12px] font-medium text-ql-ink-muted">{L('Taxable value', 'করযোগ্য মূল্য')}</p>
+              <p className="ql-num mt-1 text-[17px] font-semibold text-ql-ink">{register.totals.baseBdt} BDT</p>
             </div>
-            <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
-              <p className="text-[12px] text-ql-ink-muted">{L('Output VAT', 'আউটপুট ভ্যাট')}</p>
-              <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{register.totals.vatBdt}</p>
+            <div className="bg-ql-surface-muted/70 px-4 py-3">
+              <p className="text-[12px] font-medium text-ql-ink-muted">{L('Output VAT', 'আউটপুট ভ্যাট')}</p>
+              <p className="ql-num mt-1 text-[17px] font-semibold text-ql-brand">{register.totals.vatBdt} BDT</p>
             </div>
           </div>
           {register.rows.length === 0 ? (
@@ -124,30 +124,30 @@ export function VatRegisterPanel({ companyId }: { companyId: string }) {
               <table className="ql-table w-full min-w-[1050px] text-[13px]">
                 <caption className="sr-only">{L('Sales VAT register lines', 'বিক্রয় ভ্যাট রেজিস্টার লাইন')}</caption>
                 <thead>
-                  <tr>
-                    <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
-                    <th scope="col" className="text-left">{L('Document', 'ডকুমেন্ট')}</th>
-                    <th scope="col" className="text-left">{L('Mushak serial', 'মূসক সিরিয়াল')}</th>
-                    <th scope="col" className="text-left">{L('Customer', 'গ্রাহক')}</th>
-                    <th scope="col" className="text-left">{L('Description', 'বিবরণ')}</th>
-                    <th scope="col" className="text-left">{L('Category', 'শ্রেণি')}</th>
-                    <th scope="col" className="text-right">{L('Rate', 'হার')}</th>
-                    <th scope="col" className="text-right">{L('Base', 'বেস')}</th>
-                    <th scope="col" className="text-right">{L('VAT', 'ভ্যাট')}</th>
+                  <tr className={TERRA_THEAD_ROW_CLASS}>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Document', 'ডকুমেন্ট')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Mushak serial', 'মূসক সিরিয়াল')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Customer', 'গ্রাহক')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Description', 'বিবরণ')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Category', 'শ্রেণি')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('Rate', 'হার')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('Base', 'বেস')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('VAT', 'ভ্যাট')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {register.rows.map((row) => (
-                    <tr key={`${row.documentId}-${row.lineNo}`}>
-                      <td>{formatDate(row.docDate)}</td>
-                      <td><p className="font-semibold text-ql-ink">{row.documentNo}</p><p className="mt-0.5 text-[12px] text-ql-ink-muted">{row.docType === 'SALES_INVOICE' ? L('Invoice', 'চালান') : L('Credit note', 'ক্রেডিট নোট')}</p></td>
-                      <td className="font-mono text-[12px]">{row.statutorySerial ?? '—'}</td>
-                      <td>{row.partyNameEn}<p className="mt-0.5 font-mono text-[12px] text-ql-ink-muted">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p></td>
+                    <tr key={`${row.documentId}-${row.lineNo}`} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                      <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(row.docDate)}</td>
+                      <td><p className="ql-num font-semibold text-ql-ink">{row.documentNo}</p><p className="mt-0.5 text-[12px] text-ql-ink-muted">{row.docType === 'SALES_INVOICE' ? L('Invoice', 'চালান') : L('Credit note', 'ক্রেডিট নোট')}</p></td>
+                      <td className="ql-num text-[12px] font-medium text-ql-ink">{row.statutorySerial ?? '—'}</td>
+                      <td>{row.partyNameEn}<p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">{row.partyBin ?? L('No BIN', 'বিআইএন নেই')}</p></td>
                       <td>{row.description}</td>
                       <td>{humanizeEnumLabel(row.taxCategory, locale)}</td>
                       <td className="ql-num text-right">{(row.rateBps / 100).toFixed(2)}%</td>
                       <td className="ql-num text-right">{row.baseBdt}</td>
-                      <td className="ql-num text-right">{row.vatBdt}</td>
+                      <td className="ql-num text-right font-semibold text-ql-ink">{row.vatBdt}</td>
                     </tr>
                   ))}
                 </tbody>

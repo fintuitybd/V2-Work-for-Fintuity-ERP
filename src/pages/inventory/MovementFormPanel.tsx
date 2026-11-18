@@ -253,7 +253,7 @@ export function MovementFormPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card ql-card-pad space-y-4">
+      <section className="ql-apple-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[19px] font-semibold text-ql-ink">{L('Batch Stock Movements', 'ব্যাচ স্টক মুভমেন্ট এন্ট্রি')}</h2>
@@ -468,7 +468,7 @@ export function MovementFormPanel({
       </section>
 
       {result ? (
-        <section className="ql-card ql-card-pad border-ql-success/35 bg-ql-success-soft">
+        <section className="ql-apple-card ql-card-pad border-ql-success/35 bg-ql-success-soft">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-ql-ink">
               <CircleCheck size={16} aria-hidden="true" className="text-ql-success" />

@@ -11,7 +11,6 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   CheckCircle2,
-  ChevronRight,
   CircleAlert,
   Hash,
   Info,
@@ -344,14 +343,16 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
                             <WorkspaceIcon size={20} strokeWidth={2} />
                           </span>
                           <div className="min-w-0">
-                            <h1 className="font-display text-[26px] font-extrabold leading-[1.15] tracking-[-0.03em] text-ql-ink text-balance sm:text-[30px]">
+                            <p className="ql-terra-eyebrow mb-1">
+                              <span className="ql-terra-diamond" aria-hidden="true" />
+                              <span>{L(group?.label_en ?? '', group?.label_bn ?? '')}</span>
+                              <span className="ql-terra-divider" aria-hidden="true" />
+                              <span className="font-semibold text-ql-brand dark:text-ql-accent">{current.code}</span>
+                            </p>
+                            <h1 className="font-display text-[25px] font-semibold leading-[1.15] tracking-[-0.025em] text-ql-ink text-balance sm:text-[28px]">
                               {L(current.label_en, current.label_bn)}
                             </h1>
                             <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-medium text-ql-ink-muted">
-                              <span>{L(group?.label_en ?? '', group?.label_bn ?? '')}</span>
-                              <ChevronRight size={12} className="text-ql-ink-subtle" />
-                              <span className="font-mono font-semibold text-ql-brand dark:text-ql-accent">{current.code}</span>
-                              <span className="mx-1 text-ql-border-strong">·</span>
                               <span>{L(current.hint_en, current.hint_bn)}</span>
                               <span className="mx-1 text-ql-border-strong">·</span>
                               <span>{monthYearLabel(vault.statements.period.start, vault.locale)}</span>
@@ -383,7 +384,7 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
                             {vault.tenant.fiscal_year_label}
                           </span>
                           <span className="ql-badge ql-badge-neutral">
-                            <span className="font-mono">{formatDate('2026-11-02', vault.locale)}</span>
+                            <span className="font-money tabular-nums">{formatDate('2026-11-02', vault.locale)}</span>
                           </span>
                         </div>
                       </header>
@@ -410,6 +411,7 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
 
               <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-ql-border pt-4 text-xs text-ql-ink-muted">
                 <span className="flex items-center gap-2">
+                  <span className="ql-terra-live-dot" aria-hidden="true" />
                   <ShieldCheck size={13} className={auth.demoMode && !vault.auditChain.valid ? 'text-ql-danger' : 'text-ql-success'} />
                   {auth.demoMode
                     ? L(
@@ -421,7 +423,7 @@ function DemoShellContent({ initialView = 'W01' }: { initialView?: WorkspaceKey 
                         'সার্ভার-ভিত্তিক পরিচয় · এইচটিটিপি-অনলি সেশন · সিএসআরএফ-সুরক্ষিত পরিবর্তন',
                       )}
                 </span>
-                <span className="font-mono text-xs text-ql-ink-subtle">
+                <span className="font-money text-xs tabular-nums text-ql-ink-subtle">
                   {auth.demoMode
                     ? L('Demo · synthetic data only', 'ডেমো · শুধু কৃত্রিম ডেটা')
                     : L('Close, approvals & audit log', 'সমাপনী, অনুমোদন ও অডিট লগ')}
@@ -445,9 +447,9 @@ function DemoBanner() {
   return (
     <div
       role="status"
-      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-ql border border-ql-border bg-ql-warning-soft px-4 py-3 text-[13px] text-ql-ink"
+      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-ql border border-ql-border bg-ql-sand px-4 py-3 text-[13px] text-ql-ink shadow-ql-card"
     >
-      <span className="ql-badge ql-badge-warn text-xs">
+      <span className="ql-badge border border-ql-border-strong/50 bg-ql-surface text-ql-sand-ink text-xs">
         {L('Demo environment', 'ডেমো পরিবেশ')}
       </span>
       <span className="font-medium">
@@ -480,10 +482,10 @@ function GuidedBanner({
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: vault.motionTier === 'OFF' ? 0 : 0.32, ease: [0.16, 1, 0.3, 1] }}
-      className="mb-4 rounded-ql border border-ql-border bg-ql-surface shadow-sm"
+      className="mb-4 rounded-ql border border-ql-border bg-ql-surface shadow-ql-card"
     >
       <div className="flex flex-wrap items-start gap-3.5 px-5 py-3.5">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-accent-soft text-ql-accent">
           <Info size={16} />
         </span>
         <div className="min-w-0 flex-1">

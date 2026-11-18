@@ -7,7 +7,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { Keyboard, Scale, ShieldCheck } from 'lucide-react';
+import { Keyboard, Scale } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { usePreferences } from '../preferences/AppPreferences';
 import { AppPreferencesProvider } from '../preferences/AppPreferences';
@@ -213,12 +213,12 @@ function ProductionShellContent() {
             onOpenPalette={() => setPaletteOpen(true)}
             menuTriggerRef={menuTriggerRef}
           />
-          <main id="main-content" className="ql-fluid-enter mx-auto w-full max-w-[1600px] flex-1 px-3 py-5 sm:px-5 lg:px-8">
+          <main id="main-content" className="ql-fluid-enter mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
             {main}
           </main>
-          <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border/70 px-3 py-4 text-[12px] text-ql-ink-muted sm:px-5 lg:px-8">
+          <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border/80 px-4 py-4 text-[12px] text-ql-ink-muted sm:px-6 lg:px-8">
             <span className="flex items-center gap-2">
-              <ShieldCheck size={14} aria-hidden className="text-ql-accent" />
+              <span className="ql-terra-live-dot" aria-hidden="true" />
               {L(
                 'Fintuity Accounting Suite · Bangladesh VAT, Tax & IFRS',
                 'ফিনটুইটি অ্যাকাউন্টিং স্যুট · বাংলাদেশ ভ্যাট, কর ও আইএফআরএস',

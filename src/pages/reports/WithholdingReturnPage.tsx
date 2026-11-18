@@ -15,7 +15,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { localized } from '../../core/i18n';
 import { DataTableContainer } from '../../components/ui/DataTable';
-import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { humanizeEnumLabel, formatPoishaBdt } from '../../components/ui/WorkstationVisuals';
 import { reportsApi, type WithholdingAnomaly, type WithholdingReturn, type WithholdingSchedule } from '../../reports/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
@@ -140,6 +140,7 @@ export function WithholdingReturnPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow={L('NBR Statutory Filing · ITA 2023 §177', 'এনবিআর সংবিধিবদ্ধ দাখিল · আয়কর আইন ২০২৩ §১৭৭')}
         title={L('Section 177 Withholding Tax Return', 'সেকশন ১৭৭ উইথহোল্ডিং ট্যাক্স রিটার্ন')}
         description={L(
           'NBR Monthly Return of Tax Deducted at Source (TDS) under Income Tax Act 2023 §177. Auto-compiles Schedules A–D, verifies e-TINs, enforces Section 134 (+50%) penalties, and validates Treasury A-Challan deposit timeliness.',
@@ -241,53 +242,51 @@ export function WithholdingReturnPage() {
       {returnData ? (
         <>
           {/* Key Metrics Summary Strip */}
-          <dl className="ql-card grid grid-cols-1 divide-y divide-ql-border sm:grid-cols-2 lg:grid-cols-4 sm:divide-x sm:divide-y-0">
-            <div className="p-4">
-              <dt className="text-[12px] font-semibold text-ql-ink-muted">
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="ql-card p-4">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">
                 {L('Total TDS Deducted', 'মোট কর্তিত কর')}
               </dt>
-              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-ink">
+              <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-ink">
                 ৳{returnData.totalDeductedBdt}
               </dd>
-              <dd className="text-[12px] text-ql-ink-muted">
+              <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {returnData.lines.length} {L('transactions', 'লেনদেন')}
               </dd>
             </div>
 
-            <div className="p-4">
-              <dt className="text-[12px] font-semibold text-ql-ink-muted">
+            <div className="ql-card p-4">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">
                 {L('Treasury Deposited', 'ট্রেজারিতে জমাকৃত')}
               </dt>
-              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-success">
+              <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-success">
                 ৳{returnData.totalDepositedBdt}
               </dd>
-              <dd className="text-[12px] text-ql-ink-muted">
+              <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {L('A-Challan matched', 'এ-চালান সমন্বিত')}
               </dd>
             </div>
 
-            <div className="p-4">
-              <dt className="text-[12px] font-semibold text-ql-ink-muted">
+            <div className="ql-card p-4">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">
                 {L('Undeposited Obligation', 'বকেয়া ট্রেজারি দায়')}
               </dt>
-              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-warning">
-                ৳{(
-                  Number(BigInt(returnData.totalDeductedPoisha) - BigInt(returnData.totalDepositedPoisha)) / 100
-                ).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-warning">
+                ৳{formatPoishaBdt(BigInt(returnData.totalDeductedPoisha) - BigInt(returnData.totalDepositedPoisha))}
               </dd>
-              <dd className="text-[12px] text-ql-ink-muted">
+              <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {anomalyCounts.undeposited} {L('unremitted items', 'অজমা আইটেম')}
               </dd>
             </div>
 
-            <div className="p-4">
-              <dt className="text-[12px] font-semibold text-ql-ink-muted">
+            <div className="ql-card p-4">
+              <dt className="text-[12px] font-medium text-ql-ink-muted">
                 {L('Compliance Anomalies', 'সংবিধিবদ্ধ অসংগতি')}
               </dt>
-              <dd className="ql-num mt-1 text-[20px] font-bold text-ql-danger">
+              <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-danger">
                 {returnData.anomalyCount}
               </dd>
-              <dd className="text-[12px] text-ql-ink-muted">
+              <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {L('Audit disallowance risk', 'অডিট প্রত্যাখ্যান ঝুঁকি')}
               </dd>
             </div>
@@ -431,13 +430,13 @@ export function WithholdingReturnPage() {
                   filteredLines.map((line) => (
                     <tr key={line.id}>
                       <td className="font-medium text-ql-ink-muted">
-                        <span className="font-mono text-[12px] text-ql-ink-muted">{line.schedule}</span>
+                        <span className="ql-num text-[12px] text-ql-ink-muted">{line.schedule}</span>
                         <div className="font-semibold text-ql-ink">{line.sectionCode}</div>
                       </td>
                       <td className="font-medium text-ql-ink">
                         {line.partyName}
                       </td>
-                      <td className="font-mono text-[12px]">
+                      <td className="ql-num text-[12px]">
                         {line.partyTin ? (
                           line.partyTin
                         ) : (
@@ -456,14 +455,14 @@ export function WithholdingReturnPage() {
                       <td className="text-[12px]">
                         {line.challanNumber ? (
                           <div>
-                            <span className="font-mono font-semibold text-ql-success">{line.challanNumber}</span>
+                            <span className="ql-num font-semibold text-ql-success">{line.challanNumber}</span>
                             <div className="ql-num text-[12px] text-ql-ink-muted">{line.challanDate}</div>
                           </div>
                         ) : (
                           <span className="ql-badge ql-badge-warn text-[12px]">{L('Pending Deposit', 'জমার অপেক্ষায়')}</span>
                         )}
                       </td>
-                      <td className="font-mono text-[12px] text-ql-ink-muted">
+                      <td className="ql-num text-[12px] text-ql-ink-muted">
                         {line.economicCode || '1/1141/0010/0311'}
                       </td>
                       <td>

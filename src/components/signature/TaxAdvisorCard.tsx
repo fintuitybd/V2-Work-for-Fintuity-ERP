@@ -373,7 +373,7 @@ export function TaxAdvisorCard({
                 <span aria-hidden>·</span>
                 <span>{input.tax_category.replaceAll('_', ' ')}</span>
                 <span aria-hidden>·</span>
-                <span className="inline-flex items-center gap-1 font-mono">
+                <span className="inline-flex items-center gap-1 ql-num">
                   <Hash size={12} /> {decision.trace_id.slice(0, 14)}
                 </span>
               </p>
@@ -444,7 +444,7 @@ export function TaxAdvisorCard({
                     title={`${isBn ? segment.labelBn : segment.labelEn} · ${money(segment.amount)} · ${segment.pct.toFixed(1)}%`}
                   >
                     {segment.pct > 9 ? (
-                      <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-white">
+                      <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-ql-ink-inverse">
                         {segment.pct.toFixed(0)}%
                       </span>
                     ) : null}
@@ -481,7 +481,7 @@ export function TaxAdvisorCard({
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-xs text-ql-ink">
               <span className="flex items-center gap-1.5">
                 <Receipt size={13} className="text-ql-brand" />
-                <span className="font-mono">
+                <span className="ql-num">
                   {money(base, { symbol: false })} + SD {money(sd, { symbol: false })} + VAT {money(vat, { symbol: false })} = {money(gross, { symbol: false })}
                 </span>
               </span>
@@ -510,7 +510,7 @@ export function TaxAdvisorCard({
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
                   <Coins size={13} className="text-ql-brand" /> {L('Money split', 'অর্থ বিভাজন')}
                 </p>
-                <span className="font-mono text-xs text-ql-ink-subtle">poisha-accurate</span>
+                <span className="ql-num text-xs text-ql-ink-subtle">poisha-accurate</span>
               </div>
               <dl className="divide-y divide-ql-border">
                 {[
@@ -525,15 +525,15 @@ export function TaxAdvisorCard({
                   <div key={row.label} className="flex items-center justify-between gap-2 px-4 py-2">
                     <dt className="min-w-0">
                       <span className="block truncate text-xs text-ql-ink-muted">{row.label}</span>
-                      <span className="font-mono text-xs text-ql-ink-subtle">{row.tag}</span>
+                      <span className="ql-num text-xs text-ql-ink-subtle">{row.tag}</span>
                     </dt>
                     <dd className={`font-money shrink-0 text-[13px] font-semibold ${row.tone}`}>{money(row.value)}</dd>
                   </div>
                 ))}
               </dl>
               <div className="flex flex-wrap items-center gap-1.5 bg-ql-surface-muted px-4 py-2">
-                <span className="ql-badge ql-badge-neutral font-mono text-xs">{decision.rule_pack_version}</span>
-                <span className="ql-badge ql-badge-neutral font-mono text-xs">{decision.trace_id.slice(0, 12)}</span>
+                <span className="ql-badge ql-badge-neutral ql-num text-xs">{decision.rule_pack_version}</span>
+                <span className="ql-badge ql-badge-neutral ql-num text-xs">{decision.trace_id.slice(0, 12)}</span>
                 {input.is_credit_note ? <span className="ql-badge ql-badge-danger text-xs">{L('Mushak 6.7 credit note', 'মূসক ৬.৭ ক্রেডিট নোট')}</span> : null}
               </div>
             </div>
@@ -697,7 +697,7 @@ export function TaxAdvisorCard({
                         <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
                           <Calculator size={13} className="text-ql-brand" /> {L('Calculation ledger', 'হিসাব খতিয়ান')}
                         </p>
-                        <span className="font-mono text-xs text-ql-ink-subtle">{decision.trace_id}</span>
+                        <span className="ql-num text-xs text-ql-ink-subtle">{decision.trace_id}</span>
                       </div>
                       <ul className="divide-y divide-ql-border">
                         {calculationRows
@@ -710,14 +710,14 @@ export function TaxAdvisorCard({
                                   <div className="min-w-0">
                                     <p className="text-xs font-semibold text-ql-ink">
                                       {isBn ? row.labelBn : row.labelEn}
-                                      <span className="ml-2 rounded bg-ql-surface-muted px-1.5 py-0.5 font-mono text-xs font-normal text-ql-ink-muted">
+                                      <span className="ml-2 rounded bg-ql-surface-muted px-1.5 py-0.5 ql-num text-xs font-normal text-ql-ink-muted">
                                         {row.ruleId}
                                       </span>
                                       {rule && rule.verify_flag ? (
-                                        <span className="ml-1 rounded bg-ql-warning-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-ql-warning">[VERIFY]</span>
+                                        <span className="ml-1 rounded bg-ql-warning-soft px-1.5 py-0.5 ql-num text-xs font-semibold text-ql-warning">[VERIFY]</span>
                                       ) : null}
                                     </p>
-                                    <p className="mt-1 font-mono text-xs leading-relaxed text-ql-ink-muted">{row.formula}</p>
+                                    <p className="mt-1 ql-num text-xs leading-relaxed text-ql-ink-muted">{row.formula}</p>
                                     {rule ? (
                                       <p className="mt-0.5 text-xs leading-snug text-ql-ink-subtle">
                                         <span className="font-semibold text-ql-ink-muted">{rule.instrument}</span> · {rule.citation}
@@ -742,7 +742,7 @@ export function TaxAdvisorCard({
                             const rule = getRule(ruleId);
                             return (
                               <li key={ruleId} className="flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
-                                <span className="mt-0.5 rounded bg-ql-surface-muted px-1.5 py-0.5 font-mono text-xs text-ql-ink-muted">{ruleId}</span>
+                                <span className="mt-0.5 rounded bg-ql-surface-muted px-1.5 py-0.5 ql-num text-xs text-ql-ink-muted">{ruleId}</span>
                                 <span className="min-w-0">
                                   <span className="block font-semibold text-ql-ink">{rule?.title_en ?? L('Resolved by the engine', 'ইঞ্জিন কর্তৃক নির্ধারিত')}</span>
                                   <span className="block text-ql-ink-subtle">{rule?.citation ?? decision.citations[0] ?? '—'}</span>
@@ -756,7 +756,7 @@ export function TaxAdvisorCard({
                       <div className="space-y-3">
                         <div className="rounded-ql-control border border-ql-border bg-ql-surface p-3">
                           <p className="mb-1.5 text-xs font-semibold text-ql-ink">{L('Rule pack trace', 'রুল প্যাক ট্রেস')}</p>
-                          <dl className="space-y-1 font-mono text-xs text-ql-ink-muted">
+                          <dl className="space-y-1 ql-num text-xs text-ql-ink-muted">
                             <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">rule_pack</dt><dd className="text-ql-ink">{decision.rule_pack_version}</dd></div>
                             <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">trace_id</dt><dd className="truncate text-ql-ink" title={decision.trace_id}>{decision.trace_id}</dd></div>
                             <div className="flex justify-between gap-3"><dt className="text-ql-ink-subtle">evaluated_at</dt><dd className="truncate text-ql-ink">{decision.evaluated_at}</dd></div>
@@ -809,7 +809,7 @@ export function TaxAdvisorCard({
                               'এই ডেমো কোনো দাখিলের সময়সীমা, ফাইলিং ফ্রিকোয়েন্সি বা সংবিধিবদ্ধ স্বীকৃতি দাবি করে না।',
                             )}
                           </p>
-                          <p className="mt-1 font-mono text-xs text-ql-ink-muted">
+                          <p className="mt-1 ql-num text-xs text-ql-ink-muted">
                             {L('Rule pack status', 'রুল প্যাক অবস্থা')}: PENDING_TAX_COUNSEL
                           </p>
                         </div>
@@ -863,7 +863,7 @@ export function TaxAdvisorCard({
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-3 py-2">
                           <p className="text-xs font-semibold text-ql-ink">
                             {isBn ? group.title_bn : group.title_en}
-                            <span className="ml-2 font-mono text-xs font-normal text-ql-ink-subtle">{group.id}</span>
+                            <span className="ml-2 ql-num text-xs font-normal text-ql-ink-subtle">{group.id}</span>
                           </p>
                           <span className={`ql-badge text-xs ${group.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                             {money(group.total_debit_poisha)} = {money(group.total_credit_poisha)}
@@ -881,10 +881,10 @@ export function TaxAdvisorCard({
                           <tbody>
                             {group.lines.map((line) => (
                               <tr key={`${group.id}-${line.line_no}`}>
-                                <td className="font-mono text-xs text-ql-ink-subtle">{line.line_no}</td>
+                                <td className="ql-num text-xs text-ql-ink-subtle">{line.line_no}</td>
                                 <td>
                                   <div className="flex items-baseline gap-1.5">
-                                    <span className="font-mono text-xs text-ql-ink-subtle">{line.account_code}</span>
+                                    <span className="ql-num text-xs text-ql-ink-subtle">{line.account_code}</span>
                                     <span className="text-xs font-medium text-ql-ink">
                                       {isBn ? line.account_name_bn : line.account_name_en}
                                     </span>
@@ -990,7 +990,7 @@ function GuardrailCard({
               {ok ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {pill}
             </span>
           </div>
-          <p className="mt-1 truncate font-mono text-xs font-semibold text-ql-ink" title={value}>{value}</p>
+          <p className="mt-1 truncate ql-num text-xs font-semibold text-ql-ink" title={value}>{value}</p>
           <p className="mt-0.5 text-xs leading-snug text-ql-ink-muted">{detail}</p>
           {action ? <div className="mt-2">{action}</div> : null}
         </div>
@@ -1010,7 +1010,7 @@ function ConditionRow({ condition, isBn }: { condition: TaxCondition; isBn: bool
     <li className="flex items-start gap-1.5 text-xs leading-relaxed text-ql-ink-muted">
       <span className={`mt-0.5 shrink-0 ${tone.className}`}>{tone.icon}</span>
       <span>
-        <span className={`mr-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium ${tone.chip}`}>{condition.severity}</span>
+        <span className={`mr-1 rounded px-1.5 py-0.5 ql-num text-xs font-medium ${tone.chip}`}>{condition.severity}</span>
         {isBn ? condition.message_bn : condition.message_en}
       </span>
     </li>

@@ -373,16 +373,28 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
         <style>{VOUCHER_PRINT_CSS}</style>
 
         {/* Top Interactive Bar (Hidden in Print) */}
-        <div className="ql-voucher-print-chrome flex flex-wrap items-center justify-between gap-3 rounded-ql-panel border border-ql-border bg-ql-surface-muted px-3 py-2 text-ql-ink">
-          <button
-            type="button"
-            onClick={onClose}
-            className="ql-btn ql-btn-secondary ql-btn-sm"
-            aria-label={L('Close print preview', 'প্রিন্ট প্রিভিউ বন্ধ করুন')}
-          >
-            <ArrowLeft size={15} />
-            {L('Back', 'ফিরে যান')}
-          </button>
+        <div className="ql-voucher-print-chrome flex flex-wrap items-center justify-between gap-3 rounded-ql border border-ql-border bg-ql-surface px-4 py-2.5 text-ql-ink">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="ql-btn ql-btn-secondary ql-btn-sm"
+              aria-label={L('Close print preview', 'প্রিন্ট প্রিভিউ বন্ধ করুন')}
+            >
+              <ArrowLeft size={15} />
+              {L('Back', 'ফিরে যান')}
+            </button>
+            {cfg.formBadge ? (
+              <span className="ql-badge ql-badge-brand">
+                {L(cfg.formBadge, cfg.formBadgeBn ?? cfg.formBadge)}
+              </span>
+            ) : null}
+            {data.statutorySerial ?? data.voucherNo ? (
+              <span className="ql-num text-[12.5px] font-semibold text-ql-ink-muted">
+                {data.statutorySerial ?? data.voucherNo}
+              </span>
+            ) : null}
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -407,7 +419,7 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
         </div>
 
         {/* Scrollable A4 Sheet Container */}
-        <div className="ql-voucher-print-scroll rounded-ql-panel border border-ql-border bg-ql-surface-muted p-4 sm:p-6">
+        <div className="ql-voucher-print-scroll rounded-ql border border-ql-border bg-ql-paper p-4 sm:p-6">
           <div className="ql-mushak-paper mx-auto min-h-[297mm] w-full max-w-[210mm] p-8 text-[9.5pt] leading-snug text-black">
             {/* Header Banner */}
             <header className="border-b-2 border-black pb-3">
@@ -800,7 +812,7 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
             <span className="font-bold">
               {L('Amount in Words:', 'কথায় (টাকায়):')}
             </span>{' '}
-            <span className="font-semibold italic" data-testid="voucher-amount-in-words">
+            <span className="font-semibold" data-testid="voucher-amount-in-words">
               {poishaToWords(primaryTotalPoisha, printLocale)}
             </span>
           </section>

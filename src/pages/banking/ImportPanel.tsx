@@ -236,7 +236,7 @@ export function ImportPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card ql-card-pad">
+      <section className="ql-apple-card ql-card-pad">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[20px] font-semibold text-ql-ink">
@@ -257,9 +257,11 @@ export function ImportPanel({
         {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
 
-        <div className="mt-4 rounded-2xl border border-dashed border-ql-border bg-ql-surface-2/40 p-4">
+        <div className="mt-4 rounded-2xl border border-dashed border-ql-border bg-ql-surface-muted/40 p-5 transition-colors hover:border-ql-accent/50">
           <label className="flex min-h-24 cursor-pointer flex-col items-center justify-center gap-2 text-center">
-            <UploadCloud size={24} aria-hidden="true" className="text-ql-brand" />
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <UploadCloud size={22} />
+            </span>
             <span className="text-[14px] font-semibold text-ql-ink">
               {busy ? L('Reading and validating…', 'পড়া ও যাচাই করা হচ্ছে…') : L('Choose a CSV or XLSX statement', 'CSV বা XLSX স্টেটমেন্ট নির্বাচন করুন')}
             </span>
@@ -330,7 +332,7 @@ export function ImportPanel({
                 { label: L('Errors', 'ত্রুটি'), value: preview.summary.errorCount },
                 { label: L('Duplicates', 'ডুপ্লিকেট'), value: preview.summary.duplicateCount },
               ].map((entry) => (
-                <div key={entry.label} className="rounded-xl border border-ql-border bg-ql-surface-2/50 px-3 py-2">
+                <div key={entry.label} className="rounded-xl border border-ql-border bg-ql-surface-muted/40 px-3 py-2.5">
                   <p className="text-xs font-medium text-ql-ink-muted">{entry.label}</p>
                   <p className="ql-num mt-1 text-[18px] font-semibold text-ql-ink">{entry.value}</p>
                 </div>
@@ -396,7 +398,7 @@ export function ImportPanel({
                         <td className="ql-num">{row.rowNumber}</td>
                         <td className="ql-num">{row.date ?? '—'}</td>
                         <td className="max-w-[260px] truncate">{row.description ?? '—'}</td>
-                        <td className="font-mono">{row.reference ?? '—'}</td>
+                        <td className="ql-num">{row.reference ?? '—'}</td>
                         <td className="ql-num text-right text-ql-success">{row.debitPoisha && row.debitPoisha !== '0' ? poishaToBdtString(row.debitPoisha) : '—'}</td>
                         <td className="ql-num text-right text-ql-danger">{row.creditPoisha && row.creditPoisha !== '0' ? poishaToBdtString(row.creditPoisha) : '—'}</td>
                       </tr>
@@ -409,7 +411,7 @@ export function ImportPanel({
         ) : null}
       </section>
 
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h2 className="text-[20px] font-semibold text-ql-ink">{bankName}</h2>
@@ -454,7 +456,7 @@ export function ImportPanel({
                     <td className="ql-num text-right text-ql-success">{statement.validCount}</td>
                     <td className="ql-num text-right text-ql-danger">{statement.errorCount}</td>
                     <td className="ql-num text-right text-ql-warning">{statement.duplicateCount}</td>
-                    <td className="font-mono text-xs text-ql-ink-muted">{statement.sourceFileHash.slice(0, 12)}…</td>
+                    <td className="ql-num text-xs text-ql-ink-muted">{statement.sourceFileHash.slice(0, 12)}…</td>
                   </tr>
                 ))}
               </tbody>

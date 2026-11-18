@@ -356,7 +356,10 @@ export default function W07_MassImportExportStudio() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Layers size={12} /> {L('Enterprise import', 'এন্টারপ্রাইজ আমদানি')}</p>
+            <p className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <Layers size={12} /> {L('Enterprise import', 'এন্টারপ্রাইজ আমদানি')}
+            </p>
             <h2 className="mt-1 text-base font-semibold text-ql-ink">
               {L('Drop a spreadsheet, see every verdict before one poisha is posted', 'স্প্রেডশিট ফেলে দিন — এক পয়সা পোস্টের আগেই প্রতিটি রায় দেখুন')}
             </h2>
@@ -428,7 +431,7 @@ export default function W07_MassImportExportStudio() {
               </button>
             </div>
             {sourceName && (
-              <p className="mt-1 flex items-center gap-1.5 font-mono text-xs text-ql-brand">
+              <p className="mt-1 flex items-center gap-1.5 ql-num text-xs text-ql-brand">
                 <FileSpreadsheet size={12} /> {sourceName}
                 <button type="button" className="ml-1 text-ql-ink-subtle hover:text-ql-danger" onClick={resetBatch} aria-label={L('Clear batch', 'ব্যাচ মুছুন')}>
                   <X size={12} />
@@ -554,9 +557,9 @@ export default function W07_MassImportExportStudio() {
                               aria-label={L('Include row', 'সারি অন্তর্ভুক্ত')}
                             />
                           </td>
-                          <td className="font-mono text-xs text-ql-ink-subtle">{row.row_number}</td>
+                          <td className="ql-num text-xs text-ql-ink-subtle">{row.row_number}</td>
                           <td>
-                            <p className="font-mono text-xs font-semibold text-ql-ink">{summary.primary}</p>
+                            <p className="ql-num text-xs font-semibold text-ql-ink">{summary.primary}</p>
                             <p className="max-w-[240px] truncate text-xs text-ql-ink-muted" title={summary.secondary}>{summary.secondary}</p>
                           </td>
                           <td className="text-xs text-ql-ink-muted">{String(row.raw.date ?? '—')}</td>
@@ -586,7 +589,7 @@ export default function W07_MassImportExportStudio() {
                               <div className="grid gap-2 py-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                                 {editFields.map((field) => (
                                   <label key={field.key} className="block">
-                                    <span className="text-xs font-semibold uppercase tracking-wide text-ql-brand">{L(field.label_en, field.label_bn)}</span>
+                                    <span className={`text-xs font-semibold text-ql-brand ${isBn ? '' : 'uppercase tracking-wide'}`}>{L(field.label_en, field.label_bn)}</span>
                                     {field.kind === 'select' ? (
                                       <select
                                         value={String(row.raw[field.key] ?? field.options?.[0] ?? '')}
@@ -602,7 +605,7 @@ export default function W07_MassImportExportStudio() {
                                         value={String(row.raw[field.key] ?? '')}
                                         onChange={(event) => updateCell(rowIndex, field.key, field.kind, event.target.value)}
                                         inputMode={field.kind === 'number' ? 'decimal' : undefined}
-                                        className="ql-input mt-0.5 w-full !py-1 font-mono text-xs"
+                                        className="ql-input mt-0.5 w-full !py-1 ql-num text-xs"
                                       />
                                     )}
                                   </label>
@@ -743,7 +746,7 @@ export default function W07_MassImportExportStudio() {
                       <tr key={batch.id} className={expanded ? 'bg-ql-brand-soft/60' : ''}>
                         <td>
                           <button type="button" className="text-left" onClick={() => setExpandedBatch(expanded ? null : batch.id)}>
-                            <p className="font-mono text-xs font-semibold text-ql-ink">{batch.id} {expanded ? '▾' : '▸'}</p>
+                            <p className="ql-num text-xs font-semibold text-ql-ink">{batch.id} {expanded ? '▾' : '▸'}</p>
                             <p className="max-w-[220px] truncate text-xs text-ql-ink-muted">{batch.file_name}</p>
                           </button>
                         </td>
@@ -789,7 +792,7 @@ export default function W07_MassImportExportStudio() {
                               </div>
                             </div>
                             <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-ql-brand/20 pt-2">
-                              <span className="text-xs font-semibold uppercase tracking-wide text-ql-brand">
+                              <span className={`text-xs font-semibold text-ql-brand ${isBn ? '' : 'uppercase tracking-wide'}`}>
                                 {L('Linked journals', 'সংযুক্ত জার্নাল')}
                               </span>
                               {batch.journal_ids.slice(0, 8).map((journalId) => {

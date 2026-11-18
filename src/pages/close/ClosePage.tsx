@@ -46,11 +46,6 @@ function downloadText(text: string, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function checkTone(check: CloseCheck): string {
-  if (!check.applicable) return 'border-ql-border bg-ql-surface-muted text-ql-ink-muted';
-  return check.passed ? 'border-ql-success/35 bg-ql-success-soft text-ql-ink' : 'border-ql-warning/35 bg-ql-warning-soft text-ql-ink';
-}
-
 function checkLabel(check: CloseCheck, isBn: boolean): string {
   if (!check.applicable) return isBn ? 'প্রযোজ্য নয়' : 'Not applicable';
   return check.passed ? (isBn ? 'সম্পন্ন' : 'Complete') : isBn ? 'মনোযোগ প্রয়োজন' : 'Needs attention';
@@ -401,6 +396,7 @@ export default function ClosePage() {
   return (
     <div className="space-y-5">
       <PageHeader
+        eyebrow={L('Period Closing & Integrity', 'হিসাবকাল সমাপনী ও অখণ্ডতা')}
         title={L('Month-end close checklist', 'মাস-শেষ সমাপনী চেকলিস্ট')}
         description={L(
           'Work through each readiness check at your own pace, attach close pack evidence, and send to a reviewer to finalize the period. If an adjustment comes up later, an authorized reviewer can reopen the period with a brief note.',
@@ -540,8 +536,25 @@ export default function ClosePage() {
 
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 className="text-[18px] font-semibold text-ql-ink">{L('Readiness checks', 'প্রস্তুতি যাচাই')}</h2>
+            {selectedRun ? (() => {
+              const totalApplicable = Math.max(activeChecks.filter((c) => c.applicable).length, 1);
+              const pct = Math.min(100, Math.round((passedCount / totalApplicable) * 100));
+              return (
+                <div className="mt-2 flex max-w-md items-center gap-3">
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-ql-surface-muted">
+                    <div
+                      className={`h-full rounded-full transition-all ${failedChecks.length === 0 ? 'bg-ql-accent' : 'bg-ql-brand'}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="ql-num text-[12px] font-semibold text-ql-ink-muted">
+                    {pct}% ({passedCount}/{totalApplicable})
+                  </span>
+                </div>
+              );
+            })() : null}
           </div>
           {selectedRun ? (
             <span className="text-[12px] text-ql-ink-muted">
@@ -552,22 +565,57 @@ export default function ClosePage() {
         {!selectedRun ? (
           <p className="px-5 py-8 text-center text-[13px] text-ql-ink-muted">{L('No close run exists for this period. Prepare one to evaluate the controls.', 'এই হিসাবকালের কোনো সমাপনী রান নেই। নিয়ন্ত্রণ মূল্যায়নের জন্য একটি প্রস্তুত করুন।')}</p>
         ) : (
-          <div className="divide-y divide-ql-border">
-            {selectedRun.checks.map((check) => (
-              <div key={check.key} className={`flex flex-wrap items-start justify-between gap-3 px-4 py-3 ${checkTone(check)}`}>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold">{isBn ? check.labelBn : check.labelEn}</p>
-                  <p className="mt-0.5 text-[12px] leading-relaxed text-ql-ink-muted">{isBn ? check.detailBn : check.detailEn}</p>
-                  {check.differencePoisha && check.differencePoisha !== '0' ? (
-                    <p className="ql-num mt-1 text-[12px] font-semibold">{L('Difference', 'পার্থক্য')}: {check.differencePoisha} poisha</p>
-                  ) : null}
+          <div className="grid grid-cols-1 gap-3 p-4 sm:p-5 md:grid-cols-2">
+            {selectedRun.checks.map((check) => {
+              const isPassed = check.applicable && check.passed;
+              const isAttention = check.applicable && !check.passed;
+              return (
+                <div
+                  key={check.key}
+                  className={`flex flex-col justify-between gap-3 rounded-ql border p-4 transition-colors ${
+                    isAttention
+                      ? 'border-ql-warning/40 bg-ql-warning-soft/35'
+                      : isPassed
+                        ? 'border-ql-border bg-ql-surface'
+                        : 'border-ql-border bg-ql-surface-muted/45'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13.5px] font-semibold leading-snug text-ql-ink">
+                        {isBn ? check.labelBn : check.labelEn}
+                      </p>
+                      <p className="mt-1 text-[12px] leading-relaxed text-ql-ink-muted">
+                        {isBn ? check.detailBn : check.detailEn}
+                      </p>
+                      {check.differencePoisha && check.differencePoisha !== '0' ? (
+                        <p className="ql-num mt-1.5 inline-flex items-center rounded-full bg-ql-warning-soft px-2 py-0.5 text-[12px] font-semibold text-ql-warning">
+                          {L('Difference', 'পার্থক্য')}: {check.differencePoisha} poisha
+                        </p>
+                      ) : null}
+                    </div>
+                    <span
+                      role="status"
+                      aria-label={checkLabel(check, isBn)}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-semibold ${
+                        isPassed
+                          ? 'border-ql-accent/35 bg-ql-accent-soft text-ql-accent'
+                          : isAttention
+                            ? 'border-ql-warning/35 bg-ql-warning-soft text-ql-warning'
+                            : 'border-ql-border bg-ql-surface-muted text-ql-ink-muted'
+                      }`}
+                    >
+                      {isPassed ? (
+                        <CheckCircle2 size={14} aria-hidden />
+                      ) : (
+                        <CircleAlert size={14} aria-hidden />
+                      )}
+                      {checkLabel(check, isBn)}
+                    </span>
+                  </div>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[12px] font-semibold">
-                  {check.applicable ? check.passed ? <CheckCircle2 size={14} aria-hidden /> : <CircleAlert size={14} aria-hidden /> : <CircleAlert size={14} aria-hidden />}
-                  {checkLabel(check, isBn)}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         {selectedRun && selectedRun.exceptions.length > 0 ? (
@@ -576,7 +624,7 @@ export default function ClosePage() {
             <ul className="mt-1 space-y-1">
               {selectedRun.exceptions.map((exception) => (
                 <li key={exception.code} className="text-[12px] leading-relaxed text-ql-ink-muted">
-                  <span className="font-mono font-semibold text-ql-ink">{exception.code}</span> · {isBn ? exception.messageBn : exception.messageEn}
+                  <span className="ql-num font-semibold text-ql-ink">{exception.code}</span> · {isBn ? exception.messageBn : exception.messageEn}
                 </li>
               ))}
             </ul>
@@ -618,7 +666,7 @@ export default function ClosePage() {
               <tbody>
                 {suspenseItems.map((item) => (
                   <tr key={item.lineId}>
-                    <td className="font-mono text-[12px] font-semibold text-ql-brand">{item.journalNumber ?? item.journalId.slice(0, 8)}</td>
+                    <td className="ql-num text-[12px] font-semibold text-ql-brand">{item.journalNumber ?? item.journalId.slice(0, 8)}</td>
                     <td className="ql-num text-[12px] text-ql-ink-muted">{item.postingDate}</td>
                     <td className="max-w-[280px] text-[12px] text-ql-ink">{item.narration}</td>
                     <td className="text-[12px] text-ql-ink-muted">{item.createdByName ?? '—'}</td>
@@ -641,7 +689,7 @@ export default function ClosePage() {
         {resolveItem ? (
           <div className="border-t border-ql-border bg-ql-surface-muted/60 px-4 py-4">
             <p className="text-[13px] font-semibold text-ql-ink">
-              {L('Resolve suspense line', 'সাসপেন্স লাইন নিষ্পত্তি')} · <span className="ql-num">{resolveItem.amountBdt} BDT</span> · <span className="font-mono">{resolveItem.journalNumber ?? resolveItem.journalId.slice(0, 8)}</span>
+              {L('Resolve suspense line', 'সাসপেন্স লাইন নিষ্পত্তি')} · <span className="ql-num">{resolveItem.amountBdt} BDT</span> · <span className="ql-num">{resolveItem.journalNumber ?? resolveItem.journalId.slice(0, 8)}</span>
             </p>
             <div className="mt-2 grid gap-3 md:grid-cols-3">
               <label className="block text-[12px] font-semibold text-ql-ink-muted">
@@ -691,7 +739,7 @@ export default function ClosePage() {
                 <tbody>
                   {suspenseRequests.map((request) => (
                     <tr key={request.id}>
-                      <td className="font-mono text-[12px]">{request.sourceJournalNumber ?? request.sourceJournalId.slice(0, 8)}</td>
+                      <td className="ql-num text-[12px] font-medium">{request.sourceJournalNumber ?? request.sourceJournalId.slice(0, 8)}</td>
                       <td className="text-[12px]">{request.targetAccountCode} — {request.targetAccountName}</td>
                       <td className="ql-num text-right text-[12px]">{request.amountBdt} BDT</td>
                       <td className="text-[12px]">{request.requestedByName}</td>
@@ -736,7 +784,7 @@ export default function ClosePage() {
             <div>
               <h2 className="text-[18px] font-semibold text-ql-ink">{L('Maker, checker and history', 'মেকার, চেকার ও ইতিহাস')}</h2>
             </div>
-            <span className="text-[12px] text-ql-ink-muted">{L('Snapshot', 'স্ন্যাপশট')} <span className="font-mono">{selectedRun.snapshotHash?.slice(0, 12) ?? '—'}</span></span>
+            <span className="text-[12px] text-ql-ink-muted">{L('Snapshot', 'স্ন্যাপশট')} <span className="ql-num">{selectedRun.snapshotHash?.slice(0, 12) ?? '—'}</span></span>
           </div>
           <dl className="grid gap-3 border-t border-ql-border px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
             <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Maker', 'মেকার')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.preparedByName}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.preparedAt)}</dd></div>
@@ -849,7 +897,7 @@ export default function ClosePage() {
           <div className="mt-3 rounded-xl border border-ql-success/35 bg-ql-success-soft p-3 text-[12px] text-ql-ink">
             <p className="font-semibold">
               {L('Year-End Closing Entry Posted', 'বর্ষসমাপনী ক্লোজিং এন্ট্রি পোস্ট হয়েছে')} ·{' '}
-              <span className="font-mono">{yearEndResult.journalNumber ?? humanizeEnumLabel(yearEndResult.status, locale)}</span>
+              <span className="ql-num">{yearEndResult.journalNumber ?? humanizeEnumLabel(yearEndResult.status, locale)}</span>
             </p>
           </div>
         ) : null}

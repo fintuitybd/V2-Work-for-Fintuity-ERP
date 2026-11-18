@@ -37,7 +37,7 @@ export function DataTableContainer({
   className = '',
 }: DataTableContainerProps) {
   return (
-    <div className={`overflow-hidden rounded-ql-card border border-ql-border bg-ql-surface ${className}`}>
+    <div className={`overflow-hidden rounded-ql-card border border-ql-border bg-ql-surface shadow-ql-card ${className}`}>
       {header ? <div className="border-b border-ql-border px-4 py-3">{header}</div> : null}
       <div className={`overflow-x-auto ${maxHeightClassName}`}>{children}</div>
       {footer ? <div className="border-t border-ql-border px-4 py-3">{footer}</div> : null}
@@ -210,7 +210,7 @@ export function DataTable<T>({
                     const alignClass =
                       align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left';
                     const numClass = col.numeric ? 'tabular-nums' : '';
-                    const monoClass = col.mono ? 'font-mono text-[12.5px]' : '';
+                    const monoClass = col.mono ? 'ql-num text-[12.5px]' : '';
                     return (
                       <td
                         key={col.key}

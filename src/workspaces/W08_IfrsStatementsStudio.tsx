@@ -168,7 +168,7 @@ function codesForLine(line: StatementLine): string[] {
   return [];
 }
 
-const NOTE_PILL = 'shrink-0 rounded-full border border-ql-brand/20 bg-ql-brand-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-ql-brand';
+const NOTE_PILL = 'shrink-0 rounded-full border border-ql-brand/20 bg-ql-brand-soft px-1.5 py-0.5 ql-num text-xs font-semibold text-ql-brand';
 
 interface LineRowProps {
   line: StatementLine;
@@ -218,7 +218,7 @@ function LineRow({ line, isBn, books: _books, money, onDrill, tone = 'normal', s
             {label}
           </span>
           {line.note && (
-            <span className={tone === 'total' ? 'shrink-0 rounded-full bg-ql-brand-ink/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-ql-brand-ink' : NOTE_PILL}>
+            <span className={tone === 'total' ? 'shrink-0 rounded-full bg-ql-brand-ink/15 px-1.5 py-0.5 ql-num text-xs font-semibold text-ql-brand-ink' : NOTE_PILL}>
               {line.note}
             </span>
           )}
@@ -269,7 +269,7 @@ function SectionBlock({
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-3">
-        <p className={`text-xs font-semibold uppercase tracking-[0.12em] ${accentClass}`}>
+        <p className={`text-xs font-semibold ${isBn ? '' : 'uppercase tracking-[0.12em]'} ${accentClass}`}>
           {isBn ? section.title_bn : section.title_en}
         </p>
         <span className="font-money text-xs font-semibold text-ql-ink-muted">{money(section.total_poisha)}</span>
@@ -355,9 +355,9 @@ function TotalCard({
       title={onDrill ? (isBn ? 'খতিয়ান পর্যন্ত ড্রিল করুন' : 'Drill through to the general ledger') : undefined}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <p className={`text-xs font-semibold uppercase tracking-[0.14em] ${labelTone}`}>
+        <p className={`text-xs font-semibold ${isBn ? '' : 'uppercase tracking-[0.14em]'} ${labelTone}`}>
           {isBn ? label_bn : label_en}
-          {note && <span className="ml-1.5 font-mono text-xs opacity-70">{note}</span>}
+          {note && <span className="ml-1.5 ql-num text-xs opacity-70">{note}</span>}
         </p>
         {onDrill && <ArrowUpRight size={12} className={tone === 'ink' ? 'text-ql-brand-ink' : 'text-ql-brand'} />}
       </div>
@@ -477,7 +477,7 @@ function DrillDrawer({ target, entries, isBn, locale, money, onClose, onOpenLens
                   <Table2 size={13} aria-hidden="true" /> {isBn ? 'খতিয়ান ড্রিল-ডাউন' : 'General ledger drill-down'}
                 </p>
                 <h3 id={drawerTitleId} className="mt-1 text-sm font-semibold text-ql-ink">{isBn ? target.label_bn : target.label_en}</h3>
-                <p className="mt-1 font-mono text-xs text-ql-ink-subtle">
+                <p className="mt-1 ql-num text-xs text-ql-ink-subtle">
                   {isBn ? target.note_bn : target.note_en} · A/C {target.codes.join(' · ')}
                 </p>
               </div>
@@ -521,7 +521,7 @@ function DrillDrawer({ target, entries, isBn, locale, money, onClose, onOpenLens
                     <li key={journal.id} className="rounded-xl border border-ql-border bg-ql-surface p-3 shadow-sm">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-mono text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
+                          <p className="ql-num text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
                           <p className="mt-0.5 text-xs text-ql-ink-muted">
                             {formatDate(journal.posting_date, locale)} · {journal.book_type.replace(/_/g, ' ')} · {journal.status}
                           </p>
@@ -535,7 +535,7 @@ function DrillDrawer({ target, entries, isBn, locale, money, onClose, onOpenLens
                         <tbody>
                           {lines.map((line) => (
                             <tr key={line.id} className="border-t border-ql-border/60">
-                              <td className="py-1 pr-2 font-mono text-xs text-ql-brand">{line.account_code}</td>
+                              <td className="py-1 pr-2 ql-num text-xs text-ql-brand">{line.account_code}</td>
                               <td className="py-1 pr-2 text-xs text-ql-ink-muted">{isBn ? line.account_name_bn : line.account_name_en}</td>
                               <td className="font-money whitespace-nowrap py-1 text-right text-xs text-ql-ink">
                                 {line.debit_poisha > 0n ? money(line.debit_poisha) : '—'}
@@ -920,7 +920,7 @@ export default function W08_IfrsStatementsStudio() {
                   TOTAL ASSETS === TOTAL EQUITY &amp; LIABILITIES
                 </p>
               </div>
-              <span className={`ml-auto rounded-full px-2.5 py-1 font-mono text-xs font-semibold ${balanced ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-danger text-ql-brand-ink'}`}>
+              <span className={`ml-auto rounded-full px-2.5 py-1 ql-num text-xs font-semibold ${balanced ? 'bg-ql-brand text-ql-brand-ink' : 'bg-ql-danger text-ql-brand-ink'}`}>
                 {L('Variance', 'পার্থক্য')}: {money(bs.imbalance_poisha)}
               </span>
             </div>
@@ -951,16 +951,16 @@ export default function W08_IfrsStatementsStudio() {
             </div>
             <div className="shrink-0 text-right">
               <CryptographicSealSvg size={64} variant="audit" verified={vault.auditChain.valid} />
-              <p className="mt-1 font-mono text-xs text-ql-ink-subtle">{L('Audit chain', 'অডিট চেইন')} {vault.auditChain.valid ? 'VALID' : 'BROKEN'}</p>
+              <p className="mt-1 ql-num text-xs text-ql-ink-subtle">{L('Audit chain', 'অডিট চেইন')} {vault.auditChain.valid ? 'VALID' : 'BROKEN'}</p>
             </div>
           </div>
         </div>
 
         {/* Headline KPI strip */}
-        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-6">
+        <div className="ql-terra-stat-grid rounded-none border-x-0 border-b-0 sm:grid-cols-2 xl:grid-cols-6">
           {headline.map((card) => (
-            <div key={card.label} className="rounded-xl bg-ql-surface-muted px-3 py-2.5">
-              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1"><card.icon size={11} /> {card.label}</p>
+            <div key={card.label} className="bg-ql-surface-muted/60 px-4 py-3">
+              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><card.icon size={11} className="text-ql-accent" /> {card.label}</p>
               <p className={`font-money mt-1 text-[13px] font-semibold ${card.value < 0n ? 'text-ql-danger' : 'text-ql-ink'}`}>
                 {money(card.value)}
               </p>
@@ -969,7 +969,7 @@ export default function W08_IfrsStatementsStudio() {
         </div>
 
         {/* Tabs */}
-        <div className="ql-seg mx-5 mb-4 flex-wrap">
+        <div className="ql-seg mx-5 my-4 flex-wrap">
           {TABS.map((entry) => (
             <button key={entry.key} type="button" data-active={tab === entry.key} onClick={() => setTab(entry.key)} className="ql-seg-item">
               <entry.icon size={11} className="mr-1 inline" />
@@ -984,7 +984,10 @@ export default function W08_IfrsStatementsStudio() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="text-xs font-semibold text-ql-ink-muted">{L('IAS 1.54 · statement of financial position', 'আইএএস ১.৫৪ · আর্থিক অবস্থানের বিবরণী')}</p>
+              <p className="ql-terra-eyebrow">
+                <span className="ql-terra-diamond" aria-hidden="true" />
+                <span>{L('IAS 1.54 · statement of financial position', 'আইএএস ১.৫৪ · আর্থিক অবস্থানের বিবরণী')}</span>
+              </p>
               <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Assets, equity and liabilities', 'সম্পদ, ইকুইটি ও দায়')}</h2>
               <p className="ql-hint mt-1">
                 {currentLabel} {L('vs', 'বনাম')} {comparativeLabel} · {L('click any line to drill into its journals', 'যেকোনো লাইনে ক্লিক করে জার্নাল দেখুন')}
@@ -1584,7 +1587,7 @@ export default function W08_IfrsStatementsStudio() {
                         })
                       }
                     >
-                      <td className="font-mono text-xs font-semibold text-ql-brand">{row.account_code}</td>
+                      <td className="ql-num text-xs font-semibold text-ql-brand">{row.account_code}</td>
                       <td className="text-xs text-ql-ink">{isBn ? row.name_bn : row.name_en}</td>
                       <td className="text-xs uppercase tracking-wide text-ql-ink-subtle">{row.account_type}</td>
                       <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.opening_debit_poisha)}</td>
@@ -1651,7 +1654,7 @@ export default function W08_IfrsStatementsStudio() {
             <article key={note.id} className="ql-card ql-card-pad">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="text-sm font-semibold text-ql-ink">
-                  <span className="mr-2 font-mono text-xs text-ql-brand">Note {note.number}</span>
+                  <span className="mr-2 ql-num text-xs text-ql-brand">Note {note.number}</span>
                   {isBn ? note.title_bn : note.title_en}
                 </p>
                 <span className="ql-badge ql-badge-neutral">{note.rows.length} {L('rows', 'সারি')}</span>

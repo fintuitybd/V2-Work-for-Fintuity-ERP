@@ -453,7 +453,7 @@ export function LineItemsEditor({
               const value = lineValuePoisha(line);
               return (
                 <tr key={line.id} className="align-top">
-                  <td className="pt-3 font-mono text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
+                  <td className="pt-3 ql-num text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
                   <td className="space-y-1.5 py-2">
                     <select
                       className="ql-input !py-1.5 text-xs"
@@ -483,7 +483,7 @@ export function LineItemsEditor({
                   </td>
                   <td className="py-2">
                     <input
-                      className="ql-input !py-1.5 font-mono text-xs"
+                      className="ql-input !py-1.5 ql-num text-xs"
                       value={line.hs_code}
                       onChange={(event) => update(line.id, { hs_code: event.target.value })}
                       placeholder="8471.30.00"

@@ -21,6 +21,8 @@ import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { Dialog } from '../../components/ui/Dialog';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { ComplianceRingsSvg } from '../../components/svg/VaultVisuals';
+import { PageHeader } from '../../shell/PageHeader';
 import { formatPoisha } from '../../core/money';
 import {
   complianceApi,
@@ -381,73 +383,67 @@ export default function ComplianceCalendarPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      {/* 1. Header & Controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="grid h-9 w-9 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
-              <CalendarClock size={20} aria-hidden />
-            </span>
-            <h1 className="text-xl font-bold tracking-tight text-ql-ink sm:text-2xl">
-              {L('Statutory Compliance Calendar', 'সংবিধিবদ্ধ সম্মতি ক্যালেন্ডার')}
-            </h1>
+      {/* 1. Unified Terra Page Header */}
+      <PageHeader
+        eyebrow={L('Statutory Calendar · Ordinance 38/2026', 'সংবিধিবদ্ধ তফসিল · অধ্যাদেশ ৩৮/২০২৬')}
+        title={L('Statutory Compliance Calendar', 'সংবিধিবদ্ধ সম্মতি ক্যালেন্ডার')}
+        description={L(
+          'Holiday-aware deadline advancement engine (BD Friday-Saturday weekend, Section 64 VAT rule & ITA 2023).',
+          'ছুটি সচেতন সময়সীমা সমন্বয় ইঞ্জিন (বাংলাদেশ শুক্র-শনি সাপ্তাহিক ছুটি, মূসক ধারা ৬৪ ও আয়কর আইন ২০২৩)।',
+        )}
+        meta={
+          <>
             <span className="ql-badge ql-badge-brand text-[12px]">Ordinance 38/2026</span>
-          </div>
-          <p className="mt-1 text-[13px] text-ql-ink-muted">
-            {L(
-              'Holiday-aware deadline advancement engine (BD Friday-Saturday weekend, Section 64 VAT rule & ITA 2023).',
-              'ছুটি সচেতন সময়সীমা সমন্বয় ইঞ্জিন (বাংলাদেশ শুক্র-শনি সাপ্তাহিক ছুটি, মূসক ধারা ৬৪ ও আয়কর আইন ২০২৩)।',
-            )}
-          </p>
-        </div>
+            {summary ? (
+              <span className="ql-badge ql-badge-accent ql-num text-[12px]">
+                {summary.counts.filed}/{summary.counts.total} {L('filed', 'দাখিলকৃত')}
+              </span>
+            ) : null}
+          </>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Dual View Mode Switcher */}
+            <div className="ql-seg flex items-center p-0.5">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'TIMELINE'}
+                data-active={viewMode === 'TIMELINE'}
+                onClick={() => setViewMode('TIMELINE')}
+                className="ql-seg-item flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold"
+              >
+                <CalendarDays size={14} aria-hidden />
+                <span>{L('Timeline Grid', 'টাইমলাইন গ্রিড')}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'MATRIX'}
+                data-active={viewMode === 'MATRIX'}
+                onClick={() => setViewMode('MATRIX')}
+                className="ql-seg-item flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-semibold"
+              >
+                <CalendarCheck2 size={14} aria-hidden />
+                <span>{L('Calendar Matrix', 'ক্যালেন্ডার ম্যাট্রিক্স')}</span>
+              </button>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Dual View Mode Switcher */}
-          <div className="flex rounded-ql-control border border-ql-border bg-ql-surface p-0.5">
+            {/* Refresh / Generate Button */}
             <button
               type="button"
-              aria-pressed={viewMode === 'TIMELINE'}
-              onClick={() => setViewMode('TIMELINE')}
-              className={`flex min-h-9 items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                viewMode === 'TIMELINE'
-                  ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
-                  : 'text-ql-ink-muted hover:text-ql-ink'
-              }`}
+              onClick={handleGenerate}
+              disabled={generating}
+              aria-label={L('Recalculate statutory deadlines and holiday shifts', 'সংবিধিবদ্ধ সময়সীমা ও ছুটির সমন্বয় পুনঃগণনা')}
+              className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
             >
-              <CalendarDays size={15} aria-hidden />
-              <span>{L('Timeline Grid', 'টাইমলাইন গ্রিড')}</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'MATRIX'}
-              onClick={() => setViewMode('MATRIX')}
-              className={`flex min-h-9 items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                viewMode === 'MATRIX'
-                  ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
-                  : 'text-ql-ink-muted hover:text-ql-ink'
-              }`}
-            >
-              <CalendarCheck2 size={15} aria-hidden />
-              <span>{L('Calendar Matrix', 'ক্যালেন্ডার ম্যাট্রিক্স')}</span>
+              <RefreshCw size={14} className={generating ? 'animate-spin' : ''} aria-hidden />
+              <span className="hidden sm:inline">{L('Refresh Schedule', 'তফসিল রিফ্রেশ')}</span>
             </button>
           </div>
-
-          {/* Refresh / Generate Button */}
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={generating}
-            aria-label={L('Recalculate statutory deadlines and holiday shifts', 'সংবিধিবদ্ধ সময়সীমা ও ছুটির সমন্বয় পুনঃগণনা')}
-            className="flex min-h-10 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-3 text-[13px] font-medium text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={generating ? 'animate-spin' : ''} aria-hidden />
-            <span className="hidden sm:inline">{L('Refresh Schedule', 'তফসিল রিফ্রেশ')}</span>
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* 2. Quick Return & Treasury Workbenches Strip */}
-      <div className="ql-card flex flex-wrap items-center justify-between gap-2 p-3">
+      <div className="ql-card flex flex-wrap items-center justify-between gap-2 px-4 py-3">
         <span className="text-[12px] font-semibold text-ql-ink-muted">
           {L('Direct Return & Challan Workbenches:', 'সরাসরি রিটার্ন ও চালান ওয়ার্কবেঞ্চ:')}
         </span>
@@ -467,8 +463,80 @@ export default function ComplianceCalendarPage() {
         </div>
       </div>
 
-      {/* 3. 4-Card Executive KPI Header */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 3. Terra Readiness Ring + 4-Card Executive KPI Strip */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(280px,0.9fr)_2.1fr]">
+        <div className="ql-card flex items-center gap-4 p-4 sm:p-5">
+          <div className="shrink-0">
+            <ComplianceRingsSvg
+              size={146}
+              centerValue={`${summary?.filedOnTimeRate ?? 100}%`}
+              centerLabel={L('On-Time', 'সম্মত')}
+              items={[
+                {
+                  id: 'filed',
+                  label: L('Filed', 'দাখিল'),
+                  value: summary && summary.counts.total > 0
+                    ? Math.round((summary.counts.filed / summary.counts.total) * 100)
+                    : 100,
+                  tone: '#0A8172',
+                },
+                {
+                  id: 'prepared',
+                  label: L('Prepared', 'প্রস্তুত'),
+                  value: summary && summary.counts.total > 0
+                    ? Math.round(((summary.counts.filed + summary.counts.prepared) / summary.counts.total) * 100)
+                    : 100,
+                  tone: '#0FAE9A',
+                },
+                {
+                  id: 'current',
+                  label: L('In Window', 'সময়সীমায়'),
+                  value: summary && summary.counts.total > 0
+                    ? Math.max(0, Math.round(((summary.counts.total - summary.counts.overdue) / summary.counts.total) * 100))
+                    : 100,
+                  tone: '#0A2B54',
+                },
+              ]}
+            />
+          </div>
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <div>
+              <p className="ql-terra-eyebrow">
+                {L('Filing Readiness', 'দাখিল প্রস্তুতি')}
+              </p>
+              <p className="mt-0.5 text-[13px] font-medium text-ql-ink">
+                {summary
+                  ? L(
+                      `${summary.counts.filed} of ${summary.counts.total} obligations filed`,
+                      `${summary.counts.total}টির মধ্যে ${summary.counts.filed}টি দাখিলকৃত`,
+                    )
+                  : L('Calculating schedule…', 'তফসিল গণনা হচ্ছে…')}
+              </p>
+            </div>
+            {[
+              { label: L('Filed', 'দাখিলকৃত'), count: summary?.counts.filed ?? 0, tone: 'bg-ql-accent' },
+              { label: L('Prepared', 'প্রস্তুত'), count: summary?.counts.prepared ?? 0, tone: 'bg-ql-brand' },
+              { label: L('Pending', 'অপেক্ষমান'), count: summary?.counts.pending ?? 0, tone: 'bg-ql-warning' },
+              { label: L('Overdue', 'বিলম্বিত'), count: summary?.counts.overdue ?? 0, tone: 'bg-ql-danger' },
+            ].map((bar) => {
+              const totalCount = Math.max(summary?.counts.total ?? 1, 1);
+              const pct = Math.min(100, Math.round((bar.count / totalCount) * 100));
+              return (
+                <div key={bar.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="text-ql-ink-muted">{bar.label}</span>
+                    <span className="ql-num font-semibold text-ql-ink">{bar.count}</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-ql-surface-muted">
+                    <div className={`h-full rounded-full transition-all ${bar.tone}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* KPI Card 1: Next Statutory Deadline */}
         <div className="ql-card flex flex-col justify-between p-4">
           <div className="flex items-center justify-between">
@@ -590,6 +658,7 @@ export default function ComplianceCalendarPage() {
             </p>
           </div>
         </div>
+      </div>
       </div>
 
       {/* 3. Filter Bar */}
@@ -794,7 +863,7 @@ export default function ComplianceCalendarPage() {
                         {evt.status === 'FILED' ? (
                           <div className="flex min-h-9 items-center gap-1 rounded border border-ql-success/35 bg-ql-success-soft px-2.5 py-1 text-[12px] text-ql-ink">
                             <CheckCircle2 size={12} className="text-ql-success" aria-hidden />
-                            <span className="font-mono font-semibold">ACK #{evt.filingReference}</span>
+                            <span className="ql-num font-semibold">ACK #{evt.filingReference}</span>
                           </div>
                         ) : (
                           <button

@@ -761,7 +761,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         <Icon size={13} />
                         <span className="hidden sm:inline">{L(entry.label_en, entry.label_bn)}</span>
                         <span className="sm:hidden">{L(entry.label_en.split(' ')[0], entry.label_bn.split(' ')[0])}</span>
-                        <span className="rounded-full bg-ql-surface-muted px-2 py-0.5 font-mono text-xs tabular-nums text-ql-ink-muted">
+                        <span className="rounded-full bg-ql-surface-muted px-2 py-0.5 ql-num text-xs text-ql-ink-muted">
                           {entry.count}
                         </span>
                       </button>
@@ -833,7 +833,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                         <tbody>
                           {filteredAccounts.map((account) => (
                             <tr key={account.code} className={editingAccount === account.code ? 'bg-ql-success-soft/60' : ''}>
-                              <td className="font-mono text-xs font-semibold text-ql-ink">{account.code}</td>
+                              <td className="ql-num text-xs font-semibold text-ql-ink">{account.code}</td>
                               <td>
                                 <span className="block text-[13px] font-semibold text-ql-ink">
                                   {isBn ? account.name_bn : account.name_en}
@@ -847,7 +847,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                   {L(...ACCOUNT_TYPE_LABELS[account.account_type])}
                                 </span>
                               </td>
-                              <td className="text-right font-mono text-xs tabular-nums text-ql-ink-muted">
+                              <td className="text-right ql-num text-xs text-ql-ink-muted">
                                 {account.opening_debit_poisha > 0n
                                   ? `Dr ${money(account.opening_debit_poisha)}`
                                   : account.opening_credit_poisha > 0n
@@ -913,7 +913,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                             inputMode="numeric"
                             maxLength={4}
                             placeholder="1310"
-                            className="ql-input font-mono !py-1.5 !text-[12px]"
+                            className="ql-input ql-num !py-1.5 !text-[12px]"
                           />
                         </Field>
                         <Field label={L('Account type', 'হিসাবের ধরন')}>
@@ -1067,7 +1067,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                 <span className="block text-[13px] font-semibold text-ql-ink">
                                   {isBn ? party.name_bn : party.name_en}
                                 </span>
-                                <span className="block font-mono text-xs text-ql-ink-muted">
+                                <span className="block ql-num text-xs text-ql-ink-muted">
                                   {party.code} · {party.mobile || L('no mobile', 'মোবাইল নেই')}
                                 </span>
                               </td>
@@ -1077,8 +1077,8 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                 </span>
                               </td>
                               <td>
-                                <span className="block font-mono text-xs text-ql-ink">{party.bin || 'BIN —'}</span>
-                                <span className="block font-mono text-xs text-ql-ink-muted">{party.tin || 'TIN —'}</span>
+                                <span className="block ql-num text-xs text-ql-ink">{party.bin || 'BIN —'}</span>
+                                <span className="block ql-num text-xs text-ql-ink-muted">{party.tin || 'TIN —'}</span>
                               </td>
                               <td className="text-right">
                                 <button
@@ -1147,7 +1147,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                             value={partyForm.code}
                             onChange={(event) => setPartyForm((form) => ({ ...form, code: event.target.value.toUpperCase() }))}
                             placeholder="P-0011"
-                            className="ql-input font-mono !py-1.5 !text-[12px]"
+                            className="ql-input ql-num !py-1.5 !text-[12px]"
                           />
                         </Field>
                       </div>
@@ -1179,8 +1179,8 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                             onChange={(event) => setPartyForm((form) => ({ ...form, bin: event.target.value }))}
                             inputMode="numeric"
                             placeholder="0014829100101"
-                            className={`ql-input font-mono !py-1.5 !text-[12px] ${
-                              partyForm.bin && !isValidBin(partyForm.bin) ? '!border-rose-400/70' : ''
+                            className={`ql-input ql-num !py-1.5 !text-[12px] ${
+                              partyForm.bin && !isValidBin(partyForm.bin) ? '!border-ql-danger/70' : ''
                             }`}
                           />
                         </Field>
@@ -1193,8 +1193,8 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                             onChange={(event) => setPartyForm((form) => ({ ...form, tin: event.target.value }))}
                             inputMode="numeric"
                             placeholder="123456789012"
-                            className={`ql-input font-mono !py-1.5 !text-[12px] ${
-                              partyForm.tin && !isValidTin(partyForm.tin) ? '!border-rose-400/70' : ''
+                            className={`ql-input ql-num !py-1.5 !text-[12px] ${
+                              partyForm.tin && !isValidTin(partyForm.tin) ? '!border-ql-danger/70' : ''
                             }`}
                           />
                         </Field>
@@ -1234,7 +1234,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                               setPartyForm((form) => ({ ...form, credit_days_text: event.target.value.replace(/\D/g, '').slice(0, 3) }))
                             }
                             inputMode="numeric"
-                            className="ql-input font-mono !py-1.5 !text-[12px]"
+                            className="ql-input ql-num !py-1.5 !text-[12px]"
                           />
                         </Field>
                         <div className="flex flex-col justify-end gap-1.5 pb-1">
@@ -1365,7 +1365,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                     <span className="block text-[13px] font-semibold text-ql-ink">
                                       {isBn ? item.name_bn : item.name_en}
                                     </span>
-                                    <span className="block font-mono text-xs text-ql-ink-muted">
+                                    <span className="block ql-num text-xs text-ql-ink-muted">
                                       {item.sku} · {item.hs_code || L('no HS code', 'এইচএস কোড নেই')}
                                     </span>
                                   </td>
@@ -1378,13 +1378,13 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                                       <span className="ql-badge ql-badge-neutral">{L('Service', 'সেবা')}</span>
                                     )}
                                   </td>
-                                  <td className="text-right font-mono text-xs tabular-nums text-ql-ink">
+                                  <td className="text-right ql-num text-xs text-ql-ink">
                                     {stock ? formatQty(qty) : '—'}
                                   </td>
-                                  <td className="text-right font-mono text-xs tabular-nums text-ql-ink-muted">
+                                  <td className="text-right ql-num text-xs text-ql-ink-muted">
                                     {stock && item.unit_cost_poisha !== undefined ? money(item.unit_cost_poisha) : '—'}
                                   </td>
-                                  <td className="text-right font-mono text-xs tabular-nums text-ql-ink">
+                                  <td className="text-right ql-num text-xs text-ql-ink">
                                     {stock ? money(stockValuePoisha(qty, item.unit_cost_poisha)) : '—'}
                                   </td>
                                   <td className="text-right">
@@ -1442,7 +1442,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                               value={itemForm.sku}
                               onChange={(event) => setItemForm((form) => ({ ...form, sku: event.target.value.toUpperCase() }))}
                               placeholder="HS-8471.30"
-                              className="ql-input font-mono !py-1.5 !text-[12px]"
+                              className="ql-input ql-num !py-1.5 !text-[12px]"
                             />
                           </Field>
                           <Field label={L('HS code', 'এইচএস কোড')}>
@@ -1450,7 +1450,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                               value={itemForm.hs_code}
                               onChange={(event) => setItemForm((form) => ({ ...form, hs_code: event.target.value }))}
                               placeholder="8471.30.00"
-                              className="ql-input font-mono !py-1.5 !text-[12px]"
+                              className="ql-input ql-num !py-1.5 !text-[12px]"
                             />
                           </Field>
                         </div>
@@ -1530,7 +1530,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                               onChange={(event) => setItemForm((form) => ({ ...form, qty_on_hand_text: event.target.value }))}
                               inputMode="decimal"
                               disabled={!itemForm.is_stock_item}
-                              className="ql-input font-mono !py-1.5 !text-[12px]"
+                              className="ql-input ql-num !py-1.5 !text-[12px]"
                             />
                           </Field>
                           <Field label={L('Inventory account', 'মজুদ হিসাব')}>
@@ -1538,7 +1538,7 @@ export function MasterDataModal({ open, onClose, initialTab = 'accounts' }: Mast
                               value={itemForm.inventory_account}
                               onChange={(event) => setItemForm((form) => ({ ...form, inventory_account: event.target.value }))}
                               placeholder="1310"
-                              className="ql-input font-mono !py-1.5 !text-[12px]"
+                              className="ql-input ql-num !py-1.5 !text-[12px]"
                             />
                           </Field>
                         </div>

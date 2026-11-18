@@ -155,7 +155,7 @@ function decisionVisuals(state: DecisionState): { chip: string; panel: string } 
     case 'NOT_SUPPORTED':
       return { chip: 'ql-badge-danger', panel: 'ring-ql-danger/25' };
     case 'SOURCE_DISPUTED_OR_EXPIRED':
-      return { chip: 'bg-red-50 text-red-700', panel: 'ring-red-200' };
+      return { chip: 'bg-ql-danger-soft text-ql-danger', panel: 'ring-ql-danger/30' };
     default:
       return { chip: 'ql-badge-neutral', panel: 'ring-ql-border' };
   }
@@ -1017,7 +1017,7 @@ export default function W12_RulePackAndCoreLab() {
                           const rule = BD_2026_V1.rules.find((entry) => entry.id === ruleId);
                           return (
                             <li key={ruleId} className="flex flex-wrap items-center gap-1.5 text-xs">
-                              <span className="rounded bg-ql-brand-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-ql-brand">
+                              <span className="rounded bg-ql-brand-soft px-1.5 py-0.5 ql-num text-xs font-semibold text-ql-brand">
                                 {ruleId}
                               </span>
                               <span className="text-ql-ink-muted">
@@ -1056,7 +1056,7 @@ export default function W12_RulePackAndCoreLab() {
                           <tbody>
                             {group.lines.map((line) => (
                               <tr key={`${group.id}-${line.line_no}`}>
-                                <td className="whitespace-nowrap font-mono text-xs text-ql-ink-muted">
+                                <td className="whitespace-nowrap ql-num text-xs text-ql-ink-muted">
                                   {line.account_code}
                                 </td>
                                 <td className="min-w-0 text-ql-ink-muted">
@@ -1147,7 +1147,7 @@ export default function W12_RulePackAndCoreLab() {
                     </td>
                     <td className="min-w-[240px]">
                       <p className="font-medium text-ql-ink">{localized(locale, rule.title_en, rule.title_bn)}</p>
-                      <p className="mt-0.5 font-mono text-xs text-ql-ink-subtle">{rule.id}</p>
+                      <p className="mt-0.5 ql-num text-xs text-ql-ink-subtle">{rule.id}</p>
                     </td>
                     <td className="whitespace-nowrap text-right font-money">
                       {typeof rule.rate_bps === 'number' ? formatPercentBps(rule.rate_bps, numeral) : '—'}
@@ -1275,7 +1275,7 @@ export default function W12_RulePackAndCoreLab() {
                                   {localized(locale, result.title_en, result.title_bn)}
                                 </p>
                                 <p className="mt-0.5 text-xs text-ql-ink-muted">
-                                  <span className="font-mono text-xs text-ql-ink-subtle">{result.id}</span> ·{' '}
+                                  <span className="ql-num text-xs text-ql-ink-subtle">{result.id}</span> ·{' '}
                                   {result.scenario} · {result.legislation}
                                 </p>
                               </td>
@@ -1323,7 +1323,7 @@ export default function W12_RulePackAndCoreLab() {
                                                 <CircleX size={13} className="text-ql-danger" />
                                               )}
                                             </td>
-                                            <td className="font-mono text-xs text-ql-ink-muted">{check.field}</td>
+                                            <td className="ql-num text-xs text-ql-ink-muted">{check.field}</td>
                                             <td className="font-money text-ql-ink-muted">{check.expected}</td>
                                             <td
                                               className={`font-money ${
@@ -1388,7 +1388,7 @@ export default function W12_RulePackAndCoreLab() {
                   {hits.map((hit) => (
                     <li key={hit.key} className="flex items-start justify-between gap-3 px-3 py-2">
                       <div className="min-w-0">
-                        <p className="truncate font-mono text-xs text-ql-brand">{hit.key}</p>
+                        <p className="truncate ql-num text-xs text-ql-brand">{hit.key}</p>
                         <p className={`truncate text-xs text-ql-ink-muted ${locale === 'bn-BD' ? 'font-bangla' : ''}`}>
                           {hit.text}
                         </p>

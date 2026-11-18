@@ -48,16 +48,16 @@ interface SidebarBadge {
 }
 
 const BADGE_TONE: Record<SidebarBadge['tone'], string> = {
-  amber: 'bg-amber-400/15 text-amber-300 ring-amber-400/30',
-  rose: 'bg-rose-400/15 text-rose-300 ring-rose-400/30',
+  amber: 'bg-[#d97706]/20 text-[#fbbf24] ring-[#f59e0b]/35',
+  rose: 'bg-[#e11d48]/20 text-[#fda4af] ring-[#f43f5e]/35',
   emerald: 'bg-[#00bea9]/20 text-[#22d3bf] ring-[#00bea9]/35',
   neutral: 'bg-white/10 text-white/75 ring-white/15',
 };
 
 const RAIL_DOT: Record<SidebarBadge['tone'], string> = {
-  amber: 'bg-amber-400',
-  rose: 'bg-rose-400',
-  emerald: 'bg-[#00bea9]',
+  amber: 'bg-[#fbbf24]',
+  rose: 'bg-[#fda4af]',
+  emerald: 'bg-[#26cfb9]',
   neutral: 'bg-white/50',
 };
 
@@ -168,19 +168,10 @@ export function Sidebar({
   return (
     <aside
       aria-label={L('Workspace navigation', 'ওয়ার্কস্পেস নেভিগেশন')}
-      className={`fixed inset-y-0 left-0 z-50 flex w-[280px] flex-col border-r border-white/[0.08] bg-[#082a4e] text-white shadow-[16px_0_48px_-20px_rgba(4,17,34,0.55)] transition-[width,transform] duration-300 ease-out-expo lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
-        rail ? 'lg:w-[82px]' : 'lg:w-[280px]'
+      className={`ql-terra-sidebar-texture fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col border-r border-white/[0.08] text-white shadow-[16px_0_48px_-20px_rgba(4,17,34,0.55)] transition-[width,transform] duration-300 ease-out-expo lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        rail ? 'lg:w-[80px]' : 'lg:w-[272px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
-      style={{
-        backgroundImage:
-          'radial-gradient(120% 80% at 0% 0%, rgba(0, 190, 169, 0.14) 0%, transparent 55%), linear-gradient(180deg, #082d58 0%, #062140 58%, #041830 100%)',
-      }}
     >
-      {/* Top 2px Teal-to-Navy Architectural Accent Line */}
-      <div
-        className="h-[2px] w-full shrink-0 bg-gradient-to-r from-[#00bea9] via-[#22d3bf] to-transparent"
-        aria-hidden="true"
-      />
 
       {/* Brand Identity Header */}
       <div
@@ -256,7 +247,7 @@ export function Sidebar({
         type="button"
         onClick={onOpenPalette}
         title={`${L(tenant.name_en, tenant.name_bn)} · ${entityTypeLabel(tenant.entity_type, isBn)}`}
-        className={`mx-auto mt-3 mb-2.5 hidden h-9 w-9 place-items-center rounded-xl border border-white/15 bg-white/[0.06] text-xs font-bold text-white shadow-sm transition hover:bg-white/[0.12] ${
+        className={`relative mx-auto mt-3 mb-2.5 hidden h-9 w-9 place-items-center rounded-xl border border-white/15 bg-white/[0.06] text-xs font-bold text-white shadow-sm transition hover:bg-white/[0.12] ${
           rail ? 'lg:grid' : ''
         }`}
       >
@@ -300,15 +291,18 @@ export function Sidebar({
                     onClick={onClose}
                     aria-current={isRouteActive ? 'page' : undefined}
                     title={L(item.en, item.bn)}
-                    className={`relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] transition ${
+                    className={`relative flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-[13px] transition ${
                       rail ? 'lg:justify-center lg:px-0' : ''
                     } ${
                       isRouteActive
-                        ? 'bg-white/10 font-semibold text-white ring-1 ring-inset ring-[#4DCFC3]/35'
-                        : 'font-medium text-white/75 hover:bg-white/[0.06] hover:text-white'
+                        ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+                        : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                     }`}
                   >
-                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${isRouteActive ? 'bg-[#007A70] text-white' : 'bg-white/[0.06] text-white/70'}`}>
+                    {isRouteActive ? (
+                      <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                    ) : null}
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${isRouteActive ? 'bg-white/[0.08] text-[#3cddc5]' : 'bg-white/[0.05] text-[#88a5ac]'}`}>
                       <Icon size={14} />
                     </span>
                     <span className={rail ? 'lg:hidden' : ''}>{L(item.en, item.bn)}</span>
@@ -321,15 +315,18 @@ export function Sidebar({
                   onClick={onClose}
                   aria-current={location.pathname.startsWith('/app/audit') ? 'page' : undefined}
                   title={L('Audit log', 'অডিট লগ')}
-                  className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
+                  className={`relative flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-[13px] transition ${
                     rail ? 'lg:justify-center lg:px-0' : ''
                   } ${
                     location.pathname.startsWith('/app/audit')
-                      ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
-                      : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
+                      ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+                      : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
-                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
+                  {location.pathname.startsWith('/app/audit') ? (
+                    <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                  ) : null}
+                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${location.pathname.startsWith('/app/audit') ? 'bg-white/[0.08] text-[#3cddc5]' : 'bg-white/[0.05] text-[#88a5ac]'}`}>
                     <ShieldCheck size={14} />
                   </span>
                   <span className={rail ? 'lg:hidden' : ''}>{L('Audit log', 'অডিট লগ')}</span>
@@ -340,15 +337,18 @@ export function Sidebar({
                 onClick={onClose}
                 aria-current={location.pathname.startsWith('/app/masters') ? 'page' : undefined}
                 title={L('Master data', 'মাস্টার ডেটা')}
-                className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
+                className={`relative flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-[13px] transition ${
                   rail ? 'lg:justify-center lg:px-0' : ''
                 } ${
                   location.pathname.startsWith('/app/masters')
-                    ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
-                    : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
+                    ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+                    : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
+                {location.pathname.startsWith('/app/masters') ? (
+                  <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                ) : null}
+                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${location.pathname.startsWith('/app/masters') ? 'bg-white/[0.08] text-[#3cddc5]' : 'bg-white/[0.05] text-[#88a5ac]'}`}>
                   <Database size={14} />
                 </span>
                 <span className={rail ? 'lg:hidden' : ''}>{L('Master data', 'মাস্টার ডেটা')}</span>
@@ -358,15 +358,18 @@ export function Sidebar({
                 onClick={onClose}
                 aria-current={location.pathname.startsWith('/app/inventory') ? 'page' : undefined}
                 title={L('Inventory', 'ইনভেন্টরি')}
-                className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
+                className={`relative flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-[13px] transition ${
                   rail ? 'lg:justify-center lg:px-0' : ''
                 } ${
                   location.pathname.startsWith('/app/inventory')
-                    ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
-                    : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
+                    ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+                    : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
+                {location.pathname.startsWith('/app/inventory') ? (
+                  <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                ) : null}
+                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${location.pathname.startsWith('/app/inventory') ? 'bg-white/[0.08] text-[#3cddc5]' : 'bg-white/[0.05] text-[#88a5ac]'}`}>
                   <Boxes size={14} />
                 </span>
                 <span className={rail ? 'lg:hidden' : ''}>{L('Inventory', 'ইনভেন্টরি')}</span>
@@ -377,15 +380,18 @@ export function Sidebar({
                   onClick={onClose}
                   aria-current={location.pathname.startsWith('/app/team') ? 'page' : undefined}
                   title={L('Team & access', 'টিম ও প্রবেশাধিকার')}
-                  className={`flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition ${
+                  className={`relative flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-[13px] transition ${
                     rail ? 'lg:justify-center lg:px-0' : ''
                   } ${
                     location.pathname.startsWith('/app/team')
-                      ? 'bg-[#00bea9]/20 font-bold text-white ring-1 ring-inset ring-[#00bea9]/35'
-                      : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
+                      ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+                      : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
-                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-white/70">
+                  {location.pathname.startsWith('/app/team') ? (
+                    <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                  ) : null}
+                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${location.pathname.startsWith('/app/team') ? 'bg-white/[0.08] text-[#3cddc5]' : 'bg-white/[0.05] text-[#88a5ac]'}`}>
                     <UserCog size={14} />
                   </span>
                   <span className={rail ? 'lg:hidden' : ''}>{L('Team & access', 'টিম ও প্রবেশাধিকার')}</span>
@@ -454,17 +460,20 @@ export function Sidebar({
                                 onClick={() => onNavigate(workspace.key)}
                                 aria-current={isActive ? 'page' : undefined}
                                 title={`${label} · ${workspace.shortcut}`}
-                                className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-150 ${
+                                className={`group relative flex w-full items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-left transition-all duration-150 ${
                                   isActive
-                                    ? 'bg-white/10 text-white ring-1 ring-inset ring-[#4DCFC3]/35'
-                                    : 'text-white/75 hover:bg-white/[0.06] hover:text-white'
+                                    ? 'border-white/[0.08] bg-white/[0.09] text-white'
+                                    : 'border-transparent text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                                 } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
                               >
+                                {isActive ? (
+                                  <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                                ) : null}
                                 <span
                                   className={`relative z-10 grid h-6 w-6 shrink-0 place-items-center rounded-lg transition ${
                                     isActive
-                                      ? 'bg-[#007A70] text-white'
-                                      : 'bg-white/[0.06] text-white/70 group-hover:bg-white/[0.1] group-hover:text-white'
+                                      ? 'bg-white/[0.08] text-[#3cddc5]'
+                                      : 'bg-white/[0.05] text-[#88a5ac] group-hover:bg-white/[0.09] group-hover:text-white'
                                   }`}
                                 >
                                   <Icon size={14} strokeWidth={isActive ? 2.2 : 1.85} />
@@ -532,19 +541,22 @@ export function Sidebar({
                       onClick={onClose}
                       aria-current={isRouteActive ? 'page' : undefined}
                       title={L(item.en, item.bn)}
-                      className={`group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] transition-all duration-150 ${
+                      className={`group relative flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-[13px] transition-all duration-150 ${
                         rail ? 'lg:justify-center lg:px-0' : ''
                       } ${
                         isRouteActive
-                          ? 'bg-white/10 font-semibold text-white ring-1 ring-inset ring-[#4DCFC3]/35'
-                          : 'font-medium text-white/75 hover:bg-white/[0.06] hover:text-white'
+                          ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
+                          : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.05] hover:text-white'
                       }`}
                     >
+                      {isRouteActive ? (
+                        <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]" />
+                      ) : null}
                       <span
                         className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg transition ${
                           isRouteActive
-                            ? 'bg-[#007A70] text-white'
-                            : 'bg-white/[0.06] text-white/70 group-hover:bg-white/[0.1] group-hover:text-white'
+                            ? 'bg-white/[0.08] text-[#3cddc5]'
+                            : 'bg-white/[0.05] text-[#88a5ac] group-hover:bg-white/[0.09] group-hover:text-white'
                         }`}
                       >
                         <Icon size={14} />
@@ -570,7 +582,7 @@ export function Sidebar({
                 auth.demoMode
                   ? vault.auditChain.valid
                     ? 'bg-[#4DCFC3]'
-                    : 'bg-rose-400'
+                    : 'bg-[#fda4af]'
                   : 'bg-[#4DCFC3]'
               }`}
             />
@@ -600,7 +612,7 @@ export function Sidebar({
       </div>
 
       {/* Rail footer */}
-      <div className={`hidden border-t border-white/[0.08] py-3 ${rail ? 'lg:flex lg:flex-col lg:items-center lg:gap-2' : ''}`}>
+      <div className={`relative hidden border-t border-white/[0.08] py-3 ${rail ? 'lg:flex lg:flex-col lg:items-center lg:gap-2' : ''}`}>
         <span
           title={
             auth.demoMode

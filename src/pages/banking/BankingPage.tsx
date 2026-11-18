@@ -11,14 +11,14 @@ import { setupApi, type BankAccount, type FiscalPeriod, type SetupAccount } from
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
 import { ImportPanel } from './ImportPanel';
-import { LineWorkbenchPanel } from './LineWorkbenchPanel';
+import { LineWorkbenchPanel, type BankLineSummary } from './LineWorkbenchPanel';
 import { ReconciliationPanel } from './ReconciliationPanel';
 import { FeeRulesPanel } from './FeeRulesPanel';
 import { TransfersPanel } from './TransfersPanel';
 import { MfsSettlementStudioPanel } from './MfsSettlementStudioPanel';
 import { PdcChequesPanel } from './PdcChequesPanel';
 import { PettyCashPanel } from './PettyCashPanel';
-import { formatDate, statusChip } from './bankingUi';
+import { formatDate, statusChip, TerraProgressBar } from './bankingUi';
 
 type TabKey =
   | 'QUEUE'
@@ -49,9 +49,28 @@ export default function BankingPage() {
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
   const [selectedBankId, setSelectedBankId] = useState('');
   const [periodId, setPeriodId] = useState('');
+  const [bankSummaries, setBankSummaries] = useState<Record<string, BankLineSummary>>({});
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const handleSummaryChange = useCallback((summary: BankLineSummary) => {
+    setBankSummaries((prev) => {
+      const cur = prev[summary.bankId];
+      if (
+        cur &&
+        cur.total === summary.total &&
+        cur.matched === summary.matched &&
+        cur.partial === summary.partial &&
+        cur.unmatched === summary.unmatched &&
+        cur.categorized === summary.categorized &&
+        cur.excluded === summary.excluded
+      ) {
+        return prev;
+      }
+      return { ...prev, [summary.bankId]: summary };
+    });
+  }, []);
 
   const canPost = auth.hasCompanyPermission('POST_TO_GL');
   const canApprove = auth.hasCompanyPermission('APPROVE_HIGH_VALUE');
@@ -131,9 +150,16 @@ export default function BankingPage() {
     [canPost, canViewReports],
   );
 
+  const cardBanks = useMemo(() => {
+    if (banks.length <= 4) return banks;
+    const selected = banks.find((b) => b.id === selectedBankId);
+    const others = banks.filter((b) => b.id !== selectedBankId).slice(0, 3);
+    return selected ? [selected, ...others] : banks.slice(0, 4);
+  }, [banks, selectedBankId]);
+
   if (!companyId) {
     return (
-      <section className="ql-card mx-auto mt-6 max-w-3xl p-6">
+      <section className="ql-apple-card mx-auto mt-6 max-w-3xl p-6">
         <h2 className="text-[22px] font-semibold text-ql-ink">{L('No company selected', 'কোনো কোম্পানি নির্বাচিত নেই')}</h2>
         <p className="mt-2 text-[14px] text-ql-ink-muted">
           {L('Choose a company before working with bank statements.', 'ব্যাংক স্টেটমেন্টের কাজ করার আগে একটি কোম্পানি নির্বাচন করুন।')}
@@ -145,11 +171,11 @@ export default function BankingPage() {
   if (loading) {
     return (
       <div className="space-y-4" aria-busy="true" aria-label={L('Loading bank accounts and periods', 'ব্যাংক হিসাব ও সময়কাল লোড হচ্ছে')}>
-        <div className="ql-card ql-card-pad space-y-3">
+        <div className="ql-apple-card ql-card-pad space-y-3">
           <div className="ql-skeleton h-7 w-72" />
           <div className="ql-skeleton h-4 w-full max-w-xl" />
         </div>
-        <div className="ql-card ql-card-pad space-y-3">
+        <div className="ql-apple-card ql-card-pad space-y-3">
           <div className="ql-skeleton h-11 w-full" />
           <div className="ql-skeleton h-48 w-full" />
         </div>
@@ -187,36 +213,122 @@ export default function BankingPage() {
         />
       ) : null}
 
-      <section className="ql-card p-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="min-w-[280px] flex-1 text-xs font-semibold text-ql-ink-muted">
-            {L('Bank / cash / MFS account', 'ব্যাংক / নগদ / এমএফএস হিসাব')}
-            <select className="ql-select mt-1 min-h-11 w-full text-[14px]" value={selectedBankId} onChange={(event) => setSelectedBankId(event.target.value)}>
-              {banks.map((bank) => (
-                <option key={bank.id} value={bank.id}>
-                  {bank.name} · {humanizeEnumLabel(bank.kind, locale)} · {bank.glAccountCode} · {humanizeEnumLabel(bank.status, locale)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selectedBank ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-ql-ink-muted">
-              <span className="ql-badge ql-badge-neutral">{iconFor(selectedBank.kind)} {humanizeEnumLabel(selectedBank.kind, locale)}</span>
-              <span className="ql-badge ql-badge-neutral"><span className="font-mono">{selectedBank.glAccountCode}</span> · {selectedBank.glAccountName}</span>
-              <span className="ql-badge ql-badge-neutral">{selectedBank.provider ?? '—'} · <span className="font-mono">{selectedBank.maskedNumber ?? '—'}</span></span>
-              {statusChip(selectedBank.status, locale)}
-              {selectedBank.status !== 'ACTIVE' ? (
-                <span className="ql-badge ql-badge-danger">
-                  <TriangleAlert size={12} aria-hidden="true" /> {L('Inactive — history is read-only for new postings', 'নিষ্ক্রিয় — নতুন পোস্টিংয়ের জন্য ইতিহাস কেবল পঠনযোগ্য')}
-                </span>
-              ) : null}
-            </div>
+      {banks.length > 0 ? (
+        <section className="space-y-3" aria-label={L('Active accounts', 'সক্রিয় হিসাবসমূহ')}>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            {banks.length > 4 ? (
+              <label className="min-w-[260px] flex-1 max-w-md text-xs font-semibold text-ql-ink-muted">
+                {L('Switch bank / cash / MFS account', 'ব্যাংক / নগদ / এমএফএস হিসাব পরিবর্তন করুন')}
+                <select
+                  className="ql-select mt-1 min-h-10 w-full text-[13px]"
+                  value={selectedBankId}
+                  onChange={(event) => setSelectedBankId(event.target.value)}
+                >
+                  {banks.map((bank) => (
+                    <option key={bank.id} value={bank.id}>
+                      {bank.name} · {humanizeEnumLabel(bank.kind, locale)} · {bank.glAccountCode} · {humanizeEnumLabel(bank.status, locale)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="text-xs font-medium text-ql-ink-muted">
+                {L(
+                  `${banks.length} linked account(s) — select a card to inspect statements, reconciliation and transfers`,
+                  `${banks.length}টি সংযুক্ত হিসাব — স্টেটমেন্ট ও মিলকরণ দেখতে একটি কার্ড নির্বাচন করুন`,
+                )}
+              </p>
+            )}
+            <Link to="/app/setup" className="ql-btn ql-btn-secondary min-h-10 text-xs">
+              <Settings2 size={14} aria-hidden="true" /> {L('Manage accounts in setup', 'সেটআপে হিসাব পরিচালনা')}
+            </Link>
+          </div>
+
+          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
+            {cardBanks.map((bank) => {
+              const isSelected = bank.id === selectedBankId;
+              const summary = bankSummaries[bank.id];
+              const pct = summary && summary.total > 0 ? Math.round((summary.matched / summary.total) * 100) : null;
+              return (
+                <button
+                  key={bank.id}
+                  type="button"
+                  onClick={() => setSelectedBankId(bank.id)}
+                  aria-pressed={isSelected}
+                  className={`ql-apple-card ql-card-pad flex flex-col justify-between text-left transition-all ${
+                    isSelected
+                      ? 'border-ql-accent ring-2 ring-ql-accent/35'
+                      : 'hover:border-ql-border-strong'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control ${
+                          isSelected ? 'bg-ql-accent text-ql-accent-ink' : 'bg-ql-brand-soft text-ql-brand'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {iconFor(bank.kind)}
+                      </span>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(bank.kind, locale)}</span>
+                        {bank.isPrincipal ? (
+                          <span className="ql-badge ql-badge-brand">{L('Principal', 'প্রধান')}</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="mt-3">
+                      <p className="truncate text-[15px] font-semibold text-ql-ink">{bank.name}</p>
+                      <p className="mt-0.5 truncate text-xs text-ql-ink-muted">
+                        {bank.provider ?? L('No provider', 'সেবাদাতা নেই')} ·{' '}
+                        <span className="ql-num">{bank.maskedNumber ?? '—'}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-2.5 border-t border-ql-border pt-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-ql-ink-muted">{L('Opening', 'প্রারম্ভিক')}</span>
+                      <span className="ql-num text-[17px] font-semibold text-ql-ink">
+                        ৳ {bank.openingBdt}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="ql-num text-ql-ink-muted">
+                        GL {bank.glAccountCode}
+                      </span>
+                      {statusChip(bank.status, locale)}
+                    </div>
+                    {summary ? (
+                      <div className="space-y-1 pt-0.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-ql-ink-muted">{L('Matched', 'মিলিত')}</span>
+                          <span className="ql-num font-semibold text-ql-accent">
+                            {pct}% ({summary.matched}/{summary.total})
+                          </span>
+                        </div>
+                        <TerraProgressBar value={summary.matched} max={Math.max(summary.total, 1)} height="sm" />
+                      </div>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedBank && selectedBank.status !== 'ACTIVE' ? (
+            <Notice
+              message={L(
+                `${selectedBank.name} is inactive — history is read-only for new postings.`,
+                `${selectedBank.name} নিষ্ক্রিয় — নতুন পোস্টিংয়ের জন্য ইতিহাস কেবল পঠনযোগ্য।`,
+              )}
+              tone="warning"
+            />
           ) : null}
-          <Link to="/app/setup" className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-            <Settings2 size={15} aria-hidden="true" /> {L('Manage accounts in setup', 'সেটআপে হিসাব পরিচালনা')}
-          </Link>
-        </div>
-      </section>
+        </section>
+      ) : null}
 
       <nav className="ql-tab-bar" aria-label={L('Banking sections', 'ব্যাংকিং বিভাগসমূহ')}>
         {visibleTabs.map((entry, idx) => {
@@ -258,6 +370,7 @@ export default function BankingPage() {
           canView={canViewReports}
           refreshKey={refreshKey}
           onChanged={refresh}
+          onSummaryChange={handleSummaryChange}
         />
       ) : tab === 'IMPORT' ? (
         <ImportPanel
@@ -329,7 +442,7 @@ export default function BankingPage() {
           onChanged={refresh}
         />
       ) : (
-        <section className="ql-card overflow-hidden">
+        <section className="ql-apple-card overflow-hidden">
           <div className="ql-card-header">
             <div>
               <h2 className="text-[20px] font-semibold text-ql-ink">{L('Bank, cash and MFS accounts', 'ব্যাংক, নগদ ও এমএফএস হিসাব')}</h2>
@@ -338,7 +451,7 @@ export default function BankingPage() {
               <Settings2 size={15} aria-hidden="true" /> {L('Create or edit accounts', 'হিসাব তৈরি বা সম্পাদনা')}
             </Link>
           </div>
-          <div className="border-b border-ql-border bg-ql-surface-2/50 px-4 py-3 text-xs leading-relaxed text-ql-ink-muted">
+          <div className="border-b border-ql-border bg-ql-surface-muted/40 px-4 py-3 text-xs leading-relaxed text-ql-ink-muted">
             {L(
               'Account creation, GL mapping, principal selection and deactivation live in company setup. Deactivation is refused while an account is referenced by a receipt, payment, treasury challan, imported statement, transfer or reconciliation.',
               'হিসাব তৈরি, জিএল ম্যাপিং, প্রধান হিসাব নির্বাচন ও নিষ্ক্রিয়করণ কোম্পানি সেটআপে রয়েছে। কোনো রসিদ, পরিশোধ, ট্রেজারি চালান, আমদানি করা স্টেটমেন্ট, স্থানান্তর বা মিলকরণ দ্বারা হিসাব উল্লেখ থাকলে নিষ্ক্রিয়করণ প্রত্যাখ্যান করা হয়।',
@@ -360,14 +473,14 @@ export default function BankingPage() {
               </thead>
               <tbody>
                 {banks.map((bank) => (
-                  <tr key={bank.id} className={bank.status === 'ACTIVE' ? '' : 'bg-ql-surface-2/40 text-ql-ink-muted'}>
+                  <tr key={bank.id} className={bank.status === 'ACTIVE' ? '' : 'bg-ql-surface-muted/30 text-ql-ink-muted'}>
                     <td>
                       <span className="flex items-center gap-2 font-semibold text-ql-ink">{iconFor(bank.kind)} {bank.name}</span>
                       {bank.isPrincipal ? <span className="mt-1 inline-block text-xs font-semibold text-ql-warning">{L('Principal', 'প্রধান')}</span> : null}
                     </td>
                     <td>{humanizeEnumLabel(bank.kind, locale)} · {bank.provider ?? '—'}</td>
-                    <td className="font-mono">{bank.maskedNumber ?? '—'}</td>
-                    <td><span className="font-mono">{bank.glAccountCode}</span> · {bank.glAccountName}</td>
+                    <td className="ql-num">{bank.maskedNumber ?? '—'}</td>
+                    <td><span className="ql-num">{bank.glAccountCode}</span> · {bank.glAccountName}</td>
                     <td className="ql-num text-right">{bank.openingBdt}</td>
                     <td>{statusChip(bank.status, locale)}</td>
                     <td className="ql-num">{formatDate(bank.createdAt)}</td>
@@ -381,7 +494,7 @@ export default function BankingPage() {
 
       {selectedPeriod && tab === 'RECONCILIATION' ? (
         <p className="text-xs text-ql-ink-muted">
-          {L('Selected period', 'নির্বাচিত সময়কাল')}: <span className="font-mono">{selectedPeriod.code}</span> · {humanizeEnumLabel(selectedPeriod.status, locale)}
+          {L('Selected period', 'নির্বাচিত সময়কাল')}: <span className="ql-num">{selectedPeriod.code}</span> · {humanizeEnumLabel(selectedPeriod.status, locale)}
         </p>
       ) : null}
     </div>

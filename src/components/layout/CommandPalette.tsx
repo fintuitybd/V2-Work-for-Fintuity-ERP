@@ -301,7 +301,7 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.16 }}
-        className={`fixed inset-0 z-[90] flex items-start justify-center bg-ql-ink/55 px-3 pt-[9vh] sm:px-4 ${className}`}
+        className={`fixed inset-0 z-[90] flex items-start justify-center bg-ql-ink/50 px-3 pt-[9vh] backdrop-blur-[2px] [.hc_&]:backdrop-blur-none sm:px-4 ${className}`}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -431,7 +431,7 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                         </span>
                       </span>
                       <span className="relative z-10 flex shrink-0 items-center gap-2">
-                        <span className={`font-mono text-xs ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'}`}>
+                        <span className={`ql-num text-xs ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'}`}>
                           {row.action.key}
                         </span>
                         <ArrowRight size={14} className={active ? 'text-ql-brand-ink/85' : 'text-ql-ink-subtle'} />
@@ -473,7 +473,7 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                     </span>
                     <span className="relative z-10 min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
-                        <span className={`font-mono text-xs font-semibold ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'}`}>
+                        <span className={`ql-num text-xs font-semibold ${active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'}`}>
                           {workspace.code}
                         </span>
                         <span className="truncate text-[13px] font-semibold">
@@ -491,7 +491,7 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                     </span>
                     <span className="relative z-10 flex shrink-0 items-center gap-2">
                       <kbd
-                        className={`hidden font-mono text-xs sm:inline ${
+                        className={`hidden ql-num text-xs sm:inline ${
                           active ? 'text-ql-brand-ink/80' : 'text-ql-ink-subtle'
                         }`}
                       >
@@ -523,7 +523,7 @@ export function CommandPalette({ open, onClose, onNavigate, className = '' }: Co
                 <kbd className="ql-kbd !px-1.5 !py-0.5">esc</kbd> close
               </span>
             </span>
-            <span className="font-mono text-xs text-ql-ink-subtle">
+            <span className="ql-num text-xs text-ql-ink-subtle">
               Fintuity Accounting Suite · 12 workspaces · English / Bangla
             </span>
           </div>
@@ -539,7 +539,7 @@ function SectionHeader({ label, caption, count }: { label: string; caption: stri
     <div className="mt-2 flex items-center gap-2 px-2.5 pb-1 pt-2 first:mt-0">
       <span className="text-xs font-semibold text-ql-ink">{label}</span>
       {caption ? <span className="text-xs text-ql-ink-subtle">· {caption}</span> : null}
-      <span className="ml-auto font-mono text-xs tabular-nums text-ql-ink-subtle">{String(count).padStart(2, '0')}</span>
+      <span className="ml-auto ql-num text-xs tabular-nums text-ql-ink-subtle">{String(count).padStart(2, '0')}</span>
     </div>
   );
 }

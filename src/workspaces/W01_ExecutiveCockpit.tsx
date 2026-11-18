@@ -445,13 +445,18 @@ export default function W01_ExecutiveCockpit() {
     }
   };
 
+  const channelPalette =
+    theme === 'DARK'
+      ? ['#42a2e2', '#26cfb9', '#0fae9a', '#86e0d2']
+      : ['#0a2b54', '#0d3a4b', '#0a8172', '#0fae9a'];
+
   const flowChannels = flow.streams
     .filter((stream) => stream.amount > 0n)
     .map((stream, index) => ({
       id: `stream-${index}`,
       label: L(stream.name_en, stream.name_bn),
       amount_poisha: stream.amount,
-      tone: ['#082d58', '#0b4a82', '#008c7e', '#00bea9'][index % 4],
+      tone: channelPalette[index % 4],
       hint: L(categoryHint(stream.category).en, categoryHint(stream.category).bn),
     }));
 
@@ -460,42 +465,42 @@ export default function W01_ExecutiveCockpit() {
       id: 'cogs',
       label: L('Cost of sales', 'বিক্রয় ব্যয়'),
       amount_poisha: flow.costSlices[0],
-      tone: '#082d58',
+      tone: theme === 'DARK' ? '#42a2e2' : '#0a2b54',
       hint: L('COGS, inventory and direct cost', 'সিওজিএস, মজুদ ও প্রত্যক্ষ ব্যয়'),
     },
     {
       id: 'opex',
       label: L('Operating expenses', 'পরিচালন ব্যয়'),
       amount_poisha: flow.costSlices[1],
-      tone: '#0b4a82',
+      tone: theme === 'DARK' ? '#6cb6e8' : '#0d3a4b',
       hint: L('Payroll, rent and overheads', 'বেতন, ভাড়া ও ওভারহেড'),
     },
     {
       id: 'vat',
       label: L('VAT treasury outflow', 'ভ্যাট কোষাগার বহির্গমন'),
       amount_poisha: flow.treasurySlices[0],
-      tone: '#008c7e',
+      tone: '#0a8172',
       hint: L('Mushak 9.1 net payable', 'মূসক ৯.১ নিট প্রদেয়'),
     },
     {
       id: 'vds',
       label: L('VDS treasury outflow', 'ভিডিএস কোষাগার বহির্গমন'),
       amount_poisha: flow.treasurySlices[1],
-      tone: '#00bea9',
+      tone: '#0fae9a',
       hint: L('Mushak 6.6 deposits', 'মূসক ৬.৬ জমা'),
     },
     {
       id: 'tds',
       label: L('TDS treasury outflow', 'টিডিএস কোষাগার বহির্গমন'),
       amount_poisha: flow.treasurySlices[2],
-      tone: '#d97706',
+      tone: theme === 'DARK' ? '#e2b659' : '#a96d16',
       hint: L('Section 86A withholding', 'ধারা ৮৬এ কর্তন'),
     },
     {
       id: 'retained',
       label: L('Net cash retained', 'সঞ্চিত নিট নগদ'),
       amount_poisha: flow.retained,
-      tone: theme === 'DARK' ? '#22d3bf' : '#059669',
+      tone: theme === 'DARK' ? '#26cfb9' : '#0a8172',
       hint: L('Residual after cost and treasury', 'ব্যয় ও কোষাগারের পর অবশিষ্ট'),
     },
   ].filter((sink) => sink.amount_poisha > 0n);
@@ -707,36 +712,44 @@ export default function W01_ExecutiveCockpit() {
   return (
     <div className="space-y-4">
       {/* Masthead (Quiet Ledger Deep Navy + Teal) -------------------------------------- */}
-      <section
-        className="relative overflow-hidden rounded-[22px] border border-white/[0.1] shadow-[0_24px_60px_-20px_rgba(4,24,48,0.45)]"
-        style={{
-          backgroundImage: 'linear-gradient(135deg, #082d58 0%, #062140 56%, #041830 100%)',
-        }}
-      >
+      <section className="ql-terra-cash-panel rounded-[20px]">
         <div className="relative grid gap-6 p-6 sm:p-7 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center xl:gap-8">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
-              <BrandMark size={36} glow={false} className="!rounded-xl ring-white/25" />
+              <BrandMark size={36} glow={false} className="!rounded-xl ring-white/25 [.hc_&]:ring-ql-border-strong" />
               <div className="min-w-0">
-                <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#4DCFC3]">
-                  {L('Workspace 01 · Executive overview', 'ওয়ার্কস্পেস ০১ · নির্বাহী সংক্ষিপ্তসার')}
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#4DCFC3]" />
-                  <span className="font-medium text-white/80">
+                <p
+                  className={`flex flex-wrap items-center gap-2 text-xs font-bold text-[#5ee6d2] [.hc_&]:text-ql-accent ${
+                    isBn ? '' : 'uppercase tracking-[0.09em]'
+                  }`}
+                >
+                  <span className="ql-terra-diamond" aria-hidden="true" />
+                  <span>{L('Workspace 01 · Executive overview', 'ওয়ার্কস্পেস ০১ · নির্বাহী সংক্ষিপ্তসার')}</span>
+                  <span className="h-3.5 w-px bg-white/25 [.hc_&]:bg-ql-border-strong" aria-hidden="true" />
+                  <span className="font-semibold text-white/85 [.hc_&]:text-ql-ink-muted">
                     {tenant.fiscal_year_label}
                   </span>
                 </p>
-                <p className="mt-0.5 text-[13px] font-medium text-white/80">
+                <p className="mt-0.5 text-[13px] font-medium text-white/80 [.hc_&]:text-ql-ink-muted">
                   {L(tenant.name_en, tenant.name_bn)}
-                  <span className="mx-1.5 text-white/30">·</span>
+                  <span className="mx-1.5 text-white/30 [.hc_&]:text-ql-border-strong">·</span>
                   {entityTypeLabel(tenant.entity_type, isBn)}
                 </p>
               </div>
             </div>
 
-            <h1 className="mt-4 font-display text-[30px] font-extrabold leading-[1.06] tracking-[-0.04em] text-white text-balance sm:text-[36px]">
-              {L(`Good morning, ${firstName}.`, `শুভ সকাল, ${firstName}।`)}
+            <h1 className="mt-4 font-display text-[30px] font-extrabold leading-[1.06] tracking-[-0.04em] text-white [.hc_&]:text-ql-ink text-balance sm:text-[36px]">
+              {isBn ? (
+                <>
+                  শুভ সকাল, <span className="ql-terra-serif">{firstName}</span>।
+                </>
+              ) : (
+                <>
+                  Good morning, <em className="ql-terra-serif">{firstName}</em>.
+                </>
+              )}
             </h1>
-            <p className="mt-2.5 max-w-2xl text-[13.5px] font-medium leading-relaxed text-white/80">
+            <p className="mt-2.5 max-w-2xl text-[13.5px] font-medium leading-relaxed text-white/80 [.hc_&]:text-ql-ink-muted">
               {L(
                 `${statements.period.label_en} management accounts are live from the posted ledger. The VAT template and filing deadline are not verified; the return remains an internal draft.`,
                 `${statements.period.label_bn} ব্যবস্থাপনা হিসাব পোস্টকৃত খতিয়ান থেকে লাইভ। ভ্যাট টেমপ্লেট ও দাখিলের সময়সীমা যাচাইকৃত নয়; রিটার্ন অভ্যন্তরীণ খসড়া হিসেবে থাকছে।`,
@@ -744,26 +757,26 @@ export default function W01_ExecutiveCockpit() {
             </p>
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/90">
-                <CalendarClock size={12} className="text-[#4DCFC3]" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/90 [.hc_&]:border-ql-border-strong [.hc_&]:bg-ql-surface-muted [.hc_&]:text-ql-ink">
+                <CalendarClock size={12} className="text-[#5ee6d2] [.hc_&]:text-ql-accent" />
                 {L(statements.period.label_en, statements.period.label_bn)}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00bea9]/35 bg-[#00bea9]/15 px-3 py-1 text-xs font-semibold text-[#4DCFC3]">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#0fae9a]/40 bg-[#0fae9a]/15 px-3 py-1 text-xs font-semibold text-[#5ee6d2] [.hc_&]:border-ql-accent [.hc_&]:bg-ql-accent-soft [.hc_&]:text-ql-accent">
                 <ShieldCheck size={12} />
                 {auditChain.valid ? L('Audit chain intact', 'অডিট চেইন অটুট') : L('Audit chain review', 'অডিট চেইন পর্যালোচনা')}
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
                   statements.balance_sheet.balanced
-                    ? 'border-[#00bea9]/35 bg-[#00bea9]/15 text-[#4DCFC3]'
-                    : 'border-rose-400/35 bg-rose-400/15 text-rose-200'
+                    ? 'border-[#0fae9a]/40 bg-[#0fae9a]/15 text-[#5ee6d2] [.hc_&]:border-ql-accent [.hc_&]:bg-ql-accent-soft [.hc_&]:text-ql-accent'
+                    : 'border-ql-danger/45 bg-ql-danger/20 text-[#f9c6c0] [.hc_&]:border-ql-danger [.hc_&]:bg-ql-danger-soft [.hc_&]:text-ql-danger'
                 }`}
               >
                 <Scale size={12} />
                 {statements.balance_sheet.balanced ? L('Books balanced', 'বই সুষম') : L('Books out', 'বই অসুষম')}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/85">
-                <Building2 size={12} className="text-white/70" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/85 [.hc_&]:border-ql-border-strong [.hc_&]:bg-ql-surface-muted [.hc_&]:text-ql-ink">
+                <Building2 size={12} className="text-white/75 [.hc_&]:text-ql-ink-muted" />
                 {entityTypeLabel(tenant.entity_type, isBn)}
               </span>
             </div>
@@ -772,7 +785,7 @@ export default function W01_ExecutiveCockpit() {
               <button
                 type="button"
                 onClick={() => navigate('W08')}
-                className="group inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#082d58] shadow-sm transition hover:bg-[#f0fdfa]"
+                className="group inline-flex items-center gap-1.5 rounded-xl bg-[#ffffff] px-4 py-2 text-[13px] font-bold text-[#0a2b54] shadow-sm transition hover:bg-[#e3f4f0] [.hc_&]:bg-ql-brand [.hc_&]:text-ql-brand-ink"
               >
                 <ReceiptText size={14} />
                 {L('Board pack', 'বোর্ড প্যাক')}
@@ -781,33 +794,33 @@ export default function W01_ExecutiveCockpit() {
               <button
                 type="button"
                 onClick={() => navigate('W09')}
-                className="group inline-flex items-center gap-1.5 rounded-xl bg-white/[0.1] px-4 py-2 text-[13px] font-semibold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
+                className="group inline-flex items-center gap-1.5 rounded-xl bg-white/[0.1] px-4 py-2 text-[13px] font-semibold text-white ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16] [.hc_&]:bg-ql-surface-muted [.hc_&]:text-ql-ink [.hc_&]:ring-ql-border-strong"
               >
-                <ShieldCheck size={14} className="text-[#4DCFC3]" />
+                <ShieldCheck size={14} className="text-[#5ee6d2] [.hc_&]:text-ql-accent" />
                 {L('Close checklist', 'সমাপনী চেকলিস্ট')}
-                <ArrowUpRight size={13} className="text-white/70 transition group-hover:text-white" />
+                <ArrowUpRight size={13} className="text-white/70 transition group-hover:text-white [.hc_&]:text-ql-ink-muted [.hc_&]:group-hover:text-ql-ink" />
               </button>
-              <span className="ml-1 hidden items-center gap-1.5 text-xs font-medium text-white/70 sm:inline-flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#4DCFC3]" />
+              <span className="ml-1 hidden items-center gap-1.5 text-xs font-medium text-white/75 [.hc_&]:text-ql-ink-muted sm:inline-flex">
+                <span className="ql-terra-live-dot !bg-[#0fae9a] [.hc_&]:!bg-ql-accent" />
                 {L('Live from the immutable ledger', 'অপরিবর্তনীয় খতিয়ান থেকে লাইভ')}
               </span>
             </div>
           </div>
 
           {/* VAT template review status */}
-          <aside className="rounded-2xl border border-white/15 bg-white/[0.08] p-5">
+          <aside className="rounded-2xl border border-white/15 bg-white/[0.08] p-5 [.hc_&]:border-ql-border-strong [.hc_&]:bg-ql-surface-muted">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#4DCFC3]">
+              <p className="text-xs font-semibold text-[#5ee6d2] [.hc_&]:text-ql-accent">
                 {L('VAT 9.1 · internal draft', 'ভ্যাট ৯.১ · অভ্যন্তরীণ খসড়া')}
               </p>
-              <span className="rounded-full bg-amber-400/20 px-2.5 py-0.5 text-xs font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/35">
+              <span className="rounded-full bg-[#f4cb7e]/20 px-2.5 py-0.5 text-xs font-semibold text-[#f4cb7e] ring-1 ring-inset ring-[#f4cb7e]/35 [.hc_&]:bg-ql-warning-soft [.hc_&]:text-ql-warning [.hc_&]:ring-ql-warning">
                 {L('Review', 'পর্যালোচনা')}
               </span>
             </div>
-            <p className="mt-3 font-display text-[21px] font-extrabold leading-none tracking-[-0.03em] text-white">
+            <p className="mt-3 font-display text-[21px] font-extrabold leading-none tracking-[-0.03em] text-white [.hc_&]:text-ql-ink">
               {L('DRAFT — NOT FILED', 'খসড়া — দাখিল হয়নি')}
             </p>
-            <p className="mt-2 text-xs leading-relaxed text-white/80">
+            <p className="mt-2 text-xs leading-relaxed text-white/80 [.hc_&]:text-ql-ink-muted">
               {L(
                 'The statutory template, line labels and filing deadline are not verified. Tax counsel must review the register mapping and GL proof before any external filing.',
                 'সংবিধিবদ্ধ টেমপ্লেট, লাইন লেবেল ও দাখিলের সময়সীমা যাচাইকৃত নয়। কোনো বাহ্যিক দাখিলের আগে কর পরামর্শককে রেজিস্টার ম্যাপিং ও জিএল প্রমাণ পর্যালোচনা করতে হবে।',
@@ -816,17 +829,17 @@ export default function W01_ExecutiveCockpit() {
             <button
               type="button"
               onClick={() => navigate('W05')}
-              className="group mt-3.5 flex w-full items-center justify-between gap-2 rounded-xl bg-white/[0.1] px-3.5 py-2.5 text-left ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16]"
+              className="group mt-3.5 flex w-full items-center justify-between gap-2 rounded-xl bg-white/[0.1] px-3.5 py-2.5 text-left ring-1 ring-inset ring-white/15 transition hover:bg-white/[0.16] [.hc_&]:bg-ql-surface [.hc_&]:ring-ql-border-strong"
             >
               <span className="min-w-0">
-                <span className="block text-xs font-semibold text-white/75">
+                <span className="block text-xs font-semibold text-white/75 [.hc_&]:text-ql-ink-muted">
                   {L('Net tax payable', 'নিট কর প্রদেয়')}
                 </span>
-                <span className="font-money mt-0.5 block truncate text-[15px] font-extrabold text-white">
+                <span className="font-money mt-0.5 block truncate text-[15px] font-extrabold text-white [.hc_&]:text-ql-ink">
                   {money(taxPayable)}
                 </span>
               </span>
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#00bea9]/25 text-[#4DCFC3] transition group-hover:bg-[#00bea9]/40 group-hover:text-white">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#0fae9a]/25 text-[#5ee6d2] transition group-hover:bg-[#0fae9a]/40 group-hover:text-white [.hc_&]:bg-ql-accent-soft [.hc_&]:text-ql-accent">
                 <ArrowUpRight size={14} />
               </span>
             </button>
@@ -836,7 +849,7 @@ export default function W01_ExecutiveCockpit() {
 
       {/* Top row: four financial KPI cards + action inbox ---------------------------------- */}
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="ql-terra-stat-grid sm:grid-cols-2">
           <KpiCard
             icon={Wallet}
             tone="emerald"
@@ -926,7 +939,10 @@ export default function W01_ExecutiveCockpit() {
                 <CircleAlert size={14} className="text-ql-warning" />
                 {L('What needs you today', 'আজ আপনার যা দরকার')}
               </h2>
-              <p className="mt-0.5 text-xs text-ql-ink-muted">{L('Action required inbox', 'করণীয় ইনবক্স')}</p>
+              <p className="ql-terra-eyebrow mt-0.5">
+                <span className="ql-terra-diamond" aria-hidden="true" />
+                <span>{L('Action required inbox', 'করণীয় ইনবক্স')}</span>
+              </p>
             </div>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
@@ -967,8 +983,8 @@ export default function W01_ExecutiveCockpit() {
                   </span>
                   <span className="mt-2.5 flex items-end gap-1.5">
                     <span
-                      className={`font-money text-[23px] font-semibold leading-none tabular-nums ${
-                        clear ? 'text-ql-ink-subtle' : 'text-ql-ink'
+                      className={`ql-terra-count !text-[24px] ${
+                        clear ? 'text-ql-ink-subtle' : '!text-ql-ink'
                       }`}
                     >
                       {formatCount(item.count, numeralScript)}
@@ -1230,7 +1246,7 @@ export default function W01_ExecutiveCockpit() {
                                   <span className="text-ql-ink-muted">{slider.icon}</span>
                                   {slider.label}
                                 </span>
-                                <span className="font-mono text-xs font-semibold tabular-nums text-ql-ink">
+                                <span className="ql-num text-xs font-semibold tabular-nums text-ql-ink">
                                   {formatCount(slider.value, numeralScript)}
                                   {slider.suffix}
                                 </span>
@@ -1260,7 +1276,7 @@ export default function W01_ExecutiveCockpit() {
                           </span>
                           <span className="font-money tabular-nums text-ql-ink">{money(safetyFloor)}</span>
                         </p>
-                        <p className="mt-0.5 font-mono text-xs leading-relaxed text-ql-ink-muted">
+                        <p className="mt-0.5 ql-num text-xs leading-relaxed text-ql-ink-muted">
                           {L('5% maximum drawdown · 4-week opex floor', 'সর্বোচ্চ ৫% ড্রডাউন · ৪ সপ্তাহের পরিচালন সীমা')} ·{' '}
                           {compactMoney(opexFloor)}
                         </p>
@@ -1317,7 +1333,7 @@ function KpiCard({
     <button
       type="button"
       onClick={onClick}
-      className="ql-card ql-card-interactive group flex flex-col overflow-hidden p-4 text-left"
+      className="group flex flex-col overflow-hidden bg-ql-surface p-4 text-left transition hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ql-accent"
     >
       <span className="flex items-start justify-between gap-2">
         <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-[11px] ${palette.icon}`}>
@@ -1470,7 +1486,7 @@ function ForecastChart({
               <span className="h-2 w-2 rounded-sm bg-ql-danger/75" /> {L2(locale, 'Outflow', 'বহির্গমন')}
             </span>
           </div>
-          <span className="font-mono text-xs text-ql-ink-subtle">
+          <span className="ql-num text-xs text-ql-ink-subtle">
             {L2(locale, 'Hover a week for the full bridge', 'পূর্ণ সেতু দেখতে সপ্তাহে হোভার করুন')}
           </span>
         </div>
@@ -1651,7 +1667,7 @@ function ForecastChart({
                 <p className="text-xs font-semibold text-ql-ink-muted">
                   {L2(locale, 'Week', 'সপ্তাহ')} {active.week}
                 </p>
-                <p className="font-mono text-xs text-ql-ink-subtle">{formatDate(active.week_start, locale)}</p>
+                <p className="ql-num text-xs text-ql-ink-subtle">{formatDate(active.week_start, locale)}</p>
               </div>
               <p className={`font-money mt-1 text-[15px] font-semibold tabular-nums ${active.closing_poisha < 0n ? 'text-ql-danger' : active.closing_poisha < safetyFloor ? 'text-ql-warning' : 'text-ql-ink'}`}>
                 {money(active.closing_poisha)}

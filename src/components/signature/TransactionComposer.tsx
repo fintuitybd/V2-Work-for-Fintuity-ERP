@@ -1150,7 +1150,7 @@ export function TransactionComposer({
                     {isBn ? chip.labelBn : chip.labelEn}
                   </span>
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${
+                    className={`rounded px-1.5 py-0.5 ql-num text-xs font-semibold ${
                       chip.tag === 'বাংলা'
                         ? 'bg-ql-success-soft text-ql-success'
                         : chip.tag === 'Banglish'
@@ -1293,7 +1293,7 @@ export function TransactionComposer({
             </summary>
             <ul className="mt-1.5 space-y-0.5 pb-1">
               {parsed.notes.map((note) => (
-                <li key={note} className="font-mono text-xs leading-relaxed text-ql-ink-muted">
+                <li key={note} className="ql-num text-xs leading-relaxed text-ql-ink-muted">
                   · {note}
                 </li>
               ))}
@@ -1378,7 +1378,7 @@ export function TransactionComposer({
             {isBn ? DOC_TYPE_LABEL_BN[docType] ?? docType : docType.replaceAll('_', ' ').toLowerCase()} · {parsed.quantity > 0 ? parsed.quantity : 0}{' '}
             {parsed.unit ?? L('unit', 'একক')} · {L('unit price', 'একক মূল্য')} {money(parsed.unit_price_poisha ?? 0n)}
           </span>
-          <span className="pro-only ml-auto font-mono text-xs text-ql-ink-muted">
+          <span className="pro-only ml-auto ql-num text-xs text-ql-ink-muted">
             {selectedParty?.code ?? '—'} · {binUnit?.id ?? '—'}
           </span>
         </div>
@@ -1477,7 +1477,7 @@ export function TransactionComposer({
                       <div key={row.key} className={row.emphasis ? 'border-t border-ql-border pt-2' : ''}>
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className={`font-mono text-xs ${
+                            className={`ql-num text-xs ${
                               row.emphasis ? 'font-semibold text-ql-ink' : 'text-ql-ink-muted'
                             }`}
                           >
@@ -1565,10 +1565,10 @@ export function TransactionComposer({
                       }`}
                     >
                       {groupEntry.id === 'DOCUMENT' ? L('Document', 'ডকুমেন্ট') : L('Settlement', 'নিষ্পত্তি')}
-                      <span className="ml-1 font-mono opacity-65">{groupEntry.lines.length}</span>
+                      <span className="ml-1 ql-num opacity-65">{groupEntry.lines.length}</span>
                     </button>
                   ))}
-                  <span className="ml-auto font-mono text-xs text-ql-ink-muted">
+                  <span className="ml-auto ql-num text-xs text-ql-ink-muted">
                     {L('DR', 'ডেবিট')} = {L('CR', 'ক্রেডিট')}
                   </span>
                 </div>
@@ -1590,7 +1590,7 @@ export function TransactionComposer({
                       >
                         <span className="min-w-0">
                           <span className="flex items-center gap-1.5">
-                            <span className="pro-only shrink-0 rounded border border-ql-border bg-ql-surface-muted px-1.5 py-px font-mono text-xs text-ql-ink-muted">
+                            <span className="pro-only shrink-0 rounded border border-ql-border bg-ql-surface-muted px-1.5 py-px ql-num text-xs text-ql-ink-muted">
                               {line.account_code}
                             </span>
                             <span className="truncate text-xs font-medium text-ql-ink">
@@ -1685,7 +1685,7 @@ export function TransactionComposer({
               )}
             </p>
             {recent.length > 0 ? (
-              <p className="mt-1 truncate font-mono text-xs text-ql-ink-muted">
+              <p className="mt-1 truncate ql-num text-xs text-ql-ink-muted">
                 {L('Latest', 'সর্বশেষ')}: {recent[0].doc_number} · {money(recent[0].gross_poisha)} ·{' '}
                 {recent[0].status}
               </p>
@@ -1732,7 +1732,7 @@ function MiniStat({
   return (
     <div className="rounded-lg border border-ql-border bg-ql-surface px-2.5 py-1.5">
       <p className="text-xs font-medium text-ql-ink-muted">{label}</p>
-      <p className={`mt-0.5 truncate ${mono ? 'font-mono text-xs' : 'font-money text-xs font-semibold'} ${color}`}>
+      <p className={`mt-0.5 truncate ${mono ? 'ql-num text-xs' : 'font-money text-xs font-semibold'} ${color}`}>
         {value}
       </p>
     </div>

@@ -43,7 +43,7 @@ export function useAuthUi(): AuthUiState {
     if (themeMeta) {
       themeMeta.setAttribute(
         'content',
-        theme === 'DARK' ? '#06111B' : theme === 'CONTRAST' ? '#FFFFFF' : '#F8FAF9',
+        theme === 'DARK' ? '#06111B' : theme === 'CONTRAST' ? '#FFFFFF' : '#F3F6F3',
       );
     }
     saveStoredPreferences({ ...loadStoredPreferences(), locale, theme });
@@ -114,14 +114,14 @@ export function AuthLayout({
   return (
     <div className="ql-theme ql-auth min-h-screen bg-ql-paper px-4 py-6 text-ql-ink sm:px-6 lg:px-8">
       <div className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl flex-col">
-        <header className="sticky top-3 z-20 flex items-center justify-between gap-4 rounded-2xl border border-ql-border/80 bg-ql-surface/80 px-4 py-2.5 shadow-ql-card backdrop-blur-xl">
+        <header className="sticky top-3 z-20 flex items-center justify-between gap-4 rounded-ql-card border border-ql-border/80 bg-ql-paper/90 px-4 py-2.5 shadow-ql-card backdrop-blur-md dark:bg-ql-surface/85 [.hc_&]:bg-ql-surface [.hc_&]:backdrop-blur-none">
           <Link
             to="/login"
             className="flex min-h-11 items-center gap-2.5 rounded-ql-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
           >
-            <span className="flex flex-col gap-1.5">
-              <FintuityLogo height={52} className="max-w-[220px]" />
-              <span className="block text-[12px] text-ql-ink-muted">
+            <span className="flex flex-col gap-1">
+              <FintuityLogo height={48} className="max-w-[210px]" />
+              <span className="block text-[12px] font-medium text-ql-ink-muted">
                 {ui.L('Finance & tax operating system', 'অর্থ ও কর পরিচালনা ব্যবস্থা')}
               </span>
             </span>
@@ -130,16 +130,16 @@ export function AuthLayout({
             <button
               type="button"
               onClick={() => ui.setLocale(ui.locale === 'bn-BD' ? 'en-BD' : 'bn-BD')}
-              className="ql-btn ql-btn-secondary min-h-10 px-3 text-[13px]"
+              className="ql-btn ql-btn-secondary min-h-9 px-3 text-[13px]"
               aria-label={`${ui.locale === 'bn-BD' ? 'English' : 'Bangla'} — ${ui.L('switch language', 'ভাষা পরিবর্তন')}`}
             >
-              <Globe2 size={15} aria-hidden="true" />
-              {ui.locale === 'bn-BD' ? 'English' : 'Bangla'}
+              <Globe2 size={15} aria-hidden="true" className="text-ql-accent" />
+              {ui.locale === 'bn-BD' ? 'English' : 'বাংলা'}
             </button>
             <button
               type="button"
               onClick={ui.toggleTheme}
-              className="ql-btn ql-btn-secondary min-h-10 px-3 text-[13px]"
+              className="ql-btn ql-btn-secondary min-h-9 px-3 text-[13px]"
               aria-label={
                 ui.theme === 'LIGHT'
                   ? ui.L('Theme: Light. Switch to Dark theme', 'থিম: লাইট। ডার্ক থিমে পরিবর্তন করুন')
@@ -167,7 +167,7 @@ export function AuthLayout({
         </header>
 
         <main className="flex flex-1 items-center justify-center py-8 lg:py-12">
-          <div className={`ql-fluid-enter grid w-full gap-10 ${wide ? 'max-w-5xl' : 'max-w-4xl'} lg:grid-cols-[0.8fr_1.2fr] lg:items-center`}>
+          <div className={`ql-fluid-enter grid w-full gap-10 ${wide ? 'max-w-5xl' : 'max-w-4xl'} lg:grid-cols-[0.85fr_1.15fr] lg:items-center`}>
             <aside className="hidden lg:block">
               <div
                 className={
@@ -176,20 +176,35 @@ export function AuthLayout({
                     : 'ql-auth-panel'
                 }
               >
-                <FintuityMark size={44} title="" className="mb-6 opacity-95" />
+                <FintuityMark size={42} title="" className="mb-6 opacity-95" />
                 <p
-                  className={`text-[13px] font-semibold ${
-                    ui.theme === 'LIGHT' ? 'ql-auth-panel-muted' : 'text-ql-ink-muted'
+                  className={`ql-terra-eyebrow ${
+                    ui.theme === 'CONTRAST' ? '!text-ql-ink-muted' : '!text-[#a1c2c5]'
                   }`}
                 >
-                  {ui.L('Accounting and finance operations', 'হিসাব ও অর্থ পরিচালনা')}
+                  <span className="ql-terra-diamond" aria-hidden="true" />
+                  <span>{ui.L('Accounting & finance', 'হিসাব ও অর্থ পরিচালনা')}</span>
                 </p>
                 <h2 className="mt-3 max-w-sm text-[30px] font-semibold leading-[1.12] tracking-[-0.035em]">
-                  {ui.L('Effortless books, clear tax.', 'সহজ হিসাব, স্বচ্ছ কর ও ভ্যাট।')}
+                  {ui.locale === 'bn-BD' ? (
+                    <>
+                      সহজ হিসাব,{' '}
+                      <span className={ui.theme === 'CONTRAST' ? 'ql-terra-serif text-ql-accent' : 'ql-terra-serif text-[#54d8c5]'}>
+                        স্বচ্ছ কর ও ভ্যাট।
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Effortless books,{' '}
+                      <em className={ui.theme === 'CONTRAST' ? 'ql-terra-serif text-ql-accent' : 'ql-terra-serif text-[#54d8c5]'}>
+                        clear tax.
+                      </em>
+                    </>
+                  )}
                 </h2>
                 <p
-                  className={`mt-3 max-w-sm text-[14px] leading-6 ${
-                    ui.theme === 'LIGHT' ? 'ql-auth-panel-muted' : 'text-ql-ink-muted'
+                  className={`mt-3.5 max-w-sm text-[14px] leading-6 ${
+                    ui.theme === 'CONTRAST' ? 'text-ql-ink-muted' : 'ql-auth-panel-muted'
                   }`}
                 >
                   {ui.L(
@@ -205,18 +220,14 @@ export function AuthLayout({
                   ].map((item) => (
                     <li
                       key={item}
-                      className={`flex items-start gap-2 text-[13px] leading-6 ${
-                        ui.theme === 'LIGHT' ? 'ql-auth-panel-muted' : 'text-ql-ink-muted'
+                      className={`flex items-start gap-2.5 text-[13px] leading-6 ${
+                        ui.theme === 'CONTRAST' ? 'text-ql-ink-muted' : 'ql-auth-panel-muted'
                       }`}
                     >
                       <ShieldCheck
                         size={15}
-                        className={`mt-0.5 shrink-0 ${
-                          ui.theme === 'LIGHT'
-                            ? 'text-ql-brand-ink'
-                            : ui.theme === 'DARK'
-                              ? 'text-ql-accent'
-                              : 'text-ql-ink'
+                        className={`mt-1 shrink-0 ${
+                          ui.theme === 'CONTRAST' ? 'text-ql-ink' : 'text-[#54d8c5]'
                         }`}
                         aria-hidden="true"
                       />
@@ -224,14 +235,29 @@ export function AuthLayout({
                     </li>
                   ))}
                 </ul>
+                <div
+                  className={`mt-7 flex items-center gap-2 border-t pt-4 text-[12px] font-medium ${
+                    ui.theme === 'CONTRAST'
+                      ? 'border-ql-border text-ql-ink-muted'
+                      : 'border-white/[0.12] text-[#a7c0c8]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${
+                      ui.theme === 'CONTRAST' ? 'bg-ql-accent' : 'bg-[#4ad8c5]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{ui.L('Double-entry general ledger · BDT poisha precision', 'দ্বৈত এন্ট্রি সাধারণ খতিয়ান · বিডিটি পয়সা নির্ভুলতা')}</span>
+                </div>
               </div>
             </aside>
 
             <div className={`w-full ${wide ? 'lg:max-w-2xl' : 'lg:max-w-md'} lg:justify-self-end`}>
-              <div className="relative overflow-hidden rounded-2xl border border-ql-border bg-ql-surface p-6 pt-7 shadow-panel sm:p-8 sm:pt-9">
-                <div className="ql-brand-gradient absolute inset-x-0 top-0 h-1" aria-hidden="true" />
+              <div className="relative overflow-hidden rounded-[16px] border border-ql-border bg-ql-surface p-6 pt-7 shadow-ql-popover sm:p-8 sm:pt-9">
+                <div className="ql-brand-gradient absolute inset-x-0 top-0 h-[3px] [.hc_&]:bg-ql-ink" aria-hidden="true" />
                 <div className="mb-6">
-                  <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-ql-ink">
+                  <h1 className="text-[25px] font-semibold leading-tight tracking-[-0.035em] text-ql-ink sm:text-[27px]">
                     {title}
                   </h1>
                   <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">{subtitle}</p>
@@ -243,7 +269,7 @@ export function AuthLayout({
           </div>
         </main>
 
-        <footer className="flex flex-col gap-2 border-t border-ql-border pt-4 text-[13px] text-ql-ink-subtle sm:flex-row sm:items-center sm:justify-between">
+        <footer className="flex flex-col gap-2 border-t border-ql-border/80 pt-4 text-[13px] text-ql-ink-subtle sm:flex-row sm:items-center sm:justify-between">
           <span>{ui.L('Bangladesh · BDT · Asia/Dhaka', 'বাংলাদেশ · বিডিটি · এশিয়া/ঢাকা')}</span>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>{ui.L('Need access? Ask your organisation owner.', 'প্রবেশ দরকার? প্রতিষ্ঠানের মালিককে বলুন।')}</span>
@@ -278,14 +304,32 @@ export function AuthSuccess({ message }: { message: string }) {
 export function Field({
   label,
   hint,
+  htmlFor,
   children,
 }: {
   label: string;
   hint?: string;
+  htmlFor?: string;
   children: ReactNode;
 }) {
   const generatedId = useId();
   const hintId = `${generatedId}-hint`;
+
+  if (htmlFor) {
+    return (
+      <div className="block">
+        <label htmlFor={htmlFor} className="ql-label">
+          {label}
+        </label>
+        {children}
+        {hint ? (
+          <p id={hintId} className="ql-hint">
+            {hint}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
 
   if (isValidElement(children)) {
     const childElement = children as ReactElement<Record<string, unknown>>;

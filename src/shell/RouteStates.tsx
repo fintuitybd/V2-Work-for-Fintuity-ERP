@@ -45,26 +45,32 @@ export function NotFoundPage({ pathname }: { pathname: string }) {
   const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
   return (
     <section className="mx-auto max-w-2xl py-10">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-ql-ink">
-          {L('This page does not exist', 'এই পৃষ্ঠাটি নেই')}
-        </h1>
-        <span className="ql-badge ql-badge-neutral font-mono">404</span>
-      </div>
-      <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">
-        {L('The address', 'ঠিকানা')} <code className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[13px]">{pathname}</code>{' '}
-        {L(
-          'is not a screen in this workspace. Nothing was changed.',
-          'এই কার্যস্থানের কোনো স্ক্রিন নয়। কিছুই পরিবর্তন করা হয়নি।',
-        )}
-      </p>
-      <div className="mt-5 flex flex-wrap gap-2">
-        <Link to="/app" className="ql-btn ql-btn-primary min-h-10">
-          {L('Go to Home', 'হোমে যান')}
-        </Link>
-        <Link to="/app/reports" className="ql-btn ql-btn-secondary min-h-10">
-          {L('Open reports', 'রিপোর্ট খুলুন')}
-        </Link>
+      <div className="ql-card p-6 sm:p-8">
+        <p className="ql-terra-eyebrow mb-2">
+          <span className="ql-terra-diamond" aria-hidden="true" />
+          <span>404 · {L('Not found', 'পাওয়া যায়নি')}</span>
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ql-ink sm:text-[28px]">
+            {L('This page does not exist', 'এই পৃষ্ঠাটি নেই')}
+          </h1>
+          <span className="ql-badge ql-badge-neutral ql-num">404</span>
+        </div>
+        <p className="mt-2.5 text-[14px] leading-6 text-ql-ink-muted">
+          {L('The address', 'ঠিকানা')} <code className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[13px]">{pathname}</code>{' '}
+          {L(
+            'is not a screen in this workspace. Nothing was changed.',
+            'এই কার্যস্থানের কোনো স্ক্রিন নয়। কিছুই পরিবর্তন করা হয়নি।',
+          )}
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <Link to="/app" className="ql-btn ql-btn-primary min-h-10">
+            {L('Go to Home', 'হোমে যান')}
+          </Link>
+          <Link to="/app/reports" className="ql-btn ql-btn-secondary min-h-10">
+            {L('Open reports', 'রিপোর্ট খুলুন')}
+          </Link>
+        </div>
       </div>
     </section>
   );
@@ -75,27 +81,29 @@ export function PermissionDeniedPage({ sectionLabel }: { sectionLabel?: string }
   const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
   return (
     <section className="mx-auto max-w-2xl py-10">
-      <div className="flex flex-wrap items-center gap-3">
-        <ShieldAlert size={26} className="text-ql-warning" aria-hidden />
-        <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-ql-ink">
-          {L('You do not have access to this screen', 'এই স্ক্রিনে আপনার প্রবেশাধিকার নেই')}
-        </h1>
-        <span className="ql-badge ql-badge-warning font-mono">403</span>
-      </div>
-      <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">
-        {sectionLabel ? `${sectionLabel} ${L('requires additional permissions in your organisation. ', 'আপনার প্রতিষ্ঠানে অতিরিক্ত অনুমতির প্রয়োজন। ')}` : ''}
-        {L(
-          'Nothing was changed. Ask an organisation owner or administrator if you need access to this workspace.',
-          'কিছুই পরিবর্তন করা হয়নি। প্রবেশাধিকারের জন্য আপনার প্রতিষ্ঠানের মালিক বা প্রশাসকের সাথে যোগাযোগ করুন।',
-        )}
-      </p>
-      <div className="mt-5 flex flex-wrap gap-2">
-        <Link to="/app" className="ql-btn ql-btn-primary">
-          {L('Go to Home', 'হোমে যান')}
-        </Link>
-        <Link to="/app/account" className="ql-btn ql-btn-secondary">
-          {L('Account & sessions', 'অ্যাকাউন্ট ও সেশন')}
-        </Link>
+      <div className="ql-card p-6 sm:p-8">
+        <div className="flex flex-wrap items-center gap-3">
+          <ShieldAlert size={24} className="text-ql-warning" aria-hidden />
+          <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ql-ink sm:text-[28px]">
+            {L('You do not have access to this screen', 'এই স্ক্রিনে আপনার প্রবেশাধিকার নেই')}
+          </h1>
+          <span className="ql-badge ql-badge-warning ql-num">403</span>
+        </div>
+        <p className="mt-2.5 text-[14px] leading-6 text-ql-ink-muted">
+          {sectionLabel ? `${sectionLabel} ${L('requires additional permissions in your organisation. ', 'আপনার প্রতিষ্ঠানে অতিরিক্ত অনুমতির প্রয়োজন। ')}` : ''}
+          {L(
+            'Nothing was changed. Ask an organisation owner or administrator if you need access to this workspace.',
+            'কিছুই পরিবর্তন করা হয়নি। প্রবেশাধিকারের জন্য আপনার প্রতিষ্ঠানের মালিক বা প্রশাসকের সাথে যোগাযোগ করুন।',
+          )}
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <Link to="/app" className="ql-btn ql-btn-primary min-h-10">
+            {L('Go to Home', 'হোমে যান')}
+          </Link>
+          <Link to="/app/account" className="ql-btn ql-btn-secondary min-h-10">
+            {L('Account & sessions', 'অ্যাকাউন্ট ও সেশন')}
+          </Link>
+        </div>
       </div>
     </section>
   );

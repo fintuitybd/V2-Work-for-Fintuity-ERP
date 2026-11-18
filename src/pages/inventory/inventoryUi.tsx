@@ -27,9 +27,9 @@ export function movementTypeLabel(type: string, localized: (en: string, bn: stri
 
 export function movementTone(type: string): string {
   if (type === 'ISSUE' || type === 'TRANSFER_OUT' || type === 'ADJUSTMENT_OUT' || type === 'REVERSAL_OUT') {
-    return 'text-rose-700 dark:text-rose-300';
+    return 'text-ql-danger';
   }
-  return 'text-emerald-700 dark:text-emerald-300';
+  return 'text-ql-success';
 }
 
 /** Quantities are decimal strings with four places, so never pass them to BigInt. */

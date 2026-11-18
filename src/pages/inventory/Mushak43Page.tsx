@@ -5,6 +5,7 @@ import {
   Calculator,
   CheckCircle2,
   Factory,
+  FileText,
   Layers,
   Plus,
   Printer,
@@ -430,9 +431,9 @@ export function Mushak43Page({
       ) : null}
 
       {/* Control Banner & Actions */}
-      <div className="ql-card ql-card-pad flex flex-wrap items-center justify-between gap-4">
+      <div className="ql-apple-card ql-card-pad flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-ql-control bg-ql-brand/10 text-ql-brand">
+          <div className="grid h-10 w-10 place-items-center rounded-ql-control bg-ql-accent-soft text-ql-accent">
             <Factory size={20} aria-hidden="true" />
           </div>
           <div>
@@ -508,63 +509,91 @@ export function Mushak43Page({
 
       {/* KPI Stats */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="ql-card ql-card-pad">
-          <p className="text-xs font-semibold text-ql-ink-muted">
-            {L('Active BOM Declarations', 'সক্রিয় বিওএম ঘোষণাসমূহ')}
-          </p>
-          <p className="mt-1 ql-num text-[22px] font-bold text-ql-ink">
-            {declarations.filter((d) => d.status !== 'SUPERSEDED').length}
-          </p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-ql-ink-muted">
+                {L('Active BOM Declarations', 'সক্রিয় বিওএম ঘোষণাসমূহ')}
+              </p>
+              <p className="mt-1.5 ql-num text-[22px] font-bold text-ql-ink">
+                {declarations.filter((d) => d.status !== 'SUPERSEDED').length}
+              </p>
+            </div>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+              <FileText size={16} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {declarations.filter((d) => d.status === 'APPROVED').length} {L('Approved by NBR', 'এনবিআর অনুমোদিত')}
           </p>
         </div>
 
-        <div className="ql-card ql-card-pad">
-          <p className="text-xs font-semibold text-ql-ink-muted">
-            {L('Production Batches Run', 'সম্পন্ন উৎপাদন ব্যাচ')}
-          </p>
-          <p className="mt-1 ql-num text-[22px] font-bold text-ql-brand">
-            {batches.filter((b) => b.status === 'COMPLETED').length}
-          </p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-ql-ink-muted">
+                {L('Production Batches Run', 'সম্পন্ন উৎপাদন ব্যাচ')}
+              </p>
+              <p className="mt-1.5 ql-num text-[22px] font-bold text-ql-brand">
+                {batches.filter((b) => b.status === 'COMPLETED').length}
+              </p>
+            </div>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <Layers size={16} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Balanced IAS 2 GL Journals Posted', 'ব্যালেন্সড আইএএস ২ জার্নাল পোস্ট')}
           </p>
         </div>
 
-        <div className="ql-card ql-card-pad">
-          <p className="text-xs font-semibold text-ql-ink-muted">
-            {L('Total Manufactured Value', 'মোট উৎপাদিত পণ্যের মূল্য')}
-          </p>
-          <p className="mt-1 ql-num text-[20px] font-bold text-ql-success">
-            {batches
-              .reduce((acc, b) => acc + parseFloat(b.totalCostBdt || '0'), 0)
-              .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-            BDT
-          </p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-ql-ink-muted">
+                {L('Total Manufactured Value', 'মোট উৎপাদিত পণ্যের মূল্য')}
+              </p>
+              <p className="mt-1.5 ql-num text-[20px] font-bold text-ql-success">
+                {batches
+                  .reduce((acc, b) => acc + parseFloat(b.totalCostBdt || '0'), 0)
+                  .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                BDT
+              </p>
+            </div>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <CheckCircle2 size={16} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Debited to Finished Goods 1320', 'ফিনিশড গুডস ১৩২০ এ ডেবিট')}
           </p>
         </div>
 
-        <div className="ql-card ql-card-pad">
-          <p className="text-xs font-semibold text-ql-ink-muted">
-            {L('Wastage Clawback (Note 27)', 'অপচয় ভ্যাট বাতিল (নোট ২৭)')}
-          </p>
-          <p className="mt-1 ql-num text-[20px] font-bold text-ql-warning">
-            {batches
-              .reduce((acc, b) => acc + parseFloat(b.vatRebateClawbackBdt || '0'), 0)
-              .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-            BDT
-          </p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-ql-ink-muted">
+                {L('Wastage Clawback (Note 27)', 'অপচয় ভ্যাট বাতিল (নোট ২৭)')}
+              </p>
+              <p className="mt-1.5 ql-num text-[20px] font-bold text-ql-warning">
+                {batches
+                  .reduce((acc, b) => acc + parseFloat(b.vatRebateClawbackBdt || '0'), 0)
+                  .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                BDT
+              </p>
+            </div>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ql-control bg-ql-warning-soft text-ql-warning" aria-hidden="true">
+              <AlertTriangle size={16} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Section 46(3) >10% Abnormal Wastage', 'ধারা ৪৬(৩) ১০% ঊর্ধ্ব অস্বাভাবিক অপচয়')}
           </p>
         </div>
       </div>
 
       {/* Mushak 4.3 Input-Output Coefficient & Price Declaration Guide */}
-      <section className="ql-card ql-card-pad space-y-4">
+      <section className="ql-apple-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ql-brand/10 text-ql-brand">
@@ -634,7 +663,7 @@ export function Mushak43Page({
 
         {/* 3-Pillar Flow: Materials + Wastage -> Conversion & Value Addition -> 7.5% Revision Watch */}
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <div className="rounded-xl border border-ql-border bg-ql-surface-2/60 p-3.5 space-y-2">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/55 p-3.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
                 <Scale size={13} className="text-ql-brand" aria-hidden="true" />
@@ -680,7 +709,7 @@ export function Mushak43Page({
             </p>
           </div>
 
-          <div className="rounded-xl border border-ql-border bg-ql-surface-2/60 p-3.5 space-y-2">
+          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/55 p-3.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
                 <Calculator size={13} className="text-ql-brand" aria-hidden="true" />
@@ -744,7 +773,7 @@ export function Mushak43Page({
               </span>
             </div>
 
-            <div className="h-2 w-full overflow-hidden rounded-full bg-ql-surface-2">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-ql-surface-muted">
               <div
                 className={`h-full rounded-full transition-all ${
                   guideMetrics.nbrThresholdTier === 'REVISION_REQUIRED'
@@ -777,7 +806,7 @@ export function Mushak43Page({
         </div>
 
         {/* Interactive Cost & Wastage What-If Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-ql-border bg-ql-surface-2/60 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-ql-border bg-ql-surface-muted/55 px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-semibold text-ql-ink">
               {L('Test supplier input shift:', 'কাঁচামাল দর পরিবর্তন পরীক্ষা:')}
@@ -855,7 +884,7 @@ export function Mushak43Page({
       {activeSubTab === 'DECLARATIONS' ? (
         <div>
           {declarations.length === 0 ? (
-            <div className="ql-card p-8 text-center text-ql-ink-muted">
+            <div className="ql-apple-card p-8 text-center text-ql-ink-muted">
               <Boxes size={32} aria-hidden="true" className="mx-auto mb-2 opacity-40" />
               <p className="text-[14px] font-medium">
                 {L('No Mushak 4.3 Declarations created yet.', 'এখনো কোনো মূসক ৪.৩ ঘোষণা তৈরি হয়নি।')}
@@ -898,10 +927,10 @@ export function Mushak43Page({
 
                       return (
                         <tr key={decl.id}>
-                          <td className="font-mono font-bold text-ql-brand">{decl.declarationNumber}</td>
+                          <td className="ql-num font-bold text-ql-brand">{decl.declarationNumber}</td>
                           <td>
                             <div className="font-semibold text-ql-ink">{decl.finishedItemName}</div>
-                            <div className="font-mono text-xs text-ql-ink-muted">{decl.finishedItemSku}</div>
+                            <div className="ql-num text-xs text-ql-ink-muted">{decl.finishedItemSku}</div>
                           </td>
                           <td className="ql-num">
                             {decl.outputQuantity} {decl.outputUnit}
@@ -971,10 +1000,10 @@ export function Mushak43Page({
                   ).toFixed(2);
 
                   return (
-                    <div key={decl.id} className="ql-card ql-card-pad space-y-2">
+                    <div key={decl.id} className="ql-apple-card ql-card-pad space-y-2">
                       <div className="flex items-center justify-between border-b border-ql-border pb-2">
                         <div>
-                          <span className="font-mono font-bold text-ql-brand">{decl.declarationNumber}</span>
+                          <span className="ql-num font-bold text-ql-brand">{decl.declarationNumber}</span>
                           <span className="ml-2 ql-num text-xs text-ql-ink-muted">{decl.effectiveFrom}</span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1000,7 +1029,7 @@ export function Mushak43Page({
                       <div>
                         <p className="font-semibold text-ql-ink text-[13px]">{decl.finishedItemName}</p>
                         <p className="text-xs text-ql-ink-muted">
-                          <span className="font-mono">{decl.finishedItemSku}</span> ·{' '}
+                          <span className="ql-num">{decl.finishedItemSku}</span> ·{' '}
                           <span className="ql-num">{decl.outputQuantity} {decl.outputUnit}</span>
                         </p>
                       </div>
@@ -1058,7 +1087,7 @@ export function Mushak43Page({
       {activeSubTab === 'BATCHES' ? (
         <div>
           {batches.length === 0 ? (
-            <div className="ql-card p-8 text-center text-ql-ink-muted">
+            <div className="ql-apple-card p-8 text-center text-ql-ink-muted">
               <Layers size={32} aria-hidden="true" className="mx-auto mb-2 opacity-40" />
               <p className="text-[14px] font-medium">
                 {L('No Production Batches executed yet.', 'এখনো কোনো উৎপাদন ব্যাচ সম্পন্ন হয়নি।')}
@@ -1094,14 +1123,14 @@ export function Mushak43Page({
                   <tbody>
                     {batches.map((batch) => (
                       <tr key={batch.id}>
-                        <td className="font-mono font-bold text-ql-brand">{batch.batchNumber}</td>
+                        <td className="ql-num font-bold text-ql-brand">{batch.batchNumber}</td>
                         <td className="ql-num text-xs">{batch.batchDate}</td>
                         <td>
                           <div className="font-semibold text-ql-ink">{batch.finishedItemName}</div>
-                          <div className="font-mono text-xs text-ql-ink-muted">{batch.finishedItemSku}</div>
+                          <div className="ql-num text-xs text-ql-ink-muted">{batch.finishedItemSku}</div>
                         </td>
                         <td>
-                          <span className="font-mono">{batch.warehouseCode}</span>
+                          <span className="ql-num">{batch.warehouseCode}</span>
                         </td>
                         <td className="text-right ql-num font-bold">{batch.batchQuantity}</td>
                         <td className="text-right ql-num font-bold text-ql-ink">{batch.totalCostBdt}</td>
@@ -1118,7 +1147,7 @@ export function Mushak43Page({
                         </td>
                         <td>
                           {batch.journalNumber ? (
-                            <span className="font-mono text-xs font-semibold text-ql-brand">
+                            <span className="ql-num text-xs font-semibold text-ql-brand">
                               #{batch.journalNumber}
                             </span>
                           ) : (
@@ -1136,10 +1165,10 @@ export function Mushak43Page({
 
               <div className="md:hidden space-y-3">
                 {batches.map((batch) => (
-                  <div key={batch.id} className="ql-card ql-card-pad space-y-2">
+                  <div key={batch.id} className="ql-apple-card ql-card-pad space-y-2">
                     <div className="flex items-center justify-between border-b border-ql-border pb-2">
                       <div>
-                        <span className="font-mono font-bold text-ql-brand">{batch.batchNumber}</span>
+                        <span className="ql-num font-bold text-ql-brand">{batch.batchNumber}</span>
                         <span className="ml-2 ql-num text-xs text-ql-ink-muted">{batch.batchDate}</span>
                       </div>
                       <span className="ql-badge ql-badge-success">{formatMushakStatus(batch.status, locale)}</span>
@@ -1148,8 +1177,8 @@ export function Mushak43Page({
                     <div>
                       <p className="font-semibold text-ql-ink text-[13px]">{batch.finishedItemName}</p>
                       <p className="text-xs text-ql-ink-muted">
-                        <span className="font-mono">{batch.finishedItemSku}</span> · {L('WH:', 'গুদাম:')}{' '}
-                        <span className="font-mono">{batch.warehouseCode}</span>
+                        <span className="ql-num">{batch.finishedItemSku}</span> · {L('WH:', 'গুদাম:')}{' '}
+                        <span className="ql-num">{batch.warehouseCode}</span>
                       </p>
                     </div>
 
@@ -1178,7 +1207,7 @@ export function Mushak43Page({
                     {batch.journalNumber ? (
                       <div className="pt-2 border-t border-ql-border text-xs text-ql-ink-muted flex items-center justify-between">
                         <span>{L('GL Journal', 'জিএল জার্নাল')}:</span>
-                        <span className="font-mono font-semibold text-ql-brand">#{batch.journalNumber}</span>
+                        <span className="ql-num font-semibold text-ql-brand">#{batch.journalNumber}</span>
                       </div>
                     ) : null}
                   </div>
@@ -1299,7 +1328,7 @@ export function Mushak43Page({
           </div>
 
           {/* Dynamic BOM Table */}
-          <div className="space-y-2 rounded-ql-card border border-ql-border bg-ql-surface-2/40 p-3">
+          <div className="space-y-2 rounded-ql-card border border-ql-border bg-ql-surface-muted/40 p-3">
             <div className="flex items-center justify-between gap-2">
               <h4 className="text-[13px] font-bold text-ql-ink">
                 {L('Raw Material Ingredients (BOM Lines)', 'কাঁচামাল ও উপকরণের তালিকা (বিওএম)')}

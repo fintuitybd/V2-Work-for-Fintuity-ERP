@@ -3,21 +3,24 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   Banknote,
   BarChart3,
   BookOpen,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   FilePlus2,
   FileText,
   Landmark,
   Package,
+  Plus,
   Receipt,
   RefreshCw,
   ShieldCheck,
   ShoppingCart,
-  Sun,
+  Smartphone,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
@@ -49,6 +52,7 @@ import {
 import {
   BangladeshTaxRadarCard,
   CashFlowActivityCard,
+  RecentCommercialActivityCard,
   type DashboardVatSummary,
 } from './DashboardChartsAndRadar';
 import { CfoIntelligenceCard } from './CfoIntelligenceCard';
@@ -103,15 +107,11 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-function greetingLabel(firstName: string | null, L: (en: string, bn: string) => string): string {
+function greetingPrefixLabel(L: (en: string, bn: string) => string): string {
   const hour = new Date().getHours();
-  if (hour < 12) {
-    return firstName ? L(`Good morning, ${firstName}`, `সুপ্রভাত, ${firstName}`) : L('Good morning', 'সুপ্রভাত');
-  }
-  if (hour < 17) {
-    return firstName ? L(`Good afternoon, ${firstName}`, `শুভ অপরাহ্ণ, ${firstName}`) : L('Good afternoon', 'শুভ অপরাহ্ণ');
-  }
-  return firstName ? L(`Good evening, ${firstName}`, `শুভ সন্ধ্যা, ${firstName}`) : L('Good evening', 'শুভ সন্ধ্যা');
+  if (hour < 12) return L('Good morning', 'সুপ্রভাত');
+  if (hour < 17) return L('Good afternoon', 'শুভ অপরাহ্ণ');
+  return L('Good evening', 'শুভ সন্ধ্যা');
 }
 
 export default function DashboardPage() {
@@ -467,10 +467,6 @@ export default function DashboardPage() {
     }
   }, [locale]);
 
-  const periodLabel = data?.period
-    ? `${data.period.label || data.period.code} · ${formatDate(data.period.startDate, locale)} – ${formatDate(data.period.endDate, locale)}`
-    : L('No accounting period configured', 'কোনো হিসাবকাল নির্ধারিত নেই');
-
   if (!company) {
     return (
       <>
@@ -508,26 +504,34 @@ export default function DashboardPage() {
 
   if (loading) {
     return (
-      <>
-        <PageHeader
-          title={L('Home', 'হোম')}
-          description={L('Preparing your latest financial overview and compliance highlights.', 'আপনার সর্বশেষ আর্থিক সারসংক্ষেপ প্রস্তুত করা হচ্ছে।')}
-          meta={<span className="ql-badge ql-badge-neutral">{company.legalName}</span>}
-        />
-        <div role="status" aria-live="polite" className="space-y-4">
-          <span className="sr-only">{L('Loading dashboard', 'ড্যাশবোর্ড লোড হচ্ছে')}</span>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {[0, 1, 2, 3].map((index) => (
-              <div key={index} className="ql-apple-card p-4">
-                <div className="ql-skeleton h-3 w-24" />
-                <div className="ql-skeleton mt-3 h-7 w-32" />
-                <div className="ql-skeleton mt-3 h-3 w-full" />
-              </div>
-            ))}
+      <div role="status" aria-live="polite" className="space-y-5">
+        <span className="sr-only">{L('Loading dashboard', 'ড্যাশবোর্ড লোড হচ্ছে')}</span>
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-2">
+          <div>
+            <div className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <span>{todayFormatted}</span>
+              <span className="ql-terra-divider" aria-hidden="true" />
+              <span>{company.legalName}</span>
+            </div>
+            <div className="ql-skeleton mt-3 h-9 w-72" />
+            <div className="ql-skeleton mt-2.5 h-4 w-96 max-w-full" />
           </div>
-          <div className="ql-skeleton h-64 w-full rounded-[18px]" />
         </div>
-      </>
+        <div className="ql-terra-stat-grid sm:grid-cols-2 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((index) => (
+            <div key={index} className="p-5">
+              <div className="ql-skeleton h-3.5 w-28" />
+              <div className="ql-skeleton mt-4 h-7 w-36" />
+              <div className="ql-skeleton mt-3 h-3.5 w-full" />
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(320px,0.95fr)]">
+          <div className="ql-skeleton h-[380px] w-full rounded-ql" />
+          <div className="ql-skeleton h-[380px] w-full rounded-ql" />
+        </div>
+      </div>
     );
   }
 
@@ -536,13 +540,8 @@ export default function DashboardPage() {
   const arOpenValue = data?.receivables ? money(data.receivables.openPoisha) : null;
   const apOpenValue = data?.payables ? money(data.payables.openPoisha) : null;
 
-  const firstName = auth.user?.name ? auth.user.name.split(' ')[0] : null;
-  const greeting = (
-    <span className="inline-flex items-center gap-2.5">
-      <span>{greetingLabel(firstName, L)}</span>
-      <Sun className="shrink-0 text-ql-warning" size={24} aria-hidden />
-    </span>
-  );
+  const firstName = auth.user?.name ? auth.user.name.trim().split(/\s+/)[0] : null;
+  const greetingPrefix = greetingPrefixLabel(L);
 
   const heroSubtitle =
     experienceMode === 'cfo'
@@ -552,8 +551,8 @@ export default function DashboardPage() {
         )
       : experienceMode === 'guided'
         ? L(
-            "Here's what's happening with your business today — cash on hand, upcoming bills, and tax dates made simple.",
-            'আজ আপনার ব্যবসার পুরো চিত্র — হাতের নগদ, আসন্ন বিল ও সহজ করের তারিখ একসাথে দেখুন।',
+            "Here's what's happening across your business today: cash on hand, upcoming bills, and statutory dates made clear.",
+            'আজ আপনার ব্যবসার পুরো চিত্র: হাতের নগদ, আসন্ন বিল ও সহজ করের তারিখ একসাথে দেখুন।',
           )
         : L(
             'Daily overview of cash & bank balances, receivables, payables, Mushak 9.1 VAT, withholding challans, and period close.',
@@ -562,44 +561,93 @@ export default function DashboardPage() {
 
   const showCfoCard = experienceMode === 'cfo' || showCfoPreview;
 
+  const applicableChecks = data?.closeRun?.checks.filter((check) => check.applicable) ?? [];
+  const passedChecks = applicableChecks.filter((check) => check.passed).length;
+  const closePct =
+    applicableChecks.length > 0 ? Math.round((passedChecks / applicableChecks.length) * 100) : null;
+
+  const priorityCountFormatted =
+    locale === 'bn-BD' || numeralScript === 'bn'
+      ? formatCount(attentionItems.length, numeralScript)
+      : String(attentionItems.length).padStart(2, '0');
+
+  const maxCashAbs =
+    data?.cash && data.cash.entries.length > 0
+      ? data.cash.entries.reduce((acc, entry) => {
+          const abs = entry.balancePoisha < 0n ? -entry.balancePoisha : entry.balancePoisha;
+          return abs > acc ? abs : acc;
+        }, 1n)
+      : 1n;
+
   return (
     <>
-      <PageHeader
-        eyebrow={todayFormatted}
-        title={greeting}
-        description={heroSubtitle}
-        meta={
-          <>
-            <span className="ql-badge ql-badge-neutral">{company.legalName}</span>
-            <span className="ql-badge ql-badge-brand">{periodLabel}</span>
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-5">
+        <div className="min-w-0 flex-1">
+          <div className="ql-terra-eyebrow flex-wrap">
+            <span className="ql-terra-diamond" aria-hidden="true" />
+            <span>{todayFormatted}</span>
+            <span className="ql-terra-divider" aria-hidden="true" />
+            <span className="truncate">{company.legalName}</span>
             {data?.period?.status === 'CLOSED' ? (
-              <span className="ql-badge ql-badge-warning">{L('Period closed', 'হিসাবকাল বন্ধ')}</span>
+              <>
+                <span className="ql-terra-divider" aria-hidden="true" />
+                <span className="text-ql-warning">{L('Period closed', 'হিসাবকাল বন্ধ')}</span>
+              </>
             ) : null}
-          </>
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {experienceMode !== 'cfo' ? (
-              <button
-                type="button"
-                onClick={() => setShowCfoPreview((prev) => !prev)}
-                className="ql-btn ql-btn-sm ql-btn-secondary"
-              >
-                <BarChart3 size={14} aria-hidden />
-                {showCfoPreview ? L('Hide CFO ratios', 'সিএফও অনুপাত লুকান') : L('CFO ratios', 'সিএফও অনুপাত')}
-              </button>
-            ) : null}
+          </div>
+          <h1 className="mt-2.5 text-balance text-[28px] font-semibold leading-[1.08] tracking-[-0.032em] text-ql-ink sm:text-[34px]">
+            {firstName ? (
+              <>
+                {greetingPrefix},{' '}
+                <span className="ql-terra-serif text-ql-brand dark:text-ql-accent">
+                  {firstName}
+                  {locale === 'bn-BD' ? '' : '.'}
+                </span>
+              </>
+            ) : (
+              <>
+                {greetingPrefix}
+                {locale === 'bn-BD' ? '' : '.'}
+              </>
+            )}
+          </h1>
+          <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-ql-ink-muted">
+            {heroSubtitle}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {experienceMode !== 'cfo' ? (
             <button
               type="button"
-              onClick={() => setRefreshKey((value) => value + 1)}
+              onClick={() => setShowCfoPreview((prev) => !prev)}
               className="ql-btn ql-btn-sm ql-btn-secondary"
             >
-              <RefreshCw size={14} aria-hidden />
-              {L('Refresh', 'রিফ্রেশ')}
+              <BarChart3 size={14} aria-hidden="true" />
+              {showCfoPreview ? L('Hide CFO ratios', 'সিএফও অনুপাত লুকান') : L('CFO ratios', 'সিএফও অনুপাত')}
             </button>
-          </div>
-        }
-      />
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setRefreshKey((value) => value + 1)}
+            className="ql-btn ql-btn-sm ql-btn-secondary"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            {L('Refresh', 'রিফ্রেশ')}
+          </button>
+          {canCreate ? (
+            <Link to="/app/sales?new=1" className="ql-btn ql-btn-sm ql-btn-primary">
+              <Plus size={15} aria-hidden="true" />
+              {L('New invoice', 'নতুন চালান')}
+            </Link>
+          ) : canViewReports ? (
+            <Link to="/app/reports" className="ql-btn ql-btn-sm ql-btn-primary">
+              <FileText size={14} aria-hidden="true" />
+              {L('Open reports', 'রিপোর্ট খুলুন')}
+            </Link>
+          ) : null}
+        </div>
+      </header>
 
       {fatalError ? (
         <div role="alert" className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-ql-danger/30 bg-ql-danger-soft px-4 py-3 text-[13px] text-ql-ink">
@@ -645,95 +693,120 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
-      <section
-        aria-labelledby="dashboard-kpis"
-        className="ql-apple-card overflow-hidden"
-      >
-        <h2 id="dashboard-kpis" className="sr-only">
-          {L('Key figures', 'প্রধান সংখ্যা')}
-        </h2>
-        <div className="grid divide-y divide-ql-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4">
-          <KpiCard
+      <section aria-labelledby="dashboard-kpis">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2
+              id="dashboard-kpis"
+              className="text-[14.5px] font-bold tracking-[-0.015em] text-ql-ink"
+            >
+              {L('Financial snapshot', 'আর্থিক সারসংক্ষেপ')}
+            </h2>
+            <span className="ql-terra-divider" aria-hidden="true" />
+            <span className="text-[12.5px] font-medium text-ql-ink-muted">
+              {data?.period ? data.period.label || data.period.code : L('Current period', 'চলতি হিসাবকাল')}
+            </span>
+          </div>
+          <div className="inline-flex items-center gap-2 text-[12px] font-medium text-ql-ink-muted">
+            <span className="ql-terra-live-dot" aria-hidden="true" />
+            <span>{L('Values in BDT', 'মান টাকায় (BDT)')}</span>
+            <span className="text-ql-border-strong" aria-hidden="true">/</span>
+            <span className="ql-num">
+              {data?.period
+                ? `${formatDate(data.period.startDate, locale)} – ${formatDate(data.period.endDate, locale)}`
+                : todayFormatted}
+            </span>
+          </div>
+        </div>
+
+        <div className="ql-terra-stat-grid sm:grid-cols-2 xl:grid-cols-4">
+          <SnapshotCell
             label={L('Cash & bank balances', 'নগদ ও ব্যাংক ব্যালেন্স')}
             value={cashValue}
+            statusLabel={
+              data?.cash
+                ? L(`${formatCount(data.cash.entries.length, numeralScript)} active`, `${formatCount(data.cash.entries.length, numeralScript)}টি সক্রিয়`)
+                : undefined
+            }
+            statusTone="accent"
             hint={
               data?.cash
-                ? L(
-                    `Across ${formatCount(data.cash.entries.length, numeralScript)} active bank, cash & MFS accounts.`,
-                    `${formatCount(data.cash.entries.length, numeralScript)}টি ব্যাংক, নগদ ও এমএফএস হিসাব মিলিয়ে।`,
-                  )
-                : L(
-                    'Add a bank, cash or MFS account to see your live cash position.',
-                    'নগদ অবস্থা দেখতে ব্যাংক, নগদ বা এমএফএস হিসাব যোগ করুন।',
-                  )
+                ? L('Bank, cash & MFS wallets', 'ব্যাংক, নগদ ও এমএফএস হিসাব')
+                : canViewReports
+                  ? L('Add a bank, cash or MFS account to track cash.', 'নগদ অবস্থা দেখতে ব্যাংক বা এমএফএস হিসাব যোগ করুন।')
+                  : L('Restricted to reporting permissions.', 'রিপোর্ট দেখার অনুমতি প্রয়োজন।')
             }
             href="/app/banking"
-            linkLabel={L('Open banking', 'ব্যাংকিং খুলুন')}
-            icon={Banknote}
-            tone="success"
+            tone="neutral"
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
-          <KpiCard
+
+          <SnapshotCell
             label={L('Open receivables', 'মোট প্রাপ্য')}
             value={arOpenValue}
-            hint={
+            statusLabel={
               data?.receivables
                 ? data.receivables.overdueCount > 0
-                  ? L(
-                      `${money(data.receivables.overduePoisha)} overdue across ${formatCount(data.receivables.overdueCount, numeralScript)} invoice(s).`,
-                      `${formatCount(data.receivables.overdueCount, numeralScript)}টি চালানে ${money(data.receivables.overduePoisha)} মেয়াদোত্তীর্ণ।`,
-                    )
-                  : L(
-                      `All ${formatCount(data.receivables.openCount, numeralScript)} open customer invoice(s) are on schedule.`,
-                      `সব ${formatCount(data.receivables.openCount, numeralScript)}টি খোলা চালান সময়মতো আছে।`,
-                    )
-                : L('Customer receivables summary appears here once invoices are posted.', 'চালান পোস্ট হলে প্রাপ্য তথ্য এখানে দেখা যাবে।')
+                  ? L(`${formatCount(data.receivables.overdueCount, numeralScript)} overdue`, `${formatCount(data.receivables.overdueCount, numeralScript)}টি মেয়াদোত্তীর্ণ`)
+                  : L('On schedule', 'সময়মতো')
+                : undefined
+            }
+            statusTone={data?.receivables && data.receivables.overdueCount > 0 ? 'warning' : 'accent'}
+            hint={
+              data?.receivables
+                ? data.receivables.overduePoisha > 0n
+                  ? L(`${money(data.receivables.overduePoisha)} overdue across open invoices`, `খোলা চালানে ${money(data.receivables.overduePoisha)} মেয়াদোত্তীর্ণ`)
+                  : L(`${formatCount(data.receivables.openCount, numeralScript)} open customer invoice(s)`, `${formatCount(data.receivables.openCount, numeralScript)}টি খোলা গ্রাহক চালান`)
+                : L('Customer receivables appear once invoices are posted.', 'চালান পোস্ট হলে প্রাপ্য তথ্য দেখা যাবে।')
             }
             href="/app/sales?tab=AGEING"
-            linkLabel={L('View receivables', 'প্রাপ্য দেখুন')}
-            icon={Receipt}
             tone={data?.receivables && data.receivables.overduePoisha > 0n ? 'warning' : 'neutral'}
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
-          <KpiCard
+
+          <SnapshotCell
             label={L('Open payables', 'মোট প্রদেয়')}
             value={apOpenValue}
-            hint={
+            statusLabel={
               data?.payables
                 ? data.payables.overdueCount > 0
-                  ? L(
-                      `${money(data.payables.overduePoisha)} overdue across ${formatCount(data.payables.overdueCount, numeralScript)} supplier bill(s).`,
-                      `${formatCount(data.payables.overdueCount, numeralScript)}টি বিলে ${money(data.payables.overduePoisha)} মেয়াদোত্তীর্ণ।`,
-                    )
-                  : L(
-                      `${formatCount(data.payables.openCount, numeralScript)} open supplier bill(s) awaiting payment.`,
-                      `${formatCount(data.payables.openCount, numeralScript)}টি খোলা সরবরাহকারী বিল পরিশোধের অপেক্ষায়।`,
-                    )
-                : L('Supplier payables summary appears here once bills are posted.', 'বিল পোস্ট হলে প্রদেয় তথ্য এখানে দেখা যাবে।')
+                  ? L(`${formatCount(data.payables.overdueCount, numeralScript)} overdue`, `${formatCount(data.payables.overdueCount, numeralScript)}টি মেয়াদোত্তীর্ণ`)
+                  : L(`${formatCount(data.payables.openCount, numeralScript)} open`, `${formatCount(data.payables.openCount, numeralScript)}টি খোলা`)
+                : undefined
+            }
+            statusTone={data?.payables && data.payables.overdueCount > 0 ? 'warning' : 'sand'}
+            hint={
+              data?.payables
+                ? data.payables.overduePoisha > 0n
+                  ? L(`${money(data.payables.overduePoisha)} overdue across supplier bills`, `সরবরাহকারী বিলে ${money(data.payables.overduePoisha)} মেয়াদোত্তীর্ণ`)
+                  : L('Supplier bills awaiting settlement', 'পরিশোধের অপেক্ষায় থাকা বিল')
+                : L('Supplier payables appear once bills are posted.', 'বিল পোস্ট হলে প্রদেয় তথ্য দেখা যাবে।')
             }
             href="/app/purchases?tab=AGEING"
-            linkLabel={L('View payables', 'প্রদেয় দেখুন')}
-            icon={ShoppingCart}
             tone={data?.payables && data.payables.overduePoisha > 0n ? 'warning' : 'neutral'}
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
-          <KpiCard
+
+          <SnapshotCell
             label={L('Net VAT (Mushak 9.1)', 'নিট ভ্যাট (মূসক ৯.১)')}
             value={vatDue === null ? null : vatDue === 0n ? money(0n) : money(vatDue, { sign: true })}
+            statusLabel={
+              data?.vat
+                ? data.vat.zeroVariance && data.vat.exceptions === 0
+                  ? L('Reconciled', 'সুষম')
+                  : L('Needs review', 'যাচাই প্রয়োজন')
+                : undefined
+            }
+            statusTone={data?.vat && (!data.vat.zeroVariance || data.vat.exceptions > 0) ? 'warning' : 'accent'}
             hint={
               data?.vat
                 ? L(
-                    `Output ${money(data.vat.outputVatPoisha)} · Claimable input ${money(data.vat.inputVatClaimablePoisha)}`,
+                    `Output ${money(data.vat.outputVatPoisha)} · Input ${money(data.vat.inputVatClaimablePoisha)}`,
                     `আউটপুট ${money(data.vat.outputVatPoisha)} · ইনপুট ${money(data.vat.inputVatClaimablePoisha)}`,
                   )
-                : L(
-                    'Select an active period with VAT activity to view Mushak 9.1 readiness.',
-                    'মূসক ৯.১ দেখতে ভ্যাট কার্যক্রমসহ একটি হিসাবকাল নির্বাচন করুন।',
-                  )
+                : L('Select an active period with VAT activity.', 'ভ্যাট কার্যক্রমসহ একটি হিসাবকাল নির্বাচন করুন।')
             }
             href="/app/reports?report=VAT_RETURN_DRAFT"
-            linkLabel={L('Open Mushak 9.1', 'মূসক ৯.১ খুলুন')}
-            icon={FileText}
             tone={data?.vat && !data.vat.zeroVariance ? 'warning' : 'neutral'}
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
@@ -750,405 +823,544 @@ export default function DashboardPage() {
             payables={data?.payables ?? null}
             money={money}
             L={L}
+            numeralScript={numeralScript}
           />
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(340px,0.6fr)]">
-        <div className="space-y-5">
-          <CashFlowActivityCard
-            salesDocs={data?.salesRecent ?? []}
-            purchaseDocs={data?.purchaseRecent ?? []}
-            money={money}
-            locale={locale}
-            numeralScript={numeralScript}
-            experienceMode={experienceMode}
-            L={L}
-          />
+      <div className="mt-5 grid items-stretch gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(320px,0.95fr)]">
+        <CashFlowActivityCard
+          salesDocs={data?.salesRecent ?? []}
+          purchaseDocs={data?.purchaseRecent ?? []}
+          money={money}
+          locale={locale}
+          numeralScript={numeralScript}
+          experienceMode={experienceMode}
+          L={L}
+          canCreate={canCreate}
+          canViewReports={canViewReports}
+        />
 
-          <BangladeshTaxRadarCard
-            vat={data?.vat ?? null}
-            pendingTreasury={data?.pendingTreasury ?? null}
-            money={money}
-            locale={locale}
-            numeralScript={numeralScript}
-            experienceMode={experienceMode}
-            L={L}
-          />
-
-          <section
-            aria-labelledby="needs-attention"
-            className="ql-apple-card overflow-hidden"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-5 py-4">
-              <div>
-                <p className="text-[12px] font-semibold tracking-tight text-ql-accent">
-                  {L('Action queue', 'করণীয় তালিকা')}
-                </p>
-                <h2
-                  id="needs-attention"
-                  className="mt-0.5 text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
-                >
-                  {L('Priority follow-ups', 'অগ্রাধিকারমূলক কাজ')}
-                </h2>
+        <section
+          aria-labelledby="needs-attention"
+          className="ql-apple-card flex h-full flex-col overflow-hidden"
+        >
+          <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 sm:px-6">
+            <div className="min-w-0">
+              <div className="ql-terra-eyebrow">
+                <span className="ql-terra-diamond" aria-hidden="true" />
+                <span>{L('Action queue', 'করণীয় তালিকা')}</span>
               </div>
-              <span className="ql-num rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-[12px] font-bold text-ql-ink">
-                {formatCount(attentionItems.length, numeralScript)} {L('item(s)', 'টি')}
-              </span>
+              <h2
+                id="needs-attention"
+                className="mt-1.5 text-[18px] font-bold tracking-[-0.025em] text-ql-ink"
+              >
+                {L('Priority follow-ups', 'অগ্রাধিকারমূলক কাজ')}
+              </h2>
+              <p className="mt-1 text-[12.5px] text-ql-ink-muted">
+                {L('Stay on top of what needs attention.', 'গুরুত্বপূর্ণ বিষয়গুলোতে নজর রাখুন।')}
+              </p>
             </div>
+            <span
+              className="ql-terra-count shrink-0"
+              aria-label={L(
+                `${formatCount(attentionItems.length, numeralScript)} priority item(s)`,
+                `${formatCount(attentionItems.length, numeralScript)}টি অগ্রাধিকারমূলক কাজ`,
+              )}
+            >
+              {priorityCountFormatted}
+            </span>
+          </div>
+
+          <div className="flex-1 px-3 sm:px-4">
             {attentionItems.length === 0 ? (
-              <div className="flex items-start gap-3.5 px-5 py-6">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-success-soft text-ql-success">
-                  <CheckCircle2 size={18} aria-hidden />
+              <div className="flex items-start gap-3.5 px-2.5 py-5">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-ql-success-soft text-ql-success">
+                  <CheckCircle2 size={18} aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="text-[14.5px] font-bold tracking-[-0.015em] text-ql-ink">
-                    {L('All caught up — nothing waiting on you right now', 'সব কিছু গুছানো আছে — এখনই কোনো জরুরি কাজ বাকি নেই')}
+                  <p className="text-[13.5px] font-bold text-ql-ink">
+                    {L('All caught up · nothing waiting on you', 'সব কিছু গুছানো আছে · কোনো কাজ বাকি নেই')}
                   </p>
-                  <p className="mt-1 text-[13px] leading-5 text-ql-ink-muted">
+                  <p className="mt-1 text-[12.5px] leading-5 text-ql-ink-muted">
                     {L(
-                      'No unposted drafts, unmatched bank entries, or overdue tax exceptions need your attention right now.',
-                      'অপোস্টকৃত খসড়া, অমিল ব্যাংক লাইন বা জরুরি কর সংক্রান্ত কোনো কাজ এখন বাকি নেই।',
+                      'No unposted drafts, unmatched bank lines, or VAT exceptions need review right now.',
+                      'অপোস্টকৃত খসড়া, অমিল ব্যাংক লাইন বা ভ্যাট ত্রুটি এখন বাকি নেই।',
                     )}
                   </p>
                 </div>
               </div>
             ) : (
-              <ul className="divide-y divide-ql-border">
-                {attentionItems.map((item) => (
+              <ul className="divide-y divide-ql-border/75">
+                {attentionItems.slice(0, 5).map((item) => (
                   <li key={item.key}>
                     <Link
                       to={item.href}
-                      className="group flex items-start gap-3.5 px-5 py-3.5 transition-colors hover:bg-ql-surface-muted/60 focus-visible:bg-ql-surface-muted"
+                      className="group flex items-center gap-3 rounded-lg px-2.5 py-3.5 transition-colors hover:bg-ql-surface-muted/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
                     >
                       <AttentionIcon tone={item.tone} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-[14px] font-bold tracking-[-0.015em] text-ql-ink group-hover:text-ql-brand">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-[13px] font-semibold text-ql-ink group-hover:text-ql-brand">
                             {item.title}
                           </span>
                           {item.count !== undefined ? (
                             <span
-                              className={`ql-badge ql-num text-[12px] ${
+                              className={`ql-badge ql-num shrink-0 ${
                                 item.tone === 'danger'
                                   ? 'ql-badge-danger'
                                   : item.tone === 'warning'
                                     ? 'ql-badge-warning'
-                                    : 'ql-badge-neutral'
+                                    : 'bg-ql-sand text-ql-sand-ink'
                               }`}
                             >
                               {formatCount(item.count, numeralScript)}
                             </span>
                           ) : null}
                         </span>
-                        <span className="mt-0.5 block text-[12.5px] leading-5 text-ql-ink-muted">
+                        <span className="mt-0.5 block truncate text-[12px] text-ql-ink-muted">
                           {item.detail}
                         </span>
                       </span>
-                      <ArrowRight
+                      <ChevronRight
                         size={15}
-                        className="mt-1.5 shrink-0 text-ql-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-ql-brand"
-                        aria-hidden
+                        className="shrink-0 text-ql-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-ql-accent"
+                        aria-hidden="true"
                       />
                     </Link>
                   </li>
                 ))}
               </ul>
             )}
-          </section>
+          </div>
 
-          {data?.cash && data.cash.entries.length > 0 ? (
-            <section
-              aria-labelledby="cash-breakdown"
-              className="ql-apple-card overflow-hidden"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border px-5 py-4">
-                <div>
-                  <p className="text-[12px] font-semibold tracking-tight text-ql-accent">
-                    {L('Liquidity mix', 'নগদ ও ব্যাংক স্থিতি')}
-                  </p>
-                  <h2
-                    id="cash-breakdown"
-                    className="mt-0.5 text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
-                  >
-                    {L('Cash, bank & mobile wallets', 'নগদ, ব্যাংক ও মোবাইল ওয়ালেট')}
-                  </h2>
-                </div>
-                <Link
-                  to="/app/banking"
-                  className="inline-flex items-center gap-1 text-[12.5px] font-bold text-ql-brand hover:underline"
-                >
-                  {L('Reconcile accounts', 'হিসাব মিলান')} <ArrowRight size={13} aria-hidden />
-                </Link>
-              </div>
-              <ul className="divide-y divide-ql-border">
-                {(() => {
-                  const maxAbs = data.cash.entries.reduce((acc, entry) => {
-                    const abs = entry.balancePoisha < 0n ? -entry.balancePoisha : entry.balancePoisha;
-                    return abs > acc ? abs : acc;
-                  }, 1n);
-                  return data.cash.entries.slice(0, 8).map((entry) => {
-                    const abs = entry.balancePoisha < 0n ? -entry.balancePoisha : entry.balancePoisha;
-                    const pct = Number((abs * 100n) / maxAbs);
-                    return (
-                      <li
-                        key={entry.glAccountId}
-                        className="px-5 py-3 transition-colors hover:bg-ql-surface-muted/40"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <span className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-2 py-0.5 text-[12px] font-semibold text-ql-ink-muted">
-                              {humanizeEnumLabel(entry.kind, locale)}
-                            </span>
-                            <span className="truncate font-bold text-ql-ink">{entry.name}</span>
-                          </span>
-                          <span className="ql-num font-bold text-ql-ink">
-                            {money(entry.balancePoisha)}
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-ql-surface-muted">
-                          <div
-                            className="ql-brand-gradient h-full rounded-full"
-                            style={{ width: `${Math.max(4, Math.min(100, pct))}%` }}
-                          />
-                        </div>
-                      </li>
-                    );
-                  });
-                })()}
-              </ul>
-            </section>
-          ) : null}
-        </div>
-
-        <div className="space-y-5">
-          <section
-            aria-labelledby="quick-actions"
-            className="ql-apple-card overflow-hidden"
-          >
-            <div className="border-b border-ql-border px-5 py-4">
-              <p className="text-[12px] font-semibold tracking-tight text-ql-accent">
-                {L('Shortcuts', 'শর্টকাট')}
-              </p>
-              <h2
-                id="quick-actions"
-                className="mt-0.5 text-[17px] font-bold tracking-[-0.02em] text-ql-ink"
-              >
-                {L('Quick actions', 'দ্রুত কাজ')}
-              </h2>
-              <p className="mt-1 text-[12.5px] text-ql-ink-muted">
-                {role === 'AUDITOR'
-                  ? L(
-                      'Jump directly to ledgers, registers, and supporting schedules.',
-                      'সরাসরি খতিয়ান, রেজিস্টার ও সহায়ক বিবরণীতে যান।',
-                    )
-                  : L(
-                      'Start your most common accounting and tax tasks in one click.',
-                      'এক ক্লিকে আপনার দৈনন্দিন হিসাব ও কর সংক্রান্ত কাজ শুরু করুন।',
-                    )}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2">
-              {canCreate ? (
-                <QuickAction
-                  to="/app/sales?new=1"
-                  icon={FilePlus2}
-                  label={L('New sales invoice', 'নতুন বিক্রয় চালান')}
-                />
-              ) : null}
-              {canCreate ? (
-                <QuickAction
-                  to="/app/purchases?new=1"
-                  icon={ShoppingCart}
-                  label={L('Record a purchase bill', 'ক্রয় বিল লিপিবদ্ধ করুন')}
-                />
-              ) : null}
-              {canPost ? (
-                <QuickAction
-                  to="/app/sales?tab=RECEIPTS"
-                  icon={Receipt}
-                  label={L('Record customer payment', 'গ্রাহকের প্রাপ্তি লিখুন')}
-                />
-              ) : null}
-              {canPost ? (
-                <QuickAction
-                  to="/app/purchases?tab=PAYMENTS"
-                  icon={Landmark}
-                  label={L('Pay supplier & deduct TDS/VDS', 'সরবরাহকারী পরিশোধ ও উৎসে কর')}
-                />
-              ) : null}
-              {canViewReports ? (
-                <QuickAction
-                  to="/app/treasury"
-                  icon={Landmark}
-                  label={L('Deposit treasury challan', 'ট্রেজারি চালান জমা দিন')}
-                />
-              ) : null}
-              {canPost ? (
-                <QuickAction
-                  to="/app/ledger?tab=NEW"
-                  icon={BookOpen}
-                  label={L('Post journal entry', 'জার্নাল এন্ট্রি দিন')}
-                />
-              ) : null}
-              {canSubmitClose ? (
-                <QuickAction
-                  to="/app/close"
-                  icon={ClipboardCheck}
-                  label={L('Month-end close checklist', 'মাস সমাপনী চেকলিস্ট')}
-                />
-              ) : null}
-              {canViewReports ? (
-                <QuickAction
-                  to="/app/reports"
-                  icon={FileText}
-                  label={L('Financial reports & VAT returns', 'আর্থিক রিপোর্ট ও ভ্যাট রিটার্ন')}
-                />
-              ) : null}
-              <QuickAction
-                to="/app/inventory"
-                icon={Package}
-                label={L('Stock & Mushak 4.3 recipes', 'স্টক ও মূসক ৪.৩ সহগ')}
-              />
-              <QuickAction
-                to="/app/audit"
-                icon={ShieldCheck}
-                label={L('Activity & audit history', 'কার্যক্রম ও অডিট ইতিহাস')}
-              />
-            </div>
-          </section>
-
-          <section
-            aria-labelledby="close-status"
-            className="rounded-[18px] border border-[#0f3966] bg-[#082a4e] p-5 text-[#e6f4f1] shadow-[0_18px_40px_-22px_rgba(8,42,78,0.55)] sm:p-6"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[12px] font-semibold tracking-tight text-[#7debe0]">
-                  {L('Month-end wrap-up', 'মাস সমাপনী কার্যক্রম')}
-                </p>
-                <h2
-                  id="close-status"
-                  className="mt-1 text-[17px] font-bold tracking-[-0.02em] text-white"
-                >
-                  {L('Close readiness', 'সমাপনী প্রস্তুতি')}
-                </h2>
-                <p className="mt-0.5 text-[12px] text-[#b4cfe4]">{periodLabel}</p>
-              </div>
-              {data?.closeRun ? (
-                <span className="rounded-full border border-[#00b9a8]/40 bg-[#00b9a8]/15 px-2.5 py-0.5 text-[12px] font-bold text-[#7ef2e7]">
-                  {humanizeEnumLabel(data.closeRun.status, locale)}
-                </span>
-              ) : (
-                <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[12px] font-bold text-[#dbeaf7]">
-                  {L('Ready to start', 'শুরুর জন্য প্রস্তুত')}
-                </span>
-              )}
-            </div>
-            <dl className="mt-4 space-y-2.5 border-y border-white/12 py-3.5 text-[12.5px]">
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-[#b4cfe4]">{L('Open checklist items', 'বাকি যাচাই আইটেম')}</dt>
-                <dd className="ql-num font-bold text-white">{data?.closeBlockers ?? '—'}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-[#b4cfe4]">{L('Last checked', 'সর্বশেষ যাচাই')}</dt>
-                <dd className="font-semibold text-white">
-                  {data?.closeRun ? formatDate(data.closeRun.createdAt.slice(0, 10), locale) : '—'}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-[#b4cfe4]">{L('Period status', 'হিসাবকাল অবস্থা')}</dt>
-                <dd className="font-semibold text-[#7debe0]">
-                  {data?.period?.status ? humanizeEnumLabel(data.period.status, locale) : '—'}
-                </dd>
-              </div>
-            </dl>
+          <div className="mt-auto px-5 pt-3 pb-5 sm:px-6 sm:pb-6">
             <Link
               to="/app/close"
-              className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-[#00b9a8] px-4 py-2 text-[13px] font-bold text-[#042222] transition-colors hover:bg-[#19cfbe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7debe0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#082a4e]"
+              aria-labelledby="close-status"
+              className="group block rounded-[10px] border border-ql-border bg-ql-surface-muted p-4 transition-colors hover:border-ql-accent/45 hover:bg-ql-accent-soft/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
             >
-              {canSubmitClose || canApprove
-                ? L('Open month-end close', 'মাস সমাপনী খুলুন')
-                : L('View close checklist', 'সমাপনী চেকলিস্ট দেখুন')}
-              <ArrowRight size={14} aria-hidden />
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  id="close-status"
+                  className={`text-[12px] font-bold text-ql-ink-muted ${
+                    locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'
+                  }`}
+                >
+                  {L('Month-end close readiness', 'মাস সমাপনী প্রস্তুতি')}
+                </span>
+                <span className="ql-num text-[13px] font-bold text-ql-accent">
+                  {closePct !== null
+                    ? `${formatCount(closePct, numeralScript)}%`
+                    : data?.closeRun
+                      ? humanizeEnumLabel(data.closeRun.status, locale)
+                      : humanizeEnumLabel(data?.period?.status ?? 'OPEN', locale)}
+                </span>
+              </div>
+              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-ql-border">
+                <span
+                  className="block h-full rounded-full bg-ql-accent transition-[width] duration-500"
+                  style={{ width: `${closePct !== null ? Math.max(4, closePct) : 0}%` }}
+                />
+              </div>
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+                <span className="truncate">
+                  {data?.closeRun
+                    ? L(
+                        `${formatCount(passedChecks, numeralScript)}/${formatCount(applicableChecks.length, numeralScript)} checks passed · ${
+                          data.closeBlockers > 0
+                            ? `${formatCount(data.closeBlockers, numeralScript)} blocker(s)`
+                            : 'Ready for review'
+                        }`,
+                        `${formatCount(passedChecks, numeralScript)}/${formatCount(applicableChecks.length, numeralScript)}টি যাচাই সম্পন্ন · ${
+                          data.closeBlockers > 0
+                            ? `${formatCount(data.closeBlockers, numeralScript)}টি বাধা`
+                            : 'পর্যালোচনার জন্য প্রস্তুত'
+                        }`,
+                      )
+                    : L(
+                        `${data?.period ? data.period.label || data.period.code : 'Current period'} · Start close checklist`,
+                        `${data?.period ? data.period.label || data.period.code : 'চলতি হিসাবকাল'} · সমাপনী যাচাই শুরু করুন`,
+                      )}
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-ql-brand group-hover:text-ql-accent">
+                  <span>
+                    {canSubmitClose || canApprove
+                      ? L('Open close', 'সমাপনী')
+                      : L('Checklist', 'তালিকা')}
+                  </span>
+                  <ArrowRight
+                    size={14}
+                    className="transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </span>
+              </div>
             </Link>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
-      <p className="mt-5 text-[12px] leading-5 text-ql-ink-muted">
-        {L(
-          'Live overview built from your posted entries, open bills, and tax schedules. Statutory returns remain drafts until you finalize and file them.',
-          'আপনার পোস্টকৃত লেনদেন, খোলা বিল এবং কর তফসিলের ভিত্তিতে প্রস্তুত লাইভ সারসংক্ষেপ। চূড়ান্ত ও দাখিল না করা পর্যন্ত রিটার্নগুলো খসড়া হিসেবে থাকে।',
-        )}
+      <div className="mt-4 grid items-stretch gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(320px,0.95fr)]">
+        <RecentCommercialActivityCard
+          salesDocs={data?.salesRecent ?? []}
+          purchaseDocs={data?.purchaseRecent ?? []}
+          money={money}
+          locale={locale}
+          numeralScript={numeralScript}
+          L={L}
+          canCreate={canCreate}
+        />
+
+        <section
+          aria-labelledby="cash-breakdown"
+          className="ql-apple-card flex h-full flex-col overflow-hidden"
+        >
+          <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 sm:px-6">
+            <div className="min-w-0">
+              <div className="ql-terra-eyebrow">
+                <span className="ql-terra-diamond" aria-hidden="true" />
+                <span>{L('Liquidity mix', 'নগদ ও ব্যাংক স্থিতি')}</span>
+              </div>
+              <h2
+                id="cash-breakdown"
+                className="mt-1.5 text-[18px] font-bold tracking-[-0.025em] text-ql-ink"
+              >
+                {L('Cash, bank & MFS accounts', 'নগদ, ব্যাংক ও এমএফএস হিসাব')}
+              </h2>
+              <p className="mt-1 text-[12.5px] text-ql-ink-muted">
+                {L('Live closing balances across active accounts.', 'সক্রিয় হিসাবসমূহের তাৎক্ষণিক সমাপনী জের।')}
+              </p>
+            </div>
+            <Link
+              to="/app/banking"
+              aria-label={L('Open banking', 'ব্যাংকিং খুলুন')}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-ql-control border border-ql-border text-ql-ink-muted transition-colors hover:border-ql-accent/50 hover:text-ql-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            >
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="mx-5 mt-1 rounded-[10px] border border-ql-border bg-ql-surface-muted p-4 sm:mx-6">
+            <p
+              className={`text-[12px] font-bold text-ql-ink-muted ${
+                locale === 'bn-BD' ? '' : 'uppercase tracking-[0.09em]'
+              }`}
+            >
+              {L('Total cash balance', 'মোট নগদ ও ব্যাংক ব্যালেন্স')}
+            </p>
+            <p className="ql-num ql-money mt-1.5 text-[24px] font-bold leading-none tracking-[-0.03em] text-ql-ink">
+              {data?.cash ? money(data.cash.totalPoisha) : '—'}
+            </p>
+            <p className="mt-2.5 flex items-center gap-2 text-[12px] text-ql-ink-muted">
+              <span className="ql-terra-live-dot" aria-hidden="true" />
+              <span>
+                {data?.cash
+                  ? L(
+                      `${formatCount(data.cash.entries.length, numeralScript)} active ledger account(s) connected`,
+                      `${formatCount(data.cash.entries.length, numeralScript)}টি সক্রিয় হিসাব সংযুক্ত`,
+                    )
+                  : L('Connect a bank, cash or MFS wallet to track balances', 'ব্যালেন্স দেখতে ব্যাংক, নগদ বা এমএফএস হিসাব যুক্ত করুন')}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex-1 px-3 py-2 sm:px-4">
+            {data?.cash && data.cash.entries.length > 0 ? (
+              <ul className="divide-y divide-ql-border/75">
+                {data.cash.entries.slice(0, 6).map((entry) => {
+                  const abs = entry.balancePoisha < 0n ? -entry.balancePoisha : entry.balancePoisha;
+                  const pct = Number((abs * 100n) / maxCashAbs);
+                  return (
+                    <li key={entry.glAccountId}>
+                      <Link
+                        to="/app/banking"
+                        className="group flex items-center gap-3 rounded-lg px-2.5 py-3 transition-colors hover:bg-ql-surface-muted/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                      >
+                        <AccountKindMark kind={entry.kind} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-semibold text-ql-ink group-hover:text-ql-brand">
+                            {entry.name}
+                          </span>
+                          <span className="mt-1.5 flex items-center gap-2.5">
+                            <span className="shrink-0 text-[12px] text-ql-ink-muted">
+                              {humanizeEnumLabel(entry.kind, locale)}
+                            </span>
+                            <span className="h-1 flex-1 overflow-hidden rounded-full bg-ql-surface-muted">
+                              <span
+                                className="block h-full rounded-full bg-ql-accent"
+                                style={{ width: `${Math.max(4, Math.min(100, pct))}%` }}
+                              />
+                            </span>
+                          </span>
+                        </span>
+                        <span className="ql-num ql-money shrink-0 text-[13px] font-bold text-ql-ink">
+                          {money(entry.balancePoisha)}
+                        </span>
+                        <ChevronRight
+                          size={14}
+                          className="shrink-0 text-ql-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-ql-accent"
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 px-4 py-6 text-center">
+                <p className="text-[13px] font-semibold text-ql-ink">
+                  {L('No treasury accounts linked yet', 'এখনো কোনো ব্যাংক বা নগদ হিসাব নেই')}
+                </p>
+                <p className="text-[12px] text-ql-ink-muted">
+                  {canManageSettings
+                    ? L('Configure bank, cash or bKash/Nagad wallets in setup.', 'সেটআপে ব্যাংক, নগদ বা এমএফএস হিসাব যোগ করুন।')
+                    : L('Bank and cash balances will appear once configured.', 'ব্যাংক ও নগদ হিসাব যুক্ত হলে ব্যালেন্স দেখা যাবে।')}
+                </p>
+                {canManageSettings ? (
+                  <Link to="/app/setup" className="ql-btn ql-btn-sm ql-btn-secondary mt-1">
+                    {L('Open setup', 'সেটআপ খুলুন')}
+                  </Link>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          <Link
+            to="/app/banking"
+            className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-ql-border px-5 py-3.5 text-[12px] transition-colors hover:bg-ql-surface-muted/45 sm:px-6"
+          >
+            <span className="inline-flex items-center gap-2 text-ql-ink-muted">
+              <span className="ql-terra-live-dot" aria-hidden="true" />
+              {data?.unmatchedBankLines !== null && data?.unmatchedBankLines !== undefined
+                ? L(
+                    `${formatCount(data.unmatchedBankLines, numeralScript)} unmatched statement line(s)`,
+                    `${formatCount(data.unmatchedBankLines, numeralScript)}টি অমিল ব্যাংক লাইন`,
+                  )
+                : L('Bank feeds ready', 'ব্যাংক ফিড প্রস্তুত')}
+            </span>
+            <span className="inline-flex items-center gap-1 font-semibold text-ql-brand hover:text-ql-accent">
+              {L('Reconcile', 'সমন্বয় করুন')} <ArrowRight size={13} aria-hidden="true" />
+            </span>
+          </Link>
+        </section>
+      </div>
+
+      <div className="mt-4 grid items-stretch gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(320px,0.95fr)]">
+        <BangladeshTaxRadarCard
+          vat={data?.vat ?? null}
+          pendingTreasury={data?.pendingTreasury ?? null}
+          money={money}
+          locale={locale}
+          numeralScript={numeralScript}
+          experienceMode={experienceMode}
+          L={L}
+        />
+
+        <section
+          aria-labelledby="quick-actions"
+          className="ql-apple-card flex h-full flex-col overflow-hidden"
+        >
+          <div className="border-b border-ql-border px-5 py-4 sm:px-6">
+            <div className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <span>{L('Shortcuts', 'শর্টকাট')}</span>
+            </div>
+            <h2
+              id="quick-actions"
+              className="mt-1.5 text-[18px] font-bold tracking-[-0.025em] text-ql-ink"
+            >
+              {L('Quick actions', 'দ্রুত কাজ')}
+            </h2>
+            <p className="mt-1 text-[12.5px] text-ql-ink-muted">
+              {role === 'AUDITOR'
+                ? L(
+                    'Jump directly to ledgers, registers, and supporting schedules.',
+                    'সরাসরি খতিয়ান, রেজিস্টার ও সহায়ক বিবরণীতে যান।',
+                  )
+                : L(
+                    'Start your daily accounting and tax workflows in one click.',
+                    'এক ক্লিকে আপনার দৈনন্দিন হিসাব ও কর সংক্রান্ত কাজ শুরু করুন।',
+                  )}
+            </p>
+          </div>
+          <div className="grid flex-1 grid-cols-1 gap-2 p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+            {canCreate ? (
+              <QuickAction
+                to="/app/sales?new=1"
+                icon={FilePlus2}
+                label={L('New sales invoice', 'নতুন বিক্রয় চালান')}
+              />
+            ) : null}
+            {canCreate ? (
+              <QuickAction
+                to="/app/purchases?new=1"
+                icon={ShoppingCart}
+                label={L('Record a purchase bill', 'ক্রয় বিল লিপিবদ্ধ করুন')}
+              />
+            ) : null}
+            {canPost ? (
+              <QuickAction
+                to="/app/sales?tab=RECEIPTS"
+                icon={Receipt}
+                label={L('Record customer payment', 'গ্রাহকের প্রাপ্তি লিখুন')}
+              />
+            ) : null}
+            {canPost ? (
+              <QuickAction
+                to="/app/purchases?tab=PAYMENTS"
+                icon={Landmark}
+                label={L('Pay supplier & deduct TDS/VDS', 'সরবরাহকারী পরিশোধ ও উৎসে কর')}
+              />
+            ) : null}
+            {canViewReports ? (
+              <QuickAction
+                to="/app/treasury"
+                icon={Landmark}
+                label={L('Deposit treasury challan', 'ট্রেজারি চালান জমা দিন')}
+              />
+            ) : null}
+            {canPost ? (
+              <QuickAction
+                to="/app/ledger?tab=NEW"
+                icon={BookOpen}
+                label={L('Post journal entry', 'জার্নাল এন্ট্রি দিন')}
+              />
+            ) : null}
+            {canSubmitClose ? (
+              <QuickAction
+                to="/app/close"
+                icon={ClipboardCheck}
+                label={L('Month-end close checklist', 'মাস সমাপনী চেকলিস্ট')}
+              />
+            ) : null}
+            {canViewReports ? (
+              <QuickAction
+                to="/app/reports"
+                icon={FileText}
+                label={L('Financial reports & VAT returns', 'আর্থিক রিপোর্ট ও ভ্যাট রিটার্ন')}
+              />
+            ) : null}
+            <QuickAction
+              to="/app/inventory"
+              icon={Package}
+              label={L('Stock & Mushak 4.3 recipes', 'স্টক ও মূসক ৪.৩ সহগ')}
+            />
+            <QuickAction
+              to="/app/audit"
+              icon={ShieldCheck}
+              label={L('Activity & audit history', 'কার্যক্রম ও অডিট ইতিহাস')}
+            />
+          </div>
+          <div className="mt-auto flex items-center justify-between border-t border-ql-border px-5 py-3 text-[12px] text-ql-ink-muted sm:px-6">
+            <span>{L('Role-verified workspace shortcuts', 'অনুমতি ভিত্তিক দ্রুত মেনু')}</span>
+            <Link to="/app/audit" className="font-semibold text-ql-brand hover:text-ql-accent">
+              {L('Audit trail', 'অডিট লগ')}
+            </Link>
+          </div>
+        </section>
+      </div>
+
+      <p className="mt-5 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-5 text-ql-ink-muted">
+        <span className="inline-flex items-center gap-2">
+          <CheckCircle2 size={14} className="shrink-0 text-ql-accent" aria-hidden="true" />
+          {L(
+            'Live overview built from your posted entries, open bills, and tax schedules. Statutory returns remain drafts until finalized.',
+            'আপনার পোস্টকৃত লেনদেন, খোলা বিল এবং কর তফসিলের ভিত্তিতে প্রস্তুত লাইভ সারসংক্ষেপ। চূড়ান্ত না করা পর্যন্ত রিটার্নগুলো খসড়া হিসেবে থাকে।',
+          )}
+        </span>
+        <Link to="/app/compliance" className="inline-flex items-center gap-1 font-semibold text-ql-brand hover:text-ql-accent">
+          <span>{L('View statutory calendar', 'সংবিধিবদ্ধ ক্যালেন্ডার')}</span>
+          <ArrowRight size={13} aria-hidden="true" />
+        </Link>
       </p>
     </>
   );
 }
 
-function KpiCard({
+function SnapshotCell({
   label,
   value,
+  statusLabel,
+  statusTone,
   hint,
   href,
-  linkLabel,
-  icon: Icon,
   tone,
   notAvailable,
 }: {
   label: string;
   value: string | null;
+  statusLabel?: string;
+  statusTone: 'accent' | 'warning' | 'sand';
   hint: string;
   href: string;
-  linkLabel: string;
-  icon: typeof Banknote;
-  tone: 'neutral' | 'warning' | 'success';
+  tone: 'neutral' | 'warning';
   notAvailable: string;
 }) {
-  const valueTone = tone === 'warning' ? 'text-ql-warning' : 'text-ql-ink';
-  const iconTone =
-    tone === 'warning'
+  const pillClass =
+    statusTone === 'warning'
       ? 'bg-ql-warning-soft text-ql-warning'
-      : tone === 'success'
-        ? 'bg-ql-success-soft text-ql-success'
+      : statusTone === 'sand'
+        ? 'bg-ql-sand text-ql-sand-ink'
         : 'bg-ql-accent-soft text-ql-accent';
 
   return (
-    <article className="group relative flex flex-col justify-between p-5 transition-colors duration-200 hover:bg-ql-surface-muted/40 sm:p-6">
+    <Link
+      to={href}
+      className="group flex min-h-[124px] flex-col justify-between p-5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ql-focus sm:px-[22px] sm:py-[20px]"
+    >
       <div>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[12.5px] font-semibold tracking-tight text-ql-ink-muted">
-            {label}
-          </h3>
-          <span
-            className={`grid h-9 w-9 place-items-center rounded-[10px] transition-transform duration-200 group-hover:scale-105 ${iconTone}`}
-          >
-            <Icon size={15} aria-hidden />
-          </span>
+          <span className="text-[12.5px] font-medium text-ql-ink-muted">{label}</span>
+          <ArrowUpRight
+            size={15}
+            aria-hidden="true"
+            className="shrink-0 text-ql-ink-subtle transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-ql-accent"
+          />
         </div>
         <p
-          className={`ql-num ql-money mt-3.5 text-[27px] font-bold leading-none tracking-[-0.035em] sm:text-[30px] ${valueTone}`}
+          className={`ql-num ql-money mt-3 text-[24px] font-bold leading-none tracking-[-0.03em] sm:text-[27px] ${
+            tone === 'warning' ? 'text-ql-warning' : 'text-ql-ink'
+          }`}
         >
           {value ?? (
-            <span className="text-[16px] font-semibold tracking-normal text-ql-ink-subtle">
+            <span className="text-[15px] font-semibold tracking-normal text-ql-ink-subtle">
               {notAvailable}
             </span>
           )}
         </p>
-        <p className="mt-2.5 text-[12.5px] leading-5 text-ql-ink-muted">{hint}</p>
       </div>
-      <Link
-        to={href}
-        className="mt-4 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-brand transition-colors hover:underline"
-      >
-        <span>{linkLabel}</span>
-        <ArrowRight
-          size={13}
-          aria-hidden
-          className="transition-transform group-hover:translate-x-0.5"
-        />
-      </Link>
-    </article>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] leading-snug text-ql-ink-muted">
+        {statusLabel ? (
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-semibold ${pillClass}`}>
+            {statusLabel}
+          </span>
+        ) : null}
+        <span className="min-w-0 truncate">{hint}</span>
+      </div>
+    </Link>
+  );
+}
+
+function AccountKindMark({ kind }: { kind: BankAccount['kind'] }) {
+  if (kind === 'MFS') {
+    return (
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[9px] border border-ql-accent/25 bg-ql-accent-soft text-ql-accent">
+        <Smartphone size={16} aria-hidden="true" />
+      </span>
+    );
+  }
+  if (kind === 'CASH') {
+    return (
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[9px] border border-ql-border bg-ql-sand text-ql-sand-ink">
+        <Banknote size={16} aria-hidden="true" />
+      </span>
+    );
+  }
+  return (
+    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[9px] border border-ql-border bg-ql-brand-soft text-ql-brand">
+      <Landmark size={16} aria-hidden="true" />
+    </span>
   );
 }
 
@@ -1164,16 +1376,16 @@ function QuickAction({
   return (
     <Link
       to={to}
-      className="group flex min-h-11 items-center gap-2.5 rounded-[11px] border border-ql-border bg-ql-surface px-3.5 py-2 text-[13px] font-semibold tracking-[-0.01em] text-ql-ink transition-all duration-150 hover:-translate-y-0.5 hover:border-ql-accent/50 hover:bg-ql-surface-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+      className="group flex min-h-11 items-center gap-2.5 rounded-[10px] border border-ql-border bg-ql-surface px-3 py-2 text-[12.5px] font-semibold text-ql-ink transition-colors hover:border-ql-accent/45 hover:bg-ql-surface-muted/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
     >
-      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-ql-brand-soft text-ql-brand transition-colors group-hover:bg-ql-brand group-hover:text-ql-brand-ink">
-        <Icon size={14} aria-hidden />
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[7px] bg-ql-brand-soft text-ql-brand transition-colors group-hover:bg-ql-brand group-hover:text-ql-brand-ink">
+        <Icon size={14} aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      <ArrowRight
-        size={13}
-        className="shrink-0 text-ql-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-ql-brand"
-        aria-hidden
+      <ChevronRight
+        size={14}
+        className="shrink-0 text-ql-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-ql-accent"
+        aria-hidden="true"
       />
     </Link>
   );
@@ -1182,21 +1394,21 @@ function QuickAction({
 function AttentionIcon({ tone }: { tone: AttentionTone }) {
   if (tone === 'danger') {
     return (
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-danger-soft text-ql-danger">
-        <AlertTriangle size={15} aria-hidden />
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-ql-danger-soft text-ql-danger">
+        <AlertTriangle size={15} aria-hidden="true" />
       </span>
     );
   }
   if (tone === 'warning') {
     return (
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-warning-soft text-ql-warning">
-        <AlertTriangle size={15} aria-hidden />
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-ql-warning-soft text-ql-warning">
+        <AlertTriangle size={15} aria-hidden="true" />
       </span>
     );
   }
   return (
-    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-ql-control bg-ql-info-soft text-ql-info">
-      <FileText size={15} aria-hidden />
+    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-ql-brand-soft text-ql-brand">
+      <FileText size={15} aria-hidden="true" />
     </span>
   );
 }

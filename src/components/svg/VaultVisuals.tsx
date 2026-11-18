@@ -63,32 +63,32 @@ export function FintuityCrestSvg({
       <title>{title}</title>
       <defs>
         <radialGradient id={`${uid}-aura`} cx="50%" cy="46%" r="55%">
-          <stop offset="0%" stopColor="#00B9A8" stopOpacity="0.34" />
-          <stop offset="62%" stopColor="#082D58" stopOpacity="0.16" />
-          <stop offset="100%" stopColor="#041830" stopOpacity="0" />
+          <stop offset="0%" stopColor="#0FAE9A" stopOpacity="0.34" />
+          <stop offset="62%" stopColor="#0A2B54" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="#071F36" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`${uid}-rim`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#E1F1F8" />
-          <stop offset="34%" stopColor="#4DCFC3" />
-          <stop offset="68%" stopColor="#00B9A8" />
-          <stop offset="100%" stopColor="#007A70" />
+          <stop offset="0%" stopColor="#EAF0F6" />
+          <stop offset="34%" stopColor="#58D8C8" />
+          <stop offset="68%" stopColor="#0FAE9A" />
+          <stop offset="100%" stopColor="#0A8172" />
         </linearGradient>
         <linearGradient id={`${uid}-facet-a`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#0E4A84" />
-          <stop offset="100%" stopColor="#082D58" />
+          <stop offset="0%" stopColor="#163D67" />
+          <stop offset="100%" stopColor="#0A2B54" />
         </linearGradient>
         <linearGradient id={`${uid}-facet-b`} x1="1" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#4DCFC3" stopOpacity="0.72" />
-          <stop offset="100%" stopColor="#06203E" />
+          <stop offset="0%" stopColor="#58D8C8" stopOpacity="0.72" />
+          <stop offset="100%" stopColor="#071F36" />
         </linearGradient>
         <linearGradient id={`${uid}-facet-teal`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#00B9A8" stopOpacity="0.65" />
-          <stop offset="100%" stopColor="#007A70" stopOpacity="0.32" />
+          <stop offset="0%" stopColor="#0FAE9A" stopOpacity="0.65" />
+          <stop offset="100%" stopColor="#0A8172" stopOpacity="0.32" />
         </linearGradient>
         <radialGradient id={`${uid}-door`} cx="38%" cy="32%" r="78%">
-          <stop offset="0%" stopColor="#0E4A84" />
-          <stop offset="58%" stopColor="#082D58" />
-          <stop offset="100%" stopColor="#041830" />
+          <stop offset="0%" stopColor="#163D67" />
+          <stop offset="58%" stopColor="#0A2B54" />
+          <stop offset="100%" stopColor="#071F36" />
         </radialGradient>
         <clipPath id={`${uid}-shield`}>
           <path d="M60 10.5 102.5 33.5V77L60 109.5 17.5 77V33.5Z" />
@@ -100,7 +100,7 @@ export function FintuityCrestSvg({
       {/* Shield outline */}
       <path
         d="M60 4 108 30v52L60 116 12 82V30Z"
-        fill="#041830"
+        fill="#071F36"
         stroke={`url(#${uid}-rim)`}
         strokeWidth="2.6"
         strokeLinejoin="round"
@@ -108,7 +108,7 @@ export function FintuityCrestSvg({
       <path
         d="M60 10.5 102.5 33.5V77L60 109.5 17.5 77V33.5Z"
         fill="none"
-        stroke="#E1F1F8"
+        stroke="#EAF0F6"
         strokeOpacity="0.32"
         strokeWidth="0.9"
       />
@@ -118,41 +118,41 @@ export function FintuityCrestSvg({
         <path d="M17.5 33.5 60 10.5 60 60Z" fill={`url(#${uid}-facet-b)`} />
         <path d="M60 10.5 102.5 33.5 60 60Z" fill={`url(#${uid}-facet-a)`} opacity="0.9" />
         <path d="M102.5 33.5V77L60 60Z" fill={`url(#${uid}-facet-teal)`} />
-        <path d="M102.5 77 60 109.5 60 60Z" fill="#06203E" />
-        <path d="M60 109.5 17.5 77 60 60Z" fill="#082D58" />
+        <path d="M102.5 77 60 109.5 60 60Z" fill="#071F36" />
+        <path d="M60 109.5 17.5 77 60 60Z" fill="#0A2B54" />
         <path d="M17.5 77V33.5L60 60Z" fill={`url(#${uid}-facet-a)`} opacity="0.7" />
-        <path d="M17.5 33.5 60 60 102.5 33.5" fill="none" stroke="#E1F1F8" strokeOpacity="0.22" strokeWidth="0.8" />
-        <path d="M17.5 77 60 60 102.5 77" fill="none" stroke="#E1F1F8" strokeOpacity="0.18" strokeWidth="0.8" />
+        <path d="M17.5 33.5 60 60 102.5 33.5" fill="none" stroke="#EAF0F6" strokeOpacity="0.22" strokeWidth="0.8" />
+        <path d="M17.5 77 60 60 102.5 77" fill="none" stroke="#EAF0F6" strokeOpacity="0.18" strokeWidth="0.8" />
       </g>
 
       {/* Vault door */}
-      <circle cx="60" cy="60" r="31.5" fill="#041830" stroke={`url(#${uid}-rim)`} strokeWidth="1.8" />
+      <circle cx="60" cy="60" r="31.5" fill="#071F36" stroke={`url(#${uid}-rim)`} strokeWidth="1.8" />
       <circle
         cx="60"
         cy="60"
         r="26"
         fill="none"
-        stroke="#4DCFC3"
+        stroke="#58D8C8"
         strokeOpacity="0.4"
         strokeWidth="0.85"
         strokeDasharray="1 3"
       />
-      <g stroke="#00B9A8" strokeWidth="0.9" strokeOpacity="0.75" strokeLinecap="round">
+      <g stroke="#0FAE9A" strokeWidth="0.9" strokeOpacity="0.75" strokeLinecap="round">
         {CREST_SPOKES.map((spoke) => (
           <line key={spoke.key} x1={spoke.x1} y1={spoke.y1} x2={spoke.x2} y2={spoke.y2} />
         ))}
       </g>
-      <g fill="#E1F1F8" fillOpacity="0.85">
+      <g fill="#EAF0F6" fillOpacity="0.85">
         {CREST_RIVETS.map((rivet, index) => (
           <circle key={index} cx={rivet.x} cy={rivet.y} r="1.05" />
         ))}
       </g>
-      <circle cx="60" cy="60" r="13.2" fill={`url(#${uid}-door)`} stroke="#E1F1F8" strokeWidth="1" />
+      <circle cx="60" cy="60" r="13.2" fill={`url(#${uid}-door)`} stroke="#EAF0F6" strokeWidth="1" />
       <circle cx="60" cy="56.8" r="3.6" fill={`url(#${uid}-rim)`} />
       <path d="M57.7 59.4 62.3 59.4 63.5 68.4 56.5 68.4Z" fill={`url(#${uid}-rim)`} />
 
       {/* Crown gem */}
-      <path d="M60 0.6 64.6 7 60 13.4 55.4 7Z" fill={`url(#${uid}-rim)`} stroke="#041830" strokeWidth="0.5" />
+      <path d="M60 0.6 64.6 7 60 13.4 55.4 7Z" fill={`url(#${uid}-rim)`} stroke="#071F36" strokeWidth="0.5" />
     </svg>
   );
 }
@@ -162,10 +162,10 @@ export function FintuityCrestSvg({
 // ---------------------------------------------------------------------------------------------
 
 const JAMDANI_TONES = {
-  ink: '#082D58',
-  emerald: '#007A70',
-  gold: '#00B9A8',
-  white: '#ffffff',
+  ink: '#0A2B54',
+  emerald: '#0A8172',
+  gold: '#0FAE9A',
+  white: '#F3F6F3',
 } as const;
 
 const JAMDANI_PETALS = Array.from({ length: 8 }, (_, index) => index * 45);
@@ -441,10 +441,10 @@ export function ComplianceRingsSvg({
       </text>
       <text
         x={RING_CENTER}
-        y={RING_CENTER + 16}
+        y={RING_CENTER + 17}
         textAnchor="middle"
         fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
-        fontSize="9"
+        fontSize="11"
         fontWeight="600"
         letterSpacing="0.7"
         style={{ fill: 'rgb(var(--ql-ink-muted))' }}
@@ -454,10 +454,10 @@ export function ComplianceRingsSvg({
       {centerHint ? (
         <text
           x={RING_CENTER}
-          y={RING_CENTER + 28}
+          y={RING_CENTER + 31}
           textAnchor="middle"
           fontFamily="Inter, Hind Siliguri, Noto Sans Bengali, system-ui, sans-serif"
-          fontSize="8"
+          fontSize="10"
           style={{ fill: 'rgb(var(--ql-ink-subtle))' }}
         >
           {activeRing ? activeRing.hint ?? '' : centerHint}
@@ -513,7 +513,7 @@ export function CryptographicSealSvg({
 }) {
   const uid = safeId(useId());
   const locked = variant === 'locked';
-  const accent = verified ? '#00B9A8' : '#E11D48';
+  const accent = verified ? '#0FAE9A' : '#D95B4D';
   const caption = locked ? 'PERIOD LOCKED' : verified ? 'SHA-256 VERIFIED' : 'CHAIN REVIEW';
   const ariaLabel = label ?? (locked ? 'Locked accounting period seal' : 'SHA-256 audit chain seal');
 
@@ -530,21 +530,21 @@ export function CryptographicSealSvg({
       <title>{ariaLabel}</title>
       <defs>
         <radialGradient id={`${uid}-field`} cx="42%" cy="34%" r="72%">
-          <stop offset="0%" stopColor="#0E4A84" />
-          <stop offset="52%" stopColor="#082D58" />
-          <stop offset="100%" stopColor="#041830" />
+          <stop offset="0%" stopColor="#163D67" />
+          <stop offset="52%" stopColor="#0A2B54" />
+          <stop offset="100%" stopColor="#071F36" />
         </radialGradient>
         <linearGradient id={`${uid}-rim`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#E1F1F8" />
-          <stop offset="42%" stopColor="#4DCFC3" />
-          <stop offset="72%" stopColor="#00B9A8" />
-          <stop offset="100%" stopColor="#007A70" />
+          <stop offset="0%" stopColor="#EAF0F6" />
+          <stop offset="42%" stopColor="#58D8C8" />
+          <stop offset="72%" stopColor="#0FAE9A" />
+          <stop offset="100%" stopColor="#0A8172" />
         </linearGradient>
       </defs>
 
-      <circle cx="80" cy="80" r="76" fill="#041830" />
+      <circle cx="80" cy="80" r="76" fill="#071F36" />
       <circle cx="80" cy="80" r="75" fill="none" stroke={`url(#${uid}-rim)`} strokeWidth="2.1" />
-      <circle cx="80" cy="80" r="70.5" fill="none" stroke="#E1F1F8" strokeOpacity="0.34" strokeWidth="0.7" />
+      <circle cx="80" cy="80" r="70.5" fill="none" stroke="#EAF0F6" strokeOpacity="0.34" strokeWidth="0.7" />
 
       <g strokeLinecap="round">
         {SEAL_TICKS.map((tick) => (
@@ -554,35 +554,35 @@ export function CryptographicSealSvg({
             y1={tick.y1}
             x2={tick.x2}
             y2={tick.y2}
-            stroke={tick.major ? '#E1F1F8' : '#4DCFC3'}
+            stroke={tick.major ? '#EAF0F6' : '#58D8C8'}
             strokeOpacity={tick.major ? 0.65 : 0.34}
             strokeWidth={tick.major ? 1 : 0.65}
           />
         ))}
       </g>
 
-      <circle cx="80" cy="80" r="58" fill={`url(#${uid}-field)`} stroke="#00B9A8" strokeWidth="0.9" />
+      <circle cx="80" cy="80" r="58" fill={`url(#${uid}-field)`} stroke="#0FAE9A" strokeWidth="0.9" />
       <circle
         cx="80"
         cy="80"
         r="50.5"
         fill="none"
-        stroke="#E1F1F8"
+        stroke="#EAF0F6"
         strokeOpacity="0.26"
         strokeWidth="0.7"
         strokeDasharray="1.6 4"
       />
-      <circle cx="80" cy="80" r="45" fill="none" stroke="#4DCFC3" strokeOpacity="0.22" strokeWidth="0.6" />
+      <circle cx="80" cy="80" r="45" fill="none" stroke="#58D8C8" strokeOpacity="0.22" strokeWidth="0.6" />
 
       <text
         x="80"
         y="44"
         textAnchor="middle"
         fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif"
-        fontSize="8"
+        fontSize="9"
         letterSpacing="1.2"
-        fill="#9CE5DE"
-        fillOpacity="0.9"
+        fill="#A7EBE1"
+        fillOpacity="0.92"
       >
         FINTUITY
       </text>
@@ -595,7 +595,7 @@ export function CryptographicSealSvg({
             width="26"
             height="21"
             rx="3"
-            fill="#041830"
+            fill="#071F36"
             fillOpacity="0.68"
             stroke={`url(#${uid}-rim)`}
             strokeWidth="1.4"
@@ -603,18 +603,18 @@ export function CryptographicSealSvg({
           <path
             d="M73.5 71V65.5a6.5 6.5 0 0 1 13 0V71"
             fill="none"
-            stroke="#E1F1F8"
+            stroke="#EAF0F6"
             strokeWidth="2"
             strokeLinecap="round"
           />
-          <circle cx="80" cy="79.5" r="2.2" fill="#E1F1F8" />
-          <path d="M79 81.5 81 81.5 81.8 87 78.2 87Z" fill="#E1F1F8" />
+          <circle cx="80" cy="79.5" r="2.2" fill="#EAF0F6" />
+          <path d="M79 81.5 81 81.5 81.8 87 78.2 87Z" fill="#EAF0F6" />
         </g>
       ) : (
         <g>
           <path
             d="M80 51 97 58.4v13.8c0 10.2-7.2 18.4-17 22.4-9.8-4-17-12.2-17-22.4V58.4Z"
-            fill="#041830"
+            fill="#071F36"
             fillOpacity="0.68"
             stroke={`url(#${uid}-rim)`}
             strokeWidth="1.4"
@@ -635,9 +635,9 @@ export function CryptographicSealSvg({
         y="126"
         textAnchor="middle"
         fontFamily="Plus Jakarta Sans Variable, Plus Jakarta Sans, Manrope, system-ui, sans-serif"
-        fontSize="8.5"
+        fontSize="9.5"
         letterSpacing="0.8"
-        fill="#E1F1F8"
+        fill="#EAF0F6"
       >
         {caption}
       </text>

@@ -108,7 +108,7 @@ export function TrialBalancePanel({
 
       {error ? <ErrorBanner message={error} /> : null}
       {loading && !trialBalance ? (
-        <div className="ql-card p-5 space-y-3" role="status" aria-label={L('Loading trial balance', 'রেওয়ামিল লোড হচ্ছে')}>
+        <div className="ql-apple-card p-5 space-y-3" role="status" aria-label={L('Loading trial balance', 'রেওয়ামিল লোড হচ্ছে')}>
           <div className="ql-skeleton h-6 w-52" />
           <div className="ql-skeleton h-10 w-full" />
           <div className="ql-skeleton h-10 w-full" />
@@ -162,7 +162,7 @@ export function TrialBalancePanel({
                 ) : (
                   trialBalance.rows.map((row) => (
                     <tr key={row.accountId}>
-                      <td className="font-mono text-ql-ink-muted">{row.accountCode}</td>
+                      <td className="ql-num font-medium text-ql-ink-muted">{row.accountCode}</td>
                       <td>
                         <button type="button" onClick={() => void openDrill(row.accountId)} className="text-left font-medium text-ql-ink hover:text-ql-accent hover:underline">
                           {row.accountNameEn}
@@ -184,15 +184,15 @@ export function TrialBalancePanel({
                   ))
                 )}
               </tbody>
-              <tfoot className="border-t border-ql-border bg-ql-surface-muted">
+              <tfoot className="border-t-2 border-ql-brand bg-ql-brand text-ql-brand-ink">
                 <tr>
-                  <th scope="row" colSpan={2} className="px-3.5 py-2.5 text-right text-[12px] font-semibold text-ql-ink-muted">{L('Totals', 'মোট')}</th>
-                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.openingDebitPoisha))}</td>
-                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.openingCreditPoisha))}</td>
-                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.periodDebitPoisha))}</td>
-                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.periodCreditPoisha))}</td>
-                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.closingDebitPoisha))}</td>
-                  <td className="ql-num px-3.5 py-2.5 text-right font-semibold text-ql-ink">{poishaToBdtString(BigInt(totals.closingCreditPoisha))}</td>
+                  <th scope="row" colSpan={2} className="px-3.5 py-3 text-right text-[12px] font-semibold opacity-90">{L('Totals', 'মোট')}</th>
+                  <td className="ql-num px-3.5 py-3 text-right font-semibold">{poishaToBdtString(BigInt(totals.openingDebitPoisha))}</td>
+                  <td className="ql-num px-3.5 py-3 text-right font-semibold">{poishaToBdtString(BigInt(totals.openingCreditPoisha))}</td>
+                  <td className="ql-num px-3.5 py-3 text-right font-semibold">{poishaToBdtString(BigInt(totals.periodDebitPoisha))}</td>
+                  <td className="ql-num px-3.5 py-3 text-right font-semibold">{poishaToBdtString(BigInt(totals.periodCreditPoisha))}</td>
+                  <td className="ql-num px-3.5 py-3 text-right font-semibold">{poishaToBdtString(BigInt(totals.closingDebitPoisha))}</td>
+                  <td className="ql-num px-3.5 py-3 text-right font-semibold">{poishaToBdtString(BigInt(totals.closingCreditPoisha))}</td>
                   <td />
                 </tr>
               </tfoot>
@@ -205,7 +205,7 @@ export function TrialBalancePanel({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-[16px] font-semibold text-ql-ink">
-                      <span className="font-mono">{drill.account.accountCode}</span> — {drill.account.accountNameEn}
+                      <span className="ql-num">{drill.account.accountCode}</span> — {drill.account.accountNameEn}
                     </h3>
                     <p className="mt-1 text-[12px] text-ql-ink-muted">
                       {L('Opening net', 'উদ্বোধনী নিট')}: <span className="ql-num font-medium text-ql-ink">{poishaToBdtString(BigInt(drill.account.openingNetPoisha))}</span> ·{' '}
@@ -236,9 +236,9 @@ export function TrialBalancePanel({
                   ) : (
                     drill.lines.map((line, index) => (
                       <tr key={`${line.journalId}-${line.lineNo}-${index}`}>
-                        <td>{formatDate(line.postingDate, locale)}</td>
+                        <td className="ql-num">{formatDate(line.postingDate, locale)}</td>
                         <td>
-                          <button type="button" onClick={() => onOpenJournal(line.journalId)} className="font-mono text-ql-accent hover:underline">
+                          <button type="button" onClick={() => onOpenJournal(line.journalId)} className="ql-num font-semibold text-ql-accent hover:underline">
                             {line.journalNumber ?? line.journalId.slice(0, 8)}
                           </button>
                           {line.reversalJournalNumber ? (

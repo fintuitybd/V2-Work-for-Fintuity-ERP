@@ -289,7 +289,9 @@ function StageBadge({ stage, isBn }: { stage: SalesStage; isBn: boolean }) {
   const meta = STAGE_META[stage];
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${meta.tone}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset ${
+        isBn ? '' : 'uppercase tracking-[0.1em]'
+      } ${meta.tone}`}
     >
       {isBn ? meta.labelBn : meta.labelEn}
     </span>
@@ -329,20 +331,20 @@ function StockBadge({
   const onHand = item.qty_on_hand ?? 0;
   if (onHand <= 0) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-ql-danger-soft px-1.5 py-0.5 text-xs font-semibold text-ql-danger ring-1 ring-inset ring-rose-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-danger-soft px-1.5 py-0.5 text-xs font-semibold text-ql-danger ring-1 ring-inset ring-ql-danger/30">
         <CircleAlert size={9} /> {isBn ? 'স্টক নেই' : 'Out of stock'}
       </span>
     );
   }
   if (onHand < quantity) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-amber-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-warning-soft px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-ql-warning/30">
         <Warehouse size={9} /> {isBn ? `${onHand} আছে · ঘাটতি` : `${onHand} on hand · short`}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-emerald-200">
+    <span className="inline-flex items-center gap-1 rounded-full bg-ql-success-soft px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-ql-success/30">
       <Warehouse size={9} /> {isBn ? `${onHand} স্টকে` : `${onHand} in stock`}
     </span>
   );
@@ -427,7 +429,7 @@ function SalesLineEditor({
     <section className="overflow-hidden rounded-2xl border border-ql-border bg-ql-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border/70 bg-ql-surface-muted px-3 py-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ql-ink-muted">
+          <p className={`text-xs font-semibold text-ql-ink-muted ${isBn ? '' : 'uppercase tracking-[0.14em]'}`}>
             {isBn ? 'লাইন আইটেম' : 'Line items'}
           </p>
           <p className="text-xs text-ql-ink-subtle">
@@ -474,12 +476,12 @@ function SalesLineEditor({
               const value = lineValuePoisha(line);
               return (
                 <tr key={line.id} className="align-top">
-                  <td className="pt-3 font-mono text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
+                  <td className="pt-3 ql-num text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
                   <td className="space-y-1 py-2">
                     {readOnly ? (
                       <>
                         <p className="text-xs font-semibold text-ql-ink">{isBn ? line.description_bn : line.description_en}</p>
-                        <p className="font-mono text-xs text-ql-ink-subtle">
+                        <p className="ql-num text-xs text-ql-ink-subtle">
                           {line.sku} · HS {line.hs_code || '—'}
                         </p>
                       </>
@@ -1270,7 +1272,7 @@ export default function W02_SalesMushak63() {
         chips={
           <>
             <span className="ql-badge ql-badge-success">
-              <Hash size={12} /> {L('Next serial', 'পরবর্তী সিরিয়াল')} <span className="font-mono">{nextSerial}</span>
+              <Hash size={12} /> {L('Next serial', 'পরবর্তী সিরিয়াল')} <span className="ql-num">{nextSerial}</span>
             </span>
             <span className="ql-badge ql-badge-warn">
               <BadgeCheck size={12} /> {L('Gap-free sequence', 'ফাঁকহীন ক্রম')}
@@ -1344,7 +1346,7 @@ export default function W02_SalesMushak63() {
                 >
                   <span className={`text-xs font-semibold ${active ? 'text-ql-brand-ink' : 'text-ql-ink-muted'}`}>{isBn ? tab.labelBn : tab.labelEn}</span>
                   <span
-                    className={`rounded-full px-1.5 py-0.5 font-mono text-xs font-semibold ${
+                    className={`rounded-full px-1.5 py-0.5 ql-num text-xs font-semibold ${
                       active ? 'bg-ql-brand-ink/15 text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-muted'
                     }`}
                   >
@@ -1466,14 +1468,14 @@ export default function W02_SalesMushak63() {
                                       ? L('Delivery challan', 'ডেলিভারি চালান')
                                       : L('Tax invoice', 'কর চালান')}
                             </p>
-                            <p className="mt-0.5 font-mono text-xs text-ql-brand">{doc.mushak_serial ?? '—'}</p>
+                            <p className="mt-0.5 ql-num text-xs text-ql-brand">{doc.mushak_serial ?? '—'}</p>
                           </div>
                         </div>
                       </td>
                       <td className="whitespace-nowrap text-xs">{formatDate(doc.doc_date, locale)}</td>
                       <td>
                         <p className="text-xs font-medium text-ql-ink">{doc.party_name_en}</p>
-                        <p className={`font-mono text-xs ${doc.party_bin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
+                        <p className={`ql-num text-xs ${doc.party_bin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
                           {doc.party_bin ?? L('No BIN', 'বিআইএন নেই')}
                         </p>
                       </td>
@@ -1487,11 +1489,11 @@ export default function W02_SalesMushak63() {
                             <Boxes size={9} /> {L('Service', 'সেবা')}
                           </span>
                         ) : shortLines.length > 0 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-amber-200">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-ql-warning-soft px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-ql-warning/30">
                             <ShieldAlert size={9} /> {shortLines.length} {L('short line(s)', 'ঘাটতি লাইন')}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-emerald-200">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-ql-success-soft px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-ql-success/30">
                             <Warehouse size={9} /> {minOnHand ?? 0} {L('on hand', 'স্টকে')}
                           </span>
                         )}
@@ -1753,7 +1755,7 @@ export default function W02_SalesMushak63() {
                             </select>
                           </Field>
                           <Field label={L('Vehicle no.', 'যানবাহন নং')}>
-                            <input className="ql-input !py-1.5 font-mono text-xs" value={vehicleNo} onChange={(event) => setVehicleNo(event.target.value)} />
+                            <input className="ql-input !py-1.5 ql-num text-xs" value={vehicleNo} onChange={(event) => setVehicleNo(event.target.value)} />
                           </Field>
                           <Field label={L('Destination', 'গন্তব্য')}>
                             <input className="ql-input !py-1.5 text-xs" value={destination} onChange={(event) => setDestination(event.target.value)} />
@@ -1803,7 +1805,7 @@ export default function W02_SalesMushak63() {
                             <div className="min-w-0">
                               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ql-ink-subtle">{L('Counterparty', 'প্রতিপক্ষ')}</p>
                               <p className="mt-0.5 truncate text-[13px] font-semibold text-ql-ink">{activeDoc.party_name_en}</p>
-                              <p className="font-mono text-xs text-ql-ink-subtle">
+                              <p className="ql-num text-xs text-ql-ink-subtle">
                                 {L('BIN', 'বিআইএন')} {activeDoc.party_bin ?? '—'} · {L('e-TIN', 'ই-টিআইএন')} {activeDoc.party_tin ?? '—'}
                               </p>
                             </div>
@@ -1833,7 +1835,7 @@ export default function W02_SalesMushak63() {
                             {activeDoc.vehicle_no || activeDoc.destination ? (
                               <div className="flex justify-between gap-2 sm:col-span-2">
                                 <dt className="text-ql-ink-subtle">{L('Logistics', 'লজিস্টিকস')}</dt>
-                                <dd className="max-w-[70%] truncate text-right font-mono text-xs text-ql-ink-muted">
+                                <dd className="max-w-[70%] truncate text-right ql-num text-xs text-ql-ink-muted">
                                   {activeDoc.vehicle_no ?? '—'} · {activeDoc.destination ?? '—'}
                                 </dd>
                               </div>
@@ -1897,8 +1899,8 @@ export default function W02_SalesMushak63() {
                         ) : null}
 
                         {activeStage === 'SETTLED' && activeDoc ? (
-                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-                            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                          <div className="rounded-xl border border-ql-success/30 bg-ql-success-soft px-3 py-2.5">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-success">
                               <CircleCheck size={13} /> {L('Receivable cleared', 'প্রাপ্য নিষ্পত্তি হয়েছে')}
                             </p>
                             <p className="mt-0.5 text-xs text-ql-success">
@@ -1956,7 +1958,7 @@ export default function W02_SalesMushak63() {
                           <span className="font-money font-semibold text-ql-ink">{money(activeCogs)}</span>
                         </span>
                         <span className="text-ql-ink-subtle">
-                          {L('Preview serial', 'প্রাকদর্শন সিরিয়াল')} <span className="font-mono text-ql-brand">{nextSerial}</span>
+                          {L('Preview serial', 'প্রাকদর্শন সিরিয়াল')} <span className="ql-num text-ql-brand">{nextSerial}</span>
                         </span>
                       </div>
                     )}
@@ -2034,7 +2036,7 @@ export default function W02_SalesMushak63() {
                               </p>
                               <div className="mt-1 space-y-0.5">
                                 {group.lines.map((line) => (
-                                  <div key={`${group.id}-${line.line_no}`} className="flex items-baseline justify-between gap-2 rounded bg-ql-surface-muted px-1.5 py-1 font-mono text-xs">
+                                  <div key={`${group.id}-${line.line_no}`} className="flex items-baseline justify-between gap-2 rounded bg-ql-surface-muted px-1.5 py-1 ql-num text-xs">
                                     <span className="truncate text-ql-ink-muted">
                                       {line.account_code} {line.account_name_en}
                                     </span>

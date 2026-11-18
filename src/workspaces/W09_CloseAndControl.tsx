@@ -356,7 +356,7 @@ export default function W09_CloseAndControl() {
             <div className="flex items-center gap-2">
               <CryptographicSealSvg size={54} variant={locked ? 'locked' : 'audit'} verified={vault.auditChain.valid} />
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-subtle">{L('Period status', 'সময়কাল অবস্থা')}</p>
+                <p className={`text-xs font-semibold text-ql-ink-subtle ${isBn ? '' : 'uppercase tracking-[0.12em]'}`}>{L('Period status', 'সময়কাল অবস্থা')}</p>
                 <p className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-ql-border bg-ql-surface-muted px-2.5 py-1 text-xs font-semibold text-ql-ink-muted">
                   {locked ? <Lock size={12} /> : <LockOpen size={12} />}
                   {periodStatus}
@@ -373,7 +373,7 @@ export default function W09_CloseAndControl() {
           </div>
         </div>
 
-        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="ql-terra-stat-grid rounded-none border-x-0 border-b-0 sm:grid-cols-2 xl:grid-cols-5">
           {[
             { label: L('Control difference', 'নিয়ন্ত্রণ পার্থক্য'), value: money(reconciliation.total_difference_poisha, { sign: true }), bad: reconciliation.total_difference_poisha !== 0n },
             { label: L('Suspense balance', 'সাসপেন্স ব্যালেন্স'), value: money(reconciliation.suspense_balance_poisha), bad: reconciliation.suspense_balance_poisha !== 0n },
@@ -381,7 +381,7 @@ export default function W09_CloseAndControl() {
             { label: L('Wizard progress', 'উইজার্ড অগ্রগতি'), value: `${passedCount} / ${steps.length}`, bad: !ready },
             { label: L('Period status', 'সময়কাল অবস্থা'), value: periodStatus, bad: locked },
           ].map((tile) => (
-            <div key={tile.label} className="rounded-xl bg-ql-surface-muted px-3 py-2.5">
+            <div key={tile.label} className="bg-ql-surface-muted/60 px-4 py-3">
               <p className="text-xs font-semibold text-ql-ink-muted">{tile.label}</p>
               <p className={`font-money mt-1 text-sm font-semibold ${tile.bad ? 'text-ql-danger' : 'text-ql-brand'}`}>{tile.value}</p>
             </div>
@@ -393,7 +393,10 @@ export default function W09_CloseAndControl() {
       <section className="ql-card overflow-hidden">
         <div className="ql-card-header">
           <div>
-            <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Scale size={12} /> {L('Control matrix', 'নিয়ন্ত্রণ ম্যাট্রিক্স')}</p>
+            <p className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <Scale size={12} /> {L('Control matrix', 'নিয়ন্ত্রণ ম্যাট্রিক্স')}
+            </p>
             <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Subledger-to-GL reconciliation', 'সাবলেজার-থেকে-জিএল মিলন')}</h2>
             <p className="ql-hint mt-1">{L('GL side is derived from journals; the subledger side from documents, registers and challans.', 'জিএল দিক জার্নাল থেকে, সাবলেজার দিক নথি, রেজিস্টার ও চালান থেকে।')}</p>
           </div>
@@ -422,7 +425,7 @@ export default function W09_CloseAndControl() {
                     </span>
                     <div>
                       <p className="text-xs font-semibold text-ql-ink">{isBn ? row.label_bn : row.label_en}</p>
-                      <p className="font-mono text-xs text-ql-ink-subtle">{row.account_codes.join(' · ')}</p>
+                      <p className="ql-num text-xs text-ql-ink-subtle">{row.account_codes.join(' · ')}</p>
                     </div>
                   </div>
                   <span className={`ql-badge ${row.reconciled ? 'ql-badge-success' : 'ql-badge-danger'} !px-1.5 !py-0 text-xs`}>
@@ -473,10 +476,10 @@ export default function W09_CloseAndControl() {
                     <tr className={open ? 'bg-ql-brand-soft/60' : ''}>
                       <td>
                         <div className="flex items-center gap-2">
-                          <span className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${KEY_TONE[row.key]}`}>{row.key}</span>
+                          <span className={`rounded px-1.5 py-0.5 ql-num text-xs font-semibold ${KEY_TONE[row.key]}`}>{row.key}</span>
                           <span className="text-xs font-medium text-ql-ink">{isBn ? row.label_bn : row.label_en}</span>
                         </div>
-                        <p className="mt-0.5 font-mono text-xs text-ql-ink-subtle">{row.account_codes.join(' · ')}</p>
+                        <p className="mt-0.5 ql-num text-xs text-ql-ink-subtle">{row.account_codes.join(' · ')}</p>
                       </td>
                       <td className="font-money text-right text-xs text-ql-ink">{money(row.gl_balance_poisha)}</td>
                       <td className="font-money text-right text-xs text-ql-ink-muted">{money(row.subledger_balance_poisha)}</td>
@@ -581,7 +584,7 @@ export default function W09_CloseAndControl() {
               <tbody>
                 {reconciliation.suspense_items.map((item) => (
                   <tr key={item.id}>
-                    <td className="font-mono text-xs font-semibold text-ql-brand">{item.journal_number}</td>
+                    <td className="ql-num text-xs font-semibold text-ql-brand">{item.journal_number}</td>
                     <td className="text-xs text-ql-ink-muted">{formatDate(item.date, locale)}</td>
                     <td className="max-w-[280px] truncate text-xs text-ql-ink" title={isBn ? item.description_bn : item.description_en}>
                       {isBn ? item.description_bn : item.description_en}
@@ -649,7 +652,7 @@ export default function W09_CloseAndControl() {
                     className={`flex w-full items-start gap-3 px-5 py-2.5 text-left transition ${selected ? 'bg-ql-brand-soft' : 'hover:bg-ql-surface-muted'}`}
                   >
                     <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
-                      status === 'PASSED' ? 'bg-ql-brand text-ql-brand-ink' : status === 'WARNING' ? 'bg-rose-100 text-ql-danger' : 'bg-ql-surface-muted text-ql-ink-muted'
+                      status === 'PASSED' ? 'bg-ql-brand text-ql-brand-ink' : status === 'WARNING' ? 'bg-ql-danger-soft text-ql-danger' : 'bg-ql-surface-muted text-ql-ink-muted'
                     }`}>
                       {status === 'PASSED' ? <CheckCircle2 size={13} /> : status === 'WARNING' ? <CircleAlert size={13} /> : step.id}
                     </span>
@@ -669,7 +672,7 @@ export default function W09_CloseAndControl() {
           </ol>
 
           <div className="px-5 py-4">
-            <p className="font-mono text-xs font-semibold uppercase tracking-wide text-ql-brand">
+            <p className="ql-num text-xs font-semibold uppercase tracking-wide text-ql-brand">
               {L('Step', 'ধাপ')} {active.id} / {steps.length}
             </p>
             <h3 className="mt-1 text-sm font-semibold text-ql-ink">{isBn ? active.title_bn : active.title_en}</h3>
@@ -757,7 +760,7 @@ export default function W09_CloseAndControl() {
               ? L(`${verification.checkedCount} journals re-hashed, chain intact`, `${verification.checkedCount} জার্নাল পুনঃহ্যাশ, চেইন অটুট`)
               : L(`Broken link at ${verification.brokenAtId ?? 'unknown'}`, `${verification.brokenAtId ?? 'অজানা'} স্থানে ভাঙা লিংক`)}
           </p>
-          <span className="ml-auto font-mono text-xs text-ql-ink-muted">
+          <span className="ml-auto ql-num text-xs text-ql-ink-muted">
             genesis {shortHash(GENESIS_AUDIT_HASH, 8)} → head {shortHash(vault.journals[vault.journals.length - 1]?.audit_hash ?? GENESIS_AUDIT_HASH, 12)}
           </span>
         </div>
@@ -781,12 +784,12 @@ export default function W09_CloseAndControl() {
                 return (
                   <tr key={journal.id}>
                     <td>
-                      <p className="font-mono text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
+                      <p className="ql-num text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
                       <p className="text-xs text-ql-ink-subtle">{journal.book_type.replace(/_/g, ' ')}</p>
                     </td>
                     <td className="text-xs text-ql-ink-muted">{formatDate(journal.posting_date, locale)}</td>
-                    <td className="font-mono text-xs text-ql-ink-muted">{shortHash(journal.prev_audit_hash)}</td>
-                    <td className="font-mono text-xs text-ql-brand">{shortHash(journal.audit_hash)}</td>
+                    <td className="ql-num text-xs text-ql-ink-muted">{shortHash(journal.prev_audit_hash)}</td>
+                    <td className="ql-num text-xs text-ql-brand">{shortHash(journal.audit_hash)}</td>
                     <td>
                       <span className={`ql-badge ${digestOk ? 'ql-badge-success' : 'ql-badge-danger'}`}>
                         {digestOk ? <CheckCircle2 size={10} /> : <XCircle size={10} />}

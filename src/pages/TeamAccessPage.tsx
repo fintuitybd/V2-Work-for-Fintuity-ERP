@@ -216,6 +216,7 @@ export default function TeamAccessPage() {
   return (
     <div className="space-y-5">
       <PageHeader
+        eyebrow={L('Access Governance', 'প্রবেশাধিকার ও নিরাপত্তা')}
         title={L('Team & access', 'টিম ও প্রবেশাধিকার')}
         description={L(
           'Invite teammates to this organisation, assign a role, and limit access to specific companies.',

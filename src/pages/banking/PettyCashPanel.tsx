@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Banknote, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Banknote, Coins, Plus, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { bankingApi, type PettyCashFund, type PettyCashVoucher } from '../../banking/api';
@@ -9,7 +9,7 @@ import { AccountCombobox } from '../../components/ui/AccountCombobox';
 import { SheetAutoChip, SpreadsheetGrid } from '../../components/ui/SpreadsheetGrid';
 import { normalizeNumericPaste, suggestCodingFromDescription } from '../../core/automation/entryAutomation';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
-import { formatDate } from './bankingUi';
+import { formatDate, StatCard } from './bankingUi';
 
 export function PettyCashPanel({
   companyId,
@@ -28,7 +28,7 @@ export function PettyCashPanel({
   refreshKey: number;
   onChanged: () => void;
 }) {
-  const { locale } = usePreferences();
+  const { locale, money } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [funds, setFunds] = useState<PettyCashFund[]>([]);
   const [vouchers, setVouchers] = useState<PettyCashVoucher[]>([]);
@@ -168,10 +168,61 @@ export function PettyCashPanel({
     }
   };
 
+  const summary = useMemo(() => {
+    let totalImprestPoisha = 0n;
+    let totalFloatPoisha = 0n;
+    let totalDeficitPoisha = 0n;
+    for (const f of funds) {
+      totalImprestPoisha += BigInt(f.imprestLimitPoisha);
+      totalFloatPoisha += BigInt(f.currentBalancePoisha);
+      totalDeficitPoisha += BigInt(f.replenishmentNeededPoisha);
+    }
+    let totalVouchersPoisha = 0n;
+    for (const v of vouchers) {
+      totalVouchersPoisha += BigInt(v.amountPoisha);
+    }
+    return {
+      totalImprestPoisha,
+      totalFloatPoisha,
+      totalDeficitPoisha,
+      totalVouchersPoisha,
+    };
+  }, [funds, vouchers]);
+
   return (
     <div className="space-y-4">
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
+
+      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label={L('Total imprest limit', 'মোট ইমপ্রেস্ট সীমা')}
+          value={money(summary.totalImprestPoisha)}
+          hint={L(`${funds.length} active custodian fund(s)`, `${funds.length}টি সক্রিয় তহবিল`)}
+          icon={<Coins size={17} />}
+        />
+        <StatCard
+          label={L('Current available float', 'বর্তমান উপলব্ধ ফ্লোট')}
+          value={money(summary.totalFloatPoisha)}
+          hint={L('Cash on hand across funds', 'সকল তহবিলে নগদ স্থিতি')}
+          tone="positive"
+          icon={<Wallet size={17} />}
+        />
+        <StatCard
+          label={L('Replenishment deficit', 'পূরণযোগ্য ঘাটতি')}
+          value={money(summary.totalDeficitPoisha)}
+          hint={L('Top-up needed to restore imprest', 'ইমপ্রেস্ট পূরণে প্রয়োজনীয় অর্থ')}
+          tone={summary.totalDeficitPoisha > 0n ? 'warning' : 'neutral'}
+          icon={<RefreshCw size={17} />}
+        />
+        <StatCard
+          label={L('Disbursed vouchers', 'পোস্টকৃত ভাউচার')}
+          value={money(summary.totalVouchersPoisha)}
+          hint={L(`${vouchers.length} posted voucher(s)`, `${vouchers.length}টি পোস্টকৃত ভাউচার`)}
+          tone="accent"
+          icon={<Banknote size={17} />}
+        />
+      </div>
 
       <div className="space-y-4">
         {canPost && funds.length > 0 ? (
@@ -401,7 +452,7 @@ export function PettyCashPanel({
         ) : null}
       </div>
 
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h3 className="text-base font-semibold text-ql-ink">
@@ -443,8 +494,8 @@ export function PettyCashPanel({
                 {funds.map((fund) => (
                   <tr key={fund.id}>
                     <td className="font-semibold text-ql-ink">{fund.nameEn}</td>
-                    <td className="text-ql-ink-secondary">{fund.custodianName}</td>
-                    <td className="font-mono text-ql-ink-secondary">{fund.glAccountCode} · {fund.glAccountName}</td>
+                    <td className="text-ql-ink-muted">{fund.custodianName}</td>
+                    <td className="ql-num text-ql-ink-muted">{fund.glAccountCode} · {fund.glAccountName}</td>
                     <td className="ql-num text-right">{fund.imprestLimitBdt}</td>
                     <td className="ql-num text-right">{fund.maxVoucherBdt}</td>
                     <td className="ql-num text-right font-semibold text-ql-success">
@@ -476,7 +527,7 @@ export function PettyCashPanel({
       </section>
 
       {vouchers.length > 0 ? (
-        <section className="ql-card overflow-hidden">
+        <section className="ql-apple-card overflow-hidden">
           <div className="ql-card-header">
             <div>
               <h3 className="text-base font-semibold text-ql-ink">
@@ -503,17 +554,17 @@ export function PettyCashPanel({
               <tbody>
                 {vouchers.map((v) => (
                   <tr key={v.id}>
-                    <td className="font-mono font-semibold text-ql-ink">{v.voucherNo}</td>
-                    <td className="ql-num text-ql-ink-secondary">{formatDate(v.voucherDate)}</td>
-                    <td className="text-ql-ink-secondary">{v.fundName}</td>
-                    <td className="text-ql-ink-secondary">
+                    <td className="ql-num font-semibold text-ql-ink">{v.voucherNo}</td>
+                    <td className="ql-num text-ql-ink-muted">{formatDate(v.voucherDate)}</td>
+                    <td className="text-ql-ink-muted">{v.fundName}</td>
+                    <td className="text-ql-ink-muted">
                       <span className="font-medium text-ql-ink">{v.payeeName}</span> — {v.descriptionEn}
                     </td>
-                    <td className="font-mono text-ql-ink-secondary">{v.expenseAccountCode} · {v.expenseAccountName}</td>
+                    <td className="ql-num text-ql-ink-muted">{v.expenseAccountCode} · {v.expenseAccountName}</td>
                     <td className="ql-num text-right font-semibold text-ql-ink">
                       {v.amountBdt}
                     </td>
-                    <td className="font-mono text-ql-ink-muted">{v.journalNumber ?? v.journalId.slice(0, 8)}</td>
+                    <td className="ql-num text-ql-ink-muted">{v.journalNumber ?? v.journalId.slice(0, 8)}</td>
                   </tr>
                 ))}
               </tbody>

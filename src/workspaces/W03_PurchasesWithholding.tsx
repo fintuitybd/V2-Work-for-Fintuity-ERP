@@ -300,7 +300,11 @@ function entryMatchOk(entry: PurchaseEntry): boolean {
 function StageBadge({ stage, isBn }: { stage: PurchaseStage; isBn: boolean }) {
   const meta = STAGE_META[stage];
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-[0.1em] ring-1 ring-inset ${meta.tone}`}>
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset ${
+        isBn ? '' : 'uppercase tracking-[0.1em]'
+      } ${meta.tone}`}
+    >
       {isBn ? meta.labelBn : meta.labelEn}
     </span>
   );
@@ -331,20 +335,20 @@ function StockBadge({ item, quantity, isBn }: { item: SeedItem | undefined; quan
   const onHand = item.qty_on_hand ?? 0;
   if (onHand <= 0) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-ql-danger-soft px-1.5 py-0.5 text-xs font-semibold text-ql-danger ring-1 ring-inset ring-rose-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-danger-soft px-1.5 py-0.5 text-xs font-semibold text-ql-danger ring-1 ring-inset ring-ql-danger/30">
         <CircleAlert size={9} /> {isBn ? 'স্টক নেই' : 'Out of stock'}
       </span>
     );
   }
   if (onHand < quantity) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-amber-200">
+      <span className="inline-flex items-center gap-1 rounded-full bg-ql-warning-soft px-1.5 py-0.5 text-xs font-semibold text-ql-warning ring-1 ring-inset ring-ql-warning/30">
         <Warehouse size={9} /> {isBn ? `${onHand} স্টকে` : `${onHand} on hand`}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-emerald-200">
+    <span className="inline-flex items-center gap-1 rounded-full bg-ql-success-soft px-1.5 py-0.5 text-xs font-semibold text-ql-success ring-1 ring-inset ring-ql-success/30">
       <Warehouse size={9} /> {isBn ? `${onHand} স্টকে` : `${onHand} in stock`}
     </span>
   );
@@ -396,9 +400,10 @@ function Metric({
 }
 
 function MatchPill({ stage, ok, isBn }: { stage: PurchaseStage; ok: boolean; isBn: boolean }) {
+  const upper = isBn ? '' : 'uppercase tracking-[0.08em]';
   if (stage === 'PURCHASE_ORDER') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-ql-surface-muted px-1.5 py-0.5 text-xs font-bold uppercase tracking-[0.08em] text-ql-ink-muted">
+      <span className={`inline-flex items-center gap-1 rounded-full bg-ql-surface-muted px-1.5 py-0.5 text-xs font-bold text-ql-ink-muted ${upper}`}>
         <FileText size={9} /> {isBn ? 'পিও ইস্যু' : 'PO issued'}
       </span>
     );
@@ -406,7 +411,7 @@ function MatchPill({ stage, ok, isBn }: { stage: PurchaseStage; ok: boolean; isB
   if (stage === 'GRN_RECEIVED') {
     return (
       <span
-        className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${
+        className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-bold ring-1 ring-inset ${upper} ${
           ok ? 'bg-ql-success-soft text-ql-success ring-ql-success/25' : 'bg-ql-warning-soft text-ql-warning ring-ql-warning/25'
         }`}
       >
@@ -416,7 +421,7 @@ function MatchPill({ stage, ok, isBn }: { stage: PurchaseStage; ok: boolean; isB
   }
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-bold uppercase tracking-[0.08em] ring-1 ring-inset ${
+      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-bold ring-1 ring-inset ${upper} ${
         ok ? 'bg-ql-success-soft text-ql-success ring-ql-success/25' : 'bg-ql-danger-soft text-ql-danger ring-ql-danger/25'
       }`}
     >
@@ -512,12 +517,12 @@ function PurchaseLineEditor({
               const priceDelta = poPrice !== undefined && billPrice > poPrice ? billPrice - poPrice : 0n;
               return (
                 <tr key={line.id} className="align-top">
-                  <td className="pt-3 font-mono text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
+                  <td className="pt-3 ql-num text-xs text-ql-ink-subtle">{String(index + 1).padStart(2, '0')}</td>
                   <td className="space-y-1 py-2">
                     {readOnly ? (
                       <>
                         <p className="text-xs font-semibold text-ql-ink">{isBn ? line.description_bn : line.description_en}</p>
-                        <p className="font-mono text-xs text-ql-ink-subtle">
+                        <p className="ql-num text-xs text-ql-ink-subtle">
                           {line.sku} · HS {line.hs_code || '—'}
                         </p>
                       </>
@@ -1565,7 +1570,7 @@ export default function W03_PurchasesWithholding() {
         }
       />
 
-      <div className="mx-1 mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-100">
+      <div className="mx-1 mb-3 rounded-xl border border-ql-border bg-ql-sand px-4 py-3 text-xs leading-relaxed text-ql-ink">
         <p className="font-semibold">
           {L('Synthetic demo only — this screen is not the server-backed purchase ledger.', 'শুধুমাত্র সিন্থেটিক ডেমো — এই স্ক্রিনটি সার্ভার-ভিত্তিক ক্রয় লেজার নয়।')}
         </p>
@@ -1616,7 +1621,7 @@ export default function W03_PurchasesWithholding() {
                   }`}
                 >
                   <span className={`text-xs font-semibold ${active ? 'text-ql-brand-ink' : 'text-ql-ink-muted'}`}>{isBn ? tab.labelBn : tab.labelEn}</span>
-                  <span className={`rounded-full px-1.5 py-0.5 font-mono text-xs font-semibold ${active ? 'bg-ql-brand-ink/15 text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
+                  <span className={`rounded-full px-1.5 py-0.5 ql-num text-xs font-semibold ${active ? 'bg-ql-brand-ink/15 text-ql-brand-ink' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
                     {count}
                   </span>
                 </button>
@@ -1728,20 +1733,20 @@ export default function W03_PurchasesWithholding() {
                               {doc.reverse_charge ? ` · ${L('RC', 'আরসি')}` : ''}
                               {doc.payment_method === 'CASH' ? ` · ${L('CASH', 'নগদ')}` : ''}
                             </p>
-                            <p className="mt-0.5 font-mono text-xs text-ql-brand">{doc.mushak_serial ?? '—'}</p>
+                            <p className="mt-0.5 ql-num text-xs text-ql-brand">{doc.mushak_serial ?? '—'}</p>
                           </div>
                         </div>
                       </td>
                       <td className="whitespace-nowrap text-xs">{formatDate(doc.doc_date, locale)}</td>
                       <td>
                         <p className="text-xs font-medium text-ql-ink">{doc.party_name_en}</p>
-                        <p className={`font-mono text-xs ${doc.party_tin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
+                        <p className={`ql-num text-xs ${doc.party_tin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
                           {doc.party_tin ? `${L('TIN', 'টিআইএন')} ${doc.party_tin}` : L('Missing TIN — TDS +50%', 'টিআইএন নেই — টিডিএস +৫০%')}
                         </p>
                       </td>
                       <td>
                         <MatchPill stage={entry.stage} ok={matchOk} isBn={isBn} />
-                        <p className="mt-0.5 font-mono text-xs text-ql-ink-subtle">
+                        <p className="mt-0.5 ql-num text-xs text-ql-ink-subtle">
                           {entry.stage === 'BILL_POSTED' || entry.stage === 'SETTLED'
                             ? `${entry.poQty}/${entry.grnQty}/${entry.doc.lines.reduce((total, line) => total + line.quantity, 0)}`
                             : `${entry.poQty}/${entry.grnQty || '—'}`}
@@ -2024,7 +2029,7 @@ export default function W03_PurchasesWithholding() {
                             </select>
                           </Field>
                           <Field label={L('Vehicle no.', 'যানবাহন নং')}>
-                            <input className="ql-input !py-1.5 font-mono text-xs" value={vehicleNo} onChange={(event) => setVehicleNo(event.target.value)} />
+                            <input className="ql-input !py-1.5 ql-num text-xs" value={vehicleNo} onChange={(event) => setVehicleNo(event.target.value)} />
                           </Field>
                           <Field label={L('Destination', 'গন্তব্য')}>
                             <input className="ql-input !py-1.5 text-xs" value={destination} onChange={(event) => setDestination(event.target.value)} />
@@ -2040,11 +2045,11 @@ export default function W03_PurchasesWithholding() {
                             role="switch"
                             aria-checked={missingTin}
                             onClick={() => setMissingTin((value) => !value)}
-                            className={`rounded-xl border px-3 py-2 text-left transition ${missingTin ? 'border-rose-300 bg-ql-danger-soft' : 'border-ql-border bg-ql-surface hover:border-ql-border-strong'}`}
+                            className={`rounded-xl border px-3 py-2 text-left transition ${missingTin ? 'border-ql-danger/40 bg-ql-danger-soft' : 'border-ql-border bg-ql-surface hover:border-ql-border-strong'}`}
                           >
                             <span className="flex items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-ql-ink">{L('Missing e-TIN · +50% TDS', 'ই-টিআইএন নেই · +৫০% টিডিএস')}</span>
-                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${missingTin ? 'bg-ql-danger-soft0' : 'bg-ql-border-strong'}`}>
+                              <span className={`relative h-4 w-8 shrink-0 rounded-full ${missingTin ? 'bg-ql-danger' : 'bg-ql-border-strong'}`}>
                                 <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-ql-surface shadow-sm transition-all ${missingTin ? 'left-[18px]' : 'left-0.5'}`} />
                               </span>
                             </span>
@@ -2119,7 +2124,7 @@ export default function W03_PurchasesWithholding() {
                             <div className="min-w-0">
                               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ql-ink-subtle">{L('Supplier', 'সরবরাহকারী')}</p>
                               <p className="mt-0.5 truncate text-[13px] font-semibold text-ql-ink">{activeDoc.party_name_en}</p>
-                              <p className={`font-mono text-xs ${activeDoc.party_tin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
+                              <p className={`ql-num text-xs ${activeDoc.party_tin ? 'text-ql-ink-subtle' : 'font-semibold text-ql-danger'}`}>
                                 {L('BIN', 'বিআইএন')} {activeDoc.party_bin ?? '—'} · {L('e-TIN', 'ই-টিআইএন')} {activeDoc.party_tin ?? L('missing', 'নেই')}
                               </p>
                             </div>
@@ -2238,8 +2243,8 @@ export default function W03_PurchasesWithholding() {
                         ) : null}
 
                         {activeStage === 'SETTLED' && activeDoc ? (
-                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-                            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                          <div className="rounded-xl border border-ql-success/30 bg-ql-success-soft px-3 py-2.5">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-success">
                               <CircleCheck size={13} /> {L('Supplier paid, VDS/TDS withheld', 'সরবরাহকারী পরিশোধিত, ভিডিএস/টিডিএস কর্তিত')}
                             </p>
                             <p className="mt-0.5 text-xs text-ql-success">
@@ -2333,7 +2338,7 @@ export default function W03_PurchasesWithholding() {
                               {check.ok ? <CircleCheck size={11} className="mt-0.5 shrink-0 text-ql-success" /> : <CircleAlert size={11} className="mt-0.5 shrink-0 text-ql-danger" />}
                               <span className={check.ok ? 'text-ql-ink-muted' : 'font-semibold text-ql-danger'}>{check.label}</span>
                             </span>
-                            <span className="shrink-0 font-mono text-xs text-ql-ink-subtle">{check.detail}</span>
+                            <span className="shrink-0 ql-num text-xs text-ql-ink-subtle">{check.detail}</span>
                           </li>
                         ))}
                       </ul>
@@ -2429,7 +2434,7 @@ export default function W03_PurchasesWithholding() {
                               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ql-ink-subtle">{isBn ? group.title_bn : group.title_en}</p>
                               <div className="mt-1 space-y-0.5">
                                 {group.lines.map((line) => (
-                                  <div key={`${group.id}-${line.line_no}`} className="flex items-baseline justify-between gap-2 rounded bg-ql-surface-muted px-1.5 py-1 font-mono text-xs">
+                                  <div key={`${group.id}-${line.line_no}`} className="flex items-baseline justify-between gap-2 rounded bg-ql-surface-muted px-1.5 py-1 ql-num text-xs">
                                     <span className="truncate text-ql-ink-muted">
                                       {line.account_code} {line.account_name_en}
                                     </span>

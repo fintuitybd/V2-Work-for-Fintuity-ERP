@@ -29,8 +29,8 @@ export function GuidedBannerCard({
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1.5">
-          <p className="inline-flex items-center gap-2 text-[12px] font-semibold tracking-tight text-ql-accent">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-ql-accent" aria-hidden="true" />
+          <p className="ql-terra-eyebrow">
+            <span className="ql-terra-diamond" aria-hidden="true" />
             <span>{kicker}</span>
           </p>
           <h3 className="text-[16px] font-bold tracking-[-0.025em] text-ql-ink">{title}</h3>

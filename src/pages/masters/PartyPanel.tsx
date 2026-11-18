@@ -955,7 +955,7 @@ export function PartyPanel({ initialSearch = '' }: { initialSearch?: string }) {
                   <tr><td colSpan={5} className="px-2 py-4 text-center text-[12px] text-ql-ink-muted">{L('No opening items.', 'কোনো উদ্বোধনী আইটেম নেই।')}</td></tr>
                 ) : openingItems.map((item) => (
                   <tr key={item.id}>
-                    <td><span className="font-mono text-[12px] text-ql-ink">{item.documentNo}</span><br /><span className="text-[12px] text-ql-ink-muted">{L(...OPENING_TYPE_LABELS[item.documentType])}</span></td>
+                    <td><span className="ql-num text-[12px] font-medium text-ql-ink">{item.documentNo}</span><br /><span className="text-[12px] text-ql-ink-muted">{L(...OPENING_TYPE_LABELS[item.documentType])}</span></td>
                     <td className="ql-num text-[12px] text-ql-ink-muted">{item.dueDate}</td>
                     <td className="text-right ql-num text-[12px] text-ql-ink">{item.amountBdt}</td>
                     <td>{humanizeEnumLabel(item.status, locale)}</td>

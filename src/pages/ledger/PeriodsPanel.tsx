@@ -62,7 +62,7 @@ export function PeriodsPanel({
   };
 
   return (
-    <section className="ql-card p-4 sm:p-6">
+    <section className="ql-apple-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[20px] font-semibold tracking-[-0.025em] text-ql-ink">
@@ -104,9 +104,9 @@ export function PeriodsPanel({
           <tbody>
             {periods.map((period) => (
               <tr key={period.id}>
-                <td className="font-mono text-ql-ink-muted">{period.code}</td>
+                <td className="ql-num font-medium text-ql-ink-muted">{period.code}</td>
                 <td className="text-ql-ink">{period.label}</td>
-                <td className="text-ql-ink-muted">{formatDate(period.startDate, locale)} – {formatDate(period.endDate, locale)}</td>
+                <td className="ql-num text-ql-ink-muted">{formatDate(period.startDate, locale)} – {formatDate(period.endDate, locale)}</td>
                 <td>
                   <span className={`ql-badge ${PERIOD_TONE[period.status] ?? 'ql-badge-neutral'}`}>
                     {period.status === 'LOCKED' ? <Lock size={12} aria-hidden /> : period.status === 'OPEN' ? <LockOpen size={12} aria-hidden /> : null}

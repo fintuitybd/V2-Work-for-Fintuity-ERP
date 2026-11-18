@@ -154,6 +154,7 @@ export default function AccountPage() {
   return (
     <div className="space-y-5">
       <PageHeader
+        eyebrow={L('Personal Profile & Preferences', 'ব্যক্তিগত প্রোফাইল ও পছন্দ')}
         title={L('Account & security', 'অ্যাকাউন্ট ও নিরাপত্তা')}
         description={L(
           'Manage your identity details, workspace theme, number format preferences, password, and active device sessions.',
@@ -425,7 +426,7 @@ export default function AccountPage() {
                     {session.current ? <span className="ql-badge ql-badge-success ml-2">{L('Current', 'বর্তমান')}</span> : null}
                   </p>
                   <p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">
-                    <span className="font-mono">{session.ip ?? L('No IP recorded', 'আইপি নেই')}</span> · {L('Last seen', 'শেষ দেখা')} {formatInstant(session.lastSeenAt, locale)} · {L('Expires', 'মেয়াদ')} {formatInstant(session.idleExpiresAt, locale)}
+                    <span className="ql-num">{session.ip ?? L('No IP recorded', 'আইপি নেই')}</span> · {L('Last seen', 'শেষ দেখা')} {formatInstant(session.lastSeenAt, locale)} · {L('Expires', 'মেয়াদ')} {formatInstant(session.idleExpiresAt, locale)}
                   </p>
                 </div>
                 {session.revokedAt ? (

@@ -148,8 +148,8 @@ export function RecurringJournalsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="ql-stat-card">
+      <div className="grid gap-3.5 sm:grid-cols-3">
+        <div className="ql-apple-card ql-card-pad">
           <p className="text-[12px] font-medium text-ql-ink-muted">{L('Active schedules', 'সক্রিয় তফসিল')}</p>
           <p className="mt-1.5 ql-num text-[24px] font-bold tracking-tight text-ql-ink">
             {templates.filter((t) => t.status === 'ACTIVE').length}
@@ -158,7 +158,7 @@ export function RecurringJournalsPanel({
             {L('Prepayments, accruals & standing journals', 'অগ্রিম, বকেয়া ও স্থায়ী জার্নাল')}
           </p>
         </div>
-        <div className="ql-stat-card">
+        <div className="ql-apple-card ql-card-pad">
           <p className="text-[12px] font-medium text-ql-ink-muted">{L('Recognized to date', 'এ পর্যন্ত সমন্বিত')}</p>
           <p className="mt-1.5 ql-num text-[24px] font-bold tracking-tight text-ql-success">
             <PoishaText value={totalRecognizedPoisha.toString()} />
@@ -167,7 +167,7 @@ export function RecurringJournalsPanel({
             {L('Cumulative amortized / posted to GL', 'পুঞ্জীভূত অ্যামর্টাইজড ও জিএল-এ পোস্টকৃত')}
           </p>
         </div>
-        <div className="ql-stat-card">
+        <div className="ql-apple-card ql-card-pad">
           <p className="text-[12px] font-medium text-ql-ink-muted">{L('Unamortized balance', 'অসমন্বিত উদ্বৃত্ত')}</p>
           <p className="mt-1.5 ql-num text-[24px] font-bold tracking-tight text-ql-accent">
             <PoishaText value={totalUnamortizedPoisha.toString()} />
@@ -178,7 +178,7 @@ export function RecurringJournalsPanel({
         </div>
       </div>
 
-      <section className="ql-card p-4 sm:p-6">
+      <section className="ql-apple-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[20px] font-bold tracking-[-0.025em] text-ql-ink">
@@ -214,7 +214,7 @@ export function RecurringJournalsPanel({
               title={L('Quick Schedule Row Entry', 'দ্রুত তফসিল সারি এন্ট্রি')}
               locale={locale}
               toolbarRight={
-                <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ql-ink-soft">
+                <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-ql-ink-muted">
                   <input
                     type="checkbox"
                     checked={autoReverseNextPeriod}
@@ -386,7 +386,7 @@ export function RecurringJournalsPanel({
                   return (
                     <tr key={item.id}>
                       <td>
-                        <div className="font-mono text-[12px] font-bold text-ql-accent">{item.templateCode}</div>
+                        <div className="ql-num text-[12px] font-bold text-ql-accent">{item.templateCode}</div>
                         <div className="font-semibold text-ql-ink">{item.nameEn}</div>
                         {item.autoReverseNextPeriod ? (
                           <span className="mt-0.5 inline-flex items-center gap-1 text-[12px] font-semibold text-ql-warning">

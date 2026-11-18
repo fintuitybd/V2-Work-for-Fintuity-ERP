@@ -14,7 +14,7 @@ const colours = [
   { name: 'ql-ink-muted', className: 'bg-ql-ink-muted', note: 'Secondary text' },
   { name: 'ql-brand', className: 'bg-ql-brand', note: 'Primary action / brand' },
   { name: 'ql-brand-soft', className: 'bg-ql-brand-soft', note: 'Brand tint' },
-  { name: 'ql-accent', className: 'bg-ql-accent', note: '#007A70 · Accessible accent / interactive teal' },
+  { name: 'ql-accent', className: 'bg-ql-accent', note: '#0A8172 · Accessible accent / interactive teal' },
   { name: 'ql-success', className: 'bg-ql-success', note: 'Posted / balanced' },
   { name: 'ql-warning', className: 'bg-ql-warning', note: 'Pending / attention' },
   { name: 'ql-danger', className: 'bg-ql-danger', note: 'Error / overdue' },

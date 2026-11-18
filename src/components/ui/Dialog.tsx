@@ -105,7 +105,7 @@ export function Dialog({
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-end justify-center p-4 sm:items-center">
-      <div className="absolute inset-0 bg-ql-ink/45" aria-hidden="true" onMouseDown={onClose} />
+      <div className="absolute inset-0 bg-ql-ink/45 backdrop-blur-[2px] [.hc_&]:backdrop-blur-none" aria-hidden="true" onMouseDown={onClose} />
       <div
         ref={panelRef}
         role="dialog"

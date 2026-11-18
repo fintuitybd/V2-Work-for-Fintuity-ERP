@@ -211,7 +211,7 @@ export function StockCountPanel({
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {/* Reorder Level Alerts Card */}
-      <section className="ql-card ql-card-pad space-y-4">
+      <section className="ql-apple-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ql-border pb-3">
           <div className="flex items-center gap-2.5">
             <AlertTriangle size={18} aria-hidden="true" className={belowReorderCount > 0 ? 'text-ql-warning' : 'text-ql-brand'} />
@@ -271,7 +271,7 @@ export function StockCountPanel({
                 return (
                   <tr key={alert.itemId} className={alert.belowReorder ? 'bg-ql-warning-soft/50' : ''}>
                     <td>
-                      <div className="font-mono text-xs font-semibold text-ql-ink">{alert.sku}</div>
+                      <div className="ql-num text-xs font-semibold text-ql-ink">{alert.sku}</div>
                       <div className="text-ql-ink-muted">{alert.nameEn}</div>
                     </td>
                     <td className="text-right ql-num font-semibold text-ql-ink">
@@ -362,7 +362,7 @@ export function StockCountPanel({
       </section>
 
       {/* Physical Stock Count Reconciliation Worksheet */}
-      <section className="ql-card ql-card-pad space-y-4">
+      <section className="ql-apple-card ql-card-pad space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ql-border pb-3">
           <div className="flex items-center gap-2.5">
             <Scale size={18} aria-hidden="true" className="text-ql-brand" />
@@ -472,7 +472,7 @@ export function StockCountPanel({
                 >
                   {L('Fill All = System Qty', 'সিস্টেম পরিমাণ অনুযায়ী পূর্ণ')}
                 </button>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ql-ink-soft">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ql-ink-muted">
                   <input
                     type="checkbox"
                     checked={varianceOnly}
@@ -617,7 +617,7 @@ export function StockCountPanel({
       </section>
 
       {/* Historical Stock Count Sessions */}
-      <section className="ql-card ql-card-pad space-y-3">
+      <section className="ql-apple-card ql-card-pad space-y-3">
         <h3 className="text-sm font-bold text-ql-ink">
           {L('Posted stock count sessions', 'পোস্টকৃত ভৌত স্টক গণনা সেশন')}
         </h3>
@@ -640,7 +640,7 @@ export function StockCountPanel({
             <tbody>
               {sessions.map((s) => (
                 <tr key={s.id}>
-                  <td className="font-mono font-semibold text-ql-ink">{s.countNumber}</td>
+                  <td className="ql-num font-semibold text-ql-ink">{s.countNumber}</td>
                   <td className="ql-num text-ql-ink-muted">{s.countDate}</td>
                   <td>
                     {s.warehouseCode} — {s.warehouseName}

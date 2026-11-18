@@ -256,15 +256,15 @@ function Brand({ inverted = false, onClick }: { inverted?: boolean; onClick?: ()
       <svg className="brand-mark" viewBox="0 0 80 80" fill="none" aria-hidden="true">
         <path
           d="M19.7 15.8C25.5 8.6 33.5 5 44.6 5H76C73.2 16.2 66.7 22.2 55.6 22.2H35.9C27.2 22.2 22.1 25.3 15.4 32.5L3.8 45.1L9.4 28.7C11.2 23.3 14.5 19.2 19.7 15.8Z"
-          fill={inverted ? '#F4F9FB' : '#082D59'}
+          fill={inverted ? '#F3F6F3' : '#0A2B54'}
         />
         <path
           d="M27.4 31.8C33 26.8 38.5 24.4 46.8 24.4H72.3C69.8 36.3 62 43.4 49.7 43.4H7.1L27.4 31.8Z"
-          fill="#00B9A8"
+          fill="#0FAE9A"
         />
         <path
           d="M11.1 43.4H34.9L1.5 76V64.8C1.5 55.6 4.6 48.6 11.1 43.4Z"
-          fill={inverted ? '#F4F9FB' : '#082D59'}
+          fill={inverted ? '#F3F6F3' : '#0A2B54'}
         />
       </svg>
       <span className="brand-divider" aria-hidden="true" />
@@ -281,15 +281,15 @@ function BrandMarkSmall() {
     <svg viewBox="0 0 80 80" aria-hidden="true" fill="none">
       <path
         d="M19.7 15.8C25.5 8.6 33.5 5 44.6 5H76C73.2 16.2 66.7 22.2 55.6 22.2H35.9C27.2 22.2 22.1 25.3 15.4 32.5L3.8 45.1L9.4 28.7C11.2 23.3 14.5 19.2 19.7 15.8Z"
-        fill="#F4F9FB"
+        fill="#F3F6F3"
       />
       <path
         d="M27.4 31.8C33 26.8 38.5 24.4 46.8 24.4H72.3C69.8 36.3 62 43.4 49.7 43.4H7.1L27.4 31.8Z"
-        fill="#00B9A8"
+        fill="#0FAE9A"
       />
       <path
         d="M11.1 43.4H34.9L1.5 76V64.8C1.5 55.6 4.6 48.6 11.1 43.4Z"
-        fill="#F4F9FB"
+        fill="#F3F6F3"
       />
     </svg>
   );
@@ -370,8 +370,8 @@ function DashboardChart() {
       <svg viewBox="0 0 740 210" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="dashboard-chart-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#05B8A8" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#05B8A8" stopOpacity="0" />
+            <stop offset="0%" stopColor="#0FAE9A" stopOpacity="0.2" />
+            <stop offset="100%" stopColor="#0FAE9A" stopOpacity="0" />
           </linearGradient>
         </defs>
         <motion.path
@@ -384,7 +384,7 @@ function DashboardChart() {
         <motion.path
           d={expensePath}
           fill="none"
-          stroke="#B5C5D1"
+          stroke="#BDCBC4"
           strokeWidth="2.5"
           strokeDasharray="5 6"
           initial={reduceMotion ? false : { pathLength: 0 }}
@@ -394,7 +394,7 @@ function DashboardChart() {
         <motion.path
           d={incomePath}
           fill="none"
-          stroke="#05B8A8"
+          stroke="#0FAE9A"
           strokeWidth="3.5"
           strokeLinecap="round"
           initial={reduceMotion ? false : { pathLength: 0 }}
@@ -405,7 +405,7 @@ function DashboardChart() {
           cx="740"
           cy="27"
           r="6"
-          fill="#05B8A8"
+          fill="#0FAE9A"
           stroke="#FFFFFF"
           strokeWidth="3"
           initial={reduceMotion ? false : { scale: 0, opacity: 0 }}
@@ -621,7 +621,7 @@ function DashboardPreview({ isBn }: { isBn: boolean }) {
             </div>
 
             {/* Illustrative preview disclaimer for regulatory compliance and smoke tests */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e7edef] pt-3 text-[12px] text-[#4f6779]">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e2e9e5] pt-3 text-[12px] text-[#55696c]">
               <span>
                 {isBn
                   ? 'নমুনা ব্যবস্থাপনা হিসাব বিন্যাস · কৃত্রিম পরীক্ষামূলক ডেটা · অনিরীক্ষিত'
@@ -754,7 +754,7 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
   return (
     <section
       id="workflows"
-      className="border-t border-[#dce8e9] bg-[#f4f8f7] py-20 lg:py-28"
+      className="border-t border-[#e2e9e5] bg-[#f6f9f6] py-20 lg:py-28"
       aria-labelledby="workstation-heading"
     >
       <div className="section-container">
@@ -766,7 +766,7 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
           <Reveal delay={0.06}>
             <h2
               id="workstation-heading"
-              className="text-[clamp(34px,4.4vw,56px)] font-bold leading-[1.12] tracking-[-0.055em] text-[#082d58]"
+              className="text-[clamp(34px,4.4vw,56px)] font-bold leading-[1.12] tracking-[-0.055em] text-[#0a2b54]"
             >
               {isBn
                 ? 'ভাউচার থেকে সংবিধিবদ্ধ সিডিউল—প্রতিটি ওয়ার্কস্টেশন এক নজরে।'
@@ -774,7 +774,7 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
             </h2>
           </Reveal>
           <Reveal delay={0.12}>
-            <p className="mt-4 text-[16px] leading-relaxed text-[#4f6779]">
+            <p className="mt-4 text-[16px] leading-relaxed text-[#55696c]">
               {isBn
                 ? 'নিচের ৪টি ট্যাবে ক্লিক করে দেখুন ফিনটুইটি কীভাবে বিক্রয় চালান, ১২-পর্বের মূসক ৯.১, আমদানি বিল অব এন্ট্রি এবং আয়কর আইন ২০২৩-এর ধারা ১৬৩ ও সিএ অডিট প্যাক প্রস্তুত করে।'
                 : 'Switch across four operator consoles below to see how Fintuity links double-entry journals to Mushak 6.3 challans, 12-Part Mushak 9.1 returns, Import BoE landed cost, and ITA 2023 Section 163 corporate tax schedules.'}
@@ -815,14 +815,14 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
                 }}
                 className={`flex flex-col justify-between rounded-xl border p-4 text-left transition-all ${
                   active
-                    ? 'border-[#00b9a8] bg-[#082d58] text-white shadow-lg'
-                    : 'border-[#d6e4e5] bg-white text-[#082d58] hover:border-[#007A70]/60'
+                    ? 'border-[#0fae9a] bg-[#0a2b54] text-white shadow-[0_8px_24px_rgba(7,31,54,0.16)]'
+                    : 'border-[#e2e9e5] bg-white text-[#142e3a] shadow-[0_2px_5px_rgba(27,48,49,0.028)] hover:border-[#bdcbc4]'
                 }`}
               >
                 <div>
                   <span
-                    className={`inline-block font-mono text-[12px] font-bold tracking-[0.08em] ${
-                      active ? 'text-[#3ed3be]' : 'text-[#007A70]'
+                    className={`inline-block text-[12px] font-bold tracking-[0.08em] ${
+                      active ? 'text-[#5ee6d2]' : 'text-[#0a8172]'
                     }`}
                   >
                     {station.badge}
@@ -831,7 +831,7 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
                 </div>
                 <p
                   className={`mt-2 text-[12px] leading-relaxed ${
-                    active ? 'text-[#c2d8e4]' : 'text-[#4f6779]'
+                    active ? 'text-[#c2d8e4]' : 'text-[#55696c]'
                   }`}
                 >
                   {station.subtitle}
@@ -846,25 +846,25 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
           id="workstation-console-panel"
           role="tabpanel"
           aria-labelledby={`workstation-tab-${activeStation}`}
-          className="mt-6 overflow-hidden rounded-2xl border border-[#cddde0] bg-white shadow-xl"
+          className="mt-6 overflow-hidden rounded-2xl border border-[#e2e9e5] bg-white shadow-[0_14px_38px_rgba(10,43,84,0.08)]"
         >
           {/* Console Top Chrome */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5eeef] bg-[#082d58] px-6 py-3.5 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e9e5] bg-[#071f36] px-6 py-3.5 text-white">
             <div className="flex items-center gap-3">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#00b9a8]/20">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#0fae9a]/20">
                 <BrandMarkSmall />
               </span>
-              <span className="font-mono text-[11px] font-bold tracking-wider text-[#9ec0d1]">
+              <span className="text-[12px] font-bold tracking-wider text-[#b7ccd8]">
                 FINTUITY ERP // {stations[activeStation].badge}
               </span>
             </div>
-            <div className="flex items-center gap-3 text-[11px]">
-              <span className="rounded-full bg-[#00b9a8]/20 px-2.5 py-0.5 font-mono font-semibold text-[#3ed3be]">
+            <div className="flex items-center gap-3 text-[12px]">
+              <span className="rounded-full bg-[#0fae9a]/20 px-2.5 py-0.5 font-semibold text-[#5ee6d2]">
                 {isBn ? 'খসড়া প্রিভিউ · কৃত্রিম ডেটা' : 'Illustrative Working Draft · Synthetic Data'}
               </span>
               <a
                 href="/marketing/screens/sales-lines.jpg"
-                className="text-[#b5cedb] underline hover:text-white"
+                className="text-[#c7dad6] underline hover:text-white"
               >
                 {isBn ? 'স্ক্রিন ক্যাপচার' : 'Screen reference'}
               </a>
@@ -875,69 +875,69 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
           {activeStation === 0 && (
             <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e9e5] pb-4">
                   <div>
-                    <span className="font-mono text-[12px] font-bold uppercase tracking-wider text-[#007A70]">
+                    <span className="text-[12px] font-bold uppercase tracking-wider text-[#0a8172]">
                       MUSHAK 6.3 TAX INVOICE · কর চালানপত্র
                     </span>
-                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                    <h4 className="mt-1 text-[20px] font-bold text-[#0a2b54]">
                       INV-2026-0284 · Arco Textiles Ltd. (BIN: 001482910-0101)
                     </h4>
                   </div>
-                  <span className="rounded-md bg-[#e6f7f4] px-3 py-1 font-mono text-[12px] font-bold text-[#007A70]">
+                  <span className="rounded-md bg-[#e3f4f0] px-3 py-1 text-[12px] font-bold text-[#0a8172]">
                     {isBn ? 'ই-বিআইএন বিন্যাস যাচাইকৃত' : 'e-BIN Format Verified'}
                   </span>
                 </div>
 
                 {/* Credit Limit Utilization Meter */}
-                <div className="rounded-xl border border-[#dce8e9] bg-[#f8fbfb] p-4">
-                  <div className="flex items-center justify-between text-[12px] font-bold text-[#193c55]">
+                <div className="rounded-xl border border-[#e2e9e5] bg-[#f6f9f6] p-4">
+                  <div className="flex items-center justify-between text-[12px] font-bold text-[#142e3a]">
                     <span>
                       {isBn
                         ? 'গ্রাহক ক্রেডিট লিমিট ও বকেয়া ঝুঁকি মিটার'
                         : 'Customer Credit Limit & Exposure Meter'}
                     </span>
-                    <span className="font-mono text-[#082d58]">
+                    <span className="font-money tabular-nums text-[#0a2b54]">
                       ৳ 18,40,000 / ৳ 25,00,000 (73.6%)
                     </span>
                   </div>
-                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#dfecec]">
-                    <div className="h-full w-[74%] rounded-full bg-[#007A70]" />
+                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#e2e9e5]">
+                    <div className="h-full w-[74%] rounded-full bg-[#0a8172]" />
                   </div>
-                  <div className="mt-2 flex justify-between text-[12px] text-[#4f6779]">
+                  <div className="mt-2 flex justify-between text-[12px] text-[#55696c]">
                     <span>
                       {isBn
                         ? 'বকেয়া বয়স: ০–৩০ দিন (৳ ১৪.২ লাখ) · ৩১–৬০ দিন (৳ ৪.২ লাখ)'
                         : 'Current Aging: 0–30 Days (৳ 14.2L) · 31–60 Days (৳ 4.2L)'}
                     </span>
-                    <span className="font-semibold text-[#007A70]">
+                    <span className="font-semibold text-[#0a8172]">
                       {isBn ? 'অনুমোদিত ক্রেডিট লিমিটের মধ্যে' : 'Within Approved Credit Limit'}
                     </span>
                   </div>
                 </div>
 
                 {/* Tax Waterfall Bar */}
-                <div className="rounded-xl border border-[#dce8e9] p-4">
-                  <div className="text-[12px] font-bold text-[#193c55]">
+                <div className="rounded-xl border border-[#e2e9e5] p-4">
+                  <div className="text-[12px] font-bold text-[#142e3a]">
                     {isBn
                       ? 'লাইন-ভিত্তিক কর ওয়াটারফল (নিট + এসডি + মূসক ১৫% − ভিডিএস)'
                       : 'Line-Level Tax Waterfall (Assessable Net + SD 5% + VAT 15%)'}
                   </div>
-                  <div className="mt-3 grid grid-cols-2 gap-3 text-center font-mono sm:grid-cols-4">
-                    <div className="rounded-lg bg-[#f3f8f8] p-2.5">
-                      <span className="block text-[12px] text-[#4f6779]">ASSESSABLE NET</span>
-                      <strong className="text-[14px] text-[#082d58]">৳ 2,00,000</strong>
+                  <div className="font-money mt-3 grid grid-cols-2 gap-3 text-center tabular-nums sm:grid-cols-4">
+                    <div className="rounded-lg bg-[#f3f6f3] p-2.5">
+                      <span className="block text-[12px] text-[#55696c]">ASSESSABLE NET</span>
+                      <strong className="text-[14px] text-[#0a2b54]">৳ 2,00,000</strong>
                     </div>
-                    <div className="rounded-lg bg-[#f3f8f8] p-2.5">
-                      <span className="block text-[12px] text-[#4f6779]">SD (5%)</span>
-                      <strong className="text-[14px] text-[#082d58]">৳ 10,000</strong>
+                    <div className="rounded-lg bg-[#f3f6f3] p-2.5">
+                      <span className="block text-[12px] text-[#55696c]">SD (5%)</span>
+                      <strong className="text-[14px] text-[#0a2b54]">৳ 10,000</strong>
                     </div>
-                    <div className="rounded-lg bg-[#e6f7f4] p-2.5">
-                      <span className="block text-[12px] text-[#007A70]">OUTPUT VAT (15%)</span>
-                      <strong className="text-[14px] text-[#007A70]">৳ 31,500</strong>
+                    <div className="rounded-lg bg-[#e3f4f0] p-2.5">
+                      <span className="block text-[12px] text-[#0a8172]">OUTPUT VAT (15%)</span>
+                      <strong className="text-[14px] text-[#0a8172]">৳ 31,500</strong>
                     </div>
-                    <div className="rounded-lg bg-[#082d58] p-2.5 text-white">
-                      <span className="block text-[12px] text-[#a8c6d6]">INVOICE TOTAL</span>
+                    <div className="rounded-lg bg-[#0a2b54] p-2.5 text-white">
+                      <span className="block text-[12px] text-[#b7ccd8]">INVOICE TOTAL</span>
                       <strong className="text-[14px]">৳ 2,41,500</strong>
                     </div>
                   </div>
@@ -945,19 +945,19 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
               </div>
 
               {/* Right Column: Live Double-Entry GL Preview */}
-              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+              <div className="flex flex-col justify-between rounded-xl border border-[#e2e9e5] bg-[linear-gradient(118deg,#09283f_0%,#0b3048_68%,#0d3a4b_100%)] p-5 text-white">
                 <div>
                   <div className="flex items-center justify-between border-b border-white/15 pb-3">
-                    <span className="font-mono text-[12px] font-bold text-[#3ed3be]">
+                    <span className="text-[12px] font-bold text-[#5ee6d2]">
                       {isBn ? 'দ্বৈত-এন্ট্রি খতিয়ান প্রিভিউ' : 'ATOMIC DOUBLE-ENTRY GL PREVIEW'}
                     </span>
-                    <span className="rounded bg-[#00b9a8]/25 px-2 py-0.5 font-mono text-[12px] font-bold text-[#3ed3be]">
+                    <span className="font-money rounded bg-[#0fae9a]/25 px-2 py-0.5 text-[12px] font-bold tabular-nums text-[#5ee6d2]">
                       Dr === Cr · ৳ 2,41,500
                     </span>
                   </div>
-                  <table className="mt-4 w-full text-left font-mono text-[12px]">
+                  <table className="font-money mt-4 w-full text-left text-[12px] tabular-nums">
                     <thead>
-                      <tr className="border-b border-white/15 text-[12px] text-[#a8c6d6]">
+                      <tr className="border-b border-white/15 text-[12px] text-[#b7ccd8]">
                         <th className="pb-2">{isBn ? 'হিসাবের খাত' : 'ACCOUNT HEAD'}</th>
                         <th className="pb-2 text-right">{isBn ? 'ডেবিট (৳)' : 'DEBIT (৳)'}</th>
                         <th className="pb-2 text-right">{isBn ? 'ক্রেডিট (৳)' : 'CREDIT (৳)'}</th>
@@ -966,7 +966,7 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
                     <tbody className="divide-y divide-white/10">
                       <tr>
                         <td className="py-2.5">1120 · Accounts Receivable (Arco)</td>
-                        <td className="py-2.5 text-right text-[#3ed3be]">2,41,500.00</td>
+                        <td className="py-2.5 text-right text-[#5ee6d2]">2,41,500.00</td>
                         <td className="py-2.5 text-right">—</td>
                       </tr>
                       <tr>
@@ -987,7 +987,7 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
                     </tbody>
                   </table>
                 </div>
-                <div className="mt-4 rounded-lg bg-white/10 p-3 text-[11px] text-[#c5dce6]">
+                <div className="mt-4 rounded-lg bg-white/10 p-3 text-[12px] text-[#c7dad6]">
                   {isBn
                     ? 'পোস্ট করার সাথে সাথে মূসক ৬.২ বিক্রয় পুস্তক, মূসক ৬.৩ চালান এবং মূসক ৬.১০ (>২ লাখ টাকা) স্বয়ংক্রিয়ভাবে হালনাগাদ হয়।'
                     : 'Posting atomically updates Mushak 6.2 Sales Register, Mushak 6.3 Challan, and Mushak 6.10 (>BDT 2,00,000) statement.'}
@@ -1000,57 +1000,57 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
           {activeStation === 1 && (
             <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e9e5] pb-3">
                   <div>
-                    <span className="font-mono text-[12px] font-bold uppercase tracking-wider text-[#007A70]">
+                    <span className="text-[12px] font-bold uppercase tracking-wider text-[#0a8172]">
                       {isBn ? 'এনবিআর বিধি ৪৭(১) · ১২-পর্বের মূসক ৯.১' : 'NBR RULE 47(1) · 12-PART MUSHAK 9.1 COMPILER'}
                     </span>
-                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                    <h4 className="mt-1 text-[20px] font-bold text-[#0a2b54]">
                       {isBn
                         ? 'মাসিক মূসক ও সম্পূরক শুল্ক দাখিলপত্রের খসড়া (পর্ব ১–১২)'
                         : 'Monthly VAT & SD Return Working Draft (Parts 1–12)'}
                     </h4>
                   </div>
-                  <span className="rounded-md bg-[#fff6e5] px-3 py-1 font-mono text-[12px] font-bold text-[#7a4b00]">
+                  <span className="rounded-md bg-[#f2eee3] px-3 py-1 text-[12px] font-bold text-[#746342]">
                     {isBn ? 'খসড়া · কর পর্যালোচনা আবশ্যক' : 'Working Draft · Requires Tax Review'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 font-mono">
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">PART-3 · OUTPUT VAT + SD</span>
-                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 6,42,000</strong>
-                    <small className="text-[12px] text-[#007A70]">Notes 1–9 · Mushak 6.2/6.3</small>
+                <div className="font-money grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3">
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">PART-3 · OUTPUT VAT + SD</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a2b54]">৳ 6,42,000</strong>
+                    <small className="text-[12px] text-[#0a8172]">Notes 1–9 · Mushak 6.2/6.3</small>
                   </div>
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">PART-4 · INPUT TAX CREDIT</span>
-                    <strong className="mt-1 block text-[15px] text-[#007A70]">৳ 3,85,200</strong>
-                    <small className="text-[12px] text-[#007A70]">Notes 10–23 · Local + BoE</small>
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">PART-4 · INPUT TAX CREDIT</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a8172]">৳ 3,85,200</strong>
+                    <small className="text-[12px] text-[#0a8172]">Notes 10–23 · Local + BoE</small>
                   </div>
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">PART-5 · INCREASING ADJ</span>
-                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 94,500</strong>
-                    <small className="text-[12px] text-[#007A70]">Note 24 VDS + Mushak 6.8</small>
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">PART-5 · INCREASING ADJ</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a2b54]">৳ 94,500</strong>
+                    <small className="text-[12px] text-[#0a8172]">Note 24 VDS + Mushak 6.8</small>
                   </div>
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">PART-6 · DECREASING ADJ</span>
-                    <strong className="mt-1 block text-[15px] text-[#007A70]">৳ 28,000</strong>
-                    <small className="text-[12px] text-[#007A70]">Note 29 Client VDS + 6.7</small>
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">PART-6 · DECREASING ADJ</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a8172]">৳ 28,000</strong>
+                    <small className="text-[12px] text-[#0a8172]">Note 29 Client VDS + 6.7</small>
                   </div>
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">PART-8 · TR-6 TREASURY</span>
-                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 3,23,300</strong>
-                    <small className="text-[12px] text-[#007A70]">Notes 52–57 · Economic Code</small>
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">PART-8 · TR-6 TREASURY</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a2b54]">৳ 3,23,300</strong>
+                    <small className="text-[12px] text-[#0a8172]">Notes 52–57 · Economic Code</small>
                   </div>
-                  <div className="rounded-lg border border-[#007A70] bg-[#e6f7f4] p-3">
-                    <span className="text-[12px] text-[#007A70]">PART-9/10 · CLOSING BAL</span>
-                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 0.00 Net Due</strong>
-                    <small className="text-[12px] text-[#007A70]">Parts 1–12 Reconciled</small>
+                  <div className="rounded-lg border border-[#0a8172] bg-[#e3f4f0] p-3">
+                    <span className="text-[12px] text-[#0a8172]">PART-9/10 · CLOSING BAL</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a2b54]">৳ 0.00 Net Due</strong>
+                    <small className="text-[12px] text-[#0a8172]">Parts 1–12 Reconciled</small>
                   </div>
                 </div>
 
                 {/* Mushak 4.3 >10% BOM Variance Alert */}
-                <div className="rounded-xl border border-[#f0c987] bg-[#fffaf0] p-3.5 text-[12px] text-[#6e4700]">
+                <div className="rounded-xl border border-[#dfcfa9] bg-[#f2eee3] p-3.5 text-[12px] text-[#5e4d2d]">
                   <strong className="font-bold">
                     Mushak 4.3 Input-Output Coefficient Alert (&gt;10% Variance):{' '}
                   </strong>
@@ -1059,32 +1059,32 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
               </div>
 
               {/* Two-Stage Mushak 6.6 VDS Lifecycle */}
-              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+              <div className="flex flex-col justify-between rounded-xl border border-[#e2e9e5] bg-[linear-gradient(118deg,#09283f_0%,#0b3048_68%,#0d3a4b_100%)] p-5 text-white">
                 <div>
-                  <span className="font-mono text-[12px] font-bold text-[#3ed3be]">
+                  <span className="text-[12px] font-bold text-[#5ee6d2]">
                     TWO-STAGE MUSHAK 6.6 VDS CERTIFICATE ENGINE
                   </span>
                   <h5 className="mt-1 text-[16px] font-bold">
                     Pre-Challan Accrual → TR-6 Settlement → Post-Challan Unlock
                   </h5>
-                  <div className="mt-4 space-y-3 font-mono text-[12px]">
+                  <div className="font-money mt-4 space-y-3 text-[12px] tabular-nums">
                     <div className="rounded-lg bg-white/10 p-3">
-                      <span className="text-[12px] text-[#a8c6d6]">STAGE 1 · BILL POSTING (PRE-CHALLAN)</span>
+                      <span className="text-[12px] text-[#b7ccd8]">STAGE 1 · BILL POSTING (PRE-CHALLAN)</span>
                       <p className="mt-1 text-white">
                         Dr Expense ৳ 6,30,000 | Cr AP ৳ 5,35,500 | Cr VDS Payable ৳ 94,500
                       </p>
-                      <span className="mt-1 inline-block text-[12px] text-[#f5c469]">
+                      <span className="mt-1 inline-block text-[12px] text-[#f4cb7e]">
                         Status: Certificate Locked until Treasury Deposit
                       </span>
                     </div>
                     <div className="rounded-lg bg-white/10 p-3">
-                      <span className="text-[12px] text-[#a8c6d6]">TREASURY DEPOSIT · TR-6 CHALLAN</span>
+                      <span className="text-[12px] text-[#b7ccd8]">TREASURY DEPOSIT · TR-6 CHALLAN</span>
                       <p className="mt-1 text-white">
                         Challan #TR6-2026-08914 · Sonali Bank Local Office · ৳ 94,500
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[#00b9a8] bg-[#00b9a8]/20 p-3">
-                      <span className="text-[12px] text-[#3ed3be]">STAGE 2 · POST-CHALLAN UNLOCKED</span>
+                    <div className="rounded-lg border border-[#0fae9a] bg-[#0fae9a]/20 p-3">
+                      <span className="text-[12px] text-[#5ee6d2]">STAGE 2 · POST-CHALLAN UNLOCKED</span>
                       <p className="mt-1 font-bold text-white">
                         Mushak 6.6 Certificate #VDS-2026-0412 Ready for Issue
                       </p>
@@ -1099,28 +1099,28 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
           {activeStation === 2 && (
             <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e9e5] pb-3">
                   <div>
-                    <span className="font-mono text-[12px] font-bold uppercase tracking-wider text-[#007A70]">
+                    <span className="text-[12px] font-bold uppercase tracking-wider text-[#0a8172]">
                       {isBn ? 'কাস্টম হাউস বিওই · আইএএস ২ ল্যান্ডেড কস্ট' : 'CUSTOM HOUSE BOE · IAS 2 LANDED COST ENGINE'}
                     </span>
-                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                    <h4 className="mt-1 text-[20px] font-bold text-[#0a2b54]">
                       {isBn
                         ? 'বিল অব এন্ট্রি #C-2026-44819 · চট্টগ্রাম কাস্টম হাউস'
                         : 'Bill of Entry #C-2026-44819 · Chattogram Custom House'}
                     </h4>
                   </div>
-                  <span className="rounded-md bg-[#e6f7f4] px-3 py-1 font-mono text-[12px] font-bold text-[#007A70]">
+                  <span className="rounded-md bg-[#e3f4f0] px-3 py-1 text-[12px] font-bold text-[#0a8172]">
                     {isBn ? 'পিও-জিআরএন-বিল ৩-ওয়ে ম্যাচ সম্পন্ন' : 'PO-GRN-Bill 3-Way Matched'}
                   </span>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-xl border border-[#dce8e9] bg-[#f8fbfb] p-4">
-                    <span className="font-mono text-[10px] font-bold text-[#082d58]">
+                  <div className="rounded-xl border border-[#e2e9e5] bg-[#f6f9f6] p-4">
+                    <span className="text-[12px] font-bold text-[#0a2b54]">
                       CAPITALIZED TO IAS 2 INVENTORY (MUSHAK 6.1)
                     </span>
-                    <ul className="mt-3 space-y-1.5 font-mono text-[12px] text-[#193c55]">
+                    <ul className="font-money mt-3 space-y-1.5 text-[12px] tabular-nums text-[#142e3a]">
                       <li className="flex justify-between">
                         <span>Assessable Value (CIF):</span>
                         <strong>৳ 10,00,000</strong>
@@ -1141,31 +1141,31 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
                         <span>C&amp;F &amp; Port Handling:</span>
                         <strong>৳ 10,000</strong>
                       </li>
-                      <li className="flex justify-between border-t border-[#cde0e2] pt-1.5 font-bold text-[#082d58]">
+                      <li className="flex justify-between border-t border-[#bdcbc4] pt-1.5 font-bold text-[#0a2b54]">
                         <span>Total IAS 2 Landed Cost:</span>
                         <span>৳ 14,82,000</span>
                       </li>
                     </ul>
                   </div>
 
-                  <div className="rounded-xl border border-[#007A70]/50 bg-[#e6f7f4]/50 p-4">
-                    <span className="font-mono text-[12px] font-bold text-[#007A70]">
+                  <div className="rounded-xl border border-[#0a8172]/40 bg-[#e3f4f0]/60 p-4">
+                    <span className="text-[12px] font-bold text-[#0a8172]">
                       REBATABLE &amp; CREDITABLE TAXES (NOT IN COST)
                     </span>
-                    <ul className="mt-3 space-y-2 font-mono text-[12px] text-[#193c55]">
+                    <ul className="font-money mt-3 space-y-2 text-[12px] tabular-nums text-[#142e3a]">
                       <li className="flex justify-between">
                         <span>Import VAT (15%):</span>
-                        <strong className="text-[#007A70]">৳ 2,20,800</strong>
+                        <strong className="text-[#0a8172]">৳ 2,20,800</strong>
                       </li>
                       <li className="flex justify-between">
                         <span>Advance Tax · AT (5%):</span>
-                        <strong className="text-[#007A70]">৳ 73,600</strong>
+                        <strong className="text-[#0a8172]">৳ 73,600</strong>
                       </li>
                       <li className="flex justify-between">
                         <span>Advance Income Tax · AIT (5%):</span>
-                        <strong className="text-[#082d58]">৳ 50,000</strong>
+                        <strong className="text-[#0a2b54]">৳ 50,000</strong>
                       </li>
-                      <li className="border-t border-[#bde3dc] pt-2 text-[12px] text-[#007A70]">
+                      <li className="border-t border-[#bdcbc4] pt-2 text-[12px] text-[#0a8172]">
                         • Import VAT + AT (৳ 2,94,400) → <strong>Mushak 9.1 Part-4</strong>
                         <br />• AIT (৳ 50,000) → <strong>ITA 2023 s.163 Minimum Tax Credit</strong>
                       </li>
@@ -1175,30 +1175,30 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
               </div>
 
               {/* Right Column: 3-Way Match & Mushak 6.5 Branch Transfer */}
-              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+              <div className="flex flex-col justify-between rounded-xl border border-[#e2e9e5] bg-[linear-gradient(118deg,#09283f_0%,#0b3048_68%,#0d3a4b_100%)] p-5 text-white">
                 <div>
-                  <span className="font-mono text-[12px] font-bold text-[#3ed3be]">
+                  <span className="text-[12px] font-bold text-[#5ee6d2]">
                     PERPETUAL VALUATION &amp; MUSHAK 6.5 TRANSFER
                   </span>
                   <h5 className="mt-1 text-[16px] font-bold">
                     Multi-Godown Weighted Average &amp; 3-Way Match
                   </h5>
-                  <div className="mt-4 space-y-3 font-mono text-[12px]">
+                  <div className="font-money mt-4 space-y-3 text-[12px] tabular-nums">
                     <div className="rounded-lg bg-white/10 p-3">
-                      <span className="text-[12px] text-[#a8c6d6]">PO → GRN → BILL 3-WAY MATCH</span>
+                      <span className="text-[12px] text-[#b7ccd8]">PO → GRN → BILL 3-WAY MATCH</span>
                       <p className="mt-1 text-white">
                         PO #PO-0419 (5,000 kg) === GRN #GRN-0419 (5,000 kg) === BoE #C-44819
                       </p>
-                      <span className="text-[12px] text-[#3ed3be]">
+                      <span className="text-[12px] text-[#5ee6d2]">
                         Updated Weighted-Avg Unit Cost: ৳ 296.40 / kg
                       </span>
                     </div>
                     <div className="rounded-lg bg-white/10 p-3">
-                      <span className="text-[12px] text-[#a8c6d6]">MUSHAK 6.5 · CENTRAL TO BRANCH TRANSFER</span>
+                      <span className="text-[12px] text-[#b7ccd8]">MUSHAK 6.5 · CENTRAL TO BRANCH TRANSFER</span>
                       <p className="mt-1 text-white">
                         Challan #M65-2026-0118 · Central Godown (Dhaka) → Factory Unit-2 (Gazipur)
                       </p>
-                      <span className="text-[12px] text-[#c5dce6]">
+                      <span className="text-[12px] text-[#c7dad6]">
                         1,200 kg transferred at cost (৳ 3,55,680) · Zero output VAT under central BIN
                       </span>
                     </div>
@@ -1212,84 +1212,84 @@ function InteractiveWorkstationSection({ isBn }: { isBn: boolean }) {
           {activeStation === 3 && (
             <div className="grid gap-6 p-6 lg:grid-cols-[1.15fr_0.85fr] lg:p-8">
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eff0] pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e9e5] pb-3">
                   <div>
-                    <span className="font-mono text-[12px] font-bold uppercase tracking-wider text-[#007A70]">
+                    <span className="text-[12px] font-bold uppercase tracking-wider text-[#0a8172]">
                       {isBn ? 'আয়কর আইন ২০২৩ · শ্রম আইন ২০০৬' : 'INCOME TAX ACT 2023 · LABOUR ACT 2006'}
                     </span>
-                    <h4 className="mt-1 text-[20px] font-bold text-[#082d58]">
+                    <h4 className="mt-1 text-[20px] font-bold text-[#0a2b54]">
                       {isBn
                         ? 'ধারা ১৬৩ ন্যূনতম কর ফ্লোর, ধারা ৫৫ নগদ যোগ ও ৫% ডব্লিউপিপিএফ'
                         : 'Section 163 Minimum Tax Floor, s.55 Add-Backs & 5% WPPF'}
                     </h4>
                   </div>
-                  <span className="rounded-md bg-[#e6f7f4] px-3 py-1 font-mono text-[12px] font-bold text-[#007A70]">
+                  <span className="rounded-md bg-[#e3f4f0] px-3 py-1 text-[12px] font-bold text-[#0a8172]">
                     {isBn ? 'অর্থবছর ২০২৫–২০২৬ খসড়া সিডিউল' : 'FY 2025–2026 Working Schedule'}
                   </span>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3 font-mono">
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">REGULAR TAX (27.5%)</span>
-                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 11,40,000</strong>
-                    <small className="text-[12px] text-[#4f6779]">After s.55 cash add-backs</small>
+                <div className="font-money grid gap-3 tabular-nums sm:grid-cols-3">
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">REGULAR TAX (27.5%)</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a2b54]">৳ 11,40,000</strong>
+                    <small className="text-[12px] text-[#55696c]">After s.55 cash add-backs</small>
                   </div>
-                  <div className="rounded-lg border border-[#007A70] bg-[#e6f7f4] p-3">
-                    <span className="text-[12px] text-[#007A70]">SECTION 163 MINIMUM FLOOR</span>
-                    <strong className="mt-1 block text-[15px] text-[#082d58]">৳ 12,85,000</strong>
-                    <small className="text-[12px] font-bold text-[#007A70]">Binding Tax Liability</small>
+                  <div className="rounded-lg border border-[#0a8172] bg-[#e3f4f0] p-3">
+                    <span className="text-[12px] text-[#0a8172]">SECTION 163 MINIMUM FLOOR</span>
+                    <strong className="mt-1 block text-[15px] text-[#0a2b54]">৳ 12,85,000</strong>
+                    <small className="text-[12px] font-bold text-[#0a8172]">Binding Tax Liability</small>
                   </div>
-                  <div className="rounded-lg border border-[#dce8e9] p-3">
-                    <span className="text-[12px] text-[#4f6779]">SECTION 55 DISALLOWANCE</span>
-                    <strong className="mt-1 block text-[15px] text-[#b54708]">+৳ 1,65,000</strong>
-                    <small className="text-[12px] text-[#4f6779]">Cash expenses &gt; BDT 50,000</small>
+                  <div className="rounded-lg border border-[#e2e9e5] p-3">
+                    <span className="text-[12px] text-[#55696c]">SECTION 55 DISALLOWANCE</span>
+                    <strong className="mt-1 block text-[15px] text-[#a96d16]">+৳ 1,65,000</strong>
+                    <small className="text-[12px] text-[#55696c]">Cash expenses &gt; BDT 50,000</small>
                   </div>
                 </div>
 
                 {/* Labour Act 2006 Section 234 WPPF 80:10:10 */}
-                <div className="rounded-xl border border-[#dce8e9] bg-[#f8fbfb] p-4">
-                  <div className="flex items-center justify-between text-[12px] font-bold text-[#082d58]">
+                <div className="rounded-xl border border-[#e2e9e5] bg-[#f6f9f6] p-4">
+                  <div className="flex items-center justify-between text-[12px] font-bold text-[#0a2b54]">
                     <span>Labour Act 2006 Section 234 · 5% WPPF Provision (৳ 4,00,000)</span>
-                    <span className="font-mono text-[#007A70]">80 : 10 : 10 Statutory Split</span>
+                    <span className="text-[#0a8172]">80 : 10 : 10 Statutory Split</span>
                   </div>
-                  <div className="mt-3 grid grid-cols-1 gap-2 font-mono text-[12px] sm:grid-cols-3">
-                    <div className="rounded bg-white p-2.5 border border-[#e2ecec]">
-                      <span className="block text-[12px] text-[#4f6779]">80% PARTICIPATORY FUND</span>
-                      <strong className="text-[#082d58]">৳ 3,20,000</strong>
+                  <div className="font-money mt-3 grid grid-cols-1 gap-2 text-[12px] tabular-nums sm:grid-cols-3">
+                    <div className="rounded border border-[#e2e9e5] bg-white p-2.5">
+                      <span className="block text-[12px] text-[#55696c]">80% PARTICIPATORY FUND</span>
+                      <strong className="text-[#0a2b54]">৳ 3,20,000</strong>
                     </div>
-                    <div className="rounded bg-white p-2.5 border border-[#e2ecec]">
-                      <span className="block text-[12px] text-[#4f6779]">10% WELFARE FUND</span>
-                      <strong className="text-[#082d58]">৳ 40,000</strong>
+                    <div className="rounded border border-[#e2e9e5] bg-white p-2.5">
+                      <span className="block text-[12px] text-[#55696c]">10% WELFARE FUND</span>
+                      <strong className="text-[#0a2b54]">৳ 40,000</strong>
                     </div>
-                    <div className="rounded bg-white p-2.5 border border-[#e2ecec]">
-                      <span className="block text-[12px] text-[#4f6779]">10% GOVT LABOUR WELFARE</span>
-                      <strong className="text-[#082d58]">৳ 40,000</strong>
+                    <div className="rounded border border-[#e2e9e5] bg-white p-2.5">
+                      <span className="block text-[12px] text-[#55696c]">10% GOVT LABOUR WELFARE</span>
+                      <strong className="text-[#0a2b54]">৳ 40,000</strong>
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* Right Column: SHA-256 Chain & 9-Tab CA Audit Pack */}
-              <div className="flex flex-col justify-between rounded-xl border border-[#dce8e9] bg-[#082d58] p-5 text-white">
+              <div className="flex flex-col justify-between rounded-xl border border-[#e2e9e5] bg-[linear-gradient(118deg,#09283f_0%,#0b3048_68%,#0d3a4b_100%)] p-5 text-white">
                 <div>
-                  <span className="font-mono text-[12px] font-bold text-[#3ed3be]">
+                  <span className="text-[12px] font-bold text-[#5ee6d2]">
                     MAKER-CHECKER CLOSE &amp; 9-TAB CA AUDIT PACK
                   </span>
                   <h5 className="mt-1 text-[16px] font-bold">
                     Tamper-Evident SHA-256 Chain &amp; RJSC Schedule XI
                   </h5>
-                  <div className="mt-4 space-y-2.5 font-mono text-[12px]">
+                  <div className="font-money mt-4 space-y-2.5 text-[12px] tabular-nums">
                     <div className="rounded-lg bg-white/10 p-3">
-                      <span className="text-[12px] text-[#a8c6d6]">CRYPTOGRAPHIC JOURNAL CHAIN</span>
-                      <p className="mt-1 truncate text-[#3ed3be]">
+                      <span className="text-[12px] text-[#b7ccd8]">CRYPTOGRAPHIC JOURNAL CHAIN</span>
+                      <p className="mt-1 truncate text-[#5ee6d2]">
                         HEAD: sha256:9f84c2e1b8074d92a553c01e88b471d41e
                       </p>
-                      <span className="text-[12px] text-[#c5dce6]">
+                      <span className="text-[12px] text-[#c7dad6]">
                         1,428 posted journals verified · 0 unlinked mutations
                       </span>
                     </div>
                     <div className="rounded-lg bg-white/10 p-3">
-                      <span className="text-[12px] text-[#a8c6d6]">9-TAB CA WORKING PAPER EXPORT</span>
+                      <span className="text-[12px] text-[#b7ccd8]">9-TAB CA WORKING PAPER EXPORT</span>
                       <p className="mt-1 text-white">
                         1. Trial Balance · 2. Schedule XI BS/P&amp;L · 3. GL Dump · 4. AR/AP Aging · 5. Mushak 9.1 · 6. WHT/VDS · 7. Bank/MFS Recon · 8. IAS 16 FA · 9. SHA-256 Audit Log
                       </p>
@@ -1319,7 +1319,7 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
   return (
     <section
       id="statutory-matrix"
-      className="border-t border-[#dce8e9] bg-white py-20 lg:py-28"
+      className="border-t border-[#e2e9e5] bg-white py-20 lg:py-28"
       aria-labelledby="matrix-heading"
     >
       <div className="section-container">
@@ -1332,7 +1332,7 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
             <Reveal delay={0.06}>
               <h2
                 id="matrix-heading"
-                className="text-[clamp(32px,4vw,52px)] font-bold leading-[1.12] tracking-[-0.055em] text-[#082d58]"
+                className="text-[clamp(32px,4vw,52px)] font-bold leading-[1.12] tracking-[-0.055em] text-[#0a2b54]"
               >
                 {isBn
                   ? 'মূসক ৪.৩–৯.১, আয়কর ২০২৩, শ্রম আইন ও আরজেএসসি তফসিল ১১।'
@@ -1354,8 +1354,8 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
                 onClick={() => setFilter(tab.id as 'all' | 'vat' | 'tax' | 'corp')}
                 className={`min-h-[44px] rounded-full px-4 py-2 text-[12px] font-bold transition-colors ${
                   filter === tab.id
-                    ? 'bg-[#082d58] text-white'
-                    : 'bg-[#eff5f5] text-[#284b63] hover:bg-[#dfecec]'
+                    ? 'bg-[#0a2b54] text-white'
+                    : 'bg-[#f3f6f3] text-[#142e3a] hover:bg-[#e3f4f0]'
                 }`}
               >
                 {tab.label}
@@ -1364,10 +1364,10 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
           </div>
         </div>
 
-        <div className="mt-8 overflow-x-auto rounded-xl border border-[#d5e3e4] shadow-sm">
+        <div className="mt-8 overflow-x-auto rounded-xl border border-[#e2e9e5] shadow-[0_2px_5px_rgba(27,48,49,0.028)]">
           <table className="w-full min-w-[780px] border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-[#d5e3e4] bg-[#082d58] text-[12px] font-bold uppercase tracking-wider text-[#b5cedb]">
+              <tr className={`border-b border-[#e2e9e5] bg-[#071f36] text-[12px] font-bold text-[#b7ccd8] ${isBn ? '' : 'uppercase tracking-wider'}`}>
                 <th className="py-3.5 pl-5 pr-3">{isBn ? 'ফর্ম / তফসিল' : 'Form / Schedule'}</th>
                 <th className="px-3 py-3.5">{isBn ? 'সংবিধিবদ্ধ কর্তৃপক্ষ' : 'Statutory Authority'}</th>
                 <th className="px-3 py-3.5">{isBn ? 'রেজিস্টার / বিবরণী' : 'Register / Statement Name'}</th>
@@ -1375,21 +1375,21 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
                 <th className="py-3.5 pl-3 pr-5 text-right">{isBn ? 'আউটপুট ধরন' : 'Output Mode'}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#e6eff0] bg-white">
+            <tbody className="divide-y divide-[#edf1ee] bg-white">
               {filteredRows.map((row) => (
-                <tr key={row.code} className="hover:bg-[#f7fbfa]">
-                  <td className="py-3.5 pl-5 pr-3 font-mono font-bold text-[#082d58] whitespace-nowrap">
+                <tr key={row.code} className="hover:bg-[#f6f9f6]">
+                  <td className="py-3.5 pl-5 pr-3 font-bold text-[#0a2b54] whitespace-nowrap">
                     {row.code}
                   </td>
-                  <td className="px-3 py-3.5 font-mono text-[12px] text-[#4f6779]">
+                  <td className="px-3 py-3.5 text-[12px] text-[#55696c]">
                     {text(row.authority, locale)}
                   </td>
-                  <td className="px-3 py-3.5 font-semibold text-[#103450]">
+                  <td className="px-3 py-3.5 font-semibold text-[#142e3a]">
                     {text(row.name, locale)}
                   </td>
-                  <td className="px-3 py-3.5 text-[#4f6779]">{text(row.scope, locale)}</td>
+                  <td className="px-3 py-3.5 text-[#55696c]">{text(row.scope, locale)}</td>
                   <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
-                    <span className="inline-block rounded-full bg-[#e6f7f4] px-2.5 py-1 font-mono text-[12px] font-bold text-[#007A70]">
+                    <span className="inline-block rounded-full bg-[#e3f4f0] px-2.5 py-1 text-[12px] font-bold text-[#0a8172]">
                       {text(row.statusLabel, locale)}
                     </span>
                   </td>
@@ -1399,7 +1399,7 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
           </table>
         </div>
 
-        <p className="mt-4 text-[12px] text-[#4f6779]">
+        <p className="mt-4 text-[12px] text-[#55696c]">
           {isBn
             ? 'বিঃদ্রঃ ফিনটুইটি পোস্টকৃত লেনদেন থেকে খসড়া রেজিস্টার ও সিডিউল প্রস্তুত করে; এটি সরাসরি রিটার্ন দাখিল করে না বা অডিট মতামত প্রদান করে না।'
             : 'Statutory Boundary: Fintuity derives working registers and draft schedules from posted transactions; it does not file returns, issue audit opinions, or replace review by a qualified tax practitioner or Chartered Accountant.'}
@@ -1443,7 +1443,7 @@ function MushakDoc({
       <div
         style={{
           fontSize: '12px',
-          color: '#4f6779',
+          color: '#55696c',
           fontWeight: 500,
           marginTop: '4px',
           letterSpacing: '-0.01em',
@@ -1480,7 +1480,7 @@ function MushakDoc({
               style={{
                 width: `${b.w}px`,
                 height: `${b.h}px`,
-                backgroundColor: '#092e56',
+                backgroundColor: '#0a2b54',
                 opacity: 0.78,
                 borderRadius: '0.5px',
                 display: 'inline-block',
@@ -1585,7 +1585,7 @@ function ComplianceSection({ isBn }: { isBn: boolean }) {
             ))}
           </div>
 
-          <div className="mt-6 rounded-md border border-[#dce8e9] bg-[#fbfdfc] p-3 text-[12px] text-[#4f6779]">
+          <div className="mt-6 rounded-md border border-[#e2e9e5] bg-[#f9fbf9] p-3 text-[12px] text-[#55696c]">
             {isBn ? (
               <>
                 <strong>নোট: </strong>
@@ -1834,7 +1834,7 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
               {submitError ? (
                 <div
                   role="alert"
-                  className="mb-4 rounded-lg border border-[#f5c2c0] bg-[#fdf2f2] p-3 text-[13px] font-medium text-[#9f1239]"
+                  className="mb-4 rounded-lg border border-[#e5c4be] bg-[#f9ecea] p-3 text-[13px] font-medium text-[#b0453a]"
                 >
                   {submitError}
                 </div>
@@ -1879,7 +1879,7 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
                 {isBn
                   ? 'এই প্রাথমিক অনুরোধে কোনো আর্থিক নথি বা পাসওয়ার্ড দেবেন না। আমাদের '
                   : 'Do not include financial records in this initial request. Review our '}
-                <a href="/legal" className="text-[#007A70] underline">
+                <a href="/legal" className="text-[#0a8172] underline">
                   {isBn ? 'গোপনীয়তা ও শর্তাবলী' : 'privacy and terms'}
                 </a>
                 {isBn ? ' দেখুন।' : '.'}
@@ -1997,7 +1997,7 @@ export default function LandingPage() {
           <div className="nav-actions">
             <button
               type="button"
-              className="ql-btn ql-btn-ghost text-[12px] font-semibold text-[#486079]"
+              className="ql-btn ql-btn-ghost text-[12px] font-semibold text-[#55696c]"
               onClick={() => setLocale(isBn ? 'en-BD' : 'bn-BD')}
             >
               {isBn ? 'English' : 'বাংলা'}
@@ -2050,10 +2050,10 @@ export default function LandingPage() {
                   <ArrowUpRight size={17} />
                 </a>
               ))}
-              <div className="mt-3 flex items-center justify-between border-t border-[#e6eeec] pt-3">
+              <div className="mt-3 flex items-center justify-between border-t border-[#e2e9e5] pt-3">
                 <button
                   type="button"
-                  className="min-h-[44px] text-[13px] font-semibold text-[#007A70]"
+                  className="min-h-[44px] text-[13px] font-semibold text-[#0a8172]"
                   onClick={() => {
                     setLocale(isBn ? 'en-BD' : 'bn-BD');
                     setMobileOpen(false);
@@ -2061,7 +2061,7 @@ export default function LandingPage() {
                 >
                   {isBn ? 'Switch to English' : 'বাংলায় দেখুন'}
                 </button>
-                <a href="/login" className="text-[13px] font-bold text-[#082d58]">
+                <a href="/login" className="text-[13px] font-bold text-[#0a2b54]">
                   {isBn ? 'সাইন ইন' : 'Sign in'}
                 </a>
               </div>
@@ -2175,28 +2175,28 @@ export default function LandingPage() {
                 <Reveal
                   key={pillar.number}
                   delay={idx * 0.05}
-                  className="flex flex-col justify-between rounded-xl border border-[#d6e4e5] bg-white p-6 shadow-sm transition-shadow hover:shadow-md"
+                  className="flex flex-col justify-between rounded-xl border border-[#e2e9e5] bg-white p-6 shadow-[0_2px_5px_rgba(27,48,49,0.028)] transition-all hover:border-[#bdcbc4] hover:shadow-[0_6px_16px_rgba(20,46,58,0.06)]"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-extrabold tracking-widest text-[#007A70]">
+                      <span className="text-[12px] font-extrabold tracking-widest text-[#0a8172]">
                         {text(pillar.tag, locale)}
                       </span>
-                      <span className="tabular-nums text-[12px] font-bold text-[#4f6779]">
+                      <span className="tabular-nums text-[12px] font-bold text-[#55696c]">
                         {pillar.number}
                       </span>
                     </div>
-                    <h3 className="mt-3 text-[19px] font-bold leading-snug tracking-tight text-[#082d58]">
+                    <h3 className="mt-3 text-[19px] font-bold leading-snug tracking-tight text-[#0a2b54]">
                       {text(pillar.title, locale)}
                     </h3>
-                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#4f6779]">
+                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#55696c]">
                       {text(pillar.description, locale)}
                     </p>
                   </div>
-                  <ul className="mt-5 space-y-2 border-t border-[#e8f0f0] pt-4 text-[12px] font-medium text-[#1b3f5c]">
+                  <ul className="mt-5 space-y-2 border-t border-[#edf1ee] pt-4 text-[12px] font-medium text-[#142e3a]">
                     {pillar.highlights.map((item) => (
                       <li key={item.en} className="flex items-start gap-2">
-                        <Check size={14} className="mt-0.5 shrink-0 text-[#007A70]" />
+                        <Check size={14} className="mt-0.5 shrink-0 text-[#0a8172]" />
                         <span>{text(item, locale)}</span>
                       </li>
                     ))}
@@ -2573,18 +2573,18 @@ export default function LandingPage() {
 
             <div className="mt-12 grid gap-10 lg:grid-cols-[1fr_1.1fr] lg:items-start">
               <div>
-                <p className="max-w-md text-[16px] leading-relaxed text-[#a8c4cf]">
+                <p className="max-w-md text-[16px] leading-relaxed text-[#b7ccd8]">
                   {isBn
                     ? 'যখন আপনার পুরো ব্যবসা এক সমন্বিত প্ল্যাটফর্মে চলে তখন কী রূপান্তর ঘটে তা প্রত্যক্ষ করুন।'
                     : 'See what happens when your whole business finally works together. Schedule a personal walkthrough with our team.'}
                 </p>
                 <div className="mt-8 flex flex-col gap-3">
-                  <div className="flex items-center gap-3 text-[14px] text-[#e0f3ee]">
-                    <ShieldCheck size={18} className="text-[#3ed3be]" />
+                  <div className="flex items-center gap-3 text-[14px] text-[#e3f4f0]">
+                    <ShieldCheck size={18} className="text-[#5ee6d2]" />
                     <span>{isBn ? 'বাস্তব ব্যবসায়িক তথ্যের নিরাপত্তা' : 'Protected enterprise infrastructure'}</span>
                   </div>
-                  <div className="flex items-center gap-3 text-[14px] text-[#e0f3ee]">
-                    <Check size={18} className="text-[#3ed3be]" />
+                  <div className="flex items-center gap-3 text-[14px] text-[#e3f4f0]">
+                    <Check size={18} className="text-[#5ee6d2]" />
                     <span>{isBn ? 'বিডিটি-প্রথম স্বয়ংক্রিয় অ্যাকাউন্টিং' : 'BDT-first automated accounting'}</span>
                   </div>
                 </div>
@@ -2596,30 +2596,30 @@ export default function LandingPage() {
               </div>
 
               {/* On-page Walkthrough Request Card wired to POST /api/public/demo-requests */}
-              <div className="rounded-xl border border-[#dce8e9]/30 bg-[#ffffff] p-6 text-[#082b52] shadow-2xl sm:p-8">
-                <h3 className="text-[22px] font-bold tracking-tight text-[#082d58]">
+              <div className="rounded-xl border border-[#e2e9e5]/30 bg-[#f9fbf9] p-6 text-[#142e3a] shadow-2xl sm:p-8">
+                <h3 className="text-[22px] font-bold tracking-tight text-[#0a2b54]">
                   {isBn ? 'একটি পরিচিতি অনুরোধ করুন' : 'Request a walkthrough'}
                 </h3>
-                <p className="mt-1 text-[13px] text-[#4f6779]">
+                <p className="mt-1 text-[13px] text-[#55696c]">
                   {isBn
                     ? 'আপনার ব্যবসার বিস্তারিত জানান। আমাদের টিম আপনার সাথে যোগাযোগ করবে।'
                     : "Tell us a little about your business. We'll show you what Fintuity can do."}
                 </p>
                 {inlineReference ? (
                   <div
-                    className="mt-6 rounded-lg border border-[#007A70] bg-[#e6f7f4] p-4 text-[#082d58]"
+                    className="mt-6 rounded-lg border border-[#0a8172] bg-[#e3f4f0] p-4 text-[#0a2b54]"
                     role="status"
                     aria-live="polite"
                   >
                     <p className="font-bold">
                       {isBn ? 'অনুরোধ পাওয়া গেছে।' : 'Request received.'}
                     </p>
-                    <p className="mt-1 text-[13px] text-[#284b63]">
+                    <p className="mt-1 text-[13px] text-[#142e3a]">
                       {isBn
                         ? 'আপনার দেওয়া কর্মস্থলের ইমেইলে আমরা যোগাযোগ করব।'
                         : 'We will contact you at the work email you provided.'}
                     </p>
-                    <p className="mt-2 font-mono text-[12px] text-[#007A70]">
+                    <p className="mt-2 text-[12px] font-semibold text-[#0a8172]">
                       {isBn ? 'রেফারেন্স' : 'Reference'}: {inlineReference}
                     </p>
                   </div>
@@ -2628,50 +2628,50 @@ export default function LandingPage() {
                     {inlineError ? (
                       <div
                         role="alert"
-                        className="rounded-lg border border-[#f5c2c0] bg-[#fdf2f2] p-3 text-[13px] font-medium text-[#9f1239]"
+                        className="rounded-lg border border-[#e5c4be] bg-[#f9ecea] p-3 text-[13px] font-medium text-[#b0453a]"
                       >
                         {inlineError}
                       </div>
                     ) : null}
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#142e3a]">
                         {isBn ? 'পুরো নাম' : 'Full name'}
                         <input
                           name="name"
                           type="text"
                           placeholder={isBn ? 'আপনার নাম' : 'Your name'}
                           required
-                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#007A70]"
+                          className="h-11 rounded-md border border-[#e2e9e5] bg-white px-3 text-[13px] text-[#142e3a] outline-none focus:border-[#0a8172]"
                         />
                       </label>
-                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#142e3a]">
                         {isBn ? 'কাজের ইমেইল' : 'Work email'}
                         <input
                           name="email"
                           type="email"
                           placeholder="you@company.com"
                           required
-                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#007A70]"
+                          className="h-11 rounded-md border border-[#e2e9e5] bg-white px-3 text-[13px] text-[#142e3a] outline-none focus:border-[#0a8172]"
                         />
                       </label>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#142e3a]">
                         {isBn ? 'কোম্পানি' : 'Company'}
                         <input
                           name="company"
                           type="text"
                           placeholder={isBn ? 'আপনার কোম্পানি' : 'Company name'}
                           required
-                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#007A70]"
+                          className="h-11 rounded-md border border-[#e2e9e5] bg-white px-3 text-[13px] text-[#142e3a] outline-none focus:border-[#0a8172]"
                         />
                       </label>
-                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#294d61]">
+                      <label className="flex flex-col gap-1 text-[12px] font-bold text-[#142e3a]">
                         {isBn ? 'টিম সাইজ' : 'Team size'}
                         <select
                           name="team"
                           defaultValue="11-50 people"
-                          className="h-11 rounded-md border border-[#dbe6e7] px-3 text-[13px] text-[#183f59] outline-none focus:border-[#007A70]"
+                          className="h-11 rounded-md border border-[#e2e9e5] bg-white px-3 text-[13px] text-[#142e3a] outline-none focus:border-[#0a8172]"
                         >
                           <option value="1-10 people">{isBn ? '১–১০ জন' : '1-10 people'}</option>
                           <option value="11-50 people">{isBn ? '১১–৫০ জন' : '11-50 people'}</option>
@@ -2694,11 +2694,11 @@ export default function LandingPage() {
                           : 'Request a walkthrough'}{' '}
                       <ArrowUpRight size={18} />
                     </button>
-                    <p className="text-center text-[12px] text-[#4f6779]">
+                    <p className="text-center text-[12px] text-[#55696c]">
                       {isBn
                         ? 'এই প্রাথমিক অনুরোধে আর্থিক রেকর্ড যুক্ত করবেন না। জমা দেওয়ার মাধ্যমে আপনি আমাদের '
                         : 'Do not include financial records in this initial request. By submitting, you agree to our '}
-                      <a href="/legal" className="text-[#007A70] underline">
+                      <a href="/legal" className="text-[#0a8172] underline">
                         {isBn ? 'গোপনীয়তা ও শর্তাবলী' : 'privacy & terms'}
                       </a>
                       {isBn ? '-তে সম্মতি দিচ্ছেন।' : '.'}

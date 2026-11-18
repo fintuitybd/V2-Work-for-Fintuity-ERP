@@ -180,11 +180,11 @@ export function TaxPolicyPanel({
           <div className="mt-4"><Notice message={policy.blockingReason} tone="warning" /></div>
         ) : null}
         {policy.approval ? (
-          <dl className="mt-4 grid gap-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
-            <div><dt className="text-ql-ink-muted">{localized(locale, 'Activated by / Reviewer', 'সক্রিয়কারী / নিরীক্ষক')}</dt><dd className="mt-1 font-semibold text-ql-ink">{policy.approval.reviewerName}</dd></div>
-            <div><dt className="text-ql-ink-muted">{localized(locale, 'Input VAT GL', 'ইনপুট ভ্যাট')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num font-semibold">{policy.approval.inputVatAccountCode}</span> — {policy.approval.inputVatAccountName}</dd></div>
-            <div><dt className="text-ql-ink-muted">{localized(locale, 'VDS Payable GL', 'ভিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num font-semibold">{policy.approval.vdsPayableAccountCode}</span> — {policy.approval.vdsPayableAccountName}</dd></div>
-            <div><dt className="text-ql-ink-muted">{localized(locale, 'TDS Payable GL', 'টিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num font-semibold">{policy.approval.tdsPayableAccountCode}</span> — {policy.approval.tdsPayableAccountName}</dd></div>
+          <dl className="mt-4 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+            <div className="bg-ql-surface px-4 py-3"><dt className="text-[12px] font-medium text-ql-ink-muted">{localized(locale, 'Activated by / Reviewer', 'সক্রিয়কারী / নিরীক্ষক')}</dt><dd className="mt-1 font-semibold text-ql-ink">{policy.approval.reviewerName}</dd></div>
+            <div className="bg-ql-surface px-4 py-3"><dt className="text-[12px] font-medium text-ql-ink-muted">{localized(locale, 'Input VAT GL', 'ইনপুট ভ্যাট')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num font-semibold">{policy.approval.inputVatAccountCode}</span> — {policy.approval.inputVatAccountName}</dd></div>
+            <div className="bg-ql-surface px-4 py-3"><dt className="text-[12px] font-medium text-ql-ink-muted">{localized(locale, 'VDS Payable GL', 'ভিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num font-semibold">{policy.approval.vdsPayableAccountCode}</span> — {policy.approval.vdsPayableAccountName}</dd></div>
+            <div className="bg-ql-surface px-4 py-3"><dt className="text-[12px] font-medium text-ql-ink-muted">{localized(locale, 'TDS Payable GL', 'টিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num font-semibold">{policy.approval.tdsPayableAccountCode}</span> — {policy.approval.tdsPayableAccountName}</dd></div>
           </dl>
         ) : null}
       </SectionCard>
@@ -284,17 +284,17 @@ export function TaxPolicyPanel({
         ) : null}
 
         {policy.approval ? (
-          <div className="mt-5 rounded-xl border border-ql-border bg-ql-surface-muted p-4 text-[13px]">
-            <p className="font-semibold text-ql-ink">{localized(locale, 'Recorded approval', 'সংরক্ষিত অনুমোদন')}</p>
-            <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Reviewer', 'নিরীক্ষক')}</dt><dd className="mt-1 text-ql-ink">{policy.approval.reviewerName} · {policy.approval.reviewerQualification}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Reviewed', 'পর্যালোচনার তারিখ')}</dt><dd className="mt-1 text-ql-ink">{policy.approval.reviewedAt}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Source', 'উৎস')}</dt><dd className="mt-1 text-ql-ink">{policy.approval.sourceReference}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Pack', 'প্যাক')}</dt><dd className="mt-1 ql-num text-ql-ink">{policy.approval.packVersion}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Input VAT', 'ইনপুট ভ্যাট')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num">{policy.approval.inputVatAccountCode}</span> — {policy.approval.inputVatAccountName}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'VDS payable', 'ভিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num">{policy.approval.vdsPayableAccountCode}</span> — {policy.approval.vdsPayableAccountName}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'TDS payable', 'টিডিএস প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num">{policy.approval.tdsPayableAccountCode}</span> — {policy.approval.tdsPayableAccountName}</dd></div>
-              <div><dt className="text-ql-ink-muted">{localized(locale, 'Reverse charge payable', 'রিভার্স-চার্জ প্রদেয়')}</dt><dd className="mt-1 text-ql-ink"><span className="ql-num">{policy.approval.reverseChargePayableAccountCode}</span> — {policy.approval.reverseChargePayableAccountName}</dd></div>
+          <div className="mt-5">
+            <p className="mb-2 text-[13px] font-semibold text-ql-ink">{localized(locale, 'Recorded approval', 'সংরক্ষিত অনুমোদন')}</p>
+            <dl className="grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[13px] sm:grid-cols-2">
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Reviewer', 'নিরীক্ষক')}</dt><dd className="mt-0.5 text-ql-ink">{policy.approval.reviewerName} · {policy.approval.reviewerQualification}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Reviewed', 'পর্যালোচনার তারিখ')}</dt><dd className="ql-num mt-0.5 text-ql-ink">{policy.approval.reviewedAt}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Source', 'উৎস')}</dt><dd className="mt-0.5 text-ql-ink">{policy.approval.sourceReference}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Pack', 'প্যাক')}</dt><dd className="ql-num mt-0.5 text-ql-ink">{policy.approval.packVersion}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Input VAT', 'ইনপুট ভ্যাট')}</dt><dd className="mt-0.5 text-ql-ink"><span className="ql-num font-medium">{policy.approval.inputVatAccountCode}</span> — {policy.approval.inputVatAccountName}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'VDS payable', 'ভিডিএস প্রদেয়')}</dt><dd className="mt-0.5 text-ql-ink"><span className="ql-num font-medium">{policy.approval.vdsPayableAccountCode}</span> — {policy.approval.vdsPayableAccountName}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'TDS payable', 'টিডিএস প্রদেয়')}</dt><dd className="mt-0.5 text-ql-ink"><span className="ql-num font-medium">{policy.approval.tdsPayableAccountCode}</span> — {policy.approval.tdsPayableAccountName}</dd></div>
+              <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{localized(locale, 'Reverse charge payable', 'রিভার্স-চার্জ প্রদেয়')}</dt><dd className="mt-0.5 text-ql-ink"><span className="ql-num font-medium">{policy.approval.reverseChargePayableAccountCode}</span> — {policy.approval.reverseChargePayableAccountName}</dd></div>
             </dl>
           </div>
         ) : null}

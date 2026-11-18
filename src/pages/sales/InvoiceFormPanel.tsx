@@ -768,7 +768,7 @@ export function InvoiceFormPanel({
       {/* Document Type Segmented Selector */}
       {!initialDocument ? (
         <div
-          className="mt-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-1.5"
+          className="ql-seg mt-4 flex-wrap"
           role="group"
           aria-label={L('Sales document type', 'বিক্রয় ডকুমেন্টের ধরন')}
         >
@@ -787,11 +787,7 @@ export function InvoiceFormPanel({
                 type="button"
                 onClick={() => setActiveDocType(typeKey)}
                 data-active={active}
-                className={`rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${
-                  active
-                    ? 'bg-ql-brand text-ql-brand-ink shadow-xs'
-                    : 'text-ql-ink-soft hover:bg-ql-surface hover:text-ql-ink'
-                }`}
+                className="ql-seg-item"
               >
                 {label}
               </button>
@@ -802,13 +798,13 @@ export function InvoiceFormPanel({
 
       {/* 1-Click Sales Tax Scenario Pills */}
       {!isCredit ? (
-        <div className="ql-card mt-4 p-3.5 sm:p-4" data-testid="sales-scenario-picker">
+        <div className="ql-card mt-4 p-4" data-testid="sales-scenario-picker">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-ql-accent">
+              <p className="text-[13.5px] font-semibold text-ql-ink">
                 {L('1-Click Bangladesh Sales VAT Scenario', 'এক ক্লিকে বিক্রয় ভ্যাট ধরন')}
               </p>
-              <p className="mt-0.5 text-[12.5px] text-ql-ink-soft">
+              <p className="mt-0.5 text-[12.5px] text-ql-ink-muted">
                 {L(
                   'Choose how this sale is taxed to apply the right VAT rate and preview corporate buyer VDS/AIT deductions — lines stay manually editable.',
                   'এই বিক্রয়ের কর ধরন নির্বাচন করলে সঠিক ভ্যাট হার ও কর্পোরেট ক্রেতার ভিডিএস/এআইটি প্রিভিউ দেখাবে—প্রতিটি লাইন পরে সম্পাদনাযোগ্য থাকবে।',
@@ -856,7 +852,7 @@ export function InvoiceFormPanel({
 
           {selectedScenarioId === 'truncated_reduced' ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-medium text-ql-ink-soft">
+              <span className="text-[12px] font-medium text-ql-ink-muted">
                 {L('Reduced VAT rate:', 'হ্রাসকৃত ভ্যাট হার:')}
               </span>
               <div className="ql-pill-switch" role="tablist" aria-label={L('Reduced VAT rate', 'হ্রাসকৃত ভ্যাট হার')}>
@@ -891,7 +887,7 @@ export function InvoiceFormPanel({
           ) : null}
 
           {selectedScenario ? (
-            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-soft">
+            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-muted">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-ql-ink">
                   {L(selectedScenario.labelEn, selectedScenario.labelBn)}
@@ -922,7 +918,7 @@ export function InvoiceFormPanel({
                   )}
                 </p>
                 {error && !error.includes('SALES_TAX_POLICY_NOT_APPROVED') ? (
-                  <p className="mt-1 text-[12px] text-ql-ink-soft">{error}</p>
+                  <p className="mt-1 text-[12px] text-ql-ink-muted">{error}</p>
                 ) : null}
               </div>
             </div>
@@ -998,7 +994,7 @@ export function InvoiceFormPanel({
                 ariaLabel={L('Customer', 'গ্রাহক')}
               />
               {selectedCustomer ? (
-                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span className="ql-badge ql-badge-neutral ql-num">
                     BIN: {selectedCustomer.bin ?? L('Unregistered', 'অনিবন্ধিত')}
                   </span>
@@ -1149,7 +1145,7 @@ export function InvoiceFormPanel({
                 </span>
               </div>
               {creditLimitOverride ? (
-                <label className="mt-2.5 block text-[12px] font-semibold text-ql-ink-soft">
+                <label className="mt-2.5 block text-[12px] font-semibold text-ql-ink-muted">
                   {L('Controller Override Reason (Audited)', 'কন্ট্রোলার ওভাররাইডের কারণ (নিরীক্ষিত)')}
                   <input
                     value={creditLimitOverrideReason}
@@ -1293,7 +1289,7 @@ export function InvoiceFormPanel({
                       </td>
                       <td>
                         {isCredit ? (
-                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-soft">{line.unit}</span>
+                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-muted">{line.unit}</span>
                         ) : (
                           <input
                             value={line.unit}
@@ -1309,7 +1305,7 @@ export function InvoiceFormPanel({
                       </td>
                       <td>
                         {isCredit ? (
-                          <span className="ql-sheet-cell-pad ql-num block text-right text-[13px] text-ql-ink-soft">{line.unitPrice}</span>
+                          <span className="ql-sheet-cell-pad ql-num block text-right text-[13px] text-ql-ink-muted">{line.unitPrice}</span>
                         ) : (
                           <input
                             value={line.unitPrice}
@@ -1343,7 +1339,7 @@ export function InvoiceFormPanel({
                       </td>
                       <td>
                         {isCredit ? (
-                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-soft">
+                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-muted">
                             {humanizeEnumLabel(line.taxCategory, locale)}
                           </span>
                         ) : (
@@ -1364,7 +1360,7 @@ export function InvoiceFormPanel({
                       </td>
                       <td>
                         {isCredit ? (
-                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-soft">
+                          <span className="ql-sheet-cell-pad block text-[13px] text-ql-ink-muted">
                             {line.revenueAccountId ? revenueAccounts.find((account) => account.id === line.revenueAccountId)?.nameEn ?? 'Original account' : 'Original account'}
                           </span>
                         ) : (
@@ -1475,48 +1471,48 @@ export function InvoiceFormPanel({
                 </div>
               </div>
 
-              <div className="mt-3.5 grid gap-3 sm:grid-cols-4 text-[12.5px]">
-                <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
-                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-ink-muted">
+              <div className="mt-3.5 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[12.5px] sm:grid-cols-4">
+                <div className="bg-ql-surface px-3.5 py-3">
+                  <p className="text-[12px] font-medium text-ql-ink-muted">
                     {L('Gross Invoice Total', 'মোট চালান মূল্য')}
                   </p>
-                  <p className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">
                     ৳{collectionPreview.grossInvoice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-3">
-                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-warning">
+                <div className="bg-ql-warning-soft/55 px-3.5 py-3">
+                  <p className="text-[12px] font-medium text-ql-warning">
                     {L('Buyer VDS (Mushak 6.6)', 'ক্রেতার ভিডিএস (মূসক ৬.৬)')}
                   </p>
-                  <p className="ql-num mt-1 text-[16px] font-bold text-ql-warning">
+                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-warning">
                     −৳{collectionPreview.vdsDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-ql-info/35 bg-ql-info-soft p-3">
-                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-info">
+                <div className="bg-ql-info-soft/55 px-3.5 py-3">
+                  <p className="text-[12px] font-medium text-ql-info">
                     {L(
                       `Buyer AIT (${collectionPreview.aitRatePercent}%)`,
                       `ক্রেতার এআইটি (${collectionPreview.aitRatePercent}%)`,
                     )}
                   </p>
-                  <p className="ql-num mt-1 text-[16px] font-bold text-ql-info">
+                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-info">
                     −৳{collectionPreview.aitDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-ql-success/35 bg-ql-success-soft p-3">
-                  <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-success">
+                <div className="bg-ql-accent-soft/55 px-3.5 py-3">
+                  <p className="text-[12px] font-semibold text-ql-accent">
                     {L('Expected Cash to Bank', 'ব্যাংকে সম্ভাব্য নগদ আদায়')}
                   </p>
-                  <p className="ql-num mt-1 text-[17px] font-bold text-ql-success">
+                  <p className="ql-num mt-1 text-[17px] font-bold text-ql-accent">
                     ৳{collectionPreview.expectedNetCash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 </div>
               </div>
 
-              <p className="mt-2.5 text-[12px] text-ql-ink-soft">
+              <p className="mt-2.5 text-[12px] text-ql-ink-muted">
                 {experienceMode === 'cfo'
                   ? L(
                       'Note: Buyer-deducted AIT sits as advance tax credit and under ITA 2023 s.163 often sets your minimum corporate income tax liability for those receipts.',
@@ -1578,8 +1574,8 @@ export function InvoiceFormPanel({
 
           <div className="ql-surface-elevated p-3.5 text-[12px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[12px] font-extrabold uppercase tracking-[0.08em] text-ql-ink-muted">
-                <BookOpen size={13} className="text-ql-brand" />
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-ink">
+                <BookOpen size={14} className="text-ql-brand" />
                 {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
               </span>
               <span className="ql-badge ql-badge-neutral text-[12px]">
@@ -1595,22 +1591,22 @@ export function InvoiceFormPanel({
               {isCredit ? (
                 <>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-ql-ink">Dr 4100 Sales Return</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="ql-num font-medium text-ql-ink">Dr 4100 Sales Return</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.netPoisha, locale)}
                     </span>
                   </div>
                   {liveCalculation.vatPoisha > 0n ? (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-ql-ink">Dr 2140 Output VAT Adj.</span>
-                      <span className="ql-num font-bold text-ql-ink">
+                      <span className="ql-num font-medium text-ql-ink">Dr 2140 Output VAT Adj.</span>
+                      <span className="ql-num font-semibold text-ql-ink">
                         {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
                       </span>
                     </div>
                   ) : null}
                   <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
-                    <span className="font-mono">Cr 1210 Accounts Receivable</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="ql-num">Cr 1210 Accounts Receivable</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
                     </span>
                   </div>
@@ -1618,21 +1614,21 @@ export function InvoiceFormPanel({
               ) : (
                 <>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-ql-ink">Dr 1210 Accounts Receivable</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="ql-num font-medium text-ql-ink">Dr 1210 Accounts Receivable</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
-                    <span className="font-mono">Cr 4100 Sales Revenue</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="ql-num">Cr 4100 Sales Revenue</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(liveCalculation.netPoisha, locale)}
                     </span>
                   </div>
                   {liveCalculation.vatPoisha > 0n ? (
                     <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
-                      <span className="font-mono">Cr 2140 Output VAT Payable</span>
-                      <span className="ql-num font-bold text-ql-ink">
+                      <span className="ql-num">Cr 2140 Output VAT Payable</span>
+                      <span className="ql-num font-semibold text-ql-ink">
                         {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
                       </span>
                     </div>
@@ -1641,7 +1637,7 @@ export function InvoiceFormPanel({
               )}
             </div>
 
-            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] italic text-ql-ink-muted">
+            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">
               {poishaToWords(liveCalculation.grossPoisha, locale)}
             </p>
           </div>

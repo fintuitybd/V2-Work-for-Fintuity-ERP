@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, FilePlus2, FileSpreadsheet, FileText, Receipt, ScrollText, ShieldCheck, TrendingUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BadgeCheck,
+  CalendarClock,
+  Clock3,
+  FilePenLine,
+  FilePlus2,
+  FileSpreadsheet,
+  FileText,
+  Receipt,
+  ReceiptText,
+  ScrollText,
+  ShieldCheck,
+  TrendingUp,
+} from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
@@ -9,8 +24,9 @@ import { masterApi } from '../../masters/api';
 import { salesApi, type SalesDocument, type SalesDocumentSummary, type SalesDocumentType, type SalesReceiptSummary, type SalesTaxPolicy } from '../../sales/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
-import { StagePipelineBar, toBigIntSafe, type PipelineStageItem } from '../../components/ui/WorkstationVisuals';
+import { formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import type { SalesRefs } from './salesRefs';
+import { capsTrackingClass, todayIso } from './salesUi';
 import { DocumentListPanel } from './DocumentListPanel';
 import { DocumentDetailPanel } from './DocumentDetailPanel';
 import { InvoiceFormPanel } from './InvoiceFormPanel';
@@ -78,53 +94,76 @@ export default function SalesPage() {
     };
   }, [companyId, refreshKey]);
 
-  const pipelineStages = useMemo<PipelineStageItem[]>(() => {
+  const { summaryMetrics, tabCounts } = useMemo(() => {
+    const today = todayIso();
     const quotations = pipelineDocs.filter(
       (d) => d.docType === 'SALES_QUOTATION' || d.docType === 'PROFORMA_INVOICE',
     );
     const invoices = pipelineDocs.filter((d) => d.docType === 'SALES_INVOICE' && d.status !== 'REVERSED');
     const credits = pipelineDocs.filter((d) => d.docType === 'CREDIT_NOTE' && d.status !== 'REVERSED');
     const activeReceipts = pipelineReceipts.filter((r) => r.status === 'POSTED');
-    const openAr = invoices.filter((d) => toBigIntSafe(d.outstandingPoisha) > 0n);
 
-    return [
-      {
-        key: 'QUOTATIONS',
-        labelEn: 'Quotations',
-        labelBn: 'কোটেশন',
-        count: quotations.length,
-        totalPoisha: quotations.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'INVOICES',
-        labelEn: 'Tax Invoices (6.3)',
-        labelBn: 'কর চালান (৬.৩)',
-        count: invoices.length,
-        totalPoisha: invoices.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'CREDIT_NOTES',
-        labelEn: 'Credit Notes (6.7)',
-        labelBn: 'ক্রেডিট নোট (৬.৭)',
-        count: credits.length,
-        totalPoisha: credits.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'RECEIPTS',
-        labelEn: 'Receipts & Advances',
-        labelBn: 'রিসিট ও অগ্রিম',
-        count: activeReceipts.length,
-        totalPoisha: activeReceipts.reduce((sum, r) => sum + toBigIntSafe(r.amountPoisha), 0n),
-      },
-      {
-        key: 'AGEING',
-        labelEn: 'Open AR Ageing',
-        labelBn: 'বকেয়া প্রাপ্য',
-        count: openAr.length,
-        totalPoisha: openAr.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n),
-      },
-    ];
-  }, [pipelineDocs, pipelineReceipts]);
+    const openInvoices = invoices.filter((d) => toBigIntSafe(d.outstandingPoisha) > 0n);
+    const overdueInvoices = openInvoices.filter((d) => Boolean(d.dueDate) && d.dueDate.slice(0, 10) < today);
+    const draftInvoices = invoices.filter((d) => d.status === 'DRAFT' || d.status === 'APPROVED');
+
+    const outstandingPoisha = openInvoices.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n);
+    const overduePoisha = overdueInvoices.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n);
+    const collectedPoisha = activeReceipts.reduce((sum, r) => sum + toBigIntSafe(r.amountPoisha), 0n);
+    const draftQuotePoisha =
+      draftInvoices.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n) +
+      quotations.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n);
+
+    return {
+      summaryMetrics: [
+        {
+          id: 'outstanding',
+          targetTab: 'INVOICES' as TabKey,
+          label: L('Outstanding receivables', 'বকেয়া প্রাপ্য'),
+          value: formatPoishaBdt(outstandingPoisha, locale),
+          note: `${openInvoices.length} ${L('open invoices', 'খোলা চালান')}`,
+          icon: ReceiptText,
+          tintClass: 'bg-ql-brand-soft text-ql-brand',
+        },
+        {
+          id: 'overdue',
+          targetTab: 'AGEING' as TabKey,
+          label: L('Overdue balance', 'মেয়াদোত্তীর্ণ বকেয়া'),
+          value: formatPoishaBdt(overduePoisha, locale),
+          note:
+            overdueInvoices.length > 0
+              ? `${overdueInvoices.length} ${L('invoices past due', 'মেয়াদোত্তীর্ণ চালান')}`
+              : L('All open invoices within terms', 'সব চালান সময়সীমার মধ্যে'),
+          icon: Clock3,
+          tintClass: 'bg-ql-danger-soft text-ql-danger',
+        },
+        {
+          id: 'collected',
+          targetTab: 'RECEIPTS' as TabKey,
+          label: L('Receipts collected', 'আদায় ও রিসিট'),
+          value: formatPoishaBdt(collectedPoisha, locale),
+          note: `${activeReceipts.length} ${L('posted receipts', 'পোস্টকৃত রিসিট')}`,
+          icon: BadgeCheck,
+          tintClass: 'bg-ql-accent-soft text-ql-accent',
+        },
+        {
+          id: 'drafts',
+          targetTab: 'QUOTATIONS' as TabKey,
+          label: L('Drafts & quotations', 'খসড়া ও কোটেশন'),
+          value: formatPoishaBdt(draftQuotePoisha, locale),
+          note: `${draftInvoices.length} ${L('drafts', 'খসড়া')} · ${quotations.length} ${L('quotes', 'কোটেশন')}`,
+          icon: FilePenLine,
+          tintClass: 'bg-ql-sand text-ql-sand-ink',
+        },
+      ],
+      tabCounts: {
+        QUOTATIONS: quotations.length,
+        INVOICES: invoices.length,
+        CREDIT_NOTES: credits.length,
+        RECEIPTS: activeReceipts.length,
+      } as Partial<Record<TabKey, number>>,
+    };
+  }, [L, locale, pipelineDocs, pipelineReceipts]);
 
   // Deep links: the palette and dashboard use `?document=...` and `?tab=...`. The tab is derived
   // from the URL only on arrival/query change; manual tab clicks stay in-page and clear stale params.
@@ -283,7 +322,7 @@ export default function SalesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Order to cash', 'বিক্রয় থেকে আদায়')}
+        eyebrow={L('Sales & receivables', 'বিক্রয় ও প্রাপ্য')}
         title={L('Sales, credit notes & receivables', 'বিক্রয়, ক্রেডিট নোট ও প্রাপ্য')}
         description={L(
           'Create quotations, Mushak 6.3 tax invoices, Mushak 6.7 credit notes, and customer receipts with automatic inventory/COGS posting and VDS/AIT tracking.',
@@ -294,36 +333,79 @@ export default function SalesPage() {
             <span className="ql-badge ql-badge-brand">{company.legalName}</span>
             <span className="ql-badge ql-badge-neutral">{L('Currency', 'মুদ্রা')}: BDT · {L('poisha precision', 'পয়সা নির্ভুলতা')}</span>
             {canPost ? <span className="ql-badge ql-badge-success">{L('Posting enabled', 'পোস্টিং সক্রিয়')}</span> : <span className="ql-badge ql-badge-warning">{L('Read-only', 'শুধু পাঠযোগ্য')}</span>}
+            {policy?.canPost ? (
+              <span className="ql-badge ql-badge-neutral ql-num">
+                {L('Rule pack', 'রুল প্যাক')} {policy.pack.version}
+              </span>
+            ) : null}
           </>
         }
         actions={
           canCreateDraft ? (
-            <button type="button" className="ql-btn ql-btn-primary" onClick={() => openNewInvoice('SALES_INVOICE')}>
-              <FilePlus2 size={16} aria-hidden="true" /> {L('New invoice', 'নতুন চালান')}
-            </button>
+            <>
+              <button type="button" className="ql-btn ql-btn-secondary" onClick={openNewCredit}>
+                <ScrollText size={16} aria-hidden="true" /> {L('Credit note', 'ক্রেডিট নোট')}
+              </button>
+              <button type="button" className="ql-btn ql-btn-primary" onClick={() => openNewInvoice('SALES_INVOICE')}>
+                <FilePlus2 size={16} aria-hidden="true" /> {L('New invoice', 'নতুন চালান')}
+              </button>
+            </>
           ) : null
         }
       />
 
-      <StagePipelineBar
-        stages={pipelineStages}
-        activeStage={tab}
-        onSelectStage={(stageKey) => selectTab(stageKey as TabKey)}
-        locale={locale}
-      />
+      <section
+        aria-label={L('Sales & receivables snapshot', 'বিক্রয় ও প্রাপ্য সংক্ষেপ')}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        {summaryMetrics.map((metric) => {
+          const Icon = metric.icon;
+          const resolvedTab = metric.targetTab === 'AGEING' && !canViewReports ? 'INVOICES' : metric.targetTab;
+          const active = tab === resolvedTab;
+          return (
+            <button
+              key={metric.id}
+              type="button"
+              onClick={() => selectTab(resolvedTab)}
+              aria-pressed={active}
+              className={`ql-apple-card group flex flex-col justify-between p-4 text-left ${
+                active ? 'border-ql-accent/55 ring-1 ring-ql-accent/25' : ''
+              }`}
+            >
+              <div className="flex w-full items-center justify-between gap-2">
+                <span className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>
+                  {metric.label}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <ArrowUpRight
+                    size={13}
+                    aria-hidden="true"
+                    className="text-ql-ink-subtle opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                  />
+                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-[7px] ${metric.tintClass}`}>
+                    <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
+                  </span>
+                </span>
+              </div>
+              <p className="ql-num mt-2.5 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-ink">
+                {metric.value}
+              </p>
+              <div className="mt-2.5 flex w-full items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+                <span className="truncate">{metric.note}</span>
+                {active ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ql-accent" aria-hidden="true" /> : null}
+              </div>
+            </button>
+          );
+        })}
+      </section>
 
       {policy && !policy.canPost ? (
-        <div role="alert" className="flex items-start gap-2 rounded-ql border border-ql-warning/35 bg-ql-warning-soft px-3 py-2.5 text-[13px] text-ql-ink">
+        <div role="alert" className="flex items-start gap-2 rounded-ql border border-ql-warning/35 bg-ql-warning-soft px-3.5 py-2.5 text-[13px] text-ql-ink">
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-ql-warning" aria-hidden="true" />
           <div>
             <p className="font-semibold">{L('Sales posting is blocked pending tax-policy approval', 'কর-নীতি অনুমোদনের আগে বিক্রয় পোস্টিং বন্ধ')}</p>
             <p className="mt-0.5 text-[12px] leading-relaxed text-ql-ink-muted">{policy.blockingReason ?? L('Record reviewer approval for the exact rule-pack version.', 'সঠিক রুল-প্যাক সংস্করণের জন্য পর্যালোচকের অনুমোদন সংরক্ষণ করুন।')}</p>
           </div>
-        </div>
-      ) : policy ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="ql-badge ql-badge-success"><ShieldCheck size={13} aria-hidden="true" /> {L('Posting enabled', 'পোস্টিং সক্রিয়')}</span>
-          <span className="text-[12px] text-ql-ink-muted">{L('Rule pack', 'রুল প্যাক')} {policy.pack.version} · {policy.approval?.reviewerName ?? policy.pack.reviewer}</span>
         </div>
       ) : null}
 
@@ -331,6 +413,7 @@ export default function SalesPage() {
         {visibleTabs.map((entry) => {
           const Icon = entry.icon;
           const active = tab === entry.key;
+          const count = tabCounts[entry.key];
           return (
             <button
               key={entry.key}
@@ -341,7 +424,12 @@ export default function SalesPage() {
               className="ql-tab-item"
             >
               <Icon size={15} aria-hidden="true" className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
-              {L(entry.en, entry.bn)}
+              <span>{L(entry.en, entry.bn)}</span>
+              {count !== undefined && count > 0 ? (
+                <span className="ql-num rounded-[5px] bg-ql-surface-muted px-1.5 py-0.5 text-[12px] font-semibold leading-none text-ql-ink-muted">
+                  {count}
+                </span>
+              ) : null}
             </button>
           );
         })}

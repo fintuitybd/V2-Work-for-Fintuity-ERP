@@ -69,16 +69,16 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
       <style>{PRINT_CSS}</style>
 
       {/* Sheet container */}
-      <div className="ql-print-scroll overflow-x-auto bg-ql-surface-2 p-2 sm:p-4">
-        <div className="ql-print-sheet relative mx-auto min-h-[297mm] w-full max-w-[210mm] border border-black/15 bg-white p-8 text-black shadow-lg">
+      <div className="ql-print-scroll overflow-x-auto bg-ql-surface-muted p-2 sm:p-4">
+        <div className="ql-print-sheet ql-mushak-paper relative mx-auto min-h-[297mm] w-full max-w-[210mm] border border-black/15 bg-white p-8 text-black shadow-lg">
           <div className="border-b-[3px] border-double border-black pb-2 text-center">
             <p className="font-bangla text-[10pt] font-bold leading-tight">অভ্যন্তরীণ হিসাবরক্ষণ নথি</p>
             <p className="text-[8pt] font-semibold leading-tight">Internal accounting document</p>
             <p className="text-[6.5pt] uppercase tracking-[0.22em] leading-tight">
               Not a government form · Not a filing acknowledgement
             </p>
-            <p className="mt-1 border-t border-black/30 pt-1 font-bangla text-[7pt] uppercase tracking-[0.1em] text-black/70">
-              মূল্য সংযোজন কর ও সম্পূরক শুল্ক বিধিমালা, ২০১৬ (বিধি ২১) · Value Added Tax Rules, 2016 (Rule 21)
+            <p className="mt-1 border-t border-black/30 pt-1 font-bangla text-[7pt] text-black/70">
+              মূল্য সংযোজন কর ও সম্পূরক শুল্ক বিধিমালা, ২০১৬ (বিধি ২১) · <span className="uppercase tracking-[0.08em]">Value Added Tax Rules, 2016 (Rule 21)</span>
             </p>
           </div>
 
@@ -96,7 +96,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
               <p className="font-semibold text-black/80">
                 {label('Rule 21, Sub-rule (1)', 'বিধি ২১ এর উপ-বিধি (১)')}
               </p>
-              <p className="font-mono text-[7.5pt] text-black/60">
+              <p className="ql-num text-[7.5pt] text-black/60">
                 {mushak43.declarationNumber}
               </p>
               <p className="text-[7pt] text-black/60">
@@ -124,7 +124,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
               </div>
               <div>
                 <span className="font-semibold text-black/70">{label('BIN: ', 'বিআইএন: ')}</span>
-                <span className="font-mono font-bold">{company?.bin || '—'}</span>
+                <span className="ql-num font-bold">{company?.bin || '—'}</span>
               </div>
               <div>
                 <span className="font-semibold text-black/70">{label('Finished Item: ', 'উৎপাদিত পণ্য: ')}</span>
@@ -132,7 +132,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
               </div>
               <div>
                 <span className="font-semibold text-black/70">{label('HS Code: ', 'এইচএস কোড: ')}</span>
-                <span className="font-mono">{mushak43.finishedItemHsCode || '—'}</span>
+                <span className="ql-num">{mushak43.finishedItemHsCode || '—'}</span>
               </div>
               <div>
                 <span className="font-semibold text-black/70">{label('Output Unit: ', 'সরবরাহের একক: ')}</span>
@@ -174,7 +174,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
 
           {/* Ingredients BOM Table */}
           <div className="mt-3 overflow-hidden rounded border border-black/40">
-            <div className="bg-black/5 px-2 py-1 text-[7.5pt] font-bold uppercase tracking-wider text-black/80">
+            <div className={`bg-black/5 px-2 py-1 text-[7.5pt] font-bold text-black/80 ${isBn ? '' : 'uppercase tracking-wider'}`}>
               {label('Raw Material Ingredients & BOM (Rule 21)', 'কাঁচামাল ও উপকরণের বিবরণ (বিধি ২১)')}
             </div>
             <table className="w-full text-left text-[7pt]">
@@ -199,14 +199,14 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
                   <tr key={ing.id} className={ing.isAbnormalWastage ? 'bg-black/[0.04]' : ''}>
                     <td className="px-2 py-1 text-center ql-num">{idx + 1}</td>
                     <td className="px-2 py-1 font-medium">
-                      {ing.rawItemName} (<span className="font-mono">{ing.rawItemSku}</span>)
+                      {ing.rawItemName} (<span className="ql-num">{ing.rawItemSku}</span>)
                       {ing.isAbnormalWastage ? (
                         <span className="ml-1 rounded border border-black/40 px-1 text-[6pt] font-bold">
                           {label('Abnormal', 'অস্বাভাবিক')}
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-2 py-1 font-mono text-black/70">{ing.rawItemHsCode || '—'}</td>
+                    <td className="px-2 py-1 ql-num text-black/70">{ing.rawItemHsCode || '—'}</td>
                     <td className="px-2 py-1 text-right ql-num">{ing.netQuantity} {ing.unit}</td>
                     <td className="px-2 py-1 text-right ql-num">
                       {(ing.wastageBps / 100).toFixed(2)}%
@@ -306,7 +306,7 @@ export function Mushak43PrintModal({ open, onClose, mushak43 }: Mushak43PrintMod
 
           <div className="mt-3 flex items-end justify-between border-t border-black/30 pt-1 text-[6.5pt] text-black/50">
             <span>
-              {label('Declaration', 'ঘোষণা')} <span className="font-mono">{mushak43.declarationNumber}</span> · {humanizeEnumLabel(mushak43.status, locale)}
+              {label('Declaration', 'ঘোষণা')} <span className="ql-num">{mushak43.declarationNumber}</span> · {humanizeEnumLabel(mushak43.status, locale)}
             </span>
             <span>{isBn ? 'মূসক ৪.৩' : 'Mushak 4.3'}</span>
           </div>

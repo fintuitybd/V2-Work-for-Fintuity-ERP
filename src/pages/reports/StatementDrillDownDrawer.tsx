@@ -171,28 +171,28 @@ export function StatementDrillDownDrawer({
             {/* LEVEL 1: GL Accounts & Movements */}
             {activeLevel === 1 ? (
               <div className="space-y-4">
-                <dl className="ql-card grid grid-cols-2 divide-y divide-ql-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                  <div className="p-3">
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="ql-card p-3.5">
                     <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Opening Balance', 'প্রারম্ভিক স্থিতি')}</dt>
-                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                    <dd className="ql-num mt-1 text-[17px] font-bold tracking-[-0.02em] text-ql-ink">
                       {money(BigInt(drillData.level1.totalOpeningPoisha))}
                     </dd>
                   </div>
-                  <div className="p-3">
+                  <div className="ql-card p-3.5">
                     <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Debit Movement', 'ডেবিট লেনদেন')}</dt>
-                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                    <dd className="ql-num mt-1 text-[17px] font-bold tracking-[-0.02em] text-ql-ink">
                       {money(BigInt(drillData.level1.totalDebitPoisha))}
                     </dd>
                   </div>
-                  <div className="p-3">
+                  <div className="ql-card p-3.5">
                     <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Credit Movement', 'ক্রেডিট লেনদেন')}</dt>
-                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-ink">
+                    <dd className="ql-num mt-1 text-[17px] font-bold tracking-[-0.02em] text-ql-ink">
                       {money(BigInt(drillData.level1.totalCreditPoisha))}
                     </dd>
                   </div>
-                  <div className="p-3">
-                    <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Closing Balance', 'সমাপনী স্থিতি')}</dt>
-                    <dd className="ql-num mt-1 text-[16px] font-bold text-ql-brand">
+                  <div className="ql-card border-ql-accent/35 bg-ql-accent-soft/35 p-3.5">
+                    <dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Closing Balance', 'সমাপনী স্থিতি')}</dt>
+                    <dd className="ql-num mt-1 text-[17px] font-bold tracking-[-0.02em] text-ql-brand">
                       {money(BigInt(drillData.level1.totalClosingPoisha))}
                     </dd>
                   </div>
@@ -215,7 +215,7 @@ export function StatementDrillDownDrawer({
                     <tbody>
                       {drillData.level1.accounts.map((acc) => (
                         <tr key={acc.accountId}>
-                          <td className="font-mono font-bold text-ql-brand">{acc.accountCode}</td>
+                          <td className="ql-num font-bold text-ql-brand">{acc.accountCode}</td>
                           <td className="font-medium text-ql-ink">{acc.accountName}</td>
                           <td className="text-ql-ink-muted">{acc.subCategory}</td>
                           <td className="ql-num text-right text-ql-ink-muted">৳{acc.openingBdt}</td>
@@ -233,14 +233,14 @@ export function StatementDrillDownDrawer({
             {/* LEVEL 2: Underlying Posted Journals with Chain Verification */}
             {activeLevel === 2 ? (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ql-success/35 bg-ql-success-soft px-4 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-ql border border-ql-accent/35 bg-ql-accent-soft px-4 py-2.5">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck size={18} className="text-ql-success" aria-hidden />
+                    <ShieldCheck size={18} className="text-ql-accent" aria-hidden />
                     <span className="text-[13px] font-semibold text-ql-ink">
                       {L('Cryptographic hash chain verified (SHA-256)', 'ক্রিপ্টোগ্রাফিক হ্যাশ চেইন যাচাইকৃত (SHA-256)')}
                     </span>
                   </div>
-                  <span className="ql-badge ql-badge-success text-[12px]">
+                  <span className="ql-badge ql-badge-accent text-[12px]">
                     {L('Tamper-evident proof intact', 'অডিট প্রমাণ সুরক্ষিত')}
                   </span>
                 </div>
@@ -269,7 +269,7 @@ export function StatementDrillDownDrawer({
                       ) : (
                         drillData.level2.journals.map((j) => (
                           <tr key={`${j.journalId}:${j.chainHash}`}>
-                            <td className="font-mono font-bold text-ql-ink">{j.journalNumber}</td>
+                            <td className="ql-num font-bold text-ql-ink">{j.journalNumber}</td>
                             <td className="ql-num text-ql-ink-muted">{j.postingDate}</td>
                             <td>
                               <span className="ql-badge ql-badge-neutral text-[12px]">{humanizeEnumLabel(j.sourceModule, locale)}</span>
@@ -288,7 +288,7 @@ export function StatementDrillDownDrawer({
                             </td>
                             <td className="text-center">
                               <span
-                                className="inline-flex items-center gap-1 font-mono text-[12px] text-ql-success"
+                                className="inline-flex items-center gap-1 ql-num text-[12px] text-ql-success"
                                 aria-label={L(`Hash verified: ${j.chainHash}`, `হ্যাশ যাচাইকৃত: ${j.chainHash}`)}
                               >
                                 <CheckCircle2 size={12} aria-hidden />
@@ -334,23 +334,23 @@ export function StatementDrillDownDrawer({
                           <td className="font-semibold text-ql-ink">
                             <span className="ql-badge ql-badge-neutral text-[12px]">{humanizeEnumLabel(doc.documentType, locale)}</span>
                           </td>
-                          <td className="font-mono font-medium text-ql-ink">{doc.documentNo}</td>
+                          <td className="ql-num font-medium text-ql-ink">{doc.documentNo}</td>
                           <td className="ql-num text-ql-ink-muted">{doc.documentDate}</td>
-                          <td className="font-mono text-ql-ink">
+                          <td className="ql-num text-ql-ink">
                             {doc.mushak63Serial ? (
                               <span className="font-semibold text-ql-info">{doc.mushak63Serial}</span>
                             ) : (
                               '—'
                             )}
                           </td>
-                          <td className="font-mono text-ql-ink">
+                          <td className="ql-num text-ql-ink">
                             {doc.mushak66Certificate ? (
                               <span className="font-semibold text-ql-success">{doc.mushak66Certificate}</span>
                             ) : (
                               '—'
                             )}
                           </td>
-                          <td className="font-mono text-[12px]">
+                          <td className="ql-num text-[12px]">
                             {doc.challanNumber ? (
                               <div>
                                 <span className="font-bold text-ql-ink">{doc.challanNumber}</span>

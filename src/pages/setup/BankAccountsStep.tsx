@@ -381,9 +381,9 @@ export default function BankAccountsStep({
                       {account.branch ? ` · ${account.branch}` : ''}
                     </span>
                   </td>
-                  <td className="font-mono text-ql-ink">{account.maskedNumber ?? '—'}</td>
+                  <td className="ql-num text-ql-ink">{account.maskedNumber ?? '—'}</td>
                   <td>
-                    <span className="font-mono text-ql-ink">{account.glAccountCode}</span>
+                    <span className="ql-num text-ql-ink">{account.glAccountCode}</span>
                     <span className="ml-2 text-ql-ink-muted">{account.glAccountName}</span>
                   </td>
                   <td className="ql-num text-right text-ql-ink">

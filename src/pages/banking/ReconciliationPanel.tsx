@@ -11,7 +11,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
-import { formatDate, statusChip } from './bankingUi';
+import { formatDate, statusChip, TerraProgressBar } from './bankingUi';
 
 export function ReconciliationPanel({
   companyId,
@@ -174,7 +174,7 @@ export function ReconciliationPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card ql-card-pad">
+      <section className="ql-apple-card ql-card-pad">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-[20px] font-semibold text-ql-ink">{bankName}</h2>
@@ -210,37 +210,53 @@ export function ReconciliationPanel({
         {reconciliation ? (
           <>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <article className="rounded-xl border border-ql-border bg-ql-surface-2/50 p-3">
+              <article className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3.5">
                 <p className="text-xs font-medium text-ql-ink-muted">{L('Reconciliation', 'মিলকরণ')}</p>
-                <div className="mt-1">{statusChip(reconciliation.status, locale)}</div>
+                <div className="mt-1.5">{statusChip(reconciliation.status, locale)}</div>
                 <p className="mt-2 text-xs text-ql-ink-muted">
-                  <span className="font-mono">{reconciliation.periodCode}</span> · {humanizeEnumLabel(reconciliation.periodStatus, locale)}
+                  <span className="ql-num font-medium text-ql-ink">{reconciliation.periodCode}</span> · {humanizeEnumLabel(reconciliation.periodStatus, locale)}
                 </p>
               </article>
-              <article className="rounded-xl border border-ql-border bg-ql-surface-2/50 p-3">
+              <article className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3.5">
                 <p className="text-xs font-medium text-ql-ink-muted">{L('Statement closing', 'স্টেটমেন্ট সমাপনী')}</p>
-                <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">
+                <p className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">
                   {reconciliation.proof.statement.closingBalanceBdt ?? L('not supplied', 'সরবরাহ করা হয়নি')}
                 </p>
                 <p className="ql-num mt-1 text-xs text-ql-ink-muted">
                   {L('Movement', 'লেনদেন')} {money(BigInt(reconciliation.proof.statement.movementPoisha))}
                 </p>
               </article>
-              <article className="rounded-xl border border-ql-border bg-ql-surface-2/50 p-3">
+              <article className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3.5">
                 <p className="text-xs font-medium text-ql-ink-muted">{L('GL closing', 'জিএল সমাপনী')}</p>
-                <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{reconciliation.proof.gl.closingBalanceBdt}</p>
+                <p className="ql-num mt-1.5 text-[18px] font-semibold text-ql-ink">{reconciliation.proof.gl.closingBalanceBdt}</p>
                 <p className="ql-num mt-1 text-xs text-ql-ink-muted">{L('Movement', 'লেনদেন')} {money(BigInt(reconciliation.proof.gl.movementPoisha))}</p>
               </article>
-              <article className={`rounded-xl border p-3 ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'border-ql-success/40 bg-ql-success-soft/50' : 'border-ql-danger/40 bg-ql-danger-soft/50'}`}>
+              <article className={`rounded-xl border p-3.5 ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'border-ql-success/40 bg-ql-success-soft/45' : 'border-ql-danger/40 bg-ql-danger-soft/45'}`}>
                 <p className="text-xs font-medium text-ql-ink-muted">{L('Difference', 'পার্থক্য')}</p>
-                <p className={`ql-num mt-1 text-[16px] font-semibold ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
+                <p className={`ql-num mt-1.5 text-[18px] font-semibold ${BigInt(reconciliation.proof.differencePoisha) === 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
                   {reconciliation.proof.differenceBdt}
                 </p>
                 <p className="mt-1 text-xs text-ql-ink-muted">{humanizeEnumLabel(reconciliation.proof.differenceBasis, locale)}</p>
               </article>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            <div className="mt-4 rounded-xl border border-ql-border bg-ql-surface-muted/30 p-3.5">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-ql-ink-muted">{L('Statement line completion', 'বিবরণী লাইন সম্পন্নতা')}</span>
+                <span className="ql-num font-semibold text-ql-accent">
+                  {reconciliation.proof.statement.lineCount > 0
+                    ? `${Math.round((reconciliation.proof.statement.matchedCount / reconciliation.proof.statement.lineCount) * 100)}%`
+                    : '0%'}{' '}
+                  ({reconciliation.proof.statement.matchedCount}/{reconciliation.proof.statement.lineCount})
+                </span>
+              </div>
+              <TerraProgressBar
+                value={reconciliation.proof.statement.matchedCount}
+                max={Math.max(reconciliation.proof.statement.lineCount, 1)}
+              />
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
               {[
                 { label: L('Lines', 'সারি'), value: reconciliation.proof.statement.lineCount },
                 { label: L('Matched', 'মিলিত'), value: reconciliation.proof.statement.matchedCount },
@@ -261,7 +277,7 @@ export function ReconciliationPanel({
                 <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle size={15} aria-hidden="true" /> {L('Sign-off blockers', 'স্বাক্ষরের প্রতিবন্ধকতা')}</p>
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
                   {blockers.map((blocker) => (
-                    <li key={blocker.code}><strong className="font-mono">{blocker.code}</strong>: {blocker.message}</li>
+                    <li key={blocker.code}><strong className="ql-num">{blocker.code}</strong>: {blocker.message}</li>
                   ))}
                 </ul>
               </div>
@@ -286,7 +302,7 @@ export function ReconciliationPanel({
             ) : null}
 
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
-              <div className="rounded-xl border border-ql-border bg-ql-surface-2/40 p-3">
+              <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3.5">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink-muted">
                   <ShieldCheck size={13} aria-hidden="true" /> {L('Preparer', 'প্রস্তুতকারী')}
                 </p>
@@ -306,7 +322,7 @@ export function ReconciliationPanel({
                   {reconciliation.status === 'DRAFT' ? L('Prepare reconciliation', 'মিলকরণ প্রস্তুত করুন') : L('Re-prepare reconciliation', 'পুনরায় প্রস্তুত করুন')}
                 </button>
               </div>
-              <div className="rounded-xl border border-ql-border bg-ql-surface-2/40 p-3">
+              <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3.5">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-ql-ink-muted">
                   <LockKeyhole size={13} aria-hidden="true" /> {L('Reviewer sign-off', 'পর্যালোচকের স্বাক্ষর')}
                 </p>
@@ -481,7 +497,7 @@ export function ReconciliationPanel({
         }}
       />
 
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h2 className="text-[18px] font-semibold text-ql-ink">{L('Sign-off history', 'স্বাক্ষরের ইতিহাস')} · {bankName}</h2>
@@ -509,7 +525,7 @@ export function ReconciliationPanel({
               <tbody>
                 {history.map((entry) => (
                   <tr key={entry.id ?? entry.periodId}>
-                    <td className="font-mono font-semibold text-ql-ink">{entry.periodCode}</td>
+                    <td className="ql-num font-semibold text-ql-ink">{entry.periodCode}</td>
                     <td>{statusChip(entry.status, locale)}</td>
                     <td>{entry.preparedByName ?? '—'}</td>
                     <td>{entry.reviewedByName ?? '—'}</td>

@@ -385,7 +385,7 @@ export default function W11_SecretarialGovernance() {
           </div>
         </div>
 
-        <div className="grid gap-3 border-t border-ql-border px-5 py-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="ql-terra-stat-grid rounded-none border-x-0 border-b-0 sm:grid-cols-2 xl:grid-cols-5">
           {[
             { label: L('Paid-up capital', 'পরিশোধিত মূলধন'), value: money(paidUpCapital), note: 'A/C 3100' },
             { label: L('Authorised capital (MoA)', 'অনুমোদিত মূলধন (এমওএ)'), value: money(authorisedCapital), note: '10× paid-up' },
@@ -393,7 +393,7 @@ export default function W11_SecretarialGovernance() {
             { label: L('Retained earnings', 'সঞ্চিত মুনাফা'), value: reserveRow ? money(reserveRow.closing_credit_poisha - reserveRow.closing_debit_poisha) : '—', note: 'A/C 3200' },
             { label: L('Statutory filings', 'বিধিবদ্ধ দাখিল'), value: `${FILINGS.filter((filing) => filing.filed_on).length} / ${FILINGS.length}`, note: L('filed for FY 2025-26', '২০২৫-২৬ অর্থবছরে দাখিল') },
           ].map((card) => (
-            <div key={card.label} className="rounded-xl bg-ql-surface-muted px-3 py-2.5">
+            <div key={card.label} className="bg-ql-surface-muted/60 px-4 py-3">
               <p className="text-xs font-semibold text-ql-ink-muted">{card.label}</p>
               <p className="font-money mt-1 text-[13px] font-semibold text-ql-ink">{card.value}</p>
               <p className="text-xs text-ql-ink-subtle">{card.note}</p>
@@ -406,7 +406,10 @@ export default function W11_SecretarialGovernance() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><Users size={12} /> {L('Share capital ledger', 'শেয়ার মূলধন খতিয়ান')}</p>
+              <p className="ql-terra-eyebrow">
+                <span className="ql-terra-diamond" aria-hidden="true" />
+                <Users size={12} /> {L('Share capital ledger', 'শেয়ার মূলধন খতিয়ান')}
+              </p>
               <h2 className="mt-1 text-base font-semibold text-ql-ink">{L('Members and shareholding schedule', 'সদস্য ও শেয়ারহোল্ডিং সূচি')}</h2>
             </div>
             <span className="ql-badge ql-badge-neutral">{shareholders.length} {L('members', 'সদস্য')}</span>
@@ -553,7 +556,7 @@ export default function W11_SecretarialGovernance() {
                       </div>
                     </td>
                     <td className="text-xs text-ql-ink-muted">{record.authority}</td>
-                    <td className="font-mono text-xs text-ql-ink-muted">{record.reference}</td>
+                    <td className="ql-num text-xs text-ql-ink-muted">{record.reference}</td>
                     <td>
                       <p className="text-xs text-ql-ink">{formatDate(record.due_or_expiry, locale)}</p>
                       <p className={`text-xs ${days < 0 ? 'text-ql-danger' : days <= EXPIRING_WINDOW_DAYS ? 'text-ql-warning' : 'text-ql-ink-subtle'}`}>
@@ -646,7 +649,7 @@ export default function W11_SecretarialGovernance() {
                       <span className="truncate text-xs font-semibold text-ql-ink">{isBn ? notice.title_bn : notice.title_en}</span>
                       <span className={`ql-badge ${RISK_TONE[notice.risk]} shrink-0 !px-1.5 !py-0 text-xs`}>{notice.risk}</span>
                     </span>
-                    <span className="mt-0.5 block truncate font-mono text-xs text-ql-ink-subtle">{notice.reference} · {notice.authority}</span>
+                    <span className="mt-0.5 block truncate ql-num text-xs text-ql-ink-subtle">{notice.reference} · {notice.authority}</span>
                     <span className={`mt-0.5 block text-xs ${days < 0 ? 'text-ql-danger' : 'text-ql-ink-muted'}`}>
                       {days < 0
                         ? `${L('Overdue by', 'বিলম্ব')} ${Math.abs(days)} ${L('days', 'দিন')}`
@@ -663,7 +666,7 @@ export default function W11_SecretarialGovernance() {
             {selectedNotice && selectedWorkflow ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-mono text-xs font-semibold uppercase tracking-wide text-ql-brand">{selectedNotice.reference}</p>
+                  <p className="ql-num text-xs font-semibold uppercase tracking-wide text-ql-brand">{selectedNotice.reference}</p>
                   <span className={`ql-badge ${RISK_TONE[selectedNotice.risk]}`}>{selectedNotice.risk} {L('risk', 'ঝুঁকি')}</span>
                 </div>
                 <h3 className="mt-1 text-sm font-semibold text-ql-ink">{isBn ? selectedNotice.title_bn : selectedNotice.title_en}</h3>
@@ -812,7 +815,7 @@ export default function W11_SecretarialGovernance() {
           </label>
           <label className="block">
             <span className="ql-label">{L('Amount at stake (BDT)', 'বিতর্কিত পরিমাণ (টাকা)')}</span>
-            <input value={logForm.amount} onChange={(event) => setLogForm((current) => ({ ...current, amount: event.target.value }))} inputMode="decimal" className="ql-input mt-0.5 w-full font-mono text-xs" />
+            <input value={logForm.amount} onChange={(event) => setLogForm((current) => ({ ...current, amount: event.target.value }))} inputMode="decimal" className="ql-input mt-0.5 w-full ql-num text-xs" />
           </label>
           <label className="block sm:col-span-2">
             <span className="ql-label">{L('Notes', 'মন্তব্য')}</span>

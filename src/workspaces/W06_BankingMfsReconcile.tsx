@@ -301,7 +301,7 @@ export default function W06_BankingMfsReconcile() {
                   <span className="ql-badge ql-badge-neutral">{account.kind}</span>
                 </div>
                 <p className="mt-2 truncate text-xs font-semibold text-ql-ink">{isBn ? account.name_bn : account.name_en}</p>
-                <p className="font-mono text-xs text-ql-ink-subtle">{account.provider} · {account.masked_number}</p>
+                <p className="ql-num text-xs text-ql-ink-subtle">{account.provider} · {account.masked_number}</p>
                 <p className="font-money mt-1.5 text-[15px] font-semibold text-ql-ink">{money(balances.get(account.account_code) ?? account.opening_poisha)}</p>
                 <div className="mt-1 flex items-center justify-between gap-1">
                   {unmatched > 0 ? (
@@ -319,24 +319,36 @@ export default function W06_BankingMfsReconcile() {
           })}
         </section>
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <article className="ql-card ql-card-pad">
-            <p className="text-xs font-semibold text-ql-ink-muted">{L('Total cash & bank', 'মোট নগদ ও ব্যাংক')}</p>
-            <p className="font-money mt-2 text-lg font-semibold text-ql-ink">{money(cashTotal)}</p>
+        <section className="ql-terra-stat-grid sm:grid-cols-2 xl:grid-cols-4">
+          <article className="bg-ql-surface p-4">
+            <p className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <span>{L('Total cash & bank', 'মোট নগদ ও ব্যাংক')}</span>
+            </p>
+            <p className="font-money mt-2.5 text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">{money(cashTotal)}</p>
           </article>
-          <article className="ql-card ql-card-pad">
-            <p className="text-xs font-semibold text-ql-ink-muted">{L('Reconciled', 'মিলিত')}</p>
-            <p className="font-money mt-2 text-lg font-semibold text-ql-success">{counts.matched}</p>
-            <p className="text-xs text-ql-ink-subtle">{statementLines.length ? `${Math.round((counts.matched / statementLines.length) * 100)}%` : '0%'} {L('of statement lines', 'স্টেটমেন্ট লাইন')}</p>
+          <article className="bg-ql-surface p-4">
+            <p className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <span>{L('Reconciled', 'মিলিত')}</span>
+            </p>
+            <p className="font-money mt-2.5 text-[22px] font-semibold tracking-[-0.03em] text-ql-success">{counts.matched}</p>
+            <p className="mt-1 text-xs text-ql-ink-subtle">{statementLines.length ? `${Math.round((counts.matched / statementLines.length) * 100)}%` : '0%'} {L('of statement lines', 'স্টেটমেন্ট লাইন')}</p>
           </article>
-          <article className="ql-card ql-card-pad">
-            <p className="text-xs font-semibold text-ql-ink-muted">{L('MFS fees in view', 'ভিউতে এমএফএস ফি')}</p>
-            <p className="font-money mt-2 text-lg font-semibold text-ql-danger">{money(feeControl.fee)}</p>
-            <p className="text-xs text-ql-ink-subtle">{feeControl.count} {L('settlements at 1.5%', 'নিষ্পত্তি ১.৫% হারে')}</p>
+          <article className="bg-ql-surface p-4">
+            <p className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <span>{L('MFS fees in view', 'ভিউতে এমএফএস ফি')}</span>
+            </p>
+            <p className="font-money mt-2.5 text-[22px] font-semibold tracking-[-0.03em] text-ql-danger">{money(feeControl.fee)}</p>
+            <p className="mt-1 text-xs text-ql-ink-subtle">{feeControl.count} {L('settlements at 1.5%', 'নিষ্পত্তি ১.৫% হারে')}</p>
           </article>
-          <article className="ql-card ql-card-pad">
-            <p className="text-xs font-semibold text-ql-ink-muted">{L('Categorised for review', 'পর্যালোচনার জন্য শ্রেণিবদ্ধ')}</p>
-            <p className="font-money mt-2 text-lg font-semibold text-ql-warning">{counts.categorized}</p>
+          <article className="bg-ql-surface p-4">
+            <p className="ql-terra-eyebrow">
+              <span className="ql-terra-diamond" aria-hidden="true" />
+              <span>{L('Categorised for review', 'পর্যালোচনার জন্য শ্রেণিবদ্ধ')}</span>
+            </p>
+            <p className="font-money mt-2.5 text-[22px] font-semibold tracking-[-0.03em] text-ql-warning">{counts.categorized}</p>
           </article>
         </section>
 
@@ -396,7 +408,7 @@ export default function W06_BankingMfsReconcile() {
                         <td className="whitespace-nowrap text-xs">{formatDate(line.date, locale)}</td>
                         <td>
                           <p className="max-w-[240px] truncate text-xs font-medium text-ql-ink">{line.description}</p>
-                          <p className="font-mono text-xs text-ql-ink-subtle">
+                          <p className="ql-num text-xs text-ql-ink-subtle">
                             {line.reference}{line.matched_doc_ref ? ` → ${line.matched_doc_ref}` : ''}
                           </p>
                         </td>
@@ -448,21 +460,21 @@ export default function W06_BankingMfsReconcile() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-ql-ink">{selectedLine.description}</p>
-                      <p className="font-mono text-xs text-ql-ink-subtle">{selectedLine.reference} · {formatDate(selectedLine.date, locale)}</p>
+                      <p className="ql-num text-xs text-ql-ink-subtle">{selectedLine.reference} · {formatDate(selectedLine.date, locale)}</p>
                     </div>
                     <span className={`ql-badge ${selectedLine.status === 'MATCHED' ? 'ql-badge-success' : selectedLine.status === 'CATEGORIZED' ? 'ql-badge-warn' : 'ql-badge-danger'}`}>{selectedLine.status}</span>
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-lg bg-ql-surface px-2 py-1 ring-1 ring-ql-border">
-                      <p className="text-xs uppercase tracking-[0.1em] text-ql-ink-subtle">{L('Gross', 'মোট')}</p>
+                      <p className={`text-xs text-ql-ink-subtle ${isBn ? '' : 'uppercase tracking-[0.1em]'}`}>{L('Gross', 'মোট')}</p>
                       <p className="font-money text-xs font-semibold text-ql-ink">{money(selectedSplit.gross)}</p>
                     </div>
                     <div className="rounded-lg bg-ql-surface px-2 py-1 ring-1 ring-ql-border">
-                      <p className="text-xs uppercase tracking-[0.1em] text-ql-ink-subtle">{L('Fee', 'ফি')}</p>
+                      <p className={`text-xs text-ql-ink-subtle ${isBn ? '' : 'uppercase tracking-[0.1em]'}`}>{L('Fee', 'ফি')}</p>
                       <p className="font-money text-xs font-semibold text-ql-danger">−{money(selectedSplit.fee, { symbol: false })}</p>
                     </div>
                     <div className="rounded-lg bg-ql-surface px-2 py-1 ring-1 ring-ql-border">
-                      <p className="text-xs uppercase tracking-[0.1em] text-ql-ink-subtle">{L('Net', 'নিট')}</p>
+                      <p className={`text-xs text-ql-ink-subtle ${isBn ? '' : 'uppercase tracking-[0.1em]'}`}>{L('Net', 'নিট')}</p>
                       <p className="font-money text-xs font-semibold text-ql-success">{money(selectedSplit.net)}</p>
                     </div>
                   </div>
@@ -479,12 +491,12 @@ export default function W06_BankingMfsReconcile() {
                       return (
                         <div key={journal.id} className={`rounded-xl border px-2.5 py-2 ${index === 0 ? 'border-ql-success/30 bg-ql-success-soft/60' : 'border-ql-border bg-ql-surface'}`}>
                           <div className="flex items-center justify-between gap-2">
-                            <p className="font-mono text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
+                            <p className="ql-num text-xs font-semibold text-ql-ink">{journal.journal_number}</p>
                             <span className={`ql-badge ${index === 0 ? 'ql-badge-success' : 'ql-badge-neutral'}`}>{index === 0 ? L('Best match', 'সেরা মিল') : L('Nearby', 'নিকটবর্তী')}</span>
                           </div>
                           <p className="mt-0.5 truncate text-xs text-ql-ink-muted">{isBn ? journal.narration_bn : journal.narration_en}</p>
                           <div className="mt-1 flex items-center justify-between gap-2 text-xs text-ql-ink-subtle">
-                            <span className="font-mono">{journal.posting_date} · {journal.source_doc_ref ?? journal.source_module}</span>
+                            <span className="ql-num">{journal.posting_date} · {journal.source_doc_ref ?? journal.source_module}</span>
                             <span className="font-money font-semibold text-ql-ink">{money(bankLine ? bankLine.debit_poisha + bankLine.credit_poisha : 0n)}</span>
                           </div>
                         </div>
@@ -515,11 +527,11 @@ export default function W06_BankingMfsReconcile() {
 
                 <div className="rounded-xl border border-ql-border bg-ql-surface-muted/70 p-2.5">
                   <p className="text-xs font-semibold text-ql-ink-muted flex items-center gap-1.5"><CircleDollarSign size={11} /> {L('Fee journal preview', 'ফি খতিয়ান প্রাকদর্শন')}</p>
-                  <p className="mt-1 flex items-center justify-between gap-2 font-mono text-xs text-ql-ink-muted">
+                  <p className="mt-1 flex items-center justify-between gap-2 ql-num text-xs text-ql-ink-muted">
                     <span>Dr 5820 · {L('Finance cost', 'অর্থ ব্যয়')}</span>
                     <span className="font-money">{money(selectedSplit.fee, { symbol: false })}</span>
                   </p>
-                  <p className="flex items-center justify-between gap-2 font-mono text-xs text-ql-ink-muted">
+                  <p className="flex items-center justify-between gap-2 ql-num text-xs text-ql-ink-muted">
                     <span>Cr {selectedLine.account_code} · {accountOf(selectedLine.account_code)?.name_en ?? 'Bank'}</span>
                     <span className="font-money">{money(selectedSplit.fee, { symbol: false })}</span>
                   </p>
@@ -553,15 +565,15 @@ export default function W06_BankingMfsReconcile() {
             </div>
             <div className="mt-3 grid gap-2 sm:grid-cols-3">
               <div className="rounded-xl bg-ql-surface-muted p-3">
-                <p className="text-xs uppercase tracking-[0.1em] text-ql-ink-subtle">{L('Gross settlement', 'মোট নিষ্পত্তি')}</p>
+                <p className={`text-xs text-ql-ink-subtle ${isBn ? '' : 'uppercase tracking-[0.1em]'}`}>{L('Gross settlement', 'মোট নিষ্পত্তি')}</p>
                 <p className="font-money mt-1 text-sm font-semibold text-ql-ink">{money(feeControl.gross)}</p>
               </div>
               <div className="rounded-xl bg-ql-danger-soft p-3 ring-1 ring-inset ring-ql-danger/25">
-                <p className="text-xs uppercase tracking-[0.1em] text-ql-danger">{L('Fee @ 1.50%', 'ফি @ ১.৫০%')}</p>
+                <p className={`text-xs text-ql-danger ${isBn ? '' : 'uppercase tracking-[0.1em]'}`}>{L('Fee @ 1.50%', 'ফি @ ১.৫০%')}</p>
                 <p className="font-money mt-1 text-sm font-semibold text-ql-danger">−{money(feeControl.fee, { symbol: false })}</p>
               </div>
               <div className="rounded-xl bg-ql-brand-soft p-3 ring-1 ring-inset ring-ql-brand/25">
-                <p className="text-xs uppercase tracking-[0.1em] text-ql-brand">{L('Net to bank', 'ব্যাংকে নিট')}</p>
+                <p className={`text-xs text-ql-brand ${isBn ? '' : 'uppercase tracking-[0.1em]'}`}>{L('Net to bank', 'ব্যাংকে নিট')}</p>
                 <p className="font-money mt-1 text-sm font-semibold text-ql-brand">{money(feeControl.net)}</p>
               </div>
             </div>

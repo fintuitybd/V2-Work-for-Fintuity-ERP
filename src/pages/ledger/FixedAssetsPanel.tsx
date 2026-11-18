@@ -814,75 +814,83 @@ export function FixedAssetsPanel({
         {feedback ? <Notice message={feedback} tone="success" /> : null}
 
         {/* 4-Card KPI Summary Strip */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* Card 1: Gross Fixed Assets */}
-          <div className="ql-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] font-medium text-ql-ink-muted">
-                {L('Gross Assets at Cost', 'মোট সম্পদ ক্রয়মূল্য')}
-              </span>
-              <span className="rounded-ql-control bg-ql-surface-muted p-1.5 text-ql-ink-muted">
-                <Landmark size={15} aria-hidden />
+          <div className="ql-apple-card ql-card-pad">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[12px] font-medium text-ql-ink-muted">
+                  {L('Gross Assets at Cost', 'মোট সম্পদ ক্রয়মূল্য')}
+                </span>
+                <p className="ql-num mt-1.5 text-[20px] font-semibold text-ql-ink">
+                  {fmtMoney(kpis.grossCostPoisha)}
+                </p>
+              </div>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+                <Landmark size={16} />
               </span>
             </div>
-            <p className="ql-num mt-2 text-[20px] font-semibold text-ql-ink">
-              {fmtMoney(kpis.grossCostPoisha)}
-            </p>
-            <p className="mt-1 text-[12px] text-ql-ink-muted">
+            <p className="mt-2 text-[12px] text-ql-ink-muted">
               {L(`${kpis.activeCount} active assets registered`, `${kpis.activeCount}টি সক্রিয় সম্পদ নিবন্ধিত`)}
             </p>
           </div>
 
           {/* Card 2: Accumulated Depreciation */}
-          <div className="ql-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] font-medium text-ql-ink-muted">
-                {L('Accumulated Depreciation', 'পুঞ্জীভূত অবচয়')}
-              </span>
-              <span className="rounded-ql-control bg-ql-warning-soft p-1.5 text-ql-warning">
-                <Clock size={15} aria-hidden />
+          <div className="ql-apple-card ql-card-pad">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[12px] font-medium text-ql-ink-muted">
+                  {L('Accumulated Depreciation', 'পুঞ্জীভূত অবচয়')}
+                </span>
+                <p className="ql-num mt-1.5 text-[20px] font-semibold text-ql-warning">
+                  {fmtMoney(kpis.accumulatedDeprPoisha)}
+                </p>
+              </div>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-warning-soft text-ql-warning" aria-hidden="true">
+                <Clock size={16} />
               </span>
             </div>
-            <p className="ql-num mt-2 text-[20px] font-semibold text-ql-warning">
-              {fmtMoney(kpis.accumulatedDeprPoisha)}
-            </p>
-            <p className="mt-1 text-[12px] text-ql-ink-muted">
+            <p className="mt-2 text-[12px] text-ql-ink-muted">
               {L(`${kpis.deprPct}% of gross value depreciated`, `মোট মূল্যের ${kpis.deprPct}% অবচিত হয়েছে`)}
             </p>
           </div>
 
           {/* Card 3: IAS 16 Net Carrying Amount */}
-          <div className="ql-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] font-medium text-ql-ink-muted">
-                {L('IAS 16 Net Carrying Amount', 'আইএএস ১৬ নিট বহিমূল্য')}
-              </span>
-              <span className="rounded-ql-control bg-ql-success-soft p-1.5 text-ql-success">
-                <Scale size={15} aria-hidden />
+          <div className="ql-apple-card ql-card-pad">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[12px] font-medium text-ql-ink-muted">
+                  {L('IAS 16 Net Carrying Amount', 'আইএএস ১৬ নিট বহিমূল্য')}
+                </span>
+                <p className="ql-num mt-1.5 text-[20px] font-semibold text-ql-success">
+                  {fmtMoney(kpis.carryingAmountPoisha)}
+                </p>
+              </div>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+                <Scale size={16} />
               </span>
             </div>
-            <p className="ql-num mt-2 text-[20px] font-semibold text-ql-success">
-              {fmtMoney(kpis.carryingAmountPoisha)}
-            </p>
-            <p className="mt-1 text-[12px] text-ql-ink-muted">
+            <p className="mt-2 text-[12px] text-ql-ink-muted">
               {L('Recognized in GL Balance Sheet', 'সাধারণ লেজার ব্যালেন্স শিটে প্রদর্শিত')}
             </p>
           </div>
 
           {/* Card 4: ITA 2023 Tax WDV & Temporary Difference */}
-          <div className="ql-card p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] font-medium text-ql-ink-muted">
-                {L('ITA 2023 Tax WDV', 'আয়কর ২০২৩ কর ডব্লিউডিভি')}
-              </span>
-              <span className="rounded-ql-control bg-ql-info-soft p-1.5 text-ql-info">
-                <ShieldCheck size={15} aria-hidden />
+          <div className="ql-apple-card ql-card-pad">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[12px] font-medium text-ql-ink-muted">
+                  {L('ITA 2023 Tax WDV', 'আয়কর ২০২৩ কর ডব্লিউডিভি')}
+                </span>
+                <p className="ql-num mt-1.5 text-[20px] font-semibold text-ql-info">
+                  {fmtMoney(kpis.taxWdvPoisha)}
+                </p>
+              </div>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-info-soft text-ql-info" aria-hidden="true">
+                <ShieldCheck size={16} />
               </span>
             </div>
-            <p className="ql-num mt-2 text-[20px] font-semibold text-ql-info">
-              {fmtMoney(kpis.taxWdvPoisha)}
-            </p>
-            <p className="mt-1 text-[12px] text-ql-ink-muted">
+            <p className="mt-2 text-[12px] text-ql-ink-muted">
               {L('Diff (IAS 12): ', 'ব্যবধান (আইএএস ১২): ')}
               <span className="ql-num font-medium text-ql-ink">
                 {fmtMoney(kpis.tempDiffPoisha)}
@@ -1591,7 +1599,7 @@ export function FixedAssetsPanel({
                 {deprPreview.list.map((item) => (
                   <tr key={item.asset.id}>
                     <td>
-                      <span className="font-mono font-medium text-ql-ink">{item.asset.assetCode}</span>
+                      <span className="ql-num font-medium text-ql-ink">{item.asset.assetCode}</span>
                       <span className="ml-1.5 text-ql-ink-muted">{item.asset.nameEn}</span>
                       {item.isFinalMonthAbsorbed ? (
                         <span className="ml-1.5 ql-badge ql-badge-warn">
@@ -1631,7 +1639,7 @@ export function FixedAssetsPanel({
             <div className="mt-2 space-y-1.5 text-[12px]">
               <div className="flex items-center justify-between border-b border-ql-border/50 py-1">
                 <div>
-                  <span className="font-mono font-semibold text-ql-ink">DR 5810 / 5400</span>{' '}
+                  <span className="ql-num font-semibold text-ql-ink">DR 5810 / 5400</span>{' '}
                   <span className="text-ql-ink-muted">{L('Depreciation Expense (P&L)', 'অবচয় ব্যয় (লাভ-ক্ষতি)')}</span>
                 </div>
                 <span className="ql-num font-semibold text-ql-ink">
@@ -1640,7 +1648,7 @@ export function FixedAssetsPanel({
               </div>
               <div className="flex items-center justify-between py-1">
                 <div className="pl-4">
-                  <span className="font-mono font-semibold text-ql-ink">CR 1520 / 1619</span>{' '}
+                  <span className="ql-num font-semibold text-ql-ink">CR 1520 / 1619</span>{' '}
                   <span className="text-ql-ink-muted">{L('Accumulated Depreciation (Balance Sheet)', 'পুঞ্জীভূত অবচয় (ব্যালেন্স শিট)')}</span>
                 </div>
                 <span className="ql-num font-semibold text-ql-ink">
@@ -1692,7 +1700,7 @@ export function FixedAssetsPanel({
             {/* Asset Snapshot Card */}
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3.5 text-[12px]">
               <div className="font-semibold text-ql-ink">
-                <span className="font-mono">{disposingAsset.assetCode}</span> — {disposingAsset.nameEn}
+                <span className="ql-num">{disposingAsset.assetCode}</span> — {disposingAsset.nameEn}
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <div>

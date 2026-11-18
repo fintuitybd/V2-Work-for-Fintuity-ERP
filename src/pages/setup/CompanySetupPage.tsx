@@ -267,6 +267,8 @@ export default function CompanySetupPage() {
   const canPost = auth.hasCompanyPermission('POST_TO_GL');
   const percentText = formatCount(onboarding.percent, vault.numeralScript);
 
+  const completedStepsCount = onboarding.steps.filter((s) => s.complete).length;
+
   return (
     <div className="space-y-5">
       <section className="ql-card p-5 sm:p-6">
@@ -276,7 +278,13 @@ export default function CompanySetupPage() {
               <Building2 size={22} aria-hidden="true" />
             </span>
             <div>
-              <h1 className="text-[26px] font-bold tracking-[-0.03em] text-ql-ink sm:text-[28px]">
+              <div className="flex items-center gap-2">
+                <span className="ql-terra-diamond" aria-hidden="true" />
+                <span className="ql-terra-eyebrow">
+                  {L('Workspace Setup Wizard', 'ওয়ার্কস্পেস সেটআপ উইজার্ড')}
+                </span>
+              </div>
+              <h1 className="mt-1 text-[26px] font-bold tracking-[-0.03em] text-ql-ink sm:text-[28px]">
                 {L('Company setup', 'কোম্পানি সেটআপ')}
               </h1>
               <p className="mt-1 text-[13px] font-medium text-ql-ink-muted">
@@ -286,7 +294,7 @@ export default function CompanySetupPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {onboarding.completedAt ? (
-              <span className="ql-badge ql-badge-success">
+              <span className="ql-badge ql-badge-accent">
                 <CheckCircle2 size={12} aria-hidden="true" /> {L('Setup complete', 'সেটআপ সম্পন্ন')}
               </span>
             ) : (
@@ -307,10 +315,12 @@ export default function CompanySetupPage() {
         <div className="mt-5">
           <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-ql-ink-muted">
             <span>{L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}</span>
-            <span className="ql-num text-[13px] font-bold text-ql-ink">{percentText}%</span>
+            <span className="ql-num text-[13px] font-bold text-ql-ink">
+              {completedStepsCount}/{onboarding.steps.length} · {percentText}%
+            </span>
           </div>
           <div
-            className="mt-2 h-2 overflow-hidden rounded-full border border-ql-border bg-ql-surface-muted"
+            className="mt-2 h-2.5 overflow-hidden rounded-full border border-ql-border bg-ql-surface-muted"
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={100}
@@ -318,9 +328,34 @@ export default function CompanySetupPage() {
             aria-label={L('Onboarding progress', 'অনবোর্ডিং অগ্রগতি')}
           >
             <div
-              className="h-full rounded-full bg-ql-brand transition-all duration-300"
+              className="h-full rounded-full bg-ql-accent transition-all duration-300"
               style={{ width: `${onboarding.percent}%` }}
             />
+          </div>
+
+          {/* Segmented Horizontal Step Strip */}
+          <div className="mt-4 flex flex-wrap gap-1.5" role="list" aria-label={L('Quick step jump', 'দ্রুত ধাপ নির্বাচন')}>
+            {onboarding.steps.map((item, idx) => {
+              const active = item.key === step;
+              const copy = localizedStepText(item, vault.locale);
+              return (
+                <button
+                  key={`seg-${item.key}`}
+                  type="button"
+                  onClick={() => chooseStep(item.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors ${
+                    active
+                      ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
+                      : item.complete
+                        ? 'border-ql-accent/35 bg-ql-accent-soft text-ql-accent hover:border-ql-accent'
+                        : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:text-ql-ink'
+                  }`}
+                >
+                  <span className="ql-num">{formatCount(idx + 1, vault.numeralScript)}.</span>
+                  <span>{copy.title}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -334,9 +369,9 @@ export default function CompanySetupPage() {
       <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
         <nav
           aria-label={L('Setup steps', 'সেটআপ ধাপ')}
-          className="ql-card h-fit p-3"
+          className="ql-card hidden h-fit p-3 xl:block"
         >
-          <p className="px-3 pb-2 pt-1 text-[12px] font-semibold text-ql-ink-muted">
+          <p className="ql-terra-eyebrow px-3 pb-2 pt-1">
             {L('Setup checklist', 'সেটআপ চেকলিস্ট')}
           </p>
           <ol className="space-y-1.5">
@@ -352,7 +387,7 @@ export default function CompanySetupPage() {
                     aria-current={active ? 'step' : undefined}
                     className={`flex w-full items-start gap-3 rounded-ql-control px-3 py-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
                       active
-                        ? 'bg-ql-brand text-ql-brand-ink'
+                        ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
                         : 'text-ql-ink hover:bg-ql-surface-muted'
                     }`}
                   >
@@ -361,7 +396,7 @@ export default function CompanySetupPage() {
                         item.complete
                           ? active
                             ? 'bg-ql-brand-ink/20 text-ql-brand-ink'
-                            : 'bg-ql-success-soft text-ql-success'
+                            : 'bg-ql-accent-soft text-ql-accent'
                           : active
                             ? 'border border-ql-brand-ink/40 bg-ql-brand-ink/15 text-ql-brand-ink'
                             : 'border border-ql-border-strong bg-ql-surface-muted text-ql-ink-muted'

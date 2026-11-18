@@ -23,7 +23,7 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="mb-7 border-b border-ql-border/80 pb-6">
+    <header className="mb-6 border-b border-ql-border/80 pb-5">
       {breadcrumbs && breadcrumbs.length > 0 ? (
         <nav aria-label="Breadcrumb" className="mb-2.5">
           <ol className="flex flex-wrap items-center gap-1 text-[12.5px] font-semibold text-ql-ink-muted">
@@ -67,16 +67,16 @@ export function PageHeader({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0 flex-1">
           {eyebrow ? (
-            <p className="mb-1.5 inline-flex items-center gap-2 text-[12px] font-semibold tracking-tight text-ql-accent">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-ql-accent" aria-hidden="true" />
+            <p className="ql-terra-eyebrow mb-2">
+              <span className="ql-terra-diamond" aria-hidden="true" />
               <span>{eyebrow}</span>
             </p>
           ) : null}
-          <h1 className="text-balance text-[26px] font-bold leading-[1.1] tracking-[-0.035em] text-ql-ink sm:text-[31px]">
+          <h1 className="text-balance text-[25px] font-semibold leading-[1.12] tracking-[-0.035em] text-ql-ink sm:text-[29px]">
             {title}
           </h1>
           {description ? (
-            <p className="mt-2 max-w-2xl text-[14.5px] font-normal leading-[1.6] text-ql-ink-muted">
+            <p className="mt-2 max-w-[680px] text-[14px] font-normal leading-[1.55] text-ql-ink-muted">
               {description}
             </p>
           ) : null}
@@ -86,7 +86,7 @@ export function PageHeader({
             </div>
           ) : null}
         </div>
-        {actions ? <div className="flex flex-wrap items-center gap-2.5">{actions}</div> : null}
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
     </header>
   );

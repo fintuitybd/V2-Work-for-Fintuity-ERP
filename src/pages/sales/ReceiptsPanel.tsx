@@ -19,7 +19,7 @@ import { autoAllocateFifo, normalizeNumericPaste } from '../../core/automation/e
 import { bdtToPoisha } from '../../core/money';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import type { SalesRefs } from './salesRefs';
-import { EmptyState, SALES_INPUT, SALES_SELECT, StatusChip, formatDate, newIdempotencyKey, todayIso } from './salesUi';
+import { EmptyState, SALES_INPUT, SALES_SELECT, StatusChip, TERRA_THEAD_ROW_CLASS, formatDate, newIdempotencyKey, thLabelClass, todayIso } from './salesUi';
 
 interface AllocationDraft {
   amount: string;
@@ -592,58 +592,58 @@ export function ReceiptsPanel({
             </button>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Customer', 'গ্রাহক')} <span className="text-ql-danger">*</span>
               <select value={partyId} onChange={(event) => setPartyId(event.target.value)} className={`${SALES_SELECT} mt-1`}>
                 <option value="">{L('Choose a customer', 'গ্রাহক নির্বাচন করুন')}</option>
                 {customers.map((party) => <option key={party.id} value={party.id}>{party.code} · {party.nameEn}</option>)}
               </select>
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Bank / cash / MFS', 'ব্যাংক / নগদ / এমএফএস')} <span className="text-ql-danger">*</span>
               <select value={bankAccountId} onChange={(event) => setBankAccountId(event.target.value)} className={`${SALES_SELECT} mt-1`}>
                 <option value="">{L('Choose an account', 'হিসাব নির্বাচন করুন')}</option>
                 {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.glAccountCode}</option>)}
               </select>
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Receipt date', 'রিসিট তারিখ')} <span className="text-ql-danger">*</span>
               <input type="date" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} className={`${SALES_INPUT} mt-1`} />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Cash / bank received (BDT)', 'প্রাপ্ত নগদ / ব্যাংক (টাকা)')} <span className="text-ql-danger">*</span>
               <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} ql-num mt-1`} placeholder="0.00" />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Customer AIT / TDS deducted (s.163)', 'গ্রাহক কর্তিত এআইটি / টিডিএস')}
               <input value={tdsDeducted} onChange={(event) => setTdsDeducted(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} ql-num mt-1`} placeholder="0.00" />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Customer VDS deducted (Mushak 6.6)', 'গ্রাহক কর্তিত ভিডিএস (মূসক ৬.৬)')}
               <input value={vdsDeducted} onChange={(event) => setVdsDeducted(event.target.value)} inputMode="decimal" className={`${SALES_INPUT} ql-num mt-1`} placeholder="0.00" />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('AIT / VDS certificate no.', 'এআইটি / ভিডিএস সনদ নম্বর')}
               <input value={aitCertificateNo} onChange={(event) => setAitCertificateNo(event.target.value)} maxLength={120} className={`${SALES_INPUT} mt-1 ql-num`} placeholder={L('e.g. AIT-2026-0091', 'যেমন AIT-2026-0091')} />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Certificate date', 'সনদের তারিখ')}
               <input type="date" value={aitCertificateDate} onChange={(event) => setAitCertificateDate(event.target.value)} className={`${SALES_INPUT} mt-1`} />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Bank reference', 'ব্যাংক রেফারেন্স')}
               <input value={reference} onChange={(event) => setReference(event.target.value)} maxLength={200} className={`${SALES_INPUT} mt-1`} placeholder={L('Deposit slip, MFS transaction ID', 'ডিপোজিট স্লিপ, এমএফএস ট্রানজেকশন আইডি')} />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Attachment reference', 'সংযুক্তির রেফারেন্স')}
               <input value={attachmentReference} onChange={(event) => setAttachmentReference(event.target.value)} maxLength={500} className={`${SALES_INPUT} mt-1`} placeholder={L('Evidence file reference', 'প্রমাণ ফাইলের রেফারেন্স')} />
             </label>
-            <label className="block text-[12px] font-semibold text-ql-ink-soft sm:col-span-2">
+            <label className="block text-[12px] font-semibold text-ql-ink-muted sm:col-span-2">
               {L('Narration', 'বিবরণ')}
               <input value={narration} onChange={(event) => setNarration(event.target.value)} maxLength={500} className={`${SALES_INPUT} mt-1`} />
             </label>
             {totalWriteOff > 0 ? (
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Write-off expense account', 'রাইট-অফ খরচ হিসাব')} <span className="text-ql-danger">*</span>
                 <select value={writeOffAccountId} onChange={(event) => setWriteOffAccountId(event.target.value)} className={`${SALES_SELECT} mt-1`}>
                   <option value="">{L('Choose an expense account', 'খরচ হিসাব নির্বাচন করুন')}</option>
@@ -759,22 +759,22 @@ export function ReceiptsPanel({
             )}
           </div>
 
-          <div className="mt-4 grid gap-2 text-[13px] sm:grid-cols-4">
-            <div className="rounded-lg border border-ql-border bg-ql-surface px-3 py-2">
-              <p className="text-[12px] text-ql-ink-muted">{L('Cash received', 'প্রাপ্ত নগদ')}</p>
-              <p className="ql-num mt-0.5 font-semibold text-ql-ink">{receiptAmount.toFixed(2)}</p>
+          <div className="mt-4 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[13px] sm:grid-cols-4">
+            <div className="bg-ql-surface px-4 py-3">
+              <p className="text-[12px] font-medium text-ql-ink-muted">{L('Cash received', 'প্রাপ্ত নগদ')}</p>
+              <p className="ql-num mt-0.5 text-[15px] font-semibold text-ql-ink">{receiptAmount.toFixed(2)}</p>
             </div>
-            <div className="rounded-lg border border-ql-border bg-ql-surface px-3 py-2">
-              <p className="text-[12px] text-ql-ink-muted">{L('AIT + VDS deducted', 'কর্তিত এআইটি + ভিডিএস')}</p>
-              <p className="ql-num mt-0.5 font-semibold text-ql-ink">{(tdsAmount + vdsAmount).toFixed(2)}</p>
+            <div className="bg-ql-surface px-4 py-3">
+              <p className="text-[12px] font-medium text-ql-ink-muted">{L('AIT + VDS deducted', 'কর্তিত এআইটি + ভিডিএস')}</p>
+              <p className="ql-num mt-0.5 text-[15px] font-semibold text-ql-ink">{(tdsAmount + vdsAmount).toFixed(2)}</p>
             </div>
-            <div className="rounded-lg border border-ql-border bg-ql-surface px-3 py-2">
-              <p className="text-[12px] text-ql-ink-muted">{L('Allocated total', 'বরাদ্দ মোট')}</p>
-              <p className="ql-num mt-0.5 font-semibold text-ql-ink">{totalCash.toFixed(2)}</p>
+            <div className="bg-ql-surface px-4 py-3">
+              <p className="text-[12px] font-medium text-ql-ink-muted">{L('Allocated total', 'বরাদ্দ মোট')}</p>
+              <p className="ql-num mt-0.5 text-[15px] font-semibold text-ql-accent">{totalCash.toFixed(2)}</p>
             </div>
-            <div className="rounded-lg border border-ql-border bg-ql-surface px-3 py-2">
-              <p className="text-[12px] text-ql-ink-muted">{L('Unapplied credit', 'অব্যবহৃত ক্রেডিট')}</p>
-              <p className="ql-num mt-0.5 font-semibold text-ql-ink">{unapplied.toFixed(2)}</p>
+            <div className="bg-ql-surface-muted/70 px-4 py-3">
+              <p className="text-[12px] font-medium text-ql-ink-muted">{L('Unapplied credit', 'অব্যবহৃত ক্রেডিট')}</p>
+              <p className="ql-num mt-0.5 text-[15px] font-semibold text-ql-ink">{unapplied.toFixed(2)}</p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap justify-end gap-2">
@@ -820,25 +820,32 @@ export function ReceiptsPanel({
               </button>
             </div>
           </div>
-          <dl className="mt-3 grid gap-2 text-[13px] sm:grid-cols-3 xl:grid-cols-6">
-            <div><dt className="text-ql-ink-muted">{L('Cash received', 'প্রাপ্ত নগদ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.amountBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('AIT deducted', 'কর্তিত এআইটি')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.tdsDeductedBdt ?? '0.00'}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('VDS deducted', 'কর্তিত ভিডিএস')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.vdsDeductedBdt ?? '0.00'}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Allocated', 'বরাদ্দ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.allocatedBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Write-off', 'রাইট-অফ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.writeOffBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Unapplied', 'অব্যবহৃত')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.unappliedBdt}</dd></div>
+          <dl className="mt-4 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[13px] sm:grid-cols-3 xl:grid-cols-6">
+            <div className="bg-ql-surface px-3.5 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Cash received', 'প্রাপ্ত নগদ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.amountBdt}</dd></div>
+            <div className="bg-ql-surface px-3.5 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('AIT deducted', 'কর্তিত এআইটি')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.tdsDeductedBdt ?? '0.00'}</dd></div>
+            <div className="bg-ql-surface px-3.5 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('VDS deducted', 'কর্তিত ভিডিএস')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.vdsDeductedBdt ?? '0.00'}</dd></div>
+            <div className="bg-ql-surface px-3.5 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Allocated', 'বরাদ্দ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-accent">{selectedReceipt.allocatedBdt}</dd></div>
+            <div className="bg-ql-surface px-3.5 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Write-off', 'রাইট-অফ')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.writeOffBdt}</dd></div>
+            <div className="bg-ql-surface px-3.5 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Unapplied', 'অব্যবহৃত')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{selectedReceipt.unappliedBdt}</dd></div>
           </dl>
-          <p className="mt-2 break-all text-[12px] text-ql-ink-muted">
+          <p className="ql-num mt-2.5 break-all text-[12px] text-ql-ink-muted">
             {L('Certificate', 'সনদ')}: {selectedReceipt.aitCertificateNo ?? '—'} {selectedReceipt.aitCertificateDate ? `(${formatDate(selectedReceipt.aitCertificateDate)})` : ''} · {L('Attachment', 'সংযুক্তি')}: {selectedReceipt.attachmentReference ?? '—'}
           </p>
           <DataTableContainer className="mt-3">
             <table className="ql-table w-full min-w-[620px] text-[13px]">
               <caption className="sr-only">{L('Receipt allocations', 'রিসিট বরাদ্দ')}</caption>
-              <thead><tr><th scope="col" className="text-left">{L('Invoice', 'চালান')}</th><th scope="col" className="text-left">{L('Due', 'পরিশোধ')}</th><th scope="col" className="text-right">{L('Settled', 'নিষ্পত্তি')}</th><th scope="col" className="text-right">{L('Write-off', 'রাইট-অফ')}</th></tr></thead>
+              <thead>
+                <tr className={TERRA_THEAD_ROW_CLASS}>
+                  <th scope="col" className={thLabelClass(locale)}>{L('Invoice', 'চালান')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{L('Due', 'পরিশোধ')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{L('Settled', 'নিষ্পত্তি')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{L('Write-off', 'রাইট-অফ')}</th>
+                </tr>
+              </thead>
               <tbody>
                 {selectedReceipt.allocations.map((allocation) => (
-                  <tr key={allocation.id}>
-                    <td className="font-semibold text-ql-ink">{allocation.documentNo}</td>
+                  <tr key={allocation.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                    <td className="ql-num font-semibold text-ql-ink">{allocation.documentNo}</td>
                     <td>{formatDate(allocation.dueDate)}</td>
                     <td className="ql-num text-right">{allocation.amountBdt}</td>
                     <td className="ql-num text-right">{allocation.writeOffBdt}</td>
@@ -881,16 +888,16 @@ export function ReceiptsPanel({
           <table className="ql-table w-full min-w-[900px] text-[13px]">
             <caption className="sr-only">{L('Customer receipts', 'গ্রাহক রিসিট')}</caption>
             <thead>
-              <tr>
-                <th scope="col" className="text-left">{L('Receipt', 'রিসিট')}</th>
-                <th scope="col" className="text-left">{L('Customer', 'গ্রাহক')}</th>
-                <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
-                <th scope="col" className="text-right">{L('Cash', 'নগদ')}</th>
-                <th scope="col" className="text-right">{L('AIT / VDS', 'এআইটি / ভিডিএস')}</th>
-                <th scope="col" className="text-right">{L('Allocated', 'বরাদ্দ')}</th>
-                <th scope="col" className="text-right">{L('Unapplied', 'অব্যবহৃত')}</th>
-                <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
-                <th scope="col" className="text-right">{L('Voucher', 'ভাউচার')}</th>
+              <tr className={TERRA_THEAD_ROW_CLASS}>
+                <th scope="col" className={thLabelClass(locale)}>{L('Receipt', 'রিসিট')}</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Customer', 'গ্রাহক')}</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Date', 'তারিখ')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Cash', 'নগদ')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('AIT / VDS', 'এআইটি / ভিডিএস')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Allocated', 'বরাদ্দ')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Unapplied', 'অব্যবহৃত')}</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Status', 'স্ট্যাটাস')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Voucher', 'ভাউচার')}</th>
               </tr>
             </thead>
             <tbody>
@@ -905,7 +912,7 @@ export function ReceiptsPanel({
                       void openReceipt(receipt.id);
                     }
                   }}
-                  className="cursor-pointer transition-colors hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-accent/40"
+                  className="cursor-pointer transition-colors hover:bg-[#FAFBF9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-accent/40 dark:hover:bg-ql-surface-muted/50"
                 >
                   <td>
                     <button
@@ -914,20 +921,20 @@ export function ReceiptsPanel({
                         event.stopPropagation();
                         void openReceipt(receipt.id);
                       }}
-                      className="font-semibold text-ql-accent underline-offset-2 hover:underline"
+                      className="ql-num font-semibold text-ql-brand underline-offset-2 hover:text-ql-accent hover:underline"
                     >
                       {receipt.receiptNumber}
                     </button>
                   </td>
                   <td>{receipt.partyNameEn}<p className="mt-0.5 text-[12px] text-ql-ink-muted">{receipt.bankAccountName}</p></td>
-                  <td>{formatDate(receipt.receiptDate)}</td>
-                  <td className="ql-num text-right">{receipt.amountBdt}</td>
-                  <td className="ql-num text-right">
+                  <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(receipt.receiptDate)}</td>
+                  <td className="ql-num text-right font-medium text-ql-ink">{receipt.amountBdt}</td>
+                  <td className="ql-num text-right text-ql-ink-muted">
                     {(moneyToNumber(receipt.tdsDeductedBdt ?? '0') + moneyToNumber(receipt.vdsDeductedBdt ?? '0')).toFixed(2)}
                   </td>
-                  <td className="ql-num text-right">{receipt.allocatedBdt}</td>
-                  <td className="ql-num text-right">{receipt.unappliedBdt}</td>
-                  <td><StatusChip status={receipt.status === 'POSTED' ? 'POSTED_RECEIPT' : 'REVERSED_RECEIPT'} /></td>
+                  <td className="ql-num text-right text-ql-ink">{receipt.allocatedBdt}</td>
+                  <td className="ql-num text-right text-ql-ink">{receipt.unappliedBdt}</td>
+                  <td><StatusChip status={receipt.status === 'POSTED' ? 'POSTED_RECEIPT' : 'REVERSED_RECEIPT'} locale={locale} /></td>
                   <td className="text-right">
                     <button
                       type="button"
@@ -935,7 +942,7 @@ export function ReceiptsPanel({
                         ev.stopPropagation();
                         void printReceiptSummary(receipt, ev);
                       }}
-                      className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                      className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
                     >
                       <Printer size={13} /> {L('Print Money Receipt', 'মানি রিসিট')}
                     </button>
@@ -1149,7 +1156,7 @@ export function ReceiptsPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-[14px] font-bold text-ql-ink">
                 {L('Allocate customer advance', 'গ্রাহক অগ্রিম সমন্বয় করুন')}:{' '}
-                <span className="font-mono text-ql-accent">{knockOffAdvance.advanceNumber}</span> (
+                <span className="ql-num text-ql-accent">{knockOffAdvance.advanceNumber}</span> (
                 {knockOffAdvance.partyNameEn})
               </h4>
               <span className="ql-badge ql-badge-brand ql-num">
@@ -1157,7 +1164,7 @@ export function ReceiptsPanel({
               </span>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Open sales invoice', 'বকেয়া বিক্রয় চালান')} *
                 <select
                   required
@@ -1186,7 +1193,7 @@ export function ReceiptsPanel({
                     ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Allocation date', 'সমন্বয়ের তারিখ')} *
                 <input
                   type="date"
@@ -1196,7 +1203,7 @@ export function ReceiptsPanel({
                   className={`${SALES_INPUT} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Knock-off amount (BDT)', 'সমন্বয়ের পরিমাণ (টাকা)')} *
                 <input
                   type="number"
@@ -1236,32 +1243,35 @@ export function ReceiptsPanel({
             <table className="ql-table w-full min-w-[820px] text-[13px]">
               <caption className="sr-only">{L('Customer advances ledger', 'গ্রাহক অগ্রিম লেজার')}</caption>
               <thead>
-                <tr>
-                  <th scope="col" className="text-left">{L('Advance #', 'অগ্রিম নম্বর')}</th>
-                  <th scope="col" className="text-left">{L('Customer', 'গ্রাহক')}</th>
-                  <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
-                  <th scope="col" className="text-right">{L('Gross Advance', 'মোট অগ্রিম')}</th>
-                  <th scope="col" className="text-right">{L('Allocated', 'সমন্বিত')}</th>
-                  <th scope="col" className="text-right">{L('Unapplied', 'অসমন্বিত')}</th>
-                  <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
-                  <th scope="col" className="text-right">{L('Action', 'কার্যক্রম')}</th>
+                <tr className={TERRA_THEAD_ROW_CLASS}>
+                  <th scope="col" className={thLabelClass(locale)}>{L('Advance #', 'অগ্রিম নম্বর')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{L('Customer', 'গ্রাহক')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{L('Date', 'তারিখ')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{L('Gross Advance', 'মোট অগ্রিম')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{L('Allocated', 'সমন্বিত')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{L('Unapplied', 'অসমন্বিত')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{L('Status', 'স্ট্যাটাস')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{L('Action', 'কার্যক্রম')}</th>
                 </tr>
               </thead>
               <tbody>
                 {advances.map((adv) => (
-                  <tr key={adv.id}>
-                    <td className="font-mono font-bold text-ql-accent">{adv.advanceNumber}</td>
+                  <tr key={adv.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                    <td className="ql-num font-semibold text-ql-brand">{adv.advanceNumber}</td>
                     <td>{adv.partyNameEn}</td>
-                    <td>{formatDate(adv.advanceDate)}</td>
+                    <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(adv.advanceDate)}</td>
                     <td className="ql-num text-right">{adv.grossAmountBdt}</td>
-                    <td className="ql-num text-right text-ql-success">{adv.allocatedBdt}</td>
-                    <td className="ql-num text-right font-bold">{adv.unappliedBdt}</td>
+                    <td className="ql-num text-right text-ql-accent">{adv.allocatedBdt}</td>
+                    <td className="ql-num text-right font-semibold text-ql-ink">{adv.unappliedBdt}</td>
                     <td>
                       {adv.status === 'OPEN' ? (
-                        <span className="ql-badge ql-badge-warn">{L('Open', 'চলমান')}</span>
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ql-warning/25 bg-ql-warning-soft px-2.5 py-0.5 text-[12px] font-semibold leading-4 text-ql-warning">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ql-warning" aria-hidden="true" />
+                          {L('Open', 'চলমান')}
+                        </span>
                       ) : (
-                        <span className="ql-badge ql-badge-success">
-                          <CheckCircle2 size={12} /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ql-accent/25 bg-ql-accent-soft px-2.5 py-0.5 text-[12px] font-semibold leading-4 text-ql-accent">
+                          <CheckCircle2 size={12} aria-hidden="true" /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
                         </span>
                       )}
                     </td>
@@ -1274,7 +1284,7 @@ export function ReceiptsPanel({
                             setKnockOffDocId('');
                             setKnockOffAmountBdt(adv.unappliedBdt);
                           }}
-                          className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                          className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
                         >
                           <ArrowRightLeft size={12} /> {L('Knock off invoice', 'চালান সমন্বয়')}
                         </button>

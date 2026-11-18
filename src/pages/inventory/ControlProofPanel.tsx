@@ -104,7 +104,7 @@ export function ControlProofPanel({ companyId, refreshKey }: { companyId: string
                   return (
                     <tr key={account.accountId} className={difference !== 0n ? 'bg-ql-warning-soft/50' : ''}>
                       <td>
-                        <p className="font-mono text-[12px] text-ql-ink-muted">{account.accountCode}</p>
+                        <p className="ql-num text-[12px] text-ql-ink-muted">{account.accountCode}</p>
                         <p className="font-semibold text-ql-ink">{account.accountNameEn}</p>
                       </td>
                       <td className="ql-num text-right text-[13px]"><PoishaText value={account.stockValuePoisha} /></td>
@@ -138,10 +138,10 @@ export function ControlProofPanel({ companyId, refreshKey }: { companyId: string
                 ) : proof.items.map((item) => (
                   <tr key={item.itemId} className="align-top">
                     <td>
-                      <p className="font-mono font-semibold text-ql-ink">{item.sku}</p>
+                      <p className="ql-num font-semibold text-ql-ink">{item.sku}</p>
                       <p className="text-[12px] text-ql-ink-muted">{item.nameEn}</p>
                     </td>
-                    <td className="font-mono text-[12px] text-ql-ink-muted">{item.inventoryAccountCode}</td>
+                    <td className="ql-num text-[12px] text-ql-ink-muted">{item.inventoryAccountCode}</td>
                     <td className={`ql-num text-right text-[13px] ${isNegativeQuantity(item.quantity) ? 'text-ql-danger' : ''}`}>{item.quantity} {item.unit}</td>
                     <td className="ql-num text-right text-[13px]"><PoishaText value={item.valuePoisha} /></td>
                     <td className="text-[12px] text-ql-ink-muted">{item.warehouses.map((warehouse) => `${warehouse.warehouseCode}: ${warehouse.quantity} / ${warehouse.valuePoisha}`).join(' · ')}</td>

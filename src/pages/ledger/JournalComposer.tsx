@@ -408,7 +408,7 @@ export function JournalComposer({
   };
 
   return (
-    <section className="ql-card p-4 sm:p-6">
+    <section className="ql-apple-card p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
@@ -744,15 +744,15 @@ export function JournalComposer({
         <div className="space-y-3 rounded-xl border border-ql-border bg-ql-surface-muted p-4 text-[13px]">
           <dl className="grid gap-3 sm:grid-cols-3">
             <div>
-              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Debit total', 'ডেবিট মোট')}</dt>
+              <dt className={`text-[12px] font-semibold text-ql-ink-subtle ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.05em]'}`}>{L('Debit total', 'ডেবিট মোট')}</dt>
               <dd className="mt-1 ql-num text-[16px] font-semibold text-ql-ink">{poishaToBdtString(totals.debit)}</dd>
             </div>
             <div>
-              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Credit total', 'ক্রেডিট মোট')}</dt>
+              <dt className={`text-[12px] font-semibold text-ql-ink-subtle ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.05em]'}`}>{L('Credit total', 'ক্রেডিট মোট')}</dt>
               <dd className="mt-1 ql-num text-[16px] font-semibold text-ql-ink">{poishaToBdtString(totals.credit)}</dd>
             </div>
             <div>
-              <dt className="text-[12px] font-semibold uppercase tracking-[0.05em] text-ql-ink-subtle">{L('Difference', 'পার্থক্য')}</dt>
+              <dt className={`text-[12px] font-semibold text-ql-ink-subtle ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.05em]'}`}>{L('Difference', 'পার্থক্য')}</dt>
               <dd className={`mt-1 ql-num text-[16px] font-semibold ${totals.difference === 0n ? 'text-ql-success' : 'text-ql-danger'}`}>
                 {poishaToBdtString(totals.difference)}
               </dd>

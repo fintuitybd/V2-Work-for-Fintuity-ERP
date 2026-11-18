@@ -169,15 +169,18 @@ export function SectionTable({
   onDrillDown?: (target: { noteRef?: string; accountCode?: string; accountId?: string; title?: string }) => void;
 }) {
   return (
-    <section className="overflow-hidden rounded-xl border border-ql-border">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 bg-ql-surface-muted/50 px-3 py-2">
-        <h3 className="text-[13px] font-semibold text-ql-ink">
-          {localized(locale, section.titleEn, section.titleBn)}
-        </h3>
-        <p className="ql-num text-[12px] font-semibold text-ql-ink-muted">{money(BigInt(section.totalPoisha))}</p>
+    <section className="ql-card overflow-hidden">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ql-border bg-ql-surface-muted/65 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className="h-1.5 w-1.5 rounded-full bg-ql-accent" aria-hidden="true" />
+          <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-ql-ink">
+            {localized(locale, section.titleEn, section.titleBn)}
+          </h3>
+        </div>
+        <p className="ql-num text-[13px] font-semibold text-ql-ink">{money(BigInt(section.totalPoisha))}</p>
       </div>
       <div className="hidden overflow-x-auto md:block">
-        <table className="ql-table w-full min-w-[560px] text-[12px]">
+        <table className="ql-table w-full min-w-[560px] text-[12.5px]">
           <caption className="sr-only">{localized(locale, section.titleEn, section.titleBn)}</caption>
           <thead>
             <tr>
@@ -195,9 +198,9 @@ export function SectionTable({
               </tr>
             ) : (
               section.lines.map((line) => (
-                <tr key={`${section.key}:${line.accountId ?? line.accountNameEn}`}>
+                <tr key={`${section.key}:${line.accountId ?? line.accountNameEn}`} className="transition-colors hover:bg-ql-brand-soft/25">
                   <td>
-                    <span className="font-mono text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
+                    <span className="ql-num text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
                     {onDrillDown ? (
                       <button
                         type="button"
@@ -239,7 +242,7 @@ export function SectionTable({
                       </button>
                     ) : null}
                     {line.kind === 'DERIVED' ? (
-                      <span className="ml-1.5 rounded-full bg-ql-brand-soft px-1.5 py-0.5 text-[12px] font-semibold text-ql-brand">
+                      <span className="ml-1.5 rounded-full bg-ql-brand-soft px-2 py-0.5 text-[12px] font-semibold text-ql-brand">
                         {localized(locale, 'Computed', 'গণনাকৃত')}
                       </span>
                     ) : null}
@@ -251,17 +254,17 @@ export function SectionTable({
             )}
           </tbody>
           <tfoot>
-            <tr className="bg-ql-surface-muted/40">
-              <th scope="row" className="text-right text-[12px] uppercase tracking-[0.04em] text-ql-ink-muted">
+            <tr className="border-t border-ql-border border-b-[3px] border-double bg-ql-surface-muted/45">
+              <th scope="row" className={`text-right text-[12px] font-semibold text-ql-ink-muted ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.04em]'}`}>
                 {localized(locale, 'Section total', 'অংশের মোট')}
               </th>
-              <td className="text-right font-semibold"><ReportAmount value={section.totalPoisha} money={money} /></td>
+              <td className="text-right font-bold text-ql-ink"><ReportAmount value={section.totalPoisha} money={money} /></td>
               <td className="text-right"><ReportAmount value={section.comparativeTotalPoisha} money={money} muted /></td>
             </tr>
           </tfoot>
         </table>
       </div>
-      <div className="space-y-2 p-2 md:hidden">
+      <div className="space-y-2 p-3 md:hidden">
         {section.lines.length === 0 ? (
           <p className="py-2 text-center text-[12px] text-ql-ink-muted">
             {localized(locale, 'No posted balance in this section.', 'এই অংশে কোনো পোস্টকৃত ব্যালেন্স নেই।')}
@@ -271,7 +274,7 @@ export function SectionTable({
             <div key={`${section.key}:${line.accountId ?? line.accountNameEn}`} className="ql-card space-y-1 p-2.5 text-[12px]">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <span className="font-mono text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
+                  <span className="ql-num text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
                   {onDrillDown ? (
                     <button
                       type="button"

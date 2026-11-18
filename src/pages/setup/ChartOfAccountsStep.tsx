@@ -980,7 +980,7 @@ export function ChartOfAccountsStep({
                       />
                     </td>
                     <td className="ql-sheet-cell-pad text-center">
-                      <span className={`ql-badge text-[11.5px] ${row.isActive ? 'ql-badge-success' : 'ql-badge-neutral'}`}>
+                      <span className={`ql-badge text-[12px] ${row.isActive ? 'ql-badge-success' : 'ql-badge-neutral'}`}>
                         {row.isActive ? L('Active', 'সক্রিয়') : L('Inactive', 'নিষ্ক্রিয়')}
                       </span>
                     </td>
@@ -999,7 +999,7 @@ export function ChartOfAccountsStep({
                           {busyId === linkedAccount.id ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
                         </button>
                       ) : (
-                        <span className="text-[11.5px] text-ql-ink-subtle">—</span>
+                        <span className="text-[12px] text-ql-ink-subtle">—</span>
                       )}
                     </td>
                   </tr>

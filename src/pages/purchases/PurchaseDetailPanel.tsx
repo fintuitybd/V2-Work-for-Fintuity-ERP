@@ -15,11 +15,13 @@ import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setu
 import {
   EmptyState,
   SectionCard,
+  TERRA_THEAD_ROW_CLASS,
   docTypeLabel,
   formatDate,
   newKey,
   statusChip,
   taxStateChip,
+  thLabelClass,
 } from './purchasesUi';
 
 function taxWarnings(document: PurchaseDocument): string[] {
@@ -323,16 +325,16 @@ export function PurchaseDetailPanel({
             <button type="button" className="mb-2 inline-flex min-h-10 items-center gap-1 text-[13px] font-semibold text-ql-brand hover:underline" onClick={onBack}>
               <ArrowLeft size={14} /> {L('Bills & payables', 'বিল ও প্রদেয়')}
             </button>
-            <h2 className="mt-1 font-mono text-[26px] font-semibold tracking-[-0.035em] text-ql-ink">
+            <h2 className="ql-num mt-1 text-[24px] font-semibold tracking-[-0.03em] text-ql-ink">
               {document.documentNo ?? L('Draft document', 'খসড়া ডকুমেন্ট')}
             </h2>
             <p className="mt-1 text-[14px] text-ql-ink-muted">
-              {docTypeLabel(document.docType)} · {document.partyNameEn} · {L('supplier invoice', 'সরবরাহকারী চালান')} {document.supplierInvoiceNo} · {formatDate(document.docDate)}
+              {docTypeLabel(document.docType, locale)} · {document.partyNameEn} · {L('supplier invoice', 'সরবরাহকারী চালান')} <span className="ql-num font-medium text-ql-ink-muted">{document.supplierInvoiceNo}</span> · {formatDate(document.docDate)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {statusChip(document.status)}
-            {taxStateChip(document.taxDecisionState)}
+            {statusChip(document.status, locale)}
+            {taxStateChip(document.taxDecisionState, locale)}
             <button
               type="button"
               className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
@@ -384,13 +386,13 @@ export function PurchaseDetailPanel({
             <p className="text-[14px] font-semibold text-ql-ink">
               {L('Approve this high-value purchase document', 'এই উচ্চ-মূল্যের ক্রয় ডকুমেন্ট অনুমোদন করুন')}
             </p>
-            <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-soft">
+            <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-muted">
               {L(
                 'The approver must be different from the creator. The approval is recorded in the document history and audit log.',
                 'অনুমোদনকারী অবশ্যই প্রস্তুতকারকের থেকে ভিন্ন হতে হবে। অনুমোদন ডকুমেন্টের ইতিহাস ও অডিট লগে সংরক্ষিত হয়।',
               )}
             </p>
-            <label className="mt-3 block text-[12px] font-semibold text-ql-ink-soft">
+            <label className="mt-3 block text-[12px] font-semibold text-ql-ink-muted">
               {L('Approval reason', 'অনুমোদনের কারণ')}
               <textarea value={approvalReason} onChange={(event) => setApprovalReason(event.target.value)} maxLength={500} className={`${INPUT_CLASS} mt-1 min-h-20`} />
             </label>
@@ -406,7 +408,7 @@ export function PurchaseDetailPanel({
         ) : null}
 
         {confirmPost ? (
-          <div className="mt-4 rounded-xl border border-ql-warning-border bg-ql-warning-soft p-4 text-[13px] text-ql-warning">
+          <div className="mt-4 rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-4 text-[13px] text-ql-warning">
             <p className="font-semibold">{L('Post this purchase document?', 'এই ক্রয় ডকুমেন্টটি পোস্ট করবেন?')}</p>
             <p className="mt-1 leading-relaxed">
               {L(
@@ -426,7 +428,7 @@ export function PurchaseDetailPanel({
         ) : null}
 
         {reversalOpen ? (
-          <div className="mt-4 rounded-xl border border-ql-danger-border bg-ql-danger-soft p-4 text-[13px] text-ql-danger">
+          <div className="mt-4 rounded-xl border border-ql-danger/35 bg-ql-danger-soft p-4 text-[13px] text-ql-danger">
             <p className="font-semibold">
               {L('Reverse this posted document?', 'পোস্টকৃত ডকুমেন্টটি কি রিভার্স করবেন?')}
             </p>
@@ -470,30 +472,30 @@ export function PurchaseDetailPanel({
 
       <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <SectionCard title={L('Document totals', 'ডকুমেন্টের মোট হিসাব')}>
-          <dl className="grid gap-3 text-[13px] sm:grid-cols-2">
-            <div><dt className="text-ql-ink-muted">{L('Taxable base', 'করযোগ্য মূল্য')}</dt><dd className="ql-num mt-1 text-ql-ink">{document.subtotalBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('VAT', 'ভ্যাট')}</dt><dd className="ql-num mt-1 text-ql-ink">{document.vatBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Input VAT claimable', 'দাবিযোগ্য ইনপুট ভ্যাট')}</dt><dd className="ql-num mt-1 text-ql-success">{document.vatClaimableBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('VAT disallowed / capitalised', 'অননুমোদিত / মূলধনী ভ্যাট')}</dt><dd className="ql-num mt-1 text-ql-warning">{document.vatDisallowedBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Supplier payable', 'সরবরাহকারী প্রদেয়')}</dt><dd className="ql-num mt-1 text-ql-ink">{document.grossBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Expected VDS', 'প্রত্যাশিত ভিডিএস')}</dt><dd className="ql-num mt-1 text-ql-ink">{document.vdsBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Expected TDS', 'প্রত্যাশিত টিডিএস')}</dt><dd className="ql-num mt-1 text-ql-ink">{document.tdsBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Net payable if paid in full', 'পূর্ণ পরিশোধে নিট প্রদেয়')}</dt><dd className="ql-num mt-1 font-semibold text-ql-ink">{document.netPayableBdt}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('AP outstanding', 'বকেয়া প্রদেয়')}</dt><dd className="ql-num mt-1 font-semibold text-ql-ink">{document.apOutstandingBdt ?? '—'}</dd></div>
-            <div><dt className="text-ql-ink-muted">{L('Journal', 'জার্নাল')}</dt><dd className="mt-1 font-mono text-ql-ink">{document.journalNumber ?? L('Not posted', 'পোস্ট হয়নি')}</dd></div>
+          <dl className="grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[13px] sm:grid-cols-2">
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Taxable base', 'করযোগ্য মূল্য')}</dt><dd className="ql-num mt-0.5 font-medium text-ql-ink">{document.subtotalBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('VAT', 'ভ্যাট')}</dt><dd className="ql-num mt-0.5 font-medium text-ql-ink">{document.vatBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Input VAT claimable', 'দাবিযোগ্য ইনপুট ভ্যাট')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-accent">{document.vatClaimableBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('VAT disallowed / capitalised', 'অননুমোদিত / মূলধনী ভ্যাট')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-warning">{document.vatDisallowedBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Supplier payable', 'সরবরাহকারী প্রদেয়')}</dt><dd className="ql-num mt-0.5 font-medium text-ql-ink">{document.grossBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Expected VDS', 'প্রত্যাশিত ভিডিএস')}</dt><dd className="ql-num mt-0.5 font-medium text-ql-ink">{document.vdsBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Expected TDS', 'প্রত্যাশিত টিডিএস')}</dt><dd className="ql-num mt-0.5 font-medium text-ql-ink">{document.tdsBdt}</dd></div>
+            <div className="bg-ql-surface-muted/70 px-4 py-2.5"><dt className="text-[12px] font-medium text-ql-ink-muted">{L('Net payable if paid in full', 'পূর্ণ পরিশোধে নিট প্রদেয়')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-brand">{document.netPayableBdt}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('AP outstanding', 'বকেয়া প্রদেয়')}</dt><dd className="ql-num mt-0.5 font-semibold text-ql-ink">{document.apOutstandingBdt ?? '—'}</dd></div>
+            <div className="bg-ql-surface px-4 py-2.5"><dt className="text-[12px] text-ql-ink-muted">{L('Journal', 'জার্নাল')}</dt><dd className="ql-num mt-0.5 font-medium text-ql-ink">{document.journalNumber ?? L('Not posted', 'পোস্ট হয়নি')}</dd></div>
           </dl>
         </SectionCard>
 
         <SectionCard title={L('Tax evidence & facts', 'কর প্রমাণ ও নথি')}>
-          <dl className="space-y-2 text-[13px]">
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Supplier BIN', 'সরবরাহকারীর বিআইএন')}</dt><dd className="text-right font-mono text-ql-ink">{document.supplierBin ?? L('Missing', 'অনুপস্থিত')}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Supplier e-TIN', 'সরবরাহকারীর ই-টিআইএন')}</dt><dd className="text-right font-mono text-ql-ink">{document.supplierTin ?? L('Missing', 'অনুপস্থিত')}{document.supplierTinMissing ? L(' (treated missing)', ' (অনুপস্থিত গণ্য)') : ''}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Mushak 6.3 serial', 'মূসক ৬.৩ নম্বর')}</dt><dd className="text-right font-mono text-ql-ink">{document.supplierMushak63Serial ?? L('Not recorded', 'সংরক্ষিত নয়')}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Mushak 6.3 date', 'মূসক ৬.৩ তারিখ')}</dt><dd className="text-right text-ql-ink">{document.supplierMushak63Date ? formatDate(document.supplierMushak63Date) : '—'}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Reverse-charge challan', 'রিভার্স-চার্জ চালান')}</dt><dd className="text-right font-mono text-ql-ink">{document.reverseChargeChallanReference ?? L('Not held', 'নেই')}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Attachment reference', 'সংযুক্তি রেফারেন্স')}</dt><dd className="text-right text-ql-ink">{document.attachmentReference ?? '—'}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('Payment method', 'পরিশোধ পদ্ধতি')}</dt><dd className="text-right text-ql-ink">{humanizeEnumLabel(document.paymentMethod, locale)}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ql-ink-muted">{L('TDS nature', 'টিডিএস প্রকৃতি')}</dt><dd className="text-right text-ql-ink">{humanizeEnumLabel(document.tdsNature, locale)}</dd></div>
+          <dl className="divide-y divide-ql-border rounded-xl border border-ql-border bg-ql-surface text-[13px]">
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Supplier BIN', 'সরবরাহকারীর বিআইএন')}</dt><dd className="ql-num text-right font-medium text-ql-ink">{document.supplierBin ?? L('Missing', 'অনুপস্থিত')}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Supplier e-TIN', 'সরবরাহকারীর ই-টিআইএন')}</dt><dd className="ql-num text-right font-medium text-ql-ink">{document.supplierTin ?? L('Missing', 'অনুপস্থিত')}{document.supplierTinMissing ? L(' (treated missing)', ' (অনুপস্থিত গণ্য)') : ''}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Mushak 6.3 serial', 'মূসক ৬.৩ নম্বর')}</dt><dd className="ql-num text-right font-medium text-ql-ink">{document.supplierMushak63Serial ?? L('Not recorded', 'সংরক্ষিত নয়')}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Mushak 6.3 date', 'মূসক ৬.৩ তারিখ')}</dt><dd className="text-right text-ql-ink">{document.supplierMushak63Date ? formatDate(document.supplierMushak63Date) : '—'}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Reverse-charge challan', 'রিভার্স-চার্জ চালান')}</dt><dd className="ql-num text-right font-medium text-ql-ink">{document.reverseChargeChallanReference ?? L('Not held', 'নেই')}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Attachment reference', 'সংযুক্তি রেফারেন্স')}</dt><dd className="text-right text-ql-ink">{document.attachmentReference ?? '—'}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('Payment method', 'পরিশোধ পদ্ধতি')}</dt><dd className="text-right text-ql-ink">{humanizeEnumLabel(document.paymentMethod, locale)}</dd></div>
+            <div className="flex justify-between gap-3 px-4 py-2.5"><dt className="text-ql-ink-muted">{L('TDS nature', 'টিডিএস প্রকৃতি')}</dt><dd className="text-right text-ql-ink">{humanizeEnumLabel(document.tdsNature, locale)}</dd></div>
           </dl>
         </SectionCard>
       </div>
@@ -503,36 +505,36 @@ export function PurchaseDetailPanel({
           <table className="ql-table w-full min-w-[1000px] text-left text-[13px]">
             <caption className="sr-only">{L('Purchase document lines', 'ক্রয় ডকুমেন্টের সারি তালিকা')}</caption>
             <thead>
-              <tr>
-                <th scope="col">#</th>
-                <th scope="col">{L('Description', 'বিবরণ')}</th>
-                <th scope="col">{L('Account', 'হিসাব')}</th>
-                <th scope="col">{L('Warehouse', 'গুদাম')}</th>
-                <th scope="col" className="text-right">{L('Qty', 'পরিমাণ')}</th>
-                <th scope="col" className="text-right">{L('Base', 'ভিত্তি মূল্য')}</th>
-                <th scope="col" className="text-right">{L('VAT', 'ভ্যাট')}</th>
-                <th scope="col" className="text-right">{L('Claimable', 'দাবিযোগ্য')}</th>
-                <th scope="col" className="text-right">{L('Disallowed', 'অননুমোদিত')}</th>
-                <th scope="col" className="text-right">{L('Cost', 'খরচ')}</th>
-                <th scope="col">{L('Tax state', 'কর অবস্থা')}</th>
+              <tr className={TERRA_THEAD_ROW_CLASS}>
+                <th scope="col" className={thLabelClass(locale)}>#</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Description', 'বিবরণ')}</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Account', 'হিসাব')}</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Warehouse', 'গুদাম')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Qty', 'পরিমাণ')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Base', 'ভিত্তি মূল্য')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('VAT', 'ভ্যাট')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Claimable', 'দাবিযোগ্য')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Disallowed', 'অননুমোদিত')}</th>
+                <th scope="col" className={thLabelClass(locale, 'right')}>{L('Cost', 'খরচ')}</th>
+                <th scope="col" className={thLabelClass(locale)}>{L('Tax state', 'কর অবস্থা')}</th>
               </tr>
             </thead>
             <tbody>
               {document.lines.map((line) => (
-                <tr key={line.id}>
-                  <td className="text-ql-ink-muted">{line.lineNo}</td>
+                <tr key={line.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                  <td className="ql-num text-ql-ink-muted">{line.lineNo}</td>
                   <td>
                     <p className="font-medium text-ql-ink">{line.descriptionEn}</p>
                     <p className="text-[12px] text-ql-ink-muted">{humanizeEnumLabel(line.taxCategory, locale)}</p>
                   </td>
-                  <td className="text-ql-ink-soft"><span className="font-mono">{line.accountCode}</span> — {line.accountName}</td>
-                  <td className="font-mono text-ql-ink-muted">{line.warehouseCode ?? '—'}</td>
+                  <td className="text-ql-ink-muted"><span className="ql-num font-medium text-ql-ink">{line.accountCode}</span> — {line.accountName}</td>
+                  <td className="ql-num text-ql-ink-muted">{line.warehouseCode ?? '—'}</td>
                   <td className="ql-num text-right">{line.quantity} {line.unit}</td>
                   <td className="ql-num text-right">{line.lineBaseBdt}</td>
                   <td className="ql-num text-right">{line.vatBdt}</td>
                   <td className="ql-num text-right">{line.vatClaimableBdt}</td>
                   <td className="ql-num text-right">{line.vatDisallowedBdt}</td>
-                  <td className="ql-num text-right">{line.costBdt}</td>
+                  <td className="ql-num text-right font-semibold">{line.costBdt}</td>
                   <td>{taxStateChip(line.taxDecisionState, locale)}</td>
                 </tr>
               ))}
@@ -548,14 +550,15 @@ export function PurchaseDetailPanel({
             hint={L('Draft creation and posting events appear here.', 'খসড়া তৈরি ও পোস্টিংয়ের তথ্য এখানে দেখা যাবে।')}
           />
         ) : (
-          <ol className="space-y-2 text-[13px]">
+          <ol className="relative ml-2 space-y-3.5 border-l border-ql-border pl-5 text-[13px]">
             {document.events.map((event) => (
-              <li key={event.id} className="rounded-lg border border-ql-border bg-ql-surface-muted/60 px-3 py-2">
+              <li key={event.id} className="relative">
+                <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full bg-ql-accent ring-4 ring-ql-surface" aria-hidden="true" />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-ql-ink">{humanizeEnumLabel(event.action, locale)}</span>
-                  <span className="text-[12px] text-ql-ink-muted">{new Date(event.createdAt).toLocaleString()}</span>
+                  <span className="ql-num text-[12px] text-ql-ink-muted">{new Date(event.createdAt).toLocaleString()}</span>
                 </div>
-                <p className="mt-1 text-ql-ink-muted">
+                <p className="mt-0.5 text-[12px] text-ql-ink-muted">
                   {event.fromStatus ? humanizeEnumLabel(event.fromStatus, locale) : '—'} →{' '}
                   {event.toStatus ? humanizeEnumLabel(event.toStatus, locale) : '—'} · {event.actorName ?? L('System', 'সিস্টেম')}
                   {event.reason ? ` · ${event.reason}` : ''}

@@ -185,7 +185,7 @@ export default function FiscalYearStep({
                   <tbody>
                     {year.periods.map((period) => (
                       <tr key={period.id}>
-                        <td className="font-mono text-ql-ink">{period.code}</td>
+                        <td className="ql-num font-medium text-ql-ink">{period.code}</td>
                         <td className="text-ql-ink">{period.label}</td>
                         <td className="ql-num text-ql-ink-muted">{period.startDate}</td>
                         <td className="ql-num text-ql-ink-muted">{period.endDate}</td>

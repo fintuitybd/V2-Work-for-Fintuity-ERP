@@ -1,10 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ClipboardCheck, Factory, History, PackageSearch, Scale, Warehouse } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ClipboardCheck,
+  Factory,
+  History,
+  PackageSearch,
+  Scale,
+  Warehouse,
+} from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
 import { setupApi } from '../../setup/api';
 import { masterApi } from '../../masters/api';
+import { inventoryApi, type ReorderAlert, type StockBalance } from '../../inventory/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
 import { RouteLoading } from '../../shell/RouteStates';
@@ -31,7 +41,7 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof History }>
 ];
 
 export default function InventoryPage() {
-  const { locale, experienceMode } = usePreferences();
+  const { locale, experienceMode, money } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -42,6 +52,9 @@ export default function InventoryPage() {
 
   const [tab, setTab] = useState<TabKey>('LEDGER');
   const [refs, setRefs] = useState<InventoryRefs>({ accounts: [], items: [], warehouses: [] });
+  const [balances, setBalances] = useState<StockBalance[]>([]);
+  const [balanceTotalCount, setBalanceTotalCount] = useState<number>(0);
+  const [alerts, setAlerts] = useState<ReorderAlert[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loadingRefs, setLoadingRefs] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,16 +64,26 @@ export default function InventoryPage() {
     setLoadingRefs(true);
     setError(null);
     try {
-      const [accounts, items, warehouses] = await Promise.all([
+      const [accounts, items, warehouses, balancesRes, alertsRes] = await Promise.all([
         setupApi.accounts(companyId),
         masterApi.items(companyId, { includeInactive: true, pageSize: 100 }),
         masterApi.warehouses(companyId, { includeInactive: true }),
+        inventoryApi.balances(companyId, { page: 1, pageSize: 500 }).catch(() => ({
+          balances: [] as StockBalance[],
+          total: 0,
+          page: 1,
+          pageSize: 500,
+        })),
+        inventoryApi.reorderAlerts(companyId).catch(() => ({ alerts: [] as ReorderAlert[] })),
       ]);
       setRefs({
         accounts: accounts.accounts,
         items: items.items,
         warehouses: warehouses.warehouses,
       });
+      setBalances(balancesRes.balances);
+      setBalanceTotalCount(balancesRes.total);
+      setAlerts(alertsRes.alerts);
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -76,6 +99,27 @@ export default function InventoryPage() {
     setRefreshKey((value) => value + 1);
     void loadRefs();
   }, [loadRefs]);
+
+  const kpis = useMemo(() => {
+    const activeItems = refs.items.filter((i) => i.status === 'ACTIVE').length;
+    const activeWarehouses = refs.warehouses.filter((w) => w.status === 'ACTIVE').length;
+    let totalValuePoisha = 0n;
+    let negativeCount = 0;
+    for (const b of balances) {
+      totalValuePoisha += BigInt(b.valuePoisha || '0');
+      if (b.quantity.trim().startsWith('-')) negativeCount += 1;
+    }
+    const belowReorderCount = alerts.filter((a) => a.belowReorder).length;
+    return {
+      activeItems,
+      totalItems: refs.items.length,
+      activeWarehouses,
+      totalWarehouses: refs.warehouses.length,
+      totalValuePoisha,
+      negativeCount,
+      belowReorderCount,
+    };
+  }, [refs.items, refs.warehouses, balances, alerts]);
 
   if (!company) {
     return <Notice message={L('Select an active company to use inventory.', 'ইনভেন্টরি ব্যবহার করতে একটি সক্রিয় কোম্পানি নির্বাচন করুন।')} tone="warning" />;
@@ -97,15 +141,90 @@ export default function InventoryPage() {
         }
       />
 
+      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Active SKUs', 'সক্রিয় পণ্য (SKU)')}</p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-ink">{kpis.activeItems}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+              <PackageSearch size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
+            {L(`${kpis.totalItems} catalog items tracked`, `মোট ${kpis.totalItems}টি আইটেম নিবন্ধিত`)}
+          </p>
+        </article>
+
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('On-hand stock value', 'মজুদ স্টক মূল্য')}</p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-accent">{money(kpis.totalValuePoisha)}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <Scale size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
+            {balanceTotalCount > balances.length
+              ? L(`Weighted valuation (first ${balances.length} rows)`, `ভারিত মূল্যায়ন (প্রথম ${balances.length} সারি)`)
+              : L(`${balances.length} active balance slot(s)`, `${balances.length}টি সক্রিয় ব্যালেন্স অবস্থান`)}
+          </p>
+        </article>
+
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Warehouses', 'গুদামসমূহ')}</p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-ink">{kpis.activeWarehouses}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+              <Warehouse size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
+            {kpis.negativeCount > 0
+              ? L(`${kpis.negativeCount} negative exception(s) logged`, `${kpis.negativeCount}টি নেতিবাচক ব্যতিক্রম লগকৃত`)
+              : L('No negative balances detected', 'কোনো নেতিবাচক স্টক নেই')}
+          </p>
+        </article>
+
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Reorder alerts', 'রিঅর্ডার সতর্কতা')}</p>
+              <p className={`ql-num mt-1.5 text-[22px] font-semibold tracking-tight ${kpis.belowReorderCount > 0 ? 'text-ql-warning' : 'text-ql-success'}`}>
+                {kpis.belowReorderCount}
+              </p>
+            </div>
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control ${
+                kpis.belowReorderCount > 0 ? 'bg-ql-warning-soft text-ql-warning' : 'bg-ql-accent-soft text-ql-accent'
+              }`}
+              aria-hidden="true"
+            >
+              <AlertTriangle size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
+            {kpis.belowReorderCount > 0
+              ? L('Items below minimum threshold', 'ন্যূনতম সীমার নিচে থাকা আইটেম')
+              : L('All SKUs above reorder floor', 'সকল পণ্য পর্যাপ্ত স্তরে আছে')}
+          </p>
+        </article>
+      </div>
+
       {tab !== 'MUSHAK43' ? (
-        <div className="ql-card ql-card-pad flex flex-wrap items-center justify-between gap-4">
+        <div className="ql-apple-card ql-card-pad flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-[260px] flex-1 items-start gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control bg-ql-brand-soft text-ql-brand">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control bg-ql-accent-soft text-ql-accent">
               <Factory size={18} aria-hidden="true" />
             </div>
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-[13.5px] font-bold text-ql-ink">
+                <p className="text-[14px] font-bold text-ql-ink">
                   {experienceMode === 'guided'
                     ? L('Manufacturing recipe & Mushak 4.3 readiness', 'উৎপাদন রেসিপি ও মূসক ৪.৩ প্রস্তুতি')
                     : experienceMode === 'cfo'
@@ -116,7 +235,7 @@ export default function InventoryPage() {
                   {L('Mushak 4.3 · NBR 7.5%', 'মূসক ৪.৩ · এনবিআর ৭.৫%')}
                 </span>
               </div>
-              <p className="text-[12.5px] leading-relaxed text-ql-ink-muted">
+              <p className="text-[13px] leading-relaxed text-ql-ink-muted">
                 {experienceMode === 'guided'
                   ? L(
                       'See plainly how raw material usage, normal workshop wastage (up to 10%), and conversion overhead build your declared product cost — with clear alerts before prices shift 7.5%.',
@@ -145,7 +264,8 @@ export default function InventoryPage() {
           </button>
         </div>
       ) : null}
-      <nav className="flex flex-wrap gap-1.5" aria-label={L('Inventory sections', 'ইনভেন্টরি বিভাগ')}>
+
+      <nav className="ql-tab-bar" aria-label={L('Inventory sections', 'ইনভেন্টরি বিভাগ')}>
         {TABS.map((entry) => {
           const Icon = entry.icon;
           const disabled = entry.key === 'PROOF' && !canViewProof;
@@ -156,12 +276,11 @@ export default function InventoryPage() {
               type="button"
               disabled={disabled}
               aria-current={active ? 'page' : undefined}
+              data-active={active}
               onClick={() => setTab(entry.key)}
-              className={`inline-flex min-h-11 items-center gap-2 rounded-ql-control border px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                active ? 'border-ql-brand bg-ql-brand text-ql-brand-ink' : 'border-ql-border bg-ql-surface text-ql-ink hover:border-ql-border-strong hover:bg-ql-surface-muted'
-              }`}
+              className="ql-tab-item disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Icon size={15} aria-hidden="true" />
+              <Icon size={15} aria-hidden="true" className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
               {L(entry.en, entry.bn)}
             </button>
           );

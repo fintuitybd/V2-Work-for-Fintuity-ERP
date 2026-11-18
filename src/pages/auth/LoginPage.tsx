@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { useAuth } from '../../auth/AuthContext';
 import { AuthError, AuthLayout, Field, useAuthUi } from './AuthLayout';
@@ -19,6 +19,8 @@ export default function LoginPage() {
   const returnTo = safeReturnTo(params.get('returnTo'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordId = useId();
   const [error, setError] = useState<string | null>(params.get('expired') === '1' ? ui.L('Your session expired. Sign in again to continue.', 'আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।') : null);
   const [pending, setPending] = useState(false);
 
@@ -82,17 +84,34 @@ export default function LoginPage() {
             disabled={pending || auth.demoMode}
           />
         </Field>
-        <Field label={ui.L('Password', 'পাসওয়ার্ড')}>
-          <input
-            className="ql-input min-h-11 w-full text-[14px]"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="••••••••••••"
-            disabled={pending || auth.demoMode}
-          />
+        <Field label={ui.L('Password', 'পাসওয়ার্ড')} htmlFor={passwordId}>
+          <div className="relative">
+            <input
+              id={passwordId}
+              className="ql-input min-h-11 w-full pr-11 text-[14px]"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="••••••••••••"
+              disabled={pending || auth.demoMode}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((value) => !value)}
+              disabled={pending || auth.demoMode}
+              aria-label={
+                showPassword
+                  ? ui.L('Hide password', 'পাসওয়ার্ড লুকান')
+                  : ui.L('Show password', 'পাসওয়ার্ড দেখুন')
+              }
+              aria-pressed={showPassword}
+              className="absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:pointer-events-none disabled:opacity-40"
+            >
+              {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+            </button>
+          </div>
         </Field>
 
         <div className="flex items-center justify-between gap-3">

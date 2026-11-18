@@ -182,6 +182,10 @@ export default {
             DEFAULT: 'rgb(var(--ql-info) / <alpha-value>)',
             soft: 'rgb(var(--ql-info-soft) / <alpha-value>)',
           },
+          sand: {
+            DEFAULT: 'rgb(var(--ql-sand) / <alpha-value>)',
+            ink: 'rgb(var(--ql-sand-ink) / <alpha-value>)',
+          },
           focus: 'rgb(var(--ql-focus) / <alpha-value>)',
         },
       },
@@ -192,6 +196,7 @@ export default {
         pop: 'var(--ql-shadow-popover)',
         glow: 'var(--ql-shadow-brand)',
         'ql-card': 'var(--ql-shadow-card)',
+        'ql-card-hover': 'var(--ql-shadow-card-hover)',
         'ql-popover': 'var(--ql-shadow-popover)',
         'ql-brand': 'var(--ql-shadow-brand)',
       },

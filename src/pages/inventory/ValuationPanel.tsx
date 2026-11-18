@@ -64,18 +64,18 @@ export function ValuationPanel({ companyId, refs, refreshKey }: { companyId: str
 
       {error ? <ErrorBanner message={error} /> : null}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="ql-card ql-card-pad">
+      <div className="grid gap-3.5 sm:grid-cols-3">
+        <div className="ql-apple-card ql-card-pad">
           <p className="text-[12px] font-medium text-ql-ink-muted">{L('Rows on page', 'পৃষ্ঠার সারি')}</p>
-          <p className="ql-num mt-1 text-[22px] font-semibold text-ql-ink">{rows.length}</p>
+          <p className="ql-num mt-1.5 text-[22px] font-semibold text-ql-ink">{rows.length}</p>
         </div>
-        <div className="ql-card ql-card-pad">
+        <div className="ql-apple-card ql-card-pad">
           <p className="text-[12px] font-medium text-ql-ink-muted">{L('Value on page', 'পৃষ্ঠার মূল্য')}</p>
-          <p className="ql-num mt-1 text-[22px] font-semibold text-ql-ink"><PoishaText value={totalValue.toString()} /></p>
+          <p className="ql-num mt-1.5 text-[22px] font-semibold text-ql-ink"><PoishaText value={totalValue.toString()} /></p>
         </div>
-        <div className={`ql-card ql-card-pad ${negative.length > 0 ? 'border-ql-warning/40 bg-ql-warning-soft' : ''}`}>
+        <div className={`ql-apple-card ql-card-pad ${negative.length > 0 ? 'border-ql-warning/40 bg-ql-warning-soft' : ''}`}>
           <p className="text-[12px] font-medium text-ql-ink-muted">{L('Negative balances', 'নেতিবাচক ব্যালেন্স')}</p>
-          <p className="ql-num mt-1 text-[22px] font-semibold text-ql-ink">{negative.length}</p>
+          <p className="ql-num mt-1.5 text-[22px] font-semibold text-ql-ink">{negative.length}</p>
         </div>
       </div>
 
@@ -136,7 +136,7 @@ export function ValuationPanel({ companyId, refs, refreshKey }: { companyId: str
             ) : rows.map((row) => (
               <tr key={`${row.itemId}-${row.warehouseId}`}>
                 <td>
-                  <p className="font-mono font-semibold text-ql-ink">{row.itemSku}</p>
+                  <p className="ql-num font-semibold text-ql-ink">{row.itemSku}</p>
                   <p className="text-[12px] text-ql-ink-muted">{row.itemName}</p>
                 </td>
                 <td className="text-ql-ink">{row.warehouseCode} · {row.warehouseName}</td>

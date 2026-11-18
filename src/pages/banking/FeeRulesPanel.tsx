@@ -169,7 +169,7 @@ export function FeeRulesPanel({
 
   return (
     <div className="space-y-4">
-      <section className="ql-card ql-card-pad">
+      <section className="ql-apple-card ql-card-pad">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[20px] font-semibold text-ql-ink">
@@ -319,7 +319,7 @@ export function FeeRulesPanel({
         ) : null}
       </section>
 
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h2 className="flex items-center gap-2 text-[18px] font-semibold text-ql-ink">
@@ -354,7 +354,7 @@ export function FeeRulesPanel({
               </thead>
               <tbody>
                 {rules.map((rule) => (
-                  <tr key={rule.id} className={rule.status === 'ACTIVE' ? '' : 'bg-ql-surface-2/40 text-ql-ink-muted'}>
+                  <tr key={rule.id} className={rule.status === 'ACTIVE' ? '' : 'bg-ql-surface-muted/30 text-ql-ink-muted'}>
                     <td>
                       <span className="font-semibold text-ql-ink">{rule.bankAccountName}</span>
                       <span className="mt-0.5 block text-ql-ink-muted">{rule.provider ?? '—'}</span>

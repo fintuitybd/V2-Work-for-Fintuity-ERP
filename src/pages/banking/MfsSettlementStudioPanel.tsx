@@ -8,6 +8,7 @@ import {
   Send,
   ShieldCheck,
   Smartphone,
+  Wallet,
 } from 'lucide-react';
 import { bankingApi, type MfsWebhookEvent, type PgwBatchReconciliationResult } from '../../banking/api';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -224,52 +225,67 @@ export function MfsSettlementStudioPanel({
 
       {/* Metric Cards Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="ql-card p-4">
-          <p className="text-xs font-semibold text-ql-ink-muted">
-            {L('Gross Collections', 'মোট সংগ্রহ')}
-          </p>
-          <p className="ql-num mt-1 text-[22px] font-bold text-ql-ink">{totals.grossBdt}</p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">
+                {L('Gross Collections', 'মোট সংগ্রহ')}
+              </p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-ink">{totals.grossBdt}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+              <Wallet size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Total customer collections processed', 'প্রক্রিয়াকৃত মোট গ্রাহক সংগ্রহ')}
           </p>
         </div>
-        <div className="ql-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-ql-warning">
-              {L('MDR Fee Expense (5190)', 'এমডিআর ফি ব্যয় (৫১৯০)')}
-            </p>
-            <span className="ql-badge ql-badge-warning text-xs">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-warning">
+                {L('MDR Fee Expense (5190)', 'এমডিআর ফি ব্যয় (৫১৯০)')}
+              </p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-warning">{totals.mdrBdt}</p>
+            </div>
+            <span className="ql-badge ql-badge-warning shrink-0">
               {L('IFRS 18 Opex', 'IFRS 18 অপেক্স')}
             </span>
           </div>
-          <p className="ql-num mt-1 text-[22px] font-bold text-ql-warning">{totals.mdrBdt}</p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Merchant gateway deduction', 'মার্চেন্ট গেটওয়ে কর্তন')}
           </p>
         </div>
-        <div className="ql-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-ql-success">
-              {L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}
-            </p>
-            <span className="ql-badge ql-badge-success text-xs">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-success">
+                {L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}
+              </p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-success">{totals.netBdt}</p>
+            </div>
+            <span className="ql-badge ql-badge-success shrink-0">
               {L('MFS Wallet', 'এমএফএস ওয়ালেট')}
             </span>
           </div>
-          <p className="ql-num mt-1 text-[22px] font-bold text-ql-success">{totals.netBdt}</p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Deposited to merchant wallets', 'মার্চেন্ট ওয়ালেটে জমা')}
           </p>
         </div>
-        <div className="ql-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-ql-brand">
-              {L('HMAC-SHA256 Authenticated', 'HMAC-SHA256 যাচাইকৃত')}
-            </p>
-            <ShieldCheck size={16} className="text-ql-brand" />
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-accent">
+                {L('HMAC-SHA256 Authenticated', 'HMAC-SHA256 যাচাইকৃত')}
+              </p>
+              <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-ink">{totals.count}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <ShieldCheck size={17} />
+            </span>
           </div>
-          <p className="ql-num mt-1 text-[22px] font-bold text-ql-brand">{totals.count}</p>
-          <p className="mt-1 text-xs text-ql-ink-muted">
+          <p className="mt-2 text-xs text-ql-ink-muted">
             {L('Verified webhook transactions', 'যাচাইকৃত ওয়েবহুক লেনদেন')}
           </p>
         </div>
@@ -278,7 +294,7 @@ export function MfsSettlementStudioPanel({
       {/* Settlement Workspace Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ql-border bg-ql-surface p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Smartphone size={16} className="text-ql-ink-secondary" />
+          <Smartphone size={16} className="text-ql-ink-muted" />
           <label htmlFor="mfs-provider-filter" className="text-[13px] font-semibold text-ql-ink">
             {L('Provider Filter:', 'প্রোভাইডার ফিল্টার:')}
           </label>
@@ -327,7 +343,7 @@ export function MfsSettlementStudioPanel({
       </div>
 
       {/* Events Table */}
-      <section className="ql-card overflow-hidden">
+      <section className="ql-apple-card overflow-hidden">
         <div className="ql-card-header">
           <div>
             <h2 className="text-base font-semibold text-ql-ink">
@@ -377,7 +393,7 @@ export function MfsSettlementStudioPanel({
                 {events.map((event) => (
                   <tr key={event.id}>
                     <td>{providerBadge(event.provider)}</td>
-                    <td className="font-mono text-ql-ink">{event.externalTrxId}</td>
+                    <td className="ql-num font-medium text-ql-ink">{event.externalTrxId}</td>
                     <td>
                       {event.invoiceNumber ? (
                         <div>
@@ -481,7 +497,7 @@ export function MfsSettlementStudioPanel({
           <Field label={L('External Transaction ID (TrxID)', 'বাহ্যিক ট্রানজেকশন আইডি (TrxID)')}>
             <input
               type="text"
-              className={`${INPUT_CLASS} font-mono`}
+              className={`${INPUT_CLASS} ql-num`}
               value={simTrxId}
               onChange={(e) => setSimTrxId(e.target.value)}
               placeholder="e.g. 9M248SDF8"
@@ -492,7 +508,7 @@ export function MfsSettlementStudioPanel({
           <Field label={L('Target Sales Invoice ID (Optional)', 'লক্ষ্য বিক্রয় ইনভয়েস আইডি (ঐচ্ছিক)')}>
             <input
               type="text"
-              className={`${INPUT_CLASS} font-mono`}
+              className={`${INPUT_CLASS} ql-num`}
               value={simInvoiceId}
               onChange={(e) => setSimInvoiceId(e.target.value)}
               placeholder={L('UUID of posted sales invoice to settle', 'সমন্বয়ের জন্য পোস্টকৃত বিক্রয় ইনভয়েসের UUID')}
@@ -528,7 +544,7 @@ export function MfsSettlementStudioPanel({
             </p>
             <div className="mt-2 space-y-1">
               <div className="flex justify-between gap-2">
-                <span className="text-ql-ink-secondary">
+                <span className="text-ql-ink-muted">
                   {L('Gross AR Settled (1210):', 'মোট প্রাপ্য সমন্বয় (১২১০):')}
                 </span>
                 <span className="ql-num font-semibold text-ql-ink">BDT {simPreview.gross}</span>
@@ -611,7 +627,7 @@ export function MfsSettlementStudioPanel({
             <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
               <div>
                 <p className="text-ql-ink-muted">{L('Batch Reference', 'ব্যাচ রেফারেন্স')}</p>
-                <p className="font-mono font-bold text-ql-ink">{batchResult.batchReference}</p>
+                <p className="ql-num font-bold text-ql-ink">{batchResult.batchReference}</p>
               </div>
               <div>
                 <p className="text-ql-ink-muted">{L('Gross Total', 'সর্বমোট')}</p>
@@ -643,7 +659,7 @@ export function MfsSettlementStudioPanel({
               <Field label={L('Batch Reference', 'ব্যাচ রেফারেন্স')}>
                 <input
                   type="text"
-                  className={`${INPUT_CLASS} font-mono`}
+                  className={`${INPUT_CLASS} ql-num`}
                   value={batchRef}
                   onChange={(e) => setBatchRef(e.target.value)}
                   required
@@ -668,7 +684,7 @@ export function MfsSettlementStudioPanel({
             >
               <textarea
                 rows={8}
-                className={`${INPUT_CLASS} font-mono text-xs`}
+                className={`${INPUT_CLASS} ql-num text-xs`}
                 value={batchTransactionsText}
                 onChange={(e) => setBatchTransactionsText(e.target.value)}
                 required

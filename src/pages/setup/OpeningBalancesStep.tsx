@@ -782,7 +782,7 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
         <div>
           <dt className="text-ql-ink-muted">{localized(locale, 'Date / period', 'তারিখ / হিসাবকাল')}</dt>
           <dd className="mt-1 font-semibold text-ql-ink">
-            <span className="ql-num">{batch.batchDate}</span> · <span className="font-mono">{batch.periodCode}</span>
+            <span className="ql-num">{batch.batchDate}</span> · <span className="ql-num">{batch.periodCode}</span>
           </dd>
         </div>
         <div>

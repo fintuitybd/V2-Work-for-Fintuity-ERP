@@ -835,6 +835,7 @@ export default function PayrollPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow={L('People & Statutory Compensation', 'কর্মী ও সংবিধিবদ্ধ বেতন-ভাতা')}
         title={L('Labour Act 2026 Payroll & Payouts', 'শ্রম আইন ২০২৬ পে-রোল ও বিতরণ')}
         description={L(
           'Prepare monthly salary runs with automatic Section 108 overtime, Section 264 provident fund matching, Section 86 salary TDS withholding, and ready-to-upload BEFTN, bKash, and Nagad payout sheets.',
@@ -1024,41 +1025,75 @@ export default function PayrollPage() {
               </div>
             </div>
 
-            {/* Statutory Key Indicators */}
+            {/* Statutory Key Indicators & 4-Stage Cycle Progress */}
+            {(() => {
+              const stageOrder = ['DRAFT', 'APPROVED', 'POSTED', 'DISBURSED'] as const;
+              const currentIdx = selectedRun ? stageOrder.indexOf(selectedRun.status as typeof stageOrder[number]) : -1;
+              const stageLabels = [
+                { key: 'DRAFT', en: '1. Draft', bn: '১. খসড়া' },
+                { key: 'APPROVED', en: '2. Approved', bn: '২. অনুমোদিত' },
+                { key: 'POSTED', en: '3. GL Posted', bn: '৩. জিএল পোস্টেড' },
+                { key: 'DISBURSED', en: '4. Disbursed', bn: '৪. বিতরণ সম্পন্ন' },
+              ] as const;
+              return (
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-ql-border pb-4">
+                  {stageLabels.map((st, idx) => {
+                    const reached = currentIdx >= idx;
+                    const isCurrent = currentIdx === idx;
+                    return (
+                      <span
+                        key={st.key}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors ${
+                          isCurrent
+                            ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
+                            : reached
+                              ? 'border-ql-accent/35 bg-ql-accent-soft text-ql-accent'
+                              : 'border-ql-border bg-ql-surface-muted/55 text-ql-ink-muted'
+                        }`}
+                      >
+                        {reached && idx <= currentIdx ? <CheckCircle2 size={12} aria-hidden /> : null}
+                        {L(st.en, st.bn)}
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-2 gap-3 pt-4 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
-                <span className="text-[12px] font-semibold text-ql-ink-muted">{L('Gross Payroll', 'মোট বেতন')}</span>
-                <p className="ql-num mt-1 text-base font-semibold text-ql-ink">
+              <div className="ql-card p-3.5">
+                <span className="text-[12px] font-medium text-ql-ink-muted">{L('Gross Payroll', 'মোট বেতন')}</span>
+                <p className="ql-num mt-1 text-[17px] font-semibold tracking-[-0.02em] text-ql-ink">
                   {fmtMoney(composerTotals.gross)}
                 </p>
               </div>
-              <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
-                <span className="text-[12px] font-semibold text-ql-ink-muted">{L('Overtime (Sec 108)', 'ওভারটাইম (ধারা ১০৮)')}</span>
-                <p className="ql-num mt-1 text-base font-semibold text-ql-warning">
+              <div className="ql-card p-3.5">
+                <span className="text-[12px] font-medium text-ql-ink-muted">{L('Overtime (Sec 108)', 'ওভারটাইম (ধারা ১০৮)')}</span>
+                <p className="ql-num mt-1 text-[17px] font-semibold tracking-[-0.02em] text-ql-warning">
                   {fmtMoney(composerTotals.ot)}
                 </p>
               </div>
-              <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
-                <span className="text-[12px] font-semibold text-ql-ink-muted">{L('Employee PF (10%)', 'কর্মী ভবিষ্য তহবিল (১০%)')}</span>
-                <p className="ql-num mt-1 text-base font-semibold text-ql-info">
+              <div className="ql-card p-3.5">
+                <span className="text-[12px] font-medium text-ql-ink-muted">{L('Employee PF (10%)', 'কর্মী ভবিষ্য তহবিল (১০%)')}</span>
+                <p className="ql-num mt-1 text-[17px] font-semibold tracking-[-0.02em] text-ql-info">
                   {fmtMoney(composerTotals.pfEmp)}
                 </p>
               </div>
-              <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
-                <span className="text-[12px] font-semibold text-ql-ink-muted">{L('Employer PF Match', 'নিয়োগকর্তার সমান অনুদান')}</span>
-                <p className="ql-num mt-1 text-base font-semibold text-ql-info">
+              <div className="ql-card p-3.5">
+                <span className="text-[12px] font-medium text-ql-ink-muted">{L('Employer PF Match', 'নিয়োগকর্তার সমান অনুদান')}</span>
+                <p className="ql-num mt-1 text-[17px] font-semibold tracking-[-0.02em] text-ql-info">
                   {fmtMoney(composerTotals.pfEmpr)}
                 </p>
               </div>
-              <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
-                <span className="text-[12px] font-semibold text-ql-ink-muted">{L('Salary TDS (Sec 86)', 'বেতন টিডিএস (ধারা ৮৬)')}</span>
-                <p className="ql-num mt-1 text-base font-semibold text-ql-danger">
+              <div className="ql-card p-3.5">
+                <span className="text-[12px] font-medium text-ql-ink-muted">{L('Salary TDS (Sec 86)', 'বেতন টিডিএস (ধারা ৮৬)')}</span>
+                <p className="ql-num mt-1 text-[17px] font-semibold tracking-[-0.02em] text-ql-danger">
                   {fmtMoney(composerTotals.tds)}
                 </p>
               </div>
-              <div className="rounded-ql-control border border-ql-success/30 bg-ql-success-soft p-3">
-                <span className="text-[12px] font-semibold text-ql-success">{L('Net Disbursement', 'নিট প্রদেয়')}</span>
-                <p className="ql-num mt-1 text-base font-bold text-ql-ink">
+              <div className="ql-card border-ql-accent/40 bg-ql-accent-soft/40 p-3.5">
+                <span className="text-[12px] font-semibold text-ql-accent">{L('Net Disbursement', 'নিট প্রদেয়')}</span>
+                <p className="ql-num mt-1 text-[17px] font-bold tracking-[-0.02em] text-ql-ink">
                   {fmtMoney(composerTotals.net)}
                 </p>
               </div>
@@ -1313,14 +1348,14 @@ export default function PayrollPage() {
                 {/* Debits */}
                 <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-ql-ink">
                   <span>
-                    <strong className="font-mono">DR 5310</strong> {L('Salaries & Wages Expense', 'বেতন ও মজুরি ব্যয়')}
+                    <strong className="ql-num">DR 5310</strong> {L('Salaries & Wages Expense', 'বেতন ও মজুরি ব্যয়')}
                   </span>
                   <span className="ql-num font-semibold">{fmtMoney(composerTotals.standardSalary)}</span>
                 </div>
                 {composerTotals.ot > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-warning/25 bg-ql-warning-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="font-mono">DR 5320</strong> {L('Overtime Allowance (Sec 108)', 'ওভারটাইম ভাতা (ধারা ১০৮)')}
+                      <strong className="ql-num">DR 5320</strong> {L('Overtime Allowance (Sec 108)', 'ওভারটাইম ভাতা (ধারা ১০৮)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.ot)}</span>
                   </div>
@@ -1328,7 +1363,7 @@ export default function PayrollPage() {
                 {composerTotals.bonus > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-brand/25 bg-ql-brand-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="font-mono">DR 5330</strong> {L('Festival Bonus Expense', 'উৎসব ভাতা ব্যয়')}
+                      <strong className="ql-num">DR 5330</strong> {L('Festival Bonus Expense', 'উৎসব ভাতা ব্যয়')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.bonus)}</span>
                   </div>
@@ -1336,7 +1371,7 @@ export default function PayrollPage() {
                 {composerTotals.pfEmpr > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-info/25 bg-ql-info-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="font-mono">DR 5340</strong> {L('Employer PF Contribution (Sec 264)', 'নিয়োগকর্তার পিএফ অনুদান (ধারা ২৬৪)')}
+                      <strong className="ql-num">DR 5340</strong> {L('Employer PF Contribution (Sec 264)', 'নিয়োগকর্তার পিএফ অনুদান (ধারা ২৬৪)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.pfEmpr)}</span>
                   </div>
@@ -1348,7 +1383,7 @@ export default function PayrollPage() {
                 {composerTotals.tds > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-danger/25 bg-ql-danger-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="font-mono">CR 2141</strong> {L('Salary TDS Payable (Code 1/1141/0010/0112)', 'বেতন টিডিএস প্রদেয় (কোড ১/১১৪১/০০১০/০১১২)')}
+                      <strong className="ql-num">CR 2141</strong> {L('Salary TDS Payable (Code 1/1141/0010/0112)', 'বেতন টিডিএস প্রদেয় (কোড ১/১১৪১/০০১০/০১১২)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.tds)}</span>
                   </div>
@@ -1356,14 +1391,14 @@ export default function PayrollPage() {
                 {(composerTotals.pfEmp + composerTotals.pfEmpr) > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-info/25 bg-ql-info-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="font-mono">CR 2150</strong> {L('Provident Fund Payable (10% + 10%)', 'ভবিষ্য তহবিল প্রদেয় (১০% + ১০%)')}
+                      <strong className="ql-num">CR 2150</strong> {L('Provident Fund Payable (10% + 10%)', 'ভবিষ্য তহবিল প্রদেয় (১০% + ১০%)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.pfEmp + composerTotals.pfEmpr)}</span>
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-success/25 bg-ql-success-soft px-3 py-2 text-ql-ink">
                   <span>
-                    <strong className="font-mono">CR 2160</strong> {L('Net Salaries Payable', 'নিট বেতন প্রদেয়')}
+                    <strong className="ql-num">CR 2160</strong> {L('Net Salaries Payable', 'নিট বেতন প্রদেয়')}
                   </span>
                   <span className="ql-num font-semibold">{fmtMoney(composerTotals.net)}</span>
                 </div>
@@ -1387,7 +1422,7 @@ export default function PayrollPage() {
                     {L('1-Click Statutory Payout Exports', '১-ক্লিকে সংবিধিবদ্ধ পে-আউট ফাইল')}
                   </h3>
                 </div>
-                <span className="font-mono text-[12px] text-ql-ink-muted">
+                <span className="ql-num text-[12px] text-ql-ink-muted">
                   {selectedRun ? `${selectedRun.periodCode ?? selectedRun.batchDate}` : L('Draft', 'খসড়া')}
                 </span>
               </div>
@@ -1551,7 +1586,7 @@ export default function PayrollPage() {
                   type="text"
                   value={wppfFiscalYearLabel}
                   onChange={(e) => setWppfFiscalYearLabel(e.target.value)}
-                  className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                  className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
                 />
               </label>
               <label className="block">
@@ -1630,7 +1665,7 @@ export default function PayrollPage() {
                       key={alloc.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-[12.5px]"
                     >
-                      <span className="font-mono font-semibold text-ql-ink">
+                      <span className="ql-num font-semibold text-ql-ink">
                         {alloc.fiscalYearLabel} · {alloc.allocationDate}
                       </span>
                       <span className="ql-num text-ql-ink-muted">
@@ -1710,12 +1745,12 @@ export default function PayrollPage() {
 
                   return (
                     <tr key={emp.id}>
-                      <td className="font-mono font-semibold text-ql-ink">{emp.employeeCode}</td>
+                      <td className="ql-num font-semibold text-ql-ink">{emp.employeeCode}</td>
                       <td>
                         <div className="font-medium text-ql-ink">{emp.nameEn}</div>
                         <div className="text-[12px] text-ql-ink-muted">
                           {emp.nameBn ? `${emp.nameBn} · ` : ''}
-                          <span className="font-mono">{emp.etin ? `TIN: ${emp.etin}` : L('No e-TIN', 'ই-টিআইএন নেই')}</span>
+                          <span className="ql-num">{emp.etin ? `TIN: ${emp.etin}` : L('No e-TIN', 'ই-টিআইএন নেই')}</span>
                         </div>
                       </td>
                       <td>
@@ -1747,7 +1782,7 @@ export default function PayrollPage() {
                               : humanizeEnumLabel(emp.paymentChannel, locale)}
                           </span>
                         </div>
-                        <div className="font-mono text-[12px] text-ql-ink-muted">
+                        <div className="ql-num text-[12px] text-ql-ink-muted">
                           {emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber}
                         </div>
                       </td>
@@ -1794,7 +1829,7 @@ export default function PayrollPage() {
                 required
                 value={empFormCode}
                 onChange={(e) => setEmpFormCode(e.target.value.toUpperCase())}
-                className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
               />
             </label>
             <label className="block">
@@ -1842,7 +1877,7 @@ export default function PayrollPage() {
                 type="text"
                 value={empFormNid}
                 onChange={(e) => setEmpFormNid(e.target.value)}
-                className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
               />
             </label>
             <label className="block">
@@ -1852,7 +1887,7 @@ export default function PayrollPage() {
                 value={empFormTin}
                 onChange={(e) => setEmpFormTin(e.target.value)}
                 placeholder="123456789012"
-                className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
               />
             </label>
             <label className="block">
@@ -1987,7 +2022,7 @@ export default function PayrollPage() {
                       type="text"
                       value={empFormAccountNo}
                       onChange={(e) => setEmpFormAccountNo(e.target.value)}
-                      className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                      className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
                     />
                   </label>
                   <label className="block">
@@ -1997,7 +2032,7 @@ export default function PayrollPage() {
                       value={empFormRoutingNo}
                       onChange={(e) => setEmpFormRoutingNo(e.target.value)}
                       placeholder="060261726"
-                      className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                      className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
                     />
                   </label>
                 </>
@@ -2011,7 +2046,7 @@ export default function PayrollPage() {
                     value={empFormMfsNo}
                     onChange={(e) => setEmpFormMfsNo(e.target.value)}
                     placeholder="01700000000"
-                    className="ql-input min-h-9 py-1.5 font-mono text-[13px]"
+                    className="ql-input ql-num min-h-9 py-1.5 text-[13px]"
                   />
                 </label>
               )}

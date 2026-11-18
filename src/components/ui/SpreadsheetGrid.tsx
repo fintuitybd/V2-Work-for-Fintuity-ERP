@@ -218,7 +218,7 @@ export function SheetAutoChip({
       type="button"
       onClick={onApply}
       title={title ?? label}
-      className="inline-flex items-center gap-1 rounded bg-ql-accent-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-ql-accent transition-colors hover:bg-ql-accent hover:text-white"
+      className="inline-flex items-center gap-1 rounded bg-ql-accent-soft px-1.5 py-0.5 text-[12px] font-semibold text-ql-accent transition-colors hover:bg-ql-accent hover:text-ql-ink-inverse"
     >
       <CopyCheck size={11} aria-hidden="true" />
       {label}

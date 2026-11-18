@@ -21,7 +21,7 @@ export interface ConfirmDialogProps {
 }
 
 const CONFIRM_STYLES: Record<ConfirmDialogTone, string> = {
-  danger: 'bg-ql-danger text-white hover:opacity-95',
+  danger: 'bg-ql-danger text-ql-ink-inverse hover:opacity-95',
   warning: 'border border-ql-warning/50 bg-ql-warning-soft text-ql-ink hover:border-ql-warning',
   brand: 'bg-ql-brand text-ql-brand-ink hover:bg-ql-brand-hover',
 };

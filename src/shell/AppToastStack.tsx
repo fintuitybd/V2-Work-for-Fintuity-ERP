@@ -53,9 +53,11 @@ export function AppToastStack() {
           <div
             key={toast.id}
             role="status"
-            className={`pointer-events-auto flex items-start gap-2.5 rounded-ql-card border bg-ql-surface px-4 py-3 shadow-ql-popover ${tone.ring}`}
+            className={`animate-rise pointer-events-auto flex items-start gap-3 rounded-ql-card border bg-ql-surface px-4 py-3 shadow-ql-popover ${tone.ring}`}
           >
-            <Icon size={17} className={`mt-0.5 shrink-0 ${tone.iconClass}`} aria-hidden="true" />
+            <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ql-surface-muted">
+              <Icon size={15} className={tone.iconClass} aria-hidden="true" />
+            </span>
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-semibold leading-5 text-ql-ink">{toast.title}</p>
               {toast.message ? <p className="mt-0.5 text-[13px] leading-5 text-ql-ink-muted">{toast.message}</p> : null}

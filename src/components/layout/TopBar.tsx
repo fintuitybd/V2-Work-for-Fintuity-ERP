@@ -275,7 +275,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
   };
 
   return (
-    <div className="sticky top-0 z-40 border-b border-ql-border bg-ql-surface px-3 py-2 sm:px-5 lg:px-7">
+    <div className="sticky top-0 z-40 border-b border-ql-border/80 bg-ql-paper/90 px-3 py-2 backdrop-blur-md dark:bg-ql-surface/85 [.hc_&]:bg-ql-surface [.hc_&]:backdrop-blur-none sm:px-5 lg:px-7">
       <header className="relative mx-auto flex max-w-[1600px] items-center gap-2 sm:gap-3">
         {/* Navigation controls */}
         <button
@@ -374,12 +374,12 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-1.5">
                             <span className="truncate text-[13px] font-semibold text-ql-ink">{L(persona.label_en, persona.label_bn)}</span>
-                            <span className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${active ? 'bg-ql-brand-soft text-ql-brand' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
+                            <span className={`rounded px-1.5 py-0.5 ql-num text-xs font-semibold ${active ? 'bg-ql-brand-soft text-ql-brand' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
                               DEMO
                             </span>
                           </span>
                           <span className="mt-0.5 block text-xs leading-snug text-ql-ink-muted">{L(persona.note_en, persona.note_bn)}</span>
-                          <span className="mt-1 flex items-center gap-1.5 font-mono text-xs text-ql-ink-subtle">
+                          <span className="mt-1 flex items-center gap-1.5 ql-num text-xs text-ql-ink-subtle">
                             <span>{entity.fiscal_year_label}</span>
                             <span className="text-ql-border-strong">·</span>
                             <span>BIN {entity.bin_units[0]?.bin_number ?? '—'}</span>
@@ -408,7 +408,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] font-semibold text-ql-ink">{company.legalName}</span>
                           <span className="mt-0.5 block text-xs leading-snug text-ql-ink-muted">{company.organisationName}</span>
-                          <span className="mt-1 flex items-center gap-1.5 font-mono text-xs text-ql-ink-subtle">
+                          <span className="mt-1 flex items-center gap-1.5 ql-num text-xs text-ql-ink-subtle">
                             <span>{L(ROLE_LABELS[company.role].label_en, ROLE_LABELS[company.role].label_bn)}</span>
                             <span className="text-ql-border-strong">·</span>
                             <span>BIN {company.bin ?? '—'}</span>
@@ -544,7 +544,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
                         </span>
                         <span className="block text-xs text-ql-ink-muted">{L(action.desc_en, action.desc_bn)}</span>
                       </span>
-                      {action.key ? <span className="font-mono text-xs text-ql-ink-subtle">{action.key}</span> : null}
+                      {action.key ? <span className="ql-num text-xs text-ql-ink-subtle">{action.key}</span> : null}
                     </button>
                   );
                 })}
@@ -708,7 +708,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
                   {L(ROLE_LABELS[authRole].label_en, ROLE_LABELS[authRole].label_bn)}
                 </span>
               </span>
-              <span className={`hidden rounded px-1.5 py-0.5 font-mono text-xs font-semibold sm:inline ${ROLE_TONE[authRole]}`}>
+              <span className={`hidden rounded px-1.5 py-0.5 ql-num text-xs font-semibold sm:inline ${ROLE_TONE[authRole]}`}>
                 {authRole}
               </span>
               <ChevronDown size={12} className="hidden shrink-0 text-ql-ink-muted sm:block" />

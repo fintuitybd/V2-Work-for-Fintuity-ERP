@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Download, FilterX, RefreshCcw } from 'lucide-react';
+import { Clock, Download, FilterX, List, RefreshCcw, ShieldCheck, Table2 } from 'lucide-react';
 import { localized, type Locale } from '../../core/i18n';
 import { formatCount } from '../../core/money';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -50,8 +50,8 @@ function SnapshotBlock({ label, value }: { label: string; value: Record<string, 
       <dl className="mt-1 space-y-1 text-[12px]">
         {pairs.map(([key, entry]) => (
           <div key={key} className="flex flex-wrap gap-x-2">
-            <dt className="font-mono text-ql-ink-muted">{key}:</dt>
-            <dd className="break-all font-mono text-ql-ink">{formatScalar(entry)}</dd>
+            <dt className="ql-num font-medium text-ql-ink-muted">{key}:</dt>
+            <dd className="break-all ql-num text-ql-ink">{formatScalar(entry)}</dd>
           </div>
         ))}
       </dl>
@@ -82,6 +82,7 @@ export default function AuditLogPage() {
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [viewMode, setViewMode] = useState<'TIMELINE' | 'TABLE'>('TIMELINE');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const limit = 50;
@@ -172,6 +173,7 @@ export default function AuditLogPage() {
   return (
     <div className="space-y-4">
       <PageHeader
+        eyebrow={L('Immutable Compliance Trail', 'অপরিবর্তনীয় সম্মতি ট্রেইল')}
         title={L('Append-only activity trail', 'সংযোজন-শুধু কার্যক্রমের ইতিহাস')}
         description={L(
           'Who did what, when, from where, why and what changed. Every workspace event is preserved permanently for review—covering identity, company setup, masters, documents, journals, payments, period close, approvals, and exports.',
@@ -223,21 +225,164 @@ export default function AuditLogPage() {
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" onClick={() => void load()} disabled={loading}>
-            <RefreshCcw size={13} aria-hidden="true" /> {L('Refresh', 'রিফ্রেশ')}
-          </button>
-          {hasFilters ? (
-            <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" onClick={clearFilters}>
-              <FilterX size={13} aria-hidden="true" /> {L('Clear filters', 'ফিল্টার মুছুন')}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" onClick={() => void load()} disabled={loading}>
+              <RefreshCcw size={13} aria-hidden="true" /> {L('Refresh', 'রিফ্রেশ')}
             </button>
-          ) : null}
-          <span className="ql-num text-[12px] text-ql-ink-muted">
-            {formattedTotal} {L('events', 'ঘটনা')}
-          </span>
+            {hasFilters ? (
+              <button type="button" className="ql-btn ql-btn-secondary min-h-9 text-[12px]" onClick={clearFilters}>
+                <FilterX size={13} aria-hidden="true" /> {L('Clear filters', 'ফিল্টার মুছুন')}
+              </button>
+            ) : null}
+            <span className="ql-badge ql-badge-neutral ql-num text-[12px]">
+              <ShieldCheck size={12} aria-hidden="true" /> {formattedTotal} {L('events', 'ঘটনা')}
+            </span>
+          </div>
+
+          <div className="ql-seg flex items-center p-0.5" role="group" aria-label={L('Audit layout view', 'অডিট লেআউট')}>
+            <button
+              type="button"
+              onClick={() => setViewMode('TIMELINE')}
+              aria-pressed={viewMode === 'TIMELINE'}
+              data-active={viewMode === 'TIMELINE'}
+              className="ql-seg-item inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-semibold"
+            >
+              <List size={13} aria-hidden="true" />
+              {L('Ledger Timeline', 'লেজার টাইমলাইন')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('TABLE')}
+              aria-pressed={viewMode === 'TABLE'}
+              data-active={viewMode === 'TABLE'}
+              className="ql-seg-item inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-semibold"
+            >
+              <Table2 size={13} aria-hidden="true" />
+              {L('Compact Table', 'টেবিল ভিউ')}
+            </button>
+          </div>
         </div>
       </section>
 
+      {viewMode === 'TIMELINE' ? (
+        <section className="ql-card p-5 sm:p-6">
+          {loading && entries.length === 0 ? (
+            <div className="space-y-3" role="status" aria-label={L('Loading audit events', 'অডিট তথ্য লোড হচ্ছে')}>
+              <div className="ql-skeleton h-20 w-full" />
+              <div className="ql-skeleton h-20 w-full" />
+              <div className="ql-skeleton h-20 w-full" />
+            </div>
+          ) : entries.length === 0 ? (
+            <p className="py-10 text-center text-[13px] text-ql-ink-muted">
+              {L('No audit event matches these filters.', 'এই ফিল্টারে কোনো অডিট ঘটনা নেই।')}
+            </p>
+          ) : (
+            <div className="relative pl-6">
+              <div className="absolute bottom-2 left-2.5 top-2 w-px bg-ql-border" aria-hidden="true" />
+              <ol className="space-y-3.5">
+                {entries.map((event) => {
+                  const hasDiff = Boolean(
+                    (event.before && Object.keys(event.before).length > 0) ||
+                      (event.after && Object.keys(event.after).length > 0),
+                  );
+                  const actionLower = event.action.toLowerCase();
+                  const dotTone = /reject|void|delete|fail|lock|reopen/.test(actionLower)
+                    ? 'bg-ql-danger'
+                    : /approve|post|verify|submit|filed/.test(actionLower)
+                      ? 'bg-ql-accent'
+                      : 'bg-ql-brand';
+                  const badgeTone = /reject|void|delete|fail/.test(actionLower)
+                    ? 'ql-badge-danger'
+                    : /lock|reopen/.test(actionLower)
+                      ? 'ql-badge-warn'
+                      : /approve|post|verify|submit|filed/.test(actionLower)
+                        ? 'ql-badge-accent'
+                        : 'ql-badge-brand';
+
+                  return (
+                    <li key={event.id} className="relative">
+                      <span
+                        className={`absolute -left-[19px] top-4 h-2.5 w-2.5 rounded-full ring-4 ring-ql-surface ${dotTone}`}
+                        aria-hidden="true"
+                      />
+                      <div className="rounded-ql border border-ql-border bg-ql-surface-muted/45 p-4 transition-colors hover:border-ql-border-strong">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`ql-badge ${badgeTone} text-[12px]`}>
+                              {humanizeEnumLabel(event.action.replaceAll('.', '_'), locale)}
+                            </span>
+                            <span className="ql-num text-[12px] font-medium text-ql-ink-muted">{event.action}</span>
+                            <span className="ql-badge ql-badge-neutral text-[12px]">
+                              {humanizeEnumLabel(event.entityType, locale)}
+                              {event.entityId ? ` · ${event.entityId.slice(0, 12)}` : ''}
+                            </span>
+                          </div>
+                          <span className="inline-flex items-center gap-1.5 ql-num text-[12px] text-ql-ink-muted">
+                            <Clock size={12} aria-hidden="true" />
+                            {formatInstant(event.createdAt, locale)}
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[12.5px]">
+                          <div>
+                            <span className="font-semibold text-ql-ink">{event.actorName ?? L('System', 'সিস্টেম')}</span>
+                            {event.actorUserId ? (
+                              <span className="ql-num ml-1.5 text-[12px] text-ql-ink-subtle">#{event.actorUserId.slice(0, 8)}</span>
+                            ) : null}
+                            {event.reason ? (
+                              <span className="ml-2 text-ql-ink-muted">— {event.reason}</span>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[12px] text-ql-ink-subtle">
+                            {event.ip ? <span className="ql-num">IP {event.ip}</span> : null}
+                          </div>
+                        </div>
+
+                        {hasDiff ? (
+                          <details className="mt-2.5 border-t border-ql-border/70 pt-2">
+                            <summary className="cursor-pointer text-[12px] font-semibold text-ql-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus">
+                              {L('Inspect before / after snapshot', 'পূর্ববর্তী ও পরবর্তী পরিবর্তন দেখুন')}
+                            </summary>
+                            <div className="mt-2 grid gap-2 md:grid-cols-2">
+                              <SnapshotBlock label={L('Before', 'আগে')} value={event.before} />
+                              <SnapshotBlock label={L('After', 'পরে')} value={event.after} />
+                            </div>
+                          </details>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-ql-border pt-3">
+            <span className="ql-num text-[12px] text-ql-ink-muted">
+              {L('Page', 'পৃষ্ঠা')} {formattedPage} / {formattedPages}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary min-h-9 text-[12px]"
+                disabled={offset === 0}
+                onClick={() => setOffset(Math.max(offset - limit, 0))}
+              >
+                {L('Previous', 'আগের')}
+              </button>
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary min-h-9 text-[12px]"
+                disabled={offset + limit >= total}
+                onClick={() => setOffset(offset + limit)}
+              >
+                {L('Next', 'পরের')}
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
       <DataTableContainer
         className="shadow-card"
         footer={
@@ -307,19 +452,19 @@ export default function AuditLogPage() {
                       </td>
                       <td className="text-[12px]">
                         <p className="font-semibold text-ql-ink">{event.actorName ?? '—'}</p>
-                        <p className="font-mono text-[12px] text-ql-ink-subtle">{event.actorUserId?.slice(0, 8) ?? '—'}</p>
+                        <p className="ql-num text-[12px] text-ql-ink-subtle">{event.actorUserId?.slice(0, 8) ?? '—'}</p>
                       </td>
                       <td className="text-[12px]">
                         <p className="font-semibold text-ql-ink">{humanizeEnumLabel(event.action.replaceAll('.', '_'), locale)}</p>
-                        <p className="font-mono text-[12px] text-ql-ink-subtle">{event.action}</p>
+                        <p className="ql-num text-[12px] text-ql-ink-subtle">{event.action}</p>
                       </td>
                       <td className="text-[12px]">
                         <p className="text-ql-ink">{humanizeEnumLabel(event.entityType, locale)}</p>
-                        <p className="font-mono text-[12px] text-ql-ink-subtle">{event.entityId ?? '—'}</p>
+                        <p className="ql-num text-[12px] text-ql-ink-subtle">{event.entityId ?? '—'}</p>
                       </td>
                       <td className="max-w-[240px] text-[12px] text-ql-ink-muted">{event.reason ?? '—'}</td>
                       <td className="max-w-[200px] text-[12px] text-ql-ink-muted">
-                        <p className="font-mono">{event.ip ?? '—'}</p>
+                        <p className="ql-num">{event.ip ?? '—'}</p>
                         {event.userAgent ? <p className="mt-0.5 break-words text-ql-ink-subtle">{event.userAgent}</p> : null}
                       </td>
                       <td className="max-w-[320px] text-[12px] text-ql-ink-muted">
@@ -345,6 +490,7 @@ export default function AuditLogPage() {
           </table>
         )}
       </DataTableContainer>
+      )}
     </div>
   );
 }

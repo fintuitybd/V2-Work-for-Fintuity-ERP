@@ -148,7 +148,7 @@ export function OpeningBalancesPanel({
 
       {error ? <ErrorBanner message={error} /> : null}
       {loading && batches.length === 0 ? (
-        <div className="ql-card p-5 space-y-3" role="status" aria-label={L('Loading opening balances', 'উদ্বোধনী ব্যালেন্স লোড হচ্ছে')}>
+        <div className="ql-apple-card p-5 space-y-3" role="status" aria-label={L('Loading opening balances', 'উদ্বোধনী ব্যালেন্স লোড হচ্ছে')}>
           <div className="ql-skeleton h-6 w-64" />
           <div className="ql-skeleton h-24 w-full" />
         </div>
@@ -173,8 +173,8 @@ export function OpeningBalancesPanel({
                     <span className={`ql-badge ${OPENING_STATUS_TONE[batch.status] ?? 'ql-badge-neutral'}`}>
                       {humanizeEnumLabel(batch.status, locale)}
                     </span>
-                    <span className="font-mono text-[12px] text-ql-ink-muted">{batch.periodCode}</span>
-                    <span className="text-[13px] text-ql-ink">{formatDate(batch.batchDate, locale)}</span>
+                    <span className="ql-num text-[12px] font-medium text-ql-ink-muted">{batch.periodCode}</span>
+                    <span className="ql-num text-[13px] text-ql-ink">{formatDate(batch.batchDate, locale)}</span>
                   </div>
                   <p className="mt-1.5 text-[13px] text-ql-ink-muted">
                     {L('Debit', 'ডেবিট')}: <strong className="ql-num text-ql-ink">{batch.totalDebitBdt}</strong> ·{' '}
@@ -236,7 +236,7 @@ export function OpeningBalancesPanel({
                 {batch.lines.map((line) => (
                   <tr key={line.id}>
                     <td>
-                      <span className="font-mono text-ql-ink-muted">{line.accountCode}</span> {line.accountName}
+                      <span className="ql-num font-medium text-ql-ink-muted">{line.accountCode}</span> {line.accountName}
                     </td>
                     <td className="text-ql-ink-muted">
                       {humanizeEnumLabel(line.scheduleType, locale)}{line.schedule.name ? ` · ${line.schedule.name}` : ''}

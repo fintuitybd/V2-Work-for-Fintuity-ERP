@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRightLeft, CheckCircle2, Plus, WalletCards } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, FileText, Plus, WalletCards } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { DataTableContainer } from '../../components/ui/DataTable';
-import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { formatPoishaBdt, humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { purchaseApi, type OpenBill, type SupplierAdvance } from '../../purchases/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
 import type { PurchaseRefs } from './purchasesRefs';
+import { TERRA_THEAD_ROW_CLASS, capsTrackingClass, formatDate, thLabelClass } from './purchasesUi';
 
 export function SupplierAdvancesPanel({
   companyId,
@@ -140,31 +141,46 @@ export function SupplierAdvancesPanel({
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <div className="ql-stat-card">
-          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Open supplier advances', 'চলমান সরবরাহকারী অগ্রিম')}</p>
-          <p className="ql-num mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">
+        <article className="ql-apple-card p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>{L('Open supplier advances', 'চলমান সরবরাহকারী অগ্রিম')}</p>
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[7px] bg-ql-brand-soft text-ql-brand">
+              <WalletCards size={15} strokeWidth={1.85} aria-hidden="true" />
+            </span>
+          </div>
+          <p className="ql-num mt-2 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-ink">
             {advances.filter((a) => a.status === 'OPEN').length}
           </p>
-          <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L('Available for bill knock-off', 'বিলের বিপরীতে সমন্বয়যোগ্য')}
           </p>
-        </div>
-        <div className="ql-stat-card">
-          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Unapplied advance asset (1140)', 'অসমন্বিত অগ্রিম ব্যালেন্স')}</p>
-          <p className="ql-num mt-1.5 text-[24px] font-bold tracking-tight text-ql-brand">
-            ৳ {(Number(totalUnappliedPoisha) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2 })}
+        </article>
+        <article className="ql-apple-card p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>{L('Unapplied advance asset (1140)', 'অসমন্বিত অগ্রিম ব্যালেন্স')}</p>
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[7px] bg-ql-accent-soft text-ql-accent">
+              <CheckCircle2 size={15} strokeWidth={1.85} aria-hidden="true" />
+            </span>
+          </div>
+          <p className="ql-num mt-2 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-brand">
+            {formatPoishaBdt(totalUnappliedPoisha, locale)}
           </p>
-          <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L('Prepaid vendor balances awaiting invoice', 'সরবরাহকারী বিলের অপেক্ষায় অগ্রিম প্রদান')}
           </p>
-        </div>
-        <div className="ql-stat-card">
-          <p className="text-[12px] font-medium text-ql-ink-muted">{L('Eligible open bills', 'বকেয়া সরবরাহকারী বিল')}</p>
-          <p className="ql-num mt-1.5 text-[24px] font-bold tracking-tight text-ql-ink">{openBills.length}</p>
-          <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+        </article>
+        <article className="ql-apple-card p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>{L('Eligible open bills', 'বকেয়া সরবরাহকারী বিল')}</p>
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[7px] bg-ql-sand text-ql-sand-ink">
+              <FileText size={15} strokeWidth={1.85} aria-hidden="true" />
+            </span>
+          </div>
+          <p className="ql-num mt-2 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-ink">{openBills.length}</p>
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L('Posted bills ready for advance settlement', 'অগ্রিম সমন্বয়ের জন্য প্রস্তুত পোস্টকৃত বিল')}
           </p>
-        </div>
+        </article>
       </div>
 
       <section className="ql-card p-4 sm:p-6">
@@ -203,7 +219,7 @@ export function SupplierAdvancesPanel({
               {L('Disburse advance payment to supplier', 'সরবরাহকারীকে অগ্রিম প্রদান করুন')}
             </h3>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Advance date', 'অগ্রিমের তারিখ')} *
                 <input
                   type="date"
@@ -213,7 +229,7 @@ export function SupplierAdvancesPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Supplier', 'সরবরাহকারী')} *
                 <select
                   required
@@ -229,7 +245,7 @@ export function SupplierAdvancesPanel({
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Bank / Cash / MFS account', 'ব্যাংক / নগদ হিসাব')} *
                 <select
                   required
@@ -245,7 +261,7 @@ export function SupplierAdvancesPanel({
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Gross advance amount (BDT)', 'মোট অগ্রিম পরিমাণ (টাকা)')} *
                 <input
                   type="number"
@@ -258,7 +274,7 @@ export function SupplierAdvancesPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('TDS deducted at source (BDT, optional)', 'উৎসে কর কর্তন (ঐচ্ছিক, টাকা)')}
                 <input
                   type="number"
@@ -270,7 +286,7 @@ export function SupplierAdvancesPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Advance GL asset account (default 1140)', 'অগ্রিম সম্পদ হিসাব (ডিফল্ট ১১৪০)')}
                 <select
                   value={advanceAccountId}
@@ -285,7 +301,7 @@ export function SupplierAdvancesPanel({
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Cheque / EFTN / MFS reference', 'চেক / রেফারেন্স নম্বর')}
                 <input
                   type="text"
@@ -295,7 +311,7 @@ export function SupplierAdvancesPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft sm:col-span-2">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted sm:col-span-2">
                 {L('Narration / purpose of advance', 'অগ্রিম প্রদানের বিবরণ')} *
                 <input
                   type="text"
@@ -326,14 +342,14 @@ export function SupplierAdvancesPanel({
           <form onSubmit={handleApplyKnockOff} className="mt-5 rounded-xl border border-ql-brand/30 bg-ql-brand-soft/30 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[15px] font-bold text-ql-ink">
-                {L('Knock off advance', 'অগ্রিম সমন্বয় করুন')}: <span className="font-mono text-ql-brand">{knockOffAdvance.advanceNumber}</span> ({knockOffAdvance.partyNameEn})
+                {L('Knock off advance', 'অগ্রিম সমন্বয় করুন')}: <span className="ql-num text-ql-brand">{knockOffAdvance.advanceNumber}</span> ({knockOffAdvance.partyNameEn})
               </h3>
               <span className="ql-badge ql-badge-brand ql-num">
                 {L('Unapplied', 'অসমন্বিত')}: ৳ {knockOffAdvance.unappliedBdt}
               </span>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Select open supplier bill', 'বকেয়া বিল নির্বাচন করুন')} *
                 <select
                   required
@@ -360,7 +376,7 @@ export function SupplierAdvancesPanel({
                   ))}
                 </select>
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Knock-off date', 'সমন্বয়ের তারিখ')} *
                 <input
                   type="date"
@@ -370,7 +386,7 @@ export function SupplierAdvancesPanel({
                   className={`${INPUT_CLASS} mt-1`}
                 />
               </label>
-              <label className="block text-[12px] font-semibold text-ql-ink-soft">
+              <label className="block text-[12px] font-semibold text-ql-ink-muted">
                 {L('Knock-off amount (BDT)', 'সমন্বয়ের পরিমাণ (টাকা)')} *
                 <input
                   type="number"
@@ -411,17 +427,17 @@ export function SupplierAdvancesPanel({
               <table className="ql-table w-full min-w-[920px] text-[13px]">
                 <caption className="sr-only">{L('Supplier advances ledger', 'সরবরাহকারী অগ্রিম খতিয়ান')}</caption>
                 <thead>
-                  <tr>
-                    <th scope="col" className="text-left">{L('Advance #', 'অগ্রিম নম্বর')}</th>
-                    <th scope="col" className="text-left">{L('Date', 'তারিখ')}</th>
-                    <th scope="col" className="text-left">{L('Supplier', 'সরবরাহকারী')}</th>
-                    <th scope="col" className="text-left">{L('Bank / Ref', 'ব্যাংক / রেফারেন্স')}</th>
-                    <th scope="col" className="text-right">{L('Gross Advance', 'মোট অগ্রিম')}</th>
-                    <th scope="col" className="text-right">{L('TDS Withheld', 'উৎসে কর')}</th>
-                    <th scope="col" className="text-right">{L('Applied', 'সমন্বিত')}</th>
-                    <th scope="col" className="text-right">{L('Unapplied', 'অসমন্বিত')}</th>
-                    <th scope="col" className="text-left">{L('Status', 'স্ট্যাটাস')}</th>
-                    <th scope="col" className="text-right">{L('Action', 'কার্যক্রম')}</th>
+                  <tr className={TERRA_THEAD_ROW_CLASS}>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Advance #', 'অগ্রিম নম্বর')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Date', 'তারিখ')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Supplier', 'সরবরাহকারী')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Bank / Ref', 'ব্যাংক / রেফারেন্স')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('Gross Advance', 'মোট অগ্রিম')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('TDS Withheld', 'উৎসে কর')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('Applied', 'সমন্বিত')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('Unapplied', 'অসমন্বিত')}</th>
+                    <th scope="col" className={thLabelClass(locale)}>{L('Status', 'স্ট্যাটাস')}</th>
+                    <th scope="col" className={thLabelClass(locale, 'right')}>{L('Action', 'কার্যক্রম')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -433,33 +449,38 @@ export function SupplierAdvancesPanel({
                     </tr>
                   ) : (
                     advances.map((adv) => (
-                      <tr key={adv.id}>
+                      <tr key={adv.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
                         <td>
-                          <div className="font-mono font-bold text-ql-brand">{adv.advanceNumber}</div>
+                          <div className="ql-num font-semibold text-ql-brand">{adv.advanceNumber}</div>
                           <div className="max-w-[200px] truncate text-[12px] text-ql-ink-muted">{adv.narrationEn}</div>
                         </td>
-                        <td>{adv.advanceDate}</td>
+                        <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(adv.advanceDate)}</td>
                         <td>
-                          <div className="font-semibold text-ql-ink">{adv.partyNameEn}</div>
-                          <div className="font-mono text-[12px] text-ql-ink-muted">{adv.partyCode}</div>
+                          <div className="font-medium text-ql-ink">{adv.partyNameEn}</div>
+                          <div className="ql-num text-[12px] text-ql-ink-muted">{adv.partyCode}</div>
                         </td>
                         <td>
                           <div className="font-medium text-ql-ink">{adv.bankAccountName}</div>
-                          {adv.reference ? <div className="font-mono text-[12px] text-ql-ink-muted">{adv.reference}</div> : null}
+                          {adv.reference ? <div className="ql-num text-[12px] text-ql-ink-muted">{adv.reference}</div> : null}
                         </td>
                         <td className="ql-num text-right font-semibold">৳ {adv.grossAmountBdt}</td>
                         <td className="ql-num text-right text-ql-ink-muted">৳ {adv.tdsBdt}</td>
-                        <td className="ql-num text-right text-ql-success">৳ {adv.allocatedBdt}</td>
+                        <td className="ql-num text-right text-ql-accent">৳ {adv.allocatedBdt}</td>
                         <td className="ql-num text-right font-bold text-ql-ink">৳ {adv.unappliedBdt}</td>
                         <td>
                           {adv.status === 'OPEN' ? (
-                            <span className="ql-badge ql-badge-warning">{L('Open', 'চলমান')}</span>
+                            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ql-warning/25 bg-ql-warning-soft px-2.5 py-0.5 text-[12px] font-semibold leading-4 text-ql-warning">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ql-warning" aria-hidden="true" />
+                              {L('Open', 'চলমান')}
+                            </span>
                           ) : adv.status === 'FULLY_APPLIED' ? (
-                            <span className="ql-badge ql-badge-success">
+                            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ql-accent/25 bg-ql-accent-soft px-2.5 py-0.5 text-[12px] font-semibold leading-4 text-ql-accent">
                               <CheckCircle2 size={12} aria-hidden="true" /> {L('Fully Applied', 'পূর্ণ সমন্বিত')}
                             </span>
                           ) : (
-                            <span className="ql-badge ql-badge-neutral">{humanizeEnumLabel(adv.status, locale)}</span>
+                            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ql-border-strong/60 bg-ql-surface-muted px-2.5 py-0.5 text-[12px] font-semibold leading-4 text-ql-ink-muted">
+                              {humanizeEnumLabel(adv.status, locale)}
+                            </span>
                           )}
                         </td>
                         <td className="text-right">
@@ -471,7 +492,7 @@ export function SupplierAdvancesPanel({
                                 setKnockOffDocId('');
                                 setKnockOffAmountBdt(adv.unappliedBdt);
                               }}
-                              className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                              className="ql-btn ql-btn-secondary min-h-9 px-3 text-[12px]"
                             >
                               <ArrowRightLeft size={12} /> {L('Knock off bill', 'বিলে সমন্বয়')}
                             </button>

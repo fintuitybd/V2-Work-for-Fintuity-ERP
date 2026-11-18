@@ -136,15 +136,16 @@ export function NbrTaxScheduleSection({
   }, [data, filterKind]);
 
   return (
-    <section className="ql-card p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <section className="ql-card p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-ql-border pb-4">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[19px] font-semibold tracking-[-0.025em] text-ql-ink">
-              {L('Live NBR Tax & VAT Rate Schedule', 'সক্রিয় এনবিআর কর ও ভ্যাট হারের তালিকা')}
-            </h3>
+            <span className="ql-terra-diamond" aria-hidden="true" />
+            <span className="ql-terra-eyebrow">
+              {L('Statutory Tax Schedule', 'বিধিবদ্ধ কর তফসিল')}
+            </span>
             {data ? (
-              <span className="ql-badge ql-badge-brand text-[12px]">
+              <span className="ql-badge ql-badge-accent text-[12px]">
                 <CheckCircle2 size={12} aria-hidden="true" />
                 {data.feedStatus === 'LIVE_FEED'
                   ? L('Live NBR feed', 'লাইভ এনবিআর ফিড')
@@ -154,6 +155,9 @@ export function NbrTaxScheduleSection({
               </span>
             ) : null}
           </div>
+          <h3 className="mt-1 text-[19px] font-semibold tracking-[-0.025em] text-ql-ink">
+            {L('Live NBR Tax & VAT Rate Schedule', 'সক্রিয় এনবিআর কর ও ভ্যাট হারের তালিকা')}
+          </h3>
           <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-muted">
             {L(
               'Import the latest NBR VAT, VDS, and Income Tax Act 2023 TDS rates in one click—no manual entry or form gates required. Statutory GL accounts are linked automatically.',
@@ -226,7 +230,7 @@ export function NbrTaxScheduleSection({
             </button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-[12.5px] font-semibold text-ql-ink-soft">
+            <label className="block text-[12.5px] font-semibold text-ql-ink-muted">
               {L('SRO / Source reference', 'এসআরও / উৎস রেফারেন্স')}
               <input
                 className="ql-input mt-1 min-h-10 text-[13px]"
@@ -236,7 +240,7 @@ export function NbrTaxScheduleSection({
               />
             </label>
           </div>
-          <label className="block text-[12.5px] font-semibold text-ql-ink-soft">
+          <label className="block text-[12.5px] font-semibold text-ql-ink-muted">
             {L('CSV or pasted rows (header: kind,code,rate_percent,citation,status)', 'CSV বা পেস্ট করা সারি (kind,code,rate_percent,citation,status)')}
             <textarea
               rows={4}
@@ -274,24 +278,31 @@ export function NbrTaxScheduleSection({
         </div>
       ) : data ? (
         <>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['ALL', 'VAT', 'VDS', 'TDS'] as const).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => setFilterKind(kind)}
-                  className={`rounded-full px-3 py-1 text-[12px] font-semibold transition ${
-                    filterKind === kind
-                      ? 'bg-ql-brand text-ql-brand-ink'
-                      : 'border border-ql-border bg-ql-surface text-ql-ink-muted hover:text-ql-ink'
-                  }`}
-                >
-                  {kind === 'ALL'
-                    ? L(`All (${formatCount(data.rates.length, numeralScript)})`, `সব (${formatCount(data.rates.length, numeralScript)})`)
-                    : kind}
-                </button>
-              ))}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={L('Filter rates by tax kind', 'কর ধরন অনুযায়ী ফিল্টার')}>
+              {(['ALL', 'VAT', 'VDS', 'TDS'] as const).map((kind) => {
+                const count =
+                  kind === 'ALL'
+                    ? data.rates.length
+                    : data.rates.filter((r) => r.kind === kind).length;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => setFilterKind(kind)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold transition ${
+                      filterKind === kind
+                        ? 'bg-ql-brand text-ql-brand-ink shadow-sm'
+                        : 'border border-ql-border bg-ql-surface text-ql-ink-muted hover:border-ql-border-strong hover:text-ql-ink'
+                    }`}
+                  >
+                    <span>{kind === 'ALL' ? L('All', 'সব') : kind}</span>
+                    <span className={`ql-num text-[12px] ${filterKind === kind ? 'opacity-85' : 'text-ql-ink-subtle'}`}>
+                      {formatCount(count, numeralScript)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             <div className="flex flex-wrap items-center gap-3 text-ql-ink-muted">
               <span>{L('Effective', 'কার্যকর')}: <strong className="text-ql-ink">{data.effectiveFrom}</strong></span>
@@ -363,10 +374,10 @@ export function NbrTaxScheduleSection({
                           ? `${(rate.noTinRateBps / 100).toFixed(2).replace(/\.00$/, '')}%`
                           : '—'}
                       </td>
-                      <td className="ql-sheet-cell-pad ql-num text-[12.5px] text-ql-ink-soft">
+                      <td className="ql-sheet-cell-pad ql-num text-[12.5px] text-ql-ink-muted">
                         {rate.economicCode}
                       </td>
-                      <td className="ql-sheet-cell-pad text-[12.5px] text-ql-ink-soft">
+                      <td className="ql-sheet-cell-pad text-[12.5px] text-ql-ink-muted">
                         {rate.citation ?? '—'}
                       </td>
                       <td className="ql-sheet-cell-pad">

@@ -51,7 +51,7 @@ function TreasurySection({
   children: ReactNode;
 }) {
   return (
-    <section className="ql-card p-4 sm:p-5">
+    <section className="ql-apple-card p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[19px] font-semibold tracking-[-0.02em] text-ql-ink">{title}</h2>
@@ -503,8 +503,72 @@ function PendingChallansPanel({
     return <Notice message={L('You do not have permission to view the treasury liability register.', 'ট্রেজারি দায় রেজিস্টার দেখার অনুমতি আপনার নেই।')} tone="warning" />;
   }
 
+  let pendingTotalPoisha = 0n;
+  let pendingRowCount = 0;
+  let depositedTotalPoisha = 0n;
+  for (const item of entries) {
+    const amt = BigInt(item.amountPoisha);
+    if (item.status === 'PENDING') {
+      pendingTotalPoisha += amt;
+      pendingRowCount += 1;
+    } else if (item.status === 'DEPOSITED') {
+      depositedTotalPoisha += amt;
+    }
+  }
+
   return (
     <div className="space-y-4">
+      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Pending Treasury Tax', 'অপেক্ষমাণ ট্রেজারি কর')}</p>
+              <p className="ql-num mt-1.5 text-[21px] font-semibold tracking-tight text-ql-warning">{money(pendingTotalPoisha)}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-warning-soft text-ql-warning" aria-hidden="true">
+              <FileClock size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">{L(`${pendingRowCount} unsettled withholding item(s)`, `${pendingRowCount}টি অজমাকৃত উৎসে কর আইটেম`)}</p>
+        </article>
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Selected for TR-6', 'টিআর-৬ এর জন্য নির্বাচিত')}</p>
+              <p className="ql-num mt-1.5 text-[21px] font-semibold tracking-tight text-ql-accent">{money(total)}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <Landmark size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">{L(`${selected.length} item(s) batched`, `${selected.length}টি আইটেম বাছাইকৃত`)}</p>
+        </article>
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Deposited in view', 'জমাকৃত পরিমাণ')}</p>
+              <p className="ql-num mt-1.5 text-[21px] font-semibold tracking-tight text-ql-success">{money(depositedTotalPoisha)}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <CheckCircle2 size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">{L('Cleared against posted challans', 'পোস্টকৃত চালানে নিষ্পত্তি')}</p>
+        </article>
+        <article className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-ql-ink-muted">{L('Register records', 'মোট রেকর্ড')}</p>
+              <p className="ql-num mt-1.5 text-[21px] font-semibold tracking-tight text-ql-ink">{entries.length}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+              <Banknote size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-ql-ink-muted">{L('Filtered VDS / TDS / RC rows', 'ফিল্টারকৃত ভিডিএস / টিডিএস সারি')}</p>
+        </article>
+      </div>
+
       <TreasurySection
         title={L('Pending withholding liabilities', 'অপেক্ষমাণ উৎসে কর দায়')}
         subtitle={L('From posted supplier payments and reverse-charge bills', 'পোস্টকৃত সরবরাহকারী পরিশোধ ও রিভার্স-চার্জ বিল থেকে')}
@@ -594,18 +658,18 @@ function PendingChallansPanel({
                         <td className="text-ql-ink-muted">{entry.taxPeriod}</td>
                         <td className="text-ql-ink">
                           {entry.partyNameEn}
-                          <span className="block font-mono text-[12px] text-ql-ink-muted">{entry.partyCode}</span>
+                          <span className="block ql-num text-[12px] text-ql-ink-muted">{entry.partyCode}</span>
                         </td>
                         <td className="text-ql-ink-muted">
-                          <span className="font-mono">{entry.paymentNumber ?? entry.billNo ?? '—'}</span>
-                          {entry.supplierInvoiceNo ? <span className="block font-mono text-[12px] text-ql-ink-muted">{entry.supplierInvoiceNo}</span> : null}
+                          <span className="ql-num">{entry.paymentNumber ?? entry.billNo ?? '—'}</span>
+                          {entry.supplierInvoiceNo ? <span className="block ql-num text-[12px] text-ql-ink-muted">{entry.supplierInvoiceNo}</span> : null}
                         </td>
                         <td className="ql-num text-right">{money(BigInt(entry.basePoisha || '0'), { symbol: false })}</td>
                         <td className="ql-num text-right">{ratePercent(entry.rateBps)}</td>
                         <td className="ql-num text-right font-semibold">{money(BigInt(entry.amountPoisha || '0'), { symbol: false })}</td>
                         <td>
                           <input
-                            className="ql-input min-h-9 w-[150px] font-mono text-[13px]"
+                            className="ql-input min-h-9 w-[150px] ql-num text-[13px]"
                             value={codes[entry.id] ?? ''}
                             maxLength={32}
                             disabled={!selectable || !canPost}
@@ -925,43 +989,71 @@ function ChallanSummaryPanel({
   return (
     <div className="space-y-4">
       <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="ql-card ql-card-pad">
-          <p className="text-[12px] font-medium text-ql-ink-muted">
-            {L('Taxable Base', 'করযোগ্য ভিত্তি')}
-          </p>
-          <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-ink">{money(kpis.totalBase)}</p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-medium text-ql-ink-muted">
+                {L('Taxable Base', 'করযোগ্য ভিত্তি')}
+              </p>
+              <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-ink">{money(kpis.totalBase)}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-brand-soft text-ql-brand" aria-hidden="true">
+              <Banknote size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L(`${kpis.itemCount} withholding entries`, `${kpis.itemCount}টি উৎসে কর এন্ট্রি`)}
           </p>
         </div>
-        <div className="ql-card ql-card-pad">
-          <p className="text-[12px] font-medium text-ql-ink-muted">
-            {L('Total Tax Withheld', 'মোট কর্তিত কর')}
-          </p>
-          <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-ink">{money(kpis.totalTax)}</p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-medium text-ql-ink-muted">
+                {L('Total Tax Withheld', 'মোট কর্তিত কর')}
+              </p>
+              <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-ink">{money(kpis.totalTax)}</p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <Landmark size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L(`${kpis.econCount} Economic Codes active`, `${kpis.econCount}টি সক্রিয় অর্থনৈতিক কোড`)}
           </p>
         </div>
-        <div className="ql-card ql-card-pad">
-          <p className="text-[12px] font-medium text-ql-warning">
-            {L('Pending Deposit', 'জমার অপেক্ষায়')}
-          </p>
-          <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-warning">
-            {money(kpis.pendingTax)}
-          </p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-medium text-ql-warning">
+                {L('Pending Deposit', 'জমার অপেক্ষায়')}
+              </p>
+              <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-warning">
+                {money(kpis.pendingTax)}
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-warning-soft text-ql-warning" aria-hidden="true">
+              <FileClock size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L('Ready for A-Challan / TR-6 batching', 'এ-চালান / টিআর-৬ ব্যাচিংয়ের জন্য প্রস্তুত')}
           </p>
         </div>
-        <div className="ql-card ql-card-pad">
-          <p className="text-[12px] font-medium text-ql-success">
-            {L('Deposited via Challans', 'চালানের মাধ্যমে জমাকৃত')}
-          </p>
-          <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-success">
-            {money(kpis.depositedTax)}
-          </p>
-          <p className="mt-1 text-[12px] text-ql-ink-muted">
+        <div className="ql-apple-card ql-card-pad">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-medium text-ql-success">
+                {L('Deposited via Challans', 'চালানের মাধ্যমে জমাকৃত')}
+              </p>
+              <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-success">
+                {money(kpis.depositedTax)}
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ql-control bg-ql-accent-soft text-ql-accent" aria-hidden="true">
+              <CheckCircle2 size={17} />
+            </span>
+          </div>
+          <p className="mt-2 text-[12px] text-ql-ink-muted">
             {L('Cleared to treasury accounts', 'ট্রেজারি হিসাবে জমাকৃত')}
           </p>
         </div>
@@ -1091,11 +1183,11 @@ function ChallanSummaryPanel({
                         {L(bucket.periodLabelEn, bucket.periodLabelBn)}
                       </td>
                       <td className="text-ql-ink-muted">{taxLabel(bucket.taxType, locale)}</td>
-                      <td className="font-mono">
+                      <td className="ql-num">
                         {bucket.economicCode === 'UNASSIGNED' ? (
                           <span className="ql-badge ql-badge-warn">{L('Code needed', 'কোড প্রয়োজন')}</span>
                         ) : (
-                          <span className="ql-badge ql-badge-neutral font-mono">{bucket.economicCode}</span>
+                          <span className="ql-badge ql-badge-neutral ql-num">{bucket.economicCode}</span>
                         )}
                       </td>
                       <td className="ql-num text-right">{bucket.count}</td>
@@ -1267,17 +1359,23 @@ function ChallansPanel({
                 </thead>
                 <tbody>
                   {entries.map((entry) => (
-                    <tr key={entry.id}>
-                      <td className="font-mono font-semibold text-ql-ink">{entry.challanNumber}</td>
-                      <td className="text-ql-ink-muted">{formatDate(entry.depositDate)}</td>
+                    <tr
+                      key={entry.id}
+                      onClick={() => setSelected(entry)}
+                      className={`cursor-pointer transition-colors ${
+                        selected?.id === entry.id ? 'bg-ql-accent-soft/30 ring-1 ring-inset ring-ql-accent/40' : ''
+                      }`}
+                    >
+                      <td className="ql-num font-semibold text-ql-ink">{entry.challanNumber}</td>
+                      <td className="ql-num text-ql-ink-muted">{formatDate(entry.depositDate)}</td>
                       <td className="text-ql-ink">
                         {entry.bankAccountName}
                         <span className="block text-[12px] text-ql-ink-muted">{entry.bankBranch}</span>
                       </td>
-                      <td className="font-mono text-ql-ink-muted">{entry.depositReference}</td>
+                      <td className="ql-num text-ql-ink-muted">{entry.depositReference}</td>
                       <td className="ql-num text-right font-semibold">{entry.totalBdt}</td>
                       <td className="ql-num text-right">{entry.items.length}</td>
-                      <td className="font-mono text-ql-ink-muted">{entry.journalNumber ?? '—'}</td>
+                      <td className="ql-num text-ql-ink-muted">{entry.journalNumber ?? '—'}</td>
                       <td>{statusChip(entry.status, locale)}</td>
                       <td className="text-right">
                         <button type="button" className="ql-btn ql-btn-ghost min-h-9 text-[12px]" onClick={() => setSelected(entry)}>
@@ -1302,7 +1400,7 @@ function ChallansPanel({
           <div className="grid gap-2 text-[13px] sm:grid-cols-4">
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Deposit reference', 'জমার রেফারেন্স')}</p>
-              <p className="mt-1 font-mono text-ql-ink">{selected.depositReference}</p>
+              <p className="ql-num mt-1 text-ql-ink">{selected.depositReference}</p>
             </div>
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Evidence', 'প্রমাণ')}</p>
@@ -1310,7 +1408,7 @@ function ChallansPanel({
             </div>
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Journal', 'জার্নাল')}</p>
-              <p className="mt-1 font-mono text-ql-ink">{selected.journalNumber ?? '—'}</p>
+              <p className="ql-num mt-1 text-ql-ink">{selected.journalNumber ?? '—'}</p>
             </div>
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Total', 'মোট')}</p>
@@ -1338,10 +1436,10 @@ function ChallansPanel({
                       <td className="font-semibold text-ql-ink">{taxLabel(item.taxType, locale)}</td>
                       <td className="text-ql-ink-muted">{item.taxPeriod}</td>
                       <td className="text-ql-ink">{item.partyNameEn}</td>
-                      <td className="font-mono text-ql-ink-muted">{item.paymentNumber ?? item.billNo ?? '—'}</td>
-                      <td className="font-mono text-ql-ink">{item.economicCode}</td>
+                      <td className="ql-num text-ql-ink-muted">{item.paymentNumber ?? item.billNo ?? '—'}</td>
+                      <td className="ql-num text-ql-ink">{item.economicCode}</td>
                       <td className="ql-num text-right font-semibold">{item.amountBdt}</td>
-                      <td className="font-mono text-ql-ink-muted">{item.certificateNumber ?? L('Not linked', 'সংযুক্ত নয়')}</td>
+                      <td className="ql-num text-ql-ink-muted">{item.certificateNumber ?? L('Not linked', 'সংযুক্ত নয়')}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1628,19 +1726,29 @@ function CertificatesPanel({
                 </thead>
                 <tbody>
                   {entries.map((entry) => (
-                    <tr key={entry.id}>
-                      <td className="font-mono font-semibold text-ql-ink">{entry.certificateNumber}</td>
+                    <tr
+                      key={entry.id}
+                      onClick={() => {
+                        setSelected(entry);
+                        setReason('');
+                        setEvidence('');
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        selected?.id === entry.id ? 'bg-ql-accent-soft/30 ring-1 ring-inset ring-ql-accent/40' : ''
+                      }`}
+                    >
+                      <td className="ql-num font-semibold text-ql-ink">{entry.certificateNumber}</td>
                       <td className="font-semibold text-ql-ink">{entry.certificateType}</td>
                       <td className="text-ql-ink-muted">{humanizeEnumLabel(entry.direction, locale)}</td>
                       <td className="text-ql-ink">
                         {entry.partyNameEn}
-                        <span className="block font-mono text-[12px] text-ql-ink-muted">{entry.partyCode}</span>
+                        <span className="block ql-num text-[12px] text-ql-ink-muted">{entry.partyCode}</span>
                       </td>
                       <td className="text-ql-ink-muted">
-                        <span className="font-mono">{entry.originalDocumentNo ?? entry.paymentNumber ?? '—'}</span>
-                        {entry.challanNumber ? <span className="block font-mono text-[12px] text-ql-ink-muted">{entry.challanNumber}</span> : null}
+                        <span className="ql-num">{entry.originalDocumentNo ?? entry.paymentNumber ?? '—'}</span>
+                        {entry.challanNumber ? <span className="block ql-num text-[12px] text-ql-ink-muted">{entry.challanNumber}</span> : null}
                       </td>
-                      <td className="text-ql-ink-muted">{formatDate(entry.certificateDate)}</td>
+                      <td className="ql-num text-ql-ink-muted">{formatDate(entry.certificateDate)}</td>
                       <td className="ql-num text-right">{money(BigInt(entry.basePoisha || '0'), { symbol: false })}</td>
                       <td className="ql-num text-right font-semibold">{money(BigInt(entry.taxPoisha || '0'), { symbol: false })}</td>
                       <td>
@@ -1680,11 +1788,11 @@ function CertificatesPanel({
           <div className="grid gap-2 text-[13px] sm:grid-cols-4">
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Source bill', 'উৎস বিল')}</p>
-              <p className="mt-1 font-mono text-ql-ink">{selected.originalDocumentNo ?? '—'}</p>
+              <p className="ql-num mt-1 text-ql-ink">{selected.originalDocumentNo ?? '—'}</p>
             </div>
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Payment', 'পরিশোধ')}</p>
-              <p className="mt-1 font-mono text-ql-ink">{selected.paymentNumber ?? '—'}</p>
+              <p className="ql-num mt-1 text-ql-ink">{selected.paymentNumber ?? '—'}</p>
             </div>
             <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2">
               <p className="text-[12px] text-ql-ink-muted">{L('Base', 'ভিত্তি')}</p>
@@ -1788,7 +1896,7 @@ function CertificatesPanel({
             <label className="block">
               <span className="mb-1 block font-semibold text-ql-ink-muted">{L('Certificate #', 'সনদ নম্বর')}</span>
               <input
-                className={`${INPUT_CLASS} font-mono`}
+                className={`${INPUT_CLASS} ql-num`}
                 placeholder="6.6/2026-27/00142"
                 value={customerCertNo}
                 onChange={(e) => setCustomerCertNo(e.target.value)}
@@ -1880,12 +1988,12 @@ function CertificatesPanel({
               <p className="text-[12px]">জাতীয় রাজস্ব বোর্ড</p>
               <h3 className="mt-2 text-[16px] font-bold">উৎসে কর কর্তন সনদপত্র</h3>
               <p className="text-[12px] text-neutral-700">[ বিধি ৪০ এর উপ-বিধি (১) এর দফা (চ) দ্রষ্টব্য ]</p>
-              <p className="mt-1 font-mono text-[14px] font-bold text-neutral-900">মূসক-৬.৬</p>
+              <p className="mt-1 ql-num text-[14px] font-bold text-neutral-900">মূসক-৬.৬</p>
             </div>
 
             <div className="flex flex-wrap justify-between gap-2 border-b border-neutral-300 pb-2 text-[12px]">
               <p>
-                সনদপত্র নম্বর (Certificate No): <strong className="font-mono">{selected.certificateNumber}</strong>
+                সনদপত্র নম্বর (Certificate No): <strong className="ql-num">{selected.certificateNumber}</strong>
               </p>
               <p>
                 ইস্যুর তারিখ (Issue Date): <strong>{selected.certificateDate}</strong>
@@ -1897,7 +2005,7 @@ function CertificatesPanel({
                 <p className="font-bold text-neutral-800">উৎসে কর কর্তনকারী কর্তৃপক্ষ (Deduction Authority):</p>
                 <p className="mt-1 font-semibold">{deductionCompanyName}</p>
                 <p className="text-neutral-700">
-                  বিআইএন (BIN): <span className="font-mono">{deductionCompanyBin}</span>
+                  বিআইএন (BIN): <span className="ql-num">{deductionCompanyBin}</span>
                 </p>
                 <p className="text-neutral-700">ঠিকানা: {deductionCompanyAddress}</p>
               </div>
@@ -1905,7 +2013,7 @@ function CertificatesPanel({
                 <p className="font-bold text-neutral-800">সরবরাহকারী / পক্ষ (Supplier / Party):</p>
                 <p className="mt-1 font-semibold">{selected.partyNameEn}</p>
                 <p className="text-neutral-700">
-                  কোড (Code): <span className="font-mono">{selected.partyCode}</span>
+                  কোড (Code): <span className="ql-num">{selected.partyCode}</span>
                 </p>
                 <p className="text-neutral-700">দিক (Direction): {humanizeEnumLabel(selected.direction, locale)}</p>
               </div>
@@ -1927,7 +2035,7 @@ function CertificatesPanel({
                 <tbody>
                   <tr>
                     <td className="border-r border-neutral-300 p-2 text-center">১</td>
-                    <td className="border-r border-neutral-300 p-2 font-mono">
+                    <td className="border-r border-neutral-300 p-2 ql-num">
                       {selected.originalDocumentNo ?? selected.paymentNumber ?? '—'}
                     </td>
                     <td className="border-r border-neutral-300 p-2">{selected.certificateDate}</td>
@@ -1937,7 +2045,7 @@ function CertificatesPanel({
                     <td className="ql-num border-r border-neutral-300 p-2 text-right font-bold text-black">
                       ৳{selected.taxBdt}
                     </td>
-                    <td className="p-2 font-mono text-[12px]">
+                    <td className="p-2 ql-num text-[12px]">
                       {selected.challanNumber ? (
                         <div>
                           <strong>{selected.challanNumber}</strong>

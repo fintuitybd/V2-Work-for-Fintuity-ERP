@@ -74,9 +74,9 @@ export function JournalEvidenceModal({
 
       {journal ? (
         <div className="space-y-4">
-          <section className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3">
-            <p className="text-[12px] font-semibold text-ql-ink">{L('Source evidence', 'উৎস প্রমাণ')}</p>
-            <dl className="mt-2 grid gap-2 text-[12px] sm:grid-cols-2 xl:grid-cols-3">
+          <section className="rounded-ql border border-ql-border bg-ql-surface-muted/55 p-4">
+            <p className="ql-terra-eyebrow">{L('Source evidence', 'উৎস প্রমাণ')}</p>
+            <dl className="mt-2.5 grid gap-3 text-[12.5px] sm:grid-cols-2 xl:grid-cols-3">
               {[
                 [L('Evidence type', 'প্রমাণের ধরন'), humanizeEnumLabel(journal.sourceEvidence.kind, locale)],
                 [L('Reference', 'রেফারেন্স'), journal.sourceEvidence.reference ?? '—'],
@@ -89,30 +89,30 @@ export function JournalEvidenceModal({
                 [L('Source id', 'উৎস আইডি'), journal.sourceEvidence.id ?? '—'],
               ].map(([label, value]) => (
                 <div key={label}>
-                  <dt className="text-ql-ink-muted">{label}</dt>
-                  <dd className="mt-0.5 break-all font-medium text-ql-ink">{value}</dd>
+                  <dt className="text-[12px] text-ql-ink-muted">{label}</dt>
+                  <dd className="ql-num mt-0.5 break-all font-semibold text-ql-ink">{value}</dd>
                 </div>
               ))}
             </dl>
-            {journal.sourceEvidence.note ? <p className="mt-2 text-[12px] text-ql-ink-muted">{journal.sourceEvidence.note}</p> : null}
+            {journal.sourceEvidence.note ? <p className="mt-2.5 text-[12px] text-ql-ink-muted">{journal.sourceEvidence.note}</p> : null}
             {journal.reversalOfJournalId ? (
-              <p className="mt-2 rounded-lg border border-ql-warning/35 bg-ql-warning-soft p-2.5 text-[12px] text-ql-ink">
+              <p className="mt-2.5 rounded-lg border border-ql-warning/35 bg-ql-warning-soft p-2.5 text-[12px] text-ql-ink">
                 {L('This journal is a linked reversal of', 'এই জার্নালটি লিংকড রিভার্সাল')}{' '}
-                <span className="font-mono">{journal.originalJournalNumber ?? journal.reversalOfJournalId}</span>
+                <span className="ql-num font-semibold">{journal.originalJournalNumber ?? journal.reversalOfJournalId}</span>
                 {journal.reversalReason ? ` — ${journal.reversalReason}` : ''}
               </p>
             ) : null}
             {journal.reversedByJournalId ? (
-              <p className="mt-2 rounded-lg border border-ql-danger/35 bg-ql-danger-soft p-2.5 text-[12px] text-ql-ink">
+              <p className="mt-2.5 rounded-lg border border-ql-danger/35 bg-ql-danger-soft p-2.5 text-[12px] text-ql-ink">
                 {L('This journal was reversed by', 'এই জার্নালটি রিভার্স করা হয়েছে')}{' '}
-                <span className="font-mono">{journal.reversalJournalNumber ?? journal.reversedByJournalId}</span>
+                <span className="ql-num font-semibold">{journal.reversalJournalNumber ?? journal.reversedByJournalId}</span>
                 {journal.reversalReason ? ` — ${journal.reversalReason}` : ''}
               </p>
             ) : null}
           </section>
 
-          <section className="overflow-x-auto rounded-xl border border-ql-border">
-            <table className="ql-table w-full min-w-[720px] text-[12px]">
+          <section className="overflow-x-auto rounded-ql border border-ql-border bg-ql-surface">
+            <table className="ql-table w-full min-w-[720px] text-[12.5px]">
               <caption className="sr-only">{L('Journal lines', 'জার্নাল লাইন')}</caption>
               <thead>
                 <tr>
@@ -128,7 +128,7 @@ export function JournalEvidenceModal({
                   <tr key={line.id}>
                     <td className="ql-num">{line.lineNo}</td>
                     <td>
-                      <span className="font-mono text-ql-ink-muted">{line.accountCode}</span> {line.accountNameEn}
+                      <span className="ql-num text-ql-ink-muted">{line.accountCode}</span> {line.accountNameEn}
                     </td>
                     <td>{line.partyName ?? line.memo ?? '—'}</td>
                     <td className="ql-num text-right">{line.debitPoisha === '0' ? '—' : money(BigInt(line.debitPoisha))}</td>

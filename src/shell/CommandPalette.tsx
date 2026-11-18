@@ -443,7 +443,7 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
 
   return createPortal(
     <div className="fixed inset-0 z-[110] flex items-start justify-center p-3 pt-[8vh] sm:p-6 sm:pt-[12vh]">
-      <div className="absolute inset-0 bg-ql-ink/45" aria-hidden onMouseDown={onClose} />
+      <div className="absolute inset-0 bg-ql-ink/45 backdrop-blur-[2px] [.hc_&]:backdrop-blur-none" aria-hidden onMouseDown={onClose} />
       <div
         ref={panelRef}
         role="dialog"
@@ -474,7 +474,7 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
             aria-label={L('Close command palette', 'কমান্ড প্যালেট বন্ধ করুন')}
             className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 text-[12px] font-medium text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
           >
-            <span className="hidden font-mono text-[11px] sm:inline" aria-hidden="true">
+            <span className="hidden text-[12px] sm:inline" aria-hidden="true">
               Esc
             </span>
             <X size={15} aria-hidden="true" />

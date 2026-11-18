@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarClock, FilePlus2, FileText, Landmark, ReceiptText, ShieldCheck } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BadgeCheck,
+  CalendarClock,
+  Clock3,
+  FilePlus2,
+  FileText,
+  Landmark,
+  ReceiptText,
+  Scale,
+  ShieldCheck,
+} from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
@@ -17,8 +28,9 @@ import {
 } from '../../purchases/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
-import { StagePipelineBar, toBigIntSafe, type PipelineStageItem } from '../../components/ui/WorkstationVisuals';
+import { formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import type { PurchaseRefs } from './purchasesRefs';
+import { capsTrackingClass, todayIso } from './purchasesUi';
 import { PurchaseListPanel } from './PurchaseListPanel';
 import { PurchaseFormPanel } from './PurchaseFormPanel';
 import { PurchaseDetailPanel } from './PurchaseDetailPanel';
@@ -90,61 +102,72 @@ export default function PurchasesPage() {
     };
   }, [companyId, refreshKey]);
 
-  const pipelineStages = useMemo<PipelineStageItem[]>(() => {
-    const bills = pipelineDocs.filter(
-      (d) => (d.docType === 'PURCHASE_BILL' || d.docType === 'EXPENSE_VOUCHER') && d.status !== 'REVERSED',
+  const { summaryMetrics, tabCounts } = useMemo(() => {
+    const today = todayIso();
+    const activeDocs = pipelineDocs.filter((d) => d.status !== 'REVERSED');
+    const openBills = activeDocs.filter(
+      (d) => d.docType !== 'DEBIT_NOTE' && toBigIntSafe(d.outstandingPoisha) > 0n,
     );
-    const importBoes = pipelineDocs.filter((d) => d.docType === 'IMPORT_BOE' && d.status !== 'REVERSED');
-    const debitNotes = pipelineDocs.filter((d) => d.docType === 'DEBIT_NOTE' && d.status !== 'REVERSED');
+    const overdueBills = openBills.filter((d) => Boolean(d.dueDate) && d.dueDate.slice(0, 10) < today);
     const activePayments = pipelinePayments.filter((p) => p.status === 'POSTED');
-    const vdsItems = pipelineWithholdings.filter((w) => w.status === 'PENDING');
+    const pendingWithholding = pipelineWithholdings.filter((w) => w.status === 'PENDING');
     const openAdvances = pipelineAdvances.filter((a) => a.status === 'OPEN');
 
-    return [
-      {
-        key: 'BILLS',
-        labelEn: 'Local Bills & AP',
-        labelBn: 'স্থানীয় বিল ও প্রদেয়',
-        count: bills.length,
-        totalPoisha: bills.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'IMPORT_BOE',
-        labelEn: 'Import BoE',
-        labelBn: 'বিল অব এন্ট্রি (BoE)',
-        count: importBoes.length,
-        totalPoisha: importBoes.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'DEBIT_NOTES',
-        labelEn: 'Debit Notes (6.8)',
-        labelBn: 'ডেবিট নোট (৬.৮)',
-        count: debitNotes.length,
-        totalPoisha: debitNotes.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n),
-      },
-      {
-        key: 'PAYMENTS',
-        labelEn: 'Payments',
-        labelBn: 'পরিশোধ',
-        count: activePayments.length,
-        totalPoisha: activePayments.reduce((sum, p) => sum + toBigIntSafe(p.amountPoisha), 0n),
-      },
-      {
-        key: 'VDS_66',
-        labelEn: 'VDS 6.6 & TDS',
-        labelBn: 'ভিডিএস ৬.৬ ও টিডিএস',
-        count: vdsItems.length,
-        totalPoisha: vdsItems.reduce((sum, w) => sum + toBigIntSafe(w.amountPoisha), 0n),
-      },
-      {
-        key: 'ADVANCES',
-        labelEn: 'Advances (1140)',
-        labelBn: 'অগ্রিম (১১৪০)',
-        count: openAdvances.length,
-        totalPoisha: openAdvances.reduce((sum, a) => sum + toBigIntSafe(a.unappliedPoisha), 0n),
-      },
-    ];
-  }, [pipelineAdvances, pipelineDocs, pipelinePayments, pipelineWithholdings]);
+    const openPayablesPoisha = openBills.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n);
+    const overduePoisha = overdueBills.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n);
+    const paidPoisha = activePayments.reduce((sum, p) => sum + toBigIntSafe(p.amountPoisha), 0n);
+    const pendingWhtPoisha = pendingWithholding.reduce((sum, w) => sum + toBigIntSafe(w.amountPoisha), 0n);
+
+    return {
+      summaryMetrics: [
+        {
+          id: 'open-payables',
+          targetTab: 'BILLS' as TabKey,
+          label: L('Open payables', 'বকেয়া প্রদেয়'),
+          value: formatPoishaBdt(openPayablesPoisha, locale),
+          note: `${openBills.length} ${L('bills awaiting settlement', 'বিল পরিশোধের অপেক্ষায়')}`,
+          icon: FileText,
+          tintClass: 'bg-ql-brand-soft text-ql-brand',
+        },
+        {
+          id: 'overdue-payables',
+          targetTab: 'AGEING' as TabKey,
+          label: L('Overdue payables', 'মেয়াদোত্তীর্ণ বিল'),
+          value: formatPoishaBdt(overduePoisha, locale),
+          note:
+            overdueBills.length > 0
+              ? `${overdueBills.length} ${L('bills past due', 'মেয়াদোত্তীর্ণ বিল')}`
+              : L('All supplier bills within terms', 'সব বিল সময়সীমার মধ্যে'),
+          icon: Clock3,
+          tintClass: 'bg-ql-danger-soft text-ql-danger',
+        },
+        {
+          id: 'paid',
+          targetTab: 'PAYMENTS' as TabKey,
+          label: L('Paid to suppliers', 'সরবরাহকারী পরিশোধ'),
+          value: formatPoishaBdt(paidPoisha, locale),
+          note: `${activePayments.length} ${L('posted payments', 'পোস্টকৃত পরিশোধ')}`,
+          icon: BadgeCheck,
+          tintClass: 'bg-ql-accent-soft text-ql-accent',
+        },
+        {
+          id: 'withholding',
+          targetTab: 'WITHHOLDING' as TabKey,
+          label: L('VDS / TDS & advances', 'ভিডিএস / টিডিএস ও অগ্রিম'),
+          value: formatPoishaBdt(pendingWhtPoisha, locale),
+          note: `${pendingWithholding.length} ${L('challans due', 'চালান বকেয়া')} · ${openAdvances.length} ${L('advances', 'অগ্রিম')}`,
+          icon: Scale,
+          tintClass: 'bg-ql-sand text-ql-sand-ink',
+        },
+      ],
+      tabCounts: {
+        BILLS: activeDocs.length,
+        PAYMENTS: activePayments.length,
+        ADVANCES: openAdvances.length,
+        WITHHOLDING: pendingWithholding.length,
+      } as Partial<Record<TabKey, number>>,
+    };
+  }, [L, locale, pipelineAdvances, pipelineDocs, pipelinePayments, pipelineWithholdings]);
 
   useEffect(() => {
     if (!requestedTab) return;
@@ -271,7 +294,7 @@ export default function PurchasesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={L('Procure to pay', 'ক্রয় থেকে পরিশোধ')}
+        eyebrow={L('Purchases & payables', 'ক্রয় ও প্রদেয়')}
         title={L('Purchases, bills & payables', 'ক্রয়, বিল ও প্রদেয়')}
         description={L(
           'Record supplier bills, expense vouchers, and imports with clear Bangladesh VAT rebate checks, TDS/VDS withholding, and automatic stock & payable updates on posting.',
@@ -280,20 +303,31 @@ export default function PurchasesPage() {
         meta={
           <>
             <span className="ql-badge ql-badge-brand">{company?.legalName}</span>
-            <span className="ql-badge ql-badge-neutral">{L('Currency', 'মুদ্রা')}: BDT</span>
+            <span className="ql-badge ql-badge-neutral">{L('Currency', 'মুদ্রা')}: BDT · {L('poisha precision', 'পয়সা নির্ভুলতা')}</span>
             {canPost ? <span className="ql-badge ql-badge-success">{L('Posting enabled', 'পোস্টিং সক্রিয়')}</span> : <span className="ql-badge ql-badge-warning">{L('Read-only', 'শুধু পাঠযোগ্য')}</span>}
           </>
         }
         actions={
           <>
             {canCreateDraft ? (
-              <button type="button" className="ql-btn ql-btn-primary" onClick={() => selectTab('NEW_BILL')}>
-                <FilePlus2 size={16} aria-hidden /> {L('New bill', 'নতুন বিল')}
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary"
+                onClick={() => selectTab('NEW_EXPENSE')}
+              >
+                <ReceiptText size={16} aria-hidden /> {L('Expense voucher', 'ব্যয় ভাউচার')}
               </button>
             ) : null}
             {canCreateDraft ? (
-              <button type="button" className="ql-btn ql-btn-secondary" onClick={() => selectTab('NEW_EXPENSE')}>
-                <ReceiptText size={16} aria-hidden /> {L('Expense voucher', 'ব্যয় ভাউচার')}
+              <button
+                type="button"
+                className="ql-btn ql-btn-primary"
+                onClick={() => {
+                  setNewBillDocType('PURCHASE_BILL');
+                  selectTab('NEW_BILL');
+                }}
+              >
+                <FilePlus2 size={16} aria-hidden /> {L('New bill', 'নতুন বিল')}
               </button>
             ) : null}
           </>
@@ -302,33 +336,55 @@ export default function PurchasesPage() {
 
       {error ? <ErrorBanner message={error} /> : null}
 
-      <StagePipelineBar
-        stages={pipelineStages}
-        activeStage={
-          tab === 'WITHHOLDING'
-            ? 'VDS_66'
-            : tab === 'NEW_BILL' && newBillDocType === 'IMPORT_BOE'
-              ? 'IMPORT_BOE'
-              : tab === 'NEW_BILL' && newBillDocType === 'DEBIT_NOTE'
-                ? 'DEBIT_NOTES'
-                : tab
-        }
-        onSelectStage={(stageKey) => {
-          if (stageKey === 'IMPORT_BOE') {
-            setNewBillDocType('IMPORT_BOE');
-            selectTab('NEW_BILL');
-          } else if (stageKey === 'DEBIT_NOTES') {
-            setNewBillDocType('DEBIT_NOTE');
-            selectTab('NEW_BILL');
-          } else if (stageKey === 'VDS_66') {
-            selectTab('WITHHOLDING');
-          } else {
-            setNewBillDocType('PURCHASE_BILL');
-            selectTab(stageKey as TabKey);
-          }
-        }}
-        locale={locale}
-      />
+      <section
+        aria-label={L('Purchases & payables snapshot', 'ক্রয় ও প্রদেয় সংক্ষেপ')}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        {summaryMetrics.map((metric) => {
+          const Icon = metric.icon;
+          const resolvedTab =
+            (metric.targetTab === 'AGEING' || metric.targetTab === 'WITHHOLDING') && !canViewReports
+              ? metric.targetTab === 'WITHHOLDING'
+                ? 'ADVANCES'
+                : 'BILLS'
+              : metric.targetTab;
+          const active = tab === resolvedTab;
+          return (
+            <button
+              key={metric.id}
+              type="button"
+              onClick={() => selectTab(resolvedTab)}
+              aria-pressed={active}
+              className={`ql-apple-card group flex flex-col justify-between p-4 text-left ${
+                active ? 'border-ql-accent/55 ring-1 ring-ql-accent/25' : ''
+              }`}
+            >
+              <div className="flex w-full items-center justify-between gap-2">
+                <span className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>
+                  {metric.label}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <ArrowUpRight
+                    size={13}
+                    aria-hidden="true"
+                    className="text-ql-ink-subtle opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                  />
+                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-[7px] ${metric.tintClass}`}>
+                    <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
+                  </span>
+                </span>
+              </div>
+              <p className="ql-num mt-2.5 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-ink">
+                {metric.value}
+              </p>
+              <div className="mt-2.5 flex w-full items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+                <span className="truncate">{metric.note}</span>
+                {active ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ql-accent" aria-hidden="true" /> : null}
+              </div>
+            </button>
+          );
+        })}
+      </section>
 
       <Notice
         message={
@@ -355,6 +411,7 @@ export default function PurchasesPage() {
           .map((entry) => {
             const Icon = entry.icon;
             const active = tab === entry.key;
+            const count = tabCounts[entry.key];
             return (
               <button
                 key={entry.key}
@@ -365,7 +422,12 @@ export default function PurchasesPage() {
                 className="ql-tab-item"
               >
                 <Icon size={15} className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
-                {L(entry.en, entry.bn)}
+                <span>{L(entry.en, entry.bn)}</span>
+                {count !== undefined && count > 0 ? (
+                  <span className="ql-num rounded-[5px] bg-ql-surface-muted px-1.5 py-0.5 text-[12px] font-semibold leading-none text-ql-ink-muted">
+                    {count}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -400,7 +462,14 @@ export default function PurchasesPage() {
             companyId={companyId}
             refreshKey={refreshKey}
             onSelect={openDocument}
-            onCreate={(type: PurchaseDocumentType) => selectTab(type === 'EXPENSE_VOUCHER' ? 'NEW_EXPENSE' : 'NEW_BILL')}
+            onCreate={(docType: PurchaseDocumentType) => {
+              if (docType === 'EXPENSE_VOUCHER') {
+                selectTab('NEW_EXPENSE');
+              } else {
+                setNewBillDocType(docType);
+                selectTab('NEW_BILL');
+              }
+            }}
           />
         )
       ) : null}

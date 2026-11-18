@@ -853,7 +853,7 @@ export function PurchaseFormPanel({
       {/* Document Type Segmented Selector */}
       {!initialDocument ? (
         <div
-          className="mt-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-1.5"
+          className="ql-seg mt-4 flex-wrap"
           role="group"
           aria-label={L('Purchase document type', 'ক্রয় ডকুমেন্টের ধরন')}
         >
@@ -872,11 +872,7 @@ export function PurchaseFormPanel({
                 type="button"
                 onClick={() => setActiveDocType(typeKey)}
                 data-active={active}
-                className={`min-h-10 rounded-lg px-3 py-1.5 text-[12.5px] font-bold transition-all ${
-                  active
-                    ? 'bg-ql-brand text-ql-brand-ink shadow-xs'
-                    : 'text-ql-ink-soft hover:bg-ql-surface hover:text-ql-ink'
-                }`}
+                className="ql-seg-item"
               >
                 {label}
               </button>
@@ -887,10 +883,10 @@ export function PurchaseFormPanel({
 
       {/* 1-Click Bangladesh Business Scenario Picker */}
       {!isImportBoe && !isDebitNote ? (
-        <div className="ql-card mt-4 p-3.5 sm:p-4" data-testid="purchase-scenario-picker">
+        <div className="ql-card mt-4 p-4" data-testid="purchase-scenario-picker">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-[12px] font-bold uppercase tracking-[0.08em] text-ql-brand">
+              <p className="text-[13.5px] font-semibold text-ql-ink">
                 {L('1-Click Bangladesh Tax Scenario', 'এক ক্লিকে বাংলাদেশ কর ধরন')}
               </p>
               <p className="mt-0.5 text-[12.5px] text-ql-ink-muted">
@@ -933,7 +929,7 @@ export function PurchaseFormPanel({
           </div>
 
           {selectedScenario ? (
-            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-soft">
+            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-muted">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-ql-ink">
                   {L(selectedScenario.labelEn, selectedScenario.labelBn)}
@@ -951,7 +947,7 @@ export function PurchaseFormPanel({
       {isTaxPolicyError ? (
         <div
           role="alert"
-          className="mt-4 rounded-xl border border-ql-warning-border bg-ql-warning-soft p-4 text-[13px] text-ql-warning"
+          className="mt-4 rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-4 text-[13px] text-ql-warning"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
@@ -1008,7 +1004,7 @@ export function PurchaseFormPanel({
                 ariaLabel={L('Supplier', 'সরবরাহকারী')}
               />
               {selectedSupplier ? (
-                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span className="ql-badge ql-badge-neutral ql-num">
                     BIN: {selectedSupplier.bin ?? L('Missing', 'অনুপস্থিত')}
                   </span>
@@ -1288,7 +1284,7 @@ export function PurchaseFormPanel({
           {/* Conditional Debit Note (Mushak 6.8) Section */}
           {isDebitNote ? (
             <div
-              className="rounded-xl border border-ql-warning-border bg-ql-warning-soft/50 p-4"
+              className="rounded-xl border border-ql-warning/35 bg-ql-warning-soft/50 p-4"
               data-testid="debit-note-section"
             >
               <h3 className="text-[14px] font-bold text-ql-ink">
@@ -1333,7 +1329,7 @@ export function PurchaseFormPanel({
           ) : null}
 
           <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-soft">
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-muted">
               <input
                 type="checkbox"
                 checked={supplierTinMissing}
@@ -1341,7 +1337,7 @@ export function PurchaseFormPanel({
               />
               {L('Treat supplier e-TIN as missing (upscales TDS by 50%)', 'সরবরাহকারীর ই-টিআইএন অনুপস্থিত গণ্য করুন (টিডিএস ৫০% বৃদ্ধি পায়)')}
             </label>
-            <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-soft">
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-muted">
               <input type="checkbox" checked={vdsApplicable} onChange={(event) => setVdsApplicable(event.target.checked)} />
               {L('Apply VDS on payment', 'পরিশোধে ভিডিএস প্রয়োগ করুন')}
             </label>
@@ -1524,7 +1520,7 @@ export function PurchaseFormPanel({
                       </td>
                       <td>
                         {stock ? (
-                          <div className="ql-sheet-cell-pad text-[12px] text-ql-ink-soft">
+                          <div className="ql-sheet-cell-pad text-[12px] text-ql-ink-muted">
                             {item?.inventoryAccountCode ?? L('Missing', 'নেই')} · {item?.inventoryAccountName ?? L('Configure item', 'পণ্য সেটআপ')}
                           </div>
                         ) : (
@@ -1622,13 +1618,13 @@ export function PurchaseFormPanel({
               </span>
             </div>
 
-            <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+            <div className="mt-3.5 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border sm:grid-cols-3">
               {/* Pay to Supplier */}
-              <div className="rounded-xl border border-ql-success-border bg-ql-success-soft p-3">
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-success">
+              <div className="bg-ql-accent-soft/55 px-4 py-3">
+                <p className="text-[12px] font-semibold text-ql-accent">
                   {L('Pay to Supplier', 'সরবরাহকারীকে পরিশোধ')}
                 </p>
-                <p className="ql-num mt-1 text-[18px] font-bold text-ql-success">
+                <p className="ql-num mt-1 text-[18px] font-bold text-ql-accent">
                   ৳{statutorySplit.netPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
                 <p className="mt-0.5 text-[12px] text-ql-ink-muted">
@@ -1637,8 +1633,8 @@ export function PurchaseFormPanel({
               </div>
 
               {/* Deposit to Govt Treasury (TDS + VDS) */}
-              <div className="rounded-xl border border-ql-border bg-ql-surface-muted p-3">
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-ink-soft">
+              <div className="bg-ql-surface px-4 py-3">
+                <p className="text-[12px] font-semibold text-ql-ink-muted">
                   {L('Deposit to Govt Treasury (TDS + VDS)', 'সরকারি ট্রেজারিতে জমা (টিডিএস + ভিডিএস)')}
                 </p>
                 <p className="ql-num mt-1 text-[18px] font-bold text-ql-ink">
@@ -1654,15 +1650,15 @@ export function PurchaseFormPanel({
 
               {/* Input VAT Rebate (Mushak 9.1 s.46) */}
               <div
-                className={`rounded-xl border p-3 ${
+                className={`px-4 py-3 ${
                   statutorySplit.sec46.status === 'CLAIMABLE'
-                    ? 'border-ql-brand/30 bg-ql-brand-soft/35'
+                    ? 'bg-ql-brand-soft/45'
                     : statutorySplit.sec46.status === 'AT_RISK'
-                      ? 'border-ql-warning-border bg-ql-warning-soft'
-                      : 'border-ql-border bg-ql-surface-muted'
+                      ? 'bg-ql-warning-soft/65'
+                      : 'bg-ql-surface-muted/70'
                 }`}
               >
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-ql-ink-soft">
+                <p className="text-[12px] font-semibold text-ql-ink-muted">
                   {L('Input VAT Rebate (Mushak 9.1 s.46)', 'ইনপুট ভ্যাট রেয়াত (মূসক ৯.১ ধারা ৪৬)')}
                 </p>
                 <p
@@ -1671,7 +1667,7 @@ export function PurchaseFormPanel({
                       ? 'text-ql-brand'
                       : statutorySplit.sec46.status === 'AT_RISK'
                         ? 'text-ql-warning'
-                        : 'text-ql-ink-soft'
+                        : 'text-ql-ink-muted'
                   }`}
                 >
                   ৳{statutorySplit.vatTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1689,7 +1685,7 @@ export function PurchaseFormPanel({
             </div>
 
             {statutorySplit.sec46.issues.length > 0 ? (
-              <div className="mt-3 space-y-2 rounded-xl border border-ql-warning-border bg-ql-warning-soft p-3">
+              <div className="mt-3 space-y-2 rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-3">
                 {statutorySplit.sec46.issues.map((issue) => (
                   <div key={issue.code} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                     <span className="font-medium text-ql-warning">
@@ -1765,8 +1761,8 @@ export function PurchaseFormPanel({
 
           <div className="ql-surface-elevated p-3.5 text-[12px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[12px] font-extrabold uppercase tracking-[0.12em] text-ql-ink-muted">
-                <BookOpen size={13} className="text-ql-brand" />
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-ink">
+                <BookOpen size={14} className="text-ql-brand" />
                 {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
               </span>
               <span className="ql-badge ql-badge-neutral text-[12px]">
@@ -1784,21 +1780,21 @@ export function PurchaseFormPanel({
               {isDebitNote ? (
                 <>
                   <div className="flex items-center justify-between">
-                    <span className="text-ql-ink"><span className="font-mono">Dr 2110</span> Accounts Payable</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="text-ql-ink"><span className="ql-num font-medium">Dr 2110</span> Accounts Payable</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span><span className="font-mono">Cr 1310 / 5100</span> Purchase Return</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span><span className="ql-num">Cr 1310 / 5100</span> Purchase Return</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(statutorySplit.basePoisha, locale)}
                     </span>
                   </div>
                   {statutorySplit.vatPoisha > 0n ? (
                     <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                      <span><span className="font-mono">Cr 1140</span> Input VAT Decreasing Adj.</span>
-                      <span className="ql-num font-bold text-ql-ink">
+                      <span><span className="ql-num">Cr 1140</span> Input VAT Decreasing Adj.</span>
+                      <span className="ql-num font-semibold text-ql-ink">
                         {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
                       </span>
                     </div>
@@ -1807,30 +1803,30 @@ export function PurchaseFormPanel({
               ) : isImportBoe ? (
                 <>
                   <div className="flex items-center justify-between">
-                    <span className="text-ql-ink"><span className="font-mono">Dr 1310</span> Inventory (Landed Cost)</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1310</span> Inventory (Landed Cost)</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(statutorySplit.landedCostPoisha, locale)}
                     </span>
                   </div>
                   {statutorySplit.vatPoisha > 0n ? (
                     <div className="flex items-center justify-between">
-                      <span className="text-ql-ink"><span className="font-mono">Dr 1140</span> Input VAT &amp; AT Rebate</span>
-                      <span className="ql-num font-bold text-ql-ink">
+                      <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1140</span> Input VAT &amp; AT Rebate</span>
+                      <span className="ql-num font-semibold text-ql-ink">
                         {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
                       </span>
                     </div>
                   ) : null}
                   {statutorySplit.aitImportPoisha > 0n ? (
                     <div className="flex items-center justify-between">
-                      <span className="text-ql-ink"><span className="font-mono">Dr 1150</span> Import AIT (u/s 120)</span>
-                      <span className="ql-num font-bold text-ql-ink">
+                      <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1150</span> Import AIT (u/s 120)</span>
+                      <span className="ql-num font-semibold text-ql-ink">
                         {formatPoishaBdt(statutorySplit.aitImportPoisha, locale)}
                       </span>
                     </div>
                   ) : null}
                   <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span><span className="font-mono">Cr 2110</span> Foreign Supplier / Customs</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span><span className="ql-num">Cr 2110</span> Foreign Supplier / Customs</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
                     </span>
                   </div>
@@ -1839,9 +1835,9 @@ export function PurchaseFormPanel({
                 <>
                   <div className="flex items-center justify-between">
                     <span className="text-ql-ink">
-                      <span className="font-mono">Dr {isExpense ? '5200' : '1310'}</span> {isExpense ? 'Expense' : 'Inventory / Cost'}
+                      <span className="ql-num font-medium">Dr {isExpense ? '5200' : '1310'}</span> {isExpense ? 'Expense' : 'Inventory / Cost'}
                     </span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(
                         statutorySplit.isSec46Eligible
                           ? statutorySplit.basePoisha
@@ -1852,15 +1848,15 @@ export function PurchaseFormPanel({
                   </div>
                   {statutorySplit.isSec46Eligible && statutorySplit.vatPoisha > 0n ? (
                     <div className="flex items-center justify-between">
-                      <span className="text-ql-ink"><span className="font-mono">Dr 1140</span> Input VAT Claimable</span>
-                      <span className="ql-num font-bold text-ql-ink">
+                      <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1140</span> Input VAT Claimable</span>
+                      <span className="ql-num font-semibold text-ql-ink">
                         {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
                       </span>
                     </div>
                   ) : null}
                   <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span><span className="font-mono">Cr 2110</span> Accounts Payable</span>
-                    <span className="ql-num font-bold text-ql-ink">
+                    <span><span className="ql-num">Cr 2110</span> Accounts Payable</span>
+                    <span className="ql-num font-semibold text-ql-ink">
                       {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
                     </span>
                   </div>
@@ -1868,7 +1864,7 @@ export function PurchaseFormPanel({
               )}
             </div>
 
-            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] italic text-ql-ink-muted">
+            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">
               {poishaToWords(statutorySplit.grossPoisha, locale)}
             </p>
           </div>
