@@ -1,12 +1,13 @@
 import type { Pool, PoolClient } from 'pg';
-import { formatDatabaseDate } from '../company/dates.ts';
+import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
+import { withTransaction } from '../db/transaction.ts';
 import { getApAgeing } from '../purchases/payablesService.ts';
 import { getPurchaseTaxPolicy } from '../purchases/tax.ts';
 import { getArAgeing } from '../sales/receivablesService.ts';
 import { getSalesTaxPolicy } from '../sales/tax.ts';
 import { formatQuantity, impliedUnitCostPoisha, parseStoredQuantity } from '../inventory/quantity.ts';
-import { executeStockCommand, type InventoryAuditContext } from '../inventory/inventoryService.ts';
+import { executeStockCommandWithinTransaction, type InventoryAuditContext } from '../inventory/inventoryService.ts';
 import { checkDto, reportGeneratedAt, resolveAsOfScope, resolveRangeScope, type ReportScopeInput } from './common.ts';
 import { REPORT_TEMPLATES } from './templates.ts';
 import type {
@@ -416,15 +417,20 @@ async function withholdingTotals(
   companyId: string,
   from: string,
   to: string,
+  branchId: string | null,
 ): Promise<{ vds: bigint; tds: bigint; reverseCharge: bigint }> {
   const bounds = taxPeriodBounds(from, to);
+  const values: unknown[] = [companyId, bounds.from, bounds.to, to];
+  const branchFilter = addBranchFilter(values, branchId, 'd');
   const result = await database.query<{ tax_type: string; amount: string }>(
-    `SELECT tax_type, COALESCE(SUM(amount_poisha), 0)::text AS amount
-       FROM purchase_withholding_liabilities
-      WHERE company_id = $1 AND tax_period BETWEEN $2 AND $3
-        AND status <> 'REVERSED' AND reversed_at IS NULL
-      GROUP BY tax_type`,
-    [companyId, bounds.from, bounds.to],
+    `SELECT l.tax_type, COALESCE(SUM(l.amount_poisha), 0)::text AS amount
+       FROM purchase_withholding_liabilities l
+       LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
+      WHERE l.company_id = $1 AND l.tax_period BETWEEN $2 AND $3
+        AND (l.status <> 'REVERSED' OR (l.reversed_at IS NOT NULL AND l.reversed_at::date > $4::date))
+        ${branchFilter}
+      GROUP BY l.tax_type`,
+    values,
   );
   const map = new Map(result.rows.map((row) => [row.tax_type, BigInt(row.amount)]));
   return {
@@ -556,7 +562,7 @@ export async function getVatReturnDraft(
   const inputRegister = BigInt(purchases.totals.claimablePoisha);
   const outputDifference = outputRegister - outputGl;
   const inputDifference = inputRegister - inputGl;
-  const withholding = await withholdingTotals(database, companyId, from, to);
+  const withholding = await withholdingTotals(database, companyId, from, to, resolved.scope.branchId);
   const standardBase = categoryAmount(sales.summaryByCategory, 'STANDARD_15', 'basePoisha');
   const tradingBase = categoryAmount(sales.summaryByCategory, 'TRADING_5', 'basePoisha');
   const procurementBase = categoryAmount(sales.summaryByCategory, 'PROCUREMENT_7_5', 'basePoisha');
@@ -568,22 +574,37 @@ export async function getVatReturnDraft(
   const disallowedInputVat = BigInt(purchases.totals.disallowedPoisha);
 
   const customerVdsResult = await database.query<{ amount: string }>(
-    `SELECT COALESCE(SUM(tax_amount_poisha), 0)::text AS amount
+    `SELECT COALESCE(SUM(tax_poisha), 0)::text AS amount
        FROM treasury_certificates
       WHERE company_id = $1
-        AND direction = 'CUSTOMER_66'
-        AND status = 'RECEIVED'
-        AND issue_date BETWEEN $2::date AND $3::date`,
+        AND direction = 'RECEIVED'
+        AND certificate_type = 'VDS'
+        AND status <> 'CANCELLED'
+        AND certificate_date BETWEEN $2::date AND $3::date`,
     [companyId, from, to],
   );
   const customerVdsDecreasing = BigInt(customerVdsResult.rows[0]?.amount ?? '0');
+
+  const clawbackValues: unknown[] = [companyId, from, to];
+  const clawbackBranchFilter = addBranchFilter(clawbackValues, resolved.scope.branchId, 'w');
+  const clawbackResult = await database.query<{ amount: string }>(
+    `SELECT COALESCE(SUM(pb.vat_rebate_clawback_poisha), 0)::text AS amount
+       FROM production_batches pb
+       LEFT JOIN warehouses w ON w.company_id = pb.company_id AND w.id = pb.warehouse_id
+      WHERE pb.company_id = $1
+        AND pb.status = 'COMPLETED'
+        AND pb.batch_date BETWEEN $2::date AND $3::date
+        ${clawbackBranchFilter}`,
+    clawbackValues,
+  );
+  const abnormalWastageClawback = BigInt(clawbackResult.rows[0]?.amount ?? '0');
 
   const deposits = await challanDeposits(database, companyId, from, to);
   const totalTreasuryDeposited = deposits
     .filter((d) => d.status === 'POSTED')
     .reduce((sum, d) => sum + BigInt(d.totalPoisha), 0n);
 
-  const increasingTotal = withholding.vds + withholding.reverseCharge;
+  const increasingTotal = withholding.vds + withholding.reverseCharge + abnormalWastageClawback;
   const decreasingTotal = customerVdsDecreasing + creditVat;
   const netTaxBeforeTreasury = outputRegister - inputRegister + increasingTotal - customerVdsDecreasing;
   const closingVatBalance = totalTreasuryDeposited > (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
@@ -714,10 +735,13 @@ export async function getVatReturnDraft(
           note: null,
         },
         {
-          labelEn: 'Note 26–27: Non-banking payment & Debit Note (6.8) adjustments',
-          labelBn: 'নোট ২৬–২৭: ব্যাংকিং চ্যানেল বহির্ভূত ও ডেবিট নোট (৬.৮) সমন্বয়',
-          amountPoisha: '0',
-          note: null,
+          labelEn: 'Note 26–27: Non-banking payment, Debit Note (6.8) & Abnormal Wastage VAT clawback',
+          labelBn: 'নোট ২৬–২৭: ব্যাংকিং চ্যানেল বহির্ভূত, ডেবিট নোট (৬.৮) ও অস্বাভাবিক অপচয় ভ্যাট সমন্বয়',
+          amountPoisha: abnormalWastageClawback.toString(),
+          note:
+            abnormalWastageClawback > 0n
+              ? `Includes ${formatPoishaAsBdt(abnormalWastageClawback)} BDT Mushak 4.3 abnormal wastage (>10%) VAT clawback.`
+              : null,
         },
       ],
       increasingTotal,
@@ -1064,6 +1088,8 @@ export async function getWithholdingRegisterReport(
   const from = resolved.from!;
   const to = resolved.to!;
   const bounds = taxPeriodBounds(from, to);
+  const values: unknown[] = [companyId, bounds.from, bounds.to];
+  const branchFilter = addBranchFilter(values, resolved.scope.branchId, 'd');
   const result = await database.query<WithholdingRow>(
     `SELECT l.id, l.tax_type, l.source_type, l.tax_period, l.party_id, p.code AS party_code,
             p.name_en AS party_name_en, l.bill_id, d.document_no AS bill_no,
@@ -1075,9 +1101,9 @@ export async function getWithholdingRegisterReport(
        LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
        LEFT JOIN purchase_payments pay ON pay.company_id = l.company_id AND pay.id = l.payment_id
        LEFT JOIN treasury_challans c ON c.company_id = l.company_id AND c.id = l.challan_id
-      WHERE l.company_id = $1 AND l.tax_period BETWEEN $2 AND $3
+      WHERE l.company_id = $1 AND l.tax_period BETWEEN $2 AND $3 ${branchFilter}
       ORDER BY l.tax_period ASC, l.created_at ASC`,
-    [companyId, bounds.from, bounds.to],
+    values,
   );
   const rows: WithholdingRegisterRowDto[] = result.rows.map((row) => ({
     liabilityId: row.id,
@@ -1104,7 +1130,7 @@ export async function getWithholdingRegisterReport(
 
   const totalsMap = new Map<string, { amount: bigint; count: number }>();
   for (const row of rows) {
-    if (row.status === 'REVERSED' || row.reversedAt) continue;
+    if (row.status === 'REVERSED' && (!row.reversedAt || row.reversedAt.slice(0, 10) <= to)) continue;
     const key = `${row.taxType}|${row.status}`;
     const current = totalsMap.get(key) ?? { amount: 0n, count: 0 };
     current.amount += BigInt(row.amountPoisha);
@@ -1394,6 +1420,14 @@ export async function getMushak65Report(
   const resolved = await resolveRangeScope(database, companyId, input);
   const from = resolved.from!;
   const to = resolved.to!;
+  const m65Values: unknown[] = [companyId, from, to];
+  let m65BranchFilter = '';
+  if (resolved.scope.branchId === 'UNASSIGNED') {
+    m65BranchFilter = 'AND sw.branch_id IS NULL AND dw.branch_id IS NULL';
+  } else if (resolved.scope.branchId) {
+    m65Values.push(resolved.scope.branchId);
+    m65BranchFilter = `AND (sw.branch_id = $${m65Values.length} OR dw.branch_id = $${m65Values.length})`;
+  }
   const result = await database.query<{
     id: string;
     mushak65_serial: string;
@@ -1419,9 +1453,9 @@ export async function getMushak65Report(
        FROM inventory_branch_transfers t
        JOIN warehouses sw ON sw.company_id = t.company_id AND sw.id = t.source_warehouse_id
        JOIN warehouses dw ON dw.company_id = t.company_id AND dw.id = t.destination_warehouse_id
-      WHERE t.company_id = $1 AND t.transfer_date BETWEEN $2::date AND $3::date
+      WHERE t.company_id = $1 AND t.transfer_date BETWEEN $2::date AND $3::date ${m65BranchFilter}
       ORDER BY t.transfer_date ASC, t.mushak65_serial ASC`,
-    [companyId, from, to],
+    m65Values,
   );
   const rows: Mushak65TransferDto[] = result.rows.map((row) => ({
     id: row.id,
@@ -1486,112 +1520,126 @@ export async function createMushak65Transfer(
     audit?: InventoryAuditContext;
   },
 ): Promise<Mushak65TransferDto> {
+  if (!isValidIsoDate(input.transferDate)) {
+    throw new AppError(400, 'MUSHAK65_INVALID_DATE', 'transferDate must be a valid YYYY-MM-DD date.');
+  }
   if (input.sourceWarehouseId === input.destinationWarehouseId) {
     throw new AppError(422, 'MUSHAK65_SAME_WAREHOUSE', 'Source and destination warehouses must be different.');
   }
-  let commandId: string | null = null;
-  let journalId: string | null = null;
-  let effectiveTotalValuePoisha = input.totalValuePoisha;
-  let linesJson: unknown[] = [];
 
-  if (input.itemId && input.quantity && 'connect' in database) {
-    const pool = database as Pool;
-    let auditContext = input.audit;
-    if (!auditContext) {
-      const compRes = await database.query<{ organisation_id: string }>(
-        `SELECT organisation_id FROM companies WHERE id = $1`,
-        [companyId],
-      );
-      const sessRes = await database.query<{ id: string }>(
-        `SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
-        [actorUserId],
-      );
-      auditContext = {
-        organisationId: compRes.rows[0]?.organisation_id ?? companyId,
-        actorUserId,
-        sessionId: sessRes.rows[0]?.id ?? actorUserId,
-        ip: '127.0.0.1',
-        userAgent: 'Mushak65Transfer',
-        requestId: `m65:${input.mushak65Serial.trim()}`,
-      };
+  const runInTx = async (client: Queryable): Promise<Mushak65TransferDto> => {
+    const wh = await client.query<{ id: string; code: string; name_en: string }>(
+      `SELECT id, code, name_en FROM warehouses WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+      [companyId, [input.sourceWarehouseId, input.destinationWarehouseId]],
+    );
+    const sw = wh.rows.find((w) => w.id === input.sourceWarehouseId);
+    const dw = wh.rows.find((w) => w.id === input.destinationWarehouseId);
+    if (!sw || !dw) {
+      throw new AppError(404, 'WAREHOUSE_NOT_FOUND', 'Source or destination warehouse was not found.');
     }
-    const stockRes = await executeStockCommand(pool, {
-      ...auditContext,
-      companyId,
-      idempotencyKey: `MUSHAK65:${companyId}:${input.mushak65Serial.trim()}`,
-      canOverrideNegativeStock: false,
-      command: {
-        type: 'TRANSFER',
-        itemId: input.itemId,
-        date: input.transferDate,
-        quantity: input.quantity,
-        fromWarehouseId: input.sourceWarehouseId,
-        toWarehouseId: input.destinationWarehouseId,
-        sourceRef: input.mushak65Serial.trim(),
-      },
-    });
-    commandId = stockRes.commandId;
-    const outMove = stockRes.movements[0];
-    if (outMove) {
-      journalId = outMove.journalId ?? null;
-      if (!effectiveTotalValuePoisha || effectiveTotalValuePoisha === '0') {
-        effectiveTotalValuePoisha = outMove.valuePoisha;
+
+    let commandId: string | null = null;
+    let journalId: string | null = null;
+    let effectiveTotalValuePoisha = input.totalValuePoisha;
+    let linesJson: unknown[] = [];
+
+    if (input.itemId && input.quantity) {
+      let auditContext = input.audit;
+      if (!auditContext) {
+        const compRes = await client.query<{ organisation_id: string }>(
+          `SELECT organisation_id FROM companies WHERE id = $1`,
+          [companyId],
+        );
+        const sessRes = await client.query<{ id: string }>(
+          `SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          [actorUserId],
+        );
+        auditContext = {
+          organisationId: compRes.rows[0]?.organisation_id ?? companyId,
+          actorUserId,
+          sessionId: sessRes.rows[0]?.id ?? actorUserId,
+          ip: '127.0.0.1',
+          userAgent: 'Mushak65Transfer',
+          requestId: `m65:${input.mushak65Serial.trim()}`,
+        };
       }
-      linesJson = [
-        {
+      const stockRes = await executeStockCommandWithinTransaction(client as PoolClient, {
+        ...auditContext,
+        companyId,
+        idempotencyKey: `MUSHAK65:${companyId}:${input.mushak65Serial.trim()}`,
+        canOverrideNegativeStock: false,
+        command: {
+          type: 'TRANSFER',
           itemId: input.itemId,
+          date: input.transferDate,
           quantity: input.quantity,
-          valuePoisha: outMove.valuePoisha,
+          fromWarehouseId: input.sourceWarehouseId,
+          toWarehouseId: input.destinationWarehouseId,
+          sourceRef: input.mushak65Serial.trim(),
         },
-      ];
+      });
+      commandId = stockRes.commandId;
+      const outMove = stockRes.movements[0];
+      if (outMove) {
+        journalId = outMove.journalId ?? null;
+        if (!effectiveTotalValuePoisha || effectiveTotalValuePoisha === '0') {
+          effectiveTotalValuePoisha = outMove.valuePoisha;
+        }
+        linesJson = [
+          {
+            itemId: input.itemId,
+            quantity: input.quantity,
+            valuePoisha: outMove.valuePoisha,
+          },
+        ];
+      }
     }
-  }
 
-  const inserted = await database.query<{ id: string; created_at: Date }>(
-    `INSERT INTO inventory_branch_transfers (
-       company_id, mushak65_serial, transfer_date, source_warehouse_id, destination_warehouse_id,
-       vehicle_no, notes, total_value_poisha, command_id, journal_id, lines_json, created_by
-     ) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8::bigint, $9, $10, $11::jsonb, $12)
-     RETURNING id, created_at`,
-    [
-      companyId,
-      input.mushak65Serial.trim(),
-      input.transferDate,
-      input.sourceWarehouseId,
-      input.destinationWarehouseId,
-      input.vehicleNo?.trim() || null,
-      input.notes?.trim() || null,
-      effectiveTotalValuePoisha,
+    const inserted = await client.query<{ id: string; created_at: Date }>(
+      `INSERT INTO inventory_branch_transfers (
+         company_id, mushak65_serial, transfer_date, source_warehouse_id, destination_warehouse_id,
+         vehicle_no, notes, total_value_poisha, command_id, journal_id, lines_json, created_by
+       ) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8::bigint, $9, $10, $11::jsonb, $12)
+       RETURNING id, created_at`,
+      [
+        companyId,
+        input.mushak65Serial.trim(),
+        input.transferDate,
+        input.sourceWarehouseId,
+        input.destinationWarehouseId,
+        input.vehicleNo?.trim() || null,
+        input.notes?.trim() || null,
+        effectiveTotalValuePoisha,
+        commandId,
+        journalId,
+        JSON.stringify(linesJson),
+        actorUserId,
+      ],
+    );
+    const row = inserted.rows[0]!;
+    return {
+      id: row.id,
+      mushak65Serial: input.mushak65Serial.trim(),
+      transferDate: input.transferDate,
+      sourceWarehouseId: input.sourceWarehouseId,
+      sourceWarehouseCode: sw.code,
+      sourceWarehouseName: sw.name_en,
+      destinationWarehouseId: input.destinationWarehouseId,
+      destinationWarehouseCode: dw.code,
+      destinationWarehouseName: dw.name_en,
+      vehicleNo: input.vehicleNo?.trim() || null,
+      notes: input.notes?.trim() || null,
+      totalValuePoisha: effectiveTotalValuePoisha,
       commandId,
       journalId,
-      JSON.stringify(linesJson),
-      actorUserId,
-    ],
-  );
-  const row = inserted.rows[0]!;
-  const wh = await database.query<{ id: string; code: string; name_en: string }>(
-    `SELECT id, code, name_en FROM warehouses WHERE company_id = $1 AND id = ANY($2::uuid[])`,
-    [companyId, [input.sourceWarehouseId, input.destinationWarehouseId]],
-  );
-  const sw = wh.rows.find((w) => w.id === input.sourceWarehouseId);
-  const dw = wh.rows.find((w) => w.id === input.destinationWarehouseId);
-  return {
-    id: row.id,
-    mushak65Serial: input.mushak65Serial.trim(),
-    transferDate: input.transferDate,
-    sourceWarehouseId: input.sourceWarehouseId,
-    sourceWarehouseCode: sw?.code ?? 'SRC',
-    sourceWarehouseName: sw?.name_en ?? 'Source',
-    destinationWarehouseId: input.destinationWarehouseId,
-    destinationWarehouseCode: dw?.code ?? 'DST',
-    destinationWarehouseName: dw?.name_en ?? 'Destination',
-    vehicleNo: input.vehicleNo?.trim() || null,
-    notes: input.notes?.trim() || null,
-    totalValuePoisha: effectiveTotalValuePoisha,
-    commandId,
-    journalId,
-    createdAt: row.created_at.toISOString(),
+      createdAt: row.created_at.toISOString(),
+    };
   };
+
+  if ('connect' in database) {
+    return withTransaction(database as Pool, (client) => runInTx(client));
+  }
+  return runInTx(database);
 }
 
 export async function getMushak68Report(
@@ -1602,6 +1650,8 @@ export async function getMushak68Report(
   const resolved = await resolveRangeScope(database, companyId, input);
   const from = resolved.from!;
   const to = resolved.to!;
+  const m68Values: unknown[] = [companyId, from, to];
+  const m68BranchFilter = addBranchFilter(m68Values, resolved.scope.branchId, 'd');
   const result = await database.query<{
     id: string;
     doc_type: string;
@@ -1627,13 +1677,13 @@ export async function getMushak68Report(
             d.subtotal_poisha::text AS subtotal_poisha, d.vat_poisha::text AS vat_poisha
        FROM purchase_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
-      WHERE d.company_id = $1
+      WHERE d.company_id = $1 ${m68BranchFilter}
         AND (
           (d.doc_type = 'DEBIT_NOTE' AND d.status = 'POSTED' AND d.doc_date BETWEEN $2::date AND $3::date)
           OR (d.doc_type <> 'DEBIT_NOTE' AND d.status = 'REVERSED' AND COALESCE(d.reversed_at::date, d.doc_date) BETWEEN $2::date AND $3::date)
         )
       ORDER BY COALESCE(d.reversed_at::date, d.doc_date) ASC, d.document_no ASC`,
-    [companyId, from, to],
+    m68Values,
   );
   const rows: Mushak68LineDto[] = result.rows.map((r, idx) => ({
     documentId: r.id,
@@ -1695,6 +1745,8 @@ export async function getMushak610Report(
   const to = resolved.to!;
   const thresholdPoisha = 20000000n; // BDT 200,000.00
 
+  const purchaseValues: unknown[] = [companyId, from, to, thresholdPoisha.toString()];
+  const purchaseBranchFilter = addBranchFilter(purchaseValues, resolved.scope.branchId, 'd');
   const purchasesRes = await database.query<{
     id: string;
     document_no: string | null;
@@ -1710,17 +1762,21 @@ export async function getMushak610Report(
     `SELECT d.id, d.document_no, d.supplier_mushak63_serial, d.supplier_invoice_no, d.doc_date,
             (d.subtotal_poisha - d.discount_poisha)::text AS subtotal_poisha,
             d.vat_poisha::text AS vat_poisha,
-            p.name_en AS party_name_en, p.address AS party_address,
+            p.name_en AS party_name_en, COALESCE(NULLIF(p.address_en, ''), p.address_bn) AS party_address,
             COALESCE(d.supplier_bin, p.bin) AS party_bin
        FROM purchase_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
-      WHERE d.company_id = $1 AND d.status = 'POSTED'
+       LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
+      WHERE d.company_id = $1
+        AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))
         AND d.doc_date BETWEEN $2::date AND $3::date
-        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint
+        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint ${purchaseBranchFilter}
       ORDER BY d.doc_date ASC, d.document_no ASC`,
-    [companyId, from, to, thresholdPoisha.toString()],
+    purchaseValues,
   );
 
+  const salesValues: unknown[] = [companyId, from, to, thresholdPoisha.toString()];
+  const salesBranchFilter = addBranchFilter(salesValues, resolved.scope.branchId, 'd');
   const salesRes = await database.query<{
     id: string;
     document_no: string | null;
@@ -1735,14 +1791,17 @@ export async function getMushak610Report(
     `SELECT d.id, d.document_no, d.statutory_serial, d.doc_date,
             (d.subtotal_poisha - d.discount_poisha)::text AS subtotal_poisha,
             d.vat_poisha::text AS vat_poisha,
-            p.name_en AS party_name_en, p.address AS party_address, p.bin AS party_bin
+            p.name_en AS party_name_en, COALESCE(NULLIF(p.address_en, ''), p.address_bn) AS party_address, p.bin AS party_bin
        FROM sales_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
-      WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_type = 'SALES_INVOICE'
+       LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
+      WHERE d.company_id = $1
+        AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))
+        AND d.doc_type = 'SALES_INVOICE'
         AND d.doc_date BETWEEN $2::date AND $3::date
-        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint
+        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint ${salesBranchFilter}
       ORDER BY d.doc_date ASC, d.document_no ASC`,
-    [companyId, from, to, thresholdPoisha.toString()],
+    salesValues,
   );
 
   const purchasesOver200k: Mushak610LineDto[] = purchasesRes.rows.map((r) => ({
@@ -1819,6 +1878,8 @@ export async function getMushak621Report(
   const from = resolved.from!;
   const to = resolved.to!;
 
+  const openingValues: unknown[] = [companyId, from];
+  const openingBranchFilter = addBranchFilter(openingValues, resolved.scope.branchId, 'w');
   const openingRes = await database.query<{
     item_id: string;
     sku: string;
@@ -1832,11 +1893,15 @@ export async function getMushak621Report(
             COALESCE(SUM(CASE WHEN sm.movement_type IN ('OPENING_RECEIPT','GRN_RECEIPT','RETURN_IN','TRANSFER_IN','ADJUSTMENT_IN','REVERSAL_IN')
                               THEN sm.value_poisha ELSE -sm.value_poisha END), 0)::text AS opening_val
        FROM items i
-       LEFT JOIN stock_movements sm
-         ON sm.company_id = i.company_id AND sm.item_id = i.id AND sm.movement_date < $2::date
+       LEFT JOIN (
+         SELECT sm_in.company_id, sm_in.item_id, sm_in.movement_type, sm_in.quantity, sm_in.value_poisha
+           FROM stock_movements sm_in
+           LEFT JOIN warehouses w ON w.company_id = sm_in.company_id AND w.id = sm_in.warehouse_id
+          WHERE sm_in.company_id = $1 AND sm_in.movement_date < $2::date ${openingBranchFilter}
+       ) sm ON sm.company_id = i.company_id AND sm.item_id = i.id
       WHERE i.company_id = $1
       GROUP BY i.id, i.sku, i.name_en`,
-    [companyId, from],
+    openingValues,
   );
 
   const openingMap = new Map<string, { sku: string; nameEn: string; qty: bigint; val: bigint }>();
@@ -1849,6 +1914,8 @@ export async function getMushak621Report(
     });
   }
 
+  const eventsValues: unknown[] = [companyId, from, to];
+  const eventsBranchFilter = addBranchFilter(eventsValues, resolved.scope.branchId, 'd');
   const eventsRes = await database.query<{
     event_date: Date;
     direction: 'PURCHASE' | 'SALE';
@@ -1870,22 +1937,23 @@ export async function getMushak621Report(
             i.sku,
             i.name_en AS item_name_en,
             COALESCE(l.quantity, 1)::text AS qty,
-            (l.line_subtotal_poisha - l.discount_poisha)::text AS value_poisha,
+            l.line_base_poisha::text AS value_poisha,
             0::bigint::text AS sd_poisha,
             COALESCE(t.amount_poisha, 0)::text AS vat_poisha,
             COALESCE(d.supplier_mushak63_serial, d.supplier_invoice_no, d.document_no) AS doc_no,
             p.name_en AS counterparty_name,
             COALESCE(d.supplier_bin, p.bin) AS counterparty_bin,
-            p.address AS counterparty_address
+            COALESCE(NULLIF(p.address_en, ''), p.address_bn) AS counterparty_address
        FROM purchase_document_lines l
        JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.document_id
        JOIN items i ON i.company_id = l.company_id AND i.id = l.item_id
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
        LEFT JOIN purchase_document_taxes t ON t.company_id = l.company_id AND t.line_id = l.id AND t.tax_type = 'VAT'
+       LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
       WHERE d.company_id = $1
-        AND d.status = 'POSTED'
+        AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))
         AND d.doc_type IN ('PURCHASE_BILL', 'IMPORT_BOE')
-        AND d.doc_date BETWEEN $2::date AND $3::date
+        AND d.doc_date BETWEEN $2::date AND $3::date ${eventsBranchFilter}
      UNION ALL
      SELECT d.doc_date AS event_date,
             'SALE'::text AS direction,
@@ -1893,24 +1961,25 @@ export async function getMushak621Report(
             i.sku,
             i.name_en AS item_name_en,
             COALESCE(l.quantity, 1)::text AS qty,
-            (l.line_subtotal_poisha - l.discount_poisha)::text AS value_poisha,
+            l.line_base_poisha::text AS value_poisha,
             COALESCE(l.sd_poisha, 0)::text AS sd_poisha,
             COALESCE(t.amount_poisha, 0)::text AS vat_poisha,
             COALESCE(d.statutory_serial, d.document_no) AS doc_no,
             p.name_en AS counterparty_name,
             p.bin AS counterparty_bin,
-            p.address AS counterparty_address
+            COALESCE(NULLIF(p.address_en, ''), p.address_bn) AS counterparty_address
        FROM sales_document_lines l
        JOIN sales_documents d ON d.company_id = l.company_id AND d.id = l.document_id
        JOIN items i ON i.company_id = l.company_id AND i.id = l.item_id
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
        LEFT JOIN sales_document_taxes t ON t.company_id = l.company_id AND t.line_id = l.id
+       LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
       WHERE d.company_id = $1
-        AND d.status = 'POSTED'
+        AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))
         AND d.doc_type = 'SALES_INVOICE'
-        AND d.doc_date BETWEEN $2::date AND $3::date
+        AND d.doc_date BETWEEN $2::date AND $3::date ${eventsBranchFilter}
       ORDER BY event_date ASC, direction ASC`,
-    [companyId, from, to],
+    eventsValues,
   );
 
   const rows: Mushak621LineDto[] = [];

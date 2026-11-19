@@ -71,7 +71,7 @@ export function resolveNoteRef(accountCode?: string | null, _accountType?: strin
   if (code.startsWith('13')) return 'Note 6';
   if (code.startsWith('121')) return 'Note 7';
   if (code === '1140') return 'Note 8';
-  if (code === '1145') return 'Note 9';
+  if (code === '1145' || code === '1125') return 'Note 9';
   if (code === '1150') return 'Note 10';
   if (code.startsWith('111') || code.startsWith('112') || code.startsWith('113') || code.startsWith('101') || code.startsWith('102')) return 'Note 11';
   if (code.startsWith('311') || code.startsWith('310')) return 'Note 12';
@@ -461,7 +461,7 @@ export async function getBalanceSheetReport(
       comparativeMap,
       (row) =>
         (row.accountType === 'ASSET' && row.subCategory === 'CURRENT_ASSET') ||
-        ['1140', '1145', '1150'].includes(row.code),
+        ['1140', '1145', '1125', '1150'].includes(row.code),
     ),
     balanceSheetSection('equity', current, comparativeMap, (row) => row.accountType === 'EQUITY'),
     balanceSheetSection(
@@ -941,7 +941,7 @@ export async function getCashFlowReport(
   let cashPaidForVdsAndVat = 0n;
   let cashPaidForTdsAndAit = 0n;
   for (const entry of current.sections.operating.values()) {
-    if (['1140', '1145', '2120', '2130'].includes(entry.code)) {
+    if (['1140', '1145', '1125', '2120', '2130'].includes(entry.code)) {
       cashPaidForVdsAndVat += entry.amount;
     }
     if (['1150', '2140', '2141', '2170'].includes(entry.code)) {
@@ -949,17 +949,150 @@ export async function getCashFlowReport(
     }
   }
 
-  let pnlProfitBeforeTax: bigint;
-  try {
-    const pnl = await getProfitAndLossReport(database, companyId, input);
-    pnlProfitBeforeTax = BigInt(pnl.totals.profitBeforeTaxPoisha);
-  } catch {
-    pnlProfitBeforeTax = 0n;
+  const pnl = await getProfitAndLossReport(database, companyId, input);
+  const pnlProfitBeforeTax = BigInt(pnl.totals.profitBeforeTaxPoisha);
+
+  const periodBalances = await loadAccountBalances(
+    database,
+    companyId,
+    from,
+    to,
+    resolved.scope.branchId,
+    resolved.scope.branchScope,
+  );
+  const cashIdSet = new Set(cashIds);
+  let nonCashDepreciation = 0n;
+  let wcInventory = 0n;
+  let wcReceivables = 0n;
+  let wcPayables = 0n;
+
+  for (const row of periodBalances) {
+    const pAmt = periodAmount(row);
+    if (pAmt === 0n) continue;
+    if (
+      row.accountType === 'EXPENSE' &&
+      (/depreciat|amortis/i.test(row.nameEn) || row.code === '5250' || row.code === '5350')
+    ) {
+      nonCashDepreciation += normalAmount(row.accountType, pAmt);
+    }
+    if (row.accountType === 'ASSET' && row.subCategory === 'CURRENT_ASSET' && !cashIdSet.has(row.id)) {
+      if (row.controlSubledger === 'INVENTORY' || row.code.startsWith('113') || row.code.startsWith('13')) {
+        wcInventory -= pAmt;
+      } else if (!['1140', '1145', '1125', '1150'].includes(row.code)) {
+        wcReceivables -= pAmt;
+      }
+    }
+    if (
+      row.accountType === 'LIABILITY' &&
+      row.subCategory === 'CURRENT_LIABILITY' &&
+      !['2120', '2130', '2140', '2141', '2170'].includes(row.code)
+    ) {
+      wcPayables -= pAmt;
+    }
+  }
+
+  const adjustments: ReportLineDto[] = [];
+  if (nonCashDepreciation !== 0n) {
+    adjustments.push({
+      accountId: null,
+      accountCode: 'NON_CASH_DEPR',
+      accountNameEn: 'Depreciation and amortisation (non-cash)',
+      accountNameBn: 'অবচয় ও অ্যামোর্টাইজেশন (নগদ-বহির্ভূত)',
+      amountPoisha: nonCashDepreciation.toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Non-cash depreciation/amortisation expense added back',
+      noteRef: 'Note 4',
+    });
+  }
+  const financeCostsPnl = BigInt(pnl.totals.financeCostsPoisha ?? '0');
+  if (financeCostsPnl !== 0n && (sections[2]?.lines.some((line) => line.accountCode?.startsWith('54')) ?? false)) {
+    adjustments.push({
+      accountId: null,
+      accountCode: 'FINANCE_COST_RECLASS',
+      accountNameEn: 'Finance costs classified under financing activities',
+      accountNameBn: 'অর্থায়ন কার্যক্রমে শ্রেণিবদ্ধ অর্থায়ন ব্যয়',
+      amountPoisha: financeCostsPnl.toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Reconciles PBT to operating cash flows before financing cash outflows',
+      noteRef: 'Note 25',
+    });
+  }
+  const investingIncomePnl = BigInt(pnl.totals.investingIncomePoisha ?? '0');
+  if (investingIncomePnl !== 0n && (sections[1]?.lines.some((line) => line.accountCode?.startsWith('42')) ?? false)) {
+    adjustments.push({
+      accountId: null,
+      accountCode: 'INVESTING_INCOME_RECLASS',
+      accountNameEn: 'Investing income classified under investing activities',
+      accountNameBn: 'বিনিয়োগ কার্যক্রমে শ্রেণিবদ্ধ বিনিয়োগ আয়',
+      amountPoisha: (-investingIncomePnl).toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Reconciles PBT to operating cash flows before investing cash inflows',
+      noteRef: 'Note 24',
+    });
+  }
+
+  const workingCapitalChanges: ReportLineDto[] = [];
+  if (wcReceivables !== 0n) {
+    workingCapitalChanges.push({
+      accountId: null,
+      accountCode: 'WC_RECEIVABLES',
+      accountNameEn: 'Changes in trade and other receivables',
+      accountNameBn: 'প্রাপ্য হিসাবের পরিবর্তন',
+      amountPoisha: wcReceivables.toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Derived from movement in trade/other receivable accounts',
+      noteRef: 'Note 7',
+    });
+  }
+  if (wcInventory !== 0n) {
+    workingCapitalChanges.push({
+      accountId: null,
+      accountCode: 'WC_INVENTORY',
+      accountNameEn: 'Changes in inventories',
+      accountNameBn: 'মজুদের পরিবর্তন',
+      amountPoisha: wcInventory.toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Derived from movement in inventory accounts',
+      noteRef: 'Note 6',
+    });
+  }
+  if (wcPayables !== 0n) {
+    workingCapitalChanges.push({
+      accountId: null,
+      accountCode: 'WC_PAYABLES',
+      accountNameEn: 'Changes in trade and other payables',
+      accountNameBn: 'প্রদেয় হিসাবের পরিবর্তন',
+      amountPoisha: wcPayables.toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Derived from movement in trade/other payable accounts',
+      noteRef: 'Note 16',
+    });
   }
 
   const operatingTotal = BigInt(sections[0]?.totalPoisha ?? '0');
   const cashGeneratedFromOps = operatingTotal - cashPaidForVdsAndVat - cashPaidForTdsAndAit;
-  const workingCapitalDelta = cashGeneratedFromOps - pnlProfitBeforeTax;
+  const totalAdjustments = adjustments.reduce((sum, item) => sum + BigInt(item.amountPoisha), 0n);
+  const totalWcLines = workingCapitalChanges.reduce((sum, item) => sum + BigInt(item.amountPoisha), 0n);
+  const residualTimingDelta = cashGeneratedFromOps - (pnlProfitBeforeTax + totalAdjustments + totalWcLines);
+  if (residualTimingDelta !== 0n || workingCapitalChanges.length === 0) {
+    workingCapitalChanges.push({
+      accountId: null,
+      accountCode: 'NON_CASH_AND_TIMING',
+      accountNameEn: 'Other non-cash items and operating timing differences',
+      accountNameBn: 'অন্যান্য নগদ-বহির্ভূত ও পরিচালন সময়কাল পার্থক্য',
+      amountPoisha: residualTimingDelta.toString(),
+      comparativePoisha: '0',
+      kind: 'DERIVED',
+      note: 'Accrual-to-cash timing differences not captured in primary working-capital buckets',
+      noteRef: null,
+    });
+  }
 
   const checks: ReportCheckDto[] = [
     checkDto({
@@ -1034,20 +1167,8 @@ export async function getCashFlowReport(
     cashPaidForTdsAndAitPoisha: cashPaidForTdsAndAit.toString(),
     indirectMethod: {
       profitBeforeTaxPoisha: pnlProfitBeforeTax.toString(),
-      adjustments: [],
-      workingCapitalChanges: [
-        {
-          accountId: null,
-          accountCode: 'WC_ADJ',
-          accountNameEn: 'Working capital adjustments (trade receivables, payables, inventories)',
-          accountNameBn: 'কার্যকরী মূলধনের সমন্বয়',
-          amountPoisha: workingCapitalDelta.toString(),
-          comparativePoisha: '0',
-          kind: 'DERIVED',
-          note: 'Reconciles PBT to operating cash flows',
-          noteRef: null,
-        },
-      ],
+      adjustments,
+      workingCapitalChanges,
       cashGeneratedFromOperationsPoisha: cashGeneratedFromOps.toString(),
       cashPaidForVdsAndVatPoisha: cashPaidForVdsAndVat.toString(),
       cashPaidForTdsAndAitPoisha: cashPaidForTdsAndAit.toString(),
@@ -1078,7 +1199,44 @@ interface EquitySliceTotals {
   closing: bigint;
 }
 
-function equitySlice(rows: AccountBalanceRow[]): EquitySliceTotals {
+async function loadClosingJournalPeriodEffect(
+  database: Queryable,
+  companyId: string,
+  from: string,
+  to: string,
+  branchId: string | null,
+  branchScope: 'ALL' | 'UNASSIGNED' | 'BRANCH',
+): Promise<Map<string, bigint>> {
+  const values: unknown[] = [companyId, from, to];
+  let branchFilter = '';
+  if (branchScope === 'UNASSIGNED') {
+    branchFilter = 'AND j.branch_id IS NULL';
+  } else if (branchId) {
+    values.push(branchId);
+    branchFilter = `AND j.branch_id = $${values.length}`;
+  }
+  const result = await database.query<{ account_id: string; net_debit: string }>(
+    `SELECT l.account_id,
+            COALESCE(SUM(l.debit_poisha - l.credit_poisha), 0)::text AS net_debit
+       FROM journal_lines l
+       JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+      WHERE l.company_id = $1
+        AND j.status IN ('POSTED', 'REVERSED')
+        AND j.source_module IN ('CLOSING', 'CLOSE')
+        AND j.posting_date >= $2::date
+        AND j.posting_date <= $3::date
+        ${branchFilter}
+      GROUP BY l.account_id`,
+    values,
+  );
+  return new Map(result.rows.map((r) => [r.account_id, BigInt(r.net_debit)]));
+}
+
+function periodAmountExcludingClosing(row: AccountBalanceRow, closingEffects: Map<string, bigint>): bigint {
+  return periodAmount(row) - (closingEffects.get(row.id) ?? 0n);
+}
+
+function equitySlice(rows: AccountBalanceRow[], closingEffects: Map<string, bigint>): EquitySliceTotals {
   const equity = rows.filter((row) => row.accountType === 'EQUITY');
   const capital = equity.filter((row) => row.subCategory === 'EQUITY_CAPITAL');
   const reserves = equity.filter((row) => row.subCategory === 'EQUITY_RESERVES');
@@ -1087,7 +1245,8 @@ function equitySlice(rows: AccountBalanceRow[]): EquitySliceTotals {
     0n,
   );
   const pnlPeriod = rows.reduce(
-    (sum, row) => sum + (PNL_SUBCATEGORIES.has(row.subCategory) ? -periodAmount(row) : 0n),
+    (sum, row) =>
+      sum + (PNL_SUBCATEGORIES.has(row.subCategory) ? -periodAmountExcludingClosing(row, closingEffects) : 0n),
     0n,
   );
   const pnlClosing = rows.reduce(
@@ -1095,17 +1254,21 @@ function equitySlice(rows: AccountBalanceRow[]): EquitySliceTotals {
     0n,
   );
   const capitalOpening = capital.reduce((sum, row) => sum + normalAmount(row.accountType, openingAmount(row)), 0n);
-  const capitalMovement = capital.reduce((sum, row) => sum + normalAmount(row.accountType, periodAmount(row)), 0n);
+  const capitalMovement = capital.reduce(
+    (sum, row) => sum + normalAmount(row.accountType, periodAmountExcludingClosing(row, closingEffects)),
+    0n,
+  );
   const capitalClosing = capital.reduce((sum, row) => sum + normalAmount(row.accountType, closingAmount(row)), 0n);
   const reservesOpening = reserves.reduce((sum, row) => sum + normalAmount(row.accountType, openingAmount(row)), 0n);
-  const reservesMovement = reserves.reduce((sum, row) => sum + normalAmount(row.accountType, periodAmount(row)), 0n);
+  const reservesMovement = reserves.reduce(
+    (sum, row) => sum + normalAmount(row.accountType, periodAmountExcludingClosing(row, closingEffects)),
+    0n,
+  );
   const reservesClosing = reserves.reduce((sum, row) => sum + normalAmount(row.accountType, closingAmount(row)), 0n);
-  const closingEntries = pnlClosing - pnlOpening - pnlPeriod;
   const opening = capitalOpening + reservesOpening + pnlOpening;
-  // Closing entries move the unclosed P&L balance into equity. Adding the movement and the transfer
-  // leaves the statement equation intact without double counting.
+  const closing = capitalClosing + reservesClosing + pnlClosing;
+  const closingEntries = closing - (opening + pnlPeriod + capitalMovement + reservesMovement);
   const owner = capitalMovement + reservesMovement + closingEntries;
-  const closing = opening + pnlPeriod + owner;
   return {
     capitalOpening,
     capitalClosing,
@@ -1126,6 +1289,8 @@ function equitySlice(rows: AccountBalanceRow[]): EquitySliceTotals {
 function equityRows(
   current: AccountBalanceRow[],
   comparative: AccountBalanceRow[],
+  currentClosingEffects: Map<string, bigint>,
+  comparativeClosingEffects: Map<string, bigint>,
 ): {
   rows: ChangesInEquityRowDto[];
   opening: bigint;
@@ -1137,8 +1302,8 @@ function equityRows(
   const currentEquityMap = byId(current.filter((row) => row.accountType === 'EQUITY'));
   const comparativeEquity = byId(comparative.filter((row) => row.accountType === 'EQUITY'));
   const equityIds = new Set([...currentEquityMap.keys(), ...comparativeEquity.keys()]);
-  const currentTotals = equitySlice(current);
-  const comparativeTotals = equitySlice(comparative);
+  const currentTotals = equitySlice(current, currentClosingEffects);
+  const comparativeTotals = equitySlice(comparative, comparativeClosingEffects);
 
   const rows: ChangesInEquityRowDto[] = [
     {
@@ -1201,7 +1366,9 @@ function equityRows(
       labelBn: `${row.code} — ${row.nameBn ?? row.nameEn}`,
       shareCapitalPoisha: '0',
       retainedEarningsPoisha: '0',
-      reservesPoisha: currentRow ? normalAmount(currentRow.accountType, periodAmount(currentRow)).toString() : '0',
+      reservesPoisha: currentRow
+        ? normalAmount(currentRow.accountType, periodAmountExcludingClosing(currentRow, currentClosingEffects)).toString()
+        : '0',
       totalPoisha: currentRow ? normalAmount(currentRow.accountType, closingAmount(currentRow)).toString() : '0',
       comparativeTotalPoisha: comp ? normalAmount(comp.accountType, closingAmount(comp)).toString() : '0',
       kind: 'EQUITY_ACCOUNT',
@@ -1227,26 +1394,46 @@ export async function getChangesInEquityReport(
   const resolved = await resolveRangeScope(database, companyId, input);
   const from = resolved.from!;
   const to = resolved.to!;
-  const current = await loadAccountBalances(
-    database,
-    companyId,
-    from,
-    to,
-    resolved.scope.branchId,
-    resolved.scope.branchScope,
-  );
-  const comparative =
+  const [current, currentClosingEffects] = await Promise.all([
+    loadAccountBalances(
+      database,
+      companyId,
+      from,
+      to,
+      resolved.scope.branchId,
+      resolved.scope.branchScope,
+    ),
+    loadClosingJournalPeriodEffect(
+      database,
+      companyId,
+      from,
+      to,
+      resolved.scope.branchId,
+      resolved.scope.branchScope,
+    ),
+  ]);
+  const [comparative, comparativeClosingEffects] =
     resolved.comparativeFrom && resolved.comparativeTo
-      ? await loadAccountBalances(
-          database,
-          companyId,
-          resolved.comparativeFrom,
-          resolved.comparativeTo,
-          resolved.scope.branchId,
-          resolved.scope.branchScope,
-        )
-      : [];
-  const result = equityRows(current, comparative);
+      ? await Promise.all([
+          loadAccountBalances(
+            database,
+            companyId,
+            resolved.comparativeFrom,
+            resolved.comparativeTo,
+            resolved.scope.branchId,
+            resolved.scope.branchScope,
+          ),
+          loadClosingJournalPeriodEffect(
+            database,
+            companyId,
+            resolved.comparativeFrom,
+            resolved.comparativeTo,
+            resolved.scope.branchId,
+            resolved.scope.branchScope,
+          ),
+        ])
+      : [[], new Map<string, bigint>()];
+  const result = equityRows(current, comparative, currentClosingEffects, comparativeClosingEffects);
 
   const balanceSheet = await getBalanceSheetReport(database, companyId, {
     ...input,

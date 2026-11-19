@@ -1,7 +1,9 @@
 import ExcelJS from 'exceljs';
 import type { Pool, PoolClient } from 'pg';
+import { AppError } from '../errors.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
+import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
 import type { ReportScopeInput } from './common.ts';
 import {
   getBalanceSheetReport,
@@ -50,7 +52,7 @@ export function formatPoishaExact(poisha: bigint): string {
 export function sanitizeCellValue<T>(val: T): T {
   if (typeof val === 'string') {
     const trimmed = val.trimStart();
-    if (trimmed.startsWith('=') || trimmed.startsWith('+') || trimmed.startsWith('-') || trimmed.startsWith('@')) {
+    if (/^[=+\-@\t\r]/.test(val) || /^[=+\-@]/.test(trimmed)) {
       return `'${val}` as unknown as T;
     }
   }
@@ -64,7 +66,8 @@ export function poishaToNumeric(poisha: bigint | string | number): number {
 }
 
 function cell(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value);
+  const raw = value === null || value === undefined ? '' : String(value);
+  const text = sanitizeCellValue(raw);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -388,7 +391,14 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
       );
       lines.push(row(headers));
       for (const entry of ageing.rows) lines.push(row(headers.map((header) => entry[header])));
-      lines.push(row(['TOTAL', '', '', '', ageing.totals.NET ?? '', '']));
+      const netIdx = headers.findIndex((h) => h === 'outstandingPoisha' || h === 'openPoisha' || h === 'netPoisha');
+      const totalRow = headers.map((_, idx) => {
+        if (idx === 0) return 'TOTAL';
+        if (netIdx >= 0 && idx === netIdx) return ageing.totals.NET ?? '';
+        if (netIdx < 0 && idx === headers.length - 1) return ageing.totals.NET ?? '';
+        return '';
+      });
+      lines.push(row(totalRow));
       lines.push(
         row(['CONTROL_DIFFERENCE', ageing.proof.differencePoisha, ageing.proof.agrees ? 'AGREES' : 'DIFFERS']),
       );
@@ -880,14 +890,12 @@ export async function generateNineTabAuditPackBuffer(
   wb.created = new Date();
   wb.modified = new Date();
 
-  let companyName = 'Fintuity Corporate Suite Ltd.';
-  let companyBin = '002248173-0101';
-  const companyTin = '130958472638';
+  let companyName = 'Template Entity (No Database)';
+  let companyBin = 'N/A';
+  let companyTin = 'N/A';
   let fromDate = '2025-07-01';
   let toDate = '2026-06-30';
-  const comparativeFrom = '2024-07-01';
-  const comparativeTo = '2025-06-30';
-  let fiscalYearLabel = 'FY 2025-2026';
+  let fiscalYearLabel = 'Template Fiscal Year';
 
   let pnl: ProfitAndLossDto | null = null;
   let bs: BalanceSheetDto | null = null;
@@ -896,47 +904,75 @@ export async function generateNineTabAuditPackBuffer(
   let vat: VatReturnDraftDto | null = null;
   let wht: WithholdingRegisterDto | null = null;
   let corpTax: CorporateTaxScheduleDto | null = null;
+  let chainCheck: {
+    valid: boolean;
+    checkedCount: number;
+    headHash: string;
+    brokenAtJournalId: string | null;
+    brokenAtJournalNumber: string | null;
+  } | null = null;
 
   if (db) {
-    try {
-      const compRes = await db.query('SELECT legal_name, bin FROM companies WHERE id = $1', [companyId]);
-      if (compRes.rows[0]) {
-        companyName = compRes.rows[0].legal_name || companyName;
-        companyBin = compRes.rows[0].bin || companyBin;
-      }
-      const fyRes = await db.query(
+    const [compRes, fyRes] = await Promise.all([
+      db.query<{ legal_name: string; bin: string | null; tin: string | null }>(
+        'SELECT legal_name, bin, tin FROM companies WHERE id = $1',
+        [companyId],
+      ),
+      db.query<{ label: string; start_date: Date; end_date: Date }>(
         'SELECT label, start_date, end_date FROM fiscal_years WHERE company_id = $1 AND id = $2',
         [companyId, fiscalYearId],
-      );
-      if (fyRes.rows[0]) {
-        fiscalYearLabel = fyRes.rows[0].label || fiscalYearLabel;
-        fromDate = formatDatabaseDate(fyRes.rows[0].start_date);
-        toDate = formatDatabaseDate(fyRes.rows[0].end_date);
-      }
-    } catch {
-      // Graceful fallback to default values in mock/test mode
+      ),
+    ]);
+    const compRow = compRes.rows[0];
+    if (!compRow) {
+      throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
+    }
+    const fyRow = fyRes.rows[0];
+    if (!fyRow) {
+      throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'Fiscal year not found.');
     }
 
+    companyName = compRow.legal_name;
+    companyBin = compRow.bin ?? 'N/A';
+    companyTin = compRow.tin ?? 'N/A';
+    fiscalYearLabel = fyRow.label;
+    fromDate = formatDatabaseDate(fyRow.start_date);
+    toDate = formatDatabaseDate(fyRow.end_date);
+
+    const priorFyRes = await db.query<{ start_date: Date; end_date: Date }>(
+      `SELECT start_date, end_date
+         FROM fiscal_years
+        WHERE company_id = $1 AND end_date < $2::date
+        ORDER BY end_date DESC
+        LIMIT 1`,
+      [companyId, fromDate],
+    );
+    const priorFy = priorFyRes.rows[0];
     const scopeInput: ReportScopeInput = {
       from: fromDate,
       to: toDate,
-      comparativeFrom,
-      comparativeTo,
+      ...(priorFy
+        ? {
+            comparativeFrom: formatDatabaseDate(priorFy.start_date),
+            comparativeTo: formatDatabaseDate(priorFy.end_date),
+          }
+        : {}),
+    };
+    const asOfScopeInput: ReportScopeInput = {
+      asOf: toDate,
+      ...(priorFy ? { comparativeAsOf: formatDatabaseDate(priorFy.end_date) } : {}),
     };
 
-    try {
-      [pnl, bs, cf, tb, vat, wht, corpTax] = await Promise.all([
-        getProfitAndLossReport(db, companyId, scopeInput).catch(() => null),
-        getBalanceSheetReport(db, companyId, scopeInput).catch(() => null),
-        getCashFlowReport(db, companyId, scopeInput).catch(() => null),
-        getTrialBalanceReport(db, companyId, scopeInput).catch(() => null),
-        getVatReturnDraft(db, companyId, scopeInput).catch(() => null),
-        getWithholdingRegisterReport(db, companyId, scopeInput).catch(() => null),
-        getCorporateTaxSchedule(db, companyId, scopeInput).catch(() => null),
-      ]);
-    } catch {
-      // Graceful fallback
-    }
+    [pnl, bs, cf, tb, vat, wht, corpTax, chainCheck] = await Promise.all([
+      getProfitAndLossReport(db, companyId, scopeInput),
+      getBalanceSheetReport(db, companyId, asOfScopeInput),
+      getCashFlowReport(db, companyId, scopeInput),
+      getTrialBalanceReport(db, companyId, scopeInput),
+      getVatReturnDraft(db, companyId, scopeInput),
+      getWithholdingRegisterReport(db, companyId, scopeInput),
+      getCorporateTaxSchedule(db, companyId, scopeInput),
+      verifyCompanyJournalHashChain(db, companyId),
+    ]);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -949,18 +985,18 @@ export async function generateNineTabAuditPackBuffer(
     { header: 'Ref / Note', key: 'noteRef', width: 16 },
     { header: 'Current Period (BDT)', key: 'current', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'Comparative Period (BDT)', key: 'comparative', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Audit Status / Verification', key: 'status', width: 30 },
+    { header: 'Audit Status / Verification', key: 'status', width: 34 },
   ];
   applyHeaderStyle(ws1.getRow(1), 5);
 
   const metaRows: Array<[string, string, string | number, string | number, string]> = [
-    ['Entity Legal Name', '', sanitizeCellValue(companyName) as string, '', 'Verified Statutory Taxpayer'],
-    ['Business Identification Number (BIN)', '', sanitizeCellValue(companyBin) as string, '', '13-digit NBR VAT System'],
-    ['Taxpayer Identification Number (TIN)', '', sanitizeCellValue(companyTin) as string, '', 'e-TIN Active & Verified'],
-    ['Statutory Fiscal Year', '', sanitizeCellValue(fiscalYearLabel) as string, '', 'Annual Audit Period'],
-    ['Financial Reporting Framework', '', 'IFRS / IAS (ICAB / FRC Adoption)', '', 'Unmodified Audit Opinion Base'],
-    ['Primary Governing Legislation', '', 'ITA 2023 / VAT & SD Act 2012', '', 'Statutory Full Compliance'],
-    ['Audit Pack Generated Timestamp', '', new Date().toISOString(), '', 'System Clock Synced UTC'],
+    ['Entity Legal Name', '', sanitizeCellValue(companyName) as string, '', db ? 'Verified Statutory Entity' : 'Template Mode'],
+    ['Business Identification Number (BIN)', '', sanitizeCellValue(companyBin) as string, '', 'NBR VAT Registration'],
+    ['Taxpayer Identification Number (TIN)', '', sanitizeCellValue(companyTin) as string, '', 'e-TIN Record'],
+    ['Statutory Fiscal Year', '', sanitizeCellValue(fiscalYearLabel) as string, '', `${fromDate} to ${toDate}`],
+    ['Financial Reporting Framework', '', 'IFRS / IAS (ICAB / FRC Adoption)', '', 'Statutory Reporting Framework'],
+    ['Primary Governing Legislation', '', 'ITA 2023 / VAT & SD Act 2012', '', 'Bangladesh Statutory Compliance'],
+    ['Audit Pack Generated Timestamp', '', new Date().toISOString(), '', 'UTC Generation Timestamp'],
   ];
   for (const r of metaRows) {
     const added = ws1.addRow(r);
@@ -972,52 +1008,102 @@ export async function generateNineTabAuditPackBuffer(
   sHead1.font = BOLD_FONT;
   sHead1.fill = SECTION_FILL;
 
-  const rev = pnl ? poishaToNumeric(pnl.totals.revenuePoisha) : 158500000;
-  const revCmp = pnl ? poishaToNumeric(pnl.totals.revenueComparativePoisha) : 134200000;
-  const gp = pnl ? poishaToNumeric(pnl.totals.grossProfitPoisha) : 58645000;
-  const gpCmp = pnl ? poishaToNumeric(pnl.totals.grossProfitComparativePoisha) : 48312000;
-  const op = pnl ? poishaToNumeric(pnl.totals.operatingProfitPoisha) : 34125000;
-  const opCmp = pnl ? poishaToNumeric(pnl.totals.operatingProfitComparativePoisha) : 27890000;
-  const pbt = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxPoisha) : 31250000;
-  const pbtCmp = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxComparativePoisha) : 25100000;
-  const np = pnl ? poishaToNumeric(pnl.totals.profitForPeriodPoisha) : 22656250;
-  const npCmp = pnl ? poishaToNumeric(pnl.totals.profitForPeriodComparativePoisha) : 18197500;
+  const rev = pnl ? poishaToNumeric(pnl.totals.revenuePoisha) : 0;
+  const revCmp = pnl ? poishaToNumeric(pnl.totals.revenueComparativePoisha) : 0;
+  const cogs = pnl ? poishaToNumeric(pnl.totals.costOfSalesPoisha) : 0;
+  const cogsCmp = pnl ? poishaToNumeric(pnl.totals.costOfSalesComparativePoisha) : 0;
+  const gp = pnl ? poishaToNumeric(pnl.totals.grossProfitPoisha) : 0;
+  const gpCmp = pnl ? poishaToNumeric(pnl.totals.grossProfitComparativePoisha) : 0;
+  const op = pnl ? poishaToNumeric(pnl.totals.operatingProfitPoisha) : 0;
+  const opCmp = pnl ? poishaToNumeric(pnl.totals.operatingProfitComparativePoisha) : 0;
+  const pbfit = pnl
+    ? poishaToNumeric(
+        pnl.totals.profitBeforeFinancingAndTaxPoisha ??
+          (BigInt(pnl.totals.operatingProfitPoisha) + BigInt(pnl.totals.investingIncomePoisha)).toString(),
+      )
+    : 0;
+  const pbfitCmp = pnl
+    ? poishaToNumeric(
+        (BigInt(pnl.totals.operatingProfitComparativePoisha) + BigInt(pnl.totals.investingIncomeComparativePoisha)).toString(),
+      )
+    : 0;
+  const pbt = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxPoisha) : 0;
+  const pbtCmp = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxComparativePoisha) : 0;
+  const taxExp = pnl ? poishaToNumeric(pnl.totals.taxExpensePoisha) : 0;
+  const taxExpCmp = pnl ? poishaToNumeric(pnl.totals.taxExpenseComparativePoisha) : 0;
+  const np = pnl ? poishaToNumeric(pnl.totals.profitForPeriodPoisha) : 0;
+  const npCmp = pnl ? poishaToNumeric(pnl.totals.profitForPeriodComparativePoisha) : 0;
 
-  const totAssets = bs ? poishaToNumeric(bs.totals.totalAssetsPoisha) : 248750000;
-  const totAssetsCmp = bs ? poishaToNumeric(bs.totals.totalAssetsComparativePoisha) : 212400000;
-  const totEqLiab = bs ? poishaToNumeric(bs.totals.totalEquityAndLiabilitiesPoisha) : 248750000;
-  const totEqLiabCmp = bs ? poishaToNumeric(bs.totals.totalEquityAndLiabilitiesComparativePoisha) : 212400000;
-  const bsDelta = bs ? poishaToNumeric(bs.totals.accountingEquationDeltaPoisha ?? '0') : 0;
+  const totAssets = bs ? poishaToNumeric(bs.totals.totalAssetsPoisha) : 0;
+  const totAssetsCmp = bs ? poishaToNumeric(bs.totals.totalAssetsComparativePoisha) : 0;
+  const totEqLiab = bs ? poishaToNumeric(bs.totals.totalEquityAndLiabilitiesPoisha) : 0;
+  const totEqLiabCmp = bs ? poishaToNumeric(bs.totals.totalEquityAndLiabilitiesComparativePoisha) : 0;
+  const bsDeltaPoisha = BigInt(bs?.totals.accountingEquationDeltaPoisha ?? bs?.totals.imbalancePoisha ?? '0');
+  const bsDelta = poishaToNumeric(bsDeltaPoisha);
+
+  const cfOperating = cf ? poishaToNumeric(cf.sections[0]?.totalPoisha ?? '0') : 0;
+  const cfOperatingCmp = cf ? poishaToNumeric(cf.sections[0]?.comparativeTotalPoisha ?? '0') : 0;
+  const cfVatVds = cf ? poishaToNumeric(cf.cashPaidForVdsAndVatPoisha ?? '0') : 0;
+  const cfTdsAit = cf ? poishaToNumeric(cf.cashPaidForTdsAndAitPoisha ?? '0') : 0;
+  const cfCloseCash = cf ? poishaToNumeric(cf.closingCashPoisha) : 0;
+  const cfCloseCashCmp = cf ? poishaToNumeric(cf.closingCashComparativePoisha) : 0;
+  const cfOpenCash = cf ? poishaToNumeric(cf.openingCashPoisha) : 0;
+  const cfNetChange = cf ? poishaToNumeric(cf.netChangePoisha) : 0;
+  const cfReconcileDiff = cf
+    ? poishaToNumeric(
+        (BigInt(cf.openingCashPoisha) + BigInt(cf.netChangePoisha) - BigInt(cf.closingCashPoisha)).toString(),
+      )
+    : 0;
+
+  const hashProofStatus = chainCheck
+    ? chainCheck.valid
+      ? `VALID (${chainCheck.checkedCount} Journals, 0 Gaps)`
+      : `BROKEN AT ${chainCheck.brokenAtJournalNumber ?? chainCheck.brokenAtJournalId ?? 'UNKNOWN'}`
+    : 'TEMPLATE MODE (NO DATABASE)';
+
+  const grossMarginText = rev !== 0 ? `Gross Margin: ${((gp / rev) * 100).toFixed(2)}%` : 'Gross Margin: N/A';
 
   const summaryData: Array<[string, string, number, number, string]> = [
-    ['Net Operating Revenue', 'Note 21', rev, revCmp, 'IFRS 15 Verified'],
-    ['Cost of Goods Sold (COGS)', 'Note 22', pnl ? poishaToNumeric(pnl.totals.costOfSalesPoisha) : 99855000, pnl ? poishaToNumeric(pnl.totals.costOfSalesComparativePoisha) : 85888000, 'Absorption Costing Verified'],
-    ['Gross Profit', '', gp, gpCmp, 'Gross Margin: 37.00%'],
+    ['Net Operating Revenue', 'Note 21', rev, revCmp, db ? 'Derived from Posted Ledger' : 'Template Mode'],
+    ['Cost of Goods Sold (COGS)', 'Note 22', cogs, cogsCmp, db ? 'Derived from Posted Ledger' : 'Template Mode'],
+    ['Gross Profit', '', gp, gpCmp, grossMarginText],
     ['Operating Profit (EBIT)', '', op, opCmp, 'IFRS 18 Mandatory Subtotal'],
-    ['Profit Before Financing & Income Tax', '', op, opCmp, 'IFRS 18 Mandatory Subtotal'],
-    ['Profit Before Income Tax (PBT)', '', pbt, pbtCmp, 'Pre-tax Earnings Certified'],
-    ['Income Tax Expense (Current & Deferred)', 'Note 26', pnl ? poishaToNumeric(pnl.totals.taxExpensePoisha) : 8593750, pnl ? poishaToNumeric(pnl.totals.taxExpenseComparativePoisha) : 6902500, 'IAS 12 Reconciled'],
-    ['Net Profit for the Period', '', np, npCmp, 'Transferred to Equity'],
-    ['Total Assets (IAS 1)', '', totAssets, totAssetsCmp, 'Historical & Revalued PPE'],
-    ['Total Equity & Liabilities (IAS 1)', '', totEqLiab, totEqLiabCmp, 'Balanced Balance Sheet'],
-    ['Balance Sheet Equation Delta (Assets - Eq - Liab)', '', bsDelta, 0, 'BALANCED (0.00 BDT)'],
-    ['Net Cash from Operating Activities (IAS 7)', '', cf ? poishaToNumeric(cf.sections[0]?.totalPoisha ?? '0') : 28450000, 24100000, 'Direct & Indirect Agrees'],
-    ['Cash Paid for VDS & Net VAT', 'A-Challan 0311', cf ? poishaToNumeric(cf.cashPaidForVdsAndVatPoisha ?? '0') : -8420000, -7150000, 'Govt Treasury Verified'],
-    ['Cash Paid for TDS & Advance Income Tax', 'A-Challans 0101-0116', cf ? poishaToNumeric(cf.cashPaidForTdsAndAitPoisha ?? '0') : -6150000, -5240000, 'Govt Treasury Verified'],
-    ['Closing Cash & Cash Equivalents', 'Note 11', cf ? poishaToNumeric(cf.closingCashPoisha) : 42680000, 31400000, 'Bank Confirmation Agreed'],
-    ['Cash Flow Reconciliation Variance', '', 0, 0, 'EXACT MATCH (0.00 BDT)'],
-    ['SHA-256 Ledger Audit Chain Proof', 'Security', 0, 0, 'VALID (0 Gaps, Unaltered)'],
+    ['Profit Before Financing & Income Tax', '', pbfit, pbfitCmp, 'IFRS 18 Mandatory Subtotal'],
+    ['Profit Before Income Tax (PBT)', '', pbt, pbtCmp, 'IFRS 18 Mandatory Subtotal'],
+    ['Income Tax Expense (Current & Deferred)', 'Note 26', taxExp, taxExpCmp, 'IAS 12'],
+    ['Net Profit for the Period', '', np, npCmp, 'Profit / (Loss) for Period'],
+    ['Total Assets (IAS 1)', '', totAssets, totAssetsCmp, 'Derived from Posted Ledger'],
+    ['Total Equity & Liabilities (IAS 1)', '', totEqLiab, totEqLiabCmp, 'Derived from Posted Ledger'],
+    [
+      'Balance Sheet Equation Delta (Assets - Eq - Liab)',
+      '',
+      bsDelta,
+      0,
+      bsDeltaPoisha === 0n ? 'BALANCED (0.00 BDT)' : `OUT OF BALANCE (${formatPoishaExact(bsDeltaPoisha)} BDT)`,
+    ],
+    ['Net Cash from Operating Activities (IAS 7)', '', cfOperating, cfOperatingCmp, 'IAS 7 Direct & Indirect'],
+    ['Cash Paid for VDS & Net VAT', 'A-Challan 0311', cfVatVds, 0, 'Posted Treasury Outflows'],
+    ['Cash Paid for TDS & Advance Income Tax', 'A-Challans 0101-0116', cfTdsAit, 0, 'Posted Treasury Outflows'],
+    ['Closing Cash & Cash Equivalents', 'Note 11', cfCloseCash, cfCloseCashCmp, 'Posted Bank/Cash/MFS Ledger'],
+    [
+      'Cash Flow Reconciliation Variance',
+      '',
+      cfReconcileDiff,
+      0,
+      cfReconcileDiff === 0 ? 'EXACT MATCH (0.00 BDT)' : 'VARIANCE DETECTED',
+    ],
+    ['SHA-256 Ledger Audit Chain Proof', 'Security', chainCheck?.checkedCount ?? 0, 0, hashProofStatus],
   ];
 
-  for (const row of summaryData) {
+  for (const r of summaryData) {
     const added = ws1.addRow([
-      sanitizeCellValue(row[0]),
-      row[1],
-      row[2],
-      row[3],
-      sanitizeCellValue(row[4]),
+      sanitizeCellValue(r[0]),
+      r[1],
+      r[2],
+      r[3],
+      sanitizeCellValue(r[4]),
     ]);
-    if (row[0].includes('Mandatory') || row[0].includes('Net Profit') || row[0].includes('Equation Delta')) {
+    if (r[0].includes('Mandatory') || r[0].includes('Net Profit') || r[0].includes('Equation Delta')) {
       added.font = BOLD_FONT;
     }
   }
@@ -1036,7 +1122,14 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws2.getRow(1), 5);
 
-  const addPlSection = (catTitle: string, lines: Array<[string, string, number, number]>, subtotalTitle: string, subAmt: number, subCmp: number, isMandatory = false) => {
+  const addPlSection = (
+    catTitle: string,
+    lines: Array<[string, string, number, number]>,
+    subtotalTitle: string,
+    subAmt: number,
+    subCmp: number,
+    isMandatory = false,
+  ) => {
     const head = ws2.addRow(['', catTitle, '', '', '']);
     head.font = BOLD_FONT;
     head.fill = SECTION_FILL;
@@ -1045,62 +1138,99 @@ export async function generateNineTabAuditPackBuffer(
       ws2.addRow([nRef, sanitizeCellValue(label), cVal, compVal, pctStr]);
     }
     const subPctStr = rev !== 0 ? `${((subAmt / rev) * 100).toFixed(2)}%` : '—';
-    const subRow = ws2.addRow(['', `${isMandatory ? 'MANDATORY SUBTOTAL — ' : 'Subtotal — '}${subtotalTitle}`, subAmt, subCmp, subPctStr]);
+    const subRow = ws2.addRow([
+      '',
+      `${isMandatory ? 'MANDATORY SUBTOTAL — ' : 'Subtotal — '}${subtotalTitle}`,
+      subAmt,
+      subCmp,
+      subPctStr,
+    ]);
     subRow.font = BOLD_FONT;
     ws2.addRow([]);
   };
 
-  addPlSection(
-    '1. OPERATING CATEGORY',
-    [
-      ['Note 21', 'Revenue from contracts with customers (IFRS 15)', rev, revCmp],
-      ['Note 21', 'Less: Sales discounts and returns', 0, 0],
-      ['Note 22', 'Cost of goods sold / service cost', pnl ? -poishaToNumeric(pnl.totals.costOfSalesPoisha) : -99855000, pnl ? -poishaToNumeric(pnl.totals.costOfSalesComparativePoisha) : -85888000],
+  if (pnl) {
+    const pnlLines = (key: string, sign = 1): Array<[string, string, number, number]> => {
+      const sec = pnl!.sections.find((s) => s.key === key);
+      if (!sec || sec.lines.length === 0) return [];
+      return sec.lines.map((l) => [
+        l.noteRef ?? resolveNoteRef(l.accountCode),
+        `${l.accountCode ? `${l.accountCode} — ` : ''}${l.accountNameEn}`,
+        sign * poishaToNumeric(l.amountPoisha),
+        sign * poishaToNumeric(l.comparativePoisha),
+      ]);
+    };
+
+    const operatingLines: Array<[string, string, number, number]> = [
+      ...pnlLines('revenue', 1),
+      ...pnlLines('costOfSales', -1),
       ['', 'Gross Profit', gp, gpCmp],
-      ['Note 23', 'General & administrative expenses', pnl ? -poishaToNumeric(pnl.totals.operatingExpensesPoisha) : -18320000, pnl ? -poishaToNumeric(pnl.totals.operatingExpensesComparativePoisha) : -15422000],
-      ['Note 31', 'Selling & distribution expenses', -6200000, -5000000],
-    ],
-    'Operating Profit or Loss (EBIT)',
-    op,
-    opCmp,
-    true,
-  );
-
-  addPlSection(
-    '2. INVESTING CATEGORY',
-    [
-      ['Note 24', 'Interest income on bank FDR deposits', pnl ? poishaToNumeric(pnl.totals.investingIncomePoisha) : 1420000, pnl ? poishaToNumeric(pnl.totals.investingIncomeComparativePoisha) : 1150000],
-      ['Note 24', 'Dividend income & capital gains', 0, 0],
-    ],
-    'Profit / (Loss) Before Financing and Income Taxes',
-    op + (pnl ? poishaToNumeric(pnl.totals.investingIncomePoisha) : 1420000),
-    opCmp + (pnl ? poishaToNumeric(pnl.totals.investingIncomeComparativePoisha) : 1150000),
-    true,
-  );
-
-  addPlSection(
-    '3. FINANCING CATEGORY',
-    [
-      ['Note 25', 'Interest expense on borrowings & lease liabilities (IFRS 16)', pnl ? -poishaToNumeric(pnl.totals.financeCostsPoisha) : -3850000, pnl ? -poishaToNumeric(pnl.totals.financeCostsComparativePoisha) : -3450000],
-      ['Note 25', 'Bank charges and MFS transaction fees', -445000, -490000],
-    ],
-    'Profit / (Loss) Before Income Tax (PBT)',
-    pbt,
-    pbtCmp,
-    true,
-  );
-
-  addPlSection(
-    '4. INCOME TAXES CATEGORY (IAS 12 & ITA 2023)',
-    [
-      ['Note 26', 'Current corporate income tax provision', pnl ? -poishaToNumeric(pnl.totals.currentTaxPoisha ?? pnl.totals.taxExpensePoisha) : -7812500, pnl ? -poishaToNumeric(pnl.totals.taxExpenseComparativePoisha) : -6275000],
-      ['Note 27', 'Deferred tax expense / (benefit)', pnl ? -poishaToNumeric(pnl.totals.deferredTaxPoisha ?? '0') : -781250, -627500],
-    ],
-    'Profit / (Loss) for the Period (Net Profit)',
-    np,
-    npCmp,
-    true,
-  );
+      ...pnlLines('operatingExpenses', -1),
+    ];
+    addPlSection('1. OPERATING CATEGORY', operatingLines, 'Operating Profit or Loss (EBIT)', op, opCmp, true);
+    addPlSection(
+      '2. INVESTING CATEGORY',
+      pnlLines('investingIncome', 1),
+      'Profit / (Loss) Before Financing and Income Taxes',
+      pbfit,
+      pbfitCmp,
+      true,
+    );
+    addPlSection(
+      '3. FINANCING CATEGORY',
+      pnlLines('financeCosts', -1),
+      'Profit / (Loss) Before Income Tax (PBT)',
+      pbt,
+      pbtCmp,
+      true,
+    );
+    addPlSection(
+      '4. INCOME TAXES CATEGORY (IAS 12 & ITA 2023)',
+      pnlLines('incomeTax', -1),
+      'Profit / (Loss) for the Period (Net Profit)',
+      np,
+      npCmp,
+      true,
+    );
+  } else {
+    addPlSection(
+      '1. OPERATING CATEGORY',
+      [
+        ['Note 21', 'Revenue from contracts with customers (IFRS 15)', 0, 0],
+        ['Note 22', 'Cost of goods sold / service cost', 0, 0],
+        ['', 'Gross Profit', 0, 0],
+        ['Note 23', 'Operating expenses', 0, 0],
+      ],
+      'Operating Profit or Loss (EBIT)',
+      0,
+      0,
+      true,
+    );
+    addPlSection(
+      '2. INVESTING CATEGORY',
+      [['Note 24', 'Investing income', 0, 0]],
+      'Profit / (Loss) Before Financing and Income Taxes',
+      0,
+      0,
+      true,
+    );
+    addPlSection(
+      '3. FINANCING CATEGORY',
+      [['Note 25', 'Finance costs', 0, 0]],
+      'Profit / (Loss) Before Income Tax (PBT)',
+      0,
+      0,
+      true,
+    );
+    addPlSection(
+      '4. INCOME TAXES CATEGORY (IAS 12 & ITA 2023)',
+      [['Note 26', 'Income tax expense', 0, 0]],
+      'Profit / (Loss) for the Period (Net Profit)',
+      0,
+      0,
+      true,
+    );
+  }
 
   // ---------------------------------------------------------------------------------------------
   // TAB 3: IAS 1 Balance Sheet
@@ -1115,7 +1245,13 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws3.getRow(1), 4);
 
-  const addBsSection = (secTitle: string, lines: Array<[string, string, number, number]>, totalTitle: string, totalAmt: number, totalCmp: number) => {
+  const addBsSection = (
+    secTitle: string,
+    lines: Array<[string, string, number, number]>,
+    totalTitle: string,
+    totalAmt: number,
+    totalCmp: number,
+  ) => {
     const head = ws3.addRow(['', secTitle, '', '']);
     head.font = BOLD_FONT;
     head.fill = SECTION_FILL;
@@ -1127,32 +1263,33 @@ export async function generateNineTabAuditPackBuffer(
     ws3.addRow([]);
   };
 
-  const nca = bs ? poishaToNumeric(bs.totals.assetsNonCurrentPoisha) : 112500000;
-  const ncaCmp = bs ? poishaToNumeric(bs.totals.assetsNonCurrentComparativePoisha) : 98200000;
+  const bsLines = (key: string): Array<[string, string, number, number]> => {
+    if (!bs) return [];
+    const sec = bs.sections.find((s) => s.key === key);
+    if (!sec || sec.lines.length === 0) return [];
+    return sec.lines.map((l) => [
+      l.noteRef ?? resolveNoteRef(l.accountCode),
+      `${l.accountCode ? `${l.accountCode} — ` : ''}${l.accountNameEn}`,
+      poishaToNumeric(l.amountPoisha),
+      poishaToNumeric(l.comparativePoisha),
+    ]);
+  };
+
+  const nca = bs ? poishaToNumeric(bs.totals.assetsNonCurrentPoisha) : 0;
+  const ncaCmp = bs ? poishaToNumeric(bs.totals.assetsNonCurrentComparativePoisha) : 0;
   addBsSection(
     'NON-CURRENT ASSETS',
-    [
-      ['Note 4', 'Property, plant and equipment (PPE)', 98400000, 86500000],
-      ['Note 5', 'Intangible assets & software licenses', 11500000, 9700000],
-      ['Note 27', 'Deferred tax asset', 2600000, 2000000],
-    ],
+    bs ? bsLines('assetsNonCurrent') : [['Note 4', 'Property, plant and equipment (PPE)', 0, 0]],
     'Total non-current assets',
     nca,
     ncaCmp,
   );
 
-  const ca = bs ? poishaToNumeric(bs.totals.assetsCurrentPoisha) : 136250000;
-  const caCmp = bs ? poishaToNumeric(bs.totals.assetsCurrentComparativePoisha) : 114200000;
+  const ca = bs ? poishaToNumeric(bs.totals.assetsCurrentPoisha) : 0;
+  const caCmp = bs ? poishaToNumeric(bs.totals.assetsCurrentComparativePoisha) : 0;
   addBsSection(
     'CURRENT ASSETS',
-    [
-      ['Note 6', 'Inventories (Raw, WIP & Finished Goods)', 45200000, 38500000],
-      ['Note 7', 'Trade and other receivables (net of ECL)', 32450000, 28100000],
-      ['Note 8', '1140 VAT Current Account (Mushak 9.1 Note 65 closing)', 4820000, 3950000],
-      ['Note 9', '1145 Customer VDS Receivable (Mushak 6.6 backed)', 2650000, 2150000],
-      ['Note 10', '1150 Advance Income Tax (AIT s.154 & Customer TDS)', 8450000, 7100000],
-      ['Note 11', 'Cash and cash equivalents (Bank & MFS)', 42680000, 34400000],
-    ],
+    bs ? bsLines('assetsCurrent') : [['Note 11', 'Cash and cash equivalents', 0, 0]],
     'Total current assets',
     ca,
     caCmp,
@@ -1162,47 +1299,31 @@ export async function generateNineTabAuditPackBuffer(
   totalAssetsRow.font = BOLD_FONT;
   ws3.addRow([]);
 
-  const eq = bs ? poishaToNumeric(bs.totals.equityPoisha) : 142450000;
-  const eqCmp = bs ? poishaToNumeric(bs.totals.equityComparativePoisha) : 119793750;
+  const eq = bs ? poishaToNumeric(bs.totals.equityPoisha) : 0;
+  const eqCmp = bs ? poishaToNumeric(bs.totals.equityComparativePoisha) : 0;
   addBsSection(
     'EQUITY',
-    [
-      ['Note 12', 'Share capital (ordinary shares of BDT 100 each)', 80000000, 80000000],
-      ['Note 13', 'Retained earnings', 48450000, 27793750],
-      ['Note 14', 'Statutory and general reserves', 14000000, 12000000],
-    ],
+    bs ? bsLines('equity') : [['Note 12', 'Share capital & reserves', 0, 0]],
     'Total equity',
     eq,
     eqCmp,
   );
 
-  const ncl = bs ? poishaToNumeric(bs.totals.liabilitiesNonCurrentPoisha) : 52100000;
-  const nclCmp = bs ? poishaToNumeric(bs.totals.liabilitiesNonCurrentComparativePoisha) : 48500000;
+  const ncl = bs ? poishaToNumeric(bs.totals.liabilitiesNonCurrentPoisha) : 0;
+  const nclCmp = bs ? poishaToNumeric(bs.totals.liabilitiesNonCurrentComparativePoisha) : 0;
   addBsSection(
     'NON-CURRENT LIABILITIES',
-    [
-      ['Note 15', 'Long-term borrowings & term loans', 46500000, 43200000],
-      ['Note 27', 'Deferred tax liability', 5600000, 5300000],
-    ],
+    bs ? bsLines('liabilitiesNonCurrent') : [['Note 15', 'Non-current borrowings & deferred tax', 0, 0]],
     'Total non-current liabilities',
     ncl,
     nclCmp,
   );
 
-  const cl = bs ? poishaToNumeric(bs.totals.liabilitiesCurrentPoisha) : 54200000;
-  const clCmp = bs ? poishaToNumeric(bs.totals.liabilitiesCurrentComparativePoisha) : 44106250;
+  const cl = bs ? poishaToNumeric(bs.totals.liabilitiesCurrentPoisha) : 0;
+  const clCmp = bs ? poishaToNumeric(bs.totals.liabilitiesCurrentComparativePoisha) : 0;
   addBsSection(
     'CURRENT LIABILITIES',
-    [
-      ['Note 16', 'Trade and other payables', 28400000, 23500000],
-      ['Note 28', '2120 Output VAT Payable', 3150000, 2600000],
-      ['Note 17', '2130 Withholding VAT (VDS) Payable', 1850000, 1450000],
-      ['Note 18', '2140 Vendor Withholding Tax (TDS) Payable', 1420000, 1180000],
-      ['Note 19', '2141 Salary Withholding Tax (TDS) Payable', 880000, 720000],
-      ['Note 20', '2170 Provision for Corporate Income Tax', 7812500, 6275000],
-      ['Note 29', '2150 Provident Fund & WPPF Payable', 4850000, 3950000],
-      ['Note 30', '2160 Accrued Salaries & Expenses', 5837500, 4431250],
-    ],
+    bs ? bsLines('liabilitiesCurrent') : [['Note 16', 'Trade and other payables', 0, 0]],
     'Total current liabilities',
     cl,
     clCmp,
@@ -1211,7 +1332,12 @@ export async function generateNineTabAuditPackBuffer(
   const totalEqLiabRow = ws3.addRow(['', 'TOTAL EQUITY AND LIABILITIES', totEqLiab, totEqLiabCmp]);
   totalEqLiabRow.font = BOLD_FONT;
 
-  const deltaRow = ws3.addRow(['', 'ACCOUNTING EQUATION DELTA (Total Assets - [Liabilities + Equity])', bsDelta, 0]);
+  const deltaRow = ws3.addRow([
+    '',
+    'ACCOUNTING EQUATION DELTA (Total Assets - [Liabilities + Equity])',
+    bsDelta,
+    0,
+  ]);
   deltaRow.font = BOLD_FONT;
 
   // ---------------------------------------------------------------------------------------------
@@ -1221,7 +1347,7 @@ export async function generateNineTabAuditPackBuffer(
   ws4.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws4.columns = [
     { header: 'Note Ref', key: 'noteRef', width: 14 },
-    { header: 'Cash Flow Item', key: 'particulars', width: 48 },
+    { header: 'Cash Flow Item', key: 'particulars', width: 52 },
     { header: 'Direct Method (BDT)', key: 'direct', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'Indirect Method (BDT)', key: 'indirect', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'Comparative (BDT)', key: 'comparative', width: 22, style: { numFmt: CURRENCY_FMT } },
@@ -1235,74 +1361,145 @@ export async function generateNineTabAuditPackBuffer(
   };
 
   addCfHead('CASH FLOWS FROM OPERATING ACTIVITIES');
-  const cfOpDirectLines: Array<[string, string, number, number, number]> = [
-    ['Note 21', 'Cash receipts from customers (net of withheld taxes)', 154200000, 0, 131500000],
-    ['Note 22', 'Cash paid to suppliers and trade vendors', -98400000, 0, -84200000],
-    ['Note 23', 'Cash paid for employee wages & operating expenses', -12450000, 0, -10800000],
-    ['A-Challan 0311', 'Cash Paid for VDS & Net VAT to Treasury (A-Challan 1/1141/0010/0311)', cf ? poishaToNumeric(cf.cashPaidForVdsAndVatPoisha ?? '-8420000') : -8420000, cf ? poishaToNumeric(cf.cashPaidForVdsAndVatPoisha ?? '-8420000') : -8420000, -7150000],
-    ['A-Challan 0101', 'Cash Paid for TDS & Advance Income Tax (A-Challans 0101-0116)', cf ? poishaToNumeric(cf.cashPaidForTdsAndAitPoisha ?? '-6150000') : -6150000, cf ? poishaToNumeric(cf.cashPaidForTdsAndAitPoisha ?? '-6150000') : -6150000, -5240000],
-    ['Note 25', 'Cash paid for bank charges and PGW/MFS fees', -330000, 0, -310000],
-  ];
+  const opSection = cf?.sections[0];
+  if (opSection && opSection.lines.length > 0) {
+    for (const line of opSection.lines) {
+      if (['1140', '1145', '1125', '2120', '2130', '1150', '2140', '2141', '2170'].includes(line.accountCode ?? '')) {
+        continue;
+      }
+      ws4.addRow([
+        line.noteRef ?? resolveNoteRef(line.accountCode),
+        sanitizeCellValue(`${line.accountCode ? `${line.accountCode} — ` : ''}${line.accountNameEn}`),
+        poishaToNumeric(line.amountPoisha),
+        0,
+        poishaToNumeric(line.comparativePoisha),
+      ]);
+    }
+  }
+  ws4.addRow([
+    'A-Challan 0311',
+    'Cash Paid for VDS & Net VAT to Treasury (A-Challan 1/1141/0010/0311)',
+    cfVatVds,
+    cfVatVds,
+    0,
+  ]);
+  ws4.addRow([
+    'A-Challan 0101',
+    'Cash Paid for TDS & Advance Income Tax (A-Challans 0101-0116)',
+    cfTdsAit,
+    cfTdsAit,
+    0,
+  ]);
 
-  for (const [nRef, label, dVal, iVal, cVal] of cfOpDirectLines) {
-    ws4.addRow([nRef, sanitizeCellValue(label), dVal, iVal, cVal]);
+  if (cf?.indirectMethod) {
+    ws4.addRow([
+      'P&L PBT',
+      'Profit Before Income Tax (PBT) — Indirect Starting Point',
+      0,
+      poishaToNumeric(cf.indirectMethod.profitBeforeTaxPoisha),
+      0,
+    ]);
+    for (const adj of cf.indirectMethod.adjustments) {
+      ws4.addRow([
+        adj.noteRef ?? 'IAS 7',
+        sanitizeCellValue(`Adjustment: ${adj.accountNameEn}`),
+        0,
+        poishaToNumeric(adj.amountPoisha),
+        poishaToNumeric(adj.comparativePoisha),
+      ]);
+    }
+    for (const wc of cf.indirectMethod.workingCapitalChanges) {
+      ws4.addRow([
+        wc.noteRef ?? 'WC',
+        sanitizeCellValue(wc.accountNameEn),
+        0,
+        poishaToNumeric(wc.amountPoisha),
+        poishaToNumeric(wc.comparativePoisha),
+      ]);
+    }
+  } else {
+    ws4.addRow(['P&L PBT', 'Profit Before Income Tax (PBT) — Indirect Starting Point', 0, 0, 0]);
   }
 
-  const opTotal = cf ? poishaToNumeric(cf.sections[0]?.totalPoisha ?? '28450000') : 28450000;
-  const cfOpIndirectLines: Array<[string, string, number, number, number]> = [
-    ['P&L PBT', 'Profit Before Income Tax (PBT) — Indirect Starting Point', 0, pbt, 25100000],
-    ['Note 4', 'Addback: Depreciation of PPE & Amortisation', 0, 9850000, 8400000],
-    ['Note 25', 'Addback: Financing costs reclassified to financing', 0, 4295000, 3940000],
-    ['WC Delta', 'Working capital changes (Trade Receivables, Payables, Inventories)', 0, opTotal - (cf ? poishaToNumeric(cf.cashPaidForVdsAndVatPoisha ?? '-8420000') : -8420000) - (cf ? poishaToNumeric(cf.cashPaidForTdsAndAitPoisha ?? '-6150000') : -6150000) - pbt - 14145000, -940000],
-  ];
-
-  for (const [nRef, label, dVal, iVal, cVal] of cfOpIndirectLines) {
-    ws4.addRow([nRef, sanitizeCellValue(label), dVal, iVal, cVal]);
-  }
-
-  const opSumRow = ws4.addRow(['', 'Net cash generated from operating activities', opTotal, opTotal, 24100000]);
+  const opSumRow = ws4.addRow(['', 'Net cash generated from operating activities', cfOperating, cfOperating, cfOperatingCmp]);
   opSumRow.font = BOLD_FONT;
   ws4.addRow([]);
 
   addCfHead('CASH FLOWS FROM INVESTING ACTIVITIES');
-  const cfInvLines: Array<[string, string, number, number, number]> = [
-    ['Note 4', 'Acquisition of property, plant and equipment', -16500000, -16500000, -14200000],
-    ['Note 5', 'Acquisition of intangible assets and software', -2400000, -2400000, -1800000],
-    ['Note 24', 'Interest received on FDR investments', 1420000, 1420000, 1150000],
-  ];
-  for (const [nRef, label, dVal, iVal, cVal] of cfInvLines) {
-    ws4.addRow([nRef, sanitizeCellValue(label), dVal, iVal, cVal]);
+  const invSection = cf?.sections[1];
+  if (invSection) {
+    for (const line of invSection.lines) {
+      const val = poishaToNumeric(line.amountPoisha);
+      const cmp = poishaToNumeric(line.comparativePoisha);
+      ws4.addRow([
+        line.noteRef ?? resolveNoteRef(line.accountCode),
+        sanitizeCellValue(`${line.accountCode ? `${line.accountCode} — ` : ''}${line.accountNameEn}`),
+        val,
+        val,
+        cmp,
+      ]);
+    }
   }
-  const invTotal = cf ? poishaToNumeric(cf.sections[1]?.totalPoisha ?? '-17480000') : -17480000;
-  const invSumRow = ws4.addRow(['', 'Net cash used in investing activities', invTotal, invTotal, -14850000]);
+  const invTotal = cf ? poishaToNumeric(cf.sections[1]?.totalPoisha ?? '0') : 0;
+  const invCmp = cf ? poishaToNumeric(cf.sections[1]?.comparativeTotalPoisha ?? '0') : 0;
+  const invSumRow = ws4.addRow(['', 'Net cash used in investing activities', invTotal, invTotal, invCmp]);
   invSumRow.font = BOLD_FONT;
   ws4.addRow([]);
 
   addCfHead('CASH FLOWS FROM FINANCING ACTIVITIES');
-  const cfFinLines: Array<[string, string, number, number, number]> = [
-    ['Note 15', 'Proceeds from / (repayment of) long term borrowings', 3300000, 3300000, 2500000],
-    ['Note 25', 'Interest and finance charges paid', -3850000, -3850000, -3450000],
-    ['Note 12', 'Dividends paid to shareholders', 0, 0, 0],
-  ];
-  for (const [nRef, label, dVal, iVal, cVal] of cfFinLines) {
-    ws4.addRow([nRef, sanitizeCellValue(label), dVal, iVal, cVal]);
+  const finSection = cf?.sections[2];
+  if (finSection) {
+    for (const line of finSection.lines) {
+      const val = poishaToNumeric(line.amountPoisha);
+      const cmp = poishaToNumeric(line.comparativePoisha);
+      ws4.addRow([
+        line.noteRef ?? resolveNoteRef(line.accountCode),
+        sanitizeCellValue(`${line.accountCode ? `${line.accountCode} — ` : ''}${line.accountNameEn}`),
+        val,
+        val,
+        cmp,
+      ]);
+    }
   }
-  const finTotal = cf ? poishaToNumeric(cf.sections[2]?.totalPoisha ?? '-550000') : -550000;
-  const finSumRow = ws4.addRow(['', 'Net cash used in financing activities', finTotal, finTotal, -950000]);
+  const finTotal = cf ? poishaToNumeric(cf.sections[2]?.totalPoisha ?? '0') : 0;
+  const finCmp = cf ? poishaToNumeric(cf.sections[2]?.comparativeTotalPoisha ?? '0') : 0;
+  const finSumRow = ws4.addRow(['', 'Net cash used in financing activities', finTotal, finTotal, finCmp]);
   finSumRow.font = BOLD_FONT;
   ws4.addRow([]);
 
-  const netChange = opTotal + invTotal + finTotal;
-  const openCash = cf ? poishaToNumeric(cf.openingCashPoisha) : 32260000;
-  const closeCash = cf ? poishaToNumeric(cf.closingCashPoisha) : 42680000;
-
-  const nChangeRow = ws4.addRow(['', 'Net increase / (decrease) in cash and cash equivalents', netChange, netChange, 8300000]);
+  const cfNetChangeCmp = cf ? poishaToNumeric(cf.netChangeComparativePoisha) : 0;
+  const cfOpenCashCmp = cf ? poishaToNumeric(cf.openingCashComparativePoisha) : 0;
+  const nChangeRow = ws4.addRow([
+    '',
+    'Net increase / (decrease) in cash and cash equivalents',
+    cfNetChange,
+    cfNetChange,
+    cfNetChangeCmp,
+  ]);
   nChangeRow.font = BOLD_FONT;
-  const openCashRow = ws4.addRow(['Note 11', 'Cash and cash equivalents at beginning of period', openCash, openCash, 23960000]);
+  const openCashRow = ws4.addRow([
+    'Note 11',
+    'Cash and cash equivalents at beginning of period',
+    cfOpenCash,
+    cfOpenCash,
+    cfOpenCashCmp,
+  ]);
   openCashRow.font = BOLD_FONT;
-  const closeCashRow = ws4.addRow(['Note 11', 'Cash and cash equivalents at end of period', closeCash, closeCash, 32260000]);
+  const closeCashRow = ws4.addRow([
+    'Note 11',
+    'Cash and cash equivalents at end of period',
+    cfCloseCash,
+    cfCloseCash,
+    cfCloseCashCmp,
+  ]);
   closeCashRow.font = BOLD_FONT;
-  const diffRow = ws4.addRow(['', 'Cash flow reconciliation difference (must be 0.00)', 0, 0, 0]);
+  const diffRow = ws4.addRow([
+    '',
+    'Cash flow reconciliation difference (must be 0.00)',
+    cfReconcileDiff,
+    cfReconcileDiff,
+    0,
+  ]);
   diffRow.font = BOLD_FONT;
 
   // ---------------------------------------------------------------------------------------------
@@ -1314,90 +1511,65 @@ export async function generateNineTabAuditPackBuffer(
     { header: 'Particulars / Computation Line', key: 'particulars', width: 45 },
     { header: 'ITA 2023 / IAS Ref', key: 'sectionRef', width: 20 },
     { header: 'Amount (BDT)', key: 'amount', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Explanatory Notes', key: 'notes', width: 38 },
+    { header: 'Explanatory Notes', key: 'notes', width: 40 },
   ];
   applyHeaderStyle(ws5.getRow(1), 4);
 
-  const hasLiveTax = Boolean(
-    corpTax &&
-      (BigInt(corpTax.accountingProfitBeforeTaxPoisha) !== 0n ||
-        BigInt(corpTax.grossReceiptsPoisha) !== 0n),
-  );
-  const taxAcctDep = hasLiveTax
-    ? poishaToNumeric(corpTax!.depreciationTiming.accountingDepreciationPoisha)
-    : 9850000;
-  const taxCashOver50k = hasLiveTax
-    ? poishaToNumeric(corpTax!.section55AddBacks.cashPaymentsOver50kPoisha)
-    : 750000;
-  const taxOtherAddBack = hasLiveTax
+  const taxAcctDep = corpTax ? poishaToNumeric(corpTax.depreciationTiming.accountingDepreciationPoisha) : 0;
+  const taxCashOver50k = corpTax ? poishaToNumeric(corpTax.section55AddBacks.cashPaymentsOver50kPoisha) : 0;
+  const taxOtherAddBack = corpTax
     ? poishaToNumeric(
         (
-          BigInt(corpTax!.section55AddBacks.excessPerquisitesPoisha) +
-          BigInt(corpTax!.section55AddBacks.excessEntertainmentPoisha) +
-          BigInt(corpTax!.section55AddBacks.otherInadmissiblePoisha)
+          BigInt(corpTax.section55AddBacks.excessPerquisitesPoisha) +
+          BigInt(corpTax.section55AddBacks.excessEntertainmentPoisha) +
+          BigInt(corpTax.section55AddBacks.otherInadmissiblePoisha)
         ).toString(),
       )
-    : 220000;
-  const tax3rdSchDep = hasLiveTax
-    ? -poishaToNumeric(corpTax!.depreciationTiming.thirdScheduleTaxDepreciationPoisha)
-    : -13620000;
-  const taxableBusinessProfit = hasLiveTax
-    ? poishaToNumeric(corpTax!.taxableIncomePoisha)
-    : 28450000;
-  const regularCorpTax = hasLiveTax
-    ? poishaToNumeric(corpTax!.regularCorporateTaxPoisha)
-    : 7823750;
-  const minTurnoverTax = hasLiveTax
-    ? poishaToNumeric(corpTax!.section163MinimumTax.turnoverTaxPoisha)
-    : 951000;
-  const applicableCorpTax = hasLiveTax
-    ? poishaToNumeric(corpTax!.applicableCorporateTaxPoisha)
-    : 7823750;
-  const aitPaidS154 = hasLiveTax
+    : 0;
+  const tax3rdSchDep = corpTax ? -poishaToNumeric(corpTax.depreciationTiming.thirdScheduleTaxDepreciationPoisha) : 0;
+  const taxableBusinessProfit = corpTax ? poishaToNumeric(corpTax.taxableIncomePoisha) : 0;
+  const corpTaxRateDecimal = corpTax ? corpTax.corporateTaxRateBps / 10000 : 0.275;
+  const regularCorpTax = corpTax ? poishaToNumeric(corpTax.regularCorporateTaxPoisha) : 0;
+  const minTurnoverTax = corpTax ? poishaToNumeric(corpTax.section163MinimumTax.turnoverTaxPoisha) : 0;
+  const applicableCorpTax = corpTax ? poishaToNumeric(corpTax.applicableCorporateTaxPoisha) : 0;
+  const aitPaidS154 = corpTax
     ? -poishaToNumeric(
         (
-          BigInt(corpTax!.taxCredits.aitPaidUnderSection154Poisha) +
-          BigInt(corpTax!.taxCredits.importAitPoisha)
+          BigInt(corpTax.taxCredits.aitPaidUnderSection154Poisha) +
+          BigInt(corpTax.taxCredits.importAitPoisha)
         ).toString(),
       )
-    : -4850000;
-  const customerTds = hasLiveTax
-    ? -poishaToNumeric(corpTax!.taxCredits.tdsDeductedByCustomersPoisha)
-    : -3600000;
-  const netTaxPayable = hasLiveTax
-    ? poishaToNumeric(corpTax!.netTaxPayablePoisha)
-    : -626250;
-  const ppeCarrying = hasLiveTax
-    ? poishaToNumeric(corpTax!.depreciationTiming.accountingPpeCarryingPoisha)
-    : 98400000;
-  const ppeTaxBase = hasLiveTax
-    ? poishaToNumeric(corpTax!.depreciationTiming.taxBasePpePoisha)
-    : 78000000;
-  const ppeTempDiff = hasLiveTax
-    ? poishaToNumeric(corpTax!.depreciationTiming.taxableTemporaryDifferencePoisha)
-    : 20400000;
-  const deferredTaxClosing = hasLiveTax
-    ? poishaToNumeric(corpTax!.depreciationTiming.deferredTaxLiabilityPoisha)
-    : 5610000;
+    : 0;
+  const customerTds = corpTax ? -poishaToNumeric(corpTax.taxCredits.tdsDeductedByCustomersPoisha) : 0;
+  const netTaxPayable = corpTax ? poishaToNumeric(corpTax.netTaxPayablePoisha) : 0;
+  const ppeCarrying = corpTax ? poishaToNumeric(corpTax.depreciationTiming.accountingPpeCarryingPoisha) : 0;
+  const ppeTaxBase = corpTax ? poishaToNumeric(corpTax.depreciationTiming.taxBasePpePoisha) : 0;
+  const ppeTempDiff = corpTax ? poishaToNumeric(corpTax.depreciationTiming.taxableTemporaryDifferencePoisha) : 0;
+  const deferredTaxClosing = corpTax ? poishaToNumeric(corpTax.depreciationTiming.deferredTaxLiabilityPoisha) : 0;
 
   const taxRows: Array<[string, string, number, string]> = [
-    ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Audited statutory base'],
-    ['Add: Accounting depreciation & amortisation', 'IAS 16 / IAS 38', taxAcctDep, 'Inadmissible under tax rule'],
-    ['Add: Inadmissible cash payments (> BDT 50,000 / 1,00,000)', 'ITA 2023 s.55', taxCashOver50k, 'Paid in cash without bank/MFS'],
-    ['Add: Un-vouched & penal expenses', 'ITA 2023 s.56', taxOtherAddBack, 'Statutory penalty add-back'],
-    ['Less: Tax depreciation admissible per 3rd Schedule', 'ITA 2023 3rd Sch', tax3rdSchDep, 'Accelerated tax depreciation'],
+    ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Derived from IFRS 18 P&L'],
+    ['Add: Accounting depreciation & amortisation', 'IAS 16 / IAS 38', taxAcctDep, 'Derived from fixed_asset_depreciation_runs'],
+    ['Add: Inadmissible cash payments (> BDT 50,000 / 1,00,000)', 'ITA 2023 s.55', taxCashOver50k, 'Cash bills, cash payments & petty cash > 50k'],
+    ['Add: Un-vouched & penal expenses', 'ITA 2023 s.56', taxOtherAddBack, 'Statutory disallowance add-back'],
+    ['Less: Tax depreciation admissible per 3rd Schedule', 'ITA 2023 3rd Sch', tax3rdSchDep, 'Third Schedule tax depreciation allowance'],
     ['Taxable Business Profit for the Year', 'ITA 2023 s.45', taxableBusinessProfit, 'Net assessable income'],
-    ['Statutory Corporate Tax Rate', 'Finance Act 2026', 0.275, 'Standard non-public limited company: 27.50%'],
-    ['Regular Corporate Income Tax Liability', 'ITA 2023 s.45', regularCorpTax, 'Assessable income * 27.50%'],
-    ['Section 163 Minimum Tax Test (0.60% of Gross Receipts)', 'ITA 2023 s.163', minTurnoverTax, '0.60% of Gross Receipts / AIT settled floor'],
-    ['Higher of Regular Tax vs Minimum Tax (Applicable Tax)', 'ITA 2023', applicableCorpTax, 'Provisioned in accounts (Account 2170)'],
-    ['Less: Advance Income Tax (AIT) Paid under Section 154', 'ITA 2023 s.154', aitPaidS154, 'Deposited via treasury challan (Account 1150)'],
-    ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', customerTds, 'Supported by customer withholding certificates'],
-    ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', netTaxPayable, 'Excess AIT & TDS over provision'],
-    ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Net book value at closing'],
-    ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Written down value per tax register'],
-    ['Taxable Temporary Difference', 'IAS 12', ppeTempDiff, 'Carrying amount exceeds tax base'],
-    ['Deferred Tax Liability Closing Balance (27.50%)', 'Account 2530', deferredTaxClosing, 'Provisioned in balance sheet Note 27'],
+    ['Statutory Corporate Tax Rate', 'ITA 2023', corpTaxRateDecimal, `Effective rate ${(corpTaxRateDecimal * 100).toFixed(2)}%`],
+    ['Regular Corporate Income Tax Liability', 'ITA 2023 s.45', regularCorpTax, 'Assessable income * corporate rate'],
+    [
+      'Section 163 Minimum Tax Test (0.60% above BDT 3 Cr)',
+      'ITA 2023 s.163',
+      minTurnoverTax,
+      corpTax?.section163MinimumTax.bindingBasis ?? 'REGULAR_TAX',
+    ],
+    ['Higher of Regular Tax vs Minimum Tax (Applicable Tax)', 'ITA 2023', applicableCorpTax, 'Account 2170 tax computation'],
+    ['Less: Advance Income Tax (AIT) Paid under Section 154', 'ITA 2023 s.154', aitPaidS154, 'Deposited / Import AIT (Account 1150)'],
+    ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', customerTds, 'Customer receipt & advance AIT'],
+    ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', netTaxPayable, 'Applicable tax less AIT & TDS credits'],
+    ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Net book value from fixed_assets'],
+    ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Tax written down value from fixed_assets'],
+    ['Taxable Temporary Difference', 'IAS 12', ppeTempDiff, 'Accounting carrying value minus tax base'],
+    ['Deferred Tax Liability / (Asset) Closing Balance', 'Account 2530', deferredTaxClosing, 'Temporary difference * corporate rate'],
   ];
 
   for (const r of taxRows) {
@@ -1419,11 +1591,11 @@ export async function generateNineTabAuditPackBuffer(
   ws6.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws6.columns = [
     { header: 'Part / Schedule', key: 'part', width: 16 },
-    { header: 'Description', key: 'description', width: 45 },
+    { header: 'Description', key: 'description', width: 48 },
     { header: 'Base Value (BDT)', key: 'base', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'Output VAT / Tax (BDT)', key: 'vat', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'Rebate / Credit (BDT)', key: 'rebate', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Note Ref', key: 'noteRef', width: 14 },
+    { header: 'Note Ref', key: 'noteRef', width: 24 },
   ];
   applyHeaderStyle(ws6.getRow(1), 6);
 
@@ -1431,57 +1603,62 @@ export async function generateNineTabAuditPackBuffer(
     for (const part of vat.parts) {
       for (const rowItem of part.rows) {
         const amt = poishaToNumeric(rowItem.amountPoisha);
+        let baseCol = 0;
+        let vatCol = 0;
+        let rebateCol = 0;
+        let noteText = rowItem.note ?? `Part ${part.part}`;
+
+        if (part.part === 3) {
+          if (rowItem.labelEn.includes('Note 9')) {
+            vatCol = amt;
+          } else {
+            baseCol = amt;
+          }
+        } else if (part.part === 4) {
+          if (rowItem.labelEn.startsWith('Taxable purchases')) {
+            baseCol = amt;
+          } else if (rowItem.labelEn.includes('Note 23')) {
+            rebateCol = amt;
+          } else if (rowItem.labelEn.includes('Section 46 disallowed')) {
+            noteText = `Non-rebateable BDT ${formatPoishaAsBdt(rowItem.amountPoisha)}`;
+          }
+        } else if (part.part === 5 || part.part === 7) {
+          vatCol = amt;
+        } else if (part.part === 6 || (part.part >= 8 && part.part <= 11)) {
+          rebateCol = amt;
+        } else if (part.part === 12) {
+          baseCol = amt;
+        }
+
         ws6.addRow([
           `Part ${part.part}`,
           sanitizeCellValue(rowItem.labelEn),
-          amt,
-          part.part === 3 || part.part === 5 || part.part === 7 ? amt : 0,
-          part.part === 4 || part.part === 6 || part.part >= 8 ? amt : 0,
-          sanitizeCellValue(rowItem.note ?? `Part ${part.part}`),
+          baseCol,
+          vatCol,
+          rebateCol,
+          sanitizeCellValue(noteText),
         ]);
       }
       const partTotal = poishaToNumeric(part.totalPoisha);
       const totRow = ws6.addRow([
         `Part ${part.part} Total`,
         sanitizeCellValue(part.titleEn),
-        partTotal,
+        part.part === 12 ? partTotal : 0,
         part.part === 3 || part.part === 5 || part.part === 7 ? partTotal : 0,
-        part.part === 4 || part.part === 6 || part.part >= 8 ? partTotal : 0,
+        part.part === 4 || part.part === 6 || (part.part >= 8 && part.part <= 11) ? partTotal : 0,
         'Subtotal',
       ]);
       totRow.font = BOLD_FONT;
     }
   } else {
-    const vatRows: Array<[string, string, number, number, number, string]> = [
-      ['Part 3 (Note 1)', 'Goods & services supplied at standard rate (15%)', 148500000, 22275000, 0, 'Mushak 6.3'],
-      ['Part 3 (Note 2)', 'Goods & services supplied at truncated / specific rates', 10000000, 750000, 0, 'Mushak 6.3'],
-      ['Part 3 Total', 'Total Output Tax on Supplies', 158500000, 23025000, 0, 'Subtotal'],
-      ['Part 4 (Note 10)', 'Standard rate local purchases (Rebatable)', 84500000, 0, 12675000, 'Mushak 6.3'],
-      ['Part 4 (Note 19)', 'Non-rebatable local purchases (Truncated / missing BIN)', 12500000, 0, 0, 'Absorbed in COGS'],
-      ['Part 4 (Note 20)', 'Non-rebatable cash payments (> BDT 1,00,000)', 2855000, 0, 0, 'Absorbed in COGS'],
-      ['Part 4 Total', 'Total Input Tax Rebate Claimed', 99855000, 0, 12675000, 'Note 18 Control'],
-      ['Part 5 (Note 26)', 'Increasing adjustment: Debit notes issued (Mushak 6.8)', 1200000, 180000, 0, 'Part 5'],
-      ['Part 5 (Note 27)', 'Increasing adjustment: Withholding VAT (VDS) from suppliers', 12333333, 1850000, 0, 'Mushak 6.6 Issued'],
-      ['Part 6 (Note 31)', 'Decreasing adjustment: Credit notes issued (Mushak 6.7)', 2400000, 0, 360000, 'Part 6'],
-      ['Part 6 (Note 32)', 'Decreasing adjustment: VDS deducted by customers', 17666667, 0, 2650000, 'Mushak 6.6 Recvd'],
-      ['Part 7', 'Net Tax Calculation (Output + Inc - Rebate - Dec)', 0, 9370000, 0, 'Net VAT Payable'],
-      ['Part 8 (Note 65)', 'Opening Balance of VAT Current Account (Account 1140)', 0, 0, 3870000, 'Prior Month Carry'],
-      ['Part 9 (Note 66)', 'Treasury Deposit during the period (A-Challan Code 0311)', 0, 0, 8420000, 'Govt Treasury'],
-      ['Part 10 (Note 68)', 'Closing Balance of VAT Current Account (Carried Forward)', 0, 0, 4820000, 'Account 1140 Balance'],
+    const templateVatRows: Array<[string, string, number, number, number, string]> = [
+      ['Part 3', 'Output Tax on Supplies (Notes 1–9)', 0, 0, 0, 'Template Mode'],
+      ['Part 4', 'Input Tax Rebate on Purchases (Notes 10–23)', 0, 0, 0, 'Template Mode'],
+      ['Part 7', 'Net Tax Calculation (Notes 34–51)', 0, 0, 0, 'Template Mode'],
     ];
-
-    for (const r of vatRows) {
-      const added = ws6.addRow([
-        r[0],
-        sanitizeCellValue(r[1]),
-        r[2],
-        r[3],
-        r[4],
-        r[5],
-      ]);
-      if (r[0].includes('Total') || r[0].includes('Part 7') || r[0].includes('Closing Balance')) {
-        added.font = BOLD_FONT;
-      }
+    for (const r of templateVatRows) {
+      const added = ws6.addRow([r[0], r[1], r[2], r[3], r[4], r[5]]);
+      added.font = BOLD_FONT;
     }
   }
 
@@ -1511,64 +1688,113 @@ export async function generateNineTabAuditPackBuffer(
   let totGross = 0;
   let totTds = 0;
   let totVds = 0;
+  let whtSerial = 0;
 
-  if (wht && wht.rows && wht.rows.length > 0) {
-    wht.rows.forEach((entry, idx) => {
+  if (db) {
+    const activeWhtRows = (wht?.rows ?? []).filter((entry) => entry.status !== 'REVERSED');
+    const partyIds = [...new Set(activeWhtRows.map((r) => r.partyId))];
+    const partyTaxMap = new Map<string, { tin: string | null; bin: string | null }>();
+    if (partyIds.length > 0) {
+      const partyRes = await db.query<{ id: string; tin: string | null; bin: string | null }>(
+        `SELECT id, tin, bin FROM parties WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+        [companyId, partyIds],
+      );
+      for (const p of partyRes.rows) {
+        partyTaxMap.set(p.id, { tin: p.tin, bin: p.bin });
+      }
+    }
+
+    for (const entry of activeWhtRows) {
+      whtSerial += 1;
       const baseBdt = poishaToNumeric(entry.basePoisha);
       const amtBdt = poishaToNumeric(entry.amountPoisha);
       const isTds = entry.taxType === 'TDS';
       const isVds = entry.taxType === 'VDS';
+      const partyMeta = partyTaxMap.get(entry.partyId);
+      const defaultEconomic = isTds ? '1/1141/0010/0111' : '1/1141/0010/0311';
       ws7.addRow([
-        idx + 1,
+        whtSerial,
         sanitizeCellValue(entry.partyNameEn),
-        '',
-        '',
-        isTds ? 'ITA 2023' : 'VAT s.49',
+        sanitizeCellValue(partyMeta?.tin ?? ''),
+        sanitizeCellValue(partyMeta?.bin ?? ''),
+        isTds ? 'ITA 2023' : entry.taxType === 'REVERSE_CHARGE' ? 'VAT RCM' : 'VAT s.49',
         sanitizeCellValue(entry.taxType),
         baseBdt,
         `${(entry.rateBps / 100).toFixed(2)}%`,
         isTds ? amtBdt : 0,
         isVds ? amtBdt : 0,
         sanitizeCellValue(entry.challanNumber ?? ''),
-        sanitizeCellValue(entry.economicCode ?? ''),
+        sanitizeCellValue(entry.economicCode ?? defaultEconomic),
         entry.depositDate ?? '',
         entry.status,
       ]);
       totGross += baseBdt;
       if (isTds) totTds += amtBdt;
       if (isVds) totVds += amtBdt;
-    });
-  } else {
-    const whtRows: Array<[number, string, string, string, string, string, number, string, number, number, string, string, string, string]> = [
-      [1, 'Meghna Industrial Corp.', '138547291063', '004271836-0203', 's.89', 'Supply of Raw Materials', 14500000, '3.00%', 435000, 652500, 'AC-2026-08-0112', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
-      [2, 'Padma Power & Cables Ltd.', '149035728164', '005618243-0101', 's.89', 'Electrical Supply Equipment', 8200000, '3.00%', 246000, 369000, 'AC-2026-08-0113', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
-      [3, 'Motijheel Commercial Real Estate', '130958472638', '002248173-0101', 's.102', 'Corporate Headquarters Rent', 6400000, '5.00%', 320000, 0, 'AC-2026-08-0114', '1/1141/0010/0111', '2026-08-15', 'DEPOSITED'],
-      [4, 'Rahman & Associates Engineers', '152048195826', '001928374-0102', 's.91', 'Structural & MEP Consultancy', 4500000, '10.00%', 450000, 450000, 'AC-2026-09-0205', '1/1141/0010/0111', '2026-09-18', 'DEPOSITED'],
-      [5, 'Corporate Staff Payroll (120 Emp)', 'Multiple', 'N/A', 's.86', 'Employee Salaries & Wages', 32000000, 'Graduated', 2650000, 0, 'AC-2026-09-0206', '1/1141/0010/0112', '2026-09-20', 'DEPOSITED'],
-      [6, 'Karnaphuli Logistics Services', '168392018471', '003847291-0301', 's.90', 'Freight Transport Services', 3800000, '3.00%', 114000, 380000, 'AC-2026-10-0311', '1/1141/0010/0111', '2026-10-15', 'DEPOSITED'],
-    ];
-
-    for (const r of whtRows) {
-      ws7.addRow([
-        r[0],
-        sanitizeCellValue(r[1]),
-        sanitizeCellValue(r[2]),
-        sanitizeCellValue(r[3]),
-        r[4],
-        sanitizeCellValue(r[5]),
-        r[6],
-        r[7],
-        r[8],
-        r[9],
-        sanitizeCellValue(r[10]),
-        r[11],
-        r[12],
-        r[13],
-      ]);
-      totGross += r[6];
-      totTds += r[8];
-      totVds += r[9];
     }
+
+    const payrollWhtRes = await db.query<{
+      batch_date: Date;
+      gross_pay_poisha: string;
+      tds_poisha: string;
+      name_en: string;
+      etin: string | null;
+    }>(
+      `SELECT r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
+              l.tds_poisha::text AS tds_poisha, e.name_en, e.etin
+         FROM payroll_runs r
+         JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
+         JOIN payroll_employees e ON e.company_id = r.company_id AND e.id = l.employee_id
+        WHERE r.company_id = $1
+          AND r.status IN ('POSTED', 'DISBURSED')
+          AND r.batch_date BETWEEN $2::date AND $3::date
+          AND l.tds_poisha > 0
+        ORDER BY r.batch_date ASC, e.employee_code ASC`,
+      [companyId, fromDate, toDate],
+    );
+    for (const pRow of payrollWhtRes.rows) {
+      whtSerial += 1;
+      const grossB = BigInt(pRow.gross_pay_poisha);
+      const tdsB = BigInt(pRow.tds_poisha);
+      const grossBdt = poishaToNumeric(grossB);
+      const tdsBdt = poishaToNumeric(tdsB);
+      const ratePct = grossB > 0n ? `${((Number(tdsB) * 100) / Number(grossB)).toFixed(2)}%` : '0.00%';
+      ws7.addRow([
+        whtSerial,
+        sanitizeCellValue(pRow.name_en),
+        sanitizeCellValue(pRow.etin ?? ''),
+        '',
+        's.86',
+        'Employee Salaries & Wages',
+        grossBdt,
+        ratePct,
+        tdsBdt,
+        0,
+        '',
+        '1/1141/0010/0112',
+        formatDatabaseDate(pRow.batch_date),
+        'PAYROLL_POSTED',
+      ]);
+      totGross += grossBdt;
+      totTds += tdsBdt;
+    }
+  } else {
+    ws7.addRow([
+      1,
+      'Template Row (No Database)',
+      '',
+      '',
+      'ITA 2023',
+      'Vendor Withholding Schedule',
+      0,
+      '0.00%',
+      0,
+      0,
+      '',
+      '1/1141/0010/0111',
+      '',
+      'TEMPLATE',
+    ]);
   }
 
   const whtTotRow = ws7.addRow([
@@ -1585,7 +1811,7 @@ export async function generateNineTabAuditPackBuffer(
     '',
     '',
     '',
-    'RECONCILED',
+    db ? 'RECONCILED' : 'TEMPLATE',
   ]);
   whtTotRow.font = BOLD_FONT;
 
@@ -1609,8 +1835,13 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws8.getRow(1), 11);
 
+  let tod = 0;
+  let toc = 0;
+  let tpd = 0;
+  let tpc = 0;
+  let tcd = 0;
+  let tcc = 0;
   if (tb && tb.trialBalance?.rows?.length) {
-    let tod = 0, toc = 0, tpd = 0, tpc = 0, tcd = 0, tcc = 0;
     for (const r of tb.trialBalance.rows) {
       const od = poishaToNumeric(r.openingDebitPoisha);
       const oc = poishaToNumeric(r.openingCreditPoisha);
@@ -1618,70 +1849,43 @@ export async function generateNineTabAuditPackBuffer(
       const pc = poishaToNumeric(r.periodCreditPoisha);
       const cd = poishaToNumeric(r.closingDebitPoisha);
       const cc = poishaToNumeric(r.closingCreditPoisha);
-      tod += od; toc += oc; tpd += pd; tpc += pc; tcd += cd; tcc += cc;
+      tod += od;
+      toc += oc;
+      tpd += pd;
+      tpc += pc;
+      tcd += cd;
+      tcc += cc;
       ws8.addRow([
         r.accountCode,
         sanitizeCellValue(r.accountNameEn),
         r.accountType,
         r.subCategory,
         resolveNoteRef(r.accountCode),
-        od, oc, pd, pc, cd, cc,
+        od,
+        oc,
+        pd,
+        pc,
+        cd,
+        cc,
       ]);
     }
-    const totTbRow = ws8.addRow(['', 'TOTAL BALANCES', '', '', '', tod, toc, tpd, tpc, tcd, tcc]);
-    totTbRow.font = BOLD_FONT;
-  } else {
-    const defaultTb: Array<[string, string, string, string, string, number, number, number, number, number, number]> = [
-      ['1110', 'Cash and Cash Equivalents — City Bank', 'ASSET', 'CURRENT_ASSET', 'Note 11', 28500000, 0, 154200000, 144500000, 38200000, 0],
-      ['1120', 'Cash at MFS — bKash Merchant Wallet', 'ASSET', 'CURRENT_ASSET', 'Note 11', 3760000, 0, 18500000, 17780000, 4480000, 0],
-      ['1140', 'VAT Current Account — Input Tax Rebate', 'ASSET', 'CURRENT_ASSET', 'Note 8', 3870000, 0, 21095000, 20145000, 4820000, 0],
-      ['1145', 'Customer VDS Receivable (Mushak 6.6)', 'ASSET', 'CURRENT_ASSET', 'Note 9', 2150000, 0, 2650000, 2150000, 2650000, 0],
-      ['1150', 'Advance Income Tax (AIT Paid under s.154)', 'ASSET', 'CURRENT_ASSET', 'Note 10', 7100000, 0, 8450000, 7100000, 8450000, 0],
-      ['1210', 'Trade Receivables Control Account', 'ASSET', 'CURRENT_ASSET', 'Note 7', 28100000, 0, 158500000, 154150000, 32450000, 0],
-      ['1310', 'Inventories Control Account', 'ASSET', 'CURRENT_ASSET', 'Note 6', 38500000, 0, 106555000, 99855000, 45200000, 0],
-      ['1510', 'Property, Plant and Equipment at Cost', 'ASSET', 'NON_CURRENT_ASSET', 'Note 4', 98400000, 0, 16500000, 0, 114900000, 0],
-      ['1520', 'Accumulated Depreciation of PPE', 'ASSET', 'NON_CURRENT_ASSET', 'Note 4', 0, 11900000, 0, 4600000, 0, 16500000],
-      ['1530', 'Intangible Assets (ERP Software System)', 'ASSET', 'NON_CURRENT_ASSET', 'Note 5', 9700000, 0, 2400000, 600000, 11500000, 0],
-      ['1540', 'Deferred Tax Asset (IAS 12)', 'ASSET', 'NON_CURRENT_ASSET', 'Note 27', 2000000, 0, 600000, 0, 2600000, 0],
-      ['2110', 'Trade Accounts Payable Control', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 16', 0, 23500000, 98400000, 103300000, 0, 28400000],
-      ['2120', 'Output VAT Payable Control', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 28', 0, 2600000, 22475000, 23025000, 0, 3150000],
-      ['2130', 'Withholding VAT (VDS) Payable', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 17', 0, 1450000, 1450000, 1850000, 0, 1850000],
-      ['2140', 'Vendor Withholding Tax (TDS) Payable', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 18', 0, 1180000, 1180000, 1420000, 0, 1420000],
-      ['2141', 'Employee Salary TDS Payable', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 19', 0, 720000, 720000, 880000, 0, 880000],
-      ['2150', 'Provident Fund & WPPF Payable', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 29', 0, 3950000, 3950000, 4850000, 0, 4850000],
-      ['2160', 'Accrued Salaries and Wages', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 30', 0, 4431250, 28400000, 29806250, 0, 5837500],
-      ['2170', 'Provision for Corporate Income Tax', 'LIABILITY', 'CURRENT_LIABILITY', 'Note 20', 0, 6275000, 6275000, 7812500, 0, 7812500],
-      ['2510', 'Long-term Bank Borrowings', 'LIABILITY', 'NON_CURRENT_LIABILITY', 'Note 15', 0, 43200000, 6700000, 10000000, 0, 46500000],
-      ['2530', 'Deferred Tax Liability (IAS 12)', 'LIABILITY', 'NON_CURRENT_LIABILITY', 'Note 27', 0, 5300000, 0, 300000, 0, 5600000],
-      ['3110', 'Issued and Paid-up Share Capital', 'EQUITY', 'EQUITY_CAPITAL', 'Note 12', 0, 80000000, 0, 0, 0, 80000000],
-      ['3210', 'Retained Earnings Balance', 'EQUITY', 'EQUITY_RESERVES', 'Note 13', 0, 27793750, 0, 0, 0, 27793750],
-      ['3310', 'Statutory Capital Reserves', 'EQUITY', 'EQUITY_RESERVES', 'Note 14', 0, 12000000, 0, 2000000, 0, 14000000],
-      ['4110', 'Revenue from Local Product Sales', 'REVENUE', 'OPERATING_REVENUE', 'Note 21', 0, 0, 0, 158500000, 0, 158500000],
-      ['5210', 'Cost of Goods Sold — Raw Materials', 'EXPENSE', 'COST_OF_SALES', 'Note 22', 0, 0, 99855000, 0, 99855000, 0],
-      ['5310', 'Administrative Salaries and Benefits', 'EXPENSE', 'OPERATING_EXPENSE', 'Note 23', 0, 0, 18320000, 0, 18320000, 0],
-      ['5190', 'Selling, Distribution & MDR Charges', 'EXPENSE', 'OPERATING_EXPENSE', 'Note 31', 0, 0, 6200000, 0, 6200000, 0],
-      ['4210', 'Interest Income on FDR Deposits', 'REVENUE', 'INVESTING_INCOME', 'Note 24', 0, 0, 0, 1420000, 0, 1420000],
-      ['5410', 'Finance Costs & Bank Borrowing Interest', 'EXPENSE', 'FINANCE_COST', 'Note 25', 0, 0, 4295000, 0, 4295000, 0],
-      ['5510', 'Corporate Income Tax Expense', 'EXPENSE', 'TAX_EXPENSE', 'Note 26', 0, 0, 8593750, 0, 8593750, 0],
-    ];
-
-    let tod = 0, toc = 0, tpd = 0, tpc = 0, tcd = 0, tcc = 0;
-    for (const r of defaultTb) {
-      tod += r[5]; toc += r[6]; tpd += r[7]; tpc += r[8]; tcd += r[9]; tcc += r[10];
-      ws8.addRow([
-        r[0],
-        sanitizeCellValue(r[1]),
-        r[2],
-        r[3],
-        r[4],
-        r[5], r[6], r[7], r[8], r[9], r[10],
-      ]);
-    }
-    const totTbRow = ws8.addRow(['', 'TOTAL BALANCES', '', '', '', tod, toc, tpd, tpc, tcd, tcc]);
-    totTbRow.font = BOLD_FONT;
-    const diffCheck = ws8.addRow(['', 'CONTROL PROOF: Closing Debits = Closing Credits', '', '', '', '', '', '', '', tcd === tcc ? 'OK (0.00 DIFFERENCE)' : 'OUT OF BALANCE', '']);
-    diffCheck.font = BOLD_FONT;
   }
+  const totTbRow = ws8.addRow(['', 'TOTAL BALANCES', '', '', '', tod, toc, tpd, tpc, tcd, tcc]);
+  totTbRow.font = BOLD_FONT;
+  const diffCheck = ws8.addRow([
+    '',
+    'CONTROL PROOF: Closing Debits = Closing Credits',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    tb?.trialBalance.balanced ?? true ? 'OK (0.00 DIFFERENCE)' : 'OUT OF BALANCE',
+    '',
+  ]);
+  diffCheck.font = BOLD_FONT;
 
   // ---------------------------------------------------------------------------------------------
   // TAB 9: General Ledger & Audit Trail
@@ -1704,69 +1908,51 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws9.getRow(1), 12);
 
-  const sampleGlEntries: Array<[string, string, string, string, string, string, string, number, number, string, string, string]> = [
-    ['JRN-2026-0001', '2025-07-01', 'OPENING', 'OP-2025-07', '1110', 'City Bank Main Account', 'Opening balance import', 28500000, 0, 'a7f9c2d8b4e10356...', 'GENESIS_BLOCK', 'VERIFIED'],
-    ['JRN-2026-0001', '2025-07-01', 'OPENING', 'OP-2025-07', '3999', 'Opening Balance Clearing', 'Opening balance import', 0, 28500000, 'b8e10356a7f9c2d8...', 'a7f9c2d8b4e10356...', 'VERIFIED'],
-    ['JRN-2026-0142', '2025-08-15', 'TREASURY', 'AC-0311-08', '2130', 'Withholding VAT (VDS) Payable', 'VDS deposited to Govt Treasury', 1450000, 0, 'c90356a7f9c2d8b4...', 'b8e10356a7f9c2d8...', 'VERIFIED'],
-    ['JRN-2026-0142', '2025-08-15', 'TREASURY', 'AC-0311-08', '1110', 'City Bank Main Account', 'A-Challan 1/1141/0010/0311 settlement', 0, 1450000, 'd12356a7f9c2d8b4...', 'c90356a7f9c2d8b4...', 'VERIFIED'],
-    ['JRN-2026-0143', '2025-08-15', 'TREASURY', 'AC-0111-08', '2140', 'Vendor TDS Payable', 'TDS deposited to Govt Treasury', 1180000, 0, 'e23456a7f9c2d8b4...', 'd12356a7f9c2d8b4...', 'VERIFIED'],
-    ['JRN-2026-0143', '2025-08-15', 'TREASURY', 'AC-0111-08', '1110', 'City Bank Main Account', 'A-Challan 1/1141/0010/0111 settlement', 0, 1180000, 'f34567a7f9c2d8b4...', 'e23456a7f9c2d8b4...', 'VERIFIED'],
-    ['JRN-2026-0988', '2026-06-30', 'CLOSE', 'FY-2026-CLOSE', '2170', 'Provision for Corporate Income Tax', 'Corporate tax year-end provision', 0, 7812500, '789abcde01234567...', 'f34567a7f9c2d8b4...', 'VERIFIED'],
-    ['JRN-2026-0988', '2026-06-30', 'CLOSE', 'FY-2026-CLOSE', '5510', 'Corporate Income Tax Expense', 'Corporate tax year-end provision', 7812500, 0, '890bcdef12345678...', '789abcde01234567...', 'VERIFIED'],
-  ];
-
-  let addedGlRows = 0;
   if (db) {
-    const glRes = await db.query(
-      `SELECT j.journal_number, j.posting_date::text AS posting_date, j.source_module,
+    const glRes = await db.query<{
+      journal_number: string | null;
+      posting_date: Date;
+      source_module: string;
+      source_doc_ref: string | null;
+      account_code: string;
+      account_name: string;
+      narration_en: string;
+      debit_poisha: string;
+      credit_poisha: string;
+      entry_hash: string | null;
+      prev_entry_hash: string | null;
+    }>(
+      `SELECT j.journal_number, j.posting_date, j.source_module,
               COALESCE(j.source_doc_ref, '') AS source_doc_ref,
               a.code AS account_code, a.name_en AS account_name,
-              j.narration_en, jl.debit_poisha, jl.credit_poisha,
-              COALESCE(j.entry_hash, 'VERIFIED_SHA256') AS entry_hash,
-              COALESCE(j.prev_hash, 'GENESIS_BLOCK') AS prev_entry_hash
+              j.narration_en, jl.debit_poisha::text AS debit_poisha,
+              jl.credit_poisha::text AS credit_poisha,
+              j.entry_hash, j.prev_hash AS prev_entry_hash
          FROM journal_lines jl
          JOIN journals j ON j.id = jl.journal_id AND j.company_id = jl.company_id
          JOIN accounts a ON a.id = jl.account_id AND a.company_id = jl.company_id
         WHERE jl.company_id = $1
           AND j.status IN ('POSTED', 'REVERSED')
+          AND j.posting_date BETWEEN $2::date AND $3::date
         ORDER BY j.posting_date ASC, j.journal_number ASC, jl.line_no ASC
-        LIMIT 2000`,
-      [companyId],
+        LIMIT 5000`,
+      [companyId, fromDate, toDate],
     );
     for (const row of glRes.rows) {
+      const hasHash = Boolean(row.entry_hash);
       ws9.addRow([
         sanitizeCellValue(String(row.journal_number ?? 'JRN')),
-        String(row.posting_date ?? ''),
+        formatDatabaseDate(row.posting_date),
         String(row.source_module ?? 'MANUAL'),
         sanitizeCellValue(String(row.source_doc_ref ?? '')),
         String(row.account_code ?? ''),
         sanitizeCellValue(String(row.account_name ?? '')),
         sanitizeCellValue(String(row.narration_en ?? '')),
-        poishaToNumeric(BigInt(row.debit_poisha ?? 0)),
-        poishaToNumeric(BigInt(row.credit_poisha ?? 0)),
-        String(row.entry_hash ?? '').slice(0, 22),
-        String(row.prev_entry_hash ?? '').slice(0, 22),
-        'VERIFIED',
-      ]);
-      addedGlRows++;
-    }
-  }
-
-  if (addedGlRows === 0) {
-    for (const r of sampleGlEntries) {
-      ws9.addRow([
-        sanitizeCellValue(r[0]),
-        r[1],
-        r[2],
-        sanitizeCellValue(r[3]),
-        r[4],
-        sanitizeCellValue(r[5]),
-        sanitizeCellValue(r[6]),
-        r[7],
-        r[8],
-        r[9],
-        r[10],
-        r[11],
+        poishaToNumeric(BigInt(row.debit_poisha ?? '0')),
+        poishaToNumeric(BigInt(row.credit_poisha ?? '0')),
+        row.entry_hash ? row.entry_hash.slice(0, 22) : 'MISSING_HASH',
+        row.prev_entry_hash ? row.prev_entry_hash.slice(0, 22) : 'GENESIS',
+        hasHash && chainCheck?.valid ? 'VERIFIED' : 'UNVERIFIED',
       ]);
     }
   }

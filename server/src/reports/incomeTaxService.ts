@@ -119,6 +119,51 @@ export interface CorporateTaxScheduleDto {
   netTaxPayableBdt: string;
 }
 
+export type CorporateTaxEntityProfile =
+  | 'NON_PUBLIC_COMPANY'
+  | 'PUBLIC_LISTED'
+  | 'OPC'
+  | 'RMG_EXPORT'
+  | 'BANK_NBFI';
+
+const ENTITY_PROFILE_TAX_RATE_BPS: Record<CorporateTaxEntityProfile, number> = {
+  NON_PUBLIC_COMPANY: 2750,
+  PUBLIC_LISTED: 2250,
+  OPC: 2250,
+  RMG_EXPORT: 1200,
+  BANK_NBFI: 3750,
+};
+
+export interface CorporateTaxScheduleInput extends ReportScopeInput {
+  entityProfile?: CorporateTaxEntityProfile;
+  corporateTaxRateBps?: number;
+  minimumTurnoverTaxRateBps?: number;
+  cashPaymentsOver50kPoisha?: string;
+  excessPerquisitesPoisha?: string;
+  excessEntertainmentPoisha?: string;
+  otherInadmissiblePoisha?: string;
+  minimumTaxSettledFloorPoisha?: string;
+}
+
+export interface ItaSection30AuditDto {
+  companyId: string;
+  from: string;
+  to: string;
+  cashOver50kPoisha: string;
+  unverifiedPsrExpensePoisha: string;
+  unverifiedVdsExpensePoisha: string;
+  bookDepreciationPoisha: string;
+  taxDepreciation3rdSchedulePoisha: string;
+  aitSettledPoisha: string;
+  violations: {
+    cashBillCount: number;
+    cashPaymentCount: number;
+    pettyCashVoucherCount: number;
+    unverifiedPsrBillCount: number;
+    unverifiedVdsBillCount: number;
+  };
+}
+
 function mulBpsRoundHalfUp(amountPoisha: bigint, bps: number): bigint {
   if (amountPoisha <= 0n || bps <= 0) return 0n;
   return (amountPoisha * BigInt(bps) + 5000n) / 10000n;
@@ -169,7 +214,9 @@ export function computeCorporateTaxBreakdown(input: CorporateTaxInput): Corporat
       : 0n;
 
   const grossReceiptsPoisha = input.grossReceiptsPoisha > 0n ? input.grossReceiptsPoisha : 0n;
-  const turnoverTaxPoisha = mulBpsRoundHalfUp(grossReceiptsPoisha, turnoverTaxRateBps);
+  // ITA 2023 s.163(5): 0.60% gross-receipts minimum turnover tax applies only at/above BDT 3 Crore (3,000,000,000 poisha).
+  const turnoverTaxPoisha =
+    grossReceiptsPoisha >= 3_000_000_000n ? mulBpsRoundHalfUp(grossReceiptsPoisha, turnoverTaxRateBps) : 0n;
 
   const aitPaidUnderSection154Poisha = input.aitPaidUnderSection154Poisha ?? 0n;
   const tdsDeductedByCustomersPoisha = input.tdsDeductedByCustomersPoisha ?? 0n;
@@ -239,80 +286,138 @@ export function computeCorporateTaxBreakdown(input: CorporateTaxInput): Corporat
   };
 }
 
-export async function getCorporateTaxSchedule(
-  database: Queryable,
-  companyId: string,
-  input: ReportScopeInput,
-): Promise<CorporateTaxScheduleDto> {
-  const resolved = await resolveRangeScope(database, companyId, input);
-  const from = resolved.from!;
-  const to = resolved.to!;
-
-  const pnl = await getProfitAndLossReport(database, companyId, {
-    ...input,
-    from,
-    to,
-  });
-
-  const accountingProfitBeforeTaxPoisha = BigInt(pnl.totals.profitBeforeTaxPoisha ?? '0');
-  const revenuePoisha = BigInt(pnl.totals.revenuePoisha ?? '0');
-  const investingIncomePoisha = BigInt(pnl.totals.investingIncomePoisha ?? '0');
-  const grossReceiptsPoisha =
-    revenuePoisha + investingIncomePoisha > 0n ? revenuePoisha + investingIncomePoisha : 0n;
-
-  // Section 55(m): Cash payments exceeding BDT 50,000 (5,000,000 Poisha) for business expenses/purchases
-  const cashOver50kRes = await database.query<{ amount: string }>(
-    `SELECT COALESCE(SUM(d.cost_poisha), 0)::text AS amount
-       FROM purchase_documents d
-      WHERE d.company_id = $1
-        AND d.status = 'POSTED'
-        AND d.payment_method = 'CASH'
-        AND d.doc_date BETWEEN $2::date AND $3::date
-        AND d.gross_poisha > 5000000`,
-    [companyId, from, to],
-  );
-  const cashPaymentsOver50kPoisha = BigInt(cashOver50kRes.rows[0]?.amount ?? '0');
-
-  // Accounting depreciation vs 3rd Schedule Tax Depreciation
-  const depRes = await database.query<{
-    acct_dep: string;
-    carrying_poisha: string;
-    cost_poisha: string;
+async function loadTaxLiveFacts(database: Queryable, companyId: string, from: string, to: string) {
+  // Section 55(m): Cash payments exceeding BDT 50,000 (5,000,000 Poisha) across:
+  // 1) cash bank-account purchase payments, 2) unallocated cash-method bills, and 3) petty cash vouchers
+  const cashOver50kRes = await database.query<{
+    cash_payments_amount: string;
+    cash_payments_count: number;
+    cash_bills_amount: string;
+    cash_bills_count: number;
+    petty_cash_amount: string;
+    petty_cash_count: number;
   }>(
     `SELECT
        COALESCE((
-         SELECT SUM(dl.depreciation_poisha)
-           FROM asset_depreciation_lines dl
-           JOIN asset_depreciation_runs dr ON dr.company_id = dl.company_id AND dr.id = dl.run_id
-          WHERE dl.company_id = $1
-            AND dr.status = 'POSTED'
-            AND dr.run_date BETWEEN $2::date AND $3::date
+         SELECT SUM(pp.amount_poisha)
+           FROM purchase_payments pp
+           JOIN bank_accounts ba ON ba.company_id = pp.company_id AND ba.id = pp.bank_account_id
+          WHERE pp.company_id = $1
+            AND pp.status = 'POSTED'
+            AND ba.kind = 'CASH'
+            AND pp.payment_date BETWEEN $2::date AND $3::date
+            AND pp.amount_poisha > 5000000
+       ), 0)::text AS cash_payments_amount,
+       COALESCE((
+         SELECT COUNT(*)::int
+           FROM purchase_payments pp
+           JOIN bank_accounts ba ON ba.company_id = pp.company_id AND ba.id = pp.bank_account_id
+          WHERE pp.company_id = $1
+            AND pp.status = 'POSTED'
+            AND ba.kind = 'CASH'
+            AND pp.payment_date BETWEEN $2::date AND $3::date
+            AND pp.amount_poisha > 5000000
+       ), 0) AS cash_payments_count,
+       COALESCE((
+         SELECT SUM(d.cost_poisha)
+           FROM purchase_documents d
+          WHERE d.company_id = $1
+            AND d.status = 'POSTED'
+            AND d.payment_method = 'CASH'
+            AND d.doc_date BETWEEN $2::date AND $3::date
+            AND d.gross_poisha > 5000000
+            AND NOT EXISTS (
+              SELECT 1
+                FROM purchase_payment_allocations ppa
+                JOIN purchase_payments pp ON pp.company_id = ppa.company_id AND pp.id = ppa.payment_id
+               WHERE ppa.company_id = d.company_id
+                 AND ppa.bill_id = d.id
+                 AND pp.status = 'POSTED'
+            )
+       ), 0)::text AS cash_bills_amount,
+       COALESCE((
+         SELECT COUNT(*)::int
+           FROM purchase_documents d
+          WHERE d.company_id = $1
+            AND d.status = 'POSTED'
+            AND d.payment_method = 'CASH'
+            AND d.doc_date BETWEEN $2::date AND $3::date
+            AND d.gross_poisha > 5000000
+            AND NOT EXISTS (
+              SELECT 1
+                FROM purchase_payment_allocations ppa
+                JOIN purchase_payments pp ON pp.company_id = ppa.company_id AND pp.id = ppa.payment_id
+               WHERE ppa.company_id = d.company_id
+                 AND ppa.bill_id = d.id
+                 AND pp.status = 'POSTED'
+            )
+       ), 0) AS cash_bills_count,
+       COALESCE((
+         SELECT SUM(v.amount_poisha)
+           FROM petty_cash_vouchers v
+          WHERE v.company_id = $1
+            AND v.voucher_date BETWEEN $2::date AND $3::date
+            AND v.amount_poisha > 5000000
+       ), 0)::text AS petty_cash_amount,
+       COALESCE((
+         SELECT COUNT(*)::int
+           FROM petty_cash_vouchers v
+          WHERE v.company_id = $1
+            AND v.voucher_date BETWEEN $2::date AND $3::date
+            AND v.amount_poisha > 5000000
+       ), 0) AS petty_cash_count`,
+    [companyId, from, to],
+  );
+  const cRow = cashOver50kRes.rows[0];
+  const cashPaymentsOver50kPoisha =
+    BigInt(cRow?.cash_payments_amount ?? '0') +
+    BigInt(cRow?.cash_bills_amount ?? '0') +
+    BigInt(cRow?.petty_cash_amount ?? '0');
+
+  // Accounting depreciation vs 3rd Schedule Tax Depreciation from real fixed_assets + fixed_asset_depreciation_runs
+  const depRes = await database.query<{
+    acct_dep: string;
+    run_tax_dep: string;
+    carrying_poisha: string;
+    tax_wdv_poisha: string;
+    scheduled_tax_dep: string;
+  }>(
+    `SELECT
+       COALESCE((
+         SELECT SUM(dr.total_ifrs_depr_poisha)
+           FROM fixed_asset_depreciation_runs dr
+          WHERE dr.company_id = $1
+            AND dr.posting_date BETWEEN $2::date AND $3::date
        ), 0)::text AS acct_dep,
        COALESCE((
-         SELECT SUM(fa.acquisition_cost_poisha - fa.accumulated_depreciation_poisha)
+         SELECT SUM(dr.total_tax_depr_poisha)
+           FROM fixed_asset_depreciation_runs dr
+          WHERE dr.company_id = $1
+            AND dr.posting_date BETWEEN $2::date AND $3::date
+       ), 0)::text AS run_tax_dep,
+       COALESCE((
+         SELECT SUM(fa.cost_poisha - fa.accumulated_depreciation_poisha)
            FROM fixed_assets fa
-          WHERE fa.company_id = $1 AND fa.status = 'ACTIVE'
+          WHERE fa.company_id = $1 AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
        ), 0)::text AS carrying_poisha,
        COALESCE((
-         SELECT SUM(fa.acquisition_cost_poisha)
+         SELECT SUM(fa.tax_wdv_poisha)
            FROM fixed_assets fa
-          WHERE fa.company_id = $1 AND fa.status = 'ACTIVE'
-       ), 0)::text AS cost_poisha`,
+          WHERE fa.company_id = $1 AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+       ), 0)::text AS tax_wdv_poisha,
+       COALESCE((
+         SELECT SUM((fa.tax_wdv_poisha * fa.tax_third_schedule_rate_bps + 5000) / 10000)
+           FROM fixed_assets fa
+          WHERE fa.company_id = $1 AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+       ), 0)::text AS scheduled_tax_dep`,
     [companyId, from, to],
   );
   const accountingDepreciationPoisha = BigInt(depRes.rows[0]?.acct_dep ?? '0');
+  const runTaxDep = BigInt(depRes.rows[0]?.run_tax_dep ?? '0');
+  const scheduledTaxDep = BigInt(depRes.rows[0]?.scheduled_tax_dep ?? '0');
+  const thirdScheduleTaxDepreciationPoisha = runTaxDep > 0n ? runTaxDep : scheduledTaxDep;
   const accountingPpeCarryingPoisha = BigInt(depRes.rows[0]?.carrying_poisha ?? '0');
-  const totalFixedAssetCostPoisha = BigInt(depRes.rows[0]?.cost_poisha ?? '0');
-  // 3rd Schedule accelerated tax depreciation (20% standard machinery/IT allowance when assets exist)
-  const thirdScheduleTaxDepreciationPoisha =
-    totalFixedAssetCostPoisha > 0n
-      ? (totalFixedAssetCostPoisha * 2000n) / 10000n
-      : accountingDepreciationPoisha;
-  const taxBasePpePoisha =
-    accountingPpeCarryingPoisha >= thirdScheduleTaxDepreciationPoisha - accountingDepreciationPoisha &&
-    thirdScheduleTaxDepreciationPoisha > accountingDepreciationPoisha
-      ? accountingPpeCarryingPoisha - (thirdScheduleTaxDepreciationPoisha - accountingDepreciationPoisha)
-      : accountingPpeCarryingPoisha;
+  const taxBasePpePoisha = BigInt(depRes.rows[0]?.tax_wdv_poisha ?? '0');
 
   // Customer TDS & AIT credits
   const creditsRes = await database.query<{
@@ -346,7 +451,7 @@ export async function getCorporateTaxSchedule(
            JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
            JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
           WHERE jl.company_id = $1
-            AND j.status = 'POSTED'
+            AND j.status IN ('POSTED', 'REVERSED')
             AND j.posting_date BETWEEN $2::date AND $3::date
             AND a.code = '1150'
        ), 0)::text AS gl_ait_1150`,
@@ -363,10 +468,11 @@ export async function getCorporateTaxSchedule(
       ? glAit1150 - tdsDeductedByCustomersPoisha - importAitPoisha
       : 0n;
 
-  const breakdown = computeCorporateTaxBreakdown({
-    accountingProfitBeforeTaxPoisha,
-    grossReceiptsPoisha,
+  return {
     cashPaymentsOver50kPoisha,
+    cashBillCount: cRow?.cash_bills_count ?? 0,
+    cashPaymentCount: cRow?.cash_payments_count ?? 0,
+    pettyCashVoucherCount: cRow?.petty_cash_count ?? 0,
     accountingDepreciationPoisha,
     thirdScheduleTaxDepreciationPoisha,
     accountingPpeCarryingPoisha,
@@ -374,6 +480,113 @@ export async function getCorporateTaxSchedule(
     aitPaidUnderSection154Poisha,
     tdsDeductedByCustomersPoisha,
     importAitPoisha,
+  };
+}
+
+export async function getItaSection30Audit(
+  database: Queryable,
+  companyId: string,
+  input: ReportScopeInput,
+): Promise<ItaSection30AuditDto> {
+  const resolved = await resolveRangeScope(database, companyId, input);
+  const from = resolved.from!;
+  const to = resolved.to!;
+  const [facts, complianceRes] = await Promise.all([
+    loadTaxLiveFacts(database, companyId, from, to),
+    database.query<{
+      psr_amount: string;
+      psr_count: number;
+      vds_amount: string;
+      vds_count: number;
+    }>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN (p.psr_verified = false OR d.supplier_tin_missing = true) THEN d.cost_poisha ELSE 0 END), 0)::text AS psr_amount,
+         COALESCE(COUNT(*) FILTER (WHERE (p.psr_verified = false OR d.supplier_tin_missing = true)), 0)::int AS psr_count,
+         COALESCE(SUM(CASE WHEN d.vat_disallowed_poisha > 0 THEN d.vat_disallowed_poisha ELSE 0 END), 0)::text AS vds_amount,
+         COALESCE(COUNT(*) FILTER (WHERE d.vat_disallowed_poisha > 0), 0)::int AS vds_count
+         FROM purchase_documents d
+         JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+        WHERE d.company_id = $1
+          AND d.status = 'POSTED'
+          AND d.doc_date BETWEEN $2::date AND $3::date`,
+      [companyId, from, to],
+    ),
+  ]);
+  const compRow = complianceRes.rows[0];
+  const aitSettledPoisha = facts.tdsDeductedByCustomersPoisha + facts.importAitPoisha + facts.aitPaidUnderSection154Poisha;
+  return {
+    companyId,
+    from,
+    to,
+    cashOver50kPoisha: facts.cashPaymentsOver50kPoisha.toString(),
+    unverifiedPsrExpensePoisha: compRow?.psr_amount ?? '0',
+    unverifiedVdsExpensePoisha: compRow?.vds_amount ?? '0',
+    bookDepreciationPoisha: facts.accountingDepreciationPoisha.toString(),
+    taxDepreciation3rdSchedulePoisha: facts.thirdScheduleTaxDepreciationPoisha.toString(),
+    aitSettledPoisha: aitSettledPoisha.toString(),
+    violations: {
+      cashBillCount: facts.cashBillCount,
+      cashPaymentCount: facts.cashPaymentCount,
+      pettyCashVoucherCount: facts.pettyCashVoucherCount,
+      unverifiedPsrBillCount: compRow?.psr_count ?? 0,
+      unverifiedVdsBillCount: compRow?.vds_count ?? 0,
+    },
+  };
+}
+
+export async function getCorporateTaxSchedule(
+  database: Queryable,
+  companyId: string,
+  input: CorporateTaxScheduleInput,
+): Promise<CorporateTaxScheduleDto> {
+  const resolved = await resolveRangeScope(database, companyId, input);
+  const from = resolved.from!;
+  const to = resolved.to!;
+
+  const pnl = await getProfitAndLossReport(database, companyId, {
+    ...input,
+    from,
+    to,
+  });
+
+  const accountingProfitBeforeTaxPoisha = BigInt(pnl.totals.profitBeforeTaxPoisha ?? '0');
+  const revenuePoisha = BigInt(pnl.totals.revenuePoisha ?? '0');
+  const investingIncomePoisha = BigInt(pnl.totals.investingIncomePoisha ?? '0');
+  const grossReceiptsPoisha =
+    revenuePoisha + investingIncomePoisha > 0n ? revenuePoisha + investingIncomePoisha : 0n;
+
+  const facts = await loadTaxLiveFacts(database, companyId, from, to);
+  const corporateTaxRateBps =
+    input.corporateTaxRateBps ??
+    (input.entityProfile ? ENTITY_PROFILE_TAX_RATE_BPS[input.entityProfile] : undefined);
+
+  const breakdown = computeCorporateTaxBreakdown({
+    accountingProfitBeforeTaxPoisha,
+    grossReceiptsPoisha,
+    cashPaymentsOver50kPoisha:
+      input.cashPaymentsOver50kPoisha !== undefined
+        ? BigInt(input.cashPaymentsOver50kPoisha)
+        : facts.cashPaymentsOver50kPoisha,
+    excessPerquisitesPoisha:
+      input.excessPerquisitesPoisha !== undefined ? BigInt(input.excessPerquisitesPoisha) : 0n,
+    excessEntertainmentPoisha:
+      input.excessEntertainmentPoisha !== undefined ? BigInt(input.excessEntertainmentPoisha) : 0n,
+    otherInadmissiblePoisha:
+      input.otherInadmissiblePoisha !== undefined ? BigInt(input.otherInadmissiblePoisha) : 0n,
+    accountingDepreciationPoisha: facts.accountingDepreciationPoisha,
+    thirdScheduleTaxDepreciationPoisha: facts.thirdScheduleTaxDepreciationPoisha,
+    accountingPpeCarryingPoisha: facts.accountingPpeCarryingPoisha,
+    taxBasePpePoisha: facts.taxBasePpePoisha,
+    aitPaidUnderSection154Poisha: facts.aitPaidUnderSection154Poisha,
+    tdsDeductedByCustomersPoisha: facts.tdsDeductedByCustomersPoisha,
+    importAitPoisha: facts.importAitPoisha,
+    ...(input.minimumTaxSettledFloorPoisha !== undefined
+      ? { minimumTaxSettledFloorPoisha: BigInt(input.minimumTaxSettledFloorPoisha) }
+      : {}),
+    ...(corporateTaxRateBps !== undefined ? { corporateTaxRateBps } : {}),
+    ...(input.minimumTurnoverTaxRateBps !== undefined
+      ? { minimumTurnoverTaxRateBps: input.minimumTurnoverTaxRateBps }
+      : {}),
   });
 
   return {

@@ -195,6 +195,7 @@ export const companySetupRoutes: FastifyPluginAsync = async (app) => {
 
   app.patch('/companies/:companyId/onboarding', { config: { auth: { mode: 'company' } } }, async (request) => {
     const context = companyContext(request);
+    requireVerifiedEmail(context.auth);
     requireAnyPermission(context.auth, ['MANAGE_COMPANY_SETTINGS', 'MANAGE_MASTERS_AND_COA']);
     const { companyId } = parseInput(companyParams, request.params);
     const body = parseInput(z.object({ currentStep: z.enum(ONBOARDING_STEPS) }), request.body);

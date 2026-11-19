@@ -76,5 +76,6 @@ export function parseCsv(input: string): CsvParseResult {
 }
 
 export function escapeCsvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const safe = /^[=+\-@\t\r]/.test(value) || /^[=+\-@]/.test(value.trimStart()) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }

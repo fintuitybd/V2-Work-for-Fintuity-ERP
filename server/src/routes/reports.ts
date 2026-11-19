@@ -5,6 +5,8 @@ import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { formatDatabaseDate } from '../company/dates.ts';
+import { loadFiscalYear } from '../reports/common.ts';
 import { REPORT_DEFINITIONS } from '../reports/definitions.ts';
 import { getReportCatalog, reportReviewStatusFor } from '../reports/catalog.ts';
 import { exportReportCsv, generateNineTabAuditPackBuffer } from '../reports/export.ts';
@@ -23,7 +25,7 @@ import {
   getVatReturnDraft,
   getWithholdingRegisterReport,
 } from '../reports/registers.ts';
-import { getCorporateTaxSchedule } from '../reports/incomeTaxService.ts';
+import { getCorporateTaxSchedule, getItaSection30Audit } from '../reports/incomeTaxService.ts';
 import {
   getBalanceSheetReport,
   getCashFlowReport,
@@ -44,6 +46,7 @@ import {
 import type { JournalListingDto, ReportEnvelope, VatRegisterReportDto } from '../reports/types.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
+const auditPackParams = z.object({ companyId: z.string().uuid(), fiscalYearId: z.string().uuid() });
 const ledgerParams = z.object({ companyId: z.string().uuid(), accountId: z.string().uuid() });
 const exportParams = z.object({
   companyId: z.string().uuid(),
@@ -72,6 +75,35 @@ const scopeQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
 });
+
+const corporateTaxQuery = scopeQuery.extend({
+  entityProfile: z.enum(['NON_PUBLIC_COMPANY', 'PUBLIC_LISTED', 'OPC', 'RMG_EXPORT', 'BANK_NBFI']).optional(),
+  corporateTaxRateBps: z.coerce.number().int().min(0).max(10000).optional(),
+  minimumTurnoverTaxRateBps: z.coerce.number().int().min(0).max(5000).optional(),
+  cashPaymentsOver50kPoisha: z.string().regex(/^[0-9]+$/).optional(),
+  excessPerquisitesPoisha: z.string().regex(/^[0-9]+$/).optional(),
+  excessEntertainmentPoisha: z.string().regex(/^[0-9]+$/).optional(),
+  otherInadmissiblePoisha: z.string().regex(/^[0-9]+$/).optional(),
+  minimumTaxSettledFloorPoisha: z.string().regex(/^[0-9]+$/).optional(),
+});
+
+const section177SubmitSchema = z
+  .object({
+    submissionAckNumber: z.string().trim().min(1).max(120).optional().nullable(),
+    challanReference: z.string().trim().min(1).max(120).optional().nullable(),
+  })
+  .optional()
+  .default({});
+
+function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
+  if (!auth.user.emailVerifiedAt) {
+    throw new AppError(
+      403,
+      'EMAIL_VERIFICATION_REQUIRED',
+      'Verify your email address before submitting or modifying statutory filings.',
+    );
+  }
+}
 
 const exportAuditSchema = z.object({
   reportKey: z.enum(REPORT_DEFINITIONS),
@@ -517,10 +549,36 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/reports/audit-pack/:fiscalYearId',
     { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
-      const { companyId, fiscalYearId } = request.params as { companyId: string; fiscalYearId: string };
+      const { companyId, fiscalYearId } = parseInput(auditPackParams, request.params);
+      const fy = await loadFiscalYear(app.db, companyId, fiscalYearId);
+      if (!fy) {
+        throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'Fiscal year not found.');
+      }
+      const from = formatDatabaseDate(fy.start_date);
+      const to = formatDatabaseDate(fy.end_date);
+      const [tbReport, bsReport] = await Promise.all([
+        getTrialBalanceReport(app.db, companyId, { from, to }),
+        getBalanceSheetReport(app.db, companyId, { asOf: to }),
+      ]);
+      assertExportable(tbReport);
+      assertExportable(bsReport);
       const buffer = await generateNineTabAuditPackBuffer(companyId, fiscalYearId, app.db);
+      await writeAuditEvent(app.db, {
+        ...auditBase(request),
+        action: 'report.audit_pack_exported',
+        entityType: 'fiscal_year',
+        entityId: fiscalYearId,
+        after: {
+          fiscalYearId,
+          label: fy.label,
+          from,
+          to,
+        },
+        reason: 'Authorised 9-tab audit pack export.',
+      });
+      const safeFy = fiscalYearId.replace(/[^a-zA-Z0-9_-]/g, '');
       reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      reply.header('content-disposition', `attachment; filename="audit-pack-${fiscalYearId}.xlsx"`);
+      reply.header('content-disposition', `attachment; filename="audit-pack-${safeFy}.xlsx"`);
       return reply.send(buffer);
     },
   );
@@ -578,15 +636,29 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/reports/withholding/section177/generate',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request, reply) => {
+      const auth = getAuth(request);
+      requireVerifiedEmail(auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(section177GenerateSchema, request.body);
-      const auth = getAuth(request);
       const result = await generateSection177Return(app.db, companyId, {
         taxYear: body.taxYear,
         taxPeriod: body.taxPeriod,
         actorUserId: auth.user.id,
+      });
+      await writeAuditEvent(app.db, {
+        ...auditBase(request),
+        action: 'withholding_return.generated',
+        entityType: 'withholding_tax_return',
+        entityId: result.id,
+        after: {
+          taxYear: result.taxYear,
+          taxPeriod: result.taxPeriod,
+          status: result.status,
+          lineCount: result.lines.length,
+        },
+        reason: 'Generated monthly Section 177 withholding tax return.',
       });
       reply.status(201);
       return { return: result };
@@ -609,20 +681,56 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/reports/withholding/section177/:returnId/verify',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
+      const auth = getAuth(request);
+      requireVerifiedEmail(auth);
       const params = parseInput(section177ReturnParams, request.params);
-      return { return: await verifySection177Return(app.db, params.companyId, params.returnId) };
+      const verified = await verifySection177Return(app.db, params.companyId, params.returnId, auth.user.id);
+      await writeAuditEvent(app.db, {
+        ...auditBase(request),
+        action: 'withholding_return.verified',
+        entityType: 'withholding_tax_return',
+        entityId: verified.id,
+        after: {
+          taxPeriod: verified.taxPeriod,
+          status: verified.status,
+        },
+        reason: 'Checker verified Section 177 withholding tax return.',
+      });
+      return { return: verified };
     },
   );
 
   app.post(
     '/companies/:companyId/reports/withholding/section177/:returnId/submit',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
-      const params = parseInput(section177ReturnParams, request.params);
       const auth = getAuth(request);
-      return { return: await submitSection177Return(app.db, params.companyId, params.returnId, auth.user.id) };
+      requireVerifiedEmail(auth);
+      const params = parseInput(section177ReturnParams, request.params);
+      const body = parseInput(section177SubmitSchema, request.body ?? {});
+      const ackNumber = body.submissionAckNumber ?? body.challanReference ?? null;
+      const submitted = await submitSection177Return(
+        app.db,
+        params.companyId,
+        params.returnId,
+        auth.user.id,
+        ackNumber,
+      );
+      await writeAuditEvent(app.db, {
+        ...auditBase(request),
+        action: 'withholding_return.submitted',
+        entityType: 'withholding_tax_return',
+        entityId: submitted.id,
+        after: {
+          taxPeriod: submitted.taxPeriod,
+          status: submitted.status,
+          submissionAckNumber: ackNumber,
+        },
+        reason: 'Submitted Section 177 withholding tax return.',
+      });
+      return { return: submitted };
     },
   );
 
@@ -670,14 +778,29 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/reports/mushak-6-5',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request, reply) => {
+      const auth = getAuth(request);
+      requireVerifiedEmail(auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(mushak65CreateSchema, request.body);
-      const auth = getAuth(request);
       const transfer = await createMushak65Transfer(app.db, companyId, auth.user.id, {
         ...body,
         audit: auditBase(request),
+      });
+      await writeAuditEvent(app.db, {
+        ...auditBase(request),
+        action: 'mushak_6_5.created',
+        entityType: 'inventory_branch_transfer',
+        entityId: transfer.id,
+        after: {
+          mushak65Serial: transfer.mushak65Serial,
+          transferDate: transfer.transferDate,
+          sourceWarehouseId: transfer.sourceWarehouseId,
+          destinationWarehouseId: transfer.destinationWarehouseId,
+          totalValuePoisha: transfer.totalValuePoisha,
+        },
+        reason: 'Created Mushak 6.5 central-to-branch stock transfer challan.',
       });
       reply.status(201);
       return { transfer };
@@ -699,8 +822,42 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(corporateTaxQuery, request.query);
+      return {
+        schedule: await getCorporateTaxSchedule(app.db, companyId, {
+          ...scopedInput(query),
+          ...(query.entityProfile ? { entityProfile: query.entityProfile } : {}),
+          ...(query.corporateTaxRateBps !== undefined ? { corporateTaxRateBps: query.corporateTaxRateBps } : {}),
+          ...(query.minimumTurnoverTaxRateBps !== undefined
+            ? { minimumTurnoverTaxRateBps: query.minimumTurnoverTaxRateBps }
+            : {}),
+          ...(query.cashPaymentsOver50kPoisha !== undefined
+            ? { cashPaymentsOver50kPoisha: query.cashPaymentsOver50kPoisha }
+            : {}),
+          ...(query.excessPerquisitesPoisha !== undefined
+            ? { excessPerquisitesPoisha: query.excessPerquisitesPoisha }
+            : {}),
+          ...(query.excessEntertainmentPoisha !== undefined
+            ? { excessEntertainmentPoisha: query.excessEntertainmentPoisha }
+            : {}),
+          ...(query.otherInadmissiblePoisha !== undefined
+            ? { otherInadmissiblePoisha: query.otherInadmissiblePoisha }
+            : {}),
+          ...(query.minimumTaxSettledFloorPoisha !== undefined
+            ? { minimumTaxSettledFloorPoisha: query.minimumTaxSettledFloorPoisha }
+            : {}),
+        }),
+      };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/ita-section30-audit',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { schedule: await getCorporateTaxSchedule(app.db, companyId, scopedInput(query)) };
+      return { audit: await getItaSection30Audit(app.db, companyId, scopedInput(query)) };
     },
   );
 

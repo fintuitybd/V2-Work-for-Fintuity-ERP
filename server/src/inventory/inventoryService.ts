@@ -903,8 +903,8 @@ async function assertOpenInventoryPeriod(
   }
 }
 
-export async function executeStockCommand(
-  pool: Pool,
+export async function executeStockCommandWithinTransaction(
+  client: PoolClient,
   input: InventoryAuditContext & {
     companyId: string;
     idempotencyKey: string;
@@ -950,312 +950,322 @@ export async function executeStockCommand(
     );
   }
 
-  return withTransaction(pool, async (client) => {
-    await lockIdempotencyKey(client, input.companyId, input.idempotencyKey);
-    const replay = await findReplay(client, input.companyId, input.idempotencyKey);
-    if (replay) return loadCommandResult(client, input.companyId, replay, true);
+  await lockIdempotencyKey(client, input.companyId, input.idempotencyKey);
+  const replay = await findReplay(client, input.companyId, input.idempotencyKey);
+  if (replay) return loadCommandResult(client, input.companyId, replay, true);
 
-    const item = await loadItem(client, input.companyId, command.itemId);
-    const accounts = await loadStockAccounts(client, input.companyId, item);
+  const item = await loadItem(client, input.companyId, command.itemId);
+  const accounts = await loadStockAccounts(client, input.companyId, item);
 
-    // Enforce open accounting period for ALL stock commands, including TRANSFER and zero-value movements.
-    await assertOpenInventoryPeriod(client, input.companyId, command.date);
+  // Enforce open accounting period for ALL stock commands, including TRANSFER and zero-value movements.
+  await assertOpenInventoryPeriod(client, input.companyId, command.date);
 
-    const commandId = randomUUID();
-    const journalKey = `STOCK:${commandId}`;
+  const commandId = randomUUID();
+  const journalKey = `STOCK:${commandId}`;
 
-    if (isTransfer) {
-      const fromWarehouseId = requireWarehouse(command.fromWarehouseId);
-      const toWarehouseId = requireWarehouse(command.toWarehouseId);
-      if (fromWarehouseId === toWarehouseId) {
-        throw new AppError(400, 'STOCK_TRANSFER_SAME_WAREHOUSE', 'Choose two different warehouses for a transfer.');
-      }
-      const from = await loadWarehouse(client, input.companyId, fromWarehouseId);
-      const to = await loadWarehouse(client, input.companyId, toWarehouseId);
-      // Lock both balances in a stable warehouse-id order so opposite transfers cannot deadlock.
-      const lockedBalances = new Map<string, BalanceState>();
-      for (const warehouseId of [from.id, to.id].sort()) {
-        lockedBalances.set(warehouseId, await lockBalance(client, input.companyId, item.id, warehouseId));
-      }
-      const fromBalance = lockedBalances.get(from.id)!;
-      const toBalance = lockedBalances.get(to.id)!;
-      const willGoNegative = quantity > fromBalance.quantity;
-      if (willGoNegative && !command.allowNegativeStock) {
-        throw insufficientStockError(item, from, fromBalance, quantity);
-      }
-      let value: bigint;
-      let unitCost: bigint;
-      if (quantity === fromBalance.quantity && fromBalance.quantity > 0n) {
-        value = fromBalance.valuePoisha;
-        unitCost = impliedUnitCostPoisha(quantity, value);
-      } else if (fromBalance.quantity > 0n) {
-        value = outboundValuePoisha(quantity, fromBalance.quantity, fromBalance.valuePoisha);
-        unitCost = impliedUnitCostPoisha(quantity, value);
-      } else {
-        unitCost = impliedUnitCostPoisha(fromBalance.quantity, fromBalance.valuePoisha);
-        if (unitCost === 0n && fromBalance.valuePoisha === 0n) {
-          throw new AppError(
-            409,
-            'STOCK_COST_REQUIRED',
-            'The source warehouse has no stock value. Post a valuation adjustment before transferring this item.',
-          );
-        }
-        value = receiptValuePoisha(quantity, unitCost);
-      }
-      const negativeOverride = willGoNegative;
-      const sourceAfter: BalanceState = {
-        quantity: fromBalance.quantity - quantity,
-        valuePoisha: fromBalance.valuePoisha - value,
-      };
-      const destinationAfter: BalanceState = {
-        quantity: toBalance.quantity + quantity,
-        valuePoisha: toBalance.valuePoisha + value,
-      };
-      const outId = randomUUID();
-      const inId = randomUUID();
-      await insertMovement(client, {
-        id: outId,
-        companyId: input.companyId,
-        commandId,
-        movementNo: 1,
-        idempotencyKey: input.idempotencyKey,
-        movementType: 'TRANSFER_OUT',
-        movementDate: command.date,
-        itemId: item.id,
-        warehouseId: from.id,
-        quantity,
-        unitCostPoisha: unitCost,
-        valuePoisha: value,
-        balanceAfterQuantity: sourceAfter.quantity,
-        balanceAfterValuePoisha: sourceAfter.valuePoisha,
-        sourceType: 'TRANSFER',
-        sourceRef,
-        sourceDocId: outId,
-        journalId: null,
-        negativeStockOverride: negativeOverride,
-        overrideReason: negativeOverride ? overrideReason : null,
-        createdBy: input.actorUserId,
-      });
-      await insertMovement(client, {
-        id: inId,
-        companyId: input.companyId,
-        commandId,
-        movementNo: 2,
-        idempotencyKey: input.idempotencyKey,
-        movementType: 'TRANSFER_IN',
-        movementDate: command.date,
-        itemId: item.id,
-        warehouseId: to.id,
-        quantity,
-        unitCostPoisha: impliedUnitCostPoisha(quantity, value),
-        valuePoisha: value,
-        balanceAfterQuantity: destinationAfter.quantity,
-        balanceAfterValuePoisha: destinationAfter.valuePoisha,
-        sourceType: 'TRANSFER',
-        sourceRef,
-        sourceDocId: inId,
-        journalId: null,
-        negativeStockOverride: false,
-        overrideReason: null,
-        createdBy: input.actorUserId,
-      });
-      await updateBalance(client, input.companyId, item.id, from.id, sourceAfter);
-      await updateBalance(client, input.companyId, item.id, to.id, destinationAfter);
-      await writeAuditEvent(client, {
-        ...auditBase(input, input.companyId),
-        action: 'stock.transferred',
-        entityType: 'stock_command',
-        entityId: commandId,
-        after: {
-          itemId: item.id,
-          fromWarehouseId: from.id,
-          toWarehouseId: to.id,
-          quantity: formatQuantity(quantity),
-          valuePoisha: value.toString(),
-          negativeStockOverride: negativeOverride,
-          overrideReason: negativeOverride ? overrideReason : null,
-        },
-        reason: reason ?? 'Stock transferred between warehouses.',
-      });
-      return loadCommandResult(client, input.companyId, commandId, false);
+  if (isTransfer) {
+    const fromWarehouseId = requireWarehouse(command.fromWarehouseId);
+    const toWarehouseId = requireWarehouse(command.toWarehouseId);
+    if (fromWarehouseId === toWarehouseId) {
+      throw new AppError(400, 'STOCK_TRANSFER_SAME_WAREHOUSE', 'Choose two different warehouses for a transfer.');
     }
-
-    const warehouseId = requireWarehouse(command.warehouseId);
-    const warehouse = await loadWarehouse(client, input.companyId, warehouseId);
-    const balance = await lockBalance(client, input.companyId, item.id, warehouse.id);
-    const providedCost = parseOptionalCost(command.unitCost);
+    const from = await loadWarehouse(client, input.companyId, fromWarehouseId);
+    const to = await loadWarehouse(client, input.companyId, toWarehouseId);
+    // Lock both balances in a stable warehouse-id order so opposite transfers cannot deadlock.
+    const lockedBalances = new Map<string, BalanceState>();
+    for (const warehouseId of [from.id, to.id].sort()) {
+      lockedBalances.set(warehouseId, await lockBalance(client, input.companyId, item.id, warehouseId));
+    }
+    const fromBalance = lockedBalances.get(from.id)!;
+    const toBalance = lockedBalances.get(to.id)!;
+    const willGoNegative = quantity > fromBalance.quantity;
+    if (willGoNegative && !command.allowNegativeStock) {
+      throw insufficientStockError(item, from, fromBalance, quantity);
+    }
     let value: bigint;
     let unitCost: bigint;
-    let negativeOverride = false;
-    let newQuantity: bigint;
-    let newValue: bigint;
-
-    if (isReceipt) {
-      if (command.type === 'OPENING' || command.type === 'GRN') {
-        if (providedCost === null) {
-          throw new AppError(
-            400,
-            'STOCK_UNIT_COST_REQUIRED',
-            'Opening stock and GRN receipts require a unit cost so the inventory value is known.',
-          );
-        }
-        unitCost = providedCost;
-      } else if (providedCost !== null) {
-        unitCost = providedCost;
-      } else if (balance.quantity !== 0n) {
-        unitCost = impliedUnitCostPoisha(balance.quantity, balance.valuePoisha);
-      } else {
+    if (quantity === fromBalance.quantity && fromBalance.quantity > 0n) {
+      value = fromBalance.valuePoisha;
+      unitCost = impliedUnitCostPoisha(quantity, value);
+    } else if (fromBalance.quantity > 0n) {
+      value = outboundValuePoisha(quantity, fromBalance.quantity, fromBalance.valuePoisha);
+      unitCost = impliedUnitCostPoisha(quantity, value);
+    } else {
+      unitCost = impliedUnitCostPoisha(fromBalance.quantity, fromBalance.valuePoisha);
+      if (unitCost === 0n && fromBalance.valuePoisha === 0n) {
         throw new AppError(
           409,
           'STOCK_COST_REQUIRED',
-          'This warehouse has no stock value. Provide a unit cost for the return or adjustment.',
+          'The source warehouse has no stock value. Post a valuation adjustment before transferring this item.',
         );
       }
       value = receiptValuePoisha(quantity, unitCost);
-      newQuantity = balance.quantity + quantity;
-      newValue = balance.valuePoisha + value;
-    } else {
-      const willGoNegative = quantity > balance.quantity;
-      if (willGoNegative && !command.allowNegativeStock) {
-        throw insufficientStockError(item, warehouse, balance, quantity);
-      }
-      negativeOverride = willGoNegative;
-      if (quantity === balance.quantity && balance.quantity > 0n) {
-        value = balance.valuePoisha;
-        unitCost = impliedUnitCostPoisha(quantity, value);
-      } else if (balance.quantity > 0n) {
-        value = outboundValuePoisha(quantity, balance.quantity, balance.valuePoisha);
-        unitCost = impliedUnitCostPoisha(quantity, value);
-      } else {
-        if (providedCost !== null) {
-          unitCost = providedCost;
-        } else {
-          unitCost = impliedUnitCostPoisha(balance.quantity, balance.valuePoisha);
-          if (unitCost === 0n && balance.valuePoisha === 0n) {
-            throw new AppError(
-              409,
-              'STOCK_COST_REQUIRED',
-              'The warehouse has no stock value. Provide a unit cost with the negative-stock override.',
-            );
-          }
-        }
-        value = receiptValuePoisha(quantity, unitCost);
-      }
-      newQuantity = balance.quantity - quantity;
-      newValue = balance.valuePoisha - value;
     }
-
-    const movementId = randomUUID();
-    let journalId: string | null = null;
-    if (value > 0n) {
-      const lines = isReceipt
-        ? [
-            {
-              accountId: accounts.inventory.id,
-              debit: formatPoishaAsBdt(value),
-              credit: '0',
-              memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
-            },
-            {
-              accountId:
-                command.type === 'RETURN'
-                  ? accounts.expense.id
-                  : await resolveOffsetAccount(client, input.companyId, command.offsetAccountId, accounts.inventory.id),
-              debit: '0',
-              credit: formatPoishaAsBdt(value),
-              memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
-            },
-          ]
-        : [
-            {
-              accountId:
-                command.type === 'ADJUSTMENT_OUT'
-                  ? await resolveOffsetAccount(client, input.companyId, command.offsetAccountId, accounts.inventory.id)
-                  : accounts.expense.id,
-              debit: formatPoishaAsBdt(value),
-              credit: '0',
-              memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
-            },
-            {
-              accountId: accounts.inventory.id,
-              debit: '0',
-              credit: formatPoishaAsBdt(value),
-              memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
-            },
-          ];
-      const journal = await postSystemJournalWithinTransaction(client, {
-        ...input,
-        companyId: input.companyId,
-        date: command.date,
-        narration: narrate(command.type, item.sku, warehouse.code, reason),
-        sourceModule: 'INVENTORY',
-        sourceDocId: movementId,
-        sourceDocRef: sourceRef,
-        idempotencyKey: journalKey,
-        lines,
-      });
-      journalId = journal.id;
-    }
-
+    const negativeOverride = willGoNegative;
+    const sourceAfter: BalanceState = {
+      quantity: fromBalance.quantity - quantity,
+      valuePoisha: fromBalance.valuePoisha - value,
+    };
+    const destinationAfter: BalanceState = {
+      quantity: toBalance.quantity + quantity,
+      valuePoisha: toBalance.valuePoisha + value,
+    };
+    const outId = randomUUID();
+    const inId = randomUUID();
     await insertMovement(client, {
-      id: movementId,
+      id: outId,
       companyId: input.companyId,
       commandId,
       movementNo: 1,
       idempotencyKey: input.idempotencyKey,
-      movementType: isReceipt
-        ? movementTypeForReceipt(command.type)
-        : command.type === 'ADJUSTMENT_OUT'
-          ? 'ADJUSTMENT_OUT'
-          : 'ISSUE',
+      movementType: 'TRANSFER_OUT',
       movementDate: command.date,
       itemId: item.id,
-      warehouseId: warehouse.id,
+      warehouseId: from.id,
       quantity,
       unitCostPoisha: unitCost,
       valuePoisha: value,
-      balanceAfterQuantity: newQuantity,
-      balanceAfterValuePoisha: newValue,
-      sourceType: sourceTypeFor(command.type),
+      balanceAfterQuantity: sourceAfter.quantity,
+      balanceAfterValuePoisha: sourceAfter.valuePoisha,
+      sourceType: 'TRANSFER',
       sourceRef,
-      sourceDocId: movementId,
-      journalId,
+      sourceDocId: outId,
+      journalId: null,
       negativeStockOverride: negativeOverride,
       overrideReason: negativeOverride ? overrideReason : null,
       createdBy: input.actorUserId,
     });
-    await updateBalance(client, input.companyId, item.id, warehouse.id, {
-      quantity: newQuantity,
-      valuePoisha: newValue,
+    await insertMovement(client, {
+      id: inId,
+      companyId: input.companyId,
+      commandId,
+      movementNo: 2,
+      idempotencyKey: input.idempotencyKey,
+      movementType: 'TRANSFER_IN',
+      movementDate: command.date,
+      itemId: item.id,
+      warehouseId: to.id,
+      quantity,
+      unitCostPoisha: impliedUnitCostPoisha(quantity, value),
+      valuePoisha: value,
+      balanceAfterQuantity: destinationAfter.quantity,
+      balanceAfterValuePoisha: destinationAfter.valuePoisha,
+      sourceType: 'TRANSFER',
+      sourceRef,
+      sourceDocId: inId,
+      journalId: null,
+      negativeStockOverride: false,
+      overrideReason: null,
+      createdBy: input.actorUserId,
     });
+    await updateBalance(client, input.companyId, item.id, from.id, sourceAfter);
+    await updateBalance(client, input.companyId, item.id, to.id, destinationAfter);
     await writeAuditEvent(client, {
       ...auditBase(input, input.companyId),
-      action:
-        command.type === 'ISSUE'
-          ? 'stock.issued'
-          : command.type === 'RETURN'
-            ? 'stock.returned'
-            : command.type === 'ADJUSTMENT_IN' || command.type === 'ADJUSTMENT_OUT'
-              ? 'stock.adjusted'
-              : command.type === 'OPENING'
-                ? 'stock.opening_recorded'
-                : 'stock.received',
+      action: 'stock.transferred',
       entityType: 'stock_command',
       entityId: commandId,
       after: {
         itemId: item.id,
-        warehouseId: warehouse.id,
-        movementType: isReceipt ? movementTypeForReceipt(command.type) : command.type,
+        fromWarehouseId: from.id,
+        toWarehouseId: to.id,
         quantity: formatQuantity(quantity),
         valuePoisha: value.toString(),
-        journalId,
         negativeStockOverride: negativeOverride,
         overrideReason: negativeOverride ? overrideReason : null,
       },
-      reason: reason ?? overrideReason ?? 'Stock movement recorded through the inventory service.',
+      reason: reason ?? 'Stock transferred between warehouses.',
     });
     return loadCommandResult(client, input.companyId, commandId, false);
+  }
+
+  const warehouseId = requireWarehouse(command.warehouseId);
+  const warehouse = await loadWarehouse(client, input.companyId, warehouseId);
+  const balance = await lockBalance(client, input.companyId, item.id, warehouse.id);
+  const providedCost = parseOptionalCost(command.unitCost);
+  let value: bigint;
+  let unitCost: bigint;
+  let negativeOverride = false;
+  let newQuantity: bigint;
+  let newValue: bigint;
+
+  if (isReceipt) {
+    if (command.type === 'OPENING' || command.type === 'GRN') {
+      if (providedCost === null) {
+        throw new AppError(
+          400,
+          'STOCK_UNIT_COST_REQUIRED',
+          'Opening stock and GRN receipts require a unit cost so the inventory value is known.',
+        );
+      }
+      unitCost = providedCost;
+    } else if (providedCost !== null) {
+      unitCost = providedCost;
+    } else if (balance.quantity !== 0n) {
+      unitCost = impliedUnitCostPoisha(balance.quantity, balance.valuePoisha);
+    } else {
+      throw new AppError(
+        409,
+        'STOCK_COST_REQUIRED',
+        'This warehouse has no stock value. Provide a unit cost for the return or adjustment.',
+      );
+    }
+    value = receiptValuePoisha(quantity, unitCost);
+    newQuantity = balance.quantity + quantity;
+    newValue = balance.valuePoisha + value;
+  } else {
+    const willGoNegative = quantity > balance.quantity;
+    if (willGoNegative && !command.allowNegativeStock) {
+      throw insufficientStockError(item, warehouse, balance, quantity);
+    }
+    negativeOverride = willGoNegative;
+    if (quantity === balance.quantity && balance.quantity > 0n) {
+      value = balance.valuePoisha;
+      unitCost = impliedUnitCostPoisha(quantity, value);
+    } else if (balance.quantity > 0n) {
+      value = outboundValuePoisha(quantity, balance.quantity, balance.valuePoisha);
+      unitCost = impliedUnitCostPoisha(quantity, value);
+    } else {
+      if (providedCost !== null) {
+        unitCost = providedCost;
+      } else {
+        unitCost = impliedUnitCostPoisha(balance.quantity, balance.valuePoisha);
+        if (unitCost === 0n && balance.valuePoisha === 0n) {
+          throw new AppError(
+            409,
+            'STOCK_COST_REQUIRED',
+            'The warehouse has no stock value. Provide a unit cost with the negative-stock override.',
+          );
+        }
+      }
+      value = receiptValuePoisha(quantity, unitCost);
+    }
+    newQuantity = balance.quantity - quantity;
+    newValue = balance.valuePoisha - value;
+  }
+
+  const movementId = randomUUID();
+  let journalId: string | null = null;
+  if (value > 0n) {
+    const lines = isReceipt
+      ? [
+          {
+            accountId: accounts.inventory.id,
+            debit: formatPoishaAsBdt(value),
+            credit: '0',
+            memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
+          },
+          {
+            accountId:
+              command.type === 'RETURN'
+                ? accounts.expense.id
+                : await resolveOffsetAccount(client, input.companyId, command.offsetAccountId, accounts.inventory.id),
+            debit: '0',
+            credit: formatPoishaAsBdt(value),
+            memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
+          },
+        ]
+      : [
+          {
+            accountId:
+              command.type === 'ADJUSTMENT_OUT'
+                ? await resolveOffsetAccount(client, input.companyId, command.offsetAccountId, accounts.inventory.id)
+                : accounts.expense.id,
+            debit: formatPoishaAsBdt(value),
+            credit: '0',
+            memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
+          },
+          {
+            accountId: accounts.inventory.id,
+            debit: '0',
+            credit: formatPoishaAsBdt(value),
+            memo: `${item.sku} ${formatQuantity(quantity)} ${item.unit}`,
+          },
+        ];
+    const journal = await postSystemJournalWithinTransaction(client, {
+      ...input,
+      companyId: input.companyId,
+      date: command.date,
+      narration: narrate(command.type, item.sku, warehouse.code, reason),
+      sourceModule: 'INVENTORY',
+      sourceDocId: movementId,
+      sourceDocRef: sourceRef,
+      idempotencyKey: journalKey,
+      lines,
+    });
+    journalId = journal.id;
+  }
+
+  await insertMovement(client, {
+    id: movementId,
+    companyId: input.companyId,
+    commandId,
+    movementNo: 1,
+    idempotencyKey: input.idempotencyKey,
+    movementType: isReceipt
+      ? movementTypeForReceipt(command.type)
+      : command.type === 'ADJUSTMENT_OUT'
+        ? 'ADJUSTMENT_OUT'
+        : 'ISSUE',
+    movementDate: command.date,
+    itemId: item.id,
+    warehouseId: warehouse.id,
+    quantity,
+    unitCostPoisha: unitCost,
+    valuePoisha: value,
+    balanceAfterQuantity: newQuantity,
+    balanceAfterValuePoisha: newValue,
+    sourceType: sourceTypeFor(command.type),
+    sourceRef,
+    sourceDocId: movementId,
+    journalId,
+    negativeStockOverride: negativeOverride,
+    overrideReason: negativeOverride ? overrideReason : null,
+    createdBy: input.actorUserId,
   });
+  await updateBalance(client, input.companyId, item.id, warehouse.id, {
+    quantity: newQuantity,
+    valuePoisha: newValue,
+  });
+  await writeAuditEvent(client, {
+    ...auditBase(input, input.companyId),
+    action:
+      command.type === 'ISSUE'
+        ? 'stock.issued'
+        : command.type === 'RETURN'
+          ? 'stock.returned'
+          : command.type === 'ADJUSTMENT_IN' || command.type === 'ADJUSTMENT_OUT'
+            ? 'stock.adjusted'
+            : command.type === 'OPENING'
+              ? 'stock.opening_recorded'
+              : 'stock.received',
+    entityType: 'stock_command',
+    entityId: commandId,
+    after: {
+      itemId: item.id,
+      warehouseId: warehouse.id,
+      movementType: isReceipt ? movementTypeForReceipt(command.type) : command.type,
+      quantity: formatQuantity(quantity),
+      valuePoisha: value.toString(),
+      journalId,
+      negativeStockOverride: negativeOverride,
+      overrideReason: negativeOverride ? overrideReason : null,
+    },
+    reason: reason ?? overrideReason ?? 'Stock movement recorded through the inventory service.',
+  });
+  return loadCommandResult(client, input.companyId, commandId, false);
+}
+
+export async function executeStockCommand(
+  pool: Pool,
+  input: InventoryAuditContext & {
+    companyId: string;
+    idempotencyKey: string;
+    canOverrideNegativeStock: boolean;
+    command: StockCommandInput;
+  },
+): Promise<StockCommandResult> {
+  return withTransaction(pool, (client) => executeStockCommandWithinTransaction(client, input));
 }
 
 async function resolveOffsetAccount(
