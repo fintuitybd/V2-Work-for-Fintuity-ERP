@@ -955,11 +955,12 @@ export async function executeStockCommand(
     const replay = await findReplay(client, input.companyId, input.idempotencyKey);
     if (replay) return loadCommandResult(client, input.companyId, replay, true);
 
+    const item = await loadItem(client, input.companyId, command.itemId);
+    const accounts = await loadStockAccounts(client, input.companyId, item);
+
     // Enforce open accounting period for ALL stock commands, including TRANSFER and zero-value movements.
     await assertOpenInventoryPeriod(client, input.companyId, command.date);
 
-    const item = await loadItem(client, input.companyId, command.itemId);
-    const accounts = await loadStockAccounts(client, input.companyId, item);
     const commandId = randomUUID();
     const journalKey = `STOCK:${commandId}`;
 
@@ -1341,8 +1342,6 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
     const replay = await findReplay(client, input.companyId, input.idempotencyKey);
     if (replay) return loadCommandResult(client, input.companyId, replay, true);
 
-    await assertOpenInventoryPeriod(client, input.companyId, input.date);
-
     const original = await client.query<OriginalMovementRow>(
       `SELECT id, movement_type, item_id, warehouse_id, quantity::text AS quantity,
               unit_cost_poisha::text AS unit_cost_poisha, value_poisha::text AS value_poisha,
@@ -1378,6 +1377,9 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
     if (Number(alreadyReversed.rows[0]?.count ?? 0) > 0) {
       throw new AppError(409, 'STOCK_ALREADY_REVERSED', 'That stock command has already been reversed.');
     }
+
+    // Enforce open accounting period for ALL stock command reversals, including TRANSFER and zero-value movements.
+    await assertOpenInventoryPeriod(client, input.companyId, input.date);
 
     const itemsById = new Map<string, ItemRow>();
     for (const itemId of [...new Set(original.rows.map((row) => row.item_id))].sort()) {

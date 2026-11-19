@@ -628,12 +628,11 @@ export async function processMfsWebhook(
         party_name: foundInvoice.party_name,
       };
 
-      // Check open AR amount
+      // Check open AR amount (sales_documents is already locked FOR UPDATE OF sd above; sales_ar_open_items is a LEFT JOIN view)
       const openRes = await client.query<{ outstanding_poisha: string }>(
         `SELECT outstanding_poisha::text AS outstanding_poisha
            FROM sales_ar_open_items
-          WHERE company_id = $1 AND document_id = $2
-            FOR UPDATE`,
+          WHERE company_id = $1 AND document_id = $2`,
         [input.companyId, targetInvoiceId],
       );
       const openPoisha = openRes.rows[0] ? BigInt(openRes.rows[0].outstanding_poisha) : BigInt(invoiceRow.gross_poisha);

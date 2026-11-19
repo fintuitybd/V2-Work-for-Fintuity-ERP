@@ -204,7 +204,7 @@ export async function getGazettedHolidays(database: Queryable, companyId?: strin
  * - VAT_91: 2120 (Output VAT) - 1140 (Input Rebate) + 2130 (Withholding VAT)
  * - TDS_MONTHLY: 2140 (Vendor TDS) + 2141 (Salary TDS)
  * - VDS_DEPOSIT: 2130 (Withholding VAT)
- * - AIT_Q: 1/4 of Corporate Tax Provision (2150 / Corporate Income Tax Provision; never 2170 Payroll Payable)
+ * - AIT_Q: 1/4 of Corporate/Income Tax Provision liabilities (excluding VAT/TDS/Payroll/Accruals)
  */
 export async function computeLiveLiabilities(
   database: Queryable,
@@ -230,10 +230,10 @@ export async function computeLiveLiabilities(
       WHERE a.company_id = $1
         AND j.status IN ('POSTED', 'REVERSED')
         AND (
-          a.code IN ('1140', '2120', '2130', '2140', '2141', '2150', '2160')
+          a.code IN ('1140', '2120', '2130', '2140', '2141')
           OR (
             a.account_type = 'LIABILITY'
-            AND a.code NOT IN ('2120', '2130', '2140', '2141', '2170')
+            AND a.code NOT IN ('2120', '2130', '2140', '2141', '2150', '2160', '2170')
             AND (
               a.name_en ILIKE '%corporate tax%'
               OR a.name_en ILIKE '%income tax%'
@@ -257,7 +257,7 @@ export async function computeLiveLiabilities(
       // Liability normal balance = Credit - Debit
       const bal = credit - debit;
       balances.set(row.code, bal);
-      if (!['2120', '2130', '2140', '2141', '2170'].includes(row.code)) {
+      if (!['2120', '2130', '2140', '2141', '2150', '2160', '2170'].includes(row.code)) {
         taxProvisionBalance += bal;
       }
     }
@@ -280,7 +280,7 @@ export async function computeLiveLiabilities(
   // VDS_DEPOSIT = 2130
   const vdsDeposit = b2130 > 0n ? b2130 : 0n;
 
-  // AIT_Q = 1/4 of Corporate Tax Provision (2150 / Income Tax Provision)
+  // AIT_Q = 1/4 of Corporate/Income Tax Provision liabilities
   const aitQuarterly = taxProvisionBalance > 0n ? taxProvisionBalance / 4n : 0n;
 
   // Total Withheld Pending Deposit = VDS (2130) + Vendor TDS (2140) + Salary TDS (2141)
