@@ -51,7 +51,6 @@ function walkFiles(dir, prefix = '') {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (IGNORED_DIRS.has(entry.name)) continue;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (rel === 'public/assets/aistudio') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       results.push(...walkFiles(full, rel));

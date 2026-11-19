@@ -8,10 +8,10 @@ Fintuity Accounting Suite is a React/TypeScript accounting, VAT, treasury and bu
 
 This repository is the working codebase for the productionisation programme described in:
 
-- [`docs/ERP_MASTER_AUDIT_AND_IMPLEMENTATION_PLAN.md`](docs/ERP_MASTER_AUDIT_AND_IMPLEMENTATION_PLAN.md)
-- [`docs/DEEPSEEK_PHASE_BY_PHASE_EXECUTION_PROMPTS.md`](docs/DEEPSEEK_PHASE_BY_PHASE_EXECUTION_PROMPTS.md)
-
-The original product specification and workflow rules remain in [`SPEC.md`](SPEC.md) and [`WORKFLOW_BLUEPRINT.md`](WORKFLOW_BLUEPRINT.md). Where they disagree with the master plan, the master plan is authoritative.
+- [`implementation_plan.md`](implementation_plan.md)
+- [`FINTUITY_ULTIMATE_HYPER_REVIEW.md`](FINTUITY_ULTIMATE_HYPER_REVIEW.md)
+- [`DESIGN.md`](DESIGN.md)
+- [`PRODUCT.md`](PRODUCT.md)
 
 ## Stack
 
@@ -409,7 +409,7 @@ Phase 13 adds a public marketing site and the forward design system:
   practices / 1.00 SEO locally, with LCP 2.0s; the production login measured 0.98 performance /
   1.00 accessibility with LCP 2.3s. Re-measure on the real host/CDN.
 
-The design contract is documented in [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md). Production
+The design contract is documented in [`DESIGN.md`](DESIGN.md). Production
 builds must set `VITE_PUBLIC_SITE_URL` to the canonical HTTPS origin for canonical/Open Graph links.
 The migration is `server/migrations/0012_public_demo_requests.up.sql`; its down migration refuses to
 run while a demo request exists.
@@ -485,7 +485,7 @@ Phase 15 adds machine-verifiable release gates without declaring the product pro
 **Release status: NO-GO.** The high `xlsx@0.18.5` advisory has no npm fix, production email delivery
 is not configured, native accountant/tax-counsel UAT has not occurred, staging/rollback/monitoring are
 not configured, some deep-panel localization is incomplete and no human release sign-off exists. See
-[`docs/PHASE_15_REPORT.md`](docs/PHASE_15_REPORT.md) and the release checklist.
+[`FINTUITY_ULTIMATE_HYPER_REVIEW.md`](FINTUITY_ULTIMATE_HYPER_REVIEW.md) and the release checklist.
 
 ## Quick start with Docker Compose:
 
@@ -577,15 +577,15 @@ src/
 server/                 Fastify API, PostgreSQL pool, Drizzle schema and SQL migrations
 scripts/                Legacy domain self-checks and render smoke script
 tests/                  Vitest smoke, golden-suite, seed-ledger and render tests
-docs/                   Master audit/plan, phase prompts, baseline and implementation notes
+docs/                   Operational runbooks, user guides, security review, UAT and release checklist
 docker-compose.yml      Local PostgreSQL, migration job and API
 .github/workflows/      GitHub Actions CI
 ```
 
 ## Baseline and phase records
 
-- [`docs/BASELINE.md`](docs/BASELINE.md) records the exact pre-change build, self-check, golden-suite, test and audit results, including the known legacy render-smoke failure.
-- [`docs/IMPLEMENTATION_NOTES.md`](docs/IMPLEMENTATION_NOTES.md) is the template for phase completion reports.
+- [`FINTUITY_ULTIMATE_HYPER_REVIEW.md`](FINTUITY_ULTIMATE_HYPER_REVIEW.md) records the canonical forensic codebase, statutory, security and UX audit.
+- [`implementation_plan.md`](implementation_plan.md) is the canonical execution plan and wave prompt pack.
 - `build.log` is a historical local artifact from an earlier build and is intentionally git-ignored; it is not the current baseline.
 
 ## License and ownership

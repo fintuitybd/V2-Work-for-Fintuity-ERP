@@ -9,11 +9,9 @@ build.log
 *.xlsx
 *.vault.json
 
-# Authoritative documents and historical specifications are not reformatted in Phase 0.
-docs/ERP_MASTER_AUDIT_AND_IMPLEMENTATION_PLAN.md
-docs/DEEPSEEK_PHASE_BY_PHASE_EXECUTION_PROMPTS.md
-SPEC.md
-WORKFLOW_BLUEPRINT.md
+# Authoritative documents are excluded from the format gate.
+FINTUITY_ULTIMATE_HYPER_REVIEW.md
+implementation_plan.md
 
 # Existing application source and legacy scripts are intentionally excluded from the Phase 0
 # format gate. Reformatting them would create a large, unrelated diff. Remove these entries in a

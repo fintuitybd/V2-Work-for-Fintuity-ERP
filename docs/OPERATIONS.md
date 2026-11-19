@@ -1,7 +1,7 @@
 # Operations runbook
 
 **Status:** operational procedure for the server-backed release. It does **not** mean the release is
-approved. Current release blockers are recorded in `docs/PHASE_15_REPORT.md`.
+approved. Current release blockers are recorded in `FINTUITY_ULTIMATE_HYPER_REVIEW.md` and `docs/RELEASE_CHECKLIST.md`.
 
 ## 1. Environments
 
@@ -82,7 +82,7 @@ npm run drill:backup-restore
 ```
 
 Evidence from the Phase 15 run: 12 migrations, 62 tables, a 480,913-byte custom dump, a successful
-restore and an exact row-count comparison. See `docs/PHASE_15_REPORT.md`.
+restore and an exact row-count comparison. See `docs/RELEASE_CHECKLIST.md`.
 
 ### 4.3 Production restore runbook
 

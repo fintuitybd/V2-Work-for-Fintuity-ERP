@@ -24,9 +24,9 @@ Deliver a human-centered, mathematically exact cloud ERP that combines **Zoho Bo
 
 Before writing a single line of code, a full pre-mortem audit of the repository's build scripts, SQL migrations, and runtime constraints identified **six hidden traps** that would derail an AI coding swarm if left unaddressed:
 
-1. **Trap 1 — The PGlite Multi-Statement & `pgcrypto` Crash**:
-   - *The Flaw*: Migration runner (`runner.ts:198`) passes entire `.up.sql` files containing multiple SQL statements to `client.query(sql)`, and `0019_ledger_hash_chain.up.sql:3` calls `CREATE EXTENSION IF NOT EXISTS pgcrypto` and `digest(v_payload, 'sha256')`. In `@electric-sql/pglite`, `.query()` only accepts a single SQL statement (throwing on multi-statement migration files), and `pgcrypto` requires explicit extension loading or native PG14+ `sha256()`. Worse, `0019` itself references non-existent `NEW.total_debit_poisha`, which breaks any fresh database before migration `0028` is even reached.
-   - *The Fix*: (a) Fix `0019_ledger_hash_chain.up.sql` in-place (for fresh DBs) AND add `0028_fix_hash_chain_and_views.up.sql` (for existing DBs), using PostgreSQL's built-in `encode(sha256(convert_to(v_payload, 'UTF8')), 'hex')` (zero C-extension dependency). (b) In the PGlite pool adapter, route unparameterized multi-statement strings (`!params?.length && sql.includes(';')`) to `pglite.exec(sql)` and map `pg_advisory_lock` / `pg_advisory_unlock` safely.
+1. **Trap 1 — The PGlite Multi-Statement, Single-Connection Mutex & `pgcrypto` Crash**:
+   - *The Flaw*: Migration runner (`runner.ts:198`) passes entire `.up.sql` files containing multiple SQL statements to `client.query(sql)`, and `0019_ledger_hash_chain.up.sql:3` calls `CREATE EXTENSION IF NOT EXISTS pgcrypto` and `digest(v_payload, 'sha256')`. In `@electric-sql/pglite`, `.query()` only accepts a single SQL statement (throwing on multi-statement migration files), `pgcrypto` requires explicit extension loading or native PG14+ `sha256()`, and `PGlite` is single-connection so concurrent `withTransaction` (`server/src/db/transaction.ts`) calls to `pool.connect()` + `BEGIN` will collide unless serialized. Worse, `0019` itself references non-existent `NEW.total_debit_poisha`, which breaks any fresh database before migration `0028` is even reached.
+   - *The Fix*: (a) Fix `0019_ledger_hash_chain.up.sql` in-place (for fresh DBs) AND add `0028_fix_hash_chain_and_views.up.sql` + non-empty `.down.sql` (for existing DBs), using PostgreSQL's built-in `encode(sha256(convert_to(v_payload, 'UTF8')), 'hex')` (zero C-extension dependency). (b) In `PGlitePoolAdapter`, implement `.query()`, `.connect()` (serializing transactions via an async mutex lock released on `client.release()`), `.on()`, and `.end()`, route unparameterized multi-statement strings (`!params?.length && sql.includes(';')`) to `pglite.exec(sql)`, and map `pg_advisory_lock` / `pg_advisory_unlock` safely.
 2. **Trap 2 — The `DEMO-COMPANY` Non-UUID Crash When Unifying Shells**:
    - *The Flaw*: In `AuthContext.tsx:28`, `DEMO_MODE` hardcodes `activeCompanyId = 'DEMO-COMPANY'` with no backend session cookie. Simply rendering `<ProductionShell />` in `DEMO_MODE` causes every backend endpoint (`/api/v1/companies/DEMO-COMPANY/...`) to fail with `400 INVALID_UUID` or `401 UNAUTHENTICATED`.
    - *The Fix*: Add a backend `POST /api/v1/auth/sandbox-login` endpoint that signs into the bootstrapped real-UUID Sandbox Company (`Fintuity Sandbox Ltd.`, seeded during startup) with a real session cookie and CSRF token, and wire a 1-click **"Enter Live Sandbox Workspace"** button on `LoginPage.tsx`.
@@ -36,9 +36,9 @@ Before writing a single line of code, a full pre-mortem audit of the repository'
 4. **Trap 4 — Hash-Pinned Content Security Policy (`scripts/check-built-security.mjs`)**:
    - *The Flaw*: `check-built-security.mjs` verifies that `dist/index.html` pins inline script SHA-256 hashes and contains zero external font or script URLs.
    - *The Fix*: Lock `index.html` and `src/security/csp.ts` as **FORBIDDEN FILES** across all worker waves.
-5. **Trap 5 — Preserving `scripts/smoke-render.ts` & `scripts/gate.ts`**:
-   - *The Flaw*: `smoke-render.ts` runs SSR `renderToString(<App initialView="cockpit" />)` and checks for strings from the legacy client engine.
-   - *The Fix*: Keep `src/core/*` intact for `npm run selfcheck` and allow `ErpShell` to render `DemoShell` only when an explicit SSR `initialView` test prop is injected, while 100% of browser `/app` routes load `ProductionShell`.
+5. **Trap 5 — Preserving `scripts/smoke-render.ts`, `scripts/gate.ts` & Unit/Smoke Test Invariants**:
+   - *The Flaw*: `smoke-render.ts` runs SSR `renderToString(<App initialView="cockpit" />)` and checks for legacy strings, while existing Vitest unit/smoke suites assert strict invariants: `server/tests/unit/emailAndExport.test.ts` invokes `generateNineTabAuditPackBuffer` without `db` and checks statutory worksheet labels; `server/tests/unit/migrations.test.ts` requires a non-empty `.down.sql` for every `.up.sql`; `tests/reports-render-smoke.test.ts` asserts `'Reports, VAT registers and financial statements'` and `'Management accounts — unaudited'`; `tests/banking-render-smoke.test.ts` imports and SSR-renders `BankingPage` and its 5 panel exports; and `tests/design-system-purity.test.ts` forbids `lv-*` tokens and `LedgerVault` strings in `src/`.
+   - *The Fix*: Keep `src/core/*` intact for `npm run selfcheck` and allow `ErpShell` to render `DemoShell` only when an explicit SSR `initialView` test prop is injected while 100% of browser `/app` routes load `ProductionShell`; preserve every required test export, SSR title/badge, `0.00` structural skeleton row, and `.down.sql` pair across all waves.
 6. **Trap 6 — Context-Window Degradation on >1,500-Line Files in Gemini 4 Hydrogen**:
    - *The Flaw*: Reading a 3,500-line file (`purchaseService.ts` or `ReportsPage.tsx`) consumes ~35k tokens of input context and causes edit drift if multiple sections are modified at once.
    - *The Fix*: Every `/swarm` prompt specifies **exact line ranges (`StartLine..EndLine`)** for `view_file` (never reading more than 180 lines at a time) and uses the **Extract-Then-Wire** pattern for UI refactoring.
@@ -63,16 +63,16 @@ Before writing a single line of code, a full pre-mortem audit of the repository'
 
 ## 2. User Experience & Visual Design
 
-### 2.1 Human-Crafted Design System (Zero AI Slop)
-- **Aesthetic Posture**: **Utilitarian Financial Precision (High-Craft Light Mode)**—modeled after **Zoho Books' master-detail efficiency**, **Xero's uncluttered forms**, and **Linear's crisp 1px hairlines**.
-- **Color Tokens**:
-  - **Canvas & Surfaces**: App Background `#F8FAFC` (`slate-50`); Primary Work Surface `#FFFFFF`; Master-Detail Active Row `#EFF6FF` (`blue-50/70`); Collapsible Accounting Drawer `#F1F5F9` (`slate-100`).
-  - **Typography & Ink**: Primary Ink `#0F172A` (`slate-900`); Secondary Label `#475569` (`slate-600`); Muted Reference `#64748B` (`slate-500`).
-  - **Semantic Accents**: Primary Action `#1D4ED8` (`blue-700`); Posted/Matched `#047857` (`emerald-700`); Draft/Pending `#B45309` (`amber-700`); Variance/Disallowance `#BE123C` (`rose-700`).
-- **Typographic & Numeric Discipline**:
-  - `Inter` / `Plus Jakarta Sans` for UI controls; `Noto Sans Bengali` for `bn-BD` statutory terms; `JetBrains Mono` (`tabular-nums`) mandatory on all monetary values, quantities, tax rates, BIN/TINs, and dates.
+### 2.1 Human-Crafted Design System (Quiet Ledger — 6.1 Terra Edition · Zero AI Slop)
+- **Aesthetic Posture**: **Quiet Ledger — 6.1 Terra Edition** (`DESIGN.md` & `src/index.css`)—combining Zoho Books' master-detail efficiency, Xero's uncluttered forms, and warm-sage architectural restraint with crisp `1px` hairlines.
+- **Color Tokens (`ql-*` Semantic Classes Only)**:
+  - **Canvas & Surfaces**: Use `bg-ql-paper` (`--ql-paper` Warm Sage Paper), `bg-ql-surface` (`--ql-surface` Primary Work Surface), `bg-ql-surface-muted` (`--ql-surface-muted` Collapsible Accounting Drawer / Table Headers), `border-ql-border` / `border-ql-border-strong`, and shared primitives (`ql-card`, `ql-btn`, `ql-badge`).
+  - **Typography & Ink**: Use `text-ql-ink` (Primary Ink), `text-ql-ink-muted` (Secondary Label), and `text-ql-ink-subtle` (Metadata). Never introduce legacy `lv-*` classes or `LedgerVault` strings (`tests/design-system-purity.test.ts`).
+  - **Semantic Accents**: Use `ql-brand` (`--ql-brand`), `ql-accent` (`--ql-accent`), and existing Quiet Ledger semantic status badges for Posted/Matched, Draft/Pending, and Variance/Disallowance.
+- **Typographic & Numeric Discipline (Zero Monospace Rule)**:
+  - `Inter` / `Plus Jakarta Sans` for UI controls; `Noto Sans Bengali` for `bn-BD` statutory terms; enforce tabular lining numerals via `.ql-num` and `.ql-money` (`tabular-nums lining-nums`) on all monetary values, quantities, tax rates, BIN/TINs, and dates—never typewriter/coding monospace fonts (`DESIGN.md`).
 - **Strict Anti-Slop Copy & Layout Rules**:
-  - **BANNED COMPONENTS**: `GuidedBannerCard`, `BalanceBeamSvg`, `EXPERIENCE_MODES` top-bar switcher (`Guided | Accountant | CFO`), `bdTaxScenarios.ts` 9-button pill grids, range-slider toys (`simRawBdt`, `simGrossBdt`), and footer textbook essays.
+  - **BANNED COMPONENTS**: `GuidedBannerCard`, `BalanceBeamSvg` (replaced with a compact 1-line balanced status badge preserving props), `EXPERIENCE_LENSES` top-bar switcher (`Guided | Accountant | CFO & CFA`), `SALES_TAX_SCENARIOS` / `PURCHASE_TAX_SCENARIOS` 9-button pill grids, range-slider toys (`simRawBdt`, `simGrossBdt`), and footer textbook essays.
   - **Microcopy Rule**: No subtitle, empty state, or tooltip may exceed **14 words**. Never explain basic accounting concepts in the UI; let field labels, status badges, and inline validation speak for themselves.
 
 ---
@@ -163,11 +163,11 @@ Before writing a single line of code, a full pre-mortem audit of the repository'
 | :--- | :---: | :--- | :--- |
 | **Day 1** | **Wave 1 (Part A)** | **Live Full-Stack Boot + PGlite Fallback + DB Trigger Rescue**: Add `@electric-sql/pglite` adapter in `pool.ts`, fix `0019` + add `0028` migration (`compute_journal_entry_hash` & `purchase_ap_open_items`), add `/api/v1/auth/sandbox-login`, and wire unified `npm run dev` startup (`allowedHosts: true` + API + Vite). | `npm run dev` boots API + UI on Port 3000; `migrateUp` applies all 28 migrations cleanly; posting a journal succeeds with a valid SHA-256 `entry_hash`. |
 | **Day 2** | **Wave 1 (Part B)** | **100× Poisha Boundary Fix, Payroll RBAC & Honest Export Rescue**: Fix all 6 `100×` poisha-as-BDT services (`UHR-03`), `verifyJournalHashChain` (`UHR-02`), `getVatReturnDraft` (`UHR-04`), `'CLOSING'` constant (`UHR-05`), MFS actor UUID (`UHR-08`), Payroll RBAC/Maker-Checker/Disbursement GL (`UHR-09`), Tax Policy mapping (`UHR-10`), and purge all fake numbers/TIN from `export.ts` (`UHR-06`) & `withholdingService.ts` (`UHR-07`). | `npm run typecheck && npm run lint && npm run check:secrets`; unit tests verify `10,000.00 BDT` posts as `1,000,000` poisha (`1×`) across all services. |
-| **Day 3** | **Wave 2** | **Anti-Slop Purge, Shared Zoho × Xero × Odoo Primitives & Sandbox Login**: Remove `Experience Lens` toggle, `GuidedBannerCard`, and `BalanceBeamSvg`. Create `ConnectedDocumentHeader` (Status Stepper + Smart Buttons + `CollapsibleStatutoryGlDrawer` + `InlineSlideOverDrawer`). Add 1-click **"Enter Live Sandbox Workspace"** on `LoginPage.tsx` and de-clutter `DashboardPage.tsx`. | `npm run typecheck && npm run lint`; zero lecture banners remain; Dashboard shows 4 real KPIs + Xero bank reconciliation cards. |
-| **Day 4** | **Wave 3** | **Connected O2C (Sales) & P2P (Purchases + Enforced 3-Way Match)**: Enforce backend 3-Way Match & scoped GRN updates (`UHR-13`), fix advance TDS & withholding accounts (`UHR-14`, `UHR-19`). Upgrade `SalesPage` and `PurchasesPage` with **Zoho Master-Detail Split View**, **Xero-Clean Forms + Collapsible Statutory/GL Drawer**, and **Inline Receipt/Payment Drawers** (deleting the 9-button `bdTaxScenarios` pill grids). | End-to-end Quote $\rightarrow$ Invoice $\rightarrow$ Inline Receipt and PO $\rightarrow$ GRN $\rightarrow$ 3-Way Matched Bill $\rightarrow$ Inline Payment pass with zero tab-jumping. |
+| **Day 3** | **Wave 2** | **Anti-Slop Purge, Shared Zoho × Xero × Odoo Primitives & Sandbox Login**: Remove `EXPERIENCE_LENSES` toggle, `GuidedBannerCard`, and `BalanceBeamSvg` illustration. Create `ConnectedDocumentHeader` (Status Stepper + Smart Buttons + `CollapsibleStatutoryGlDrawer` + `InlineSlideOverDrawer`) using `ql-*` Terra tokens. Add 1-click **"Enter Live Sandbox Workspace"** on `LoginPage.tsx` and de-clutter `DashboardPage.tsx`. | `npm run typecheck && npm run lint && npm test`; zero lecture banners remain; Dashboard shows 4 real KPIs + Xero bank reconciliation cards. |
+| **Day 4** | **Wave 3** | **Connected O2C (Sales) & P2P (Purchases + Enforced 3-Way Match)**: Enforce backend 3-Way Match & scoped GRN updates (`UHR-13`), fix advance TDS & withholding accounts (`UHR-14`, `UHR-19`). Upgrade `SalesPage` and `PurchasesPage` with **Zoho Master-Detail Split View**, **Xero-Clean Forms + Collapsible Statutory/GL Drawer**, and **Inline Receipt/Payment Drawers** (removing `SALES_TAX_SCENARIOS` / `PURCHASE_TAX_SCENARIOS` pill grids while keeping shared `bdTaxScenarios.ts` helpers). | End-to-end Quote $\rightarrow$ Invoice $\rightarrow$ Inline Receipt and PO $\rightarrow$ GRN $\rightarrow$ 3-Way Matched Bill $\rightarrow$ Inline Payment pass with zero tab-jumping. |
 | **Day 5** | **Wave 4** | **Xero 2-Column Bank Reconciliation, MFS Studio & Treasury A-Challan**: Consolidate `BankingPage` from 9 tabs into 4 workspaces featuring `XeroReconcileFeedPanel` (Left = Statement Line, Center = `[ OK ]`, Right = `Match \| Create \| Transfer`). Streamline `TreasuryPage` into a 3-step `Pending VDS/TDS -> A-Challan Deposit -> Mushak 6.6 Vault` pipeline. | Reconcile bank & bKash lines in 1 click; deposit VDS/TDS via A-Challan and issue Mushak 6.6 PDF. |
-| **Day 6** | **Wave 5** | **Decomposing `ReportsPage.tsx` (Lazy Chunks <60KB), Mushak 4.3 & Payroll UI**: Split 3,567-line `ReportsPage.tsx` into lazy-loaded panels (`FinancialStatementsPanel`, `VatMushakReportsPanel`, `CorporateTaxItaPanel`), replace hardcoded `'125000'` s.30 strings with live SQL (`GET /reports/ita-section30-audit`), post Note 27 wastage VAT clawback (`UHR-18`), and remove toy sliders from `Mushak43Page` & `PayrollPage`. | Every report figure ties 100% to PostgreSQL; every compiled JS chunk is $\le 60$ KB gzip (`npm run check:bundle`). |
-| **Day 7** | **Wave 6** | **Composite Indexing, Auth Hardening & Full Release Certification**: Apply `0030_performance_indexes.up.sql`, fix `trustProxy` & session/invitation edge cases (`UHR-21`, `UHR-22`), and run the full 7-step release certification gate. | `check:secrets`, `typecheck`, `lint`, `build`, `check:bundle`, `check:built-security`, and `selfcheck` pass 100%. |
+| **Day 6** | **Wave 5** | **Decomposing `ReportsPage.tsx` (Lazy Chunks <60KB), Mushak 4.3 & Payroll UI**: Split 3,625-line `ReportsPage.tsx` into lazy-loaded panels (`FinancialStatementsPanel`, `VatMushakReportsPanel`, `CorporateTaxItaPanel`), replace hardcoded `'125000'` s.30 strings with live SQL (`GET /reports/ita-section30-audit`), post Note 27 wastage VAT clawback (`UHR-18`), and remove toy sliders from `Mushak43Page` & `PayrollPage`. | Every report figure ties 100% to PostgreSQL; every compiled JS chunk is $\le 60$ KB gzip (`npm run check:bundle`). |
+| **Day 7** | **Wave 6** | **Composite Indexing, Auth Hardening & Full Release Certification**: Apply `0030_performance_indexes.up.sql` (+ `.down.sql`), fix `trustProxy` & session/invitation edge cases (`UHR-21`, `UHR-22`), and run the full 8-step release certification gate. | `check:secrets`, `typecheck`, `lint`, `test`, `build`, `check:bundle`, `check:built-security`, and `selfcheck` pass 100%. |
 
 ---
 
@@ -210,12 +210,12 @@ Read `FINTUITY_ULTIMATE_HYPER_REVIEW.md` (Sections 1, 6, 7, 9, and 20) as your g
 
 ### STEP 1: ORCHESTRATOR PRE-STEP (RUN SEQUENTIALLY BEFORE SWARM)
 1. Install `@electric-sql/pglite` (`install_applet_package`).
-2. Update `server/migrations/0019_ledger_hash_chain.up.sql` (lines 9–43) AND create `server/migrations/0028_fix_hash_chain_and_views.up.sql` + `.down.sql`:
+2. Update `server/migrations/0019_ledger_hash_chain.up.sql` (lines 9–43) AND create `server/migrations/0028_fix_hash_chain_and_views.up.sql` + non-empty `server/migrations/0028_fix_hash_chain_and_views.down.sql` (`server/tests/unit/migrations.test.ts` requires a matching non-empty `.down.sql` for every `.up.sql`):
    - In `compute_journal_entry_hash()`, declare `v_total_debit bigint; v_total_credit bigint;`, query `SELECT COALESCE(SUM(debit_poisha), 0), COALESCE(SUM(credit_poisha), 0) INTO v_total_debit, v_total_credit FROM journal_lines WHERE company_id = NEW.company_id AND journal_id = NEW.id;`, and use `encode(sha256(convert_to(v_payload, 'UTF8')), 'hex')` so it works natively in both PostgreSQL 16 and PGlite without failing on non-existent `NEW.total_debit_poisha`.
    - In `server/src/migrations/runner.ts` (`verifyAppliedSet`, lines 153–170), if `row.id === '0019_ledger_hash_chain'` and `file.checksum !== row.checksum`, allow it to proceed so existing databases smoothly apply `0028` while fresh databases apply the fixed `0019`.
    - In `0028_fix_hash_chain_and_views.up.sql`, also recreate view `purchase_ap_open_items` (`0007_purchases_payables.up.sql:492-512`) so it filters `d.doc_type IN ('PURCHASE_BILL', 'EXPENSE_VOUCHER', 'IMPORT_BOE')` and subtracts both `purchase_payment_allocations` AND `supplier_advance_allocations` (`UHR-14`).
 3. Update `server/src/db/pool.ts` and `server/src/index.ts`:
-   - If `DATABASE_URL` is unset or TCP connection fails in development/preview, initialize an in-process `PGlite` instance (loading `pgcrypto` from `@electric-sql/pglite/contrib/pgcrypto`) wrapped in a `pg.Pool`-compatible adapter where unparameterized multi-statement queries (`!values?.length && text.includes(';')`) call `pglite.exec(text)` and parameterized queries call `pglite.query(text, values)`.
+   - If `DATABASE_URL` is unset or TCP connection fails in development/preview, initialize an in-process `PGlite` instance (loading `pgcrypto` from `@electric-sql/pglite/contrib/pgcrypto`) wrapped in a `PGlitePoolAdapter` implementing `.query()`, `.connect()`, `.on()`, and `.end()`. In `.connect()`, serialize transactions using an async mutex queue released on `client.release()` so concurrent `withTransaction` (`server/src/db/transaction.ts`) calls never collide on `BEGIN`; route unparameterized multi-statement queries (`!values?.length && text.includes(';')`) to `pglite.exec(text)` and parameterized queries to `pglite.query(text, values)`.
    - On server startup in development/preview, automatically run `migrateUp` and bootstrap the default admin/sandbox company (`admin@fintuity.local` / `SuperSecure#2026!`) if `users` is empty, and add `POST /api/v1/auth/sandbox-login` in `server/src/routes/auth.ts` (enabled in non-production or when `ALLOW_SANDBOX_DEMO=true`) that logs into `admin@fintuity.local` with a real session cookie and CSRF token.
 4. Update `vite.config.ts` (`server.allowedHosts = true`) and `package.json` (`"dev"`) so `npm run dev` starts the Fastify backend on `127.0.0.1:3001` and Vite on `0.0.0.0:3000` in one command.
 
@@ -231,7 +231,7 @@ Read `FINTUITY_ULTIMATE_HYPER_REVIEW.md` (Sections 1, 6, 7, 9, and 20) as your g
   3. Read `server/src/close/closeService.ts` lines `390..430` and `1270..1370`:
      - Fix `UHR-11` (`:411-413`): Include both `VAT_OUTPUT_GL_PROOF` (when `outputActivity`) and `VAT_INPUT_GL_PROOF` (when `inputActivity`).
      - Fix `UHR-12` (`:1272-1345`): In `postWppfAccrual`, use pure `BigInt` math (`(netProfitPoisha * 500n) / 10000n`) and ensure WPPF Expense debits account `6050` or `6010` (auto-creating `6050 WPPF Expense` if absent), never `wppfPayableId` (`2150`).
-  4. Read `server/src/company/onboardingService.ts` lines `250..330` and `server/src/company/taxRateService.ts` lines `260..385`: Fix `UHR-10` by mapping `reverseChargePayableAccountId` to `2125` or `vatOutputAccountId` (`2120`), never `2150` (WPPF Payable).
+  4. Read `server/src/company/onboardingService.ts` lines `250..330` and `server/src/company/taxRateService.ts` lines `260..385`: Fix `UHR-10` by mapping `reverseChargePayableAccountId` to `2125` or `vatOutputAccountId` (`2120`, never `2150` WPPF Payable), and attribute/handle statutory tax policy sign-off honestly (recording authenticated actor identity or leaving `PENDING_APPROVAL` / `DRAFT` until explicitly confirmed, never hardcoded synthetic reviewer names).
 
 [Worker 1B — 100× Poisha-to-BDT Banking Fix & MFS Webhook Hardening (`models/gemini-4-hydrogen`)]
 - ALLOWED FILES TO READ/WRITE: `server/src/banking/transferService.ts`, `server/src/banking/feeService.ts`, `server/src/banking/matchingService.ts`, `server/src/banking/pettyCashService.ts`, `server/src/banking/pdcService.ts`, `server/src/banking/mfsWebhookService.ts`
@@ -263,7 +263,7 @@ Read `FINTUITY_ULTIMATE_HYPER_REVIEW.md` (Sections 1, 6, 7, 9, and 20) as your g
 - FORBIDDEN FILES: All other files.
 - WORK INSTRUCTIONS (USE WINDOWED `view_file` WITH `StartLine`/`EndLine`):
   1. Read `server/src/reports/registers.ts` lines `560..600` and `1510..1560`: Fix `UHR-04` (`R3-10`) by changing `SUM(tax_amount_poisha)` to `SUM(amount_poisha)`, `issue_date` to `certificate_date`, `direction = 'CUSTOMER_66'` to `direction = 'RECEIVED'`, and `status = 'RECEIVED'` to `status = 'RECORDED'`. Wrap `createMushak65Transfer` (`:1518-1550`) in a single transaction (`UHR-16`).
-  2. Read `server/src/reports/export.ts` lines `870..1030` and `1440..1780`: Fix `UHR-06` (`F-01`) by removing hardcoded `companyTin = '130958472638'`, removing swallowed `catch {}` blocks, deleting all synthetic fallback rows across Tabs 2, 5, 6, 8, and 9, calling real `verifyJournalHashChain`, and scoping Tab 9 `journal_lines` to the fiscal year's date range.
+  2. Read `server/src/reports/export.ts` lines `870..1030` and `1440..1780`: Fix `UHR-06` (`F-01`) by querying real `companies.tin` (defaulting to `'UNCONFIGURED'` when absent, never `'130958472638'`), never swallowing SQL errors when `db` is provided, replacing all multi-crore synthetic fallback rows across Tabs 1–9 with honest `0.00` structural skeleton/subtotal rows that preserve the exact worksheet section labels asserted by `server/tests/unit/emailAndExport.test.ts` (so unit tests running without `db` continue passing with zero fabricated numbers), calling real `verifyJournalHashChain`, and scoping Tab 9 `journal_lines` to the fiscal year's `fromDate..toDate` range.
   3. Read `server/src/reports/withholdingService.ts` lines `240..510`, `720..750`, and `1030..1175`: Fix `UHR-07` (`NEW-02`) by selecting real `j.entry_hash, j.prev_hash` in `getStatementDrillDown`; wrap `generateSection177Return` in `withTransaction`; and in `submitSection177Return`, require `current.status === 'VERIFIED'` and preserve `verified_by`.
   4. Read `server/src/reports/statements.ts` lines `945..1060`: Fix `UHR-17` by not swallowing `getProfitAndLossReport` errors.
   5. Read `server/src/routes/reports.ts` lines `510..690`: Add `parseInput`, `assertExportable`, and `writeAuditEvent` to `/reports/audit-pack-9tab.xlsx`; require `POST_TO_GL` + `requireVerifiedEmail` on Section 177 and `POST /mushak-6-5`; and add `GET /companies/:companyId/reports/ita-section30-audit` returning live database totals for `cashOver50kPoisha`, `unverifiedPsrExpensePoisha`, `unverifiedVdsExpensePoisha`, and `excessPerquisitesPoisha`.
@@ -284,25 +284,25 @@ You are Orchestrator Argon (`models/gemini-4-argon`) leading Wave 2: **Anti-Slop
 
 /swarm
 [Worker 2A — Shell, TopBar Anti-Slop & 1-Click Live Sandbox Login (`models/gemini-4-hydrogen`)]
-- ALLOWED FILES TO READ/WRITE: `src/shell/AppTopBar.tsx`, `src/context/ExperienceModeContext.tsx`, `src/auth/api.ts`, `src/auth/AuthContext.tsx`, `src/pages/auth/LoginPage.tsx`
+- ALLOWED FILES TO READ/WRITE: `src/shell/AppTopBar.tsx`, `src/preferences/AppPreferences.tsx`, `src/core/storage/preferences.ts`, `src/auth/api.ts`, `src/auth/AuthContext.tsx`, `src/pages/auth/LoginPage.tsx`
 - FORBIDDEN FILES: `index.html`, `src/security/csp.ts`, `src/ErpShell.tsx`, and all other files.
 - WORK INSTRUCTIONS:
-  1. In `src/shell/AppTopBar.tsx`: Remove the 3-button `EXPERIENCE_MODES` switcher (`Guided` | `Accountant` | `CFO & CFA`) and its sublabel. Replace with a clean **Quick-Create & Command Strip** (`+ Invoice`, `+ Bill`, `Reconcile Bank`, `Cmd+K`).
-  2. In `src/context/ExperienceModeContext.tsx`: Export a clean default (`mode: 'ACCOUNTANT'`, `isNovice: false`, `isAccountant: true`, `isCfo: false`).
+  1. In `src/shell/AppTopBar.tsx` (lines `28..48`, `245..275`, `402..430`): Remove the 3-button `EXPERIENCE_LENSES` switcher (`Guided` | `Accountant` | `CFO & CFA`) and its sublabel. Replace with a clean **Quick-Create & Command Strip** (`+ Invoice`, `+ Bill`, `Reconcile Bank`, `Cmd+K`) styled with `ql-*` Terra tokens.
+  2. In `src/preferences/AppPreferences.tsx` and `src/core/storage/preferences.ts`: Default `experienceMode` cleanly to `'accountant'` while preserving the `ExperienceMode` type export for backward compatibility.
   3. In `src/auth/api.ts`, `src/auth/AuthContext.tsx`, and `src/pages/auth/LoginPage.tsx`: Add `sandboxLogin()` calling `POST /api/v1/auth/sandbox-login` and render a prominent **"Enter Live Sandbox Workspace"** button on `LoginPage.tsx` so users can launch directly into `ProductionShell` with a real UUID company and session cookie in 1 click. (Keep `src/ErpShell.tsx` untouched so `scripts/smoke-render.ts` SSR tests continue passing!)
 
 [Worker 2B — Zoho × Xero × Odoo Connected Document Primitives (`models/gemini-4-hydrogen`)]
 - ALLOWED FILES TO READ/WRITE: `src/components/ui/ConnectedDocumentHeader.tsx` (CREATE), `src/components/ui/WorkstationVisuals.tsx`, `src/components/ui/GuidedBannerCard.tsx`, `src/components/ui/PageHeader.tsx`
 - FORBIDDEN FILES: All other files.
 - WORK INSTRUCTIONS:
-  1. Create `src/components/ui/ConnectedDocumentHeader.tsx` (<320 lines) exporting:
+  1. Create `src/components/ui/ConnectedDocumentHeader.tsx` (<320 lines, styled exclusively with Quiet Ledger `ql-*` Terra tokens and `.ql-num` / `.ql-money` — zero `lv-*` or `LedgerVault` tokens) exporting:
      - `ConnectedDocumentHeader`: Displays Breadcrumb, Document Number + Status Badge, **1 Primary Action Button** for the current state, Secondary Action Buttons, `StatusStepperRibbon` (`DRAFT -> APPROVED -> DELIVERED/GRN -> POSTED -> PAID`), and Odoo-style `SmartButtonBar` (`Order`, `Delivery/GRN`, `3-Way Match`, `Mushak PDF`, `Payments`, `GL Lines`).
      - `CollapsibleStatutoryGlDrawer`: A 1-line Xero-style compliance bar (`VAT 15% · BIN & PSR Verified · Balanced Double-Entry Preview [View GL & Mushak Mapping ▾]`) that expands on click to show the double-entry journal lines and Mushak 9.1 Note mapping.
      - `InlineSlideOverDrawer`: A slide-over drawer for inline `Register Payment`, `Receive Goods (GRN)`, and `Quick Create Party / Item`.
      - `MasterDetailSplitLayout`: A Zoho Books-style split container (`320px` compact scrollable master list on the left + `flex-1` connected detail/preview pane on the right when a document is selected).
   2. In `src/components/ui/GuidedBannerCard.tsx`: Replace implementation with `export function GuidedBannerCard() { return null; }`.
-  3. In `src/components/ui/WorkstationVisuals.tsx`: Replace the 180px `BalanceBeamSvg` scale illustration (lines `140..270`) with a compact 1-line `BalancedJournalBadge` (`Debits = Credits [Balanced]`).
-  4. In `src/components/ui/PageHeader.tsx`: Cap `description` to 1 concise line (<14 words) and render at most 2 badges.
+  3. In `src/components/ui/WorkstationVisuals.tsx` (lines `333..455`): Replace the `BalanceBeamSvg` scale illustration body with a compact 1-line balanced status badge (`Debits = Credits [Balanced]`), keeping the exported `BalanceBeamSvg` name and `BalanceBeamSvgProps` interface so `JournalComposer.tsx:768`, `InvoiceFormPanel.tsx:1569`, and `PurchaseFormPanel.tsx:1756` remain type-safe.
+  4. In `src/components/ui/PageHeader.tsx`: Cap `description` to 1 concise line (<14 words) and render at most 2 badges, preserving status badges rendered by `ReportsPage.tsx` (including `'Management accounts — unaudited'` required by `tests/reports-render-smoke.test.ts`).
 
 [Worker 2C — Dashboard, Setup & Master Data De-Clutter (`models/gemini-4-hydrogen`)]
 - ALLOWED FILES TO READ/WRITE: `src/pages/dashboard/DashboardPage.tsx`, `src/pages/setup/CompanySetupPage.tsx`, `src/pages/masters/MasterDataPage.tsx`, `src/pages/audit/AuditLogPage.tsx`
@@ -324,7 +324,7 @@ Run `npm run typecheck && npm run lint`.
 You are Orchestrator Argon (`models/gemini-4-argon`) leading Wave 3: **Connected Order-to-Cash (O2C) and Procure-to-Pay (P2P + Enforced 3-Way Match)**.
 
 ### STEP 1: ORCHESTRATOR PRE-STEP
-Create `server/migrations/0029_o2c_p2p_connected_pipeline.up.sql` and `.down.sql` adding `parent_document_id UUID` and `fulfillment_status TEXT NOT NULL DEFAULT 'UNFULFILLED'` to `sales_documents`, and `match_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'` to `purchase_documents`.
+Create `server/migrations/0029_o2c_p2p_connected_pipeline.up.sql` and a matching non-empty `server/migrations/0029_o2c_p2p_connected_pipeline.down.sql` adding `parent_document_id UUID` and `fulfillment_status TEXT NOT NULL DEFAULT 'UNFULFILLED'` to `sales_documents`, and `match_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'` to `purchase_documents`.
 
 ### STEP 2: LAUNCH `/swarm` WITH 4 PARALLEL GEMINI 4 HYDROGEN WORKERS
 
@@ -341,7 +341,7 @@ Create `server/migrations/0029_o2c_p2p_connected_pipeline.up.sql` and `.down.sql
 - FORBIDDEN FILES: All other files.
 - WORK INSTRUCTIONS (EXTRACT-THEN-WIRE PATTERN):
   1. Create `src/pages/sales/InlineReceiptDrawer.tsx` (<280 lines) using `InlineSlideOverDrawer` to record a customer collection + optional s.89 AIT / Mushak 6.6 VDS directly over an open invoice (`salesApi.createReceipt` + `salesApi.postReceipt`), immediately refreshing the invoice to `PAID`.
-  2. Read `src/pages/sales/InvoiceFormPanel.tsx` lines `795..920`: Delete the 9-button `BD_SALES_SCENARIOS` card and `BalanceBeamSvg`. Render `CollapsibleStatutoryGlDrawer` below the commercial line grid so the form stays clean like Xero.
+  2. Read `src/pages/sales/InvoiceFormPanel.tsx` lines `795..920`: Delete the 9-button `SALES_TAX_SCENARIOS` picker card (`:799-908`) and `BalanceBeamSvg` illustration block. Render `CollapsibleStatutoryGlDrawer` below the commercial line grid so the form stays clean like Xero. (Do NOT delete `src/pages/shared/bdTaxScenarios.ts`, because `ageingBucketLabel` and preview helpers are imported by `AgeingPanel.tsx` and `PayablesPanel.tsx`.)
   3. Read `src/pages/sales/DocumentDetailPanel.tsx` lines `1..250`: Add `ConnectedDocumentHeader` (Status Stepper + `SmartButtonBar` + `[ Record Receipt ]` button opening `InlineReceiptDrawer`).
   4. Read `src/pages/sales/SalesPage.tsx` lines `300..542`: Delete the `Notice` lecture banner and footer textbook (lines `519..537`), reduce the 8 tabs to **4 views** (`Invoices & Mushak 6.3/6.7`, `Quotations & Proformas`, `Receipts & Withholding`, `Customers & Aging`), and wrap the list + `DocumentDetailPanel` in `MasterDetailSplitLayout`.
 
@@ -360,7 +360,7 @@ Create `server/migrations/0029_o2c_p2p_connected_pipeline.up.sql` and `.down.sql
 - FORBIDDEN FILES: All other files.
 - WORK INSTRUCTIONS (EXTRACT-THEN-WIRE PATTERN):
   1. Create `src/pages/purchases/InlineSupplierPaymentDrawer.tsx` (<280 lines) using `InlineSlideOverDrawer` to pay a vendor bill inline—pre-filled with Net Payable, VDS (`Cr 2140`), TDS (`Cr 2130`), and BDT 50k Cash channel lock enforcement.
-  2. Read `src/pages/purchases/PurchaseFormPanel.tsx` lines `880..960`: Delete the 9-button `BD_PURCHASE_SCENARIOS` card and `BalanceBeamSvg`, replacing them with `CollapsibleStatutoryGlDrawer`.
+  2. Read `src/pages/purchases/PurchaseFormPanel.tsx` lines `880..960`: Delete the 9-button `PURCHASE_TAX_SCENARIOS` picker card (`:885-955`) and `BalanceBeamSvg` illustration block, replacing them with `CollapsibleStatutoryGlDrawer`. (Keep `src/pages/shared/bdTaxScenarios.ts` intact for shared `ageingBucketLabel` and preview helpers.)
   3. Read `src/pages/purchases/PurchaseDetailPanel.tsx` lines `1..260`: Render `ConnectedDocumentHeader`, `SmartButtonBar`, a 1-line **3-Way Match Verification Strip**, and `[ Pay Bill ]` opening `InlineSupplierPaymentDrawer`.
   4. Read `src/pages/purchases/PurchasesPage.tsx` lines `220..458`: Delete lecture banners and footer textbooks, organize into **4 views** (`Vendor Bills & Import BoE`, `Purchase Orders & GRNs`, `Payments & Withholding`, `Suppliers & AP Aging`), and use `MasterDetailSplitLayout`.
 
@@ -383,8 +383,8 @@ You are Orchestrator Argon (`models/gemini-4-argon`) leading Wave 4: **Xero 2-Co
 - ALLOWED FILES TO READ/WRITE: `src/pages/banking/XeroReconcileFeedPanel.tsx` (CREATE), `src/pages/banking/BankingPage.tsx`
 - FORBIDDEN FILES: All other files.
 - WORK INSTRUCTIONS (EXTRACT-THEN-WIRE PATTERN):
-  1. Create `src/pages/banking/XeroReconcileFeedPanel.tsx` (<340 lines): Render each unreconciled bank/MFS statement line as a **2-Column Split Row** (Left Card = Statement Line Date, Narration, Reference, Spent/Received BDT; Center = 1-click `[ OK ]` button when a candidate match is selected; Right Card = inline `Match` | `Create Fee/Expense` | `Transfer` | `Full Workbench` tabs).
-  2. Read `src/pages/banking/BankingPage.tsx` lines `1..390`: Consolidate the 9 tabs into **4 workspaces** (`Reconcile Feed` rendering lazy-loaded `XeroReconcileFeedPanel`, `Bank, Cash & MFS Accounts`, `MFS Settlement Studio`, and `Cheque & PDC Vault`) and remove all lecture banners.
+  1. Create `src/pages/banking/XeroReconcileFeedPanel.tsx` (<340 lines, styled with `ql-*` Terra tokens and `.ql-num`): Render each unreconciled bank/MFS statement line as a **2-Column Split Row** (Left Card = Statement Line Date, Narration, Reference, Spent/Received BDT; Center = 1-click `[ OK ]` button when a candidate match is selected; Right Card = inline `Match` | `Create Fee/Expense` | `Transfer` | `Full Workbench` tabs).
+  2. Read `src/pages/banking/BankingPage.tsx` lines `1..390`: Consolidate the 9 tabs into **4 workspaces** (`Reconcile Feed` rendering `XeroReconcileFeedPanel`, `Bank, Cash & MFS Accounts`, `MFS Settlement Studio`, and `Cheque & PDC Vault`) and remove all lecture banners. Preserve all exports (`ImportPanel`, `LineWorkbenchPanel`, `ReconciliationPanel`, `FeeRulesPanel`, `TransfersPanel`) and synchronous SSR rendering compatibility in `BankingPage` so `tests/banking-render-smoke.test.ts` continues passing.
 
 [Worker 4B — Treasury A-Challan & Compliance Calendar De-Clutter (`models/gemini-4-hydrogen`)]
 - ALLOWED FILES TO READ/WRITE: `src/pages/treasury/TreasuryPage.tsx`, `src/pages/compliance/ComplianceCalendarPage.tsx`
@@ -430,7 +430,7 @@ You are Orchestrator Argon (`models/gemini-4-argon`) leading Wave 5: **Mushak 4.
   2. Create `src/pages/reports/CorporateTaxItaLiveBanner.tsx` (<180 lines) that fetches live disallowance figures from `reportsApi.getItaSection30Audit` and populates the parent state via callback.
   3. Read `src/pages/reports/ReportsPage.tsx` lines `210..260` and `1180..1350`:
      - Replace the hardcoded initial strings `cashOver50kBdt = '125000'`, `excessPerquisitesBdt = '80000'`, `unverifiedVdsExpenseBdt = '95000'` (`:226-230`) with `'0'` and wire `CorporateTaxItaLiveBanner` so the ITA 2023 s.30 & Minimum Tax views auto-populate from real PostgreSQL ledger violations.
-     - Group the 22 report tabs cleanly under the 4 Report Pillar suites (`Financial Statements`, `NBR VAT & Mushak Registers`, `Corporate Tax & ITA 2023 Pack`, `Sub-Ledgers & Aging`) and remove lecture banners.
+     - Group the 22 report tabs cleanly under the 4 Report Pillar suites (`Financial Statements`, `NBR VAT & Mushak Registers`, `Corporate Tax & ITA 2023 Pack`, `Sub-Ledgers & Aging`) and remove lecture banners, while preserving the exact page title `'Reports, VAT registers and financial statements'` and status badge `'Management accounts — unaudited'` on initial SSR render for `tests/reports-render-smoke.test.ts`.
 
 ### STEP 2: ORCHESTRATOR VERIFICATION GATE
 Run `npm run typecheck && npm run lint`.
@@ -438,14 +438,14 @@ Run `npm run typecheck && npm run lint`.
 
 ---
 
-#### WAVE 6 PROMPT: Auth Hardening, Composite Indexes & 7-Gate Production Certification
+#### WAVE 6 PROMPT: Auth Hardening, Composite Indexes & 8-Gate Production Certification
 
 ```markdown
 @orchestrator-argon
 You are Orchestrator Argon (`models/gemini-4-argon`) leading Wave 6 (Final Release Certification).
 
 ### STEP 1: ORCHESTRATOR PRE-STEP
-Create `server/migrations/0030_performance_indexes.up.sql` and `.down.sql` adding composite indexes on `journals(company_id, status, posting_date)`, `journal_lines(company_id, account_id, journal_id)`, `sales_documents(company_id, doc_type, status, issue_date)`, `purchase_documents(company_id, doc_type, status, bill_date)`, and `bank_statement_lines(bank_account_id, status, transaction_date)`.
+Create `server/migrations/0030_performance_indexes.up.sql` and a matching non-empty `server/migrations/0030_performance_indexes.down.sql` adding composite indexes on `journals(company_id, status, posting_date)`, `journal_lines(company_id, account_id, journal_id)`, `sales_documents(company_id, doc_type, status, issue_date)`, `purchase_documents(company_id, doc_type, status, bill_date)`, and `bank_statement_lines(bank_account_id, status, transaction_date)`.
 
 ### STEP 2: LAUNCH `/swarm` WITH 2 PARALLEL GEMINI 4 HYDROGEN WORKERS
 
@@ -463,13 +463,14 @@ Create `server/migrations/0030_performance_indexes.up.sql` and `.down.sql` addin
 - WORK INSTRUCTIONS:
   1. Add unit assertions verifying `formatPoishaAsBdt(1000000n) === '10000.00'` and `parseBdtToPoisha(formatPoishaAsBdt(1000000n)) === 1000000n` so the 100× poisha-as-BDT bug can never regress.
 
-### STEP 3: FINAL 7-GATE RELEASE CERTIFICATION
-Run sequentially and verify 0 errors on all 7 gates:
+### STEP 3: FINAL 8-GATE RELEASE CERTIFICATION
+Run sequentially and verify 0 errors on all 8 gates:
 1. `npm run check:secrets`
 2. `npm run typecheck`
 3. `npm run lint`
-4. `npm run build && npm run build:server`
-5. `npm run check:bundle` (verifies every JS chunk is within the 60 KB gzip ceiling)
-6. `npm run check:built-security` (verifies SHA-256 CSP hashes in `dist/index.html`)
-7. `npm run selfcheck && npm run selfcheck:render`
+4. `npm test`
+5. `npm run build && npm run build:server`
+6. `npm run check:bundle` (verifies every JS chunk is within the 60 KB gzip ceiling)
+7. `npm run check:built-security` (verifies SHA-256 CSP hashes in `dist/index.html`)
+8. `npm run selfcheck && npm run selfcheck:render`
 ```

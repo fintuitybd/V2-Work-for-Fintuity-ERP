@@ -1,7 +1,7 @@
 # Fintuity ERP — Design System (`DESIGN.md`)
 
 **System Name**: **Quiet Ledger — 6.1 Terra Edition**  
-**Canonical Tokens & CSS**: [src/index.css](src/index.css) · [tailwind.config.js](tailwind.config.js) · [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
+**Canonical Tokens & CSS**: [src/index.css](src/index.css) · [tailwind.config.js](tailwind.config.js)
 
 ---
 

@@ -13,6 +13,7 @@ export default tseslint.config(
       'coverage/**',
       '.tmp/**',
       '.agent/**',
+      '.agents/**',
       'scripts/*.cjs',
       'scripts/*.xlsx',
       '*.xlsx',
