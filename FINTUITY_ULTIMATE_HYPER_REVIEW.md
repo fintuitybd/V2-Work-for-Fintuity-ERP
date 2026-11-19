@@ -1,7 +1,8 @@
-# FINTUITY ULTIMATE HYPER-REVIEW
-**Independent Forensic Codebase, Financial, Statutory, Security, UX & Release-Gate Audit**  
+# FINTUITY ULTIMATE HYPER-REVIEW (V4 — 100% CODEBASE AUDIT)
+**Independent Forensic Codebase, Financial, Statutory, Security, UX, Infrastructure & Release-Gate Audit**  
 **Repository:** `fintuitybd/V2-Work-for-Fintuity-ERP` (`ledgervault@2.0.0` / `@ledgervault/server@0.1.0`)  
-**Audit Mode:** Strictly Read-Only · Zero-Trust · Code-Verified  
+**Audit Baseline Commit:** `fdf3a18` (HEAD at audit completion)  
+**Audit Mode:** Strictly Read-Only · Zero-Trust · 100% File-Coverage Code-Verified  
 
 ---
 
@@ -9,444 +10,185 @@
 
 ## Release Gate Decision: **`NO-GO` (Hard Block on Production / Pilot / Statutory Filing / External Audit Use)**
 
-Fintuity Accounting Suite (`ledgervault@2.0.0`) exhibits substantial architectural ambition—PostgreSQL-backed double-entry ledgers, `BIGINT` poisha storage, database immutability triggers, advisory-lock idempotency, Bangladesh VAT/VDS/TDS rule packs, and a clean separation between `ProductionShell` and `DemoShell`. However, **independent code-level inspection confirms that the current repository cannot safely post journals, close fiscal years, generate VAT return drafts, process MFS/bank/payroll/petty-cash/PDC journals at face value, or export statutory audit packs without corrupting financial records or crashing at runtime.**
+A 100% line-level forensic audit of every database migration (`0001..0027`), backend service and route (`server/src/**`), frontend page, API client, and shell (`src/**`), test suite (`tests/**`, `server/tests/**`), and build/CI gate (`scripts/**`, `.github/workflows/ci.yml`) confirms that **Fintuity ERP cannot safely operate in production, pilot, or statutory reporting**.
 
-### Top 10 Release Blockers (Ordered by Blast Radius)
+Not only were nearly all critical defects from earlier audit rounds confirmed (with several crucial schema/line corrections), **independent zero-trust inspection uncovered 15 additional P0 release blockers and dozens of P1/P2 defects** across Ledger reversals, PO/GRN SQL queries, Stock Counts, Petty Cash/PDC, Corporate Tax & Mushak 6.10/6.2.1 reports, Mushak 6.6 Treasury Challan deposits, Supplier Payment double-settlements, `IMPORT_BOE` / Sales `DEBIT_NOTE` / SD DB constraints, PSR +50% TDS wiring, AR Ageing AIT/VDS proofs, `defaultCoa.ts` 6-way payroll/manufacturing account collisions, frontend double-`JSON.stringify()` Payroll writes, broken CI (`format:check` failing on 153 files), and a frozen integration test suite stuck at 17 of 27 migrations.
 
-| Rank | Finding ID | Severity | Subsystem | Summary of Verified Defect & Exact Code Location |
-| :--- | :--- | :--- | :--- | :--- |
-| **1** | **UHR-P0-01** (`R3-09`) | **P0** | Ledger DB Trigger / All Posting Flows | `server/migrations/0019_ledger_hash_chain.up.sql:17-40` defines `BEFORE UPDATE ON journals` trigger `compute_journal_entry_hash()` referencing `NEW.total_debit_poisha::text` (`:33`) and `NEW.total_credit_poisha::text` (`:34`). Those columns **do not exist** on `journals` (`0004_ledger.up.sql:9-104`). Every `UPDATE journals SET status = 'POSTED'` (`ledgerService.ts:917, 1003, 1207`) or `'REVERSED'` (`:1525`) fails in PostgreSQL with `record "new" has no field "total_debit_poisha"`. |
-| **2** | **UHR-P0-02** (`R3-11`) | **P0** | Ledger Hash-Chain Verification | `server/src/ledger/ledgerService.ts:2162-2170` queries non-existent `total_debit_poisha, total_credit_poisha` on `journals`, and `:2210-2219` catches SQLSTATE `'42703'` (`undefined_column`) and returns `{ valid: true, checkedCount: 0, headHash: GENESIS }`. In addition, `:2178` (`if (!row.entry_hash) continue;`) silently skips rows with `NULL` hashes. |
-| **3** | **UHR-P0-03** (`R3-01`) | **P0** | Monetary Unit Boundary (6 Services) | `postSystemJournalWithinTransaction` and `createSystemJournalDraftWithinTransaction` validate lines via `parseBdtToPoisha(line.debit)` (`ledgerService.ts:647-648`), which multiplies whole-number strings by `100n` (`money.ts:10-20`). Six callers pass **poisha** `bigint.toString()` instead of `formatPoishaAsBdt(poisha)`, **inflating posted GL amounts by 100×**: Payroll (`payrollService.ts:1029-1088`), Bank Transfers (`transferService.ts:209, 293, 300`), Bank Fees (`feeService.ts:555, 615, 621`), Bank Reconciliation GL Requests (`matchingService.ts:1063, 1169-1219`), Petty Cash (`pettyCashService.ts:201, 250, 256, 325, 385, 391, 490, 520, 526`), and PDC Cheques (`pdcService.ts:229, 276, 283, 291, 300, 457, 464, 471, 478`). |
-| **4** | **UHR-P0-04** (`R3-10`) | **P0** | VAT Return Draft & Period Close | `server/src/reports/registers.ts:570-578` (`getVatReturnDraft`, also called by `buildCloseChecks` in `closeService.ts:394`) queries `SUM(tax_amount_poisha)` and `issue_date` with `direction = 'CUSTOMER_66' AND status = 'RECEIVED'` from `treasury_certificates`. In `0008_treasury_certificates.up.sql` and `0020_mushak_6_6_decoupling.up.sql:1-52`, the columns are `amount_poisha` and `certificate_date`, `direction` is `'ISSUED' \| 'RECEIVED'`, and `status` is `'RECORDED' \| 'REVERSED'`. Every VAT Return Draft and Period Close check crashes with PostgreSQL `42703`. |
-| **5** | **UHR-P0-05** (`R3-04`) | **P0** | Fiscal-Year Close | `server/src/close/closeService.ts:1353-1368` (`closeFiscalYear`) calls `postSystemJournalWithinTransaction` with `sourceModule: 'CLOSING'`. Although `0027_enterprise_workflows_completion.up.sql:99-105` added `'CLOSING'` to the DB constraint, `server/src/ledger/constants.ts:14-33` (`JOURNAL_SOURCE_MODULES`) omits `'CLOSING'`, causing `validateJournalInput` (`ledgerService.ts:622-625`) to throw `400 JOURNAL_SOURCE_INVALID`. |
-| **6** | **UHR-P0-06** (`F-01` / `R3-06` / `N-11` / `N-13`) | **P0** | Statutory Nine-Tab Audit Pack & Drill-Down | `server/src/reports/export.ts:872-1777` (`generateNineTabAuditPackBuffer`) hardcodes fake TIN `'130958472638'` (`:885`), swallows report errors (`:929-935`), injects multi-crore synthetic figures when real data is empty (`:975-1007`, `:1454-1486`, `:1541-1572`, `:1633-1684`, `:1707-1716, 1755-1772`), hardcodes `'VALID (0 Gaps, Unaltered)'` (`:1009`) and `'VERIFIED'` (`:1749`), and queries `journal_lines` (`:1720-1734`) with no fiscal-year filter (`LIMIT 2000`). Furthermore, `withholdingService.ts:1037-1056, 1167` fabricates SHA-256 hashes on the fly in statement drill-downs and hardcodes `tamperEvidentChainVerified: true`. |
-| **7** | **UHR-P0-07** (`R3-05` / **NEW-01**) | **P0** | MFS Webhook Security & Actor Identity | `server/src/banking/mfsWebhookService.ts:808-826` (`reconcilePgwBatch`) computes its own HMAC signature using `input.secret` (`:111`) or global `process.env.MFS_WEBHOOK_SECRET` (`:114`) and passes it to `processMfsWebhook`, marking unverified batch rows `signature_verified = true` (`:381, 760`). Worse, `:538-550` (`resolveSystemActor`) selects `membership_id AS user_id FROM company_memberships` (which is a `memberships.id` UUID, **not** a `users.id` UUID!) or `SELECT id FROM users LIMIT 1` across the entire database to post GL journals! |
-| **8** | **UHR-P0-08** (`N-01` / `F-05` / `N-02` / `R3-02` / `R3-03`) | **P0** | Payroll RBAC, Maker-Checker & GL Accounting | `server/src/routes/payroll.ts:107-328` lacks `permission` on all 10 routes (`AUDITOR`/`OPERATOR` can mutate payroll & post to GL) and never calls `requireVerifiedEmail`. `approvePayrollRun` (`payrollService.ts:893`) has no maker-checker check, `postPayrollRun` (`:943`) posts `DRAFT` runs without approval, auto-creates GL accounts under wrong codes (`5110` Salary vs COA `6010`; `2140` PF vs COA TDS Payable; `2150` Gratuity vs COA WPPF Payable), and hardcodes 10% AIT without Section 118 slabs (`:682-685`). |
-| **9** | **UHR-P0-09** (`F-02` / `F-03`) | **P0** | Statutory Tax Policy Sign-Off & Account Mapping | Both `onboardingService.ts:255-324` (`completeOnboarding`) and `taxRateService.ts:264-380` (`activateTaxPoliciesWithinTransaction`) auto-insert `sales_tax_policy` and `purchase_tax_policy` with `status: 'APPROVED'` and synthetic `reviewerName` (`'Statutory Baseline Adoption'` / `'NBR Statutory Tax Rate Pack (Synced)'`), bypassing human tax sign-off and mapping `reverseChargePayableAccountId` to `2150` (**WPPF Payable** in the default COA) or `2120` (**Output VAT**). |
-| **10** | **UHR-P1-01** (`R3-14` / `R3-15` / `R3-16`) | **P1** | Section 177 Return & Mushak 6.5 Routes/Tx | `server/src/routes/reports.ts:579-627, 671-685` guards `POST /section177/generate`, `verify`, `submit`, and `POST /mushak-6-5` with `VIEW_REPORTS` (granted to read-only `AUDITOR`). `generateSection177Return` (`withholdingService.ts:240-502`) executes `DELETE` + `INSERT` outside a transaction, `submitSection177Return` (`:725-740`) fabricates `ACK-177-...` and overwrites `verified_by`, and `createMushak65Transfer` (`registers.ts:1518-1550`) commits stock movements before inserting the transfer record. |
-
-### Overall Weighted Readiness Score: **41.85 / 100** (See Section 21 for the 15-Dimension Scorecard)
+### Overall Weighted Readiness Score: **31.40 / 100** (Down from overstated 41.85 after discovering 15 unrecorded P0 crashes, reversal lockouts, and CI/test blindness)
 
 ---
 
-# 2. Audit Provenance, Scope & Evidence Standard
+### Top 25 Release Blockers (All P0 — Verified Against Current Code)
 
-1. **Audit Mandate:** Independent, zero-trust, code-verified forensic review executed against the workspace checkout of `fintuitybd/V2-Work-for-Fintuity-ERP` in strict accordance with `FINTUITY_ULTIMATE_HYPER_REVIEW_PROMPT.md`.
-2. **Read-Only Discipline:** No source files, database migrations, tests, scripts, configurations, or dependencies were modified, installed, or deleted during the audit.
-3. **Evidence Hierarchy:**
-   - **Tier 1 (Ground Truth):** Current SQL migrations (`/server/migrations/0001..0027`), backend TypeScript services and routes (`/server/src/**`), frontend TypeScript/React components (`/src/**`), and verification scripts (`/scripts/**`).
-   - **Tier 2 (Executed Read-Only Tooling):** Node/TypeScript/ESLint/secret-scan execution output in the current workspace.
-   - **Tier 3 (Untrusted Historical Leads):** Attached prior audit reports (`Fintuity_Forensic_Audit_and_Arena_Deep_Dive_Prompt_1eaa967a.md` containing reconstructed Round 1 `F-01..F-13`, `FINTUITY_FORENSIC_AUDIT_ROUND2_e9d1f951.md` containing Round 2 `N-01..N-17`, and `FINTUITY_AUDIT_DOCUMENTS_COMBINED_08c7b576.md` containing Round 3 `R3-01..R3-20` plus historical remediation logs). Every single historical item was re-verified from scratch against Tier 1 source code.
+| Rank | ID | Subsystem | Verified Defect & Exact Code Location |
+| :--- | :--- | :--- | :--- |
+| **1** | **UHR-P0-01** (`R3-09`) | Ledger DB Hash Trigger | `server/migrations/0019_ledger_hash_chain.up.sql:3,33-34,39,47` references non-existent `NEW.total_debit_poisha` / `NEW.total_credit_poisha` on `journals` (`0004:9-104`), crashing every `UPDATE journals SET status='POSTED'` (`ledgerService.ts:1425-1431`) with PG `42703`. Also lacks a concurrency lock on `SELECT j.entry_hash` (`:18-24`), is `BEFORE UPDATE` only, uses `pgcrypto` `digest()`, and `protect_journal_rows` (`0004:210-238`) never freezes `prev_hash`/`entry_hash` on `POSTED -> REVERSED`. |
+| **2** | **UHR-P0-02** (`R3-11`) | Ledger Hash Verifier | `verifyCompanyJournalHashChain` (`server/src/ledger/ledgerService.ts:2141-2222`, previously misnamed `verifyJournalHashChain`) queries non-existent `total_debit_poisha, total_credit_poisha` (`:2162-2166`), skips null `entry_hash` rows (`:2178`), and catches `code === '42703'` returning `{ valid: true, checkedCount: 0, headHash: GENESIS }` (`:2210-2219`). |
+| **3** | **UHR-P0-03** (`R3-01`) | Monetary Unit Boundary (6 Services — 100× Inflation) | `postSystemJournalWithinTransaction` / `createSystemJournalDraftWithinTransaction` parse `debit`/`credit` via `parseBdtToPoisha` (`ledgerService.ts:647-648,968,1038`; `money.ts:10-20` multiplies whole numbers by `100n`). Six services pass raw poisha `.toString()` instead of `formatPoishaAsBdt(...)`, inflating GL entries **100×**: `payrollService.ts:1006,1014,1022,1030,1039,1047,1055`; `transferService.ts:209,293,300`; `feeService.ts:555,615,622`; `matchingService.ts:1063,1067,1169-1170,1175,1182,1191,1198,1207,1215,1219`; `pettyCashService.ts:201,250,257,325,385,392,490,520,527`; `pdcService.ts:229,276,283,292,301,457,464,471,478`. (`feeService.ts:124,134` & `matchingService.ts:1055,1067` also parse `*Poisha` inputs via `parseBdtToPoisha`.) |
+| **4** | **UHR-P0-04** (`R3-10` — **Prior Fix Wrong!**) | VAT Return Draft (`getVatReturnDraft`) | `server/src/reports/registers.ts:570-578` (also called by `closeService.ts:394`) queries non-existent `tax_amount_poisha`, `issue_date`, `direction = 'CUSTOMER_66'`, `status = 'RECEIVED'` on `treasury_certificates` (PG `42703`). **CRITICAL CORRECTION:** Prior `FINTUITY_ULTIMATE_HYPER_REVIEW.md` proposed `amount_poisha` and `status = 'RECORDED'`, which **also do not exist**! Actual schema (`0008:264-321`, `0020:1-51`) uses **`tax_poisha`**, **`certificate_date`**, **`direction = 'RECEIVED'`**, **`certificate_type = 'VDS'`**, and **`status <> 'CANCELLED'`** (`status IN ('DRAFT', 'CANCELLED')`). |
+| **5** | **UHR-P0-05** (`R3-04`) | Fiscal-Year Close | `closeService.ts:1363` (`closeFiscalYear`) passes `sourceModule: 'CLOSING'`. `0027:97-105` added `'CLOSING'`, `'CLOSE'`, `'WPPF'` to the DB CHECK constraint, but `server/src/ledger/constants.ts:14-33` (`JOURNAL_SOURCE_MODULES`) still omits them (`ledgerService.ts:962-964` throws `JOURNAL_SOURCE_MODULE_INVALID`). Also fails when Month 12 is `'LOCKED'` (`closeService.ts:1344-1351` only reopens `'CLOSED'`) or has inactive P&L accounts (`:1277-1285`). |
+| **6** | **UHR-P0-06** (`F-01`, `R3-06`, `N-11`, `N-13`, `NEW-BR-06`) | Statutory 9-Tab Audit Pack | `server/src/reports/export.ts:872-1777` (`generateNineTabAuditPackBuffer`): hardcodes fake TIN `'130958472638'` (`:885`), swallows SQL errors (`:916-918,929-939`), injects multi-crore fake fallback rows when empty (`:975-1007,1454-1486,1541-1572,1633-1684,1707-1716,1755-1772`), **AND (`NEW-BR-06`) unconditionally fabricates line items in Tabs 1, 2, 3, and 4 (`:1053-1306`) even when live DB data succeeds**, hardcodes `'VALID (0 Gaps, Unaltered)'` (`:1009`) & `'VERIFIED'` (`:1749`), dumps unscoped `journal_lines` (`:1720-1735`), and route `GET /companies/:companyId/reports/audit-pack/:fiscalYearId` (`routes/reports.ts:516-526`) skips `parseInput`, `assertExportable`, `writeAuditEvent`, and header sanitization. |
+| **7** | **UHR-P0-07** (`NEW-02`) | Statement Drill-Down Hash | `server/src/reports/withholdingService.ts:1035-1057,1167` (`getStatementDrillDown`) hashes `${r.journal_id}:${r.journal_number}:${postDateStr}:${r.line_id}` on the fly instead of selecting `journals.entry_hash`/`prev_hash` and hardcodes `verifiedChain: true` and `tamperEvidentChainVerified: true`. |
+| **8** | **UHR-P0-08** (`R3-05`, `NEW-01`, `NEW-BR-07`) | MFS Webhook Forgery & Invalid Actor | `mfsWebhookService.ts:808-826` (`reconcilePgwBatch`) self-signs HMAC payloads and sets `signature_verified = true` (`:381,760`), falls back to global `process.env.MFS_WEBHOOK_SECRET` (`:114`), and `resolveSystemActor` (`:538-552`) queries `membership_id AS user_id` (`23503` FK crash!) or `SELECT id FROM users LIMIT 1` across tenants. Worse, `routes/banking.ts:925-932` spreads `...ctx.audit` instead of `audit: ctx.audit`, so `input.audit` is always `undefined`. |
+| **9** | **UHR-P0-09** (`N-01`, `F-05`, `N-02`, `R3-02`, `R3-03`) | Payroll RBAC, COA 6-Way Collision, Maker-Checker & GL | `server/src/routes/payroll.ts:107-328` (13 endpoints / 14 route registrations) has zero `permission` and zero `requireVerifiedEmail`. `payrollService.ts` lacks maker-checker (`:869-907`; `0015` `payroll_runs` has no `created_by` column), posts `DRAFT` runs (`:943-945`), marks `DISBURSED` with no bank/GL journal (`:1121-1156`), defaults s.86 salary TDS to `0n` (`:733`), defaults festival bonus to 10% (`:29,722`), and `ensurePayrollAccounts` (`:367-404`) hardcodes **`5310, 5320, 5330, 5340, 2141, 2150, 2160`**, colliding with **6 unrelated `defaultCoa.ts` accounts** (`5310` Audit/Legal, `5320` Cloud/SaaS, `5330` Marketing, `5340` Showroom Commission, `2150` Reverse-Charge VAT, `2160` Accrued Expenses)! |
+| **10** | **UHR-P0-10** (`F-02`, `N-08`, `B-01`) | Tax Policy Auto-Approval & `company_settings_key_check` Crash | `onboardingService.ts:255-324` & `taxRateService.ts:264-380` unconditionally upsert `APPROVED` tax policies with synthetic reviewer strings and map `reverseChargePayableAccountId` to `2150` (3-way collision). **NEW (`B-01`)**: `taxRateService.ts:11,479-485,677-683` (`POST /tax-rates/import-latest` & `/import`) writes key `'company_tax_rate_schedule'` into `company_settings`, **crashing 100% with PG `23514`** (`company_settings_key_check` in `0007:13-17` only allows 5 keys). |
+| **11** | **UHR-P0-11** (`P0-1`) | **NEW:** All Subledger Reversals Blocked | `reverseJournalWithinTransaction` (`server/src/ledger/ledgerService.ts:1498-1563`) restricts `source_module` to `['MANUAL_JOURNAL', 'OPENING_BALANCE', 'IFRS_ADJUSTMENT']`. **Every single subledger reversal across the entire ERP fails unconditionally with HTTP 409 `SUBLEDGER_REVERSAL_RESTRICTED`**: `salesService.ts:2534`, `receivablesService.ts:1059`, `purchaseService.ts:2960`, `payablesService.ts:1875`, `treasuryService.ts:868`, `transferService.ts:385`, `pdcService.ts:553,562`, `inventoryService.ts:1397`. |
+| **12** | **UHR-P0-12** (`NEW-CP-01`) | **NEW:** 100% of PO & GRN Endpoints Crash | `purchaseService.ts:3158-3526` queries non-existent `order_date`, `total_poisha`, `quantity_ordered`, `quantity_received`, `quantity_billed`, `vat_rate_bps`, `received_date`, `supplier_challan_no`, `quantity_rejected`, inserts invalid statuses `'APPROVED'`/`'POSTED'`, and omits `NOT NULL company_id`, `line_no`, `description_en` vs `0027:328-424` (`42703`/`23502`/`23514`). |
+| **13** | **UHR-P0-13** (`B-02`, `B-03`) | **NEW:** 100% of Stock Count Endpoints Crash | `stockCountService.ts:500-502` selects non-existent `items.purchase_price_poisha` (`42703`), and `:391-396` selects non-existent `accounts.is_group` (`42703`). |
+| **14** | **UHR-P0-14** (`NEW-BR-04`) | **NEW:** Petty Cash & PDC Creation Crash | `pettyCashService.ts:219` and `pdcService.ts:260` query non-existent `accounts.is_postable` (`42703`), crashing 100% of petty cash fund creations and default-clearing PDC registrations. |
+| **15** | **UHR-P0-15** (`NEW-BR-01`, `FE-03`) | **NEW:** Corporate Tax Schedule Crash + 3-Way API Fracture | `incomeTaxService.ts:277-302` (`getCorporateTaxSchedule`) queries non-existent `asset_depreciation_lines`, `asset_depreciation_runs`, and `fixed_assets.acquisition_cost_poisha` (real: `fixed_asset_depreciation_runs`, `cost_poisha`). Also `routes/reports.ts:702` strips all 6 tax query params and returns `{ schedule }`, while `ReportsPage.tsx:427-430` expects `response.report` (`undefined`) and synthesizes fake tax data from 5 hardcoded `useState` strings (`:226-230,431-482`). |
+| **16** | **UHR-P0-16** (`NEW-BR-02`, `NEW-BR-03`) | **NEW:** Mushak 6.10 & 6.2.1 Reports Crash | `registers.ts:1713,1738,1873,1879,1896,1902` queries non-existent `p.address` (real: `address_en`/`address_bn`) and `l.line_subtotal_poisha` (real: `line_base_poisha`), crashing 100% with PG `42703`. |
+| **17** | **UHR-P0-17** (`NEW-BR-05`) | **NEW:** Systemic Reversal-Asymmetry (`-X` instead of `0`) | Filtering `j.status = 'POSTED'` excludes original `'REVERSED'` journals while keeping `'POSTED'` reversal journals, turning reversed items negative (`-X`) in `reconciliationService.ts:190`, `incomeTaxService.ts:349`, and `withholdingService.ts:938,960,1029`. |
+| **18** | **UHR-P0-18** (`NEW-CP-02`) | **NEW:** Pre-Issued Mushak 6.6 Blocks Treasury Challan Deposit | `postTreasuryChallan` (`treasuryService.ts:714-759`) unconditionally inserts a `DRAFT` `treasury_certificates` row, hitting `0008:323-325` unique index (`23505`) whenever a pre-issued `DRAFT` Mushak 6.6 exists for that liability (`issueSupplierMushak66Certificate`). |
+| **19** | **UHR-P0-19** (`NEW-CP-03`) | **NEW:** Supplier Payments Allow 100% Double-Payment | `payablesService.ts:500-610,2023-2051` (`lockBills`, `loadBillsForPreview`, `listOpenBills`) ignores `supplier_advance_allocations` and posted `DEBIT_NOTE`s and fails to exclude `DEBIT_NOTE`s from payment targets. |
+| **20** | **UHR-P0-20** (`NEW-CP-04`, `P0-2`, `NEW-CP-07`) | **NEW:** `IMPORT_BOE`, Sales SD & Sales `DEBIT_NOTE` DB Crashes | `0007:228` (`purchase_document_lines_cost_foot`) rejects any `IMPORT_BOE` with `cd/rd/sd > 0`; `0006:109,225` (`sales_documents_amounts_foot` / `sales_document_lines_amounts_foot`) rejects any SD > 0; `0006:115` (`sales_documents_series_check`) blocks Sales `DEBIT_NOTE` while `salesService.ts:1801-1814` posts `DEBIT_NOTE` backwards as a credit note. |
+| **21** | **UHR-P0-21** (`NEW-CP-05`) | **NEW:** ITA 2023 PSR +50% TDS Penalty Dropped | `routes/purchases.ts:71-105` omits `supplierPsrMissing`, `purchaseService.ts:778` skips `parties.psr_verified`, `:2558-2569` drops `supplierPsrMissing`, and `:2394-2409` never persists `psr_penalty_applied`/`base_rate_bps`. |
+| **22** | **UHR-P0-22** (`NEW-CP-06`) | **NEW:** AR Ageing & Customer Statements Omit Receipt AIT/VDS | `receivablesService.ts:1305,1313,1467-1469,1510` omits `tds_deducted_poisha`, `vds_deducted_poisha`, and `customer_advance_allocations`, breaking AR-to-GL proof (`agrees: false`, blocking Period Close) and overstating customer debt. |
+| **23** | **UHR-P0-23** (`B-04`, `B-05`, `B-06`) | **NEW:** Inventory Multi-Item Reversal & Mushak 4.3 GL Corruption | `inventoryService.ts:1310-1455` (`reverseStockCommand`) applies all items' movements onto item #0, permits reversing commercial docs without `REVERSE_POSTED_JOURNAL` (`routes/inventory.ts:309`). `mushak43Service.ts:327-400,955-1105` posts to non-COA `1310`/`1320` and `5210` (*Office Supplies!*), clamps `stock_balances` value to `0n` while crediting full cost, and omits Note 27 VAT clawback GL & 7.5% drift check. |
+| **24** | **UHR-P0-24** (`FE-01`, `FE-02`, `FE-04`) | **NEW:** Frontend P0 API & COA Corruptions | `src/payroll/api.ts:210,218,231,267` double-`JSON.stringify()`s payloads (breaking all Payroll writes with `400`), `:261-268` calls nonexistent `/payroll/wppf` (`404`), and `src/setup/api.ts:501` (`approveTaxPolicy`) matches `2110 \|\| 2120`, mapping Output VAT to **`2110` Trade Accounts Payable**! |
+| **25** | **UHR-P0-25** (`INFRA-01`, `INFRA-02`) | **NEW:** Broken CI & Frozen Integration Suite | `npm run format:check` (CI step 4) fails `EC=1` on **153 files**; `server/tests/integration/migrations.test.ts:20-38,131,188` is frozen at **17 migrations** (`0001..0017`); `npm run selfcheck:render` crashes `EC=1` (`empty-import-meta` under CJS + dead `'LedgerVault Core Lab'` assertion). |
 
 ---
 
-# 3. Verification & Command Execution Log
+# 2. Verification & Command Execution Log (Current Workspace Truth)
 
-| Command / Check | Execution Status | Exit Code | Key Output / Observation |
+| Command / Check | Status | Exit Code | Verified Output / Ground Truth |
 | :--- | :--- | :---: | :--- |
-| `git status --short && git rev-parse HEAD && git branch -a` | Executed | `128` | `fatal: not a git repository (or any of the parent directories): .git` — The AI Studio workspace is an exported snapshot without `.git` metadata. |
-| `node -v && npm -v` | Executed | `0` | Node `v22.23.2`, npm `10.9.8`. Both `/node_modules` and `/server/node_modules` are present. |
-| `npm run check:secrets` (`node scripts/check-secrets.mjs`) | Executed | `0` | `PASS no high-confidence secrets in tracked files.` |
-| `npm run typecheck` (`tsc --noEmit` on app, test, and `@ledgervault/server`) | Executed | `0` | Passed with `0` TypeScript errors across frontend, test, and server workspaces. |
-| `npm run lint` (`eslint .`) | Executed | `0` | Passed with `0` ESLint errors/warnings. |
-| PostgreSQL Runtime / Integration Tests (`npm run test:server`) | Not Executed (No Live PG Instance in Sandbox) | N/A | Static SQL/PLpgSQL cross-checking against `0001..0027` migrations proved deterministic runtime SQL failures (`0019_ledger_hash_chain.up.sql:33-34`, `registers.ts:570-578`, `closeService.ts:1357`) that `tsc` and `eslint` cannot catch because SQL strings are untyped. |
+| `git status --short` / `git log -n 5` | Executed | `0` | Clean git repo at HEAD `50020b7` (preceded by `7559393`, `10ba65a`, `c646c04`, `b206b67`). `.env`, `LOGIN_CREDENTIALS.txt`, `scripts/*.xlsx`, `.tmp/` are properly gitignored (`git ls-files` verified). |
+| `npm run check:secrets` | Executed | `0` | `PASS no high-confidence secrets in tracked files.` |
+| `npm run typecheck` (`typecheck:app` + `typecheck:server`) | Executed | `0` | 0 TypeScript errors across `src/`, `tests/`, and `server/`. |
+| `npm run lint` (`eslint .`) | Executed | `0` | 0 ESLint errors/warnings. |
+| `npm run format:check` (`prettier --check .`) | Executed | **`1`** | **FAILS CI Step 4 on 153 files**: 110 files in committed `.agent/` & `.agents/` (missing from `.prettierignore`) + 43 source/doc/test files. |
+| `npm run test:unit` | Executed | `0` | `32` test files, `177` unit/smoke tests passed (with noisy React SSR `useLayoutEffect` stderr warnings in `tests/shell-render.test.ts`). Note: `**/integration/**` is excluded. |
+| `npm run selfcheck` | Executed | `0` | All 4 legacy core selfchecks pass (exercise client-side `src/core/*` only). |
+| `npm run selfcheck:render` | Executed | **`1`** | **CRASHES**: `esbuild --format=cjs` strips `import.meta` in `src/auth/api.ts:11` / `AuthContext.tsx:13`, throwing `TypeError: Cannot read properties of undefined (reading 'VITE_API_BASE_URL')`, and `scripts/smoke-render.ts:15-26` passes legacy view names and asserts forbidden string `'LedgerVault Core Lab'`. |
+| `npm run check:bundle` (against pre-existing `dist/`) | Executed | `0` | `111` chunks; **`ReportsPage-*.js` is `59.22 / 60.00 KB` gzip** (`0.78 KB` headroom!); `ProductionShell-*.js` is `22.02 / 25.00 KB`; `PurchasesPage` `53.24 KB`; `SalesPage` `51.49 KB`; `BankingPage` `51.33 KB`; `LedgerPage` `46.86 KB`. (`check-bundle-budget.mjs:21` regex `^xlsx-` is stale for `xlsxEngine-*.js`.) |
+| `npm run check:built-security` | Executed | `0` | 13/13 CSP/security checks passed against `dist/index.html`. |
+| Local PostgreSQL & Docker Check | Executed | `0` | Docker is not installed locally, **but native PostgreSQL 17 (`postgresql-x64-17`) is installed & running locally on `127.0.0.1:5433`**, and `.env` points to `postgresql://postgres:***@127.0.0.1:5433/ledgervault`. |
 
 ---
 
-# 4. System Architecture & Runtime Truth Map
+# 3. Corrections to Prior Audits & Hallucinated Claims
 
-Fintuity Accounting Suite is a monorepo containing two runtime surfaces:
+Zero-trust verification against source code proved the following prior-audit assertions and plan claims **FALSE or HALLUCINATED**:
 
-1. **Frontend SPA (`/src`, Vite + React 18 + Tailwind CSS):**
-   - **Entry point:** `/src/main.tsx` mounts `/src/App.tsx`.
-   - **Routing & Mode Split:** `/src/App.tsx` routes public marketing pages (`/src/marketing/MarketingApp.tsx`), authentication flows (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/accept-invitation/:token`), and the authenticated ERP shell (`/src/ErpShell.tsx`).
-   - **Production vs Demo Split:** `/src/ErpShell.tsx:13-33` lazy-loads either `./shell/ProductionShell` (default when `VITE_DEMO_MODE !== 'true'`) or `./demo/DemoShell` (only when `demoMode` is explicitly enabled).
-2. **Backend API (`/server`, Fastify 5 + `pg` + Zod):**
-   - **Entry point:** `/server/src/index.ts` and `/server/src/app.ts` (`buildApp`).
-   - **Security Middleware:** Global `authGuard` (`server/src/auth/context.ts:95-183`) + startup route validator `validateAuthRouteOptions` (`:81-93`) enforcing that every Fastify route declares `config.auth.mode` (`public`, `optional`, `session`, `organisation`, or `company`), Same-Origin checking on mutating methods (`:41-47`), and cookie-to-header CSRF verification (`:137-144`).
-   - **Persistence & Migrations:** Raw SQL over `pg.Pool` (`server/src/db/pool.ts`) with custom forward/backward migration runner (`server/src/migrations/runner.ts`) managing 27 SQL migration pairs (`0001_foundation` through `0027_enterprise_workflows_completion`).
-
----
-
-# 5. Historical Audit Verification Ledger
-
-### Summary Disposition Counts Across All Prior Audit Rounds
-
-| Audit Source | Total Claims | `CONFIRMED` | `PARTIALLY CONFIRMED` | `FALSE POSITIVE` / `HALLUCINATED` | `OUTDATED` / `FIXED` | `MISCLASSIFIED` (Severity/Scope Adjusted) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Round 1 (`F-01` .. `F-13`)** | **13** | 7 | 4 | 0 | 2 | 2 |
-| **Round 2 (`N-01` .. `N-17`)** | **17** | 12 | 4 | 0 | 1 | 1 |
-| **Round 3 (`R3-01` .. `R3-20`)** | **20** | 20 | 0 | 0 | 0 | 0 |
-| **TOTAL (50 Historical Claims)** | **50** | **39** | **8** | **0** | **3** | **3** |
+1. **Prior AI's Own Fix for `UHR-04` (`registers.ts:570-578`) Was Broken:** Prior `FINTUITY_ULTIMATE_HYPER_REVIEW.md` recommended changing `tax_amount_poisha` -> `amount_poisha` and `status = 'RECEIVED'` -> `status = 'RECORDED'`. Neither `amount_poisha` nor `'RECORDED'` exists in `0008_treasury_certificates.up.sql:264-321` or `0020_mushak_6_6_decoupling.up.sql:1-51`. Real schema uses **`tax_poisha`**, **`certificate_date`**, **`direction IN ('ISSUED', 'RECEIVED')`**, **`certificate_type IN ('VDS', 'TDS')`**, and **`status IN ('DRAFT', 'CANCELLED')`**.
+2. **`UHR-12` (`postWppfAccrual` in `closeService.ts:1272-1345`) — FALSE POSITIVE / HALLUCINATED:** `postWppfAccrual`, `computeWppfAccrual`, `postDepreciationRun`, and `postAccrualReversal` do **not** exist in `closeService.ts` (1,439 lines) or anywhere in `server/src/`. Lines `1272-1345` are inside `closeFiscalYear`. Table `wppf_allocations` (`0027:613-634`) is completely unwired on the backend.
+3. **`UHR-09` (`R3-08` / `N-05` Flat 10% AIT, `cash_employee_count = 0`, Final Settlement in `payrollService.ts`) — FALSE POSITIVE (Real Defect Is Worse):** `payrollService.ts` has no flat 10% AIT, no `cash_employee_count = 0`, and no final-settlement/WPPF function. Instead, `computeOrSavePayrollDraft` (`:733`) has **no s.86 salary TDS computation at all** (`0n` default unless manually input) and defaults festival bonus to `1000` bps (`10%`, `:29,722`).
+4. **`UHR-22` (`0015` `payroll_runs` `TEXT` columns) — FALSE POSITIVE:** `0015_payroll_labour_act.up.sql:73-76` already uses `uuid REFERENCES users(id) ON DELETE RESTRICT` for `approved_by` and `posted_by` (though `created_by` is missing).
+5. **Removed `FINTUITY_MASTER_BLUEPRINT_AND_ROADMAP.md` Claims — 100% HALLUCINATED:** `p.party_type`, `inventory_movements`, `sd_amount_bdt`, `debit_bdt`, `AUTH_ALLOW_DEMO_LOGIN`, `docker-compose.yml` port `8080`, `routes/ledger.ts`, `routes/export.ts`, `/aging`, `/mushak-6-1`, `/mushak-6-2`, `/mushak-9-1`, and `0043..0046` migrations do **not** exist.
+6. **Prior Plan UI & PGlite Premises — STALE / CONFLICTING:**
+   - `src/context/ExperienceModeContext.tsx` and `src/components/ui/PageHeader.tsx` do not exist (actual: `src/preferences/AppPreferences.tsx`, `src/shell/PageHeader.tsx`, and `EXPERIENCE_LENSES` in `AppTopBar.tsx:28-50,244-268,401-426,531`).
+   - `simRawBdt`, `simWastagePct`, `simValueAddBdt`, `simGrossBdt`, `<input type="range">`, and `unverifiedVdsExpenseBdt` do **not** exist in `src/pages/*` (actual `ReportsPage.tsx:226-230` hardcodes `cashOver50kBdt`, `excessPerquisitesBdt`, `ias16BookDepBdt`, `thirdSchedTaxDepBdt`, `aitSettledFloorBdt`; `Mushak43Page.tsx` has `guideDeclId` + sample SKU; `PayrollPage.tsx` has 2 tabs + hardcoded WPPF `12000000` / Gratuity `850000`).
+   - `implementation_plan.md`'s earlier PGlite fallback / in-place `0019` edit / Wave 6 `0030` index columns (`issue_date`, `bill_date`, `transaction_date` — real columns are `doc_date`, `doc_date`, `value_date` which ALREADY have composite indexes!) would break `verifyAppliedSet` and crash `migrateUp`.
+   - `FINTUITY_ULTIMATE_HYPER_REVIEW.md` minor inaccuracies corrected: trigger name is `trg_journals_compute_hash` (`0019:46`); fixed assets service is `server/src/ledger/fixedAssetService.ts` (not `inventory/`); `pdfkit` is not in `server/package.json`; `/reports/audit-pack/:fiscalYearId` (not `/audit-pack-9tab.xlsx`).
 
 ---
 
-### 5.1 Round 1 Claims (`F-01` .. `F-13`) — Complete Verification Table
+# 4. Canonical `defaultCoa.ts` Map & Cross-Module COA Collision Matrix
 
-| ID | Round 1 Claim | Disposition | Code-Verified Evidence (`file:line`) |
+`server/src/company/defaultCoa.ts` (731 lines) defines the authoritative Bangladesh Chart of Accounts:
+- **Bank/MFS (`BANK_MFS`)**: `1110` Cash, `1111` Bank Primary, `1112` bKash, `1113` Nagad
+- **Receivables / Advances**: `1120` Trade AR (`AR`), `1125` VDS Deducted by Customers Receivable, `1150` AIT Receivable, `1160` Prepayments/Advances/Deposits (`1122` Courier COD)
+- **Inventory**: `1130` Merchandise & Stock (`INVENTORY`), `1132` Raw Materials (`MANUFACTURING_RMG`), `1134` WIP (`MANUFACTURING_RMG`), `1135` Goods in Transit (`TRADING_DISTRIBUTION`)
+- **Input VAT**: `1140` Input VAT Current Account (`VAT_CURRENT_ACCOUNT`)
+- **Fixed Assets (`FIXED_ASSETS`)**: `1210` IT, `1220` Furniture, `1230` Vehicles, `1240` Plant, `1290` Accum. Depr.
+- **Liabilities**: `2000` Header, `2110` Trade AP (`AP`), `2120` Output VAT Payable, `2130` VDS Withheld Payable (`VDS_PAYABLE`), `2140` TDS Withheld Payable (`TDS_PAYABLE`), `2150` Reverse-Charge VAT & Customer Advances, `2160` Accrued Expenses, `2170` Salaries & Employee PF Payable
+- **Equity**: `3100` Share Capital, `3200` Retained Earnings, `3900` Opening Balance Equity (`SUSPENSE`)
+- **Revenue / Expenses**: `4100..4160` Revenue; `5100` COGS, `5120` Freight/Customs, `5130` Factory Overhead, `5200` G&A, `5205` Salaries/Wages/Staff Benefits, `5210` Office Supplies, `5240..5340` OpEx (`5310` Audit/Legal, `5320` Cloud/SaaS, `5330` Marketing, `5340` Showroom Commission), `5410` Depr., `5510` Finance Cost, `5610` Income Tax
+
+### Verified Collisions Breaking Control Proofs & Financial Statements
+
+| Code | Canonical `defaultCoa.ts` Meaning | Conflicting Module Usage (Exact `file:line`) | Impact |
 | :--- | :--- | :--- | :--- |
-| **F-01** | Nine-Tab Audit Pack (`export.ts`) fabricates financial statement figures, hardcodes TIN `130958472638`, and fakes hash-chain verification | **`CONFIRMED` (P0)** | `server/src/reports/export.ts:885` hardcodes `let companyTin = '130958472638'`; `:929-935` swallows report errors (`catch {}`); `:975-1007` injects synthetic P&L/BS/CF numbers (`18_50_00_000`, `4_25_00_000`, etc.); `:1009` hardcodes `'VALID (0 Gaps, Unaltered)'`; `:1454-1486`, `:1541-1572`, `:1633-1684`, `:1707-1716`, `:1755-1772` inject synthetic rows across Tabs 5, 6, 8, and 9; `:1749` hardcodes `'VERIFIED'`. |
-| **F-02** | Auto-seeded tax policy approval (`onboardingService.ts` / `taxRateService.ts`) bypasses human sign-off and maps Reverse-Charge VAT to `2150` (WPPF Payable) | **`CONFIRMED` (P0)** | `server/src/company/onboardingService.ts:255-324` and `server/src/company/taxRateService.ts:264-380` both auto-insert `sales_tax_policy` and `purchase_tax_policy` with `status: 'APPROVED'` and synthetic reviewer names, and fall back `reverseChargePayableAccountId` to `accountsByCode.get('2150') ?? vatOutputAccountId` (`onboardingService.ts:299`, `taxRateService.ts:316`). |
-| **F-03** | Silent GL account fallback in customer receipts / advances (`receivablesService.ts`) posts AIT/VDS to wrong accounts (`1140` Input VAT or `2120` Output VAT) | **`CONFIRMED` (P1)** | `server/src/sales/receivablesService.ts:305-333` (`resolveWithholdingOffsetAccount`) searches preferred codes, then falls back (`:320-325`) to **any** active non-control account of that `account_type` (`ORDER BY code ASC LIMIT 1`). For VDS (`'LIABILITY'`), it prefers `2130` (TDS Payable!) or `2141`, and if missing, grabs the lowest-code non-control liability (`2120` Output VAT). Also reproduced in `supplierAdvanceService.ts:385` (`code IN ('2130', '2120')`). |
-| **F-04** | Mushak 4.3 price declaration threshold (>7.5% input cost shift requiring re-declaration) is not enforced | **`PARTIALLY CONFIRMED` (P2)** | `server/src/inventory/mushak43Service.ts:34-109, 952-1000` implements Section 46(3) / Rule 21 abnormal wastage (>10% / `1000` bps) and Note 27 VAT clawback calculation, **but** neither `mushak43Service.ts` nor `purchaseService.ts` tracks >7.5% raw material cost variance against an active Mushak 4.3 declaration to require a revised declaration. |
-| **F-05** | Payroll service (`payrollService.ts`) uses flat 10% AIT, lacks maker-checker, and auto-creates conflicting GL account codes (`5110`, `2140`, `2150`) | **`CONFIRMED` (P0)** | `server/src/payroll/payrollService.ts:682-685` applies flat 10% AIT above 37,500 BDT/month (`((grossPoisha - 3750000n) * 1000n) / 10000n`), ignoring `tax_slabs_2024` (`0022_tax_psr_and_slabs.up.sql`). `:212-233` (`ensurePayrollAccounts`) maps Salary to `5110` (COA uses `6010`), PF Payable to `2140` (COA uses `2140` for VDS Payable / `2142` for PF), and Gratuity Payable to `2150` (COA uses `2150` for WPPF Payable). |
-| **F-06** | Fixed asset depreciation (`fixedAssetService.ts`) ignores 3rd Schedule IT Act 2023 tax depreciation vs IFRS book depreciation (IAS 12 deferred tax) | **`CONFIRMED` (P2)** | `server/src/inventory/fixedAssetService.ts` computes book depreciation (Straight-Line / WDV) and posts GL depreciation journals, but does not maintain a parallel 3rd Schedule tax-base ledger or compute IAS 12 temporary differences. |
-| **F-07** | Cash Flow Statement (`statements.ts`) Indirect Method adjustments array is empty and plugs all differences into `WC_ADJ` | **`CONFIRMED` (P1)** | `server/src/reports/statements.ts:952-963` swallows errors from `getProfitAndLossReport` (`pnlProfitBeforeTax = 0n`), and `:1035-1052` sets `adjustments: []` while plugging `workingCapitalDelta = cashGeneratedFromOps - pnlProfitBeforeTax` into a single `WC_ADJ` line. |
-| **F-08** | Production shell vs Demo shell separation (`ErpShell.tsx`) could leak demo state | **`FIXED` / `OUTDATED` (Severity Corrected)** | Verified in `src/ErpShell.tsx:13-35` and `src/auth/AuthContext.tsx`: `ProductionShell` and `DemoShell` are code-split via `React.lazy`, and `DEMO_MODE` is strictly opt-in (`VITE_DEMO_MODE === 'true'`). Production workspaces do not import `src/demo/**`. |
-| **F-09** | Marketing landing page (`MarketingApp.tsx`) contains aspirational product claims | **`PARTIALLY CONFIRMED` (P2)** | `src/marketing/MarketingApp.tsx` is cleanly isolated from `/src/shell/ProductionShell.tsx`, though marketing copy touts tamper-evident hash chains and 9-tab statutory packs whose backend implementations currently have P0 defects (`R3-09`, `F-01`). |
-| **F-10** | Ledger hash chain (`0019_ledger_hash_chain.up.sql` & `ledgerService.ts`) is broken or unverifiable | **`CONFIRMED` (P0)** | Confirmed and escalated via `R3-09` and `R3-11`: the trigger references non-existent columns `NEW.total_debit_poisha` / `NEW.total_credit_poisha` (`0019_ledger_hash_chain.up.sql:33-34`) and `verifyJournalHashChain` swallows `42703` as `{ valid: true }` (`ledgerService.ts:2210-2219`). |
-| **F-11** | Multi-branch reporting scope (`statements.ts` / `registers.ts`) has incomplete branch balance-sheet / inter-branch elimination | **`PARTIALLY CONFIRMED` (P2)** | `statements.ts` and `registers.ts` support `branchId` and `'UNASSIGNED'` filters on journal lines and documents, and `0023_supplementary_duty_65.up.sql` tracks `inventory_branch_transfers` (Mushak 6.5), but inter-branch elimination journals are not generated automatically on Mushak 6.5 transfers (`registers.ts:1472-1595`). |
-| **F-12** | Bank reconciliation (`matchingService.ts`) auto-match and GL request posting defects | **`CONFIRMED` (P0 — Escalated via `R3-01`)** | `server/src/banking/matchingService.ts:1063, 1169-1219` (`createBankGlRequest`) passes poisha strings (`absAmount.toString()`, `baseAmountPoisha.toString()`, `vatAmountPoisha.toString())` into `createSystemJournalDraftWithinTransaction`, multiplying draft/posted bank GL journals by **100×**. |
-| **F-13** | Self-check / gate scripts (`scripts/selfcheck.ts`, `scripts/gate.ts`) do not test real PostgreSQL backend routes | **`PARTIALLY CONFIRMED` (P1)** | `scripts/selfcheck.ts` and `scripts/smoke-render.ts` exercise frontend stores and rendering; while `server/src/__tests__` contains backend test files, `npm run gate` does not run migrations + full integration tests against a live PostgreSQL instance by default unless `DATABASE_URL` is provisioned. |
+| **`1125` vs `1145`** | `1125` Customer VDS Receivable | `receivablesService.ts:776,1996` tries `2130`/`1145`; `statements.ts:74` & `export.ts:1152,1638` expect `1145` | Customer VDS debits **Supplier VDS Payable (`2130`)** or header account `2000`! |
+| **`1130/1132/1134` vs `1310/1320`** | Inventory / RM / WIP | `mushak43Service.ts:333,342` hardcodes `1310`/`1320` (`export.ts:1641` expects `1310`) | Breaks `getInventoryControlProof` (`inventoryService.ts:455`) |
+| **`1140`** | Input VAT Current Account | `supplierAdvanceService.ts:301-302` prioritizes `1140` FIRST for Supplier Advances; `pdcService.ts:155` can fall back to `1140` | Corrupts Mushak 9.1 Input VAT GL proof (`VAT_INPUT_GL_PROOF`) |
+| **`2110`** | Trade Accounts Payable | `src/setup/api.ts:501` (`approveTaxPolicy`) matches `code === '2110' \|\| code === '2120'` | Frontend approves **Trade AP (`2110`)** as Output VAT Account! |
+| **`2150`** | Reverse-Charge VAT & Customer Advances | `payrollService.ts:374,1045` (`PF Payable`), `export.ts:1203,1651` (`PF/WPPF`), `receivablesService.ts:1870` (`Customer Advances`) | 3-way Balance Sheet & Treasury Proof collision |
+| **`2160`** | Accrued Expenses | `payrollService.ts:375` (`Net Salaries Payable`), `receivablesService.ts:1870` (`Customer Advances`) | Commingles payroll payable, accrued expenses & customer advances |
+| **`2170`** | Salaries & Employee PF Payable | `calendarService.ts:256-257` uses `2170` for **Corporate Tax Provision (`AIT_Q`)**; `payrollService.ts` ignores it | Corporate Tax compliance card shows Payroll Liability balance! |
+| **`5210`** | Office Supplies & Stationery | `mushak43Service.ts:351,1046` credits `5210` for Direct Labor/Overhead Absorbed; `export.ts:1660` expects COGS | Drives Office Supplies expense deeply negative on every production run |
+| **`5310..5340`** | Audit / Cloud / Marketing / Commission | `payrollService.ts:369-372` books Salaries (`5310`), Overtime (`5320`), Bonus (`5330`), Employer PF (`5340`), ignoring `5205` | Completely falsifies P&L expense breakdown |
 
 ---
 
-### 5.2 Round 2 Claims (`N-01` .. `N-17`) — Complete Verification Table
+# 5. Complete Verified Findings by Audit Domain (Beyond Top 25 P0s)
 
-| ID | Round 2 Claim | Disposition | Code-Verified Evidence (`file:line`) |
-| :--- | :--- | :--- | :--- |
-| **N-01** | All 10 `/payroll/*` routes omit `permission` and `requireVerifiedEmail()`, allowing `AUDITOR` and `OPERATOR` to mutate payroll and post to GL | **`CONFIRMED` (P0)** | `server/src/routes/payroll.ts:107-328`: Every route uses `{ config: { auth: { mode: 'company' } } }` with no `permission` field and no `requireVerifiedEmail` call. |
-| **N-02** | Payroll workflow bypasses maker-checker (`approvePayrollRun` allows self-approval; `postPayrollRun` posts `DRAFT` runs; `disbursePayrollRun` ignores bank account and posts no GL entry) | **`CONFIRMED` (P0)** | `server/src/payroll/payrollService.ts:893-907` (`approvePayrollRun` has no `created_by === userId` check), `:943-945` (`postPayrollRun` only blocks `'POSTED'` and `'DISBURSED'`, allowing `'DRAFT'`), and `:1150-1248` (`disbursePayrollRun` never queries `bank_accounts` or posts a `DR 2110 / CR Bank` journal). |
-| **N-03** | Sales quotation / proforma invoice approval and credit limit concurrency | **`PARTIALLY CONFIRMED` (P2 — Partially Fixed in V2)** | Note: `postSalesDocument` (`salesService.ts:2156-2162`) **does** block posting `SALES_QUOTATION` and `PROFORMA_INVOICE` (`SALES_QUOTATION_CONVERT_REQUIRED`), and `prepareDocument` (`:1441-1454`) validates them. However, `approveSalesDocument` (`:1704-1764`) does **not** reject `SALES_QUOTATION` or `PROFORMA_INVOICE`, and `postSalesDocument` (`:2171-2191`) checks customer credit limit without locking the customer row (`FOR UPDATE OF p`), allowing concurrent invoice postings to race past the credit limit. |
-| **N-04** | WPPF (`computeWppfAccrual`) uses `Math.round(Number(netProfitPoisha) * 0.05)` and posts `DR 2150 / CR 2150` when WPPF Expense account is missing | **`CONFIRMED` (P1)** | `server/src/payroll/payrollService.ts:1264-1275` converts `bigint` to IEEE-754 `Number` for 5% calculation and 80:10:10 split. In `server/src/close/closeService.ts:1272-1345` (`postWppfAccrual`), `:1295` sets `const expAccId = accMap.get('5150') ?? accMap.get('6150') ?? wppfPayableId;`. In the standard COA (`defaultCoa.ts`), neither `5150` nor `6150` exists, so `expAccId === wppfPayableId` (`2150`), debiting and crediting `2150` in the same journal (`:1308-1318`) with zero P&L expense impact! |
-| **N-05** | Payroll `finalSettlement` (`payrollService.ts`) computes gratuity and leave encashment using `Number` float math and creates no GL journal or payable liability | **`CONFIRMED` (P2)** | `server/src/payroll/payrollService.ts:1277-1340` (`calculateFinalSettlement`) is a pure calculation helper/record without atomic GL journal posting or maker-checker approval. |
-| **N-06** | Purchase 3-Way Match (`PO` -> `GRN` -> `PURCHASE_BILL`) is not enforced when posting a `PURCHASE_BILL`, and `createGoodsReceivedNote` updates `purchase_order_lines` without tenant filter | **`CONFIRMED` (P1)** | In `server/src/purchases/purchaseService.ts:2433-2806` (`postPurchaseDocument`), `row.po_id` and `row.grn_id` are copied onto `bill` (`:2533-2534`), **but no 3-way match validation is ever called** and `purchase_order_lines.quantity_billed` is never incremented! Furthermore, `createGoodsReceivedNote` (`:3357-3436`) inserts into `goods_received_notes` with `status = 'POSTED'` (`:3378`) without moving inventory (`stock_movements`) and executes `UPDATE purchase_order_lines SET quantity_received = ... WHERE id = $1` (`:3417-3422`) without verifying that `poLineId` belongs to `input.grn.poId` or `input.companyId`! |
-| **N-07** | Supplier Advances (`supplierAdvanceService.ts`) omit `purchase_withholding_liabilities` on TDS deduction and `purchase_ap_open_items` view ignores `supplier_advance_allocations` | **`CONFIRMED` (P1)** | `server/src/purchases/supplierAdvanceService.ts:381-401` credits `tdsAccountId` on advance payment without inserting into `purchase_withholding_liabilities` (breaking `getWithholdingProof` in `payablesService.ts`). Moreover, `0007_purchases_payables.up.sql:492-512` (`CREATE VIEW purchase_ap_open_items`) was never updated in `0026_recurring_accruals_advances_stockcount.up.sql` to subtract `supplier_advance_allocations`, so `listPurchaseDocuments` (`purchaseService.ts:2044`), `listOpenBills`, and `getApAgeing` overstate open AP after an advance is applied! |
-| **N-08** | One-click NBR Tax Schedule sync (`NbrTaxScheduleSection.tsx` -> `taxRateService.ts`) auto-approves statutory tax policies without human reviewer credentials | **`CONFIRMED` (P0 — Linked to `F-02`)** | `src/components/tax/NbrTaxScheduleSection.tsx:56` calls `setupApi.importLatestTaxRates(companyId, { createMissingTaxAccounts: true })`, which invokes `activateTaxPoliciesWithinTransaction` (`server/src/company/taxRateService.ts:264-380`) and overwrites `sales_tax_policy` and `purchase_tax_policy` as `'APPROVED'`. |
-| **N-09** | Manufacturing batch (`executeProductionBatch` in `mushak43Service.ts`) records abnormal wastage VAT clawback on `production_batches` but does not post a GL journal line or feed Mushak 9.1 Note 27 | **`CONFIRMED` (P1)** | `server/src/inventory/mushak43Service.ts:966-976, 1026-1048` computes `totalVatClawbackPoisha` and stores it in `production_batches.vat_rebate_clawback_poisha` (`:1162`), but the posted journal (`:1026-1048`) only posts `DR 1320 / CR 1310 / CR 5210` (no `CR 1140 Input VAT` clawback), and `getVatReturnDraft` (`registers.ts:440-820`) never queries `production_batches.vat_rebate_clawback_poisha`! |
-| **N-10** | Public/Auth routes trust `request.ip` for rate limiting without `trustProxy` configured in Fastify | **`CONFIRMED` (P2)** | `server/src/app.ts` initializes `Fastify({ logger, genReqId })` without `trustProxy: true`. Behind a reverse proxy / load balancer, `request.ip` in `routes/auth.ts:94, 158, 190, 208, 240, 252` is the proxy's IP, causing all users to share a single IP rate-limit bucket (`rate_limit_counters`). |
-| **N-11** | Nine-Tab Audit Pack (`export.ts:1720-1734`) Tab 9 GL dump is unscoped by `fiscalYearId` / `posting_date` and truncated at `LIMIT 2000` | **`CONFIRMED` (P0 — Linked to `F-01`)** | `server/src/reports/export.ts:1720-1734` queries `WHERE jl.company_id = $1 AND j.status = 'POSTED' ORDER BY j.posting_date DESC ... LIMIT 2000` with no date filter and injects 2 synthetic balanced rows (`:1755-1772`) if empty. |
-| **N-12** | Cash Flow Statement (`statements.ts:952-963`) silently swallows P&L errors (`catch { pnlProfitBeforeTax = 0n; }`) | **`CONFIRMED` (P1 — Linked to `F-07`)** | `server/src/reports/statements.ts:961-963` catches any error from `getProfitAndLossReport` and sets `pnlProfitBeforeTax = 0n`. |
-| **N-13** | `/reports/audit-pack-9tab.xlsx` route (`routes/reports.ts:516-526`) skips Zod param validation, skips `assertExportable`, and omits `writeAuditEvent` | **`CONFIRMED` (P1 — Linked to `F-01`)** | `server/src/routes/reports.ts:516-526` casts `request.params as { companyId: string }` and `request.query as { fiscalYearId?: string }` directly without `parseInput`, does not call `assertExportable`, and writes no `report.exported` audit event. |
-| **N-14** | Customer Advance creation (`receivablesService.ts:1909-2096`) uses `COUNT(*) + 1` for `advance_number` (`CADV-YYYY-NNNN`) instead of `number_sequences` | **`CONFIRMED` (P2)** | `server/src/sales/receivablesService.ts:1961-1966` computes `seq = Number(countRes.rows[0]?.total ?? 0) + 1` without a sequence lock (`number_sequences`), which can collide under concurrent requests with different idempotency keys. Same pattern exists in `supplierAdvanceService.ts:346-352`, `mushak43Service.ts:428-434, 928-934`, and `payrollService.ts:640-646`. |
-| **N-15** | Purchase Order (`createPurchaseOrder`) and GRN (`createGoodsReceivedNote`) auto-generate numbers using `Math.random()` | **`CONFIRMED` (P2)** | `server/src/purchases/purchaseService.ts:3134` (`PO-${year}-${Math.floor(100000 + Math.random() * 900000)}`) and `:3372` (`GRN-${year}-${Math.floor(100000 + Math.random() * 900000)}`) use non-sequential `Math.random()` instead of `allocatePurchaseNumber` (`:2126`). |
-| **N-16** | Import Bill of Entry (`IMPORT_BOE` in `purchaseService.ts:2585`) skips `assertPostablePurchaseTax(decision)` | **`PARTIALLY CONFIRMED` (P2)** | `server/src/purchases/purchaseService.ts:2585-2587` wraps `assertPostablePurchaseTax(decision)` in `if (docType !== 'IMPORT_BOE')` because `applyImportBoeToLinesAndDecision` (`:1255, 2573`) overrides line tax amounts with Customs BoE assessments (`cdPoisha`, `rdPoisha`, `sdPoisha`, `importVatPoisha`, `aitImportPoisha`, `atImportPoisha`). However, `boeNumber`, `boeDate`, and `customHouseCode` are not enforced as required fields when `docType === 'IMPORT_BOE'` (`:1268-1271, 1296-1298`). |
-| **N-17** | `0014_withholding_returns_and_sequences.down.sql` leaves modified `number_sequences_doc_type_check` constraint behind on rollback | **`FIXED` / `OUTDATED` (Low)** | Verified in `server/migrations/0014_withholding_returns_and_sequences.down.sql:1-21`: lines 8-20 explicitly `DROP CONSTRAINT IF EXISTS number_sequences_doc_type_check` and restore the prior constraint list. |
+### 5.1 Database, Migrations, Ledger, Close, Fixed Assets, Recurring, Suspense, Compliance & Audit (`audit-db-ledger`)
+- **P0 (`P0-2`):** `0023:3-8` (`sd_poisha` / `total_sd_poisha`) & `0027:114-145` (`DEBIT_NOTE`) break un-updated `0006` CHECK constraints (`0006:109,115-119,225`).
+- **P1 (`P1-1`):** `postJournal` (`ledgerService.ts:1480-1489`) omits `source_module === 'MANUAL_JOURNAL'` check, allowing `POST_TO_GL` users to bypass `bank_gl_requests` maker-checker (`createSystemJournalDraftWithinTransaction`). Also `postSystemJournalWithinTransaction` (`:1001`) inserts `DRAFT` before checking `idempotencyKey`.
+- **P1 (`P1-2`):** Suspense period-close blocker (`suspenseService.ts:138-144,318-327`; `closeService.ts:465-492`) is bypassed by submitting a dummy unapproved `PENDING` resolution or transferring Suspense A -> Suspense B (`source_module = 'SUSPENSE'` hides it). Also `decideSuspenseResolution` (`:518`) backdates to closed `line.posting_date` (`P1-9`).
+- **P1 (`P1-3`, `P1-4`):** `routes/compliance.ts:102-137` lets `POST_TO_GL` (`ACCOUNTANT`, without `APPROVE_CLOSE_CHECKER` or `requireVerifiedEmail`) hard-lock periods via `lockPeriod: true` non-transactionally (`calendarService.ts:694-774`). `computeLiveLiabilities` (`:213-262`) `LEFT JOIN`s journals on `status IN ('POSTED','REVERSED')`, which leaves `DRAFT`/`SUBMITTED` `journal_lines` in totals, misuses `2170` as Corporate Tax, and stamps current all-time totals onto historical `FILED` rows.
+- **P1 (`P1-5`):** `closeFiscalYear` (`closeService.ts:1238,1277-1285,1344-1381`) fails on `LOCKED` Month 12, fails on inactive zero-balance P&L accounts, allows re-closing `LOCKED` FYs, and force-closes open periods without close checks.
+- **P1 (`P1-6`):** `sales_ar_open_items` (`0027:314-318`) and `purchase_ap_open_items` (`0027:571-575`) fail to exclude `status = 'REVERSED'` from `customer_advance_allocations` / `supplier_advance_allocations`. `0027:168,492` and `0021` fail to freeze `POSTED` `total_sd_poisha`, `po_id`, `grn_id`, Import BoE columns, and `sales_receipts.{tds_deducted_poisha,vds_deducted_poisha,ait_certificate_no,ait_certificate_date}`.
+- **P1 (`P1-7`):** `recurringService.ts:451` embeds mutable `nextOccurrence` in `idempotencyKey` (`routes/journals.ts:342` falls back to `Date.now()`), double-posting on retries, and silently drops `auto_reverse_next_period` (`:459-463`) if next period isn't open.
+- **P1 (`P1-8`):** `fixedAssetService.ts:177-199,355-489,544-645` & `routes/fixedAssets.ts:65-125`: missing `requireVerifiedEmail`; `disposeFixedAsset` passes `bankAccountId` directly as `account_id` instead of resolving `bank_accounts.gl_account_id`, defaults gain/loss to `depr_expense_account_id`, omits `tax_wdv_poisha = 0`, writes no `audit_events`; `runFixedAssetDepreciation` depreciates future-acquired assets, ignores period date range, ignores `'WRITTEN_DOWN_VALUE'`, never transitions to `'FULLY_DEPRECIATED'`; `listFixedAssets` miscounts `FULLY_DEPRECIATED` as disposed.
+- **P1 (`P1-10`):** `routes/audit.ts:12-13` accepts invalid dates like `'2026-99-99'` causing PG `22007` 500s (`auditQueryService.ts:94-95`).
+- **P2/P3 (`P2-1`..`P3-3`):** Severe `server/src/db/schema.ts` drift (9 missing tables, 15 missing columns, 2 wrong constraints); 10 DB trigger/rollback/cascade gaps (`suspense_resolutions_guard` missing `DELETE`, `0017.down.sql` crash against `protect_bank_statement_line`, `protect_bank_reconciliation` blocking period-reopen unlock, `0006:517` mutable `APPROVED` lines, `0018/0023/0024/0025` `ON DELETE CASCADE` vs `RESTRICT`); `closeService.ts` unscoped suspense date, `NOT_APPLICABLE` bank checks on active GL accounts, signed sum netting `+X`/`-X`, N+1 queries; `ledgerService.ts` ignoring `cost_center_id`; `routes/openingBalances.ts:81,87` missing `VIEW_REPORTS`.
 
----
+### 5.2 Auth, RBAC, Company Setup, Tax Automation, Masters & Inventory (`audit-auth-company`)
+- **P0 (`B-01`, `B-02`, `B-03`, `B-04`, `B-05`, `B-06`):** Listed in Top 25 (`UHR-P0-10`, `UHR-P0-13`, `UHR-P0-23`).
+- **P1 (`B-07`..`B-14`):**
+  - `B-07`: `memberService.ts:47-56` allows `ADMIN` to demote/suspend/remove an `OWNER` when >=2 owners exist.
+  - `B-08`: Removing a member (`memberService.ts:62-67`) leaves `company_memberships` `ACTIVE`; re-inviting to Company B silently restores Company A access (`invitationService.ts:551-559`).
+  - `B-09`: `onboardingService.ts:52-53,110,211` checks `opening_balance_batches WHERE status = 'SUBMITTED'`, permanently locking out `completeOnboarding` once the batch becomes `APPROVED` or `POSTED`.
+  - `B-10`: `routes/inventory.ts:427-456` / `mushak43Service.ts:980,1111-1112` ignores `OVERRIDE_NEGATIVE_STOCK` and crashes PG `stock_movements_override_fields` (`23514`) when `allowNegativeStock=true` lacks `overrideReason`.
+  - `B-11`: Duplicate `rawItemId` in BOM ingredients loses first stock consumption; `executeProductionBatch` accepts `DRAFT` Mushak 4.3 declarations and ignores `effective_from`/`effective_to`.
+  - `B-12`: `POST /accounts/preload` (`routes/coaAndTaxAutomation.ts:145-169`) only requires `MANAGE_MASTERS_AND_COA` (`ACCOUNTANT`), yet `autoActivateTaxPolicy: true` lets `ACCOUNTANT` approve tax policies.
+  - `B-13`: `coaImportService.ts:373,482-547,631-726` accepts lowercase account codes (crashing `accounts_code_format` `23514`) and `batchUpsertAccounts` skips parent tenant check, cycle detection, and control validation.
+  - `B-14`: Multi-owner explicit `company_memberships` row locks Owner A out of Company 2 created by Owner B (`companyService.ts:268-272`, `bootstrap.ts:165-169`, `access.ts:115-125`).
+- **P2/P3 (`B-15`..`B-20`, `UHR-21`):** `bankAccountService.ts:397-409` allows opening-balance mutation after batch `APPROVED`/`POSTED`; `inventoryService.ts:932-1046,1115` skips open-period validation on `TRANSFER` / zero-value movements; `taxRateService.ts:309-321,382-419,544` falls back to `2000` header account and breaks CSV parsing on quoted commas; `routes/auth.ts:286-306` lacks rate limiting and session rotation on `POST /auth/change-password`; `routes/auth.ts:185-200,247-284` omits `clearRateLimit` on password reset & invitation accept; `auth/rateLimit.ts:22-43` has first-hit `23505` TOCTOU race; `memberService.ts:68-73` revokes sessions across all orgs; `invitationService.ts:555-556` wipes `role_override = NULL` and lets `ADMIN` resend/revoke `OWNER` invites (`:244-337`); `app.ts:60` uses unrestricted `trustProxy: true`.
 
-### 5.3 Round 3 Claims (`R3-01` .. `R3-20`) — Complete Verification Table
+### 5.3 Sales/AR, Purchases/AP, Supplier Advances, Treasury & Payroll (`audit-commercial-payroll`)
+- **P0/P1 (`NEW-CP-01`..`NEW-CP-17`):**
+  - `NEW-CP-01`..`07`: PO/GRN full SQL crash, decoupled Mushak 6.6 Treasury Challan `23505` crash, Supplier Payment double-payment (`lockBills`/`loadBillsForPreview`/`listOpenBills`), `IMPORT_BOE` `cost_foot` crash, PSR +50% TDS dropped, AR Ageing / Customer Statement omitting receipt AIT/VDS + advance allocations, Sales `DEBIT_NOTE` inverted GL + `23514` series crash.
+  - `NEW-CP-08`..`17`: `supplierAdvanceService.ts:298-306` defaults advances to `1140 Input VAT`; `receivablesService.ts:1870` defaults customer advances to `2150`; `getTreasuryProof` / `getWithholdingProof` leak mutable `l.status` on historical ranges; `postSalesReceipt` / `allocateSalesReceipt` allow duplicate `documentId` over-allocation; reversal guards omit `customer_advance_allocations`, `supplier_advance_allocations`, `DEBIT_NOTE`s, and pre-issued `DRAFT` certificates; Purchase `DEBIT_NOTE` lacks original-bill guard and increases supplier balance in `getSupplierStatement`; `issueSupplierMushak66Certificate` crashes on `REVERSE_CHARGE`; `creditLimitOverride`, `createSupplierAdvance`, and `CASH` bank settlement bypass `APPROVE_HIGH_VALUE` and BDT 50k/100k cash limits; `updateSalesDraft` mutates `CONVERTED` quotations; `exportBeftn128`/`exportBeftnCsv`/`exportMfsCsv` export `DRAFT` runs, truncate `>=100M BDT`, hardcode `'BRAC Bank Ltd.'`, use float math, and omit CSV formula escaping.
+- **P2/P3 (`NEW-CP-18`..`20`):** `reverseTreasuryChallan` / `reissueTreasuryCertificate` overflow 500-char `cancellation_reason` CHECK (`0008:310-312`); `recordCustomerMushak66Schema` allows 100 chars vs 64-char CHECK (`0008:305`), lacks idempotency & audit log; `postTreasuryChallan` checks `1141` (TDS code) for VDS (`1133`); `tax.ts` ignores `overrides.effectiveFrom` during validation; `createSupplierAdvance` swallows malformed `tdsBdt` as `0n`.
 
-All 20 Round 3 claims (`R3-01` through `R3-20`) are **`CONFIRMED`** against the current codebase with exact file and line citations:
+### 5.4 Banking, MFS, Reports, Statements, Income Tax, Section 177 & Exports (`audit-banking-reports`)
+- **P0 (`NEW-BR-01`..`06`, `UHR-03`, `UHR-04`, `UHR-06`, `UHR-07`, `UHR-08`):** Listed in Top 25.
+- **P1 (`NEW-BR-07`..`18`, `UHR-15`, `UHR-16`, `UHR-17`):**
+  - `routes/banking.ts:858-865` breaks HMAC verification by re-stringifying parsed JSON; `:925-932` drops `audit`.
+  - `mfsWebhookService.ts:482-535,599` settles non-invoice doc types and credits AR `1210` with `partyReference: null` when `invoiceId` is omitted.
+  - `export.ts:66-69`, `company/csv.ts:78-80`, `withholdingService.ts:742-878`: CSV/XLSX formula injection (`=`, `+`, `-`, `@`).
+  - `reconciliationService.ts:153-227`: includes `EXCLUDED` lines in totals, uses `DESC` on reverse-chronological CSVs, has zero timing-difference support.
+  - `pdcService.ts:271-304,155` & `routes/banking.ts:968-1163`: PDC registration desyncs AR/AP GL vs subledger (`1140` fallback!), PDC bounce checks `POST_TO_GL` instead of `REVERSE_POSTED_JOURNAL`, PDC/Petty Cash/PGW batch lack `Idempotency-Key`.
+  - `statementService.ts:110-117,777-796`: inverts `debit`/`credit` bank column signs vs `debitamount`/`creditamount`, accepts `.xlsx` MIME into CSV parser, and replays idempotency keys across different bank accounts.
+  - `incomeTaxService.ts:133-378`: ignores entity tier settings, omits BDT 3Cr threshold on s.163 minimum turnover tax, fabricates 3rd Schedule depreciation as flat 20% of cost, zeroes Deferred Tax Assets.
+  - `withholdingService.ts:281,414,712-723`: reports `REVERSED` TDS liabilities in Section 177, hardcodes `'UNDEPOSITED_TDS'` on payroll lines, lacks status/maker-checker on `verifySection177Return`.
+  - `matchingService.ts:1596-1612`: `rejectBankGlRequest` orphans `SUBMITTED` journals forever.
+  - `statements.ts:1103-1178`: `equitySlice` drops period profit to `0` after FY closing entries and misattributes it to `Owner transactions`.
 
-| ID | Round 3 Claim | Disposition | Code-Verified Evidence (`file:line`) |
-| :--- | :--- | :--- | :--- |
-| **R3-01** | 100× Poisha-as-Taka unit boundary error across 6 services calling `ledgerService` | **`CONFIRMED` (P0)** | `money.ts:10-20` + `ledgerService.ts:647-648`; callers: `payrollService.ts:1029-1088`, `transferService.ts:209, 293, 300`, `feeService.ts:555, 615, 621`, `matchingService.ts:1063, 1169-1219`, `pettyCashService.ts:201, 250, 256, 325, 385, 391, 490, 520, 526`, `pdcService.ts:229, 276, 283, 291, 300, 457, 464, 471, 478`. |
-| **R3-02** | `postPayrollRun` posts unapproved `DRAFT` runs and `approvePayrollRun` lacks maker-checker | **`CONFIRMED` (P0)** | `server/src/payroll/payrollService.ts:893-907` and `:943-945`. |
-| **R3-03** | `disbursePayrollRun` marks run `DISBURSED` with fake `MFS-BULK-...` reference without debiting `2110` or crediting a bank account | **`CONFIRMED` (P0)** | `server/src/payroll/payrollService.ts:1150-1248`. |
-| **R3-04** | `closeFiscalYear` uses `sourceModule: 'CLOSING'`, rejected by `JOURNAL_SOURCE_MODULES` | **`CONFIRMED` (P0)** | `server/src/close/closeService.ts:1357` vs `server/src/ledger/constants.ts:14-33` and `ledgerService.ts:622-625`. |
-| **R3-05** | `reconcilePgwBatch` self-signs synthetic MFS webhook payloads and marks `signature_verified = true` | **`CONFIRMED` (P0)** | `server/src/banking/mfsWebhookService.ts:106-119, 381, 760, 808-826`. |
-| **R3-06** | `generateNineTabAuditPackBuffer` fabricates financial statements, TIN, and hash-chain verification | **`CONFIRMED` (P0)** | `server/src/reports/export.ts:872-1777`. |
-| **R3-07** | `payroll_runs.created_by` and `approved_by` are `TEXT` instead of `UUID REFERENCES users(id)` | **`CONFIRMED` (P2)** | `server/migrations/0015_payroll_labour_act.up.sql:69-70` (`created_by TEXT`, `approved_by TEXT`). |
-| **R3-08** | `createPayrollRun` (`payrollService.ts:682-685, 733`) hardcodes flat 10% AIT and `cash_employee_count = 0` | **`CONFIRMED` (P1)** | `server/src/payroll/payrollService.ts:682-685, 733`. |
-| **R3-09** | `0019_ledger_hash_chain.up.sql` trigger references non-existent `NEW.total_debit_poisha` and `NEW.total_credit_poisha` on `journals` | **`CONFIRMED` (P0)** | `server/migrations/0019_ledger_hash_chain.up.sql:33-34` vs `0004_ledger.up.sql:9-104`. |
-| **R3-10** | `getVatReturnDraft` queries non-existent `tax_amount_poisha`, `issue_date`, `CUSTOMER_66`, and `RECEIVED` on `treasury_certificates` | **`CONFIRMED` (P0)** | `server/src/reports/registers.ts:570-578` vs `0020_mushak_6_6_decoupling.up.sql:1-52`. |
-| **R3-11** | `verifyJournalHashChain` queries non-existent columns on `journals`, catches `42703` as `{ valid: true }`, and skips null `entry_hash` | **`CONFIRMED` (P0)** | `server/src/ledger/ledgerService.ts:2162-2178, 2210-2219`. |
-| **R3-12** | `buildCloseChecks` skips `VAT_INPUT_GL_PROOF` whenever `outputActivity` is non-zero | **`CONFIRMED` (P1)** | `server/src/close/closeService.ts:411-413`. |
-| **R3-13** | Registers (`getSalesVatRegister`, `getPurchaseVatRegister`, `withholdingTotals`) filter mutable current `status` instead of as-of period end | **`CONFIRMED` (P1)** | `server/src/reports/registers.ts:86, 115, 181, 425`. |
-| **R3-14** | Section 177 (`generate`, `verify`, `submit`) and Mushak 6.5 (`POST /mushak-6-5`) routes only require `VIEW_REPORTS` | **`CONFIRMED` (P1)** | `server/src/routes/reports.ts:579-627, 671-685`. |
-| **R3-15** | `generateSection177Return` runs `DELETE` + `INSERT` without a transaction; `createMushak65Transfer` commits stock movement before inserting transfer row | **`CONFIRMED` (P1)** | `server/src/reports/withholdingService.ts:240-502` and `server/src/reports/registers.ts:1518-1550`. |
-| **R3-16** | `submitSection177Return` fabricates `ACK-177-...` acknowledgement and overwrites `verified_by` | **`CONFIRMED` (P1)** | `server/src/reports/withholdingService.ts:725-740`. |
-| **R3-17** | Invitation creation/resend rate limits (`organisations.ts:142, 188`) are keyed only by `actorUserId`, and `acceptInvitation` does not clear rate-limit counters | **`CONFIRMED` (P2)** | `server/src/routes/organisations.ts:142, 188` and `server/src/routes/auth.ts:247-284`. |
-| **R3-18** | `updateMembership` (`memberService.ts:68-73`) revokes all sessions of the target user across **all** organisations when their role changes in one organisation | **`CONFIRMED` (P2)** | `server/src/auth/memberService.ts:68-73` (`WHERE user_id = $1 AND revoked_at IS NULL`). |
-| **R3-19** | `acceptInvitation` (`invitationService.ts:551-559`) resets `company_memberships.role_override = NULL` on conflict | **`CONFIRMED` (P2)** | `server/src/auth/invitationService.ts:555-556` (`ON CONFLICT (membership_id, company_id) DO UPDATE SET status = 'ACTIVE', role_override = NULL`). |
-| **R3-20** | `resetDevelopmentDatabase` (`migrations/runner.ts:293-314`) drops `public` schema before acquiring `withMigrationLock` | **`CONFIRMED` (P3)** | `server/src/migrations/runner.ts:304-310` runs `DROP SCHEMA IF EXISTS public CASCADE` outside `withMigrationLock` (`:125-138`). |
-
----
-
-# 6. Master Finding Register — Confirmed Current Issues
-
-### Severity Taxonomy
-- **P0 (Critical / Release Blocker):** Corrupts financial books, breaks core runtime workflows with unhandled SQL/application exceptions, fabricates statutory/audit evidence, or allows unauthorized GL/payroll mutation.
-- **P1 (High):** Causes subledger-to-GL reconciliation drift, skips statutory period-close checks, executes multi-step writes without transactions, or violates RBAC/maker-checker on secondary workflows.
-- **P2 (Medium):** Concurrency race conditions on document numbering or credit limits, IEEE-754 float math on statutory accruals, proxy IP rate-limit sharing, or missing tax-schedule edge rules.
-- **P3 (Low):** Minor schema typing inconsistencies, dev-tooling lock ordering, or non-critical UX/documentation polish.
-
-| Master ID | Source ID(s) | Severity | Category | File & Line Citations | Root Cause & Concrete Failure Scenario |
-| :--- | :--- | :---: | :--- | :--- | :--- |
-| **UHR-01** | `R3-09`, `F-10` | **P0** | Database Trigger / Ledger Posting | `server/migrations/0019_ledger_hash_chain.up.sql:17-40`; `0004_ledger.up.sql:9-104`; `server/src/ledger/ledgerService.ts:917, 1003, 1207, 1525` | `compute_journal_entry_hash()` (`BEFORE UPDATE ON journals`) concatenates `NEW.total_debit_poisha::text` (`:33`) and `NEW.total_credit_poisha::text` (`:34`). `journals` has no `total_debit_poisha` or `total_credit_poisha` columns (line totals live on `journal_lines`). Any attempt to post or reverse a journal triggers PostgreSQL error `42703: record "new" has no field "total_debit_poisha"`. |
-| **UHR-02** | `R3-11`, `F-10` | **P0** | Ledger Hash-Chain Verification | `server/src/ledger/ledgerService.ts:2162-2178, 2210-2219` | `verifyJournalHashChain` selects `total_debit_poisha, total_credit_poisha` from `journals` (`:2164`), catches `err.code === '42703'` (`:2211`), and returns `{ valid: true, checkedCount: 0, headHash: GENESIS }`. Even if the SELECT were fixed, `:2178` (`if (!row.entry_hash) continue;`) silently skips unhashed rows. |
-| **UHR-03** | `R3-01`, `F-12` | **P0** | Monetary Unit Boundary (100× Inflation) | `server/src/company/money.ts:10-20`; `server/src/ledger/ledgerService.ts:647-648`; `payrollService.ts:1029-1088`; `transferService.ts:209, 293, 300`; `feeService.ts:555, 615, 621`; `matchingService.ts:1063, 1169-1219`; `pettyCashService.ts:201, 250, 256, 325, 385, 391, 490, 520, 526`; `pdcService.ts:229, 276, 283, 291, 300, 457, 464, 471, 478` | `JournalLineInput.debit` and `.credit` are BDT strings parsed via `parseBdtToPoisha`, which multiplies integer strings by `100n`. Six services pass poisha `bigint.toString()` directly instead of `formatPoishaAsBdt(poisha)`. A 10,000.00 BDT (`1000000` poisha) transfer, fee, payroll run, petty cash voucher, or PDC cheque posts to the GL as **1,000,000.00 BDT (`100000000` poisha)**. |
-| **UHR-04** | `R3-10` | **P0** | VAT Return Draft & Period Close | `server/src/reports/registers.ts:570-578`; `server/src/close/closeService.ts:394`; `0020_mushak_6_6_decoupling.up.sql:1-52` | `getVatReturnDraft` queries `SUM(tax_amount_poisha)` and `issue_date` with `direction = 'CUSTOMER_66' AND status = 'RECEIVED'` on `treasury_certificates`. Actual columns/enums are `amount_poisha`, `certificate_date`, `direction IN ('ISSUED','RECEIVED')`, and `status IN ('RECORDED','REVERSED')`. Throws PostgreSQL `42703` on every call. |
-| **UHR-05** | `R3-04` | **P0** | Fiscal-Year Close | `server/src/close/closeService.ts:1353-1368`; `server/src/ledger/constants.ts:14-33`; `server/src/ledger/ledgerService.ts:622-625` | `closeFiscalYear` passes `sourceModule: 'CLOSING'` to `postSystemJournalWithinTransaction`, which validates against `JOURNAL_SOURCE_MODULES` (`constants.ts:14-33`). `'CLOSING'` is missing from `JOURNAL_SOURCE_MODULES`, throwing `400 JOURNAL_SOURCE_INVALID`. |
-| **UHR-06** | `F-01`, `R3-06`, `N-11`, `N-13` | **P0** | Statutory Nine-Tab Audit Pack | `server/src/reports/export.ts:872-1777`; `server/src/routes/reports.ts:516-526` | Hardcodes fallback TIN `'130958472638'` (`:885`), swallows report errors (`:929-935`), injects multi-crore fake numbers into P&L/BS/CF/Fixed Assets/VDS/Mushak 4.3/GL tabs when empty, hardcodes `'VALID (0 Gaps, Unaltered)'` (`:1009`) and `'VERIFIED'` (`:1749`), dumps unscoped `journal_lines` (`LIMIT 2000`), and skips route validation/audit logging. |
-| **UHR-07** | **NEW-02** | **P0** | Statement Drill-Down Hash Fabrication | `server/src/reports/withholdingService.ts:1037-1056, 1167` | `getStatementDrillDown` does **not** select `journals.entry_hash` or `prev_hash`. Instead, `:1037-1056` computes a fresh SHA-256 over `${r.journal_id}:${r.journal_number}:${postDateStr}:${r.line_id}` at read time and returns `verifiedChain: true` (`:1056`) and `tamperEvidentChainVerified: true` (`:1167`), misrepresenting an on-the-fly string hash as a verified database hash chain. |
-| **UHR-08** | `R3-05`, **NEW-01** | **P0** | MFS Webhook Forgery & Invalid Actor UUID | `server/src/banking/mfsWebhookService.ts:106-119, 381, 538-550, 760, 808-826` | (1) `reconcilePgwBatch` signs its own payload using caller-supplied `input.secret` or global `process.env.MFS_WEBHOOK_SECRET` and marks `signature_verified = true`. (2) `resolveSystemActor` (`:538-550`) queries `SELECT membership_id AS user_id FROM company_memberships WHERE company_id = $1 LIMIT 1`—returning a `memberships.id` UUID instead of a `users.id` UUID—or falls back to `SELECT id FROM users LIMIT 1` across all tenants! Passing a `membership_id` as `actorUserId` into `postSystemJournalWithinTransaction` violates `journals.created_by REFERENCES users(id)` (`23503` FK error) or attributes journals to a random user from another tenant! |
-| **UHR-09** | `N-01`, `F-05`, `N-02`, `R3-02`, `R3-03`, `R3-08` | **P0** | Payroll RBAC, Maker-Checker, GL & Tax | `server/src/routes/payroll.ts:107-328`; `server/src/payroll/payrollService.ts:212-233, 682-685, 733, 893-907, 943-945, 1150-1248` | All 10 payroll routes lack `permission` and `requireVerifiedEmail`; `approvePayrollRun` allows self-approval; `postPayrollRun` posts `DRAFT` runs and uses wrong COA codes (`5110`, `2140`, `2150`); `disbursePayrollRun` marks runs `DISBURSED` without posting any bank/salary-payable journal; `createPayrollRun` uses flat 10% AIT. |
-| **UHR-10** | `F-02`, `F-03`, `N-08` | **P0** | Statutory Tax Policy Auto-Approval & Wrong Account Mapping | `server/src/company/onboardingService.ts:255-324`; `server/src/company/taxRateService.ts:264-380, 485-497, 685-697` | Both onboarding completion and one-click tax rate sync auto-approve `sales_tax_policy` and `purchase_tax_policy` without human reviewer credentials and map `reverseChargePayableAccountId` to `2150` (WPPF Payable) or `2120` (Output VAT). |
-| **UHR-11** | `R3-12` | **P1** | Period Close Input VAT Proof Skipped | `server/src/close/closeService.ts:411-413` | `const relevantChecks = vat.checks.filter((check) => outputActivity ? check.key === 'VAT_OUTPUT_GL_PROOF' : check.key === 'VAT_INPUT_GL_PROOF');` — Whenever a company has any output VAT activity (`outputActivity === true`), `VAT_INPUT_GL_PROOF` is completely discarded during period close. |
-| **UHR-12** | `N-04` | **P1** | WPPF Accrual Credits & Debits Same Account (`2150`) | `server/src/close/closeService.ts:1272-1345`; `server/src/payroll/payrollService.ts:1264-1275` | `postWppfAccrual` (`closeService.ts:1295`) resolves `expAccId = accMap.get('5150') ?? accMap.get('6150') ?? wppfPayableId`. Because standard COA has neither `5150` nor `6150`, `expAccId` equals `wppfPayableId` (`2150`), posting `DR 2150 / CR 2150` for the same amount (`:1308-1318`)—producing zero net balance change and zero P&L expense! |
-| **UHR-13** | `N-06` | **P1** | Purchase 3-Way Match Bypassed & Untenanted GRN PO Update | `server/src/purchases/purchaseService.ts:2433-2806, 3357-3436` | `postPurchaseDocument` never validates `po_id` / `grn_id` variances or updates `purchase_order_lines.quantity_billed`. `createGoodsReceivedNote` (`:3417-3422`) updates `purchase_order_lines.quantity_received` by `id = $1` without filtering by `po_id` or `company_id`. |
-| **UHR-14** | `N-07`, **NEW-03** | **P1** | Supplier Advance TDS & Open-AP View Drift | `server/src/purchases/supplierAdvanceService.ts:381-401, 533-546`; `0007_purchases_payables.up.sql:492-512` | (1) `createSupplierAdvance` (`:385`) looks up TDS Payable with `code IN ('2130', '2120')` (falling back to `2120` Output VAT!) and credits TDS without inserting into `purchase_withholding_liabilities`. (2) `purchase_ap_open_items` view only subtracts `purchase_payment_allocations`, ignoring `supplier_advance_allocations`. |
-| **UHR-15** | `R3-13` | **P1** | Temporal As-Of Leakage in Registers & Withholding | `server/src/reports/registers.ts:86, 115, 181, 425` | `getSalesVatRegister`, `getPurchaseVatRegister`, and `withholdingTotals` filter on current mutable `status` (`d.status = 'POSTED'` or `status <> 'REVERSED' AND reversed_at IS NULL`) instead of checking whether a reversal occurred after the report's `to` date. |
-| **UHR-16** | `R3-14`, `R3-15`, `R3-16` | **P1** | Section 177 & Mushak 6.5 Route Permissions, Tx & Fake Ack | `server/src/routes/reports.ts:579-627, 671-685`; `server/src/reports/withholdingService.ts:240-502, 725-740`; `server/src/reports/registers.ts:1518-1550` | Mutating endpoints require only `VIEW_REPORTS` (`AUDITOR` can execute); `generateSection177Return` deletes and inserts outside `withTransaction`; `submitSection177Return` fabricates `ACK-177-...` and overwrites `verified_by`; `createMushak65Transfer` commits stock movement before inserting into `inventory_branch_transfers`. |
-| **UHR-17** | `F-07`, `N-12` | **P1** | Cash Flow Indirect Method Swallows P&L Error & Plugs `WC_ADJ` | `server/src/reports/statements.ts:952-963, 1035-1052` | Swallows `getProfitAndLossReport` exceptions (`pnlProfitBeforeTax = 0n`), leaves `indirectMethod.adjustments` empty, and plugs `cashGeneratedFromOps - pnlProfitBeforeTax` into `WC_ADJ`. |
-| **UHR-18** | `N-09` | **P1** | Abnormal Wastage VAT Clawback Not Posted to GL or Mushak 9.1 | `server/src/inventory/mushak43Service.ts:966-976, 1026-1048, 1162`; `registers.ts:440-820` | `executeProductionBatch` computes `totalVatClawbackPoisha` (Note 27) and saves it on `production_batches`, but neither posts a GL journal line (`CR 1140 Input VAT`) nor includes it in `getVatReturnDraft`. |
-| **UHR-19** | `F-03` | **P1** | Arbitrary GL Account Fallback on Customer Receipt / Advance Withholding | `server/src/sales/receivablesService.ts:305-333, 1978-2009` | `resolveWithholdingOffsetAccount` falls back to any active non-control `ASSET` or `LIABILITY` account when preferred AIT/VDS accounts are absent, and prefers `2130` (TDS Payable) for VDS (`:1998`). |
-| **UHR-20** | `N-03`, `N-14`, `N-15` | **P2** | Concurrency & Document Numbering Gaps | `salesService.ts:1704-1764, 2171-2191`; `receivablesService.ts:1961-1966`; `supplierAdvanceService.ts:346-352`; `mushak43Service.ts:428-434, 928-934`; `purchaseService.ts:3134, 3372` | `COUNT(*) + 1` numbering in Customer Advances, Supplier Advances, Mushak 4.3, and Payroll Runs; `Math.random()` numbering in POs and GRNs; unlocked customer row during credit-limit evaluation in `postSalesDocument`; `approveSalesDocument` allows approving non-posting quotations. |
-| **UHR-21** | `N-10`, `R3-17`, `R3-18`, `R3-19` | **P2** | Auth, Session, Invitation & Rate-Limit Edge Defects | `app.ts`; `routes/auth.ts`; `routes/organisations.ts:142, 188`; `memberService.ts:68-73`; `invitationService.ts:555-556` | Missing `trustProxy` configuration; invitation rate limit keyed only by `actorUserId`; `updateMembership` revokes user sessions across all organisations; `acceptInvitation` wipes `role_override` on existing `company_memberships`. |
-| **UHR-22** | `R3-07`, `R3-20` | **P3** | Schema & Dev Migration Runner Hygiene | `0015_payroll_labour_act.up.sql:69-70`; `server/src/migrations/runner.ts:293-314` | `payroll_runs.created_by` / `approved_by` typed as `TEXT` instead of `UUID REFERENCES users(id)`; `resetDevelopmentDatabase` drops `public` schema before acquiring `withMigrationLock`. |
+### 5.5 Frontend, API Contracts, UX & Design System (`audit-frontend-ux`)
+- **P0 (`FE-01`..`04`):** `src/payroll/api.ts` double-`JSON.stringify()` & nonexistent `/payroll/wppf`; `src/setup/api.ts:501` mapping Output VAT to `2110` Trade AP; `ReportsPage.tsx` vs `routes/reports.ts` 3-way Corporate Tax fracture.
+- **P1 (`FE-05`..`07`):** Hardcoded fake numbers in `ReportsPage.tsx:226-230` + client-side Mushak 6.2.1 (`:365-421`) & Corporate Tax (`:431-482`) fabrication, `Mushak43Page.tsx:206,610` sample SKU, `PayrollPage.tsx:103-105` hardcoded `12000000`/`850000`; float math in 7 pages violating `PRODUCT.md:29`; unwired PO/GRN/hash-verify/audit-pack client methods.
+- **P2 (`DESIGN-01`):** `tailwind.config.js:210-212` defines `ql`, `'ql-control'`, `'ql-modal'` — **`rounded-ql-card` is undefined**, causing 26 components (`DataTable`, `AppTopBar`, `AppToastStack`, `AuthLayout`, `RouteStates`, `SalesPage`, `Mushak43Page`, `TreasuryPage`, skeletons) to render `0px` sharp corners!
+- **UX & Monolith Inventory (Current Line Counts):**
+  - `ReportsPage.tsx` (`3,626` lines, **22 tabs**, `59.22 / 60.00 KB` gzip — only `0.78 KB` headroom!)
+  - `TreasuryPage.tsx` (`2,208` lines, 5 tabs), `PayrollPage.tsx` (`2,084` lines, 2 tabs), `PurchaseFormPanel.tsx` (`1,876` lines, 9-button `PURCHASE_TAX_SCENARIOS`), `Mushak43Page.tsx` (`1,688` lines), `InvoiceFormPanel.tsx` (`1,651` lines, 5-button `SALES_TAX_SCENARIOS`), `LineWorkbenchPanel.tsx` (`1,519` lines), `DashboardPage.tsx` (`1,415` lines + `1,122`-line `DashboardChartsAndRadar.tsx`), `ComplianceCalendarPage.tsx` (`1,125` lines), `BankingPage.tsx` (`503` lines, **9 tabs**), `SalesPage.tsx` (`630` lines, **8 tabs**, missing SO/Challan), `PurchasesPage.tsx` (`527` lines, **8 tabs**, missing PO/GRN).
+  - Existing assets to **preserve & leverage** (built in `b206b67..7559393`): `SpreadsheetGrid.tsx` (16 panels), `src/core/automation/entryAutomation.ts` (14 panels), `AccountCombobox`, `EntityCombobox`, `NbrTaxScheduleSection`, `ConfirmDialog`, `DataTable`, and `6.1 Terra` (`ql-*`) tokens.
+  - Smoke-test invariants to preserve: `tests/design-system-purity.test.ts` (0 `lv-*` or `LedgerVault`), `tests/banking-render-smoke.test.ts` (`ImportPanel`, `LineWorkbenchPanel`, `ReconciliationPanel`, `FeeRulesPanel`, `TransfersPanel`), `tests/reports-render-smoke.test.ts` (`'Reports, VAT registers and financial statements'` & `'Management accounts — unaudited'`).
 
 ---
 
-# 7. Newly Discovered Findings (Not Properly Captured Previously)
+# 6. Updated 15-Dimension Scorecard
 
-During this zero-trust review, five concrete code defects were uncovered that were either missed or understated in earlier rounds:
-
-1. **NEW-01 (`server/src/banking/mfsWebhookService.ts:538-550` — P0):** `resolveSystemActor` executes:
-   ```sql
-   SELECT membership_id AS user_id FROM company_memberships WHERE company_id = $1 AND status = 'ACTIVE' LIMIT 1
-   ```
-   In `0002_identity_sessions_invitations.up.sql` and `0003_company_setup.up.sql`, `company_memberships.membership_id` is a foreign key to `memberships(id)`, **not** `users(id)`. When `postMfsSettlementJournal` (`:556-625`) passes that `membership_id` as `actorUserId` into `postSystemJournalWithinTransaction`, `journals.created_by` (`REFERENCES users(id)`) either throws a `23503` foreign-key violation or—if the company has no `company_memberships` rows—falls back to `:546` (`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`), attributing the company's GL journal to whichever user was created first in the entire multi-tenant database!
-2. **NEW-02 (`server/src/reports/withholdingService.ts:1037-1056, 1167` — P0):** `getStatementDrillDown` (used to verify ledger integrity from financial statement lines) never reads `journals.entry_hash` or `journals.prev_hash`. Instead, it computes `createHash('sha256').update(`${r.journal_id}:${r.journal_number}:${postDateStr}:${r.line_id}`).digest('hex')` at query time and returns `verifiedChain: true` and `tamperEvidentChainVerified: true`.
-3. **NEW-03 (`server/src/purchases/supplierAdvanceService.ts:385` — P1):** When `tdsPoisha > 0n` and `tdsPayableAccountId` is not supplied by the caller, `createSupplierAdvance` runs:
-   ```sql
-   SELECT id FROM accounts WHERE company_id = $1 AND code IN ('2130', '2120') AND is_active = true ORDER BY code DESC LIMIT 1
-   ```
-   If `2130` (TDS Payable) is inactive or missing, it selects `2120` (**Output VAT Payable**) and credits supplier income tax withholding into Output VAT!
-4. **NEW-04 (`server/src/close/closeService.ts:1295, 1308-1318` — P1):** While Round 2 noted float math in `computeWppfAccrual`, inspecting `postWppfAccrual` in `closeService.ts:1295` revealed that `expAccId` looks up account codes `'5150'` or `'6150'`, neither of which exists in `defaultCoa.ts`, and falls back to `wppfPayableId` (`2150`). As a result, `postWppfAccrual` posts a journal that **debits `2150` and credits `2150` for the exact same amount**, leaving P&L expense untouched and net liability at zero.
-5. **NEW-05 (`server/src/purchases/purchaseService.ts:3416-3423` — P1):** In `createGoodsReceivedNote`, when `line.poLineId` is provided, the service executes:
-   ```sql
-   UPDATE purchase_order_lines SET quantity_received = quantity_received + $2::numeric WHERE id = $1
-   ```
-   without joining `purchase_orders` or checking `po_id = input.grn.poId` and `company_id = input.companyId`. A crafted `poLineId` UUID can mutate `quantity_received` on another purchase order or another tenant's purchase order line.
-
----
-
-# 8. False Positives, Outdated Claims, Fixed Items & Severity Corrections
-
-To maintain strict analytical honesty, the following historical claims were downgraded, marked fixed, or corrected based on current code evidence:
-
-1. **Round 1 `F-08` (Demo vs Production Shell Contagion) — `FIXED` / `OUTDATED`:**
-   - **Evidence:** `src/ErpShell.tsx:13-35` uses `React.lazy` to load `./shell/ProductionShell` by default and only loads `./demo/DemoShell` when `demoMode` (`VITE_DEMO_MODE === 'true'`) is active. Production components do not import synthetic demo stores.
-2. **Round 2 `N-03` (Sales Quotations / Proforma Invoices Posted Directly to GL) — `PARTIALLY FIXED` (Downgraded to P2):**
-   - **Evidence:** `postSalesDocument` (`server/src/sales/salesService.ts:2156-2162`) explicitly throws `409 SALES_QUOTATION_CONVERT_REQUIRED` if `row.doc_type === 'SALES_QUOTATION' || row.doc_type === 'PROFORMA_INVOICE'`. Only `approveSalesDocument` (`:1704-1764`) still lacks a guard preventing approval of non-posting quotations.
-3. **Round 2 `N-17` (`0014_withholding_returns_and_sequences.down.sql` Incomplete Rollback) — `FIXED` / `OUTDATED`:**
-   - **Evidence:** `server/migrations/0014_withholding_returns_and_sequences.down.sql:8-20` properly drops and recreates `number_sequences_doc_type_check`.
-
----
-
-# 9. Financial Integrity, Double-Entry & Monetary Unit Matrix
-
-### Complete Call-Site Audit of `postSystemJournalWithinTransaction` & `createSystemJournalDraftWithinTransaction`
-
-`validateJournalInput` (`server/src/ledger/ledgerService.ts:647-648`) calls `parseBdtToPoisha(line.debit)` and `parseBdtToPoisha(line.credit)`. Because `parseBdtToPoisha` (`server/src/company/money.ts:10-20`) interprets strings without decimals as whole BDT and multiplies by `100n`, every caller **must** pass `formatPoishaAsBdt(poisha)` (e.g., `"10000.00"`), **never** `poisha.toString()` (e.g., `"1000000"`).
-
-| Caller Service & Function | File & Lines | Value Passed to `debit` / `credit` | Unit Status | Financial Impact |
-| :--- | :--- | :--- | :---: | :--- |
-| `salesService.ts` (`buildJournalLines`) | `salesService.ts:1793, 1798` | `formatPoishaAsBdt(amount)` | **SAFE (1×)** | Correct poisha-to-BDT conversion. |
-| `receivablesService.ts` (`postSalesReceipt`, `createCustomerAdvance`, `allocateCustomerAdvanceToInvoice`) | `receivablesService.ts:751-803, 1971-2013, 2186-2195` | `formatPoishaAsBdt(...)` | **SAFE (1×)** | Correct poisha-to-BDT conversion. |
-| `purchaseService.ts` (`buildJournalLines`) | `purchaseService.ts:2214, 2226` | `formatPoishaAsBdt(amount)` | **SAFE (1×)** | Correct poisha-to-BDT conversion. |
-| `payablesService.ts` (`postPurchasePayment`) | `payablesService.ts` | `formatPoishaAsBdt(...)` | **SAFE (1×)** | Correct poisha-to-BDT conversion. |
-| `supplierAdvanceService.ts` (`createSupplierAdvance`, `applySupplierAdvanceToBill`) | `supplierAdvanceService.ts:365, 373, 396, 579` | `formatPoishaAsBdt(...)` | **SAFE (1×)** | Correct poisha-to-BDT conversion. |
-| `mfsWebhookService.ts` (`postMfsSettlementJournal`) | `mfsWebhookService.ts:583, 592, 601` | `formatPoishaAsBdt(...)` | **SAFE (1×)** | Correct unit conversion (but fails actor FK via **NEW-01**). |
-| `mushak43Service.ts` (`executeProductionBatch`) | `mushak43Service.ts:1029, 1036, 1045` | `formatPoishaAsBdt(...)` | **SAFE (1×)** | Correct poisha-to-BDT conversion. |
-| `closeService.ts` (`postDepreciationRun`, `executeRecurringTemplate`, `postAccrualReversal`, `postWppfAccrual`, `closeFiscalYear`) | `closeService.ts:1310, 1316, 1331, 1338, 1349, 1383` | `formatPoishaAsBdt(...)` | **SAFE (1×)** | Correct unit conversion (but `closeFiscalYear` fails `R3-04` and `postWppfAccrual` fails `N-04`). |
-| **`payrollService.ts` (`postPayrollRun`)** | `payrollService.ts:1029-1088` | `grossPoisha.toString()`, `netPayablePoisha.toString()`, etc. | **BROKEN (100×)** | **Inflates all payroll GL postings by 100×.** |
-| **`transferService.ts` (`createBankTransfer`)** | `transferService.ts:209, 293, 300` | `amountPoisha.toString()` | **BROKEN (100×)** | **Inflates all inter-bank/MFS transfers by 100×.** |
-| **`feeService.ts` (`postBankFee`)** | `feeService.ts:555, 615, 621` | `baseAmountPoisha.toString()`, `vatAmountPoisha.toString()`, `amountPoisha.toString()` | **BROKEN (100×)** | **Inflates all bank fee & interest journals by 100×.** |
-| **`matchingService.ts` (`createBankGlRequest`)** | `matchingService.ts:1063, 1169-1219` | `absAmount.toString()`, `baseAmountPoisha.toString()`, `vatAmountPoisha.toString()` | **BROKEN (100×)** | **Inflates all bank reconciliation GL draft requests by 100×.** |
-| **`pettyCashService.ts` (`createPettyCashFund`, `postPettyCashVoucher`, `replenishPettyCashFund`)** | `pettyCashService.ts:201, 250, 256, 325, 385, 391, 490, 520, 526` | `imprestLimitPoisha.toString()`, `netExpensePoisha.toString()`, `vatAmountPoisha.toString()`, `grossAmountPoisha.toString()`, `replenishPoisha.toString()` | **BROKEN (100×)** | **Inflates all petty cash establishment, expense, and replenishment journals by 100×.** |
-| **`pdcService.ts` (`registerPdcCheque`, `clearPdcCheque`)** | `pdcService.ts:229, 276, 283, 291, 300, 457, 464, 471, 478` | `amountPoisha.toString()` | **BROKEN (100×)** | **Inflates all PDC registration and clearing journals by 100×.** |
-
----
-
-# 10. Database Schema, Migrations, Triggers, Views & Concurrency Audit
-
-1. **Broken Trigger `journals_compute_hash_trigger` (`0019_ledger_hash_chain.up.sql:17-48`):**
-   - Fires `BEFORE UPDATE ON journals` when `NEW.status IN ('POSTED', 'REVERSED') AND (OLD.status IS DISTINCT FROM NEW.status)`.
-   - Lines 33–34 reference `COALESCE(NEW.total_debit_poisha::text, '0')` and `COALESCE(NEW.total_credit_poisha::text, '0')`.
-   - `journals` (`0004_ledger.up.sql:9-104`) has no such columns. Every journal status transition to `'POSTED'` or `'REVERSED'` aborts the transaction.
-2. **Stale View `purchase_ap_open_items` (`0007_purchases_payables.up.sql:492-512`):**
-   - Computes `outstanding_poisha` as `d.gross_poisha - COALESCE(a.allocated_poisha, 0)` where `a` sums only `purchase_payment_allocations`.
-   - Migration `0026_recurring_accruals_advances_stockcount.up.sql` added `supplier_advance_allocations` (`:78-96`) and updated `sales_ar_open_items` (`:130-166`) to subtract `customer_advance_allocations`, **but forgot to update `purchase_ap_open_items`**.
-   - Furthermore, `purchase_ap_open_items` does not filter `d.doc_type IN ('PURCHASE_BILL', 'EXPENSE_VOUCHER', 'IMPORT_BOE')` or subtract posted `DEBIT_NOTE` documents (`0021`/`0023`), causing posted `DEBIT_NOTE` rows to appear as positive open bills in `purchase_ap_open_items`!
-3. **Missing Foreign Keys & Weak Types in `0015_payroll_labour_act.up.sql`:**
-   - `payroll_runs.created_by` and `approved_by` (`:69-70`) are `TEXT` with no `REFERENCES users(id)`.
-4. **Non-Transactional Multi-Statement Writes:**
-   - `generateSection177Return` (`withholdingService.ts:240-502`) runs `DELETE FROM withholding_tax_returns`, `INSERT INTO withholding_tax_returns`, and `INSERT INTO withholding_return_lines` directly on the pool without `withTransaction`.
-   - `createMushak65Transfer` (`registers.ts:1472-1595`) commits `executeStockCommand` (`:1518`) in its own transaction before inserting into `inventory_branch_transfers` (`:1550`).
-
----
-
-# 11. Bangladesh Tax, VAT, VDS/TDS, Treasury, Payroll & Statutory Audit
-
-1. **Mushak 9.1 VAT Return Draft (`registers.ts:440-820`):**
-   - Crashes at `:570-578` due to querying non-existent `tax_amount_poisha` and `issue_date` on `treasury_certificates` (`R3-10`).
-   - Does not include abnormal wastage input VAT clawback (`production_batches.vat_rebate_clawback_poisha`) in Part 5 Note 27 (`N-09`).
-2. **Mushak 6.6 Customer VDS Certificates (`0020_mushak_6_6_decoupling.up.sql` & `treasuryService.ts` vs `registers.ts`):**
-   - Migration `0020` migrated `treasury_certificates` to `direction IN ('ISSUED', 'RECEIVED')`, `status IN ('RECORDED', 'REVERSED')`, `amount_poisha`, and `certificate_date`, but `registers.ts:570-578` was left on the pre-0020 schema vocabulary.
-3. **Section 177 Withholding Return (`withholdingService.ts:153-760`):**
-   - `submitSection177Return` (`:725-740`) fabricates `ackNumber = ACK-177-${current.taxPeriod}-${randomUUID().slice(0, 8).toUpperCase()}` and overwrites `verified_by = $3` with the submitting user's ID.
-4. **Income Tax Act 2023 Payroll AIT (`payrollService.ts:682-685`):**
-   - Ignores `tax_slabs_2024` (`0022_tax_psr_and_slabs.up.sql`) and applies a flat 10% deduction on monthly gross pay above 37,500 BDT.
-5. **Bangladesh Labour Act 2006 Section 234 WPPF (`payrollService.ts:1264-1275` & `closeService.ts:1272-1345`):**
-   - Uses IEEE-754 `Number` arithmetic (`Math.round(Number(netProfitPoisha) * 0.05)`) and posts `DR 2150 / CR 2150` when account `5150`/`6150` is absent.
-
----
-
-# 12. Security, Auth, RBAC, Tenant Isolation & Maker-Checker Audit
-
-1. **Unprotected Payroll Routes (`server/src/routes/payroll.ts:107-328`):**
-   - All 10 routes declare `{ config: { auth: { mode: 'company' } } }` without a `permission` property or `requireVerifiedEmail` check. An `AUDITOR` (read-only role) or unverified `OPERATOR` can create employees, generate/approve/post/disburse payroll runs, and record employee loans.
-2. **Report Mutation Routes Permitted to Read-Only `AUDITOR` (`server/src/routes/reports.ts:579-627, 671-685`):**
-   - `POST /companies/:companyId/reports/withholding/section177/generate`, `verify`, `submit`, and `POST /companies/:companyId/reports/mushak-6-5` only check `permission: 'VIEW_REPORTS'`, which `AUDITOR` holds (`permissions.ts:64`).
-3. **Cross-Tenant / Invalid Actor Resolution in MFS Webhooks (`mfsWebhookService.ts:538-550`):**
-   - `resolveSystemActor` selects `membership_id` (not `user_id`) from `company_memberships`, or falls back to `SELECT id FROM users ORDER BY created_at ASC LIMIT 1` across the entire database.
-4. **Cross-Tenant / Unscoped `purchase_order_lines` Update in GRN (`purchaseService.ts:3416-3423`):**
-   - `UPDATE purchase_order_lines SET quantity_received = quantity_received + $2::numeric WHERE id = $1` lacks a `company_id` / `po_id` predicate.
-5. **Broken Maker-Checker Controls:**
-   - **Payroll:** `approvePayrollRun` (`payrollService.ts:893-907`) has no `created_by !== userId` check, and `postPayrollRun` (`:943-945`) allows posting `DRAFT` runs directly.
-   - **Tax Policy:** `completeOnboarding` (`onboardingService.ts:255-324`) and `activateTaxPoliciesWithinTransaction` (`taxRateService.ts:264-380`) auto-approve `sales_tax_policy` and `purchase_tax_policy`.
-   - **Section 177 Return:** `submitSection177Return` (`withholdingService.ts:725-740`) allows submitting a `DRAFT` return without prior verification and overwrites `verified_by`.
-
----
-
-# 13. API Contract, Route Inventory & Validation Audit
-
-1. **Startup Route Auth Enforcement (`server/src/auth/context.ts:81-93`):**
-   - `validateAuthRouteOptions` ensures every registered route declares `config.auth`.
-2. **Route-Level Validation & Permission Gaps:**
-   - `GET /companies/:companyId/reports/audit-pack-9tab.xlsx` (`routes/reports.ts:516-526`): Bypasses `parseInput` (no UUID check on `companyId` or `fiscalYearId`), skips `assertExportable`, and writes no audit event.
-   - `POST /companies/:companyId/reports/withholding/section177/*` & `POST /companies/:companyId/reports/mushak-6-5` (`routes/reports.ts:579-627, 671-685`): Guarded only by `VIEW_REPORTS`.
-   - `/companies/:companyId/payroll/*` (`routes/payroll.ts:107-328`): Missing `permission` and `requireVerifiedEmail()` on all mutating endpoints.
-   - `POST /companies/:companyId/purchases/advances` & `apply` (`routes/purchases.ts:730, 751`): Falls back to `SUPP-ADV-${companyId}-${Date.now()}` if `Idempotency-Key` header is omitted, defeating retry idempotency.
-
----
-
-# 14. Frontend, UX, Accessibility, Localization & Design-System Audit
-
-1. **Strengths Verified in Code:**
-   - Bilingual `en-BD` / `bn-BD` support with local self-hosted fonts (`Inter` and `Noto Sans Bengali` in `/public/fonts/`) and Bengali numeral formatting (`src/core/money.ts`, `src/core/i18n.ts`).
-   - Reduced-motion accessibility respected via `<MotionConfig reducedMotion="user">` in `src/ErpShell.tsx:30` and `src/App.tsx`.
-   - Clean quiet-luxury design token system in `src/index.css` (`ql-card`, `ql-btn`, `ql-badge`).
-2. **Frontend-to-Backend Truthfulness Gaps:**
-   - `src/components/tax/NbrTaxScheduleSection.tsx:159` encourages users to *"Import the latest NBR VAT, VDS, and Income Tax Act 2023 TDS rates in one click—no manual entry or form gates required. Statutory GL accounts are linked automatically."* In the backend (`taxRateService.ts:264-380`), this one-click action silently auto-approves statutory tax policies under a synthetic reviewer name and maps Reverse-Charge VAT to `2150` (WPPF Payable).
-
----
-
-# 15. Demo, Marketing, Seed Data & Synthetic-Book Separation Audit
-
-1. **Frontend Separation (`src/ErpShell.tsx:13-35`):**
-   - **PASS:** `ProductionShell` and `DemoShell` are cleanly separated into lazy-loaded chunks; `ProductionShell` never imports `src/demo/**`.
-2. **Backend Contamination (`server/src/reports/export.ts:872-1777`):**
-   - **CRITICAL FAIL (`P0`):** Production backend `generateNineTabAuditPackBuffer` contains hardcoded synthetic demo company fallback data (`companyTin = '130958472638'`, `'Fintuity Enterprise Ltd.'`, multi-crore fake P&L/BS/CF figures, fake fixed assets `'Industrial Generator 500kVA'`, fake suppliers `' Grameenphone Ltd'`, fake Mushak 4.3 BOM `'FG-1001 · Industrial Transformer 100kVA'`, and fake GL lines `'Opening Equity Injection'`) that are written directly into exported `.xlsx` workbooks whenever a real company has empty tables or a sub-query throws!
-
----
-
-# 16. Testing, Self-Check, Smoke, Gate & CI Truthfulness Audit
-
-1. **Static & Build Gates (`package.json`):**
-   - `npm run check:secrets`, `npm run typecheck`, and `npm run lint` all pass (`0` errors).
-2. **Why Static Gates Missed the P0 Blockers:**
-   - **SQL/PLpgSQL Blind Spot:** `tsc` and `eslint` do not validate column names inside raw SQL template strings (`ledgerService.ts:2164`, `registers.ts:570-578`) or PL/pgSQL trigger bodies (`0019_ledger_hash_chain.up.sql:33-34`).
-   - **Swallowed Exceptions:** `verifyJournalHashChain` (`ledgerService.ts:2211`) catches SQLSTATE `'42703'` and returns `{ valid: true }`; `generateNineTabAuditPackBuffer` (`export.ts:929-935`) wraps every report call in `try { ... } catch {}` and substitutes synthetic data; `getCashFlowStatement` (`statements.ts:961`) wraps `getProfitAndLossReport` in `try { ... } catch {}`.
-   - **Stringly-Typed Money Boundary:** Because `JournalLineInput.debit` and `.credit` are typed as plain `string`, passing `poisha.toString()` instead of `formatPoishaAsBdt(poisha)` compiles without any TypeScript error while multiplying amounts by `100×` at runtime.
-
----
-
-# 17. Performance, Scalability, Observability & Operations Audit
-
-1. **N+1 Query Patterns:**
-   - `listPurchaseOrders` (`purchaseService.ts:3252-3276`) and `listGoodsReceivedNotes` (`:3481-3499`) execute a separate `SELECT ... FROM purchase_order_lines` / `goods_received_note_lines` query inside a `for (const row of orders.rows)` loop instead of batch-loading with `WHERE po_id = ANY($1::uuid[])` (unlike `listMushak43Declarations` in `mushak43Service.ts:613-621`, which properly uses `ANY($2::uuid[])`).
-2. **Unbounded / Unscoped Queries:**
-   - `generateNineTabAuditPackBuffer` (`export.ts:1720-1734`) queries `journal_lines` across all fiscal years up to `LIMIT 2000`.
-3. **Observability & Error Swallowing:**
-   - Silent `catch {}` blocks in `export.ts:929-935, 1445, 1529, 1618, 1697, 1735`, `statements.ts:961`, and `ledgerService.ts:2210` hide database schema bugs from application logs and monitoring.
-
----
-
-# 18. Dependencies, Build Pipeline, Docker & Supply-Chain Audit
-
-1. **Dependencies (`/package.json` & `/server/package.json`):**
-   - Clean, minimal dependency footprint: Fastify 5, `pg`, `zod`, `exceljs`, `pdfkit`, `pino` on the backend; React 18, `lucide-react`, `framer-motion`, Tailwind CSS on the frontend.
-2. **Secret Hygiene:**
-   - `scripts/check-secrets.mjs` verified `0` hardcoded secrets in tracked source files. (Note: `mfsWebhookService.ts:114` uses `process.env.MFS_WEBHOOK_SECRET` as a global fallback across tenants, which is a multi-tenant isolation flaw rather than a committed secret.)
-
----
-
-# 19. Documentation vs Implementation Drift Matrix
-
-| Documented Claim (`README.md`, `SPEC.md`, `WORKFLOW_BLUEPRINT.md`, `SECURITY_REVIEW.md`) | Actual Implementation in Code | Drift Severity |
-| :--- | :--- | :---: |
-| **"Immutable SHA-256 hash-chained general ledger (`0019_ledger_hash_chain.up.sql`)"** | Trigger references non-existent `NEW.total_debit_poisha` / `NEW.total_credit_poisha` (`0019:33-34`), crashing every journal post/reversal; `verifyJournalHashChain` catches `42703` and returns `{ valid: true }` (`ledgerService.ts:2211`); drill-down (`withholdingService.ts:1037-1056`) fabricates SHA-256 hashes on the fly. | **P0** |
-| **"All monetary values are stored in integer poisha and converted deterministically at service boundaries"** | Six backend services pass poisha strings directly into `postSystemJournalWithinTransaction` / `createSystemJournalDraftWithinTransaction`, multiplying GL postings by **100×** (`R3-01`). | **P0** |
-| **"Statutory 9-Tab Audit Pack exports real, reconciled ledger and tax registers"** | `export.ts:872-1777` swallows errors, hardcodes TIN `130958472638`, injects multi-crore synthetic fallback rows, and hardcodes `'VALID (0 Gaps, Unaltered)'`. | **P0** |
-| **"Strict RBAC & Maker-Checker on high-risk financial and payroll operations"** | `/payroll/*` routes omit `permission` and `requireVerifiedEmail`; `approvePayrollRun` allows self-approval; `postPayrollRun` posts `DRAFT` runs; Section 177 and Mushak 6.5 mutation routes only require `VIEW_REPORTS`. | **P0** |
-| **"3-Way Match (PO -> GRN -> Purchase Bill) prevents unverified supplier billing"** | `postPurchaseDocument` (`purchaseService.ts:2433-2806`) never invokes 3-way match validation or updates `quantity_billed` on `purchase_order_lines`. | **P1** |
-
----
-
-# 20. Prioritized Remediation Roadmap & Verification Matrix
-
-### Phase 1: Stop-the-Bleeding P0 Ledger, Trigger, Monetary Boundary & Close Fixes (Immediate)
-1. **Fix `0019_ledger_hash_chain.up.sql` (via forward migration `0028_fix_journal_hash_chain.up.sql`) & `ledgerService.ts`:**
-   - Rewrite `compute_journal_entry_hash()` to compute `SUM(debit_poisha)` and `SUM(credit_poisha)` from `journal_lines WHERE company_id = NEW.company_id AND journal_id = NEW.id` instead of referencing non-existent `NEW.total_debit_poisha` / `NEW.total_credit_poisha`.
-   - Remove the `42703` catch-and-pass block in `verifyJournalHashChain` (`ledgerService.ts:2210-2219`), aggregate `journal_lines` in the verifier query, and fail verification (`valid: false`) if any posted/reversed journal has `entry_hash IS NULL`.
-2. **Fix the 6 Poisha-as-BDT Callers (`R3-01`):**
-   - Replace `.toString()` with `formatPoishaAsBdt(...)` in `payrollService.ts:1029-1088`, `transferService.ts:209, 293, 300`, `feeService.ts:555, 615, 621`, `matchingService.ts:1063, 1169-1219`, `pettyCashService.ts:201, 250, 256, 325, 385, 391, 490, 520, 526`, and `pdcService.ts:229, 276, 283, 291, 300, 457, 464, 471, 478`.
-3. **Fix `getVatReturnDraft` (`registers.ts:570-578`) & `buildCloseChecks` (`closeService.ts:411-413`):**
-   - Update the `treasury_certificates` query in `registers.ts:570-578` to use `SUM(amount_poisha)`, `certificate_date`, `direction = 'RECEIVED'`, and `status = 'RECORDED'`.
-   - Fix `closeService.ts:411-413` to include both `VAT_OUTPUT_GL_PROOF` (when `outputActivity`) and `VAT_INPUT_GL_PROOF` (when `inputActivity`).
-4. **Fix `JOURNAL_SOURCE_MODULES` (`ledger/constants.ts:14-33`):**
-   - Add `'CLOSING'`, `'CLOSE'`, and `'WPPF'` to `JOURNAL_SOURCE_MODULES` so `closeFiscalYear` (`closeService.ts:1357`) matches `0027_enterprise_workflows_completion.up.sql:99-105`.
-
-### Phase 2: Eliminate Synthetic Data Fabrication & MFS/Tax/Payroll P0 Security Flaws
-5. **Purge Synthetic Fallbacks from `export.ts` & `withholdingService.ts`:**
-   - Remove all synthetic fallback rows, hardcoded TIN `'130958472638'`, swallowed `catch {}` blocks, and hardcoded `'VALID'`/`'VERIFIED'` strings from `generateNineTabAuditPackBuffer` (`export.ts:872-1777`). Scope Tab 9 GL query to the fiscal year's date range. Validate params with `parseInput`, enforce `assertExportable`, and log `report.exported` in `routes/reports.ts:516-526`.
-   - In `withholdingService.ts:1037-1056, 1167`, query real `j.entry_hash` and `j.prev_hash` and call `verifyJournalHashChain` instead of fabricating SHA-256 strings at read time.
-6. **Harden MFS Webhooks (`mfsWebhookService.ts`):**
-   - Remove self-signing from `reconcilePgwBatch` (`:808-826`); require per-company webhook secrets; fix `resolveSystemActor` (`:538-550`) to join `memberships m ON m.id = cm.membership_id` and select `m.user_id` scoped strictly to `company_id = $1` (never `SELECT id FROM users LIMIT 1`).
-7. **Lock Down Payroll & Tax Policy Governance (`routes/payroll.ts`, `payrollService.ts`, `onboardingService.ts`, `taxRateService.ts`):**
-   - Add explicit `permission` (`MANAGE_MASTERS_AND_COA`, `CREATE_COMMERCIAL_DRAFT`, `APPROVE_HIGH_VALUE`, `POST_TO_GL`) and `requireVerifiedEmail` to all `/payroll/*` routes (`routes/payroll.ts:107-328`).
-   - Enforce maker-checker in `approvePayrollRun` (`created_by !== userId`), require `status === 'APPROVED'` in `postPayrollRun`, implement real bank/MFS GL journal posting (`DR 2110 / CR Bank`) in `disbursePayrollRun`, align payroll COA codes with `defaultCoa.ts` (`6010`, `2142`, `2155`), and compute AIT using `tax_slabs_2024`.
-   - Stop auto-approving `sales_tax_policy` and `purchase_tax_policy` in `onboardingService.ts` and `taxRateService.ts`; map Reverse-Charge VAT to a dedicated Reverse-Charge VAT Payable account (`2125`), never `2150` (WPPF Payable).
-
-### Phase 3: Subledger Reconciliation, Transactions, 3-Way Match & Auth Hardening (P1/P2)
-8. **Update `purchase_ap_open_items` View & Supplier Advances:**
-   - Subtract `supplier_advance_allocations` and posted `DEBIT_NOTE` documents in `purchase_ap_open_items`; insert `purchase_withholding_liabilities` on supplier advance TDS; remove `'2120'` fallback from `supplierAdvanceService.ts:385`.
-9. **Wrap Section 177 & Mushak 6.5 in Transactions and Require `POST_TO_GL`:**
-   - Require `POST_TO_GL` on Section 177 and Mushak 6.5 mutation routes (`routes/reports.ts:579-627, 671-685`); wrap `generateSection177Return` and `createMushak65Transfer` in single transactions; require real challan/acknowledgement input in `submitSection177Return`.
-10. **Enforce 3-Way Match on Purchase Bills & Scope GRN PO Line Updates:**
-    - Validate PO/GRN quantities and prices inside `postPurchaseDocument` when `po_id`/`grn_id` are present, and add `AND po_id = $3` tenant/PO scoping to `UPDATE purchase_order_lines` in `createGoodsReceivedNote` (`purchaseService.ts:3417-3422`).
-
----
-
-# 21. 15-Dimension Scorecard
-
-| # | Dimension | Weight | Score (0–10) | Weighted Score | Primary Evidence Driving Score |
+| # | Dimension | Weight | Score (0–10) | Weighted | Key Forensic Evidence |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| 1 | **Double-Entry & Monetary Precision** | 12% | **2.5 / 10** | 3.00 | `BIGINT` poisha design is sound, but 6 services pass poisha as BDT (`R3-01`, **100×** inflation) and WPPF debits/credits the same account (`N-04`). |
-| 2 | **Ledger Immutability & Tamper-Evident Chain** | 10% | **1.0 / 10** | 1.00 | `0019` trigger references non-existent columns (`R3-09`); verifier swallows `42703` as `valid: true` (`R3-11`); drill-down fabricates SHA-256 (`NEW-02`). |
-| 3 | **Database Schema, Views, Triggers & Migrations** | 8% | **4.5 / 10** | 3.60 | Strong constraints in `0001..0018`, but broken trigger in `0019`, stale `purchase_ap_open_items` view (`N-07`), and `TEXT` user IDs in `0015` (`R3-07`). |
-| 4 | **Bangladesh VAT, VDS/TDS, Treasury & NBR Compliance** | 10% | **3.0 / 10** | 3.00 | `getVatReturnDraft` crashes with `42703` (`R3-10`); Section 177 fakes ack numbers (`R3-16`); auto-approved tax policies map RC VAT to `2150` (`F-02`). |
-| 5 | **Commercial Workflows (Sales, AR, Purchases, AP)** | 8% | **5.5 / 10** | 4.40 | Invoice/Bill/Receipt/Payment core flows work (once `0019` trigger is fixed), but 3-way match is bypassed (`N-06`) and advance allocations drift (`N-07`). |
-| 6 | **Banking, MFS Webhooks, Petty Cash & PDC** | 7% | **2.0 / 10** | 1.40 | Transfers, fees, matching, petty cash, and PDC all suffer 100× inflation (`R3-01`); MFS batch self-signs webhooks (`R3-05`) and uses `membership_id` as `user_id` (`NEW-01`). |
-| 7 | **Payroll, WPPF & Bangladesh Labour Act 2006** | 6% | **2.0 / 10** | 1.20 | Zero route permissions (`N-01`), no maker-checker (`R3-02`), 100× GL inflation (`R3-01`), no disbursement journal (`R3-03`), flat 10% AIT (`R3-08`). |
-| 8 | **Inventory, Manufacturing (Mushak 4.3) & Fixed Assets** | 6% | **5.5 / 10** | 3.30 | Weighted-average costing and BOM batch execution work, but Note 27 VAT clawback is not posted to GL or Mushak 9.1 (`N-09`), and Mushak 6.5 is non-atomic (`R3-15`). |
-| 9 | **Period Close, Fiscal-Year Close & Accruals** | 6% | **2.5 / 10** | 1.50 | `buildCloseChecks` crashes via `getVatReturnDraft` (`R3-10`) and skips Input VAT proof (`R3-12`); `closeFiscalYear` throws `JOURNAL_SOURCE_INVALID` (`R3-04`). |
-| 10 | **Financial Statements, Registers & Statutory Exports** | 7% | **2.0 / 10** | 1.40 | 9-Tab Audit Pack fabricates multi-crore numbers & fake TIN (`F-01`); Cash Flow Indirect Method plugs `WC_ADJ` (`F-07`); registers leak post-period reversals (`R3-13`). |
-| 11 | **Authentication, RBAC, Tenant Isolation & Maker-Checker** | 7% | **5.0 / 10** | 3.50 | Strong session/CSRF/guard architecture (`context.ts`), undermined by `/payroll/*` (`N-01`), `/reports/*` (`R3-14`), GRN PO update (`NEW-05`), and MFS actor fallback (`NEW-01`). |
-| 12 | **Frontend Architecture, UX, Localization & Accessibility** | 4% | **8.5 / 10** | 3.40 | High-craft bilingual UI (`en-BD`/`bn-BD`), local fonts, reduced-motion support, and clean component structure. |
-| 13 | **Demo / Marketing Isolation vs Production Truth** | 3% | **6.0 / 10** | 1.80 | Frontend `ErpShell.tsx` cleanly isolates `DemoShell`, but backend `export.ts` embeds synthetic demo numbers in production audit pack exports (`F-01`). |
-| 14 | **Testing, Verification Gates & CI Truthfulness** | 3% | **5.0 / 10** | 1.50 | `tsc`, `eslint`, and `check:secrets` pass 100%, but lack of live-DB migration/posting execution in default gates hid `0019` trigger and `42703` query crashes. |
-| 15 | **Code Hygiene, Build Pipeline, Docker & Operations** | 3% | **7.5 / 10** | 2.25 | Clean TypeScript monorepo, zero secret leaks, deterministic migration checksums, minor N+1 and swallowed-error issues. |
-| **TOTAL** | **All 15 Dimensions** | **100%** | — | **41.85 / 100** | **Overall Verdict: `NO-GO`** |
-
----
-
-# 22. Final Sign-Off Checklist
-
-Before Fintuity Accounting Suite can transition from **`NO-GO`** to **`GO`**, every item below must be verified by automated integration tests running against a real PostgreSQL instance with all migrations applied:
-
-- [ ] **1. Journal Hash Trigger Fixed (`UHR-01` / `R3-09`):** `compute_journal_entry_hash()` computes debit/credit totals from `journal_lines`; posting and reversing journals succeed without `42703` errors.
-- [ ] **2. Hash-Chain Verifier Honest (`UHR-02` / `R3-11` / `NEW-02`):** `verifyJournalHashChain` no longer catches `42703` as `valid: true`, rejects `NULL` `entry_hash` rows, and `getStatementDrillDown` reads actual `journals.entry_hash`.
-- [ ] **3. Monetary Unit Boundary Unified (`UHR-03` / `R3-01`):** Payroll, Bank Transfers, Bank Fees, Bank Reconciliation GL Requests, Petty Cash, and PDC Cheques pass `formatPoishaAsBdt(poisha)` (1× face value) and are covered by unit-boundary assertion tests.
-- [ ] **4. VAT Return Draft & Period Close Fixed (`UHR-04` / `R3-10` / `R3-12`):** `getVatReturnDraft` queries `amount_poisha`, `certificate_date`, `direction = 'RECEIVED'`, and `status = 'RECORDED'` on `treasury_certificates`; `buildCloseChecks` enforces both `VAT_OUTPUT_GL_PROOF` and `VAT_INPUT_GL_PROOF`.
-- [ ] **5. Fiscal-Year Close Fixed (`UHR-05` / `R3-04`):** `'CLOSING'` is registered in `JOURNAL_SOURCE_MODULES` and `closeFiscalYear` posts closing entries end-to-end.
-- [ ] **6. Zero Synthetic Data in Production Exports (`UHR-06` / `F-01`):** `generateNineTabAuditPackBuffer` contains zero hardcoded TINs, zero synthetic fallback numbers, zero swallowed exceptions, and full fiscal-year scoping, with route-level Zod validation, `assertExportable`, and audit logging.
-- [ ] **7. MFS Webhook Security & Actor Resolution Fixed (`UHR-08` / `R3-05` / `NEW-01`):** `reconcilePgwBatch` does not self-sign webhooks; per-company webhook secrets are enforced; `resolveSystemActor` resolves a valid tenant `users.id` UUID.
-- [ ] **8. Payroll RBAC, Maker-Checker, COA & Disbursement Fixed (`UHR-09` / `N-01` / `R3-02` / `R3-03`):** All `/payroll/*` routes enforce permissions and email verification; self-approval and unapproved posting are blocked; `disbursePayrollRun` posts `DR 2110 / CR Bank`; AIT uses statutory slabs.
-- [ ] **9. Human Tax Policy Approval & Account Mapping Restored (`UHR-10` / `F-02`):** Onboarding and tax-pack sync leave tax policies in `PENDING_APPROVAL` (or require explicit qualified reviewer credentials) and map Reverse-Charge VAT to a dedicated liability account (`2125`), never `2150` (WPPF Payable).
-- [ ] **10. Subledger Views, 3-Way Match & Section 177 Hardened (`UHR-13` / `UHR-14` / `UHR-16`):** `purchase_ap_open_items` subtracts supplier advance allocations and debit notes; `postPurchaseDocument` enforces 3-way match; GRN scopes `purchase_order_lines` updates by company and PO; Section 177 and Mushak 6.5 require `POST_TO_GL` and execute atomically inside `withTransaction`.
+| 1 | Double-Entry & Monetary Precision | 12% | **2.0** | 2.40 | 6 services 100× inflation (`UHR-P0-03`), systemic reversal-asymmetry (`-X`), all subledger reversals blocked (`P0-1`), payroll COA 6-way collision. |
+| 2 | Ledger Immutability & Hash Chain | 10% | **1.0** | 1.00 | `0019` trigger crashes every post (`UHR-P0-01`), verifier catches `42703` as `valid: true` (`UHR-P0-02`), drill-down fabricates SHA-256 (`UHR-P0-07`). |
+| 3 | Schema, Triggers, Views & Migrations | 8% | **3.5** | 2.80 | `0006`/`0007` CHECK constraints broken for SD/`DEBIT_NOTE`/`IMPORT_BOE`; `schema.ts` missing 9 tables & 15 cols; `purchase_ap_open_items` includes reversed advances. |
+| 4 | BD VAT, VDS/TDS, Treasury & ITA 2023 | 10% | **2.0** | 2.00 | `getVatReturnDraft`, Mushak 6.10, 6.2.1, and Corporate Tax crash (`42703`/`42P01`); Challan post `23505` crash; PSR +50% dropped; Tax Policy mapped to `2110` AP. |
+| 5 | Commercial Workflows (O2C / P2P) | 8% | **3.5** | 2.80 | 100% of PO & GRN endpoints crash (`42703`/`23502`/`23514`); Supplier payments allow 2× overpayment; AR Ageing omits AIT/VDS; Sales `DEBIT_NOTE` inverted. |
+| 6 | Banking, MFS, Petty Cash & PDC | 7% | **1.5** | 1.05 | 100× inflation across 5 services; Petty Cash/PDC `is_postable` crash; MFS `membership_id` FK crash & self-sign; CSV sign inversion; broken proof math. |
+| 7 | Payroll, WPPF & Labour Act | 6% | **1.5** | 0.90 | 0 RBAC on 14 routes; 100× GL inflation; 6-way COA collision; no disbursement GL; no s.86 AIT engine; double-`stringify` breaks all UI writes. |
+| 8 | Inventory, Manufacturing (Mushak 4.3) & Assets | 6% | **2.5** | 1.50 | Stock Count crashes (`42703`); `reverseStockCommand` corrupts multi-item docs; Mushak 4.3 credits `5210` Office Supplies & diverges balances; Asset disposal GL bug. |
+| 9 | Period Close & Fiscal-Year Close | 6% | **2.0** | 1.20 | Close crashes via `getVatReturnDraft`, drops Input VAT proof, fails `CLOSING`, fails `LOCKED` Month 12, and suspense blocker trivially bypassed. |
+| 10 | Financial Statements & Statutory Exports | 7% | **1.5** | 1.05 | 9-Tab Audit Pack unconditionally fabricates Tabs 1–4 even with live DB data (`NEW-BR-06`); Cash Flow plugs `WC_ADJ`; Equity drops profit on FY close. |
+| 11 | Auth, RBAC & Tenant Isolation | 7% | **4.5** | 3.15 | Strong `context.ts` cookie/CSRF foundation undermined by `/payroll/*`, `/reports/*` Sec 177/M6.5, `/inventory/reverse`, `memberService` `ADMIN->OWNER` demotion, `B-08`, `NEW-05`. |
+| 12 | Frontend UX, Design System (`6.1 Terra`) | 4% | **6.0** | 2.40 | `6.1 Terra` tokens, `SpreadsheetGrid`, & `entryAutomation` are strong, but `rounded-ql-card` is broken (26 hits), `ReportsPage` is `59.22/60KB`, fake s.30/WPPF defaults, tab soup. |
+| 13 | Demo / Production Truthfulness | 3% | **4.5** | 1.35 | Frontend splits `DemoShell`, but `export.ts`, `ReportsPage`, `PayrollPage`, `Mushak43Page` embed fabricated numbers in production paths. |
+| 14 | Testing, CI & Verification Gates | 3% | **3.0** | 0.90 | `format:check` fails CI on 153 files; `selfcheck:render` crashes; `migrations.test.ts` frozen at 17/27; 19 integration suites green-skipped while 100× & RBAC went untested. |
+| 15 | Infra, Build Pipeline & Hygiene | 3% | **7.0** | 2.10 | Zero committed secrets, clean TypeScript/ESLint, native PG 17 ready locally, though `docker-compose.yml` port `3000` collides with Vite and `launcher.mjs` has cleanup/arg flaws. |
+| **TOTAL** | **All 15 Dimensions** | **100%** | — | **31.40 / 100** | **Hard Block: `NO-GO`** |
