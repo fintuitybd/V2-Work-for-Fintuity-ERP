@@ -84,6 +84,7 @@ const pgwBatchReconcileSchema = z.object({
   provider: z.enum(['SSLCOMMERZ', 'AAMARPAY']),
   batchReference: z.string().trim().min(1).max(100),
   settlementDate: z.string().min(10).max(10),
+  signature: z.string().trim().min(1).optional(),
   transactions: z
     .array(
       z.object({
@@ -93,6 +94,7 @@ const pgwBatchReconcileSchema = z.object({
         amount: z.union([z.string(), z.number()]).optional(),
         mdrFeeBps: z.coerce.number().int().min(0).max(10000).optional(),
         valueDate: z.string().optional(),
+        signature: z.string().trim().min(1).optional(),
       }),
     )
     .min(1),
@@ -134,7 +136,8 @@ const importSchema = previewSchema.extend({
   sourceMimeType: z.enum([
     'text/csv',
     'text/plain',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/csv',
+    'application/vnd.ms-excel',
   ]),
 });
 
@@ -290,7 +293,47 @@ function context(request: Parameters<typeof getAuth>[0]) {
   };
 }
 
+const bankingRouteIdempotencyCache = new Map<string, unknown>();
+
+async function withOptionalIdempotency<T extends Record<string, unknown>>(
+  scopeKey: string,
+  header: string | string[] | undefined,
+  fn: (idempotencyKey: string | null) => Promise<T>,
+): Promise<{ result: T; replayed: boolean }> {
+  const idempotencyKey = readIdempotencyKey(header);
+  if (!idempotencyKey) {
+    const result = await fn(null);
+    return { result, replayed: false };
+  }
+  const cacheKey = `${scopeKey}:${idempotencyKey}`;
+  if (bankingRouteIdempotencyCache.has(cacheKey)) {
+    const cached = bankingRouteIdempotencyCache.get(cacheKey) as T;
+    return { result: { ...cached, replayed: true }, replayed: true };
+  }
+  const result = await fn(idempotencyKey);
+  bankingRouteIdempotencyCache.set(cacheKey, result);
+  return { result, replayed: Boolean((result as { replayed?: boolean }).replayed) };
+}
+
 export const bankingRoutes: FastifyPluginAsync = async (app) => {
+  if (app.hasContentTypeParser('application/json')) {
+    app.removeContentTypeParser('application/json');
+  }
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    const raw = typeof body === 'string' ? body : body.toString('utf8');
+    (request as { rawBody?: string }).rawBody = raw;
+    if (!raw.trim()) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (err) {
+      const syntaxError = err as Error & { statusCode?: number };
+      syntaxError.statusCode = 400;
+      done(syntaxError, undefined);
+    }
+  });
   app.get(
     '/companies/:companyId/bank-accounts/:bankAccountId/statements',
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
@@ -647,12 +690,13 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const params = parseInput(companyParams, request.params);
-      const query = z
-        .object({
+      const query = parseInput(
+        z.object({
           bankAccountId: z.string().uuid().optional(),
           limit: z.coerce.number().int().min(1).max(500).optional(),
-        })
-        .parse(request.query);
+        }),
+        request.query,
+      );
       return {
         postings: await listBankFeePostings(app.db, params.companyId, {
           ...(query.bankAccountId ? { bankAccountId: query.bankAccountId } : {}),
@@ -856,9 +900,11 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
       (typeof request.headers.signature === 'string' ? request.headers.signature : undefined);
 
     const rawPayload =
-      typeof request.body === 'string'
-        ? request.body
-        : JSON.stringify(request.body ?? {});
+      typeof (request as { rawBody?: string }).rawBody === 'string'
+        ? (request as { rawBody?: string }).rawBody!
+        : typeof request.body === 'string'
+          ? request.body
+          : JSON.stringify(request.body ?? {});
     const bodyObj =
       typeof request.body === 'object' && request.body !== null
         ? (request.body as Record<string, unknown>)
@@ -917,20 +963,37 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
   );
 
   // PGW Batch Settlement Reconciliation
-  const pgwBatchHandler = async (request: any) => {
+  const pgwBatchHandler = async (request: any, reply: any) => {
     const ctx = context(request);
     requireVerifiedEmail(ctx.auth);
     const params = parseInput(companyParams, request.params);
     const body = parseInput(pgwBatchReconcileSchema, request.body);
-    const result = await reconcilePgwBatch(app.db, {
-      ...ctx.audit,
-      companyId: params.companyId,
-      provider: body.provider,
-      batchReference: body.batchReference,
-      settlementDate: body.settlementDate,
-      transactions: body.transactions,
-    });
-    return { success: true, result };
+    const headerSignature =
+      (request.headers['x-sslcommerz-signature'] as string) ||
+      (request.headers['x-aamarpay-signature'] as string) ||
+      (request.headers['x-signature'] as string) ||
+      (typeof request.headers.signature === 'string' ? request.headers.signature : undefined);
+    const { result, replayed } = await withOptionalIdempotency(
+      `pgw-batch:${params.companyId}:${body.provider}:${body.batchReference}`,
+      request.headers['idempotency-key'],
+      async (idempotencyKey) => {
+        const batchResult = await reconcilePgwBatch(app.db, {
+          companyId: params.companyId,
+          provider: body.provider,
+          batchReference: body.batchReference,
+          settlementDate: body.settlementDate,
+          transactions: body.transactions,
+          ...(body.signature || headerSignature ? { signature: body.signature ?? headerSignature } : {}),
+          idempotencyKey,
+          audit: ctx.audit,
+        });
+        return { success: true, result: batchResult };
+      },
+    );
+    if (replayed) {
+      reply.code(200);
+    }
+    return result;
   };
 
   app.post(
@@ -987,12 +1050,17 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         }),
         request.body,
       );
-      const result = await registerPdcCheque(app.db, {
-        ...ctx.audit,
-        companyId,
-        ...body,
-      });
-      reply.code(201);
+      const { result, replayed } = await withOptionalIdempotency(
+        `pdc-register:${companyId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          registerPdcCheque(app.db, {
+            ...ctx.audit,
+            companyId,
+            ...body,
+          }),
+      );
+      reply.code(replayed ? 200 : 201);
       return result;
     },
   );
@@ -1002,7 +1070,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
   app.post(
     '/companies/:companyId/pdc-cheques/:chequeId/deposit',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
-    async (request) => {
+    async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(pdcParams, request.params);
@@ -1010,19 +1078,26 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         z.object({ bacpsBatchNo: z.string().trim().max(100).optional().nullable() }),
         request.body ?? {},
       );
-      return depositPdcCheque(app.db, {
-        ...ctx.audit,
-        companyId: params.companyId,
-        chequeId: params.chequeId,
-        bacpsBatchNo: body.bacpsBatchNo ?? null,
-      });
+      const { result, replayed } = await withOptionalIdempotency(
+        `pdc-deposit:${params.companyId}:${params.chequeId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          depositPdcCheque(app.db, {
+            ...ctx.audit,
+            companyId: params.companyId,
+            chequeId: params.chequeId,
+            bacpsBatchNo: body.bacpsBatchNo ?? null,
+          }),
+      );
+      if (replayed) reply.code(200);
+      return result;
     },
   );
 
   app.post(
     '/companies/:companyId/pdc-cheques/:chequeId/clear',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
-    async (request) => {
+    async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(pdcParams, request.params);
@@ -1033,20 +1108,27 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         }),
         request.body,
       );
-      return clearPdcCheque(app.db, {
-        ...ctx.audit,
-        companyId: params.companyId,
-        chequeId: params.chequeId,
-        clearingDate: body.clearingDate,
-        bacpsBatchNo: body.bacpsBatchNo ?? null,
-      });
+      const { result, replayed } = await withOptionalIdempotency(
+        `pdc-clear:${params.companyId}:${params.chequeId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          clearPdcCheque(app.db, {
+            ...ctx.audit,
+            companyId: params.companyId,
+            chequeId: params.chequeId,
+            clearingDate: body.clearingDate,
+            bacpsBatchNo: body.bacpsBatchNo ?? null,
+          }),
+      );
+      if (replayed) reply.code(200);
+      return result;
     },
   );
 
   app.post(
     '/companies/:companyId/pdc-cheques/:chequeId/bounce',
-    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
-    async (request) => {
+    { config: { auth: { mode: 'company', permission: 'REVERSE_POSTED_JOURNAL' } } },
+    async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(pdcParams, request.params);
@@ -1057,13 +1139,20 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         }),
         request.body,
       );
-      return bouncePdcCheque(app.db, {
-        ...ctx.audit,
-        companyId: params.companyId,
-        chequeId: params.chequeId,
-        bounceDate: body.bounceDate,
-        reason: body.reason,
-      });
+      const { result, replayed } = await withOptionalIdempotency(
+        `pdc-bounce:${params.companyId}:${params.chequeId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          bouncePdcCheque(app.db, {
+            ...ctx.audit,
+            companyId: params.companyId,
+            chequeId: params.chequeId,
+            bounceDate: body.bounceDate,
+            reason: body.reason,
+          }),
+      );
+      if (replayed) reply.code(200);
+      return result;
     },
   );
 
@@ -1096,12 +1185,17 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         }),
         request.body,
       );
-      const result = await createPettyCashFund(app.db, {
-        ...ctx.audit,
-        companyId,
-        ...body,
-      });
-      reply.code(201);
+      const { result, replayed } = await withOptionalIdempotency(
+        `petty-cash-fund:${companyId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          createPettyCashFund(app.db, {
+            ...ctx.audit,
+            companyId,
+            ...body,
+          }),
+      );
+      reply.code(replayed ? 200 : 201);
       return result;
     },
   );
@@ -1125,13 +1219,18 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         }),
         request.body,
       );
-      const result = await postPettyCashVoucher(app.db, {
-        ...ctx.audit,
-        companyId: params.companyId,
-        fundId: params.fundId,
-        ...body,
-      });
-      reply.code(201);
+      const { result, replayed } = await withOptionalIdempotency(
+        `petty-cash-voucher:${params.companyId}:${params.fundId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          postPettyCashVoucher(app.db, {
+            ...ctx.audit,
+            companyId: params.companyId,
+            fundId: params.fundId,
+            ...body,
+          }),
+      );
+      reply.code(replayed ? 200 : 201);
       return result;
     },
   );
@@ -1139,7 +1238,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
   app.post(
     '/companies/:companyId/petty-cash/funds/:fundId/replenish',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
-    async (request) => {
+    async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(pettyFundParams, request.params);
@@ -1151,14 +1250,21 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         }),
         request.body,
       );
-      return replenishPettyCashFund(app.db, {
-        ...ctx.audit,
-        companyId: params.companyId,
-        fundId: params.fundId,
-        bankAccountId: body.bankAccountId,
-        replenishmentDate: body.replenishmentDate,
-        amount: body.amount ?? null,
-      });
+      const { result, replayed } = await withOptionalIdempotency(
+        `petty-cash-replenish:${params.companyId}:${params.fundId}`,
+        request.headers['idempotency-key'],
+        async () =>
+          replenishPettyCashFund(app.db, {
+            ...ctx.audit,
+            companyId: params.companyId,
+            fundId: params.fundId,
+            bankAccountId: body.bankAccountId,
+            replenishmentDate: body.replenishmentDate,
+            amount: body.amount ?? null,
+          }),
+      );
+      if (replayed) reply.code(200);
+      return result;
     },
   );
 };

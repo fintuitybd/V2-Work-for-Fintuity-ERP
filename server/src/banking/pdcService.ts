@@ -152,7 +152,7 @@ async function resolvePartyControlAccountId(
     return bySubledger.rows[0].id;
   }
 
-  const candidateCodes = direction === 'INBOUND' ? ['1210', '1140'] : ['2110', '1140'];
+  const candidateCodes = direction === 'INBOUND' ? ['1210'] : ['2110'];
   const byCode = await client.query<{ id: string }>(
     `SELECT id FROM accounts
       WHERE company_id = $1 AND is_active = true AND code = ANY($2::text[])
@@ -246,18 +246,43 @@ export async function registerPdcCheque(
       throw new AppError(409, 'PERIOD_NOT_OPEN', `Accounting period ${period.code} is not OPEN.`);
     }
 
-    const partyRes = await client.query<{ id: string; code: string; name_en: string; type: string }>(
-      `SELECT id, code, name_en, type FROM parties WHERE company_id = $1 AND id = $2`,
+    const partyRes = await client.query<{ id: string; code: string; name_en: string; type: string; status: string }>(
+      `SELECT id, code, name_en, type, status FROM parties WHERE company_id = $1 AND id = $2`,
       [input.companyId, input.partyId],
     );
     const party = partyRes.rows[0];
     if (!party) throw new AppError(404, 'PARTY_NOT_FOUND', 'Party not found.');
+    if (party.status !== 'ACTIVE') {
+      throw new AppError(400, 'PARTY_INACTIVE', 'The selected party is inactive.');
+    }
+    if (input.direction === 'INBOUND' && party.type !== 'CUSTOMER' && party.type !== 'BOTH') {
+      throw new AppError(
+        400,
+        'PDC_PARTY_TYPE_MISMATCH',
+        'Inbound cheques must be received from a CUSTOMER or BOTH party.',
+      );
+    }
+    if (input.direction === 'OUTBOUND' && party.type !== 'SUPPLIER' && party.type !== 'BOTH') {
+      throw new AppError(
+        400,
+        'PDC_PARTY_TYPE_MISMATCH',
+        'Outbound cheques must be issued to a SUPPLIER or BOTH party.',
+      );
+    }
 
     // Resolve clearing account (use provided clearingAccountId or fallback to bank GL account if none provided)
     let clearingAccountId = input.clearingAccountId ?? null;
-    if (!clearingAccountId) {
+    if (clearingAccountId) {
+      const clearingAcc = await client.query<{ id: string; is_active: boolean }>(
+        `SELECT id, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
+        [input.companyId, clearingAccountId],
+      );
+      if (!clearingAcc.rows[0]?.is_active) {
+        throw new AppError(400, 'INVALID_CLEARING_ACCOUNT', 'Select an active clearing GL account for the cheque.');
+      }
+    } else {
       const fallbackClearing = await client.query<{ id: string }>(
-        `SELECT id FROM accounts WHERE company_id = $1 AND is_active = true AND is_postable = true AND code IN ('1115', '1120', '1110') ORDER BY code DESC LIMIT 1`,
+        `SELECT id FROM accounts WHERE company_id = $1 AND is_active = true AND code IN ('1115', '1120', '1110') ORDER BY code DESC LIMIT 1`,
         [input.companyId],
       );
       clearingAccountId = fallbackClearing.rows[0]?.id ?? bank.gl_account_id;
@@ -268,19 +293,20 @@ export async function registerPdcCheque(
 
     const chequeId = randomUUID();
     const initialStatus: PdcStatus = input.direction === 'INBOUND' ? 'IN_HAND' : 'ISSUED_PENDING';
+    const amountBdt = formatPoishaAsBdt(amountPoisha);
     const journalLines =
       input.direction === 'INBOUND'
         ? [
             {
               accountId: clearingAccountId,
-              debit: amountPoisha.toString(),
+              debit: amountBdt,
               credit: '0',
               memo: `PDC ${chequeNumber} received (${drawerBankName}, matures ${input.chequeDate})`,
             },
             {
               accountId: controlAccountId,
               debit: '0',
-              credit: amountPoisha.toString(),
+              credit: amountBdt,
               partyReference: party.code,
               partyName: party.name_en,
               memo: `PDC ${chequeNumber} from ${party.name_en}`,
@@ -289,7 +315,7 @@ export async function registerPdcCheque(
         : [
             {
               accountId: controlAccountId,
-              debit: amountPoisha.toString(),
+              debit: amountBdt,
               credit: '0',
               partyReference: party.code,
               partyName: party.name_en,
@@ -298,7 +324,7 @@ export async function registerPdcCheque(
             {
               accountId: clearingAccountId,
               debit: '0',
-              credit: amountPoisha.toString(),
+              credit: amountBdt,
               memo: `PDC ${chequeNumber} issued (${drawerBankName}, matures ${input.chequeDate})`,
             },
           ];
@@ -446,36 +472,41 @@ export async function clearPdcCheque(
     }
 
     const bank = await loadBankAccount(client, input.companyId, row.bank_account_id, { requireActive: true });
+    const period = await loadPeriodForDate(client, input.companyId, input.clearingDate);
+    if (period.status !== 'OPEN') {
+      throw new AppError(409, 'PERIOD_NOT_OPEN', `Accounting period ${period.code} is not OPEN.`);
+    }
     let clearingJournalId: string | null = row.initial_journal_id;
 
     if (bank.gl_account_id !== row.clearing_account_id) {
+      const amountBdt = formatPoishaAsBdt(row.amount_poisha);
       const lines =
         row.direction === 'INBOUND'
           ? [
               {
                 accountId: bank.gl_account_id,
-                debit: row.amount_poisha,
+                debit: amountBdt,
                 credit: '0',
                 memo: `BACPS clearance of inbound cheque #${row.cheque_number}`,
               },
               {
                 accountId: row.clearing_account_id,
                 debit: '0',
-                credit: row.amount_poisha,
+                credit: amountBdt,
                 memo: `Release clearing for cheque #${row.cheque_number}`,
               },
             ]
           : [
               {
                 accountId: row.clearing_account_id,
-                debit: row.amount_poisha,
+                debit: amountBdt,
                 credit: '0',
                 memo: `Release outbound PDC clearing #${row.cheque_number}`,
               },
               {
                 accountId: bank.gl_account_id,
                 debit: '0',
-                credit: row.amount_poisha,
+                credit: amountBdt,
                 memo: `BACPS settlement of outbound cheque #${row.cheque_number}`,
               },
             ];

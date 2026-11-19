@@ -202,7 +202,11 @@ async function hasControlAccount(database: Queryable, companyId: string, control
 }
 
 function sumDifference(values: string[]): bigint {
-  return values.reduce((total, value) => total + BigInt(value), 0n);
+  // Per-item absolute differences: offsetting +/- variances across accounts must never net to zero.
+  return values.reduce((total, value) => {
+    const diff = BigInt(value);
+    return total + (diff < 0n ? -diff : diff);
+  }, 0n);
 }
 
 export async function buildCloseChecks(
@@ -342,7 +346,45 @@ export async function buildCloseChecks(
     for (const account of bankAccounts) {
       const reconciliation = await getCurrentReconciliation(database, companyId, account.id, period.id);
       if (reconciliation.proof.statement.lineCount === 0) {
-        evidence.push({ bankAccount: account.name, status: 'NOT_APPLICABLE', reason: 'No imported statement lines' });
+        // No statement imported: only N/A when the bank GL account also had no movement in the period.
+        const movement = await database.query<{ debit_sum: string; credit_sum: string; line_count: string }>(
+          `SELECT COALESCE(SUM(jl.debit_poisha), 0)::text AS debit_sum,
+                  COALESCE(SUM(jl.credit_poisha), 0)::text AS credit_sum,
+                  count(*)::text AS line_count
+             FROM journal_lines jl
+             JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+            WHERE jl.company_id = $1
+              AND jl.account_id = $2
+              AND j.status IN ('POSTED', 'REVERSED')
+              AND j.posting_date BETWEEN $3::date AND $4::date`,
+          [companyId, account.glAccountId, formatDatabaseDate(period.start_date), end],
+        );
+        const movementDebit = BigInt(movement.rows[0]?.debit_sum ?? '0');
+        const movementCredit = BigInt(movement.rows[0]?.credit_sum ?? '0');
+        if (movementDebit === 0n && movementCredit === 0n) {
+          evidence.push({ bankAccount: account.name, status: 'NOT_APPLICABLE', reason: 'No imported statement lines' });
+          continue;
+        }
+        applicable = true;
+        passed = false;
+        const netMovement = movementDebit - movementCredit;
+        const grossMovement = movementDebit + movementCredit;
+        differences.push(grossMovement.toString());
+        evidence.push({
+          bankAccount: account.name,
+          status: 'STATEMENT_NOT_IMPORTED',
+          glDebitPoisha: movementDebit.toString(),
+          glCreditPoisha: movementCredit.toString(),
+          glNetMovementPoisha: netMovement.toString(),
+          glLineCount: Number(movement.rows[0]?.line_count ?? 0),
+          blockers: ['STATEMENT_NOT_IMPORTED'],
+        });
+        detailsEn.push(
+          `${account.name}: no bank/MFS statement imported, but the GL account moved by ${formatPoishaAsBdt(movementDebit)} BDT debit / ${formatPoishaAsBdt(movementCredit)} BDT credit in the period. Import and reconcile the statement.`,
+        );
+        detailsBn.push(
+          `${account.name}: কোনো ব্যাংক/এমএফএস বিবরণী আমদানি করা হয়নি, কিন্তু এই সময়কালে খতিয়ান হিসাবে ${formatPoishaAsBdt(movementDebit)} টাকা ডেবিট / ${formatPoishaAsBdt(movementCredit)} টাকা ক্রেডিট লেনদেন হয়েছে। বিবরণী আমদানি করে মিলকরণ করুন।`,
+        );
         continue;
       }
       applicable = true;
@@ -408,14 +450,17 @@ export async function buildCloseChecks(
       ),
     );
   } else {
-    const relevantChecks = vat.checks.filter((check) =>
-      outputActivity ? check.key === 'VAT_OUTPUT_GL_PROOF' : check.key === 'VAT_INPUT_GL_PROOF',
+    const outputRelevant = outputActivity || BigInt(vat.totals.creditNoteVatPoisha) !== 0n;
+    const relevantChecks = vat.checks.filter(
+      (check) =>
+        (outputRelevant && check.key === 'VAT_OUTPUT_GL_PROOF') || (inputActivity && check.key === 'VAT_INPUT_GL_PROOF'),
     );
     const checked = relevantChecks.length
       ? relevantChecks
       : vat.checks.filter((check) => check.key === 'VAT_OUTPUT_GL_PROOF' || check.key === 'VAT_INPUT_GL_PROOF');
     const difference = checked.reduce((total, check) => {
-      return total + (check.differencePoisha ? BigInt(check.differencePoisha) : 0n);
+      const diff = check.differencePoisha ? BigInt(check.differencePoisha) : 0n;
+      return total + (diff < 0n ? -diff : diff);
     }, 0n);
     checks.push(
       mapCheck({
@@ -513,32 +558,44 @@ function snapshotHash(checks: CloseCheckDto[], exceptionList: CloseExceptionDto[
     .digest('hex');
 }
 
-async function loadCloseRun(database: Queryable, companyId: string, runId: string): Promise<CloseRunDto> {
-  const result = await database.query<CloseRunRow>(`${CLOSE_RUN_SELECT} WHERE cr.company_id = $1 AND cr.id = $2`, [
-    companyId,
-    runId,
-  ]);
-  const row = result.rows[0];
-  if (!row) throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
-  const events = await database.query<{
-    id: string;
-    action: string;
-    from_status: string | null;
-    to_status: string | null;
-    actor_user_id: string | null;
-    actor_name: string | null;
-    reason: string | null;
-    metadata_json: Record<string, unknown>;
-    created_at: Date;
-  }>(
-    `SELECT e.id, e.action, e.from_status, e.to_status, e.actor_user_id, u.name AS actor_name,
+interface CloseRunEventRow {
+  id: string;
+  run_id: string;
+  action: string;
+  from_status: string | null;
+  to_status: string | null;
+  actor_user_id: string | null;
+  actor_name: string | null;
+  reason: string | null;
+  metadata_json: Record<string, unknown>;
+  created_at: Date;
+}
+
+async function loadCloseRunEvents(
+  database: Queryable,
+  companyId: string,
+  runIds: string[],
+): Promise<Map<string, CloseRunEventRow[]>> {
+  const byRun = new Map<string, CloseRunEventRow[]>();
+  if (runIds.length === 0) return byRun;
+  const events = await database.query<CloseRunEventRow>(
+    `SELECT e.id, e.run_id, e.action, e.from_status, e.to_status, e.actor_user_id, u.name AS actor_name,
             e.reason, e.metadata_json, e.created_at
        FROM close_run_events e
        LEFT JOIN users u ON u.id = e.actor_user_id
-      WHERE e.company_id = $1 AND e.run_id = $2
-      ORDER BY e.created_at ASC`,
-    [companyId, runId],
+      WHERE e.company_id = $1 AND e.run_id = ANY($2::uuid[])
+      ORDER BY e.run_id, e.created_at ASC`,
+    [companyId, runIds],
   );
+  for (const event of events.rows) {
+    const list = byRun.get(event.run_id);
+    if (list) list.push(event);
+    else byRun.set(event.run_id, [event]);
+  }
+  return byRun;
+}
+
+function mapCloseRun(row: CloseRunRow, events: CloseRunEventRow[]): CloseRunDto {
   return {
     id: row.id,
     companyId: row.company_id,
@@ -570,7 +627,7 @@ async function loadCloseRun(database: Queryable, companyId: string, runId: strin
     exceptions: row.exceptions_json ?? [],
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
-    events: events.rows.map((event) => ({
+    events: events.map((event) => ({
       id: event.id,
       action: event.action,
       fromStatus: event.from_status,
@@ -582,6 +639,17 @@ async function loadCloseRun(database: Queryable, companyId: string, runId: strin
       createdAt: event.created_at.toISOString(),
     })),
   };
+}
+
+async function loadCloseRun(database: Queryable, companyId: string, runId: string): Promise<CloseRunDto> {
+  const result = await database.query<CloseRunRow>(`${CLOSE_RUN_SELECT} WHERE cr.company_id = $1 AND cr.id = $2`, [
+    companyId,
+    runId,
+  ]);
+  const row = result.rows[0];
+  if (!row) throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
+  const events = await loadCloseRunEvents(database, companyId, [row.id]);
+  return mapCloseRun(row, events.get(row.id) ?? []);
 }
 
 async function writeCloseRunEvent(
@@ -643,13 +711,17 @@ export async function listCloseRuns(
   const values: unknown[] = [companyId];
   const filter = periodId ? 'AND cr.period_id = $2' : '';
   if (periodId) values.push(periodId);
-  const rows = await database.query<{ id: string }>(
-    `SELECT cr.id FROM close_runs cr WHERE cr.company_id = $1 ${filter} ORDER BY cr.created_at DESC LIMIT 100`,
+  // Runs (with checklist/exceptions snapshots) in one query, events for all runs in one more query.
+  const rows = await database.query<CloseRunRow>(
+    `${CLOSE_RUN_SELECT} WHERE cr.company_id = $1 ${filter} ORDER BY cr.created_at DESC LIMIT 100`,
     values,
   );
-  const result: CloseRunDto[] = [];
-  for (const row of rows.rows) result.push(await loadCloseRun(database, companyId, row.id));
-  return result;
+  const events = await loadCloseRunEvents(
+    database,
+    companyId,
+    rows.rows.map((row) => row.id),
+  );
+  return rows.rows.map((row) => mapCloseRun(row, events.get(row.id) ?? []));
 }
 
 export async function getCloseRun(database: Queryable, companyId: string, runId: string): Promise<CloseRunDto> {
@@ -1238,8 +1310,55 @@ export async function closeFiscalYear(
     if (fy.status === 'CLOSED') {
       throw new AppError(409, 'FISCAL_YEAR_ALREADY_CLOSED', 'This fiscal year is already closed.');
     }
+    if (fy.status !== 'OPEN') {
+      throw new AppError(
+        409,
+        'FISCAL_YEAR_NOT_OPEN',
+        `This fiscal year is ${fy.status}; only an OPEN fiscal year can be closed.`,
+        { status: fy.status },
+      );
+    }
     const startDate = formatDatabaseDate(fy.start_date);
     const endDate = formatDatabaseDate(fy.end_date);
+
+    // Lock every period of the year, then require each still-OPEN period to pass the period close
+    // checklist before the year-end close force-closes it.
+    const fyPeriods = await client.query<{
+      id: string;
+      code: string;
+      start_date: Date;
+      end_date: Date;
+      status: 'OPEN' | 'CLOSED' | 'LOCKED';
+    }>(
+      `SELECT id, code, start_date, end_date, status
+         FROM periods
+        WHERE company_id = $1 AND fiscal_year_id = $2
+        ORDER BY start_date ASC
+        FOR UPDATE`,
+      [input.companyId, input.fiscalYearId],
+    );
+    const failedPeriods: Array<{ periodCode: string; failedChecks: string[] }> = [];
+    for (const period of fyPeriods.rows) {
+      if (period.status !== 'OPEN') continue;
+      const { checks } = await buildCloseChecks(client, input.companyId, period);
+      const failed = checks.filter((check) => check.applicable && check.blocking && !check.passed);
+      if (failed.length > 0) {
+        failedPeriods.push({ periodCode: period.code, failedChecks: failed.map((check) => check.key) });
+      }
+    }
+    if (failedPeriods.length > 0) {
+      throw new AppError(
+        409,
+        'FISCAL_YEAR_PERIOD_CHECKS_FAILED',
+        `Open periods must pass the close checklist before the fiscal year can be closed: ${failedPeriods
+          .map((item) => `${item.periodCode} (${item.failedChecks.join(', ')})`)
+          .join('; ')}.`,
+        { periods: failedPeriods },
+      );
+    }
+    const finalPeriod = fyPeriods.rows.find(
+      (period) => formatDatabaseDate(period.start_date) <= endDate && formatDatabaseDate(period.end_date) >= endDate,
+    );
 
     const reQuery = input.retainedEarningsAccountId
       ? await client.query<{ id: string; code: string; name_en: string }>(
@@ -1268,10 +1387,11 @@ export async function closeFiscalYear(
       code: string;
       name_en: string;
       account_type: 'REVENUE' | 'EXPENSE';
+      is_active: boolean;
       debit_sum: string;
       credit_sum: string;
     }>(
-      `SELECT a.id AS account_id, a.code, a.name_en, a.account_type,
+      `SELECT a.id AS account_id, a.code, a.name_en, a.account_type, a.is_active,
               COALESCE(sum(jl.debit_poisha), 0)::text AS debit_sum,
               COALESCE(sum(jl.credit_poisha), 0)::text AS credit_sum
          FROM accounts a
@@ -1282,10 +1402,24 @@ export async function closeFiscalYear(
           AND j.status IN ('POSTED', 'REVERSED')
           AND j.posting_date BETWEEN $2::date AND $3::date
           AND j.source_module <> 'CLOSING'
-        GROUP BY a.id, a.code, a.name_en, a.account_type
+        GROUP BY a.id, a.code, a.name_en, a.account_type, a.is_active
         ORDER BY a.code ASC`,
       [input.companyId, startDate, endDate],
     );
+
+    const inactiveWithBalance = pnlBalances.rows.filter(
+      (row) => !row.is_active && BigInt(row.debit_sum) - BigInt(row.credit_sum) !== 0n,
+    );
+    if (inactiveWithBalance.length > 0) {
+      throw new AppError(
+        409,
+        'INACTIVE_PNL_ACCOUNT_HAS_BALANCE',
+        `Inactive P&L accounts still carry a balance for FY ${fy.label} and cannot be closed to Retained Earnings: ${inactiveWithBalance
+          .map((row) => `${row.code} ${row.name_en}`)
+          .join(', ')}. Reactivate them or reclassify their balances before closing the year.`,
+        { accountCodes: inactiveWithBalance.map((row) => row.code) },
+      );
+    }
 
     const journalLines: JournalLineInput[] = [];
     let totalRevenuePoisha = 0n;
@@ -1340,15 +1474,23 @@ export async function closeFiscalYear(
         });
       }
 
-      // Ensure the final period of the fiscal year can accept the system closing journal before locking all periods.
-      await client.query(
-        `UPDATE periods
-            SET status = 'OPEN'
-          WHERE company_id = $1 AND fiscal_year_id = $2
-            AND start_date <= $3::date AND end_date >= $3::date
-            AND status = 'CLOSED'`,
-        [input.companyId, input.fiscalYearId, endDate],
-      );
+      // The final period must be OPEN to accept the system closing journal. No period trigger
+      // (0003/0009/0011) blocks CLOSED/LOCKED -> OPEN, so reopen it temporarily inside this
+      // transaction and restore its original lock state right after posting.
+      if (!finalPeriod) {
+        throw new AppError(
+          409,
+          'FISCAL_YEAR_FINAL_PERIOD_MISSING',
+          `No accounting period covers the fiscal year end date ${endDate}; the closing journal cannot be posted.`,
+        );
+      }
+      const finalPeriodOriginalStatus = finalPeriod.status;
+      if (finalPeriodOriginalStatus !== 'OPEN') {
+        await client.query(
+          `UPDATE periods SET status = 'OPEN', updated_at = now() WHERE company_id = $1 AND id = $2`,
+          [input.companyId, finalPeriod.id],
+        );
+      }
 
       const journal = await postSystemJournalWithinTransaction(client, {
         organisationId: input.organisationId,
@@ -1368,6 +1510,13 @@ export async function closeFiscalYear(
       });
       closingJournalId = journal.id;
       closingJournalNumber = journal.journalNumber;
+
+      if (finalPeriodOriginalStatus !== 'OPEN') {
+        await client.query(
+          `UPDATE periods SET status = $3, updated_at = now() WHERE company_id = $1 AND id = $2`,
+          [input.companyId, finalPeriod.id, finalPeriodOriginalStatus === 'LOCKED' ? 'LOCKED' : 'CLOSED'],
+        );
+      }
     }
 
     await client.query(

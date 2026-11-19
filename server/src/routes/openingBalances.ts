@@ -78,14 +78,18 @@ function context(request: Parameters<typeof getAuth>[0]) {
 }
 
 export const openingBalanceRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/companies/:companyId/opening-balances', { config: { auth: { mode: 'company' } } }, async (request) => {
-    const { companyId } = parseInput(companyParams, request.params);
-    return { batches: await listOpeningBalanceBatches(app.db, companyId) };
-  });
+  app.get(
+    '/companies/:companyId/opening-balances',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      return { batches: await listOpeningBalanceBatches(app.db, companyId) };
+    },
+  );
 
   app.get(
     '/companies/:companyId/opening-balances/:batchId',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const params = parseInput(batchParams, request.params);
       return { batch: await getOpeningBalanceBatch(app.db, params.companyId, params.batchId) };

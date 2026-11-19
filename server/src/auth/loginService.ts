@@ -219,8 +219,8 @@ export async function changePassword(
   config: AppConfig,
   input: SetPasswordInput,
   context: AuthContext,
-): Promise<void> {
-  await withTransaction(pool, async (client) => {
+): Promise<{ issued: IssuedSession }> {
+  return withTransaction(pool, async (client) => {
     const userResult = await client.query<{ password_hash: string | null; email: string; name: string }>(
       'SELECT password_hash, email, name FROM users WHERE id = $1 AND status = $2 FOR UPDATE',
       [input.userId, 'ACTIVE'],
@@ -236,6 +236,19 @@ export async function changePassword(
     assertPasswordPolicy(input.newPassword, config, { email: user.email, name: user.name });
     const nextHash = await hashPassword(input.newPassword, config);
 
+    const currentSession = await client.query<{
+      active_organisation_id: string | null;
+      active_company_id: string | null;
+    }>(
+      `SELECT active_organisation_id, active_company_id
+         FROM sessions
+        WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+        FOR UPDATE`,
+      [input.sessionId, input.userId],
+    );
+    const activeOrgId = currentSession.rows[0]?.active_organisation_id ?? null;
+    const activeCompanyId = currentSession.rows[0]?.active_company_id ?? null;
+
     await client.query(
       `UPDATE users
           SET password_hash = $2, password_changed_at = now(),
@@ -249,6 +262,18 @@ export async function changePassword(
         WHERE user_id = $1 AND revoked_at IS NULL AND id <> $2`,
       [input.userId, input.sessionId],
     );
+    await revokeSession(client, input.sessionId, 'PASSWORD_CHANGED_ROTATED');
+    const issued = await issueSession(
+      client,
+      {
+        userId: input.userId,
+        ip: context.ip ?? null,
+        userAgent: context.userAgent ?? null,
+        activeOrganisationId: activeOrgId,
+        activeCompanyId,
+      },
+      config,
+    );
     await client.query(
       `UPDATE password_reset_tokens SET used_at = now()
         WHERE user_id = $1 AND used_at IS NULL`,
@@ -256,14 +281,18 @@ export async function changePassword(
     );
     await writeAuditEvent(client, {
       actorUserId: input.userId,
-      sessionId: input.sessionId,
+      sessionId: issued.session.id,
       action: 'auth.password.changed',
       entityType: 'user',
       entityId: input.userId,
-      after: { otherSessionsRevoked: revoked.rowCount ?? 0 },
+      after: {
+        otherSessionsRevoked: revoked.rowCount ?? 0,
+        sessionRotated: true,
+      },
       ip: context.ip ?? null,
       userAgent: context.userAgent ?? null,
       requestId: context.requestId ?? null,
     });
+    return { issued };
   });
 }

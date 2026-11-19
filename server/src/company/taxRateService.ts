@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permissions.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { SALES_TAX_PACK } from '../sales/taxPack.generated.ts';
 import { PURCHASE_TAX_PACK } from '../purchases/taxPack.generated.ts';
@@ -261,12 +262,43 @@ interface AccountCandidateRow {
   is_active: boolean;
 }
 
+function resolveRequiredTaxAccounts(rows: readonly AccountCandidateRow[]) {
+  const outputVatAcc =
+    rows.find((a) => a.account_type === 'LIABILITY' && a.code === '2120') ??
+    rows.find(
+      (a) =>
+        a.account_type === 'LIABILITY' &&
+        a.control_subledger === 'NONE' &&
+        a.code !== '2000' &&
+        a.code !== '2175' &&
+        /output\s*vat/i.test(a.name_en),
+    );
+  const inputVatAcc =
+    rows.find((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT' && a.code === '1140') ??
+    rows.find((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT');
+  const vdsAcc =
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'VDS_PAYABLE' && a.code === '2130') ??
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'VDS_PAYABLE');
+  const tdsAcc =
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'TDS_PAYABLE' && a.code === '2140') ??
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'TDS_PAYABLE' && a.code !== '2141') ??
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'TDS_PAYABLE');
+  const rcAcc =
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'NONE' && a.code === '2150') ??
+    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'NONE' && a.code === '2120');
+
+  return { outputVatAcc, inputVatAcc, vdsAcc, tdsAcc, rcAcc };
+}
+
 export async function activateTaxPoliciesWithinTransaction(
   client: PoolClient,
   input: {
     companyId: string;
     organisationId: string;
     actorUserId: string;
+    actorRole?: Role | null;
+    actorName?: string | null;
+    approvePolicy?: boolean;
     sessionId?: string;
     ip?: string;
     userAgent?: string | null;
@@ -291,11 +323,8 @@ export async function activateTaxPoliciesWithinTransaction(
   let rows = await loadCandidates();
 
   if (input.createMissingTaxAccounts !== false) {
-    const hasInputVat = rows.some((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT');
-    const hasVds = rows.some((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'VDS_PAYABLE');
-    const hasTds = rows.some((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'TDS_PAYABLE');
-    const hasOutputOrRc = rows.some((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'NONE');
-    if (!hasInputVat || !hasVds || !hasTds || !hasOutputOrRc) {
+    const initial = resolveRequiredTaxAccounts(rows);
+    if (!initial.outputVatAcc || !initial.inputVatAcc || !initial.vdsAcc || !initial.tdsAcc || !initial.rcAcc) {
       const seeded = await preloadDefaultAccountsWithinTransaction(client, {
         companyId: input.companyId,
         actorUserId: input.actorUserId,
@@ -306,85 +335,291 @@ export async function activateTaxPoliciesWithinTransaction(
     }
   }
 
-  const outputVatAcc =
-    rows.find((a) => a.account_type === 'LIABILITY' && (a.code === '2120' || /output\s*vat/i.test(a.name_en))) ??
-    rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'NONE');
-  const inputVatAcc = rows.find((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT');
-  const vdsAcc = rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'VDS_PAYABLE');
-  const tdsAcc = rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'TDS_PAYABLE');
-  const rcAcc =
-    rows.find(
-      (a) =>
-        a.account_type === 'LIABILITY' &&
-        a.control_subledger === 'NONE' &&
-        (a.code === '2150' || /reverse/i.test(a.name_en)),
-    ) ?? outputVatAcc;
+  const { outputVatAcc, inputVatAcc, vdsAcc, tdsAcc, rcAcc } = resolveRequiredTaxAccounts(rows);
+  const missing: string[] = [];
+  if (!outputVatAcc) missing.push('2120 (Output VAT Payable)');
+  if (!inputVatAcc) missing.push('1140 (Input VAT Current Account)');
+  if (!vdsAcc) missing.push('2130 (VDS Withheld Payable)');
+  if (!tdsAcc) missing.push('2140 (TDS Withheld Payable)');
+  if (!rcAcc) missing.push('2150/2120 (Reverse-Charge VAT Payable)');
+  if (missing.length > 0) {
+    throw new AppError(
+      409,
+      'TAX_POLICY_ACCOUNTS_MISSING',
+      `Cannot configure tax policies because required active posting account(s) are missing: ${missing.join(', ')}.`,
+      { missingAccounts: missing },
+    );
+  }
+
+  const actorRes = await client.query<{
+    id: string;
+    name: string;
+    email: string;
+    membership_role: string | null;
+    role_override: string | null;
+  }>(
+    `SELECT u.id, u.name, u.email, m.role AS membership_role, cm.role_override
+       FROM users u
+       LEFT JOIN memberships m
+         ON m.organisation_id = $2 AND m.user_id = u.id AND m.status = 'ACTIVE'
+       LEFT JOIN company_memberships cm
+         ON cm.company_id = $1 AND cm.membership_id = m.id AND cm.status = 'ACTIVE'
+      WHERE u.id = $3
+      LIMIT 1`,
+    [input.companyId, input.organisationId, input.actorUserId],
+  );
+  const actorRow = actorRes.rows[0];
+  const resolvedRole: Role | null =
+    input.actorRole && isRole(input.actorRole)
+      ? input.actorRole
+      : actorRow?.membership_role && isRole(actorRow.membership_role)
+        ? effectiveRole(
+            actorRow.membership_role,
+            actorRow.role_override && isRole(actorRow.role_override) ? actorRow.role_override : null,
+          )
+        : null;
+  const realActorId = actorRow?.id ?? null;
+  const realActorName = (input.actorName ?? actorRow?.name ?? '').trim();
+  const realActorEmail = (actorRow?.email ?? '').trim();
+  const canApprovePolicy =
+    input.approvePolicy !== false &&
+    Boolean(realActorId) &&
+    realActorName.length >= 3 &&
+    Boolean(resolvedRole && hasPermission(resolvedRole, 'MANAGE_COMPANY_SETTINGS'));
 
   const todayDhaka = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
   const nowIso = new Date().toISOString();
   let salesActivated = false;
   let purchaseActivated = false;
 
-  if (outputVatAcc) {
-    const approval = {
+  if (canApprovePolicy && realActorId && resolvedRole) {
+    const qualification = realActorEmail
+      ? `Authenticated ${resolvedRole} (${realActorEmail})`
+      : `Authenticated ${resolvedRole}`;
+
+    const salesApproval = {
       status: 'APPROVED',
       packVersion: SALES_TAX_PACK.version,
-      reviewerName: 'NBR Statutory Tax Rate Pack (Synced)',
-      reviewerQualification: 'VAT & SD Act 2012 · Ordinance No. 38 of 2026',
+      reviewerName: realActorName,
+      reviewerQualification: qualification,
       sourceReference: input.sourceReference,
       reviewedAt: todayDhaka,
-      outputVatAccountId: outputVatAcc.id,
-      approvedBy: input.actorUserId,
+      outputVatAccountId: outputVatAcc!.id,
+      approvedBy: realActorId,
       approvedAt: nowIso,
       packTitle: SALES_TAX_PACK.titleEn,
-      packReviewerStatus: 'SYNCED_STATUTORY_PACK',
+      packReviewerStatus: SALES_TAX_PACK.reviewerStatus,
     };
     await client.query(
       `INSERT INTO company_settings (company_id, key, value_json, updated_by, updated_at)
        VALUES ($1, $2, $3::jsonb, $4, now())
        ON CONFLICT (company_id, key)
        DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [input.companyId, SALES_POLICY_KEY, JSON.stringify(approval), input.actorUserId],
+      [input.companyId, SALES_POLICY_KEY, JSON.stringify(salesApproval), realActorId],
     );
     salesActivated = true;
-  }
 
-  if (inputVatAcc && vdsAcc && tdsAcc && rcAcc) {
-    const approval = {
+    const purchaseApproval = {
       status: 'APPROVED',
       packVersion: PURCHASE_TAX_PACK.version,
-      reviewerName: 'NBR Statutory Tax Rate Pack (Synced)',
-      reviewerQualification: 'ITA 2023 ss. 89–109 · VAT & SD Act 2012',
+      reviewerName: realActorName,
+      reviewerQualification: qualification,
       sourceReference: input.sourceReference,
       reviewedAt: todayDhaka,
-      inputVatAccountId: inputVatAcc.id,
-      vdsPayableAccountId: vdsAcc.id,
-      tdsPayableAccountId: tdsAcc.id,
-      reverseChargePayableAccountId: rcAcc.id,
-      approvedBy: input.actorUserId,
+      inputVatAccountId: inputVatAcc!.id,
+      vdsPayableAccountId: vdsAcc!.id,
+      tdsPayableAccountId: tdsAcc!.id,
+      reverseChargePayableAccountId: rcAcc!.id,
+      approvedBy: realActorId,
       approvedAt: nowIso,
       packTitle: PURCHASE_TAX_PACK.titleEn,
-      packReviewerStatus: 'SYNCED_STATUTORY_PACK',
+      packReviewerStatus: PURCHASE_TAX_PACK.reviewerStatus,
     };
     await client.query(
       `INSERT INTO company_settings (company_id, key, value_json, updated_by, updated_at)
        VALUES ($1, $2, $3::jsonb, $4, now())
        ON CONFLICT (company_id, key)
        DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [input.companyId, PURCHASE_POLICY_KEY, JSON.stringify(approval), input.actorUserId],
+      [input.companyId, PURCHASE_POLICY_KEY, JSON.stringify(purchaseApproval), realActorId],
     );
     purchaseActivated = true;
+  } else {
+    const actorForInsert = realActorId ?? input.actorUserId;
+    const pendingSales = {
+      status: 'PENDING_APPROVAL',
+      packVersion: SALES_TAX_PACK.version,
+      sourceReference: input.sourceReference,
+      outputVatAccountId: outputVatAcc!.id,
+      requestedBy: actorForInsert,
+      ...(realActorName ? { requestedByName: realActorName } : {}),
+      requestedAt: nowIso,
+      packTitle: SALES_TAX_PACK.titleEn,
+    };
+    await client.query(
+      `INSERT INTO company_settings (company_id, key, value_json, updated_by, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, now())
+       ON CONFLICT (company_id, key) DO NOTHING`,
+      [input.companyId, SALES_POLICY_KEY, JSON.stringify(pendingSales), realActorId],
+    );
+
+    const pendingPurchase = {
+      status: 'PENDING_APPROVAL',
+      packVersion: PURCHASE_TAX_PACK.version,
+      sourceReference: input.sourceReference,
+      inputVatAccountId: inputVatAcc!.id,
+      vdsPayableAccountId: vdsAcc!.id,
+      tdsPayableAccountId: tdsAcc!.id,
+      reverseChargePayableAccountId: rcAcc!.id,
+      requestedBy: actorForInsert,
+      ...(realActorName ? { requestedByName: realActorName } : {}),
+      requestedAt: nowIso,
+      packTitle: PURCHASE_TAX_PACK.titleEn,
+    };
+    await client.query(
+      `INSERT INTO company_settings (company_id, key, value_json, updated_by, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, now())
+       ON CONFLICT (company_id, key) DO NOTHING`,
+      [input.companyId, PURCHASE_POLICY_KEY, JSON.stringify(pendingPurchase), realActorId],
+    );
   }
 
   return { salesActivated, purchaseActivated, createdTaxAccounts };
 }
 
+type RateEntryMap = Record<string, { rateBps: number; citation: string | null; status: string }>;
+
+function validateRateEntryMap(
+  rawMap: unknown,
+  baselineMap: Record<string, { rateBps: number; citation: string | null; status: string | null }>,
+  label: string,
+): RateEntryMap {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+    throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', `${label} must be a JSON object mapping category codes to rate objects.`);
+  }
+  const entries = Object.entries(rawMap as Record<string, unknown>);
+  if (entries.length === 0) {
+    throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', `${label} cannot be empty.`);
+  }
+  const merged: RateEntryMap = Object.fromEntries(
+    Object.entries(baselineMap).map(([k, v]) => [
+      k,
+      { rateBps: v.rateBps, citation: v.citation, status: v.status ?? 'ACTIVE' },
+    ]),
+  );
+
+  for (const [code, value] of entries) {
+    if (!Object.prototype.hasOwnProperty.call(baselineMap, code)) {
+      throw new AppError(400, 'TAX_FEED_CATEGORY_UNKNOWN', `Unknown ${label} code "${code}" in tax feed.`);
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', `Entry "${code}" in ${label} must be an object.`);
+    }
+    const item = value as Record<string, unknown>;
+    const rateBps = item.rateBps;
+    if (typeof rateBps !== 'number' || !Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10_000) {
+      throw new AppError(
+        400,
+        'TAX_FEED_RATE_OUT_OF_BOUNDS',
+        `Rate for "${code}" in ${label} must be an integer between 0 and 10000 bps.`,
+      );
+    }
+    const citation =
+      item.citation === null || item.citation === undefined
+        ? (baselineMap[code]?.citation ?? null)
+        : typeof item.citation === 'string' && item.citation.trim().length <= 500
+          ? item.citation.trim()
+          : undefined;
+    if (citation === undefined) {
+      throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', `Invalid citation for "${code}" in ${label}.`);
+    }
+    const status =
+      item.status === null || item.status === undefined
+        ? (baselineMap[code]?.status ?? 'ACTIVE')
+        : typeof item.status === 'string' && /^[A-Z_]{2,32}$/i.test(item.status.trim())
+          ? item.status.trim().toUpperCase()
+          : undefined;
+    if (!status) {
+      throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', `Invalid status for "${code}" in ${label}.`);
+    }
+    merged[code] = { rateBps, citation, status };
+  }
+  return merged;
+}
+
+export function validateRemoteTaxRateFeed(
+  payload: unknown,
+  feedUrl = 'remote',
+): {
+  sourceReference: string;
+  vatCategories?: RateEntryMap;
+  vdsRates?: RateEntryMap;
+  tdsRates?: RateEntryMap;
+} {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', 'Remote tax rate feed payload must be a JSON object.');
+  }
+  const json = payload as Record<string, unknown>;
+  const hasVat = json.vatCategories !== undefined;
+  const hasVds = json.vdsRates !== undefined;
+  const hasTds = json.tdsRates !== undefined;
+  if (!hasVat && !hasVds && !hasTds) {
+    throw new AppError(
+      400,
+      'TAX_FEED_SCHEMA_INVALID',
+      'Remote tax rate feed must include at least one of vatCategories, vdsRates, or tdsRates.',
+    );
+  }
+  if (
+    json.sourceReference !== undefined &&
+    (typeof json.sourceReference !== 'string' ||
+      json.sourceReference.trim().length === 0 ||
+      json.sourceReference.trim().length > 500)
+  ) {
+    throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', 'Remote tax rate feed sourceReference must be a 1–500 char string.');
+  }
+
+  return {
+    sourceReference:
+      typeof json.sourceReference === 'string' && json.sourceReference.trim()
+        ? json.sourceReference.trim()
+        : `Remote NBR feed (${feedUrl})`,
+    ...(hasVat
+      ? { vatCategories: validateRateEntryMap(json.vatCategories, PURCHASE_TAX_PACK.vatCategories, 'vatCategories') }
+      : {}),
+    ...(hasVds ? { vdsRates: validateRateEntryMap(json.vdsRates, PURCHASE_TAX_PACK.vdsRates, 'vdsRates') } : {}),
+    ...(hasTds ? { tdsRates: validateRateEntryMap(json.tdsRates, PURCHASE_TAX_PACK.tdsRates, 'tdsRates') } : {}),
+  };
+}
+
+export function validateTaxRateSchedule(schedule: unknown): StoredTaxRateOverrides {
+  if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule)) {
+    throw new AppError(400, 'TAX_SCHEDULE_INVALID', 'Tax rate schedule must be a valid JSON object.');
+  }
+  const s = schedule as Record<string, unknown>;
+  if (typeof s.version !== 'string' || !s.version.trim()) {
+    throw new AppError(400, 'TAX_SCHEDULE_INVALID', 'Tax rate schedule version is required.');
+  }
+  if (typeof s.sourceReference !== 'string' || !s.sourceReference.trim() || s.sourceReference.length > 500) {
+    throw new AppError(400, 'TAX_SCHEDULE_INVALID', 'Tax rate schedule sourceReference is invalid.');
+  }
+  const vatCategories = validateRateEntryMap(s.vatCategories, PURCHASE_TAX_PACK.vatCategories, 'vatCategories');
+  const vdsRates = validateRateEntryMap(s.vdsRates, PURCHASE_TAX_PACK.vdsRates, 'vdsRates');
+  const tdsRates = validateRateEntryMap(s.tdsRates, PURCHASE_TAX_PACK.tdsRates, 'tdsRates');
+
+  return {
+    ...(s as unknown as StoredTaxRateOverrides),
+    vatCategories,
+    vdsRates,
+    tdsRates,
+  };
+}
+
 async function fetchOptionalRemoteNbrFeed(): Promise<{
   feedStatus: 'LIVE_FEED' | 'VERIFIED_STATUTORY_BUNDLE';
   sourceReference: string;
-  vatCategories?: Record<string, { rateBps: number; citation: string | null; status: string }>;
-  vdsRates?: Record<string, { rateBps: number; citation: string | null; status: string }>;
-  tdsRates?: Record<string, { rateBps: number; citation: string | null; status: string }>;
+  vatCategories?: RateEntryMap;
+  vdsRates?: RateEntryMap;
+  tdsRates?: RateEntryMap;
 }> {
   const feedUrl = process.env.NBR_TAX_FEED_URL?.trim();
   if (feedUrl && /^https?:\/\//i.test(feedUrl)) {
@@ -397,19 +632,15 @@ async function fetchOptionalRemoteNbrFeed(): Promise<{
       });
       clearTimeout(timeout);
       if (response.ok) {
-        const json = (await response.json()) as Record<string, unknown>;
-        if (json && typeof json === 'object' && ('vatCategories' in json || 'tdsRates' in json)) {
-          return {
-            feedStatus: 'LIVE_FEED',
-            sourceReference: String(json.sourceReference ?? `Remote NBR feed (${feedUrl})`),
-            vatCategories: json.vatCategories as Record<string, { rateBps: number; citation: string | null; status: string }>,
-            vdsRates: json.vdsRates as Record<string, { rateBps: number; citation: string | null; status: string }>,
-            tdsRates: json.tdsRates as Record<string, { rateBps: number; citation: string | null; status: string }>,
-          };
-        }
+        const json: unknown = await response.json();
+        const validated = validateRemoteTaxRateFeed(json, feedUrl);
+        return {
+          feedStatus: 'LIVE_FEED',
+          ...validated,
+        };
       }
     } catch {
-      // Safe deterministic fallback to verified bundled statutory pack when offline or feed unreachable.
+      // Safe deterministic fallback to verified bundled statutory pack when offline or feed invalid/unreachable.
     }
   }
   return {
@@ -476,12 +707,14 @@ export async function importLatestNbrTaxRates(
         ),
     };
 
+    const validatedSchedule = validateTaxRateSchedule(schedule);
+
     await client.query(
       `INSERT INTO company_settings (company_id, key, value_json, updated_by, updated_at)
        VALUES ($1, $2, $3::jsonb, $4, now())
        ON CONFLICT (company_id, key)
        DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [input.companyId, TAX_SCHEDULE_SETTING_KEY, JSON.stringify(schedule), input.actorUserId],
+      [input.companyId, TAX_SCHEDULE_SETTING_KEY, JSON.stringify(validatedSchedule), input.actorUserId],
     );
 
     const activation = await activateTaxPoliciesWithinTransaction(client, {
@@ -531,18 +764,81 @@ export interface CustomTaxRateRowInput {
 
 /** Parses CSV/TSV tax rate schedule text (`kind,code,rate_percent,citation,status`). */
 export function parseTaxRatesCsv(content: string): CustomTaxRateRowInput[] {
-  const lines = content
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length < 2) {
+  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const nonEmptyFirstLine = normalized.split('\n').find((line) => line.trim().length > 0) ?? '';
+  if (!nonEmptyFirstLine) {
     throw new AppError(400, 'TAX_IMPORT_EMPTY', 'Include a header row and at least one tax rate row.');
   }
-  const delimiter = lines[0]!.includes('\t') ? '\t' : ',';
-  const splitLine = (line: string) => line.split(delimiter).map((c) => c.replace(/^"|"$/g, '').trim());
-  const headers = splitLine(lines[0]!).map((h) => h.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  const delimiter = nonEmptyFirstLine.includes('\t') && !nonEmptyFirstLine.includes(',') ? '\t' : ',';
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  let fieldStarted = false;
+
+  const pushField = (): void => {
+    row.push(field.trim());
+    field = '';
+    fieldStarted = false;
+  };
+  const pushRow = (): void => {
+    pushField();
+    if (row.some((cell) => cell !== '')) {
+      rows.push(row);
+    }
+    row = [];
+  };
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (normalized[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      if (fieldStarted && field.trim().length > 0) {
+        throw new AppError(400, 'TAX_IMPORT_ROW_INVALID', 'A quote character appeared inside an unquoted CSV field.');
+      }
+      field = '';
+      inQuotes = true;
+      fieldStarted = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      pushField();
+      continue;
+    }
+    if (ch === '\n') {
+      pushRow();
+      continue;
+    }
+    field += ch;
+    fieldStarted = true;
+  }
+
+  if (inQuotes) {
+    throw new AppError(400, 'TAX_IMPORT_ROW_INVALID', 'The tax rate CSV ended inside an unterminated quoted field.');
+  }
+  if (field.length > 0 || row.length > 0) {
+    pushRow();
+  }
+
+  if (rows.length < 2) {
+    throw new AppError(400, 'TAX_IMPORT_EMPTY', 'Include a header row and at least one tax rate row.');
+  }
+
+  const headers = rows[0]!.map((h) => h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
   const colIdx = (aliases: string[]) => headers.findIndex((h) => aliases.includes(h));
 
   const kindIdx = colIdx(['kind', 'tax_type', 'type']);
@@ -559,8 +855,7 @@ export function parseTaxRatesCsv(content: string): CustomTaxRateRowInput[] {
     );
   }
 
-  return lines.slice(1).map((line, idx) => {
-    const cells = splitLine(line);
+  return rows.slice(1).map((cells, idx) => {
     const rawKind = (cells[kindIdx] ?? '').toUpperCase();
     if (rawKind !== 'VAT' && rawKind !== 'VDS' && rawKind !== 'TDS') {
       throw new AppError(400, 'TAX_IMPORT_ROW_INVALID', `Row ${idx + 2}: kind must be VAT, VDS, or TDS.`);
@@ -674,12 +969,14 @@ export async function importCustomTaxRates(
     schedule.syncedAt = new Date().toISOString();
     if (input.sourceReference?.trim()) schedule.sourceReference = input.sourceReference.trim();
 
+    const validatedSchedule = validateTaxRateSchedule(schedule);
+
     await client.query(
       `INSERT INTO company_settings (company_id, key, value_json, updated_by, updated_at)
        VALUES ($1, $2, $3::jsonb, $4, now())
        ON CONFLICT (company_id, key)
        DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [input.companyId, TAX_SCHEDULE_SETTING_KEY, JSON.stringify(schedule), input.actorUserId],
+      [input.companyId, TAX_SCHEDULE_SETTING_KEY, JSON.stringify(validatedSchedule), input.actorUserId],
     );
 
     if (input.autoActivatePolicies !== false) {

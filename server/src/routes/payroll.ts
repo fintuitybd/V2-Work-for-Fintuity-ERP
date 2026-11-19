@@ -1,6 +1,7 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.ts';
+import { readIdempotencyKey } from '../idempotency.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
@@ -71,6 +72,7 @@ const computePayrollSchema = z.object({
   periodId: z.string().uuid(),
   batchDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   includeFestivalBonus: z.boolean().optional(),
+  festivalBonusRateBps: z.number().int().min(0).max(20000).optional(),
   adjustments: z
     .array(
       z.object({
@@ -82,6 +84,27 @@ const computePayrollSchema = z.object({
     )
     .optional(),
 });
+
+const disbursePayrollSchema = z
+  .object({
+    bankAccountId: z.string().uuid().optional(),
+  })
+  .optional();
+
+function requireVerifiedEmail(request: FastifyRequest): void {
+  const auth = getAuth(request);
+  if (!auth.user.emailVerifiedAt) {
+    throw new AppError(
+      403,
+      'EMAIL_VERIFICATION_REQUIRED',
+      'Verify your email address before modifying payroll records.',
+    );
+  }
+}
+
+function safeHeaderFilename(filename: string): string {
+  return filename.replace(/[^A-Za-z0-9._-]/g, '_');
+}
 
 function context(request: Parameters<typeof getAuth>[0]) {
   const auth = getAuth(request);
@@ -106,7 +129,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 1. List Employees
   app.get(
     '/companies/:companyId/payroll/employees',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(listEmployeesQuery, request.query);
@@ -118,7 +141,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 2. Get Employee
   app.get(
     '/companies/:companyId/payroll/employees/:employeeId',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId, employeeId } = parseInput(employeeParams, request.params);
       const employee = await getEmployee(app.db, companyId, employeeId);
@@ -130,15 +153,18 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 3. Create Employee
   app.post(
     '/companies/:companyId/payroll/employees',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
     async (request, reply) => {
+      requireVerifiedEmail(request);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(createEmployeeSchema, request.body);
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
       const employee = await createEmployee(app.db, {
         companyId,
         userId: audit.userId,
+        idempotencyKey,
         ...body,
       });
 
@@ -148,7 +174,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   );
 
   // 4. Update Employee
-  const handleUpdateEmployee = async (request: any) => {
+  const handleUpdateEmployee = async (request: FastifyRequest) => {
+    requireVerifiedEmail(request);
     const { companyId, employeeId } = parseInput(employeeParams, request.params);
     const body = parseInput(updateEmployeeSchema, request.body);
     const { audit } = context(request);
@@ -165,19 +192,19 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
   app.put(
     '/companies/:companyId/payroll/employees/:employeeId',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
     handleUpdateEmployee,
   );
   app.patch(
     '/companies/:companyId/payroll/employees/:employeeId',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
     handleUpdateEmployee,
   );
 
   // 5. List Payroll Runs
   app.get(
     '/companies/:companyId/payroll/runs',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const runs = await listPayrollRuns(app.db, companyId);
@@ -188,7 +215,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 6. Get Payroll Run
   app.get(
     '/companies/:companyId/payroll/runs/:runId',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId, runId } = parseInput(runParams, request.params);
       const run = await getPayrollRun(app.db, companyId, runId);
@@ -200,10 +227,12 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 7. Compute or Save Payroll Draft
   app.post(
     '/companies/:companyId/payroll/runs',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'CREATE_COMMERCIAL_DRAFT' } } },
     async (request, reply) => {
+      requireVerifiedEmail(request);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(computePayrollSchema, request.body);
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
       const run = await computeOrSavePayrollDraft(app.db, {
@@ -212,6 +241,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         periodId: body.periodId,
         batchDate: body.batchDate,
         includeFestivalBonus: body.includeFestivalBonus,
+        festivalBonusRateBps: body.festivalBonusRateBps,
+        idempotencyKey,
         adjustments: body.adjustments,
       });
 
@@ -223,15 +254,18 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 8. Approve Payroll Run (Maker-Checker)
   app.post(
     '/companies/:companyId/payroll/runs/:runId/approve',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
+      requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
       const run = await approvePayrollRun(app.db, {
         companyId,
         runId,
         userId: audit.userId,
+        idempotencyKey,
       });
 
       return { run };
@@ -241,15 +275,18 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 9. Post Payroll Run to GL (Atomic Journal Posting)
   app.post(
     '/companies/:companyId/payroll/runs/:runId/post',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
+      requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
       const result = await postPayrollRun(app.db, {
         companyId,
         runId,
         userId: audit.userId,
+        idempotencyKey,
         sessionId: audit.sessionId,
         ip: audit.clientIp,
         userAgent: audit.userAgent,
@@ -260,18 +297,27 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // 10. Mark Payroll Run Disbursed
+  // 10. Mark Payroll Run Disbursed (Atomic DR 2170 / CR Bank GL)
   app.post(
     '/companies/:companyId/payroll/runs/:runId/disburse',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
+      requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
+      const body = parseInput(disbursePayrollSchema, request.body ?? undefined);
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
       const run = await disbursePayrollRun(app.db, {
         companyId,
         runId,
         userId: audit.userId,
+        ...(body?.bankAccountId !== undefined ? { bankAccountId: body.bankAccountId } : {}),
+        idempotencyKey,
+        sessionId: audit.sessionId,
+        ip: audit.clientIp,
+        userAgent: audit.userAgent,
+        requestId: request.id,
       });
 
       return { run };
@@ -281,14 +327,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 11. Export BEFTN 128-column format
   app.get(
     '/companies/:companyId/payroll/runs/:runId/export/beftn-128',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
       const { filename, content } = await exportBeftn128(app.db, companyId, runId);
 
       reply
         .header('Content-Type', 'text/plain; charset=utf-8')
-        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('Content-Disposition', `attachment; filename="${safeHeaderFilename(filename)}"`)
         .send(content);
     },
   );
@@ -296,14 +342,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 12. Export BEFTN CSV
   app.get(
     '/companies/:companyId/payroll/runs/:runId/export/beftn-csv',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
       const { filename, content } = await exportBeftnCsv(app.db, companyId, runId);
 
       reply
         .header('Content-Type', 'text/csv; charset=utf-8')
-        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('Content-Disposition', `attachment; filename="${safeHeaderFilename(filename)}"`)
         .send(content);
     },
   );
@@ -311,7 +357,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 13. Export MFS CSV (bKash / Nagad)
   app.get(
     '/companies/:companyId/payroll/runs/:runId/export/mfs-csv',
-    { config: { auth: { mode: 'company' } } },
+    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
       const query = parseInput(
@@ -322,7 +368,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
       reply
         .header('Content-Type', 'text/csv; charset=utf-8')
-        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .header('Content-Disposition', `attachment; filename="${safeHeaderFilename(filename)}"`)
         .send(content);
     },
   );

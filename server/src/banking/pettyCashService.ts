@@ -215,12 +215,25 @@ export async function createPettyCashFund(
   }
 
   return withTransaction(pool, async (client) => {
-    const accRes = await client.query<{ id: string; is_active: boolean; is_postable: boolean }>(
-      `SELECT id, is_active, is_postable FROM accounts WHERE company_id = $1 AND id = $2`,
+    const accRes = await client.query<{ id: string; is_active: boolean; account_type: string }>(
+      `SELECT id, is_active, account_type FROM accounts WHERE company_id = $1 AND id = $2`,
       [input.companyId, input.glAccountId],
     );
-    if (!accRes.rows[0]?.is_active || !accRes.rows[0]?.is_postable) {
+    if (!accRes.rows[0]?.is_active || accRes.rows[0]?.account_type !== 'ASSET') {
       throw new AppError(400, 'INVALID_GL_ACCOUNT', 'Select an active postable asset GL account for the petty cash float.');
+    }
+
+    if (input.branchId) {
+      const branchRes = await client.query<{ id: string; status: string }>(
+        `SELECT id, status FROM branches WHERE company_id = $1 AND id = $2`,
+        [input.companyId, input.branchId],
+      );
+      if (!branchRes.rows[0]) {
+        throw new AppError(400, 'PETTY_CASH_BRANCH_INVALID', 'The selected branch does not belong to this company.');
+      }
+      if (branchRes.rows[0].status !== 'ACTIVE') {
+        throw new AppError(400, 'PETTY_CASH_BRANCH_INACTIVE', 'An inactive branch cannot receive a petty cash fund.');
+      }
     }
 
     const fundId = randomUUID();
@@ -247,14 +260,14 @@ export async function createPettyCashFund(
           lines: [
             {
               accountId: input.glAccountId,
-              debit: imprestLimitPoisha.toString(),
+              debit: formatPoishaAsBdt(imprestLimitPoisha),
               credit: '0',
               memo: `Establish imprest float: ${nameEn}`,
             },
             {
               accountId: bank.gl_account_id,
               debit: '0',
-              credit: imprestLimitPoisha.toString(),
+              credit: formatPoishaAsBdt(imprestLimitPoisha),
               memo: `Transfer to petty cash float: ${nameEn}`,
             },
           ],
@@ -333,12 +346,25 @@ export async function postPettyCashVoucher(
   }
 
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`petty-cash-voucher:${input.companyId}`]);
     const fundRes = await client.query<PettyCashFundRow>(
       `${FUND_SELECT} WHERE f.company_id = $1 AND f.id = $2 FOR UPDATE OF f`,
       [input.companyId, input.fundId],
     );
     const fund = fundRes.rows[0];
     if (!fund) throw new AppError(404, 'PETTY_CASH_FUND_NOT_FOUND', 'Petty cash fund not found.');
+
+    const expAccRes = await client.query<{ id: string; is_active: boolean; account_type: string }>(
+      `SELECT id, is_active, account_type FROM accounts WHERE company_id = $1 AND id = $2`,
+      [input.companyId, input.expenseAccountId],
+    );
+    if (!expAccRes.rows[0]?.is_active || expAccRes.rows[0]?.account_type !== 'EXPENSE') {
+      throw new AppError(
+        400,
+        'INVALID_EXPENSE_ACCOUNT',
+        'Select an active EXPENSE GL account for the petty cash voucher.',
+      );
+    }
 
     const maxVoucher = BigInt(fund.max_voucher_poisha);
     if (amountPoisha > maxVoucher || amountPoisha > ITA_S30M_CASH_CAP_POISHA) {
@@ -382,14 +408,14 @@ export async function postPettyCashVoucher(
       lines: [
         {
           accountId: input.expenseAccountId,
-          debit: amountPoisha.toString(),
+          debit: formatPoishaAsBdt(amountPoisha),
           credit: '0',
           memo: `${payeeName} — ${descriptionEn}`,
         },
         {
           accountId: fund.gl_account_id,
           debit: '0',
-          credit: amountPoisha.toString(),
+          credit: formatPoishaAsBdt(amountPoisha),
           memo: `Disbursed from ${fund.name_en} (${voucherNo})`,
         },
       ],
@@ -517,14 +543,14 @@ export async function replenishPettyCashFund(
       lines: [
         {
           accountId: fund.gl_account_id,
-          debit: amountPoisha.toString(),
+          debit: formatPoishaAsBdt(amountPoisha),
           credit: '0',
           memo: `Imprest top-up for ${fund.name_en}`,
         },
         {
           accountId: bank.gl_account_id,
           debit: '0',
-          credit: amountPoisha.toString(),
+          credit: formatPoishaAsBdt(amountPoisha),
           memo: `Replenish petty cash float ${fund.name_en}`,
         },
       ],

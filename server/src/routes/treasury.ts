@@ -92,11 +92,13 @@ const reissueSchema = z.object({
 });
 const recordCustomerMushak66Schema = z.object({
   partyId: z.string().uuid(),
-  certificateNumber: z.string().trim().min(1).max(100),
+  certificateNumber: z.string().trim().min(1).max(64),
   certificateDate: z.string().min(10).max(10),
   basePoisha: z.string().regex(/^[0-9]+$/),
   taxPoisha: z.string().regex(/^[0-9]+$/),
   evidenceReference: z.string().trim().max(500).optional().nullable(),
+  salesReceiptId: z.string().uuid().optional().nullable(),
+  salesDocumentId: z.string().uuid().optional().nullable(),
 });
 
 const proofQuery = z.object({ asOf: z.string().min(10).max(10).optional() });
@@ -278,15 +280,19 @@ export const treasuryRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(companyParams, request.params);
       const body = parseInput(recordCustomerMushak66Schema, request.body);
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
       const certificate = await recordCustomerMushak66(app.db, {
+        ...ctx.audit,
         companyId: params.companyId,
-        actorUserId: ctx.auth.user.id,
         partyId: body.partyId,
         certificateNumber: body.certificateNumber,
         certificateDate: body.certificateDate,
         basePoisha: BigInt(body.basePoisha),
         taxPoisha: BigInt(body.taxPoisha),
         evidenceReference: body.evidenceReference,
+        salesReceiptId: body.salesReceiptId ?? null,
+        salesDocumentId: body.salesDocumentId ?? null,
+        idempotencyKey,
       });
       reply.status(201);
       return { certificate };

@@ -483,6 +483,8 @@ export const journals = pgTable(
     postedBy: uuid('posted_by').references(() => users.id, { onDelete: 'restrict' }),
     reversedAt: timestamp('reversed_at', { withTimezone: true, mode: 'date' }),
     reversedBy: uuid('reversed_by').references(() => users.id, { onDelete: 'restrict' }),
+    prevHash: text('prev_hash'),
+    entryHash: text('entry_hash'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -684,6 +686,9 @@ export const parties = pgTable('parties', {
   creditLimitPoisha: bigint('credit_limit_poisha', { mode: 'bigint' }).notNull().default(0n),
   isWithholdingBuyer: boolean('is_withholding_buyer').notNull().default(false),
   isGovernment: boolean('is_government').notNull().default(false),
+  psrVerified: boolean('psr_verified').notNull().default(false),
+  psrAssessmentYear: text('psr_assessment_year'),
+  psrAcknowledgmentNo: text('psr_acknowledgment_no'),
   status: text('status').notNull().default('ACTIVE'),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'restrict' }),
   updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'restrict' }),
@@ -745,6 +750,7 @@ export const items = pgTable('items', {
   defaultTaxCategory: text('default_tax_category').notNull().default('STANDARD_15'),
   inventoryAccountId: uuid('inventory_account_id'),
   expenseAccountId: uuid('expense_account_id'),
+  reorderLevelQty: numeric('reorder_level_qty', { precision: 18, scale: 4 }).notNull().default('0'),
   status: text('status').notNull().default('ACTIVE'),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'restrict' }),
   updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'restrict' }),
@@ -831,6 +837,7 @@ export const salesDocuments = pgTable(
     subtotalPoisha: bigint('subtotal_poisha', { mode: 'bigint' }).notNull().default(0n),
     discountPoisha: bigint('discount_poisha', { mode: 'bigint' }).notNull().default(0n),
     vatPoisha: bigint('vat_poisha', { mode: 'bigint' }).notNull().default(0n),
+    totalSdPoisha: bigint('total_sd_poisha', { mode: 'bigint' }).notNull().default(0n),
     grossPoisha: bigint('gross_poisha', { mode: 'bigint' }).notNull().default(0n),
     taxPackVersion: text('tax_pack_version'),
     taxDecisionState: text('tax_decision_state'),
@@ -883,6 +890,8 @@ export const salesDocumentLines = pgTable(
     stockMovementId: uuid('stock_movement_id'),
     lineBasePoisha: bigint('line_base_poisha', { mode: 'bigint' }).notNull(),
     vatPoisha: bigint('vat_poisha', { mode: 'bigint' }).notNull(),
+    sdRateBps: integer('sd_rate_bps').notNull().default(0),
+    sdPoisha: bigint('sd_poisha', { mode: 'bigint' }).notNull().default(0n),
     grossPoisha: bigint('gross_poisha', { mode: 'bigint' }).notNull(),
     taxRateBps: integer('tax_rate_bps').notNull(),
     taxRuleId: text('tax_rule_id'),
@@ -981,6 +990,10 @@ export const salesReceipts = pgTable(
     bankAccountId: uuid('bank_account_id').notNull(),
     amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
     writeOffPoisha: bigint('write_off_poisha', { mode: 'bigint' }).notNull().default(0n),
+    tdsDeductedPoisha: bigint('tds_deducted_poisha', { mode: 'bigint' }).notNull().default(0n),
+    vdsDeductedPoisha: bigint('vds_deducted_poisha', { mode: 'bigint' }).notNull().default(0n),
+    aitCertificateNo: text('ait_certificate_no'),
+    aitCertificateDate: date('ait_certificate_date'),
     reference: text('reference'),
     attachmentReference: text('attachment_reference'),
     narrationEn: text('narration_en'),
@@ -1173,6 +1186,8 @@ export const purchaseDocumentTaxes = pgTable('purchase_document_taxes', {
   amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
   claimablePoisha: bigint('claimable_poisha', { mode: 'bigint' }).notNull().default(0n),
   disallowedPoisha: bigint('disallowed_poisha', { mode: 'bigint' }).notNull().default(0n),
+  psrPenaltyApplied: boolean('psr_penalty_applied').notNull().default(false),
+  baseRateBps: integer('base_rate_bps'),
   ruleId: text('rule_id'),
   rulePackVersion: text('rule_pack_version').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -1405,7 +1420,7 @@ export const treasuryCertificates = pgTable(
     partyId: uuid('party_id').notNull(),
     originalDocumentId: uuid('original_document_id'),
     paymentId: uuid('payment_id'),
-    liabilityId: uuid('liability_id').notNull(),
+    liabilityId: uuid('liability_id'),
     challanId: uuid('challan_id'),
     certificateDate: date('certificate_date').notNull(),
     basePoisha: bigint('base_poisha', { mode: 'bigint' }).notNull(),
@@ -1644,7 +1659,9 @@ export const bankFeePostings = pgTable(
   },
   (table) => [
     unique('bank_fee_postings_company_id_unique').on(table.companyId, table.id),
-    unique('bank_fee_postings_line_unique').on(table.companyId, table.statementLineId),
+    uniqueIndex('bank_fee_postings_one_posted_per_line')
+      .on(table.companyId, table.statementLineId)
+      .where(sql`status = 'POSTED'`),
     unique('bank_fee_postings_company_idempotency_unique').on(table.companyId, table.idempotencyKey),
     index('bank_fee_postings_company_account_idx').on(table.companyId, table.bankAccountId, table.postedAt),
   ],
@@ -2041,6 +2058,7 @@ export const payrollRuns = pgTable(
     approvedAt: timestamp('approved_at', { withTimezone: true, mode: 'date' }),
     postedBy: uuid('posted_by').references(() => users.id, { onDelete: 'restrict' }),
     postedAt: timestamp('posted_at', { withTimezone: true, mode: 'date' }),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -2498,6 +2516,274 @@ export const chequeInstruments = pgTable(
   ],
 );
 
+export const fixedAssets = pgTable(
+  'fixed_assets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    branchId: uuid('branch_id'),
+    assetCode: text('asset_code').notNull(),
+    nameEn: text('name_en').notNull(),
+    nameBn: text('name_bn'),
+    category: text('category').notNull(),
+    acquisitionDate: date('acquisition_date').notNull(),
+    costPoisha: bigint('cost_poisha', { mode: 'bigint' }).notNull(),
+    salvageValuePoisha: bigint('salvage_value_poisha', { mode: 'bigint' }).notNull().default(0n),
+    usefulLifeMonths: integer('useful_life_months').notNull(),
+    monthsDepreciated: integer('months_depreciated').notNull().default(0),
+    depreciationMethod: text('depreciation_method').notNull().default('STRAIGHT_LINE'),
+    depreciationRateBps: integer('depreciation_rate_bps').notNull().default(1000),
+    taxThirdScheduleRateBps: integer('tax_third_schedule_rate_bps').notNull().default(1000),
+    accumulatedDepreciationPoisha: bigint('accumulated_depreciation_poisha', { mode: 'bigint' }).notNull().default(0n),
+    taxWdvPoisha: bigint('tax_wdv_poisha', { mode: 'bigint' }).notNull(),
+    status: text('status').notNull().default('ACTIVE'),
+    assetAccountId: uuid('asset_account_id').notNull(),
+    accumulatedDeprAccountId: uuid('accumulated_depr_account_id').notNull(),
+    deprExpenseAccountId: uuid('depr_expense_account_id').notNull(),
+    disposedAt: date('disposed_at'),
+    disposalProceedsPoisha: bigint('disposal_proceeds_poisha', { mode: 'bigint' }),
+    disposalGainLossPoisha: bigint('disposal_gain_loss_poisha', { mode: 'bigint' }),
+    disposalJournalId: uuid('disposal_journal_id'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('fixed_assets_company_id_unique').on(t.companyId, t.id),
+    unique('fixed_assets_company_code_unique').on(t.companyId, t.assetCode),
+    index('idx_fixed_assets_company_status').on(t.companyId, t.status),
+  ],
+);
 
+export const fixedAssetDepreciationRuns = pgTable(
+  'fixed_asset_depreciation_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    periodId: uuid('period_id').notNull(),
+    postingDate: date('posting_date').notNull(),
+    assetCount: integer('asset_count').notNull(),
+    totalIfrsDeprPoisha: bigint('total_ifrs_depr_poisha', { mode: 'bigint' }).notNull(),
+    totalTaxDeprPoisha: bigint('total_tax_depr_poisha', { mode: 'bigint' }).notNull(),
+    temporaryDifferencePoisha: bigint('temporary_difference_poisha', { mode: 'bigint' }).notNull(),
+    journalId: uuid('journal_id').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('fixed_asset_depreciation_runs_company_id_unique').on(t.companyId, t.id),
+    unique('fixed_asset_depreciation_runs_company_period_unique').on(t.companyId, t.periodId),
+  ],
+);
 
+export const pettyCashFunds = pgTable(
+  'petty_cash_funds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    branchId: uuid('branch_id'),
+    nameEn: text('name_en').notNull(),
+    custodianUserId: uuid('custodian_user_id')
+      .notNull()
+      .references(() => users.id),
+    glAccountId: uuid('gl_account_id').notNull(),
+    imprestLimitPoisha: bigint('imprest_limit_poisha', { mode: 'bigint' }).notNull(),
+    maxVoucherPoisha: bigint('max_voucher_poisha', { mode: 'bigint' }).notNull().default(5000000n),
+    currentBalancePoisha: bigint('current_balance_poisha', { mode: 'bigint' }).notNull().default(0n),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [unique('petty_cash_funds_company_id_unique').on(t.companyId, t.id)],
+);
 
+export const pettyCashVouchers = pgTable(
+  'petty_cash_vouchers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    fundId: uuid('fund_id').notNull(),
+    voucherNo: text('voucher_no').notNull(),
+    voucherDate: date('voucher_date').notNull(),
+    expenseAccountId: uuid('expense_account_id').notNull(),
+    payeeName: text('payee_name').notNull(),
+    descriptionEn: text('description_en').notNull(),
+    amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
+    journalId: uuid('journal_id').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('petty_cash_vouchers_company_id_unique').on(t.companyId, t.id),
+    unique('petty_cash_vouchers_company_voucher_no_unique').on(t.companyId, t.voucherNo),
+  ],
+);
+
+export const recurringJournalTemplates = pgTable(
+  'recurring_journal_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    branchId: uuid('branch_id'),
+    templateCode: text('template_code').notNull(),
+    nameEn: text('name_en').notNull(),
+    nameBn: text('name_bn'),
+    scheduleKind: text('schedule_kind').notNull().default('RECURRING_JOURNAL'),
+    frequency: text('frequency').notNull().default('MONTHLY'),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date'),
+    nextRunDate: date('next_run_date').notNull(),
+    totalOccurrences: integer('total_occurrences').notNull().default(12),
+    completedOccurrences: integer('completed_occurrences').notNull().default(0),
+    autoReverseNextPeriod: boolean('auto_reverse_next_period').notNull().default(false),
+    totalAmountPoisha: bigint('total_amount_poisha', { mode: 'bigint' }).notNull(),
+    installmentAmountPoisha: bigint('installment_amount_poisha', { mode: 'bigint' }).notNull(),
+    linesJson: jsonb('lines_json').$type<unknown[]>().notNull().default([]),
+    status: text('status').notNull().default('ACTIVE'),
+    lastJournalId: uuid('last_journal_id'),
+    lastReversalJournalId: uuid('last_reversal_journal_id'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('recurring_journal_templates_company_id_unique').on(t.companyId, t.id),
+    unique('recurring_journal_templates_code_unique').on(t.companyId, t.templateCode),
+    index('recurring_journal_templates_company_status_idx').on(t.companyId, t.status, t.nextRunDate),
+  ],
+);
+
+export const supplierAdvances = pgTable(
+  'supplier_advances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    branchId: uuid('branch_id'),
+    advanceNumber: text('advance_number').notNull(),
+    advanceDate: date('advance_date').notNull(),
+    partyId: uuid('party_id').notNull(),
+    bankAccountId: uuid('bank_account_id').notNull(),
+    advanceAccountId: uuid('advance_account_id').notNull(),
+    grossAmountPoisha: bigint('gross_amount_poisha', { mode: 'bigint' }).notNull(),
+    tdsPoisha: bigint('tds_poisha', { mode: 'bigint' }).notNull().default(0n),
+    cashPaidPoisha: bigint('cash_paid_poisha', { mode: 'bigint' }).notNull(),
+    allocatedPoisha: bigint('allocated_poisha', { mode: 'bigint' }).notNull().default(0n),
+    tdsNature: text('tds_nature').notNull().default('NONE'),
+    reference: text('reference'),
+    narrationEn: text('narration_en').notNull(),
+    narrationBn: text('narration_bn'),
+    status: text('status').notNull().default('OPEN'),
+    journalId: uuid('journal_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('supplier_advances_company_id_unique').on(t.companyId, t.id),
+    unique('supplier_advances_number_unique').on(t.companyId, t.advanceNumber),
+    unique('supplier_advances_idempotency_unique').on(t.companyId, t.idempotencyKey),
+    index('supplier_advances_company_party_idx').on(t.companyId, t.partyId, t.status, t.advanceDate),
+  ],
+);
+
+export const supplierAdvanceAllocations = pgTable(
+  'supplier_advance_allocations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    advanceId: uuid('advance_id').notNull(),
+    documentId: uuid('document_id').notNull(),
+    allocationDate: date('allocation_date').notNull(),
+    amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
+    journalId: uuid('journal_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('supplier_advance_allocations_company_id_unique').on(t.companyId, t.id),
+    unique('supplier_advance_allocations_idempotency_unique').on(t.companyId, t.idempotencyKey),
+    index('supplier_advance_allocations_doc_idx').on(t.companyId, t.documentId),
+    index('supplier_advance_allocations_advance_idx').on(t.companyId, t.advanceId),
+  ],
+);
+
+export const stockCountSessions = pgTable(
+  'stock_count_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    countNumber: text('count_number').notNull(),
+    countDate: date('count_date').notNull(),
+    warehouseId: uuid('warehouse_id').notNull(),
+    varianceAccountId: uuid('variance_account_id').notNull(),
+    status: text('status').notNull().default('POSTED'),
+    notes: text('notes'),
+    totalSurplusPoisha: bigint('total_surplus_poisha', { mode: 'bigint' }).notNull().default(0n),
+    totalShortagePoisha: bigint('total_shortage_poisha', { mode: 'bigint' }).notNull().default(0n),
+    netVariancePoisha: bigint('net_variance_poisha', { mode: 'bigint' }).notNull().default(0n),
+    commandId: uuid('command_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('stock_count_sessions_company_id_unique').on(t.companyId, t.id),
+    unique('stock_count_sessions_number_unique').on(t.companyId, t.countNumber),
+    unique('stock_count_sessions_idempotency_unique').on(t.companyId, t.idempotencyKey),
+    index('stock_count_sessions_company_date_idx').on(t.companyId, t.countDate, t.createdAt),
+  ],
+);
+
+export const stockCountLines = pgTable(
+  'stock_count_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    sessionId: uuid('session_id').notNull(),
+    lineNo: integer('line_no').notNull(),
+    itemId: uuid('item_id').notNull(),
+    systemQty: numeric('system_qty', { precision: 18, scale: 4 }).notNull(),
+    countedQty: numeric('counted_qty', { precision: 18, scale: 4 }).notNull(),
+    varianceQty: numeric('variance_qty', { precision: 18, scale: 4 }).notNull(),
+    unitCostPoisha: bigint('unit_cost_poisha', { mode: 'bigint' }).notNull(),
+    varianceValuePoisha: bigint('variance_value_poisha', { mode: 'bigint' }).notNull(),
+    movementId: uuid('movement_id'),
+    journalId: uuid('journal_id'),
+  },
+  (t) => [
+    unique('stock_count_lines_company_id_unique').on(t.companyId, t.id),
+    index('stock_count_lines_session_idx').on(t.companyId, t.sessionId, t.lineNo),
+  ],
+);

@@ -396,7 +396,9 @@ export async function updateBankAccount(
     }
     if (openingPoisha !== BigInt(existing.opening_poisha)) {
       const submitted = await client.query(
-        `SELECT 1 FROM opening_balance_batches WHERE company_id = $1 AND status = 'SUBMITTED' LIMIT 1`,
+        `SELECT 1 FROM opening_balance_batches
+          WHERE company_id = $1 AND status IN ('SUBMITTED', 'APPROVED', 'POSTED')
+          LIMIT 1`,
         [input.companyId],
       );
       if (submitted.rowCount && submitted.rowCount > 0) {

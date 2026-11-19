@@ -111,8 +111,8 @@ const HEADER_ALIASES: Record<keyof BankStatementMapping, readonly string[]> = {
   date: ['date', 'valuedate', 'transactiondate', 'postingdate', 'trandate', 'valuedt'],
   description: ['description', 'narration', 'details', 'particulars', 'transactiondetails', 'remarks'],
   reference: ['reference', 'ref', 'referenceno', 'chequeno', 'instrumentno', 'transactionid', 'trxid'],
-  debit: ['debit', 'deposit', 'amountin', 'creditamount', 'inflow', 'receipt'],
-  credit: ['credit', 'withdrawal', 'amountout', 'debitamount', 'outflow', 'payment'],
+  debit: ['debit', 'debitamount', 'deposit', 'depositamount', 'amountin', 'inflow', 'receipt'],
+  credit: ['credit', 'creditamount', 'withdrawal', 'withdrawalamount', 'amountout', 'outflow', 'payment'],
   balance: ['balance', 'runningbalance', 'closingbalance', 'availablebalance'],
 };
 
@@ -224,8 +224,12 @@ function error(rowNumber: number, field: string, code: string, message: string):
   return { rowNumber, field, code, message };
 }
 
-function parseRows(content: string, mapping: BankStatementMapping): { headers: string[]; rows: ParsedRow[] } {
-  const parsed = parseCsv(content);
+function parseRows(
+  content: string,
+  mapping: BankStatementMapping,
+  preParsed?: ReturnType<typeof parseCsv>,
+): { headers: string[]; rows: ParsedRow[] } {
+  const parsed = preParsed ?? parseCsv(content);
   if (parsed.errors.length > 0) {
     throw new AppError(400, 'BANK_STATEMENT_CSV_INVALID', parsed.errors[0]!, { errors: parsed.errors });
   }
@@ -558,6 +562,13 @@ function validateImportBody(content: string): void {
   if (!content.trim()) {
     throw new AppError(400, 'BANK_STATEMENT_EMPTY', 'Upload a CSV statement file.');
   }
+  if (content.startsWith('PK\u0003\u0004') || content.includes('\u0000')) {
+    throw new AppError(
+      400,
+      'BANK_STATEMENT_MIME_INVALID',
+      'Binary spreadsheet files (.xlsx) are not supported. Export the statement as CSV before importing.',
+    );
+  }
   if (Buffer.byteLength(content, 'utf8') > MAX_IMPORT_BYTES) {
     throw new AppError(
       400,
@@ -580,12 +591,15 @@ export async function previewBankStatement(
   const content = normaliseContent(input.content);
   validateImportBody(content);
   const parsed = parseCsv(content);
+  if (parsed.errors.length > 0) {
+    throw new AppError(400, 'BANK_STATEMENT_CSV_INVALID', parsed.errors[0]!, { errors: parsed.errors });
+  }
   if (parsed.rows.length === 0) {
     throw new AppError(400, 'BANK_STATEMENT_EMPTY', 'The statement file is empty.');
   }
   const headers = parsed.rows[0]!.map((header) => header.trim());
   const mapping = resolveMapping(headers, input.mapping);
-  const result = parseRows(content, mapping);
+  const result = parseRows(content, mapping, parsed);
   await validateStatementRows(database, companyId, bankAccountId, result.rows);
   const summary = summariseRows(result.rows);
   return {
@@ -773,13 +787,16 @@ export async function importBankStatement(
   if (!sourceFileName || sourceFileName.length > 255) {
     throw new AppError(400, 'BANK_STATEMENT_FILE_NAME_INVALID', 'The source file name must be 1–255 characters.');
   }
-  const sourceMimeType = input.sourceMimeType.trim();
+  const sourceMimeType = input.sourceMimeType.trim().toLowerCase();
   if (
-    !['text/csv', 'text/plain', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(
-      sourceMimeType,
-    )
+    !['text/csv', 'text/plain', 'application/csv', 'application/vnd.ms-excel'].includes(sourceMimeType) ||
+    sourceFileName.toLowerCase().endsWith('.xlsx')
   ) {
-    throw new AppError(400, 'BANK_STATEMENT_MIME_INVALID', 'The source file must be CSV, text or XLSX.');
+    throw new AppError(
+      400,
+      'BANK_STATEMENT_MIME_INVALID',
+      'The source file must be a CSV or plain-text statement file. Binary XLSX files are not supported.',
+    );
   }
   const hash = createHash('sha256').update(content).digest('hex');
 
@@ -788,11 +805,22 @@ export async function importBankStatement(
       `bank-statement-import:${input.companyId}:${input.bankAccountId}`,
     ]);
     const existingKey = await client.query<BankStatementRow>(
-      `${STATEMENT_SELECT} WHERE s.company_id = $1 AND s.idempotency_key = $2`,
-      [input.companyId, input.idempotencyKey],
+      `${STATEMENT_SELECT} WHERE s.company_id = $1 AND s.bank_account_id = $2 AND s.idempotency_key = $3`,
+      [input.companyId, input.bankAccountId, input.idempotencyKey],
     );
     if (existingKey.rows[0]) {
       return { statement: mapStatement(existingKey.rows[0]), replayed: true };
+    }
+    const conflictingKey = await client.query<{ id: string }>(
+      `SELECT id FROM bank_statements WHERE company_id = $1 AND idempotency_key = $2 AND bank_account_id <> $3`,
+      [input.companyId, input.idempotencyKey, input.bankAccountId],
+    );
+    if (conflictingKey.rows[0]) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_KEY_CONFLICT',
+        'This Idempotency-Key was already used to import a statement on a different bank account.',
+      );
     }
     await loadBankAccount(client, input.companyId, input.bankAccountId, { requireActive: true });
 
@@ -811,12 +839,15 @@ export async function importBankStatement(
     }
 
     const parsed = parseCsv(content);
+    if (parsed.errors.length > 0) {
+      throw new AppError(400, 'BANK_STATEMENT_CSV_INVALID', parsed.errors[0]!, { errors: parsed.errors });
+    }
     if (parsed.rows.length === 0) {
       throw new AppError(400, 'BANK_STATEMENT_EMPTY', 'The statement file is empty.');
     }
     const headers = parsed.rows[0]!.map((header) => header.trim());
     const mapping = resolveMapping(headers, input.mapping);
-    const result = parseRows(content, mapping);
+    const result = parseRows(content, mapping, parsed);
     await validateStatementRows(client, input.companyId, input.bankAccountId, result.rows);
     // Row-level period checks above are authoritative; this call proves the account still exists and
     // the route is not importing into a period that has since been closed between preview and import.

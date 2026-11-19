@@ -35,6 +35,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0015_payroll_labour_act',
       '0016_manufacturing_mushak43',
       '0017_mfs_webhooks_settlements',
+      '0018_fixed_assets',
+      '0019_ledger_hash_chain',
+      '0020_mushak_6_6_decoupling',
+      '0021_sales_receipt_ait_vds',
+      '0022_tax_psr_and_slabs',
+      '0023_supplementary_duty_65',
+      '0024_pdc_cheques_subledger',
+      '0025_imprest_petty_cash',
+      '0026_recurring_accruals_advances_stockcount',
+      '0027_enterprise_workflows_completion',
+      '0028_fix_schema_triggers_constraints_and_views',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -111,7 +122,36 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         'demo_requests',
         'bd_gazetted_holidays',
         'compliance_calendar_events',
+        'document_sequences',
+        'withholding_tax_returns',
+        'withholding_return_lines',
+        'payroll_employees',
+        'payroll_runs',
+        'payroll_run_lines',
+        'mushak_43_declarations',
+        'mushak_43_ingredients',
+        'production_batches',
         'mfs_webhook_events',
+        'fixed_assets',
+        'fixed_asset_depreciation_runs',
+        'inventory_branch_transfers',
+        'cheque_instruments',
+        'petty_cash_funds',
+        'petty_cash_vouchers',
+        'recurring_journal_templates',
+        'supplier_advances',
+        'supplier_advance_allocations',
+        'stock_count_sessions',
+        'stock_count_lines',
+        'cost_centers',
+        'account_budgets',
+        'customer_advances',
+        'customer_advance_allocations',
+        'purchase_orders',
+        'purchase_order_lines',
+        'goods_received_notes',
+        'goods_received_note_lines',
+        'wppf_allocations',
       ]),
     );
 
@@ -128,7 +168,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(17);
+    expect(second.alreadyApplied).toBe(28);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -185,8 +225,19 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   });
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 17 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 28 });
     expect(down.rolledBack).toEqual([
+      '0028_fix_schema_triggers_constraints_and_views',
+      '0027_enterprise_workflows_completion',
+      '0026_recurring_accruals_advances_stockcount',
+      '0025_imprest_petty_cash',
+      '0024_pdc_cheques_subledger',
+      '0023_supplementary_duty_65',
+      '0022_tax_psr_and_slabs',
+      '0021_sales_receipt_ait_vds',
+      '0020_mushak_6_6_decoupling',
+      '0019_ledger_hash_chain',
+      '0018_fixed_assets',
       '0017_mfs_webhooks_settlements',
       '0016_manufacturing_mushak43',
       '0015_payroll_labour_act',
@@ -208,7 +259,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const remaining = await database.pool.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'accounts', 'periods', 'journals', 'journal_lines', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'mfs_webhook_events')`,
+        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'accounts', 'periods', 'journals', 'journal_lines', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations')`,
     );
     expect(remaining.rows).toEqual([]);
 
@@ -231,6 +282,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0015_payroll_labour_act',
       '0016_manufacturing_mushak43',
       '0017_mfs_webhooks_settlements',
+      '0018_fixed_assets',
+      '0019_ledger_hash_chain',
+      '0020_mushak_6_6_decoupling',
+      '0021_sales_receipt_ait_vds',
+      '0022_tax_psr_and_slabs',
+      '0023_supplementary_duty_65',
+      '0024_pdc_cheques_subledger',
+      '0025_imprest_petty_cash',
+      '0026_recurring_accruals_advances_stockcount',
+      '0027_enterprise_workflows_completion',
+      '0028_fix_schema_triggers_constraints_and_views',
     ]);
   });
 });

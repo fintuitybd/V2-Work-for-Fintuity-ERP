@@ -142,8 +142,8 @@ export async function createOrResendInvitation(
   let result: { invitationId: string; reused: boolean; inviterName: string };
   try {
     result = await withTransaction(pool, async (client) => {
-      const current = await client.query<{ id: string; resend_count: number }>(
-        `SELECT id, resend_count
+      const current = await client.query<{ id: string; role: string; resend_count: number }>(
+        `SELECT id, role, resend_count
          FROM invitations
         WHERE organisation_id = $1
           AND lower(email) = $2
@@ -157,6 +157,9 @@ export async function createOrResendInvitation(
       let reused = false;
 
       if (pending) {
+        if (isRole(pending.role) && !canAssignRole(input.actor.role, pending.role)) {
+          throw new AppError(403, 'FORBIDDEN', 'You cannot modify an invitation for that role.');
+        }
         invitationId = pending.id;
         reused = true;
         await client.query(
@@ -244,7 +247,13 @@ export interface ResendInvitationResult {
 export async function resendInvitation(
   pool: Pool,
   config: AppConfig,
-  input: { invitationId: string; organisationId: string; actorUserId: string; actorName: string },
+  input: {
+    invitationId: string;
+    organisationId: string;
+    actor: Pick<MembershipContext, 'role'>;
+    actorUserId: string;
+    actorName: string;
+  },
 ): Promise<ResendInvitationResult> {
   const token = generateToken(32);
   const expiresAt = new Date(Date.now() + config.invitationExpiryHours * 3_600_000);
@@ -272,6 +281,9 @@ export async function resendInvitation(
     }
     if (!isRole(row.role)) {
       throw new AppError(409, 'INVITATION_INVALID', 'This invitation is invalid.');
+    }
+    if (!canAssignRole(input.actor.role, row.role)) {
+      throw new AppError(403, 'FORBIDDEN', 'You cannot resend an invitation for that role.');
     }
     await client.query(
       `UPDATE invitations
@@ -310,11 +322,16 @@ export async function resendInvitation(
 
 export async function revokeInvitation(
   pool: Pool,
-  input: { invitationId: string; organisationId: string; actorUserId: string },
+  input: {
+    invitationId: string;
+    organisationId: string;
+    actor: Pick<MembershipContext, 'role'>;
+    actorUserId: string;
+  },
 ): Promise<void> {
   await withTransaction(pool, async (client) => {
-    const result = await client.query<{ id: string; accepted_at: Date | null; revoked_at: Date | null }>(
-      `SELECT id, accepted_at, revoked_at
+    const result = await client.query<{ id: string; role: string; accepted_at: Date | null; revoked_at: Date | null }>(
+      `SELECT id, role, accepted_at, revoked_at
          FROM invitations
         WHERE id = $1 AND organisation_id = $2
         FOR UPDATE`,
@@ -322,6 +339,9 @@ export async function revokeInvitation(
     );
     const row = result.rows[0];
     if (!row) throw new AppError(404, 'INVITATION_NOT_FOUND', 'Invitation not found.');
+    if (isRole(row.role) && !canAssignRole(input.actor.role, row.role)) {
+      throw new AppError(403, 'FORBIDDEN', 'You cannot revoke an invitation for that role.');
+    }
     if (row.accepted_at || row.revoked_at) {
       throw new AppError(409, 'INVITATION_NOT_PENDING', 'This invitation is no longer pending.');
     }
@@ -531,6 +551,12 @@ export async function acceptInvitation(
         throw new AppError(409, 'ALREADY_MEMBER', 'You already belong to this organisation.');
       }
       membershipId = membership.id;
+      if (membership.status === 'REMOVED') {
+        await client.query(
+          `DELETE FROM company_memberships WHERE organisation_id = $1 AND membership_id = $2`,
+          [invitation.organisation_id, membershipId],
+        );
+      }
       await client.query(`UPDATE memberships SET role = $2, status = 'ACTIVE' WHERE id = $1`, [
         membershipId,
         invitation.role,
@@ -553,7 +579,7 @@ export async function acceptInvitation(
         `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status)
          VALUES ($1, $2, $3, 'ACTIVE')
          ON CONFLICT (membership_id, company_id)
-         DO UPDATE SET status = 'ACTIVE', role_override = NULL`,
+         DO UPDATE SET status = 'ACTIVE', role_override = company_memberships.role_override`,
         [invitation.organisation_id, company.id, membershipId],
       );
     }

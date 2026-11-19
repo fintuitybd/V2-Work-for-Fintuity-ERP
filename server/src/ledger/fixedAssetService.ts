@@ -16,8 +16,8 @@ export type FixedAssetCategory =
   | 'VEHICLES'
   | 'COMPUTERS';
 
-export type DepreciationMethod = 'STRAIGHT_LINE' | 'REDUCING_BALANCE';
-export type FixedAssetStatus = 'ACTIVE' | 'DISPOSED' | 'WRITTEN_OFF';
+export type DepreciationMethod = 'STRAIGHT_LINE' | 'REDUCING_BALANCE' | 'WRITTEN_DOWN_VALUE';
+export type FixedAssetStatus = 'ACTIVE' | 'FULLY_DEPRECIATED' | 'DISPOSED' | 'WRITTEN_OFF';
 
 export interface FixedAssetDto {
   id: string;
@@ -67,7 +67,9 @@ export interface FixedAssetSummaryDto {
   temporaryDifferencePoisha: string;
   temporaryDifferenceBdt: string;
   activeAssetCount: number;
+  fullyDepreciatedAssetCount: number;
   disposedAssetCount: number;
+  writtenOffAssetCount: number;
 }
 
 interface FixedAssetRow {
@@ -185,17 +187,25 @@ export async function listFixedAssets(
   let carrying = 0n;
   let taxWdv = 0n;
   let activeCount = 0;
+  let fullyDepreciatedCount = 0;
   let disposedCount = 0;
+  let writtenOffCount = 0;
 
   for (const asset of assets) {
-    if (asset.status === 'ACTIVE') {
-      activeCount += 1;
+    if (asset.status === 'ACTIVE' || asset.status === 'FULLY_DEPRECIATED') {
+      if (asset.status === 'ACTIVE') {
+        activeCount += 1;
+      } else {
+        fullyDepreciatedCount += 1;
+      }
       grossCost += BigInt(asset.originalCostPoisha);
       accumDepr += BigInt(asset.accumulatedDepreciationPoisha);
       carrying += BigInt(asset.carryingAmountPoisha);
       taxWdv += BigInt(asset.taxWdvPoisha);
-    } else {
+    } else if (asset.status === 'DISPOSED') {
       disposedCount += 1;
+    } else if (asset.status === 'WRITTEN_OFF') {
+      writtenOffCount += 1;
     }
   }
 
@@ -214,7 +224,9 @@ export async function listFixedAssets(
       temporaryDifferencePoisha: tempDiff.toString(),
       temporaryDifferenceBdt: formatPoishaAsBdt(tempDiff),
       activeAssetCount: activeCount,
+      fullyDepreciatedAssetCount: fullyDepreciatedCount,
       disposedAssetCount: disposedCount,
+      writtenOffAssetCount: writtenOffCount,
     },
   };
 }
@@ -331,11 +343,18 @@ export async function runFixedAssetDepreciation(
     requestId: string;
     periodId: string;
     runDate?: string;
+    idempotencyKey?: string;
   },
 ) {
   return withTransaction(pool, async (client) => {
-    const periodRes = await client.query<{ id: string; code: string; end_date: Date; status: string }>(
-      `SELECT id, code, end_date, status FROM periods WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    const periodRes = await client.query<{
+      id: string;
+      code: string;
+      start_date: Date;
+      end_date: Date;
+      status: string;
+    }>(
+      `SELECT id, code, start_date, end_date, status FROM periods WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [input.companyId, input.periodId],
     );
     const period = periodRes.rows[0];
@@ -343,6 +362,22 @@ export async function runFixedAssetDepreciation(
     if (period.status !== 'OPEN') {
       throw new AppError(409, 'PERIOD_NOT_OPEN', `Period ${period.code} is ${period.status}.`);
     }
+
+    const periodStartIso = formatDatabaseDate(period.start_date);
+    const periodEndIso = formatDatabaseDate(period.end_date);
+    if (input.runDate !== undefined) {
+      if (!isValidIsoDate(input.runDate)) {
+        throw new AppError(400, 'INVALID_RUN_DATE', 'Depreciation run date must be a valid YYYY-MM-DD date.');
+      }
+      if (input.runDate < periodStartIso || input.runDate > periodEndIso) {
+        throw new AppError(
+          400,
+          'RUN_DATE_OUTSIDE_PERIOD',
+          `Depreciation run date ${input.runDate} must fall within period ${period.code} (${periodStartIso} to ${periodEndIso}).`,
+        );
+      }
+    }
+    const postingDate = input.runDate ?? periodEndIso;
 
     const existingRun = await client.query<{ id: string }>(
       `SELECT id FROM fixed_asset_depreciation_runs WHERE company_id = $1 AND period_id = $2`,
@@ -362,12 +397,13 @@ export async function runFixedAssetDepreciation(
               disposed_at, disposal_proceeds_poisha::text, disposal_journal_id,
               created_at, updated_at
          FROM fixed_assets
-        WHERE company_id = $1 AND status = 'ACTIVE'
+        WHERE company_id = $1
+          AND status = 'ACTIVE'
+          AND acquisition_date <= $2::date
         FOR UPDATE`,
-      [input.companyId],
+      [input.companyId, postingDate],
     );
 
-    const postingDate = input.runDate && isValidIsoDate(input.runDate) ? input.runDate : formatDatabaseDate(period.end_date);
     let totalIfrsDepr = 0n;
     let totalTaxDepr = 0n;
     let processed = 0;
@@ -379,17 +415,32 @@ export async function runFixedAssetDepreciation(
     }> = [];
 
     for (const asset of assetsRes.rows) {
+      if (formatDatabaseDate(asset.acquisition_date) > postingDate) continue;
       const cost = BigInt(asset.cost_poisha);
       const salvage = BigInt(asset.salvage_value_poisha);
       const accum = BigInt(asset.accumulated_depreciation_poisha);
       const remaining = cost - salvage - accum;
-      if (remaining <= 0n) continue;
+      if (remaining <= 0n) {
+        await client.query(
+          `UPDATE fixed_assets
+              SET status = 'FULLY_DEPRECIATED',
+                  updated_at = now()
+            WHERE company_id = $1 AND id = $2 AND status = 'ACTIVE'`,
+          [input.companyId, asset.id],
+        );
+        continue;
+      }
 
-      const rawMonthly =
-        asset.depreciation_method === 'REDUCING_BALANCE'
-          ? ((cost - accum) * BigInt(asset.depreciation_rate_bps)) / 120000n
+      const isWdvMethod =
+        asset.depreciation_method === 'REDUCING_BALANCE' ||
+        asset.depreciation_method === 'WRITTEN_DOWN_VALUE';
+      const rawMonthly = isWdvMethod
+        ? ((cost - accum) * BigInt(asset.depreciation_rate_bps)) / 120000n
+        : asset.months_depreciated + 1 >= asset.useful_life_months
+          ? remaining
           : (cost - salvage) / BigInt(asset.useful_life_months);
       const monthlyIfrs = rawMonthly > remaining ? remaining : rawMonthly > 0n ? rawMonthly : 1n;
+      const nextStatus: FixedAssetStatus = remaining - monthlyIfrs <= 0n ? 'FULLY_DEPRECIATED' : 'ACTIVE';
 
       const taxWdv = BigInt(asset.tax_wdv_poisha);
       const monthlyTax = (taxWdv * BigInt(asset.tax_third_schedule_rate_bps)) / 120000n;
@@ -400,9 +451,10 @@ export async function runFixedAssetDepreciation(
             SET accumulated_depreciation_poisha = accumulated_depreciation_poisha + $3,
                 tax_wdv_poisha = GREATEST(0, tax_wdv_poisha - $4),
                 months_depreciated = months_depreciated + 1,
+                status = $5,
                 updated_at = now()
           WHERE company_id = $1 AND id = $2`,
-        [input.companyId, asset.id, monthlyIfrs.toString(), clampedTax.toString()],
+        [input.companyId, asset.id, monthlyIfrs.toString(), clampedTax.toString(), nextStatus],
       );
 
       journalLines.push(
@@ -441,6 +493,7 @@ export async function runFixedAssetDepreciation(
       sourceModule: 'FIXED_ASSETS',
       sourceDocId: null,
       sourceDocRef: `DEPR-${period.code}`,
+      idempotencyKey: input.idempotencyKey?.trim() || `FA-DEPR:${input.companyId}:${input.periodId}`,
       narration: `Monthly IAS 16 fixed asset depreciation run for period ${period.code}`,
       narrationBn: null,
       lines: journalLines,
@@ -468,6 +521,29 @@ export async function runFixedAssetDepreciation(
     );
 
     const runId = runInserted.rows[0]?.id ?? postedJournal.id;
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'fixed_asset.depreciation_run',
+      entityType: 'fixed_asset_depreciation_run',
+      entityId: runId,
+      before: null,
+      after: {
+        periodId: input.periodId,
+        postingDate,
+        assetsProcessed: processed,
+        totalIfrsDeprPoisha: totalIfrsDepr.toString(),
+        totalTaxDeprPoisha: totalTaxDepr.toString(),
+        journalId: postedJournal.id,
+      },
+      reason: `Monthly IAS 16 fixed asset depreciation run for period ${period.code}.`,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
     return {
       run: {
         id: runId,
@@ -505,6 +581,7 @@ export async function disposeFixedAsset(
     gainAccountId?: string;
     lossAccountId?: string;
     notes?: string;
+    idempotencyKey?: string;
   },
 ) {
   if (!isValidIsoDate(input.disposalDate)) {
@@ -532,9 +609,23 @@ export async function disposeFixedAsset(
     );
     const asset = assetRes.rows[0];
     if (!asset) throw new AppError(404, 'FIXED_ASSET_NOT_FOUND', 'Fixed asset not found.');
-    if (asset.status !== 'ACTIVE') {
-      throw new AppError(409, 'FIXED_ASSET_NOT_ACTIVE', 'Only an ACTIVE asset can be disposed.');
+    if (asset.status !== 'ACTIVE' && asset.status !== 'FULLY_DEPRECIATED') {
+      throw new AppError(409, 'FIXED_ASSET_NOT_ACTIVE', 'Only an ACTIVE or FULLY_DEPRECIATED asset can be disposed.');
     }
+
+    const bankAccRes = await client.query<{ gl_account_id: string | null; is_active: boolean }>(
+      `SELECT gl_account_id, is_active FROM bank_accounts WHERE company_id = $1 AND id = $2`,
+      [input.companyId, input.bankAccountId],
+    );
+    const bankAcc = bankAccRes.rows[0];
+    if (!bankAcc || !bankAcc.is_active || !bankAcc.gl_account_id) {
+      throw new AppError(
+        400,
+        'INVALID_BANK_ACCOUNT',
+        'Selected bank account was not found, is inactive, or has no mapped GL account.',
+      );
+    }
+    const settlementGlAccountId = bankAcc.gl_account_id;
 
     const cost = BigInt(asset.cost_poisha);
     const accum = BigInt(asset.accumulated_depreciation_poisha);
@@ -548,7 +639,7 @@ export async function disposeFixedAsset(
     const lines: Array<{ accountId: string; debit: string; credit: string; memo: string }> = [];
     if (proceedsPoisha > 0n) {
       lines.push({
-        accountId: input.bankAccountId,
+        accountId: settlementGlAccountId,
         debit: formatPoishaAsBdt(proceedsPoisha),
         credit: '0',
         memo: `Disposal proceeds — ${asset.asset_code}`,
@@ -570,15 +661,109 @@ export async function disposeFixedAsset(
     });
 
     if (netDiff > 0n) {
+      let gainAccountId = input.gainAccountId;
+      if (gainAccountId) {
+        if (gainAccountId === asset.depr_expense_account_id) {
+          throw new AppError(
+            400,
+            'INVALID_DISPOSAL_GAIN_ACCOUNT',
+            'Gain on disposal cannot be posted to the depreciation expense account (IAS 16.68).',
+          );
+        }
+        const gainAccCheck = await client.query<{ id: string }>(
+          `SELECT id FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = true`,
+          [input.companyId, gainAccountId],
+        );
+        if (!gainAccCheck.rows[0]) {
+          throw new AppError(400, 'INVALID_DISPOSAL_GAIN_ACCOUNT', 'Gain on disposal account not found or inactive.');
+        }
+      } else {
+        const defaultGainAcc = await client.query<{ id: string }>(
+          `SELECT id FROM accounts
+            WHERE company_id = $1
+              AND is_active = true
+              AND id <> $2
+              AND (
+                code IN ('4210', '4200', '4900', '4190')
+                OR name_en ILIKE '%disposal%'
+                OR name_en ILIKE '%other income%'
+                OR account_type = 'REVENUE'
+              )
+            ORDER BY
+              CASE
+                WHEN code = '4210' OR name_en ILIKE '%disposal%' THEN 0
+                WHEN code IN ('4200', '4900', '4190') OR name_en ILIKE '%other income%' THEN 1
+                ELSE 2
+              END,
+              code ASC
+            LIMIT 1`,
+          [input.companyId, asset.depr_expense_account_id],
+        );
+        if (!defaultGainAcc.rows[0]) {
+          throw new AppError(
+            400,
+            'DISPOSAL_GAIN_ACCOUNT_REQUIRED',
+            'Specify a dedicated gain on disposal account (IAS 16.68).',
+          );
+        }
+        gainAccountId = defaultGainAcc.rows[0].id;
+      }
       lines.push({
-        accountId: input.gainAccountId ?? asset.depr_expense_account_id,
+        accountId: gainAccountId,
         debit: '0',
         credit: formatPoishaAsBdt(netDiff),
         memo: `Gain on disposal — ${asset.asset_code}`,
       });
     } else if (netDiff < 0n) {
+      let lossAccountId = input.lossAccountId;
+      if (lossAccountId) {
+        if (lossAccountId === asset.depr_expense_account_id) {
+          throw new AppError(
+            400,
+            'INVALID_DISPOSAL_LOSS_ACCOUNT',
+            'Loss on disposal cannot be posted to the depreciation expense account (IAS 16.68).',
+          );
+        }
+        const lossAccCheck = await client.query<{ id: string }>(
+          `SELECT id FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = true`,
+          [input.companyId, lossAccountId],
+        );
+        if (!lossAccCheck.rows[0]) {
+          throw new AppError(400, 'INVALID_DISPOSAL_LOSS_ACCOUNT', 'Loss on disposal account not found or inactive.');
+        }
+      } else {
+        const defaultLossAcc = await client.query<{ id: string }>(
+          `SELECT id FROM accounts
+            WHERE company_id = $1
+              AND is_active = true
+              AND id <> $2
+              AND (
+                code IN ('5910', '5900', '5800', '5590')
+                OR name_en ILIKE '%disposal%'
+                OR name_en ILIKE '%loss%'
+                OR account_type = 'EXPENSE'
+              )
+            ORDER BY
+              CASE
+                WHEN code = '5910' OR name_en ILIKE '%disposal%' THEN 0
+                WHEN code IN ('5900', '5800', '5590') OR name_en ILIKE '%loss%' THEN 1
+                ELSE 2
+              END,
+              code DESC
+            LIMIT 1`,
+          [input.companyId, asset.depr_expense_account_id],
+        );
+        if (!defaultLossAcc.rows[0]) {
+          throw new AppError(
+            400,
+            'DISPOSAL_LOSS_ACCOUNT_REQUIRED',
+            'Specify a dedicated loss on disposal account (IAS 16.68).',
+          );
+        }
+        lossAccountId = defaultLossAcc.rows[0].id;
+      }
       lines.push({
-        accountId: input.lossAccountId ?? asset.depr_expense_account_id,
+        accountId: lossAccountId,
         debit: formatPoishaAsBdt(-netDiff),
         credit: '0',
         memo: `Loss on disposal — ${asset.asset_code}`,
@@ -597,6 +782,7 @@ export async function disposeFixedAsset(
       sourceModule: 'FIXED_ASSETS',
       sourceDocId: asset.id,
       sourceDocRef: asset.asset_code,
+      idempotencyKey: input.idempotencyKey?.trim() || `FA-DISPOSE:${asset.id}`,
       narration: input.notes?.trim() || `Disposal of fixed asset ${asset.asset_code} (${asset.name_en})`,
       narrationBn: null,
       lines,
@@ -605,6 +791,7 @@ export async function disposeFixedAsset(
     const updated = await client.query<FixedAssetRow>(
       `UPDATE fixed_assets
           SET status = 'DISPOSED',
+              tax_wdv_poisha = 0,
               disposed_at = $3,
               disposal_proceeds_poisha = $4,
               disposal_gain_loss_poisha = $5,
@@ -630,6 +817,33 @@ export async function disposeFixedAsset(
     );
 
     const updatedRow = updated.rows[0]!;
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'fixed_asset.disposed',
+      entityType: 'fixed_asset',
+      entityId: asset.id,
+      before: {
+        status: asset.status,
+        carryingAmountPoisha: carrying.toString(),
+        taxWdvPoisha: taxWdv.toString(),
+      },
+      after: {
+        status: 'DISPOSED',
+        disposalDate: input.disposalDate,
+        proceedsPoisha: proceedsPoisha.toString(),
+        netDifferencePoisha: netDiff.toString(),
+        taxWdvPoisha: '0',
+        journalId: journal.id,
+      },
+      reason: input.notes?.trim() || `Disposal of fixed asset ${asset.asset_code} (${asset.name_en})`,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
     return {
       asset: mapAssetRow(updatedRow),
       journalId: journal.id,

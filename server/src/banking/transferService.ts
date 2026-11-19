@@ -290,14 +290,14 @@ export async function createBankTransfer(
       lines: [
         {
           accountId: to.gl_account_id,
-          debit: amount.toString(),
+          debit: formatPoishaAsBdt(amount),
           credit: '0',
           memo: `Transfer from ${from.name}`,
         },
         {
           accountId: from.gl_account_id,
           debit: '0',
-          credit: amount.toString(),
+          credit: formatPoishaAsBdt(amount),
           memo: `Transfer to ${to.name}`,
         },
       ],

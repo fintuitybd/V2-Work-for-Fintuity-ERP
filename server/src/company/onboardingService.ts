@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permissions.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { ONBOARDING_STEPS } from './constants.ts';
 import { getCompanyProfile, isCompanyProfileComplete, type CompanyProfileDto } from './companyService.ts';
@@ -50,7 +51,7 @@ async function loadCounts(database: Queryable, companyId: string): Promise<Count
        (SELECT count(*) FROM periods WHERE company_id = $1)::text AS periods,
        (SELECT count(*) FROM accounts WHERE company_id = $1 AND is_active = true)::text AS active_accounts,
        (SELECT count(*) FROM opening_balance_batches
-         WHERE company_id = $1 AND status = 'SUBMITTED' AND balanced = true)::text AS submitted_batches,
+         WHERE company_id = $1 AND status IN ('SUBMITTED', 'APPROVED', 'POSTED') AND balanced = true)::text AS submitted_batches,
        (SELECT count(*) FROM bank_accounts
          WHERE company_id = $1 AND status = 'ACTIVE' AND is_principal = true)::text AS principal_accounts`,
     [companyId],
@@ -231,19 +232,76 @@ export async function completeOnboarding(
       [input.companyId, input.organisationId],
     );
 
-    const accountRows = await client.query<{ id: string; code: string }>(
-      `SELECT id, code FROM accounts WHERE company_id = $1 AND code IN ('2120', '1140', '2130', '2140', '2150')`,
+    const accountRows = await client.query<{
+      id: string;
+      code: string;
+      account_type: string;
+      control_subledger: string;
+    }>(
+      `SELECT id, code, account_type, control_subledger
+         FROM accounts
+        WHERE company_id = $1
+          AND is_active = true
+          AND code IN ('2120', '1140', '2130', '2140', '2150')`,
       [input.companyId],
     );
-    const accountsByCode = new Map<string, string>();
+    const accountsByCode = new Map<string, { id: string; accountType: string; controlSubledger: string }>();
     for (const row of accountRows.rows) {
-      accountsByCode.set(row.code, row.id);
+      accountsByCode.set(row.code, {
+        id: row.id,
+        accountType: row.account_type,
+        controlSubledger: row.control_subledger,
+      });
     }
-    const vatOutputAccountId = accountsByCode.get('2120') ?? null;
-    const vatInputAccountId = accountsByCode.get('1140') ?? null;
-    const vdsPayableAccountId = accountsByCode.get('2130') ?? null;
-    const tdsPayableAccountId = accountsByCode.get('2140') ?? null;
-    const reverseChargePayableAccountId = accountsByCode.get('2150') ?? vatOutputAccountId ?? '';
+    const out2120 = accountsByCode.get('2120');
+    const in1140 = accountsByCode.get('1140');
+    const vds2130 = accountsByCode.get('2130');
+    const tds2140 = accountsByCode.get('2140');
+    const rc2150 = accountsByCode.get('2150');
+
+    const vatOutputAccountId = out2120 && out2120.accountType === 'LIABILITY' ? out2120.id : null;
+    const vatInputAccountId =
+      in1140 && in1140.accountType === 'ASSET' && in1140.controlSubledger === 'VAT_CURRENT_ACCOUNT' ? in1140.id : null;
+    const vdsPayableAccountId =
+      vds2130 && vds2130.accountType === 'LIABILITY' && vds2130.controlSubledger === 'VDS_PAYABLE' ? vds2130.id : null;
+    const tdsPayableAccountId =
+      tds2140 && tds2140.accountType === 'LIABILITY' && tds2140.controlSubledger === 'TDS_PAYABLE' ? tds2140.id : null;
+    const reverseChargePayableAccountId =
+      rc2150 && rc2150.accountType === 'LIABILITY' && rc2150.controlSubledger === 'NONE'
+        ? rc2150.id
+        : out2120 && out2120.accountType === 'LIABILITY' && out2120.controlSubledger === 'NONE'
+          ? out2120.id
+          : null;
+
+    const actorRes = await client.query<{
+      id: string;
+      name: string;
+      email: string;
+      membership_role: string | null;
+      role_override: string | null;
+    }>(
+      `SELECT u.id, u.name, u.email, m.role AS membership_role, cm.role_override
+         FROM users u
+         LEFT JOIN memberships m
+           ON m.organisation_id = $2 AND m.user_id = u.id AND m.status = 'ACTIVE'
+         LEFT JOIN company_memberships cm
+           ON cm.company_id = $1 AND cm.membership_id = m.id AND cm.status = 'ACTIVE'
+        WHERE u.id = $3
+        LIMIT 1`,
+      [input.companyId, input.organisationId, input.actorUserId],
+    );
+    const actor = actorRes.rows[0];
+    const actorRole: Role | null =
+      actor?.membership_role && isRole(actor.membership_role)
+        ? effectiveRole(
+            actor.membership_role,
+            actor.role_override && isRole(actor.role_override) ? actor.role_override : null,
+          )
+        : null;
+    const hasRealApprover =
+      Boolean(actor?.id) &&
+      Boolean(actor?.name?.trim()) &&
+      Boolean(actorRole && hasPermission(actorRole, 'MANAGE_COMPANY_SETTINGS'));
 
     const existingPolicies = await client.query<{ key: string }>(
       `SELECT key FROM company_settings WHERE company_id = $1 AND key IN ('sales_tax_policy', 'purchase_tax_policy')`,
@@ -252,28 +310,36 @@ export async function completeOnboarding(
     const existingKeys = new Set(existingPolicies.rows.map((row) => row.key));
     const nowIso = new Date().toISOString();
 
-    if (!existingKeys.has('sales_tax_policy')) {
-      const salesTaxPolicy = {
-        status: 'APPROVED',
-        packVersion: 'bd-2026-v1',
-        reviewerName: 'Statutory Baseline Adoption',
-        reviewerQualification: 'Statutory Baseline Adoption (Ordinance No. 38 of 2026 & ITA 2023)',
-        approvedBy: input.actorUserId,
-        approvedAt: nowIso,
-        outputVatAccountId: vatOutputAccountId,
-      };
+    if (!existingKeys.has('sales_tax_policy') && vatOutputAccountId && actor?.id) {
+      const salesTaxPolicy = hasRealApprover
+        ? {
+            status: 'PENDING_APPROVAL',
+            packVersion: 'bd-2026-v1',
+            outputVatAccountId: vatOutputAccountId,
+            recordedBy: actor.id,
+            recordedByName: actor.name.trim(),
+            recordedByRole: actorRole,
+            recordedAt: nowIso,
+          }
+        : {
+            status: 'PENDING_APPROVAL',
+            packVersion: 'bd-2026-v1',
+            outputVatAccountId: vatOutputAccountId,
+            recordedBy: actor.id,
+            recordedAt: nowIso,
+          };
       const inserted = await client.query(
-        `INSERT INTO company_settings (company_id, key, value_json)
-         VALUES ($1, 'sales_tax_policy', $2)
+        `INSERT INTO company_settings (company_id, key, value_json, updated_by)
+         VALUES ($1, 'sales_tax_policy', $2, $3)
          ON CONFLICT (company_id, key) DO NOTHING
          RETURNING key`,
-        [input.companyId, JSON.stringify(salesTaxPolicy)],
+        [input.companyId, JSON.stringify(salesTaxPolicy), actor.id],
       );
       if ((inserted.rowCount ?? 0) > 0) {
         await writeAuditEvent(client, {
           organisationId: input.organisationId,
           companyId: input.companyId,
-          actorUserId: input.actorUserId,
+          actorUserId: actor.id,
           sessionId: input.sessionId,
           action: 'company.tax_policy_auto_seeded',
           entityType: 'company_settings',
@@ -286,31 +352,49 @@ export async function completeOnboarding(
       }
     }
 
-    if (!existingKeys.has('purchase_tax_policy')) {
-      const purchaseTaxPolicy = {
-        status: 'APPROVED',
-        packVersion: 'bd-2026-v1',
-        reviewerName: 'Statutory Baseline Adoption',
-        reviewerQualification: 'Statutory Baseline Adoption (Ordinance No. 38 of 2026 & ITA 2023)',
-        approvedBy: input.actorUserId,
-        approvedAt: nowIso,
-        inputVatAccountId: vatInputAccountId,
-        vdsPayableAccountId: vdsPayableAccountId,
-        tdsPayableAccountId: tdsPayableAccountId,
-        reverseChargePayableAccountId: reverseChargePayableAccountId,
-      };
+    if (
+      !existingKeys.has('purchase_tax_policy') &&
+      vatInputAccountId &&
+      vdsPayableAccountId &&
+      tdsPayableAccountId &&
+      reverseChargePayableAccountId &&
+      actor?.id
+    ) {
+      const purchaseTaxPolicy = hasRealApprover
+        ? {
+            status: 'PENDING_APPROVAL',
+            packVersion: 'bd-2026-v1',
+            inputVatAccountId: vatInputAccountId,
+            vdsPayableAccountId: vdsPayableAccountId,
+            tdsPayableAccountId: tdsPayableAccountId,
+            reverseChargePayableAccountId: reverseChargePayableAccountId,
+            recordedBy: actor.id,
+            recordedByName: actor.name.trim(),
+            recordedByRole: actorRole,
+            recordedAt: nowIso,
+          }
+        : {
+            status: 'PENDING_APPROVAL',
+            packVersion: 'bd-2026-v1',
+            inputVatAccountId: vatInputAccountId,
+            vdsPayableAccountId: vdsPayableAccountId,
+            tdsPayableAccountId: tdsPayableAccountId,
+            reverseChargePayableAccountId: reverseChargePayableAccountId,
+            recordedBy: actor.id,
+            recordedAt: nowIso,
+          };
       const inserted = await client.query(
-        `INSERT INTO company_settings (company_id, key, value_json)
-         VALUES ($1, 'purchase_tax_policy', $2)
+        `INSERT INTO company_settings (company_id, key, value_json, updated_by)
+         VALUES ($1, 'purchase_tax_policy', $2, $3)
          ON CONFLICT (company_id, key) DO NOTHING
          RETURNING key`,
-        [input.companyId, JSON.stringify(purchaseTaxPolicy)],
+        [input.companyId, JSON.stringify(purchaseTaxPolicy), actor.id],
       );
       if ((inserted.rowCount ?? 0) > 0) {
         await writeAuditEvent(client, {
           organisationId: input.organisationId,
           companyId: input.companyId,
-          actorUserId: input.actorUserId,
+          actorUserId: actor.id,
           sessionId: input.sessionId,
           action: 'company.tax_policy_auto_seeded',
           entityType: 'company_settings',

@@ -54,6 +54,9 @@ export async function updateMembership(pool: Pool, input: UpdateMembershipInput,
     if (removesActiveOwner && activeOwners.length <= 1) {
       throw new AppError(409, 'LAST_OWNER_PROTECTED', 'The last owner cannot be demoted or removed.');
     }
+    if (target.role === 'OWNER' && input.actor.role !== 'OWNER') {
+      throw new AppError(403, 'FORBIDDEN', 'Only an owner can modify or remove an owner.');
+    }
 
     if (nextRole === target.role && nextStatus === target.status) {
       return;
@@ -65,11 +68,22 @@ export async function updateMembership(pool: Pool, input: UpdateMembershipInput,
         WHERE id = $1`,
       [target.id, nextRole, nextStatus],
     );
+    let companyMembershipsRevoked = 0;
+    if (nextStatus === 'REMOVED') {
+      const revokedCompanies = await client.query(
+        `DELETE FROM company_memberships
+          WHERE organisation_id = $1 AND membership_id = $2`,
+        [input.actor.organisationId, target.id],
+      );
+      companyMembershipsRevoked = revokedCompanies.rowCount ?? 0;
+    }
     const revoked = await client.query(
       `UPDATE sessions
           SET revoked_at = now(), revoked_reason = 'ROLE_CHANGED'
-        WHERE user_id = $1 AND revoked_at IS NULL`,
-      [input.targetUserId],
+        WHERE user_id = $1
+          AND revoked_at IS NULL
+          AND (active_organisation_id = $2 OR active_organisation_id IS NULL)`,
+      [input.targetUserId, input.actor.organisationId],
     );
     await writeAuditEvent(client, {
       organisationId: input.actor.organisationId,
@@ -83,6 +97,7 @@ export async function updateMembership(pool: Pool, input: UpdateMembershipInput,
         role: nextRole,
         status: nextStatus,
         sessionsRevoked: revoked.rowCount ?? 0,
+        companyMembershipsRevoked,
       },
       ip: context.ip ?? null,
       userAgent: context.userAgent ?? null,

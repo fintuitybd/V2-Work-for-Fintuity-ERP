@@ -1,6 +1,7 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permissions.ts';
 import { withTransaction } from '../db/transaction.ts';
 import {
   ACCOUNT_SUB_CATEGORIES,
@@ -18,6 +19,122 @@ import {
 import { listAccounts, type AccountDto } from './accountService.ts';
 import { computeOnboarding, type OnboardingDto } from './onboardingService.ts';
 import { activateTaxPoliciesWithinTransaction } from './taxRateService.ts';
+
+type Queryable = Pick<Pool | PoolClient, 'query'>;
+
+function normaliseCode(value: string): string {
+  return value.trim().toUpperCase();
+}
+
+function normaliseToken(value: string): string {
+  return value
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+function validateControlForType(controlSubledger: string, accountType: string): void {
+  if (controlSubledger === 'AR' && accountType !== 'ASSET') {
+    throw new AppError(400, 'ACCOUNT_CONTROL_TYPE_INVALID', 'The AR control account must be an asset account.');
+  }
+  if (controlSubledger === 'AP' && accountType !== 'LIABILITY') {
+    throw new AppError(400, 'ACCOUNT_CONTROL_TYPE_INVALID', 'The AP control account must be a liability account.');
+  }
+  if (['BANK_MFS', 'INVENTORY', 'FIXED_ASSETS'].includes(controlSubledger) && accountType !== 'ASSET') {
+    throw new AppError(
+      400,
+      'ACCOUNT_CONTROL_TYPE_INVALID',
+      `${controlSubledger} control accounts must be asset accounts.`,
+    );
+  }
+  if (
+    ['VAT_CURRENT_ACCOUNT', 'VDS_PAYABLE', 'TDS_PAYABLE'].includes(controlSubledger) &&
+    !['ASSET', 'LIABILITY'].includes(accountType)
+  ) {
+    throw new AppError(
+      400,
+      'ACCOUNT_CONTROL_TYPE_INVALID',
+      `${controlSubledger} control accounts must be asset or liability accounts.`,
+    );
+  }
+}
+
+async function assertParent(database: Queryable, companyId: string, parentId: string | null): Promise<void> {
+  if (!parentId) return;
+  const parent = await database.query(`SELECT id FROM accounts WHERE company_id = $1 AND id = $2`, [
+    companyId,
+    parentId,
+  ]);
+  if (parent.rowCount === 0) {
+    throw new AppError(400, 'ACCOUNT_PARENT_INVALID', 'The parent account does not exist in this company.');
+  }
+}
+
+async function assertNoCycle(
+  database: Queryable,
+  companyId: string,
+  accountId: string,
+  parentId: string | null,
+): Promise<void> {
+  if (!parentId) return;
+  if (parentId === accountId) {
+    throw new AppError(400, 'ACCOUNT_PARENT_CYCLE', 'An account cannot be its own parent.');
+  }
+  const result = await database.query(
+    `WITH RECURSIVE ancestors AS (
+       SELECT id, parent_id FROM accounts WHERE company_id = $1 AND id = $2
+       UNION ALL
+       SELECT a.id, a.parent_id
+         FROM accounts a
+         JOIN ancestors ancestor ON a.id = ancestor.parent_id
+        WHERE a.company_id = $1
+     )
+     SELECT 1 FROM ancestors WHERE id = $3 LIMIT 1`,
+    [companyId, parentId, accountId],
+  );
+  if (result.rowCount && result.rowCount > 0) {
+    throw new AppError(400, 'ACCOUNT_PARENT_CYCLE', 'That parent would create a hierarchy cycle.');
+  }
+}
+
+async function resolveActorRoleAndCanManageSettings(
+  database: Queryable,
+  companyId: string,
+  organisationId: string,
+  actorUserId: string,
+  providedRole?: Role | null,
+): Promise<{ role: Role | null; canManageSettings: boolean }> {
+  if (providedRole && isRole(providedRole)) {
+    return {
+      role: providedRole,
+      canManageSettings: hasPermission(providedRole, 'MANAGE_COMPANY_SETTINGS'),
+    };
+  }
+  const res = await database.query<{
+    membership_role: string | null;
+    role_override: string | null;
+  }>(
+    `SELECT m.role AS membership_role, cm.role_override
+       FROM memberships m
+       LEFT JOIN company_memberships cm
+         ON cm.company_id = $1 AND cm.membership_id = m.id AND cm.status = 'ACTIVE'
+      WHERE m.organisation_id = $2 AND m.user_id = $3 AND m.status = 'ACTIVE'
+      LIMIT 1`,
+    [companyId, organisationId, actorUserId],
+  );
+  const row = res.rows[0];
+  if (!row?.membership_role || !isRole(row.membership_role)) {
+    return { role: null, canManageSettings: false };
+  }
+  const role = effectiveRole(
+    row.membership_role,
+    row.role_override && isRole(row.role_override) ? row.role_override : null,
+  );
+  return {
+    role,
+    canManageSettings: hasPermission(role, 'MANAGE_COMPANY_SETTINGS'),
+  };
+}
 
 export type SmartImportMode = 'SKIP_EXISTING' | 'UPSERT' | 'FAIL_ON_DUPLICATE';
 
@@ -230,6 +347,8 @@ export async function preloadCoaForCompany(
     companyId: string;
     organisationId: string;
     actorUserId: string;
+    actorRole?: Role | null;
+    actorName?: string | null;
     sessionId: string;
     ip: string;
     userAgent: string | null;
@@ -246,20 +365,29 @@ export async function preloadCoaForCompany(
       preset,
     });
 
-    let taxActivated = { salesActivated: false, purchaseActivated: false, createdTaxAccounts: [] as string[] };
-    if (input.autoActivateTaxPolicy !== false) {
-      taxActivated = await activateTaxPoliciesWithinTransaction(client, {
-        companyId: input.companyId,
-        organisationId: input.organisationId,
-        actorUserId: input.actorUserId,
-        sessionId: input.sessionId,
-        ip: input.ip,
-        userAgent: input.userAgent,
-        requestId: input.requestId,
-        sourceReference: `Preloaded BD COA pack (${preset}) + statutory NBR tax baseline`,
-        createMissingTaxAccounts: true,
-      });
-    }
+    const { role: resolvedRole, canManageSettings } = await resolveActorRoleAndCanManageSettings(
+      client,
+      input.companyId,
+      input.organisationId,
+      input.actorUserId,
+      input.actorRole,
+    );
+    const shouldApproveTaxPolicy = input.autoActivateTaxPolicy !== false && canManageSettings;
+
+    const taxActivated = await activateTaxPoliciesWithinTransaction(client, {
+      companyId: input.companyId,
+      organisationId: input.organisationId,
+      actorUserId: input.actorUserId,
+      actorRole: resolvedRole,
+      ...(input.actorName !== undefined ? { actorName: input.actorName } : {}),
+      approvePolicy: shouldApproveTaxPolicy,
+      sessionId: input.sessionId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+      sourceReference: `Preloaded BD COA pack (${preset}) + statutory NBR tax baseline`,
+      createMissingTaxAccounts: true,
+    });
 
     await writeAuditEvent(client, {
       organisationId: input.organisationId,
@@ -333,7 +461,7 @@ export async function smartImportCoa(
     `SELECT id, code, control_subledger FROM accounts WHERE company_id = $1`,
     [input.companyId],
   );
-  const existingByCode = new Map(existingResult.rows.map((r) => [r.code, r]));
+  const existingByCode = new Map(existingResult.rows.map((r) => [normaliseCode(r.code), r]));
 
   const errors: SmartCoaRowError[] = [];
   const parsedRows: SmartCoaPreviewRow[] = [];
@@ -341,10 +469,12 @@ export async function smartImportCoa(
 
   rawRecords.forEach((rec, idx) => {
     const rowNumber = idx + 2;
-    const code = pickFieldValue(
-      rec,
-      ['code', 'account_code', 'gl_code', 'acct_code', 'account_no', 'number'],
-      input.columnMap?.code,
+    const code = normaliseCode(
+      pickFieldValue(
+        rec,
+        ['code', 'account_code', 'gl_code', 'acct_code', 'account_no', 'number'],
+        input.columnMap?.code,
+      ),
     );
     const nameEn = pickFieldValue(
       rec,
@@ -360,17 +490,23 @@ export async function smartImportCoa(
     );
     const rawSub = pickFieldValue(rec, ['sub_category', 'subcategory', 'sub_type'], input.columnMap?.subCategory);
     const rawIfrs = pickFieldValue(rec, ['ifrs_category', 'ifrs', 'cash_flow'], input.columnMap?.ifrsCategory);
-    const rawSubledger = pickFieldValue(
+    const rawSubledger = normaliseToken(
+      pickFieldValue(
+        rec,
+        ['control_subledger', 'subledger', 'control'],
+        input.columnMap?.controlSubledger,
+      ),
+    );
+    const rawParentCode = pickFieldValue(
       rec,
-      ['control_subledger', 'subledger', 'control'],
-      input.columnMap?.controlSubledger,
-    ).toUpperCase();
-    const parentCode =
-      pickFieldValue(rec, ['parent_code', 'parent', 'parent_account'], input.columnMap?.parentCode) || null;
+      ['parent_code', 'parent', 'parent_account'],
+      input.columnMap?.parentCode,
+    );
+    const parentCode = rawParentCode ? normaliseCode(rawParentCode) : null;
     const rawTaxMap = pickFieldValue(rec, ['tax_mapping', 'vat_tds', 'tax'], input.columnMap?.taxMapping);
     const rawActive = pickFieldValue(rec, ['is_active', 'active', 'status'], input.columnMap?.isActive);
 
-    if (!code || !/^[A-Za-z0-9._-]{2,24}$/.test(code)) {
+    if (!code || !/^[A-Z0-9._-]{2,24}$/.test(code)) {
       errors.push({ rowNumber, code: code || '?', message: 'Account code must be 2–24 alphanumeric/.-_ characters.' });
       return;
     }
@@ -379,6 +515,11 @@ export async function smartImportCoa(
       return;
     }
     seenCodesInFile.add(code);
+
+    if (parentCode && parentCode === code) {
+      errors.push({ rowNumber, code, message: `Account "${code}" cannot be its own parent.` });
+      return;
+    }
 
     if (!nameEn || nameEn.length > 200) {
       errors.push({ rowNumber, code, message: 'Account name (English) is required (max 200 chars).' });
@@ -399,6 +540,16 @@ export async function smartImportCoa(
     const controlSubledger = (CONTROL_SUBLEDGERS as readonly string[]).includes(rawSubledger)
       ? rawSubledger
       : 'NONE';
+    try {
+      validateControlForType(controlSubledger, accountType);
+    } catch (err) {
+      errors.push({
+        rowNumber,
+        code,
+        message: err instanceof Error ? err.message : 'Invalid control subledger for account type.',
+      });
+      return;
+    }
 
     const existing = existingByCode.get(code);
     let action: 'INSERT' | 'UPDATE' | 'SKIP' = 'INSERT';
@@ -471,7 +622,7 @@ export async function smartImportCoa(
   return withTransaction(pool, async (client) => {
     const idByCode = new Map<string, string>(
       (await client.query<{ id: string; code: string }>(`SELECT id, code FROM accounts WHERE company_id = $1`, [input.companyId]))
-        .rows.map((r) => [r.code, r.id]),
+        .rows.map((r) => [normaliseCode(r.code), r.id]),
     );
 
     const pendingInserts = parsedRows.filter((r) => r.action === 'INSERT');
@@ -479,14 +630,16 @@ export async function smartImportCoa(
 
     // Topological insert so parent accounts are written before children regardless of CSV row order
     const queue = [...pendingInserts];
-    for (let pass = 0; pass < 5 && queue.length > 0; pass += 1) {
+    while (queue.length > 0) {
+      let progressed = false;
       const deferred: SmartCoaPreviewRow[] = [];
       for (const row of queue) {
-        if (row.parentCode && !idByCode.has(row.parentCode) && pass < 4) {
+        if (row.parentCode && !idByCode.has(row.parentCode)) {
           deferred.push(row);
           continue;
         }
-        const parentId = row.parentCode ? (idByCode.get(row.parentCode) ?? null) : null;
+        const parentId = row.parentCode ? idByCode.get(row.parentCode)! : null;
+        await assertParent(client, input.companyId, parentId);
         const inserted = await client.query<{ id: string }>(
           `INSERT INTO accounts
              (company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
@@ -508,7 +661,19 @@ export async function smartImportCoa(
             input.actorUserId,
           ],
         );
-        if (inserted.rows[0]?.id) idByCode.set(row.code, inserted.rows[0].id);
+        if (inserted.rows[0]?.id) {
+          idByCode.set(row.code, inserted.rows[0].id);
+          progressed = true;
+        }
+      }
+      if (!progressed) {
+        const unresolvedCodes = deferred.map((r) => `${r.code} -> ${r.parentCode ?? '?'}`);
+        throw new AppError(
+          400,
+          'ACCOUNT_PARENT_INVALID',
+          `Unresolved or cyclic parent account code(s): ${unresolvedCodes.join(', ')}.`,
+          { unresolved: deferred.map((r) => ({ rowNumber: r.rowNumber, code: r.code, parentCode: r.parentCode })) },
+        );
       }
       queue.splice(0, queue.length, ...deferred);
     }
@@ -516,7 +681,20 @@ export async function smartImportCoa(
     for (const row of updates) {
       const existing = existingByCode.get(row.code);
       if (!existing) continue;
-      const parentId = row.parentCode ? (idByCode.get(row.parentCode) ?? null) : null;
+      let parentId: string | null = null;
+      if (row.parentCode) {
+        const resolvedParentId = idByCode.get(row.parentCode);
+        if (!resolvedParentId) {
+          throw new AppError(
+            400,
+            'ACCOUNT_PARENT_INVALID',
+            `Parent code "${row.parentCode}" for account "${row.code}" does not exist in this company.`,
+          );
+        }
+        parentId = resolvedParentId;
+        await assertParent(client, input.companyId, parentId);
+        await assertNoCycle(client, input.companyId, existing.id, parentId);
+      }
       await client.query(
         `UPDATE accounts
             SET name_en = $3,
@@ -587,6 +765,7 @@ export interface BatchAccountRowInput {
   subCategory: string;
   ifrsCategory: string;
   parentId?: string | null;
+  parentCode?: string | null;
   controlSubledger: string;
   taxMapping: Record<string, string>;
   isActive: boolean;
@@ -622,21 +801,71 @@ export async function batchUpsertAccounts(
         input.companyId,
       ])
     ).rows;
-    const byId = new Map(existingRows.map((r) => [r.id, r]));
-    const codeOwners = new Map(existingRows.map((r) => [r.code, r.id]));
+    const byId = new Map(existingRows.map((r) => [r.id, { ...r, code: normaliseCode(r.code) }]));
+    const codeOwners = new Map(existingRows.map((r) => [normaliseCode(r.code), r.id]));
 
     let createdCount = 0;
     let updatedCount = 0;
 
     for (const row of input.rows) {
-      const code = row.code.trim();
+      const code = normaliseCode(row.code);
       const nameEn = row.nameEn.trim();
-      if (!code || !/^[A-Za-z0-9._-]{2,24}$/.test(code)) {
+      const nameBn = row.nameBn?.trim() || null;
+      if (!code || !/^[A-Z0-9._-]{2,24}$/.test(code)) {
         throw new AppError(400, 'ACCOUNT_CODE_INVALID', `Invalid account code "${row.code}".`);
       }
-      if (!nameEn) {
-        throw new AppError(400, 'ACCOUNT_NAME_REQUIRED', `Account name is required for code ${code}.`);
+      if (!nameEn || nameEn.length > 200) {
+        throw new AppError(400, 'ACCOUNT_NAME_REQUIRED', `Account name is required (1–200 chars) for code ${code}.`);
       }
+      if (nameBn && nameBn.length > 200) {
+        throw new AppError(400, 'ACCOUNT_NAME_INVALID', `The Bangla account name must be at most 200 characters for code ${code}.`);
+      }
+
+      const accountType = normaliseToken(row.accountType) as (typeof ACCOUNT_TYPES)[number];
+      const subCategory = normaliseToken(row.subCategory);
+      const ifrsCategory = normaliseToken(row.ifrsCategory || 'NA_BALANCE_SHEET');
+      const controlSubledger = normaliseToken(row.controlSubledger || 'NONE');
+
+      if (!(ACCOUNT_TYPES as readonly string[]).includes(accountType)) {
+        throw new AppError(400, 'ACCOUNT_TYPE_INVALID', `Choose a valid account type for code ${code}.`);
+      }
+      if (!(ACCOUNT_SUB_CATEGORIES as readonly string[]).includes(subCategory)) {
+        throw new AppError(400, 'ACCOUNT_SUB_CATEGORY_INVALID', `Choose a valid account subcategory for code ${code}.`);
+      }
+      if (!(SUB_CATEGORIES_BY_TYPE[accountType] ?? []).includes(subCategory)) {
+        throw new AppError(
+          400,
+          'ACCOUNT_SUB_CATEGORY_INVALID',
+          `Subcategory ${subCategory} is not valid for an ${accountType} account.`,
+        );
+      }
+      if (!(IFRS_CATEGORIES as readonly string[]).includes(ifrsCategory)) {
+        throw new AppError(400, 'ACCOUNT_IFRS_CATEGORY_INVALID', `Choose a valid IFRS category for code ${code}.`);
+      }
+      if (!(CONTROL_SUBLEDGERS as readonly string[]).includes(controlSubledger)) {
+        throw new AppError(400, 'ACCOUNT_CONTROL_INVALID', `Choose a valid control subledger for code ${code}.`);
+      }
+      validateControlForType(controlSubledger, accountType);
+
+      let resolvedParentId: string | null = row.parentId ?? null;
+      const rawParentCode = row.parentCode?.trim();
+      if (!resolvedParentId && rawParentCode) {
+        const parentCode = normaliseCode(rawParentCode);
+        if (parentCode === code) {
+          throw new AppError(400, 'ACCOUNT_PARENT_CYCLE', 'An account cannot be its own parent.');
+        }
+        const parentOwnerId = codeOwners.get(parentCode);
+        if (!parentOwnerId) {
+          throw new AppError(
+            400,
+            'ACCOUNT_PARENT_INVALID',
+            `Parent account code "${parentCode}" does not exist in this company.`,
+          );
+        }
+        resolvedParentId = parentOwnerId;
+      }
+
+      await assertParent(client, input.companyId, resolvedParentId);
 
       if (row.id) {
         const before = byId.get(row.id);
@@ -651,8 +880,8 @@ export async function batchUpsertAccounts(
         if (
           wasControl &&
           (before.code !== code ||
-            before.account_type !== row.accountType ||
-            before.control_subledger !== row.controlSubledger ||
+            before.account_type !== accountType ||
+            before.control_subledger !== controlSubledger ||
             !row.isActive)
         ) {
           throw new AppError(
@@ -661,6 +890,8 @@ export async function batchUpsertAccounts(
             `Control account ${before.code} (${before.control_subledger}) cannot be recoded, repurposed, or deactivated.`,
           );
         }
+        await assertNoCycle(client, input.companyId, row.id, resolvedParentId);
+
         await client.query(
           `UPDATE accounts
               SET code = $3,
@@ -681,12 +912,12 @@ export async function batchUpsertAccounts(
             row.id,
             code,
             nameEn,
-            row.nameBn?.trim() || null,
-            row.accountType,
-            row.subCategory,
-            row.ifrsCategory,
-            row.parentId ?? null,
-            row.controlSubledger,
+            nameBn,
+            accountType,
+            subCategory,
+            ifrsCategory,
+            resolvedParentId,
+            controlSubledger,
             JSON.stringify(row.taxMapping ?? {}),
             row.isActive,
             input.actorUserId,
@@ -694,6 +925,13 @@ export async function batchUpsertAccounts(
         );
         codeOwners.delete(before.code);
         codeOwners.set(code, row.id);
+        byId.set(row.id, {
+          id: row.id,
+          code,
+          account_type: accountType,
+          sub_category: subCategory,
+          control_subledger: controlSubledger,
+        });
         updatedCount += 1;
       } else {
         if (codeOwners.has(code)) {
@@ -709,18 +947,28 @@ export async function batchUpsertAccounts(
             input.companyId,
             code,
             nameEn,
-            row.nameBn?.trim() || null,
-            row.accountType,
-            row.subCategory,
-            row.ifrsCategory,
-            row.parentId ?? null,
-            row.controlSubledger,
+            nameBn,
+            accountType,
+            subCategory,
+            ifrsCategory,
+            resolvedParentId,
+            controlSubledger,
             JSON.stringify(row.taxMapping ?? {}),
             row.isActive,
             input.actorUserId,
           ],
         );
-        if (inserted.rows[0]?.id) codeOwners.set(code, inserted.rows[0].id);
+        const newId = inserted.rows[0]?.id;
+        if (newId) {
+          codeOwners.set(code, newId);
+          byId.set(newId, {
+            id: newId,
+            code,
+            account_type: accountType,
+            sub_category: subCategory,
+            control_subledger: controlSubledger,
+          });
+        }
         createdCount += 1;
       }
     }

@@ -119,13 +119,18 @@ export function computeAmortizationInstallment(
 }
 
 /**
- * Pure helper: advances an ISO `YYYY-MM-DD` date by 1 month, 1 quarter (3 months), or 1 year.
+ * Pure helper: advances an ISO `YYYY-MM-DD` date by 1 month, 1 quarter (3 months), or 1 year,
+ * preserving `targetDay` across shorter intermediate months (preventing month-end day drift).
  */
-export function advanceRunDate(isoDate: string, frequency: RecurringFrequency): string {
+export function advanceRunDate(
+  isoDate: string,
+  frequency: RecurringFrequency,
+  targetDay?: number,
+): string {
   const [yStr, mStr, dStr] = isoDate.split('-');
   const year = Number(yStr);
   const monthIndex = Number(mStr) - 1;
-  const day = Number(dStr);
+  const day = targetDay !== undefined && targetDay > 0 ? targetDay : Number(dStr);
   const deltaMonths = frequency === 'MONTHLY' ? 1 : frequency === 'QUARTERLY' ? 3 : 12;
   const targetMonthTotal = monthIndex + deltaMonths;
   const nextYear = year + Math.floor(targetMonthTotal / 12);
@@ -270,9 +275,20 @@ export async function createRecurringTemplate(
       throw new AppError(400, 'INVALID_ACCOUNT', 'Select active accounts from the company Chart of Accounts.');
     }
 
+    if (input.branchId) {
+      const branchRes = await client.query<{ id: string }>(
+        `SELECT id FROM branches WHERE company_id = $1 AND id = $2`,
+        [input.companyId, input.branchId],
+      );
+      if (!branchRes.rows[0]) {
+        throw new AppError(400, 'INVALID_BRANCH', 'Selected branch does not belong to this company.');
+      }
+    }
+
+    const targetDay = Number(input.startDate.split('-')[2]);
     let endDate = input.startDate;
     for (let i = 1; i < totalOccurrences; i += 1) {
-      endDate = advanceRunDate(endDate, input.frequency);
+      endDate = advanceRunDate(endDate, input.frequency, targetDay);
     }
 
     const codePrefix =
@@ -392,6 +408,44 @@ export async function executeRecurringTemplate(
     if (!row) {
       throw new AppError(404, 'RECURRING_TEMPLATE_NOT_FOUND', 'Recurring journal schedule not found.');
     }
+
+    const callerKey = input.idempotencyKey?.trim();
+    if (callerKey) {
+      const priorExec = await client.query<{
+        installment_poisha: string | null;
+        journal_id: string | null;
+        reversal_journal_id: string | null;
+      }>(
+        `SELECT after_json->>'installmentPoisha' AS installment_poisha,
+                after_json->>'journalId' AS journal_id,
+                after_json->>'reversalJournalId' AS reversal_journal_id
+           FROM audit_events
+          WHERE company_id = $1
+            AND entity_type = 'recurring_journal_template'
+            AND entity_id = $2
+            AND action = 'ledger.recurring_template.executed'
+            AND after_json->>'callerIdempotencyKey' = $3
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        [input.companyId, row.id, callerKey],
+      );
+      if (priorExec.rows[0]?.journal_id) {
+        const jRes = await client.query<{ journal_number: string | null }>(
+          `SELECT journal_number FROM journals WHERE company_id = $1 AND id = $2`,
+          [input.companyId, priorExec.rows[0].journal_id],
+        );
+        const instPoisha = BigInt(priorExec.rows[0].installment_poisha ?? row.installment_amount_poisha);
+        return {
+          template: mapTemplateRow(row),
+          journalId: priorExec.rows[0].journal_id,
+          journalNumber: jRes.rows[0]?.journal_number ?? null,
+          reversalJournalId: priorExec.rows[0].reversal_journal_id ?? null,
+          installmentPoisha: instPoisha.toString(),
+          installmentBdt: formatPoishaAsBdt(instPoisha),
+        };
+      }
+    }
+
     if (row.status !== 'ACTIVE') {
       throw new AppError(
         409,
@@ -402,6 +456,16 @@ export async function executeRecurringTemplate(
     const nextOccurrence = row.completed_occurrences + 1;
     if (nextOccurrence > row.total_occurrences) {
       throw new AppError(409, 'RECURRING_TEMPLATE_COMPLETED', 'All occurrences of this schedule have already been posted.');
+    }
+
+    if (row.branch_id) {
+      const branchRes = await client.query<{ id: string }>(
+        `SELECT id FROM branches WHERE company_id = $1 AND id = $2`,
+        [input.companyId, row.branch_id],
+      );
+      if (!branchRes.rows[0]) {
+        throw new AppError(400, 'INVALID_BRANCH', 'Template branch does not belong to this company.');
+      }
     }
 
     const runDate = input.runDate?.trim() || formatDatabaseDate(row.next_run_date);
@@ -431,6 +495,7 @@ export async function executeRecurringTemplate(
       };
     });
 
+    const occurrenceIdempotencyKey = `REC:${row.id}:${nextOccurrence}`;
     const journal = await postSystemJournalWithinTransaction(client, {
       organisationId: input.organisationId,
       companyId: input.companyId,
@@ -448,47 +513,61 @@ export async function executeRecurringTemplate(
       sourceModule: row.schedule_kind === 'RECURRING_JOURNAL' ? 'MANUAL_JOURNAL' : 'IFRS_ADJUSTMENT',
       sourceDocId: row.id,
       sourceDocRef: `${row.template_code}#${nextOccurrence}`,
-      idempotencyKey: `REC:${row.id}:${nextOccurrence}:${input.idempotencyKey}`,
+      idempotencyKey: occurrenceIdempotencyKey,
       lines: journalLines,
     });
 
     let reversalJournalId: string | null = null;
-    const nextRunDate = advanceRunDate(runDate, row.frequency);
+    const startIso = formatDatabaseDate(row.start_date);
+    const targetDay = Number(startIso.split('-')[2]);
+    const nextRunDate = advanceRunDate(runDate, row.frequency, targetDay);
     if (row.auto_reverse_next_period) {
-      // Check if the next run date's period is open so we can post the auto-reversing accrual entry immediately
       const nextPeriodCheck = await client.query<{ status: string }>(
         `SELECT status FROM periods WHERE company_id = $1 AND start_date <= $2::date AND end_date >= $2::date LIMIT 1`,
         [input.companyId, nextRunDate],
       );
-      if (nextPeriodCheck.rows[0]?.status === 'OPEN') {
-        const reversalLines: JournalLineInput[] = storedLines.map((line) => {
-          const isDebit = BigInt(line.debitPoisha || '0') > 0n;
-          return {
-            accountId: line.accountId,
-            debit: isDebit ? '0' : installmentBdt,
-            credit: isDebit ? installmentBdt : '0',
-            memo: `Auto-reversal of ${row.template_code}#${nextOccurrence}`,
-          };
-        });
-        const revJournal = await postSystemJournalWithinTransaction(client, {
-          organisationId: input.organisationId,
-          companyId: input.companyId,
-          actorUserId: input.actorUserId,
-          sessionId: input.sessionId,
-          ip: input.ip,
-          userAgent: input.userAgent,
-          requestId: input.requestId,
-          date: nextRunDate,
-          narration: `Auto-reversal: ${row.name_en} (${row.template_code}#${nextOccurrence})`,
-          branchId: row.branch_id,
-          sourceModule: 'REVERSAL',
-          sourceDocId: row.id,
-          sourceDocRef: `${row.template_code}#${nextOccurrence}-REV`,
-          idempotencyKey: `REC-REV:${row.id}:${nextOccurrence}:${input.idempotencyKey}`,
-          lines: reversalLines,
-        });
-        reversalJournalId = revJournal.id;
+      if (!nextPeriodCheck.rows[0]) {
+        throw new AppError(
+          409,
+          'AUTO_REVERSAL_PERIOD_NOT_FOUND',
+          `Cannot post auto-reversing entry: no accounting period exists for next period date ${nextRunDate}. Open or create the target period first.`,
+        );
       }
+      if (nextPeriodCheck.rows[0].status !== 'OPEN') {
+        throw new AppError(
+          409,
+          'AUTO_REVERSAL_PERIOD_NOT_OPEN',
+          `Cannot post auto-reversing entry: target period for ${nextRunDate} is ${nextPeriodCheck.rows[0].status}.`,
+        );
+      }
+      const reversalLines: JournalLineInput[] = storedLines.map((line) => {
+        const isDebit = BigInt(line.debitPoisha || '0') > 0n;
+        return {
+          accountId: line.accountId,
+          debit: isDebit ? '0' : installmentBdt,
+          credit: isDebit ? installmentBdt : '0',
+          memo: `Auto-reversal of ${row.template_code}#${nextOccurrence}`,
+        };
+      });
+      const reversalIdempotencyKey = `REC-REV:${row.id}:${nextOccurrence}`;
+      const revJournal = await postSystemJournalWithinTransaction(client, {
+        organisationId: input.organisationId,
+        companyId: input.companyId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        requestId: input.requestId,
+        date: nextRunDate,
+        narration: `Auto-reversal: ${row.name_en} (${row.template_code}#${nextOccurrence})`,
+        branchId: row.branch_id,
+        sourceModule: 'REVERSAL',
+        sourceDocId: row.id,
+        sourceDocRef: `${row.template_code}#${nextOccurrence}-REV`,
+        idempotencyKey: reversalIdempotencyKey,
+        lines: reversalLines,
+      });
+      reversalJournalId = revJournal.id;
     }
 
     const nextStatus: RecurringStatus = nextOccurrence >= row.total_occurrences ? 'COMPLETED' : 'ACTIVE';
@@ -526,6 +605,7 @@ export async function executeRecurringTemplate(
         journalId: journal.id,
         reversalJournalId,
         status: nextStatus,
+        callerIdempotencyKey: callerKey ?? null,
       },
     });
 

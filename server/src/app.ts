@@ -57,7 +57,7 @@ export async function buildApp(options: BuildAppOptions) {
 
   const app = Fastify({
     loggerInstance: logger,
-    ...(config.trustProxy ? { trustProxy: true } : {}),
+    trustProxy: config.trustProxy ? (_address: string, hop: number) => hop < 1 : false,
     genReqId: (request) => acceptRequestId(request.headers['x-request-id']),
     logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: MAX_BODY_BYTES,

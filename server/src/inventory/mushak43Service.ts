@@ -3,15 +3,18 @@ import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
-import { formatDatabaseDate } from '../company/dates.ts';
+import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import { QUANTITY_SCALE } from '../master/constants.ts';
 import { postSystemJournalWithinTransaction } from '../ledger/ledgerService.ts';
 import {
   divideRoundHalfUp,
   formatQuantity,
+  impliedUnitCostPoisha,
+  outboundValuePoisha,
   parsePositiveQuantity,
   parseStoredQuantity,
+  receiptValuePoisha,
 } from './quantity.ts';
 
 export type Queryable = {
@@ -33,8 +36,20 @@ async function getCompanyOrgId(client: Queryable, companyId: string): Promise<st
 
 export const STANDARD_VAT_RATE_BPS = 1500; // 15.00%
 export const ABNORMAL_WASTAGE_THRESHOLD_BPS = 1000; // 10.00%
+export const MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS = 750; // 7.50% (Rule 21, VAT Rules 2016)
 export const MUSHAK_9_1_NOTE_27_CITATION =
   'Mushak 9.1 Part 5 Note 27: Input VAT rebate clawback on abnormal wastage (>10%)';
+
+/**
+ * Computes absolute input cost drift in basis points between declared Mushak 4.3 cost/rate
+ * and actual weighted-average stock cost. Under VAT Rules 2016 Rule 21, drift > 750 bps (7.5%)
+ * triggers a mandatory revised Mushak 4.3 filing.
+ */
+export function calculatePriceDriftBps(declaredPoisha: bigint, actualPoisha: bigint): number {
+  if (declaredPoisha <= 0n) return 0;
+  const diff = actualPoisha >= declaredPoisha ? actualPoisha - declaredPoisha : declaredPoisha - actualPoisha;
+  return Number(divideRoundHalfUp(diff * 10000n, declaredPoisha));
+}
 
 /**
  * Gross quantity scaled by 10,000n:
@@ -244,6 +259,7 @@ export interface ExecuteProductionBatchInput {
   batchNumber?: string | null;
   notes?: string | null;
   allowNegativeStock?: boolean;
+  canOverrideNegativeStock?: boolean;
   overrideReason?: string | null;
   idempotencyKey: string;
   userId: string;
@@ -258,6 +274,8 @@ export interface ProductionBatchExecutionResult {
   journalId: string;
   journalNumber: string;
   replayed: boolean;
+  priceDriftExceeded: boolean;
+  priceDriftBps: number;
 }
 
 // -----------------------------------------------------------------------------
@@ -320,39 +338,122 @@ async function updateBalance(
   }
 }
 
+function parseNonNegativePoisha(value: string | bigint | number | null | undefined, label: string): bigint {
+  if (value === undefined || value === null || value === '') return 0n;
+  if (typeof value === 'bigint') {
+    if (value < 0n) throw new AppError(400, 'AMOUNT_INVALID', `${label} cannot be negative.`);
+    return value;
+  }
+  const str = String(value).trim();
+  if (!/^[0-9]+$/.test(str)) {
+    throw new AppError(400, 'AMOUNT_INVALID', `${label} must be a non-negative integer poisha amount.`);
+  }
+  return BigInt(str);
+}
+
+async function assertOpenManufacturingPeriod(
+  client: Queryable,
+  companyId: string,
+  date: string,
+): Promise<void> {
+  const result = await client.query<{ id: string; code: string; status: string }>(
+    `SELECT id, code, status
+       FROM periods
+      WHERE company_id = $1 AND start_date <= $2::date AND end_date >= $2::date
+      LIMIT 1
+      FOR SHARE`,
+    [companyId, date],
+  );
+  const period = result.rows[0];
+  if (!period) {
+    throw new AppError(
+      400,
+      'PERIOD_NOT_FOUND',
+      `No accounting period is configured for ${date}. Generate the fiscal year before executing production.`,
+    );
+  }
+  if (period.status !== 'OPEN') {
+    throw new AppError(
+      409,
+      'PERIOD_NOT_OPEN',
+      `The period ${period.code} is ${period.status}; production batches are accepted only in an OPEN period.`,
+      { periodCode: period.code, status: period.status },
+    );
+  }
+}
+
 /**
- * Ensures accounts 1310 (Raw Materials), 1320 (Finished Goods), and 5210 (Direct Labor & Overhead Absorbed)
- * exist for the company.
+ * Ensures canonical Bangladesh defaultCoa.ts manufacturing accounts exist for the company:
+ * - 1132 Raw Materials & Accessories Inventory
+ * - 1134 Work-in-Progress (WIP) Factory Floor
+ * - 1130 Merchandise & Stock Inventory (Finished Goods fallback)
+ * - 1140 Input VAT Current Account (Mushak 9.1)
+ * - 5135 Manufacturing Labor & Overhead Absorbed
+ * - 5215 Abnormal Wastage & Inventory Variance Expense
  */
 export async function ensureManufacturingAccounts(
   client: PoolClient,
   companyId: string,
-): Promise<{ rawMaterialsAccount: string; finishedGoodsAccount: string; absorbedOverheadAccount: string }> {
+): Promise<{
+  rawMaterialsAccount: string;
+  wipAccount: string;
+  finishedGoodsAccount: string;
+  inputVatAccount: string;
+  absorbedOverheadAccount: string;
+  abnormalWastageAccount: string;
+}> {
   const accountDefs = [
     {
-      code: '1310',
-      nameEn: 'Raw Materials Inventory',
-      nameBn: 'কাঁচামাল ইনভেন্টরি',
+      code: '1132',
+      nameEn: 'Raw Materials & Accessories Inventory',
+      nameBn: 'কাঁচামাল ও অ্যাক্সেসরিজ মজুত',
       accountType: 'ASSET',
       subCategory: 'CURRENT_ASSET',
       ifrsCategory: 'NA_BALANCE_SHEET',
       controlSubledger: 'INVENTORY',
     },
     {
-      code: '1320',
-      nameEn: 'Finished Goods Inventory',
-      nameBn: 'তৈরি পণ্য ইনভেন্টরি',
+      code: '1134',
+      nameEn: 'Work-in-Progress (WIP) Factory Floor',
+      nameBn: 'চলমান উৎপাদন মজুত (ডব্লিউআইপি)',
       accountType: 'ASSET',
       subCategory: 'CURRENT_ASSET',
       ifrsCategory: 'NA_BALANCE_SHEET',
       controlSubledger: 'INVENTORY',
     },
     {
-      code: '5210',
-      nameEn: 'Direct Labor & Overhead Absorbed',
+      code: '1130',
+      nameEn: 'Merchandise & Stock Inventory',
+      nameBn: 'পণ্য ও মজুত ইনভেন্টরি',
+      accountType: 'ASSET',
+      subCategory: 'CURRENT_ASSET',
+      ifrsCategory: 'NA_BALANCE_SHEET',
+      controlSubledger: 'INVENTORY',
+    },
+    {
+      code: '1140',
+      nameEn: 'Input VAT Current Account (Mushak 9.1)',
+      nameBn: 'ইনপুট ভ্যাট চলতি হিসাব (মূসক ৯.১)',
+      accountType: 'ASSET',
+      subCategory: 'CURRENT_ASSET',
+      ifrsCategory: 'NA_BALANCE_SHEET',
+      controlSubledger: 'VAT_CURRENT_ACCOUNT',
+    },
+    {
+      code: '5135',
+      nameEn: 'Manufacturing Labor & Overhead Absorbed',
       nameBn: 'প্রত্যক্ষ শ্রম ও কারখানার উপরি ব্যয় শোষিত',
       accountType: 'EXPENSE',
       subCategory: 'COST_OF_SALES',
+      ifrsCategory: 'OPERATING',
+      controlSubledger: 'NONE',
+    },
+    {
+      code: '5215',
+      nameEn: 'Abnormal Wastage & Inventory Variance Expense',
+      nameBn: 'অস্বাভাবিক অপচয় ও মজুদ পার্থক্য ব্যয়',
+      accountType: 'EXPENSE',
+      subCategory: 'OPERATING_EXPENSE',
       ifrsCategory: 'OPERATING',
       controlSubledger: 'NONE',
     },
@@ -393,9 +494,12 @@ export async function ensureManufacturingAccounts(
   }
 
   return {
-    rawMaterialsAccount: accountMap['1310']!,
-    finishedGoodsAccount: accountMap['1320']!,
-    absorbedOverheadAccount: accountMap['5210']!,
+    rawMaterialsAccount: accountMap['1132']!,
+    wipAccount: accountMap['1134']!,
+    finishedGoodsAccount: accountMap['1130']!,
+    inputVatAccount: accountMap['1140']!,
+    absorbedOverheadAccount: accountMap['5135']!,
+    abnormalWastageAccount: accountMap['5215']!,
   };
 }
 
@@ -407,10 +511,26 @@ export async function createMushak43Declaration(
   pool: Pool,
   input: CreateMushak43Input,
 ): Promise<Mushak43DeclarationDto> {
+  if (!isValidIsoDate(input.effectiveFrom)) {
+    throw new AppError(400, 'INVALID_DATE', 'Effective from date must be a valid ISO date in YYYY-MM-DD format.');
+  }
+  if (input.effectiveTo && !isValidIsoDate(input.effectiveTo)) {
+    throw new AppError(400, 'INVALID_DATE', 'Effective to date must be a valid ISO date in YYYY-MM-DD format.');
+  }
+  if (input.effectiveTo && input.effectiveTo < input.effectiveFrom) {
+    throw new AppError(400, 'INVALID_DATE_RANGE', 'Effective to date cannot be earlier than effective from date.');
+  }
+
   const outputQtyScaled = parsePositiveQuantity(input.outputQuantity, 'Output quantity');
   if (input.ingredients.length === 0) {
     throw new AppError(400, 'BOM_INGREDIENTS_REQUIRED', 'A Mushak 4.3 declaration requires at least one raw material ingredient.');
   }
+
+  const laborPoisha = parseNonNegativePoisha(input.directLaborCostPoisha, 'Direct labor cost');
+  const overheadPoisha = parseNonNegativePoisha(input.manufacturingOverheadPoisha, 'Manufacturing overhead');
+  const packagingPoisha = parseNonNegativePoisha(input.packagingCostPoisha, 'Packaging cost');
+  const profitMarginBps = input.targetProfitMarginBps ?? 1500;
+  const declaredPriceInput = parseNonNegativePoisha(input.declaredRetailPricePoisha, 'Declared retail price');
 
   return withTransaction(pool, async (client) => {
     // 1. Verify finished item exists and is active
@@ -420,11 +540,17 @@ export async function createMushak43Declaration(
     );
     if (!itemRes.rows[0]) throw new AppError(404, 'FINISHED_ITEM_NOT_FOUND', 'Finished goods item not found.');
     if (itemRes.rows[0].status !== 'ACTIVE') throw new AppError(409, 'ITEM_INACTIVE', 'Finished goods item is inactive.');
+    if (!itemRes.rows[0].is_stock_item) {
+      throw new AppError(400, 'ITEM_NOT_STOCK', 'Finished goods item must be a stock item.');
+    }
 
     // 2. Generate or validate declaration number
     let declarationNumber = input.declarationNumber?.trim();
     if (!declarationNumber) {
-      const year = new Date().getFullYear();
+      const year = input.effectiveFrom.slice(0, 4);
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `m43_seq:${input.companyId}:${year}`,
+      ]);
       const countRes = await client.query<{ count: string }>(
         `SELECT count(*)::text AS count FROM mushak_43_declarations WHERE company_id = $1`,
         [input.companyId],
@@ -442,11 +568,6 @@ export async function createMushak43Declaration(
     }
 
     // 3. Compute costs and Section 46(3) wastage guardrails for each ingredient
-    const laborPoisha = BigInt(input.directLaborCostPoisha ?? 0);
-    const overheadPoisha = BigInt(input.manufacturingOverheadPoisha ?? 0);
-    const packagingPoisha = BigInt(input.packagingCostPoisha ?? 0);
-    const profitMarginBps = input.targetProfitMarginBps ?? 1500;
-
     let totalRmCostPoisha = 0n;
     const computedIngredients: Array<{
       rawItemId: string;
@@ -461,18 +582,24 @@ export async function createMushak43Declaration(
     }> = [];
 
     for (const ing of input.ingredients) {
-      const rawRes = await client.query<{ id: string; status: string }>(
-        `SELECT id, status FROM items WHERE company_id = $1 AND id = $2 FOR SHARE`,
+      const rawRes = await client.query<{ id: string; status: string; is_stock_item: boolean }>(
+        `SELECT id, status, is_stock_item FROM items WHERE company_id = $1 AND id = $2 FOR SHARE`,
         [input.companyId, ing.rawItemId],
       );
       if (!rawRes.rows[0]) {
         throw new AppError(404, 'RAW_ITEM_NOT_FOUND', `Raw material item ${ing.rawItemId} not found.`);
       }
+      if (rawRes.rows[0].status !== 'ACTIVE') {
+        throw new AppError(409, 'ITEM_INACTIVE', `Raw material item ${ing.rawItemId} is inactive.`);
+      }
+      if (!rawRes.rows[0].is_stock_item) {
+        throw new AppError(400, 'ITEM_NOT_STOCK', `Raw material item ${ing.rawItemId} must be a stock item.`);
+      }
 
       const netScaled = parsePositiveQuantity(ing.netQuantity, 'Ingredient net quantity');
       const wastageBps = Math.max(0, Math.floor(ing.wastageBps ?? 0));
       const grossScaled = calculateGrossQuantityScaled(netScaled, wastageBps);
-      const ratePoisha = BigInt(ing.ratePerUnitPoisha ?? 0);
+      const ratePoisha = parseNonNegativePoisha(ing.ratePerUnitPoisha, 'Ingredient rate per unit');
       const ingCostPoisha = calculateIngredientCostPoisha(grossScaled, ratePoisha);
       const abnormal = isAbnormalWastage(wastageBps);
 
@@ -491,7 +618,7 @@ export async function createMushak43Declaration(
     }
 
     const totalCostOfProduction = totalRmCostPoisha + laborPoisha + overheadPoisha + packagingPoisha;
-    let declaredPrice = BigInt(input.declaredRetailPricePoisha ?? 0);
+    let declaredPrice = declaredPriceInput;
     if (declaredPrice <= 0n) {
       const profitPoisha = (totalCostOfProduction * BigInt(profitMarginBps)) / 10000n;
       declaredPrice = totalCostOfProduction + profitPoisha;
@@ -504,7 +631,7 @@ export async function createMushak43Declaration(
          effective_from, effective_to, status, nbr_division_office, total_rm_cost_poisha,
          direct_labor_cost_poisha, overhead_cost_poisha, packaging_cost_poisha,
          target_profit_margin_bps, declared_price_poisha
-       ) VALUES ($1,$2,$3,$4,$5::numeric,$6,$7,$8,'DRAFT',$9,$10,$11,$12,$13,$14,$15)`,
+       ) VALUES ($1,$2,$3,$4,$5::numeric,$6,$7::date,$8::date,'DRAFT',$9,$10,$11,$12,$13,$14,$15)`,
       [
         declarationId,
         input.companyId,
@@ -794,15 +921,22 @@ export async function submitMushak43ToNbr(
     userId: string;
   },
 ): Promise<Mushak43DeclarationDto> {
+  const subDate = input.nbrSubmissionDate ?? new Date().toISOString().slice(0, 10);
+  if (!isValidIsoDate(subDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'NBR submission date must be a valid ISO date in YYYY-MM-DD format.');
+  }
+
   return withTransaction(pool, async (client) => {
     const existing = await client.query<{ id: string; status: string }>(
       `SELECT id, status FROM mushak_43_declarations WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [input.companyId, input.declarationId],
     );
     if (!existing.rows[0]) throw new AppError(404, 'DECLARATION_NOT_FOUND', 'Mushak 4.3 declaration not found.');
+    if (existing.rows[0].status === 'SUPERSEDED') {
+      throw new AppError(409, 'DECLARATION_SUPERSEDED', 'A superseded Mushak 4.3 declaration cannot be submitted or approved.');
+    }
 
     const newStatus = input.approveImmediately ? 'APPROVED' : 'SUBMITTED_TO_NBR';
-    const subDate = input.nbrSubmissionDate ?? new Date().toISOString().slice(0, 10);
 
     await client.query(
       `UPDATE mushak_43_declarations
@@ -836,22 +970,42 @@ export async function submitMushak43ToNbr(
 
 /**
  * Executing a production batch (executeProductionBatch):
- * 1. Atomically deducts raw material stock (Account 1310) from the specified warehouse.
- * 2. Increments finished goods stock (Account 1320) in the warehouse.
- * 3. Checks Section 46(3) wastage: any abnormal wastage (> 10.00%) is flagged for Mushak 9.1 Part 5 Note 27.
- * 4. Posts a balanced GL journal:
- *    DR 1320 Finished Goods
- *    CR 1310 Raw Materials
- *    CR 5210 Direct Labor & Overhead Absorbed
+ * 1. Atomically deducts raw material stock (1132 / item's inventory_account_id) at actual weighted-average cost.
+ * 2. Increments finished goods stock (1130 / item's inventory_account_id) at capitalized IAS 2 cost.
+ * 3. Enforces Section 46(3) wastage (>10%): expenses abnormal wastage to 5215 (IAS 2.16(a)) and posts
+ *    DR 5215 / CR 1140 Input VAT clawback for Mushak 9.1 Part 5 Note 27.
+ * 4. Computes Rule 21 input cost drift against declared Mushak 4.3 rates (priceDriftExceeded when > 750 bps).
+ * 5. Posts a balanced GL journal using canonical defaultCoa.ts codes (1130, 1132, 1134, 1140, 5135, 5215).
  */
 export async function executeProductionBatch(
   pool: Pool,
   input: ExecuteProductionBatchInput,
 ): Promise<ProductionBatchExecutionResult> {
+  if (!isValidIsoDate(input.batchDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Production batch date must be a valid ISO date in YYYY-MM-DD format.');
+  }
   const batchQtyScaled = parsePositiveQuantity(input.batchQuantity, 'Production batch quantity');
 
   if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
     throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header is required for production.');
+  }
+
+  const overrideReason = input.overrideReason?.trim() || null;
+  if (input.allowNegativeStock) {
+    if (!input.canOverrideNegativeStock) {
+      throw new AppError(
+        403,
+        'NEGATIVE_STOCK_OVERRIDE_FORBIDDEN',
+        'Negative stock is disabled by default. A controller with OVERRIDE_NEGATIVE_STOCK must authorise the exception.',
+      );
+    }
+    if (!overrideReason || overrideReason.length < 3 || overrideReason.length > 500) {
+      throw new AppError(
+        400,
+        'NEGATIVE_STOCK_OVERRIDE_REASON_REQUIRED',
+        'Negative-stock override requires a reason of 3–500 characters.',
+      );
+    }
   }
 
   return withTransaction(pool, async (client) => {
@@ -870,18 +1024,37 @@ export async function executeProductionBatch(
     if (replayCheck.rows[0]) {
       const existingBatch = await getProductionBatch(client, input.companyId, replayCheck.rows[0].source_doc_id);
       if (existingBatch) {
+        let replayDriftBps = 0;
+        const declReplayRes = await client.query<{ total_rm_cost_poisha: string; output_quantity: string }>(
+          `SELECT total_rm_cost_poisha::text AS total_rm_cost_poisha, output_quantity::text AS output_quantity
+             FROM mushak_43_declarations WHERE company_id = $1 AND id = $2`,
+          [input.companyId, existingBatch.declarationId],
+        );
+        if (declReplayRes.rows[0]) {
+          const declOut = parseStoredQuantity(declReplayRes.rows[0].output_quantity);
+          if (declOut > 0n) {
+            const declaredBatchRm = divideRoundHalfUp(
+              BigInt(declReplayRes.rows[0].total_rm_cost_poisha) * parseStoredQuantity(existingBatch.batchQuantity),
+              declOut,
+            );
+            replayDriftBps = calculatePriceDriftBps(declaredBatchRm, BigInt(existingBatch.totalRawMaterialCostPoisha));
+          }
+        }
         return {
           batch: existingBatch,
           journalId: existingBatch.journalId ?? '',
           journalNumber: existingBatch.journalNumber ?? '',
           replayed: true,
+          priceDriftExceeded: replayDriftBps > MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS,
+          priceDriftBps: replayDriftBps,
         };
       }
     }
 
     // 1. Lock and load Mushak 4.3 Declaration
     const declRes = await client.query(
-      `SELECT d.*, i.sku AS finished_item_sku, i.name_en AS finished_item_name
+      `SELECT d.*, i.sku AS finished_item_sku, i.name_en AS finished_item_name,
+              i.inventory_account_id AS finished_inventory_account_id
          FROM mushak_43_declarations d
          JOIN items i ON i.company_id = d.company_id AND i.id = d.finished_item_id
         WHERE d.company_id = $1 AND d.id = $2 FOR SHARE`,
@@ -889,8 +1062,39 @@ export async function executeProductionBatch(
     );
     const decl = declRes.rows[0];
     if (!decl) throw new AppError(404, 'DECLARATION_NOT_FOUND', 'Mushak 4.3 declaration not found.');
+    if (decl.status === 'DRAFT') {
+      throw new AppError(
+        409,
+        'DECLARATION_NOT_SUBMITTED',
+        'Cannot execute production against a DRAFT Mushak 4.3 declaration. Submit or approve the declaration first.',
+      );
+    }
     if (decl.status === 'SUPERSEDED') {
       throw new AppError(409, 'DECLARATION_SUPERSEDED', 'Cannot execute production against a superseded declaration.');
+    }
+    if (decl.status !== 'APPROVED' && decl.status !== 'SUBMITTED_TO_NBR') {
+      throw new AppError(
+        409,
+        'DECLARATION_STATUS_INVALID',
+        `Cannot execute production against a Mushak 4.3 declaration with status ${decl.status}.`,
+      );
+    }
+
+    const effectiveFrom = formatDatabaseDate(decl.effective_from);
+    const effectiveTo = decl.effective_to ? formatDatabaseDate(decl.effective_to) : null;
+    if (input.batchDate < effectiveFrom) {
+      throw new AppError(
+        409,
+        'DECLARATION_NOT_EFFECTIVE',
+        `Mushak 4.3 declaration ${decl.declaration_number} is not effective until ${effectiveFrom}.`,
+      );
+    }
+    if (effectiveTo && input.batchDate > effectiveTo) {
+      throw new AppError(
+        409,
+        'DECLARATION_EXPIRED',
+        `Mushak 4.3 declaration ${decl.declaration_number} expired on ${effectiveTo}.`,
+      );
     }
 
     const declOutputScaled = parseStoredQuantity(decl.output_quantity);
@@ -909,7 +1113,8 @@ export async function executeProductionBatch(
 
     // 3. Load declaration ingredients
     const ingRows = await client.query(
-      `SELECT ing.*, raw.sku AS raw_item_sku, raw.name_en AS raw_item_name, raw.status AS raw_item_status
+      `SELECT ing.*, raw.sku AS raw_item_sku, raw.name_en AS raw_item_name, raw.status AS raw_item_status,
+              raw.inventory_account_id AS raw_inventory_account_id
          FROM mushak_43_ingredients ing
          JOIN items raw ON raw.company_id = ing.company_id AND raw.id = ing.raw_item_id
         WHERE ing.company_id = $1 AND ing.declaration_id = $2
@@ -924,7 +1129,10 @@ export async function executeProductionBatch(
     const batchId = randomUUID();
     let batchNumber = input.batchNumber?.trim();
     if (!batchNumber) {
-      const year = new Date().getFullYear();
+      const year = input.batchDate.slice(0, 4);
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `prod_batch_seq:${input.companyId}:${year}`,
+      ]);
       const countRes = await client.query<{ count: string }>(
         `SELECT count(*)::text AS count FROM production_batches WHERE company_id = $1`,
         [input.companyId],
@@ -933,73 +1141,176 @@ export async function executeProductionBatch(
       batchNumber = `PB-${year}-${nextSeq.toString().padStart(4, '0')}`;
     }
 
-    // 5. Calculate raw material requirements, validate stock availability, and plan consumption
-    let totalBatchRmCostPoisha = 0n;
-    let hasAbnormalWastage = false;
-    let totalAbnormalCostPoisha = 0n;
-    let totalVatClawbackPoisha = 0n;
-
-    interface RmPlan {
-      ing: any;
+    // 5. Aggregate duplicate rawItemId ingredients so total consumption is checked and deducted once per item,
+    //    and lock all stock_balances (raw items + finished item) in deterministic sorted itemId order.
+    interface AggregatedRawItem {
+      rawItemId: string;
+      rawItemSku: string;
+      rawInventoryAccountId: string | null;
+      requiredNetScaled: bigint;
       requiredGrossScaled: bigint;
-      ratePoisha: bigint;
-      ingCostPoisha: bigint;
-      balanceAfterQuantity: bigint;
-      balanceAfterValuePoisha: bigint;
+      abnormalQtyScaled: bigint;
+      rebatableAbnormalQtyScaled: bigint;
+      declaredCostPoisha: bigint;
+      hasAbnormalWastage: boolean;
     }
-    const rmPlans: RmPlan[] = [];
 
+    const aggregatedMap = new Map<string, AggregatedRawItem>();
     for (const ing of ingRows.rows) {
       const ingNetScaled = parseStoredQuantity(ing.net_quantity);
       const wastageBps = ing.wastage_bps;
-      const ratePoisha = BigInt(ing.rate_per_unit_poisha);
+      const declaredRatePoisha = BigInt(ing.rate_per_unit_poisha);
 
-      // Scale net quantity proportionally for this batch:
-      // batchRatio = batchQtyScaled / declOutputScaled
       const requiredNetScaled = divideRoundHalfUp(ingNetScaled * batchQtyScaled, declOutputScaled);
       const requiredGrossScaled = calculateGrossQuantityScaled(requiredNetScaled, wastageBps);
-      const ingCostPoisha = calculateIngredientCostPoisha(requiredGrossScaled, ratePoisha);
+      const declaredCostPoisha = calculateIngredientCostPoisha(requiredGrossScaled, declaredRatePoisha);
 
-      totalBatchRmCostPoisha += ingCostPoisha;
+      const abnormal = isAbnormalWastage(wastageBps);
+      const abnormalBps = abnormal ? wastageBps - ABNORMAL_WASTAGE_THRESHOLD_BPS : 0;
+      const abnormalQtyScaled = abnormalBps > 0 ? (requiredNetScaled * BigInt(abnormalBps)) / 10000n : 0n;
+      const rebatableAbnormalQtyScaled = ing.rebatable_input_vat ? abnormalQtyScaled : 0n;
 
-      // Section 46(3) abnormal wastage guardrail
-      const clawback = calculateAbnormalWastageClawback(
-        requiredNetScaled,
-        wastageBps,
-        ratePoisha,
-        ing.rebatable_input_vat,
-      );
-      if (clawback.isAbnormal) {
-        hasAbnormalWastage = true;
-        totalAbnormalCostPoisha += clawback.abnormalCostPoisha;
-        totalVatClawbackPoisha += clawback.vatClawbackPoisha;
+      const existingAgg = aggregatedMap.get(ing.raw_item_id);
+      if (existingAgg) {
+        existingAgg.requiredNetScaled += requiredNetScaled;
+        existingAgg.requiredGrossScaled += requiredGrossScaled;
+        existingAgg.abnormalQtyScaled += abnormalQtyScaled;
+        existingAgg.rebatableAbnormalQtyScaled += rebatableAbnormalQtyScaled;
+        existingAgg.declaredCostPoisha += declaredCostPoisha;
+        existingAgg.hasAbnormalWastage = existingAgg.hasAbnormalWastage || abnormal;
+      } else {
+        aggregatedMap.set(ing.raw_item_id, {
+          rawItemId: ing.raw_item_id,
+          rawItemSku: ing.raw_item_sku,
+          rawInventoryAccountId: ing.raw_inventory_account_id ?? null,
+          requiredNetScaled,
+          requiredGrossScaled,
+          abnormalQtyScaled,
+          rebatableAbnormalQtyScaled,
+          declaredCostPoisha,
+          hasAbnormalWastage: abnormal,
+        });
       }
+    }
 
-      // Lock raw item stock balance
-      const balance = await lockBalance(client, input.companyId, ing.raw_item_id, warehouse.id);
-      if (balance.quantity < requiredGrossScaled && !input.allowNegativeStock) {
+    const sortedLockItemIds = [...new Set([...aggregatedMap.keys(), decl.finished_item_id as string])].sort();
+    const balancesMap = new Map<string, BalanceState>();
+    for (const itemId of sortedLockItemIds) {
+      balancesMap.set(itemId, await lockBalance(client, input.companyId, itemId, warehouse.id));
+    }
+
+    // 6. Cost raw-material consumption at actual weighted-average stock_balances unit cost (B-05),
+    //    compute Section 46(3) abnormal wastage / VAT clawback (UHR-18), and compute Rule 21 cost drift (F-04).
+    let totalBatchRmCostPoisha = 0n;
+    let totalDeclaredRmCostPoisha = 0n;
+    let hasAbnormalWastage = false;
+    let totalAbnormalCostPoisha = 0n;
+    let totalVatClawbackPoisha = 0n;
+    let maxPriceDriftBps = 0;
+
+    interface RmPlan {
+      rawItemId: string;
+      rawItemSku: string;
+      rawInventoryAccountId: string | null;
+      requiredGrossScaled: bigint;
+      unitCostPoisha: bigint;
+      actualCostPoisha: bigint;
+      balanceAfterQuantity: bigint;
+      balanceAfterValuePoisha: bigint;
+      negativeOverride: boolean;
+    }
+    const rmPlans: RmPlan[] = [];
+
+    for (const rawItemId of [...aggregatedMap.keys()].sort()) {
+      const agg = aggregatedMap.get(rawItemId)!;
+      if (agg.requiredGrossScaled <= 0n) continue;
+
+      const balance = balancesMap.get(rawItemId)!;
+      const willGoNegative = balance.quantity < agg.requiredGrossScaled;
+      if (willGoNegative && !input.allowNegativeStock) {
         throw new AppError(
           409,
           'INSUFFICIENT_STOCK',
-          `Insufficient stock for raw material ${ing.raw_item_sku} at ${warehouse.code}. Required: ${formatQuantity(requiredGrossScaled)}, Available: ${formatQuantity(balance.quantity)}.`,
+          `Insufficient stock for raw material ${agg.rawItemSku} at ${warehouse.code}. Required: ${formatQuantity(agg.requiredGrossScaled)}, Available: ${formatQuantity(balance.quantity)}.`,
         );
       }
 
-      const balanceAfterQuantity = balance.quantity - requiredGrossScaled;
-      const balanceAfterValuePoisha =
-        balance.valuePoisha > ingCostPoisha ? balance.valuePoisha - ingCostPoisha : 0n;
+      const declaredUnitRatePoisha = impliedUnitCostPoisha(agg.requiredGrossScaled, agg.declaredCostPoisha);
+
+      // Weighted-average costing from stock_balances without clamping divergence
+      let actualCostPoisha: bigint;
+      let actualUnitCostPoisha: bigint;
+      if (balance.quantity > 0n && agg.requiredGrossScaled === balance.quantity) {
+        actualCostPoisha = balance.valuePoisha;
+        actualUnitCostPoisha = impliedUnitCostPoisha(agg.requiredGrossScaled, actualCostPoisha);
+      } else if (balance.quantity > 0n) {
+        actualCostPoisha = outboundValuePoisha(agg.requiredGrossScaled, balance.quantity, balance.valuePoisha);
+        actualUnitCostPoisha = impliedUnitCostPoisha(agg.requiredGrossScaled, actualCostPoisha);
+      } else {
+        // Negative-stock override when starting balance is zero or negative
+        const fallbackUnitCost =
+          balance.quantity < 0n && balance.valuePoisha < 0n
+            ? impliedUnitCostPoisha(balance.quantity, balance.valuePoisha)
+            : declaredUnitRatePoisha;
+        actualUnitCostPoisha = fallbackUnitCost > 0n ? fallbackUnitCost : 0n;
+        actualCostPoisha =
+          actualUnitCostPoisha > 0n ? receiptValuePoisha(agg.requiredGrossScaled, actualUnitCostPoisha) : 0n;
+      }
+
+      const balanceAfterQuantity = balance.quantity - agg.requiredGrossScaled;
+      const balanceAfterValuePoisha = balance.valuePoisha - actualCostPoisha;
+      balancesMap.set(rawItemId, { quantity: balanceAfterQuantity, valuePoisha: balanceAfterValuePoisha });
+
+      totalBatchRmCostPoisha += actualCostPoisha;
+      totalDeclaredRmCostPoisha += agg.declaredCostPoisha;
+
+      // Input cost drift check against declared Mushak 4.3 rate_per_unit_poisha (Rule 21 > 7.5% / 750 bps)
+      const itemDriftBps = calculatePriceDriftBps(declaredUnitRatePoisha, actualUnitCostPoisha);
+      if (itemDriftBps > maxPriceDriftBps) {
+        maxPriceDriftBps = itemDriftBps;
+      }
+
+      // Section 46(3) abnormal wastage (>10%) cost & Input VAT rebate clawback
+      if (agg.hasAbnormalWastage) {
+        hasAbnormalWastage = true;
+        if (agg.abnormalQtyScaled > 0n && actualCostPoisha > 0n) {
+          const abnormalCost =
+            agg.abnormalQtyScaled >= agg.requiredGrossScaled
+              ? actualCostPoisha
+              : divideRoundHalfUp(actualCostPoisha * agg.abnormalQtyScaled, agg.requiredGrossScaled);
+          totalAbnormalCostPoisha += abnormalCost;
+
+          if (agg.rebatableAbnormalQtyScaled > 0n) {
+            const rebatableAbnormalCost =
+              agg.rebatableAbnormalQtyScaled >= agg.requiredGrossScaled
+                ? actualCostPoisha
+                : divideRoundHalfUp(actualCostPoisha * agg.rebatableAbnormalQtyScaled, agg.requiredGrossScaled);
+            const vatClawback = (rebatableAbnormalCost * BigInt(STANDARD_VAT_RATE_BPS)) / 10000n;
+            totalVatClawbackPoisha += vatClawback;
+          }
+        }
+      }
 
       rmPlans.push({
-        ing,
-        requiredGrossScaled,
-        ratePoisha,
-        ingCostPoisha,
+        rawItemId,
+        rawItemSku: agg.rawItemSku,
+        rawInventoryAccountId: agg.rawInventoryAccountId,
+        requiredGrossScaled: agg.requiredGrossScaled,
+        unitCostPoisha: actualUnitCostPoisha,
+        actualCostPoisha,
         balanceAfterQuantity,
         balanceAfterValuePoisha,
+        negativeOverride: willGoNegative,
       });
     }
 
-    // 6. Direct Labor & Overhead absorption (IAS 2 standard allocation)
+    const overallDriftBps = calculatePriceDriftBps(totalDeclaredRmCostPoisha, totalBatchRmCostPoisha);
+    if (overallDriftBps > maxPriceDriftBps) {
+      maxPriceDriftBps = overallDriftBps;
+    }
+    const priceDriftExceeded = maxPriceDriftBps > MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS;
+
+    // 7. Direct Labor & Overhead absorption (IAS 2 standard allocation)
     const declLabor = BigInt(decl.direct_labor_cost_poisha);
     const declOverhead = BigInt(decl.overhead_cost_poisha);
     const declPackaging = BigInt(decl.packaging_cost_poisha);
@@ -1009,41 +1320,92 @@ export async function executeProductionBatch(
     const batchPackagingPoisha = divideRoundHalfUp(declPackaging * batchQtyScaled, declOutputScaled);
     const absorbedOverheadPoisha = batchLaborPoisha + batchOverheadPoisha + batchPackagingPoisha;
 
-    const totalBatchCostPoisha = totalBatchRmCostPoisha + absorbedOverheadPoisha;
-    const unitCostPoisha = divideRoundHalfUp(totalBatchCostPoisha * QUANTITY_SCALE, batchQtyScaled);
+    // IAS 2.16(a): Abnormal wastage is expensed to 5215 rather than capitalized into Finished Goods inventory.
+    const capitalizedRmCostPoisha =
+      totalBatchRmCostPoisha >= totalAbnormalCostPoisha ? totalBatchRmCostPoisha - totalAbnormalCostPoisha : 0n;
+    const capitalizedBatchCostPoisha = capitalizedRmCostPoisha + absorbedOverheadPoisha;
+    const unitCostPoisha = divideRoundHalfUp(capitalizedBatchCostPoisha * QUANTITY_SCALE, batchQtyScaled);
 
-    // 7. Lock finished goods stock in warehouse
-    const fgBalance = await lockBalance(client, input.companyId, decl.finished_item_id, warehouse.id);
+    // 8. Compute finished goods stock balance update (already locked in sorted order)
+    const fgBalance = balancesMap.get(decl.finished_item_id)!;
     const fgBalanceAfterQty = fgBalance.quantity + batchQtyScaled;
-    const fgBalanceAfterValue = fgBalance.valuePoisha + totalBatchCostPoisha;
+    const fgBalanceAfterValue = fgBalance.valuePoisha + capitalizedBatchCostPoisha;
 
-    // 8. Ensure manufacturing accounts exist
-    const { rawMaterialsAccount, finishedGoodsAccount, absorbedOverheadAccount } =
-      await ensureManufacturingAccounts(client, input.companyId);
+    // 9. Ensure canonical defaultCoa.ts manufacturing accounts exist
+    const {
+      rawMaterialsAccount,
+      finishedGoodsAccount,
+      inputVatAccount,
+      absorbedOverheadAccount,
+      abnormalWastageAccount,
+    } = await ensureManufacturingAccounts(client, input.companyId);
 
-    // 9. Post balanced General Ledger Journal
-    // Invariant: DR 1320 Finished Goods == CR 1310 Raw Materials + CR 5210 Direct Labor & Overhead Absorbed
-    const journalLines: Array<{ accountId: string; debit: string; credit: string; memo?: string }> = [
-      {
-        accountId: finishedGoodsAccount,
-        debit: formatPoishaAsBdt(totalBatchCostPoisha),
+    const fgAccountId = (decl.finished_inventory_account_id as string | null) ?? finishedGoodsAccount;
+
+    // Group RM credit by each raw item's inventory_account_id (fallback 1132) so GL and subledger stay reconciled
+    const rmCreditsByAccount = new Map<string, bigint>();
+    for (const plan of rmPlans) {
+      if (plan.actualCostPoisha <= 0n) continue;
+      const acctId = plan.rawInventoryAccountId ?? rawMaterialsAccount;
+      rmCreditsByAccount.set(acctId, (rmCreditsByAccount.get(acctId) ?? 0n) + plan.actualCostPoisha);
+    }
+
+    // 10. Build balanced General Ledger Journal (guarding zero-cost lines)
+    const journalLines: Array<{ accountId: string; debit: string; credit: string; memo?: string }> = [];
+
+    if (capitalizedBatchCostPoisha > 0n) {
+      journalLines.push({
+        accountId: fgAccountId,
+        debit: formatPoishaAsBdt(capitalizedBatchCostPoisha),
         credit: '0.00',
-        memo: `DR 1320 Finished Goods Inventory — ${decl.finished_item_sku} (${formatQuantity(batchQtyScaled)} ${decl.output_unit})`,
-      },
-      {
-        accountId: rawMaterialsAccount,
-        debit: '0.00',
-        credit: formatPoishaAsBdt(totalBatchRmCostPoisha),
-        memo: `CR 1310 Raw Materials Inventory consumed in batch ${batchNumber}`,
-      },
-    ];
+        memo: `DR Finished Goods Inventory — ${decl.finished_item_sku} (${formatQuantity(batchQtyScaled)} ${decl.output_unit})`,
+      });
+    }
+
+    if (totalAbnormalCostPoisha > 0n) {
+      journalLines.push({
+        accountId: abnormalWastageAccount,
+        debit: formatPoishaAsBdt(totalAbnormalCostPoisha),
+        credit: '0.00',
+        memo: `DR 5215 Abnormal Wastage Expense (IAS 2.16(a) >10% wastage) — batch ${batchNumber}`,
+      });
+    }
+
+    if (totalVatClawbackPoisha > 0n) {
+      journalLines.push({
+        accountId: abnormalWastageAccount,
+        debit: formatPoishaAsBdt(totalVatClawbackPoisha),
+        credit: '0.00',
+        memo: `DR 5215 Input VAT Rebate Clawback (${MUSHAK_9_1_NOTE_27_CITATION}) — batch ${batchNumber}`,
+      });
+    }
+
+    for (const [acctId, amount] of rmCreditsByAccount.entries()) {
+      if (amount > 0n) {
+        journalLines.push({
+          accountId: acctId,
+          debit: '0.00',
+          credit: formatPoishaAsBdt(amount),
+          memo: `CR Raw Materials Inventory consumed in batch ${batchNumber}`,
+        });
+      }
+    }
 
     if (absorbedOverheadPoisha > 0n) {
       journalLines.push({
         accountId: absorbedOverheadAccount,
         debit: '0.00',
         credit: formatPoishaAsBdt(absorbedOverheadPoisha),
-        memo: `CR 5210 Direct Labor & Overhead Absorbed (IAS 2 standard costing)`,
+        memo: `CR 5135 Manufacturing Labor & Overhead Absorbed (IAS 2 standard costing)`,
+      });
+    }
+
+    if (totalVatClawbackPoisha > 0n) {
+      journalLines.push({
+        accountId: inputVatAccount,
+        debit: '0.00',
+        credit: formatPoishaAsBdt(totalVatClawbackPoisha),
+        memo: `CR 1140 Input VAT Current Account clawback on abnormal wastage (Section 46(3))`,
       });
     }
 
@@ -1058,26 +1420,35 @@ export async function executeProductionBatch(
       if (sessRes.rows[0]) resolvedSessionId = sessRes.rows[0].id;
     }
 
-    const journal = await postSystemJournalWithinTransaction(client, {
-      organisationId: orgId,
-      actorUserId: input.userId,
-      sessionId: (resolvedSessionId ?? null) as unknown as string,
-      ip: input.ip ?? '127.0.0.1',
-      userAgent: input.userAgent ?? null,
-      requestId: input.requestId ?? `req-prod-${randomUUID()}`,
-      companyId: input.companyId,
-      date: input.batchDate,
-      narration: `Production Batch ${batchNumber} — Finished Item ${decl.finished_item_sku} (BOM ${decl.declaration_number})`,
-      sourceModule: 'MANUFACTURING',
-      sourceDocId: batchId,
-      sourceDocRef: batchNumber,
-      lines: journalLines,
-    });
+    let journalId: string | null = null;
+    let journalNumber = '';
+    if (journalLines.length >= 2) {
+      const journal = await postSystemJournalWithinTransaction(client, {
+        organisationId: orgId,
+        actorUserId: input.userId,
+        sessionId: (resolvedSessionId ?? null) as unknown as string,
+        ip: input.ip ?? '127.0.0.1',
+        userAgent: input.userAgent ?? null,
+        requestId: input.requestId ?? `req-prod-${randomUUID()}`,
+        companyId: input.companyId,
+        date: input.batchDate,
+        narration: `Production Batch ${batchNumber} — Finished Item ${decl.finished_item_sku} (BOM ${decl.declaration_number})`,
+        sourceModule: 'MANUFACTURING',
+        sourceDocId: batchId,
+        sourceDocRef: batchNumber,
+        idempotencyKey: `MFG:${batchId}`,
+        lines: journalLines,
+      });
+      journalId = journal.id;
+      journalNumber = journal.journalNumber ?? '';
+    } else {
+      await assertOpenManufacturingPeriod(client, input.companyId, input.batchDate);
+    }
 
-    // 10. Update stock balances and insert stock movements linking journal.id directly
+    // 11. Update stock balances and insert stock movements linking journalId directly
     let movementNo = 1;
     for (const plan of rmPlans) {
-      await updateBalance(client, input.companyId, plan.ing.raw_item_id, warehouse.id, {
+      await updateBalance(client, input.companyId, plan.rawItemId, warehouse.id, {
         quantity: plan.balanceAfterQuantity,
         valuePoisha: plan.balanceAfterValuePoisha,
       });
@@ -1098,18 +1469,18 @@ export async function executeProductionBatch(
           movementNo++,
           input.idempotencyKey,
           input.batchDate,
-          plan.ing.raw_item_id,
+          plan.rawItemId,
           warehouse.id,
           formatQuantity(plan.requiredGrossScaled),
-          plan.ratePoisha.toString(),
-          plan.ingCostPoisha.toString(),
+          plan.unitCostPoisha.toString(),
+          plan.actualCostPoisha.toString(),
           formatQuantity(plan.balanceAfterQuantity),
           plan.balanceAfterValuePoisha.toString(),
           batchNumber,
           batchId,
-          journal.id,
-          Boolean(input.allowNegativeStock),
-          input.overrideReason ?? null,
+          journalId,
+          plan.negativeOverride,
+          plan.negativeOverride ? overrideReason : null,
           input.userId,
         ],
       );
@@ -1141,17 +1512,17 @@ export async function executeProductionBatch(
         warehouse.id,
         formatQuantity(batchQtyScaled),
         unitCostPoisha.toString(),
-        totalBatchCostPoisha.toString(),
+        capitalizedBatchCostPoisha.toString(),
         formatQuantity(fgBalanceAfterQty),
         fgBalanceAfterValue.toString(),
         batchNumber,
         batchId,
-        journal.id,
+        journalId,
         input.userId,
       ],
     );
 
-    // 10. Persist production batch record
+    // 12. Persist production batch record
     const clawbackNote = hasAbnormalWastage ? MUSHAK_9_1_NOTE_27_CITATION : null;
 
     await client.query(
@@ -1177,13 +1548,13 @@ export async function executeProductionBatch(
         batchLaborPoisha.toString(),
         batchOverheadPoisha.toString(),
         batchPackagingPoisha.toString(),
-        totalBatchCostPoisha.toString(),
+        capitalizedBatchCostPoisha.toString(),
         unitCostPoisha.toString(),
         hasAbnormalWastage,
         totalAbnormalCostPoisha.toString(),
         totalVatClawbackPoisha.toString(),
         clawbackNote,
-        journal.id,
+        journalId,
         input.userId,
         input.notes ?? null,
       ],
@@ -1200,20 +1571,25 @@ export async function executeProductionBatch(
         batchNumber,
         finishedItemSku: decl.finished_item_sku,
         batchQuantity: formatQuantity(batchQtyScaled),
-        totalCostPoisha: totalBatchCostPoisha.toString(),
-        journalId: journal.id,
-        journalNumber: journal.journalNumber,
+        totalCostPoisha: capitalizedBatchCostPoisha.toString(),
+        journalId,
+        journalNumber,
         hasAbnormalWastage,
+        abnormalWastageCostPoisha: totalAbnormalCostPoisha.toString(),
         vatRebateClawbackPoisha: totalVatClawbackPoisha.toString(),
+        priceDriftBps: maxPriceDriftBps,
+        priceDriftExceeded,
       },
     });
 
     const fullBatch = await getProductionBatch(client, input.companyId, batchId);
     return {
       batch: fullBatch!,
-      journalId: journal.id,
-      journalNumber: journal.journalNumber ?? '',
+      journalId: journalId ?? '',
+      journalNumber,
       replayed: false,
+      priceDriftExceeded,
+      priceDriftBps: maxPriceDriftBps,
     };
   });
 }

@@ -157,7 +157,7 @@ export interface ApAgeingDto {
 export interface SupplierStatementLineDto {
   id: string;
   entryDate: string;
-  kind: 'PURCHASE_BILL' | 'EXPENSE_VOUCHER' | 'PAYMENT';
+  kind: 'PURCHASE_BILL' | 'EXPENSE_VOUCHER' | 'IMPORT_BOE' | 'DEBIT_NOTE' | 'PAYMENT' | 'ADVANCE_ALLOCATION';
   reference: string;
   memo: string;
   debitPoisha: string;
@@ -329,6 +329,7 @@ interface BillRow {
   due_date: Date;
   gross_poisha: string;
   subtotal_poisha: string;
+  vat_claimable_poisha: string;
   vds_poisha: string;
   tds_poisha: string;
   net_payable_poisha: string;
@@ -501,15 +502,30 @@ async function lockBills(
     `SELECT d.id, d.document_no, d.supplier_invoice_no, d.doc_type, d.status, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha, d.subtotal_poisha::text AS subtotal_poisha,
+            d.vat_claimable_poisha::text AS vat_claimable_poisha,
             d.vds_poisha::text AS vds_poisha, d.tds_poisha::text AS tds_poisha,
             d.net_payable_poisha::text AS net_payable_poisha,
             d.withholding_entity, d.tds_nature, d.supplier_tin_missing,
-            COALESCE((
-              SELECT sum(al.amount_poisha)
-                FROM purchase_payment_allocations al
-                JOIN purchase_payments pay ON pay.company_id = al.company_id AND pay.id = al.payment_id
-               WHERE al.company_id = d.company_id AND al.document_id = d.id AND pay.status = 'POSTED'
-            ), 0)::bigint::text AS allocated_poisha,
+            (
+              COALESCE((
+                SELECT sum(al.amount_poisha)
+                  FROM purchase_payment_allocations al
+                  JOIN purchase_payments pay ON pay.company_id = al.company_id AND pay.id = al.payment_id
+                 WHERE al.company_id = d.company_id AND al.document_id = d.id AND pay.status = 'POSTED'
+              ), 0)
+              + COALESCE((
+                SELECT sum(saa.amount_poisha)
+                  FROM supplier_advance_allocations saa
+                  JOIN supplier_advances sa ON sa.company_id = saa.company_id AND sa.id = saa.advance_id
+                 WHERE saa.company_id = d.company_id AND saa.document_id = d.id AND sa.status <> 'REVERSED'
+              ), 0)
+              + COALESCE((
+                SELECT sum(dn.gross_poisha)
+                  FROM purchase_documents dn
+                 WHERE dn.company_id = d.company_id AND dn.original_document_id = d.id
+                   AND dn.doc_type = 'DEBIT_NOTE' AND dn.status = 'POSTED'
+              ), 0)
+            )::bigint::text AS allocated_poisha,
             COALESCE((
               SELECT sum(al.vds_poisha)
                 FROM purchase_payment_allocations al
@@ -533,11 +549,11 @@ async function lockBills(
   for (const id of documentIds) {
     const row = found.get(id);
     if (!row) throw new AppError(404, 'PURCHASE_DOCUMENT_NOT_FOUND', 'Supplier bill not found.');
-    if (row.status !== 'POSTED') {
+    if (row.status !== 'POSTED' || row.doc_type === 'DEBIT_NOTE') {
       throw new AppError(
         409,
         'PURCHASE_PAYMENT_BILL_INVALID',
-        'Payments can only be allocated to a posted supplier bill.',
+        'Payments can only be allocated to a posted supplier bill, expense voucher, or import BoE.',
       );
     }
     if (row.party_id !== partyId) {
@@ -562,15 +578,30 @@ async function loadBillsForPreview(
     `SELECT d.id, d.document_no, d.supplier_invoice_no, d.doc_type, d.status, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha, d.subtotal_poisha::text AS subtotal_poisha,
+            d.vat_claimable_poisha::text AS vat_claimable_poisha,
             d.vds_poisha::text AS vds_poisha, d.tds_poisha::text AS tds_poisha,
             d.net_payable_poisha::text AS net_payable_poisha,
             d.withholding_entity, d.tds_nature, d.supplier_tin_missing,
-            COALESCE((
-              SELECT sum(al.amount_poisha)
-                FROM purchase_payment_allocations al
-                JOIN purchase_payments pay ON pay.company_id = al.company_id AND pay.id = al.payment_id
-               WHERE al.company_id = d.company_id AND al.document_id = d.id AND pay.status = 'POSTED'
-            ), 0)::bigint::text AS allocated_poisha,
+            (
+              COALESCE((
+                SELECT sum(al.amount_poisha)
+                  FROM purchase_payment_allocations al
+                  JOIN purchase_payments pay ON pay.company_id = al.company_id AND pay.id = al.payment_id
+                 WHERE al.company_id = d.company_id AND al.document_id = d.id AND pay.status = 'POSTED'
+              ), 0)
+              + COALESCE((
+                SELECT sum(saa.amount_poisha)
+                  FROM supplier_advance_allocations saa
+                  JOIN supplier_advances sa ON sa.company_id = saa.company_id AND sa.id = saa.advance_id
+                 WHERE saa.company_id = d.company_id AND saa.document_id = d.id AND sa.status <> 'REVERSED'
+              ), 0)
+              + COALESCE((
+                SELECT sum(dn.gross_poisha)
+                  FROM purchase_documents dn
+                 WHERE dn.company_id = d.company_id AND dn.original_document_id = d.id
+                   AND dn.doc_type = 'DEBIT_NOTE' AND dn.status = 'POSTED'
+              ), 0)
+            )::bigint::text AS allocated_poisha,
             COALESCE((
               SELECT sum(al.vds_poisha)
                 FROM purchase_payment_allocations al
@@ -592,11 +623,11 @@ async function loadBillsForPreview(
   for (const id of documentIds) {
     const row = found.get(id);
     if (!row) throw new AppError(404, 'PURCHASE_DOCUMENT_NOT_FOUND', 'Supplier bill not found.');
-    if (row.status !== 'POSTED') {
+    if (row.status !== 'POSTED' || row.doc_type === 'DEBIT_NOTE') {
       throw new AppError(
         409,
         'PURCHASE_PAYMENT_BILL_INVALID',
-        'Payments can only be allocated to a posted supplier bill.',
+        'Payments can only be allocated to a posted supplier bill, expense voucher, or import BoE.',
       );
     }
     if (row.party_id !== partyId) {
@@ -737,15 +768,31 @@ async function computeAllocationWithholding(
     calculatedVdsTotal += amount;
   }
 
-  if (vdsLines.length > 0 && vdsThis > 0n && calculatedVdsTotal !== vdsThis) {
-    const vdsDelta = vdsThis - calculatedVdsTotal;
-    let largestVdsIdx = 0;
-    for (let i = 1; i < vdsLines.length; i += 1) {
-      if (vdsLines[i]!.amountPoisha > vdsLines[largestVdsIdx]!.amountPoisha) {
-        largestVdsIdx = i;
+  if (vdsThis > 0n) {
+    if (vdsLines.length === 0) {
+      const fallbackLine = lineShares.find((line) => line.vdsRateBps > 0) ?? lineShares[0];
+      const fallbackRateBps =
+        fallbackLine && fallbackLine.vdsRateBps > 0
+          ? fallbackLine.vdsRateBps
+          : baseShare > 0n
+            ? Number(divideRoundHalfUp(vdsThis * 10_000n, baseShare))
+            : 0;
+      vdsLines.push({
+        taxCategory: fallbackLine?.taxCategory ?? 'STANDARD_15',
+        rateBps: fallbackRateBps,
+        basePoisha: baseShare,
+        amountPoisha: vdsThis,
+      });
+    } else if (calculatedVdsTotal !== vdsThis) {
+      const vdsDelta = vdsThis - calculatedVdsTotal;
+      let largestVdsIdx = 0;
+      for (let i = 1; i < vdsLines.length; i += 1) {
+        if (vdsLines[i]!.amountPoisha > vdsLines[largestVdsIdx]!.amountPoisha) {
+          largestVdsIdx = i;
+        }
       }
+      vdsLines[largestVdsIdx]!.amountPoisha += vdsDelta;
     }
-    vdsLines[largestVdsIdx]!.amountPoisha += vdsDelta;
   }
 
   if (vdsThis + tdsThis > allocationPoisha) {
@@ -1067,6 +1114,34 @@ async function preparePurchasePayment(
   const apAccount = await loadApControlAccount(client, companyId);
   const policy = await requireApprovedPurchaseTaxPolicy(client, companyId, paymentDate);
   const bills = await lockBills(client, companyId, party.id, documentIds);
+
+  if (bank.kind === 'CASH') {
+    const CASH_EXPENSE_LIMIT_POISHA = 5_000_000n; // BDT 50,000 (ITA 2023 s.55)
+    const CASH_VAT_LIMIT_POISHA = 10_000_000n; // BDT 1,00,000 (VAT Act 2012 s.46)
+    const includesExpenseVoucher = [...bills.values()].some((b) => b.doc_type === 'EXPENSE_VOUCHER');
+    const includesClaimedInputVat = [...bills.values()].some((b) => BigInt(b.vat_claimable_poisha ?? '0') > 0n);
+    const totalRequestedAllocation = parsedAllocations.reduce((sum, entry) => sum + entry.amount, 0n);
+    if (includesExpenseVoucher && (cashAmount > CASH_EXPENSE_LIMIT_POISHA || totalRequestedAllocation > CASH_EXPENSE_LIMIT_POISHA)) {
+      throw new AppError(
+        422,
+        'PURCHASE_CASH_PAYMENT_LIMIT_EXCEEDED',
+        'Cash payment for expense vouchers cannot exceed BDT 50,000 under ITA 2023 s.55. Pay via bank, MFS, or cheque.',
+        { limitPoisha: CASH_EXPENSE_LIMIT_POISHA.toString(), cashPoisha: cashAmount.toString() },
+      );
+    }
+    if (
+      cashAmount > CASH_VAT_LIMIT_POISHA ||
+      totalRequestedAllocation > CASH_VAT_LIMIT_POISHA ||
+      (includesClaimedInputVat && cashAmount > CASH_VAT_LIMIT_POISHA)
+    ) {
+      throw new AppError(
+        422,
+        'PURCHASE_CASH_PAYMENT_LIMIT_EXCEEDED',
+        'Cash payment to a supplier cannot exceed BDT 1,00,000 under VAT Act 2012 s.46 / ITA 2023 s.55. Pay via bank, MFS, or cheque.',
+        { limitPoisha: CASH_VAT_LIMIT_POISHA.toString(), cashPoisha: cashAmount.toString() },
+      );
+    }
+  }
 
   let totalAllocation = 0n;
   let totalVds = 0n;
@@ -1860,18 +1935,33 @@ export async function reversePurchasePayment(
         'The payment journal could not be found; reversal was rolled back.',
       );
     }
-    const deposited = await client.query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM purchase_withholding_liabilities
-        WHERE company_id = $1 AND payment_id = $2 AND status = 'DEPOSITED'`,
+    const lockedLiabilities = await client.query<{ id: string; status: string }>(
+      `SELECT id, status FROM purchase_withholding_liabilities
+        WHERE company_id = $1 AND payment_id = $2
+        ORDER BY id ASC
+        FOR UPDATE`,
       [input.companyId, input.paymentId],
     );
-    if (Number(deposited.rows[0]?.count ?? 0) > 0) {
+    if (lockedLiabilities.rows.some((row) => row.status === 'DEPOSITED')) {
       throw new AppError(
         409,
         'PURCHASE_PAYMENT_WITHHOLDING_DEPOSITED',
         'The withholding from this payment has already been deposited. Correct it through the Treasury process instead of reversing the payment.',
       );
     }
+    const liabilityIds = lockedLiabilities.rows.map((row) => row.id);
+    const certCancelReason = `Payment reversed: ${reason}`.slice(0, 500);
+    await client.query(
+      `UPDATE treasury_certificates
+          SET status = 'CANCELLED',
+              cancellation_reason = $4,
+              cancelled_at = now(),
+              cancelled_by = $5
+        WHERE company_id = $1
+          AND status = 'DRAFT'
+          AND (payment_id = $2 OR liability_id = ANY($3::uuid[]))`,
+      [input.companyId, input.paymentId, liabilityIds, certCancelReason, input.actorUserId],
+    );
     const reversed = await reverseJournalWithinTransaction(client, {
       ...auditBase(input, input.companyId),
       companyId: input.companyId,
@@ -2023,11 +2113,11 @@ export async function listOpenBills(
     `SELECT d.id AS document_id, d.doc_type, d.document_no, d.supplier_invoice_no, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
-            (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))::bigint::text AS allocated_poisha,
-            (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::bigint::text AS outstanding_poisha,
+            (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0) + COALESCE(dn.debited_poisha, 0))::bigint::text AS allocated_poisha,
+            (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0) + COALESCE(dn.debited_poisha, 0)))::bigint::text AS outstanding_poisha,
             (CASE WHEN d.gross_poisha > 0
                  THEN ROUND(((d.vds_poisha + d.tds_poisha)::numeric
-                   * (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0)))::numeric) / d.gross_poisha::numeric)
+                   * (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0) + COALESCE(dn.debited_poisha, 0)))::numeric) / d.gross_poisha::numeric)
                  ELSE 0 END)::bigint::text AS expected_withholding_poisha,
             d.supplier_tin_missing
        FROM purchase_documents d
@@ -2042,11 +2132,18 @@ export async function listOpenBills(
        LEFT JOIN (
          SELECT saa.company_id, saa.document_id, sum(saa.amount_poisha) AS advance_allocated_poisha
            FROM supplier_advance_allocations saa
-          WHERE saa.allocation_date <= $2::date
+           JOIN supplier_advances sa ON sa.company_id = saa.company_id AND sa.id = saa.advance_id
+          WHERE sa.status <> 'REVERSED' AND saa.allocation_date <= $2::date
           GROUP BY saa.company_id, saa.document_id
        ) adv ON adv.company_id = d.company_id AND adv.document_id = d.id
+       LEFT JOIN (
+         SELECT company_id, original_document_id, sum(gross_poisha) AS debited_poisha
+           FROM purchase_documents
+          WHERE doc_type = 'DEBIT_NOTE' AND status = 'POSTED' AND doc_date <= $2::date
+          GROUP BY company_id, original_document_id
+       ) dn ON dn.company_id = d.company_id AND dn.original_document_id = d.id
       WHERE d.company_id = $1 AND d.status = 'POSTED' AND d.doc_type <> 'DEBIT_NOTE' AND d.doc_date <= $2::date
-        AND (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))) > 0${partyFilter}
+        AND (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0) + COALESCE(dn.debited_poisha, 0))) > 0${partyFilter}
       ORDER BY d.due_date ASC, d.document_no ASC`,
     params,
   );
@@ -2246,23 +2343,39 @@ export async function getSupplierStatement(
   );
   const row = party.rows[0];
   if (!row) throw new AppError(404, 'PURCHASE_PARTY_NOT_FOUND', 'Supplier not found.');
-  const before = await database.query<{ bills: string; payments: string }>(
+  const before = await database.query<{
+    bills: string;
+    debit_notes: string;
+    payments: string;
+    advance_allocations: string;
+  }>(
     `SELECT
        COALESCE((SELECT sum(gross_poisha) FROM purchase_documents
                   WHERE company_id = $1 AND party_id = $2 AND status = 'POSTED'
-                    AND doc_date < $3::date), 0)::bigint::text AS bills,
+                    AND doc_type <> 'DEBIT_NOTE' AND doc_date < $3::date), 0)::bigint::text AS bills,
+       COALESCE((SELECT sum(gross_poisha) FROM purchase_documents
+                  WHERE company_id = $1 AND party_id = $2 AND status = 'POSTED'
+                    AND doc_type = 'DEBIT_NOTE' AND doc_date < $3::date), 0)::bigint::text AS debit_notes,
        COALESCE((SELECT sum(al.amount_poisha) FROM purchase_payment_allocations al
                   JOIN purchase_payments pay ON pay.company_id = al.company_id AND pay.id = al.payment_id
                   JOIN purchase_documents d ON d.company_id = al.company_id AND d.id = al.document_id
                  WHERE al.company_id = $1 AND d.party_id = $2 AND pay.status = 'POSTED'
-                   AND pay.payment_date < $3::date), 0)::bigint::text AS payments`,
+                   AND pay.payment_date < $3::date), 0)::bigint::text AS payments,
+       COALESCE((SELECT sum(saa.amount_poisha) FROM supplier_advance_allocations saa
+                  JOIN supplier_advances sa ON sa.company_id = saa.company_id AND sa.id = saa.advance_id
+                 WHERE saa.company_id = $1 AND sa.party_id = $2 AND sa.status <> 'REVERSED'
+                   AND saa.allocation_date < $3::date), 0)::bigint::text AS advance_allocations`,
     [companyId, partyId, from],
   );
-  const opening = BigInt(before.rows[0]?.bills ?? '0') - BigInt(before.rows[0]?.payments ?? '0');
+  const opening =
+    BigInt(before.rows[0]?.bills ?? '0') -
+    BigInt(before.rows[0]?.debit_notes ?? '0') -
+    BigInt(before.rows[0]?.payments ?? '0') -
+    BigInt(before.rows[0]?.advance_allocations ?? '0');
   const entries = await database.query<{
     id: string;
     entry_date: Date;
-    kind: 'PURCHASE_BILL' | 'EXPENSE_VOUCHER' | 'PAYMENT';
+    kind: 'PURCHASE_BILL' | 'EXPENSE_VOUCHER' | 'IMPORT_BOE' | 'DEBIT_NOTE' | 'PAYMENT' | 'ADVANCE_ALLOCATION';
     reference: string;
     memo: string;
     debit_poisha: string;
@@ -2275,15 +2388,33 @@ export async function getSupplierStatement(
             d.gross_poisha::text AS debit_poisha, '0' AS credit_poisha, 1 AS sort_order
        FROM purchase_documents d
       WHERE d.company_id = $1 AND d.party_id = $2 AND d.status = 'POSTED'
-        AND d.doc_date BETWEEN $3::date AND $4::date
+        AND d.doc_type <> 'DEBIT_NOTE' AND d.doc_date BETWEEN $3::date AND $4::date
+     UNION ALL
+     SELECT d.id, d.doc_date, 'DEBIT_NOTE',
+            COALESCE(d.mushak_68_number, d.document_no, 'Draft'),
+            CONCAT('Debit note ', COALESCE(d.mushak_68_number, d.document_no, ''),
+                   CASE WHEN d.debit_reason IS NOT NULL THEN CONCAT(' — ', d.debit_reason) ELSE '' END),
+            '0', d.gross_poisha::text, 2
+       FROM purchase_documents d
+      WHERE d.company_id = $1 AND d.party_id = $2 AND d.status = 'POSTED'
+        AND d.doc_type = 'DEBIT_NOTE' AND d.doc_date BETWEEN $3::date AND $4::date
      UNION ALL
      SELECT pay.id, pay.payment_date, 'PAYMENT', pay.payment_number,
             CONCAT('Payment — cash ', pay.amount_poisha::text, ', VDS ', pay.vds_poisha::text,
                    ', TDS ', pay.tds_poisha::text),
-            '0', pay.allocated_poisha::text, 2
+            '0', pay.allocated_poisha::text, 3
        FROM purchase_payments pay
       WHERE pay.company_id = $1 AND pay.party_id = $2 AND pay.status = 'POSTED'
         AND pay.payment_date BETWEEN $3::date AND $4::date
+     UNION ALL
+     SELECT saa.id, saa.allocation_date, 'ADVANCE_ALLOCATION', sa.advance_number,
+            CONCAT('Supplier advance applied to ', COALESCE(d.document_no, d.supplier_invoice_no, 'bill')),
+            '0', saa.amount_poisha::text, 4
+       FROM supplier_advance_allocations saa
+       JOIN supplier_advances sa ON sa.company_id = saa.company_id AND sa.id = saa.advance_id
+       LEFT JOIN purchase_documents d ON d.company_id = saa.company_id AND d.id = saa.document_id
+      WHERE saa.company_id = $1 AND sa.party_id = $2 AND sa.status <> 'REVERSED'
+        AND saa.allocation_date BETWEEN $3::date AND $4::date
       ORDER BY entry_date ASC, sort_order ASC`,
     [companyId, partyId, from, to],
   );
@@ -2429,8 +2560,22 @@ export async function getWithholdingProof(
     `SELECT l.tax_type, COALESCE(sum(l.amount_poisha), 0)::bigint::text AS amount
        FROM purchase_withholding_liabilities l
        JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
-      WHERE l.company_id = $1 AND l.status = 'PENDING'
+       LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
+      WHERE l.company_id = $1
         AND j.posting_date <= $2::date AND j.status IN ('POSTED', 'REVERSED')
+        AND NOT (l.status = 'REVERSED' AND COALESCE(rj.posting_date, l.reversed_at::date) <= $2::date)
+        AND NOT EXISTS (
+          SELECT 1
+            FROM treasury_challan_items tci
+            JOIN treasury_challans tc ON tc.company_id = tci.company_id AND tc.id = tci.challan_id
+            JOIN journals cj ON cj.company_id = tc.company_id AND cj.id = tc.journal_id
+            LEFT JOIN journals crj ON crj.company_id = cj.company_id AND crj.id = cj.reversed_by_journal_id
+           WHERE tci.company_id = l.company_id
+             AND tci.liability_id = l.id
+             AND cj.posting_date <= $2::date
+             AND cj.status IN ('POSTED', 'REVERSED')
+             AND (tc.status = 'POSTED' OR COALESCE(crj.posting_date, tc.reversed_at::date) > $2::date)
+        )
       GROUP BY l.tax_type`,
     [companyId, asOf],
   );

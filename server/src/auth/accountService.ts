@@ -101,9 +101,9 @@ export async function resetPassword(
   token: string,
   newPassword: string,
   context: AuthContext,
-): Promise<void> {
+): Promise<{ email: string }> {
   const tokenHash = hashToken(token);
-  await withTransaction(pool, async (client) => {
+  return withTransaction(pool, async (client) => {
     const result = await client.query<{
       id: string;
       user_id: string;
@@ -157,6 +157,7 @@ export async function resetPassword(
       userAgent: context.userAgent ?? null,
       requestId: context.requestId ?? null,
     });
+    return { email: row.email };
   });
 }
 

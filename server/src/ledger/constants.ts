@@ -30,6 +30,9 @@ export const JOURNAL_SOURCE_MODULES = [
   'FIXED_ASSETS',
   'PDC',
   'PETTY_CASH',
+  'CLOSING',
+  'CLOSE',
+  'WPPF',
 ] as const;
 
 export const OPENING_BALANCE_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'POSTED', 'REVERSED'] as const;

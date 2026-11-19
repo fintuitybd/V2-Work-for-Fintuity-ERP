@@ -872,6 +872,37 @@ function requireWarehouse(value: string | null | undefined): string {
   return value;
 }
 
+async function assertOpenInventoryPeriod(
+  client: Queryable,
+  companyId: string,
+  date: string,
+): Promise<void> {
+  const result = await client.query<{ id: string; code: string; status: string }>(
+    `SELECT id, code, status
+       FROM periods
+      WHERE company_id = $1 AND start_date <= $2::date AND end_date >= $2::date
+      LIMIT 1
+      FOR SHARE`,
+    [companyId, date],
+  );
+  const period = result.rows[0];
+  if (!period) {
+    throw new AppError(
+      400,
+      'PERIOD_NOT_FOUND',
+      `No accounting period is configured for ${date}. Generate the fiscal year before posting stock movements.`,
+    );
+  }
+  if (period.status !== 'OPEN') {
+    throw new AppError(
+      409,
+      'PERIOD_NOT_OPEN',
+      `The period ${period.code} is ${period.status}; stock movements are accepted only in an OPEN period.`,
+      { periodCode: period.code, status: period.status },
+    );
+  }
+}
+
 export async function executeStockCommand(
   pool: Pool,
   input: InventoryAuditContext & {
@@ -923,6 +954,9 @@ export async function executeStockCommand(
     await lockIdempotencyKey(client, input.companyId, input.idempotencyKey);
     const replay = await findReplay(client, input.companyId, input.idempotencyKey);
     if (replay) return loadCommandResult(client, input.companyId, replay, true);
+
+    // Enforce open accounting period for ALL stock commands, including TRANSFER and zero-value movements.
+    await assertOpenInventoryPeriod(client, input.companyId, command.date);
 
     const item = await loadItem(client, input.companyId, command.itemId);
     const accounts = await loadStockAccounts(client, input.companyId, item);
@@ -1307,6 +1341,8 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
     const replay = await findReplay(client, input.companyId, input.idempotencyKey);
     if (replay) return loadCommandResult(client, input.companyId, replay, true);
 
+    await assertOpenInventoryPeriod(client, input.companyId, input.date);
+
     const original = await client.query<OriginalMovementRow>(
       `SELECT id, movement_type, item_id, warehouse_id, quantity::text AS quantity,
               unit_cost_poisha::text AS unit_cost_poisha, value_poisha::text AS value_poisha,
@@ -1318,6 +1354,14 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
     );
     if (original.rows.length === 0) {
       throw new AppError(404, 'STOCK_COMMAND_NOT_FOUND', 'Stock command not found.');
+    }
+    const COMMERCIAL_SOURCE_TYPES = new Set(['SALES', 'GRN', 'MANUFACTURING']);
+    if (original.rows.some((row) => COMMERCIAL_SOURCE_TYPES.has(row.source_type))) {
+      throw new AppError(
+        409,
+        'STOCK_COMMERCIAL_REVERSAL_FORBIDDEN',
+        'Stock movements originating from commercial or manufacturing documents (SALES, GRN, MANUFACTURING) must be reversed through their source document.',
+      );
     }
     if (original.rows.some((row) => row.reversal_of_movement_id)) {
       throw new AppError(
@@ -1335,7 +1379,10 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
       throw new AppError(409, 'STOCK_ALREADY_REVERSED', 'That stock command has already been reversed.');
     }
 
-    const item = await loadItem(client, input.companyId, original.rows[0]!.item_id, false);
+    const itemsById = new Map<string, ItemRow>();
+    for (const itemId of [...new Set(original.rows.map((row) => row.item_id))].sort()) {
+      itemsById.set(itemId, await loadItem(client, input.companyId, itemId, false));
+    }
     const journalIds = new Set(original.rows.map((row) => row.journal_id).filter((id): id is string => Boolean(id)));
     if (journalIds.size > 1) {
       throw new AppError(
@@ -1349,12 +1396,14 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
     const originalJournalId = Array.from(journalIds)[0] ?? null;
 
     const balances = new Map<string, BalanceState>();
-    for (const warehouseId of [...new Set(original.rows.map((row) => row.warehouse_id))].sort()) {
-      balances.set(warehouseId, await lockBalance(client, input.companyId, item.id, warehouseId));
+    const balanceKeys = [...new Set(original.rows.map((row) => `${row.item_id}|${row.warehouse_id}`))].sort();
+    for (const key of balanceKeys) {
+      const [itemId, warehouseId] = key.split('|');
+      balances.set(key, await lockBalance(client, input.companyId, itemId!, warehouseId!));
     }
 
     // Validate and value the whole reversal before touching the original journal. Lock order is
-    // balance rows first, matching the forward stock command, to avoid reversal/posting deadlocks.
+    // balance rows first (sorted by itemId|warehouseId), matching forward commands to avoid deadlocks.
     const plans: Array<{
       row: OriginalMovementRow;
       reversalType: string;
@@ -1365,8 +1414,10 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
       negativeOverride: boolean;
     }> = [];
     for (const row of original.rows) {
+      const item = itemsById.get(row.item_id)!;
       const warehouse = await loadWarehouse(client, input.companyId, row.warehouse_id, false);
-      const balance = balances.get(row.warehouse_id)!;
+      const balanceKey = `${row.item_id}|${row.warehouse_id}`;
+      const balance = balances.get(balanceKey)!;
       const quantity = parseStoredQuantity(row.quantity);
       const value = BigInt(row.value_poisha);
       const originalWasReceipt = isReceiptMovement(row.movement_type);
@@ -1388,7 +1439,7 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
       }
       const newQuantity = reversalIsReceipt ? balance.quantity + quantity : balance.quantity - quantity;
       const newValue = reversalIsReceipt ? balance.valuePoisha + value : balance.valuePoisha - value;
-      balances.set(row.warehouse_id, { quantity: newQuantity, valuePoisha: newValue });
+      balances.set(balanceKey, { quantity: newQuantity, valuePoisha: newValue });
       plans.push({ row, reversalType, quantity, value, newQuantity, newValue, negativeOverride });
     }
 
@@ -1414,7 +1465,7 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
         idempotencyKey: input.idempotencyKey,
         movementType: plan.reversalType,
         movementDate: input.date,
-        itemId: item.id,
+        itemId: plan.row.item_id,
         warehouseId: plan.row.warehouse_id,
         quantity: plan.quantity,
         unitCostPoisha: BigInt(plan.row.unit_cost_poisha),
@@ -1433,8 +1484,9 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
       });
     }
 
-    for (const [warehouseId, state] of balances.entries()) {
-      await updateBalance(client, input.companyId, item.id, warehouseId, state);
+    for (const [key, state] of balances.entries()) {
+      const [itemId, warehouseId] = key.split('|');
+      await updateBalance(client, input.companyId, itemId!, warehouseId!, state);
     }
 
     await writeAuditEvent(client, {
@@ -1974,10 +2026,19 @@ export async function planPurchaseDebitNoteStockReturn(
     if (line.quantity > balance.quantity) {
       throw insufficientStockError(item, warehouse, balance, line.quantity);
     }
-    const deductedValue = line.valuePoisha > balance.valuePoisha ? balance.valuePoisha : line.valuePoisha;
+    const isFullReturn = line.quantity === balance.quantity;
+    const deductedValue = isFullReturn
+      ? balance.valuePoisha > 0n
+        ? balance.valuePoisha
+        : 0n
+      : line.valuePoisha > balance.valuePoisha
+        ? balance.valuePoisha > 0n
+          ? balance.valuePoisha
+          : 0n
+        : line.valuePoisha;
     const after: BalanceState = {
       quantity: balance.quantity - line.quantity,
-      valuePoisha: balance.valuePoisha - deductedValue,
+      valuePoisha: isFullReturn ? 0n : balance.valuePoisha - deductedValue,
     };
     balances.set(key, after);
     totalValuePoisha += deductedValue;

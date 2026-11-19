@@ -40,6 +40,7 @@ const lineSchema = z.object({
   partyReference: z.string().trim().max(200).optional().nullable(),
   partyName: z.string().trim().max(200).optional().nullable(),
   costCenter: z.string().trim().max(120).optional().nullable(),
+  costCenterId: z.string().uuid().optional().nullable(),
   projectCode: z.string().trim().max(120).optional().nullable(),
   memo: z.string().trim().max(500).optional().nullable(),
 });

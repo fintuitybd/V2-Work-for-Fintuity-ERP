@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -303,7 +304,7 @@ export function normaliseText(value: string): string {
 }
 
 export function normaliseReference(value: string | null | undefined): string {
-  return normaliseText(value ?? '').replace(/[^a-z0-9]/g, '');
+  return normaliseText(value ?? '').replace(/[^\p{L}\p{N}\-_/]/gu, '');
 }
 
 export function statementFingerprint(input: {
@@ -314,13 +315,25 @@ export function statementFingerprint(input: {
   creditPoisha: bigint;
   balancePoisha: bigint | null;
 }): string {
+  const normRef = normaliseReference(input.reference);
+  const normDesc = normaliseText(input.description);
+  const rawCanonical = JSON.stringify([
+    input.date,
+    input.debitPoisha.toString(),
+    input.creditPoisha.toString(),
+    normRef,
+    normDesc,
+    input.balancePoisha === null ? null : input.balancePoisha.toString(),
+  ]);
+  const digest = createHash('sha256').update(rawCanonical).digest('hex').slice(0, 16);
   return [
     input.date,
     input.debitPoisha > 0n ? 'D' : 'C',
     input.debitPoisha > 0n ? input.debitPoisha.toString() : input.creditPoisha.toString(),
-    normaliseReference(input.reference),
-    normaliseText(input.description).slice(0, 160),
+    normRef.replace(/\|/g, '/'),
+    normDesc.replace(/\|/g, '/').slice(0, 120),
     input.balancePoisha === null ? '' : input.balancePoisha.toString(),
+    digest,
   ].join('|');
 }
 

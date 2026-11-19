@@ -1,5 +1,4 @@
 import type { Pool } from 'pg';
-import { withTransaction } from '../db/transaction.ts';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -8,8 +7,8 @@ export interface RateLimitResult {
 }
 
 /**
- * Database-backed fixed-window limiter. Keeping the counter in PostgreSQL means the limit is
- * shared by every API instance instead of being bypassable by hitting a different process.
+ * Database-backed fixed-window limiter. Uses a single atomic INSERT ... ON CONFLICT DO UPDATE
+ * statement so concurrent first hits on a new bucket key can never race with a 23505 duplicate key.
  */
 export async function consumeRateLimit(
   pool: Pool,
@@ -18,70 +17,61 @@ export async function consumeRateLimit(
   windowSeconds: number,
   lockSeconds = windowSeconds,
 ): Promise<RateLimitResult> {
-  return withTransaction(pool, async (client) => {
-    const existing = await client.query<{
-      counter: number;
-      window_started_at: Date;
-      locked_until: Date | null;
-    }>(
-      `SELECT counter, window_started_at, locked_until
-         FROM rate_limit_counters
-        WHERE bucket_key = $1
-        FOR UPDATE`,
-      [bucketKey],
-    );
+  const now = new Date();
+  const result = await pool.query<{
+    counter: number;
+    locked_until: Date | null;
+  }>(
+    `INSERT INTO rate_limit_counters (bucket_key, window_started_at, counter, locked_until, updated_at)
+     VALUES (
+       $1,
+       $2::timestamptz,
+       1,
+       CASE WHEN 1 > $3::integer THEN $2::timestamptz + make_interval(secs => $5::double precision) ELSE NULL END,
+       $2::timestamptz
+     )
+     ON CONFLICT (bucket_key) DO UPDATE
+     SET window_started_at = CASE
+           WHEN rate_limit_counters.locked_until IS NOT NULL AND rate_limit_counters.locked_until > $2::timestamptz
+             THEN rate_limit_counters.window_started_at
+           WHEN EXTRACT(EPOCH FROM ($2::timestamptz - rate_limit_counters.window_started_at)) >= $4::double precision
+             THEN $2::timestamptz
+           ELSE rate_limit_counters.window_started_at
+         END,
+         counter = CASE
+           WHEN rate_limit_counters.locked_until IS NOT NULL AND rate_limit_counters.locked_until > $2::timestamptz
+             THEN rate_limit_counters.counter
+           WHEN EXTRACT(EPOCH FROM ($2::timestamptz - rate_limit_counters.window_started_at)) >= $4::double precision
+             THEN 1
+           ELSE rate_limit_counters.counter + 1
+         END,
+         locked_until = CASE
+           WHEN rate_limit_counters.locked_until IS NOT NULL AND rate_limit_counters.locked_until > $2::timestamptz
+             THEN rate_limit_counters.locked_until
+           WHEN EXTRACT(EPOCH FROM ($2::timestamptz - rate_limit_counters.window_started_at)) >= $4::double precision
+             THEN CASE WHEN 1 > $3::integer THEN $2::timestamptz + make_interval(secs => $5::double precision) ELSE NULL END
+           WHEN rate_limit_counters.counter + 1 > $3::integer
+             THEN $2::timestamptz + make_interval(secs => $5::double precision)
+           ELSE NULL
+         END,
+         updated_at = $2::timestamptz
+     RETURNING counter, locked_until`,
+    [bucketKey, now, limit, windowSeconds, lockSeconds],
+  );
 
-    const now = new Date();
-    const row = existing.rows[0];
-    if (!row) {
-      await client.query(
-        `INSERT INTO rate_limit_counters (bucket_key, window_started_at, counter, locked_until, updated_at)
-         VALUES ($1, $2, 1, NULL, $2)`,
-        [bucketKey, now],
-      );
-      return { allowed: true, remaining: Math.max(0, limit - 1), retryAfterSeconds: 0 };
-    }
-
-    if (row.locked_until && row.locked_until.getTime() > now.getTime()) {
-      return {
-        allowed: false,
-        remaining: 0,
-        retryAfterSeconds: Math.max(1, Math.ceil((row.locked_until.getTime() - now.getTime()) / 1000)),
-      };
-    }
-
-    const windowStart = row.window_started_at.getTime();
-    const elapsedSeconds = (now.getTime() - windowStart) / 1000;
-    if (elapsedSeconds >= windowSeconds) {
-      await client.query(
-        `UPDATE rate_limit_counters
-            SET window_started_at = $2, counter = 1, locked_until = NULL, updated_at = $2
-          WHERE bucket_key = $1`,
-        [bucketKey, now],
-      );
-      return { allowed: true, remaining: Math.max(0, limit - 1), retryAfterSeconds: 0 };
-    }
-
-    const nextCount = row.counter + 1;
-    if (nextCount > limit) {
-      const lockedUntil = new Date(now.getTime() + lockSeconds * 1000);
-      await client.query(
-        `UPDATE rate_limit_counters
-            SET counter = $2, locked_until = $3, updated_at = $4
-          WHERE bucket_key = $1`,
-        [bucketKey, nextCount, lockedUntil, now],
-      );
-      return { allowed: false, remaining: 0, retryAfterSeconds: lockSeconds };
-    }
-
-    await client.query(
-      `UPDATE rate_limit_counters
-          SET counter = $2, updated_at = $3
-        WHERE bucket_key = $1`,
-      [bucketKey, nextCount, now],
-    );
-    return { allowed: true, remaining: Math.max(0, limit - nextCount), retryAfterSeconds: 0 };
-  });
+  const row = result.rows[0]!;
+  if (row.locked_until && row.locked_until.getTime() > now.getTime()) {
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: Math.max(1, Math.ceil((row.locked_until.getTime() - now.getTime()) / 1000)),
+    };
+  }
+  return {
+    allowed: true,
+    remaining: Math.max(0, limit - row.counter),
+    retryAfterSeconds: 0,
+  };
 }
 
 export async function clearRateLimit(pool: Pool, bucketKey: string): Promise<void> {

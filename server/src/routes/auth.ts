@@ -191,11 +191,17 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       config.authRateLimitMaxAttempts,
       config.authRateLimitWindowMinutes,
     );
-    await resetPassword(app.db, config, body.token, body.password, {
+    const { email } = await resetPassword(app.db, config, body.token, body.password, {
       ip: request.ip,
       userAgent: truncateUserAgent(request.headers['user-agent']),
       requestId: request.id,
     });
+    const emailHash = hashEmail(normaliseEmail(email));
+    await Promise.all([
+      clearRateLimit(app.db, `auth:login:email:${emailHash}`),
+      clearRateLimit(app.db, `auth:forgot:email:${emailHash}`),
+      clearRateLimit(app.db, `auth:reset:ip:${request.ip}`),
+    ]);
     return { message: 'Password updated. Sign in with the new password.' };
   });
 
@@ -279,14 +285,33 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
         requestId: request.id,
       },
     );
+    const acceptedEmailHash = hashEmail(normaliseEmail(result.response.user.email));
+    await Promise.all([
+      clearRateLimit(app.db, `auth:login:email:${acceptedEmailHash}`),
+      clearRateLimit(app.db, `auth:invitation:accept:ip:${request.ip}`),
+    ]);
     setSessionCookies(reply, config, result.issued);
     return { accepted: true, ...result.response };
   });
 
-  app.post('/auth/change-password', { config: { auth: { mode: 'session' } } }, async (request) => {
+  app.post('/auth/change-password', { config: { auth: { mode: 'session' } } }, async (request, reply) => {
     const auth = getAuth(request);
     const body = parseInput(changePasswordSchema, request.body);
-    await changePassword(
+    await rateLimitOrThrow(
+      reply,
+      app.db,
+      `auth:change-password:ip:${request.ip}`,
+      config.authRateLimitMaxAttempts,
+      config.authRateLimitWindowMinutes,
+    );
+    await rateLimitOrThrow(
+      reply,
+      app.db,
+      `auth:change-password:user:${auth.user.id}`,
+      config.loginMaxAttempts,
+      config.authRateLimitWindowMinutes,
+    );
+    const { issued } = await changePassword(
       app.db,
       config,
       {
@@ -302,6 +327,8 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
         sessionId: auth.session.id,
       },
     );
+    await clearRateLimit(app.db, `auth:change-password:user:${auth.user.id}`);
+    setSessionCookies(reply, config, issued);
     return { message: 'Password changed. Other sessions have been signed out.' };
   });
 

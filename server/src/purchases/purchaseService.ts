@@ -563,6 +563,7 @@ interface PreparedDocument {
     name_bn: string | null;
     bin: string | null;
     tin: string | null;
+    psr_verified: boolean;
     credit_days: number;
     status: string;
     type: string;
@@ -580,6 +581,7 @@ interface PreparedDocument {
   supplierBin: string | null;
   supplierTin: string | null;
   supplierTinMissing: boolean;
+  supplierPsrMissing: boolean;
   withholdingEntity: boolean;
   vdsApplicable: boolean;
   tdsNature: string;
@@ -760,6 +762,7 @@ async function loadParty(
   name_bn: string | null;
   bin: string | null;
   tin: string | null;
+  psr_verified: boolean;
   type: string;
   credit_days: number;
   status: string;
@@ -771,11 +774,12 @@ async function loadParty(
     name_bn: string | null;
     bin: string | null;
     tin: string | null;
+    psr_verified: boolean;
     type: string;
     credit_days: number;
     status: string;
   }>(
-    `SELECT id, code, name_en, name_bn, bin, tin, type, credit_days, status
+    `SELECT id, code, name_en, name_bn, bin, tin, COALESCE(psr_verified, false) AS psr_verified, type, credit_days, status
        FROM parties WHERE company_id = $1 AND id = $2 FOR SHARE`,
     [companyId, partyId],
   );
@@ -1144,6 +1148,92 @@ function applyImportBoeToLinesAndDecision(
   decision.decisionState = 'SUPPORTED';
 }
 
+async function verifyDebitNoteOriginalBill(
+  database: Queryable,
+  companyId: string,
+  originalDocumentId: string | null | undefined,
+  partyId: string,
+  debitGrossPoisha: bigint,
+  forUpdate = false,
+): Promise<void> {
+  if (!originalDocumentId) {
+    throw new AppError(
+      400,
+      'PURCHASE_DEBIT_ORIGINAL_REQUIRED',
+      'Choose the original posted purchase bill for this debit note.',
+    );
+  }
+  const origRes = await database.query<{
+    id: string;
+    doc_type: string;
+    status: string;
+    party_id: string;
+    gross_poisha: string;
+  }>(
+    `SELECT id, doc_type, status, party_id, gross_poisha::text AS gross_poisha
+       FROM purchase_documents
+      WHERE company_id = $1 AND id = $2${forUpdate ? ' FOR UPDATE' : ''}`,
+    [companyId, originalDocumentId],
+  );
+  const original = origRes.rows[0];
+  if (!original) {
+    throw new AppError(404, 'PURCHASE_DEBIT_ORIGINAL_NOT_FOUND', 'Original purchase bill not found.');
+  }
+  if (original.doc_type === 'DEBIT_NOTE' || original.status !== 'POSTED') {
+    throw new AppError(
+      409,
+      'PURCHASE_DEBIT_ORIGINAL_INVALID',
+      'A purchase debit note must reference a posted purchase bill, expense voucher, or import BoE.',
+    );
+  }
+  if (original.party_id !== partyId) {
+    throw new AppError(
+      400,
+      'PURCHASE_DEBIT_PARTY_MISMATCH',
+      'The debit note supplier must match the original purchase bill supplier.',
+    );
+  }
+  const settledRes = await database.query<{ settled_poisha: string }>(
+    `SELECT (
+       COALESCE((
+         SELECT sum(al.amount_poisha)
+           FROM purchase_payment_allocations al
+           JOIN purchase_payments p ON p.company_id = al.company_id AND p.id = al.payment_id
+          WHERE al.company_id = $1 AND al.document_id = $2 AND p.status = 'POSTED'
+       ), 0)
+       + COALESCE((
+         SELECT sum(saa.amount_poisha)
+           FROM supplier_advance_allocations saa
+          WHERE saa.company_id = $1 AND saa.document_id = $2
+       ), 0)
+       + COALESCE((
+         SELECT sum(dn.gross_poisha)
+           FROM purchase_documents dn
+          WHERE dn.company_id = $1 AND dn.original_document_id = $2
+            AND dn.doc_type = 'DEBIT_NOTE' AND dn.status = 'POSTED'
+       ), 0)
+     )::bigint::text AS settled_poisha`,
+    [companyId, originalDocumentId],
+  );
+  const originalGross = BigInt(original.gross_poisha);
+  const alreadySettled = BigInt(settledRes.rows[0]?.settled_poisha ?? '0');
+  const remaining = originalGross - alreadySettled;
+  if (debitGrossPoisha > remaining) {
+    throw new AppError(
+      409,
+      'PURCHASE_DEBIT_EXCEEDS_REMAINING',
+      `Debit note amount (${formatPoishaAsBdt(debitGrossPoisha)} BDT) exceeds the remaining open balance (${formatPoishaAsBdt(remaining)} BDT) on the original bill.`,
+      {
+        originalDocumentId,
+        originalGrossPoisha: originalGross.toString(),
+        alreadySettledPoisha: alreadySettled.toString(),
+        remainingPoisha: remaining.toString(),
+        requestedPoisha: debitGrossPoisha.toString(),
+      },
+    );
+  }
+}
+
 async function prepareDocument(
   database: Queryable,
   companyId: string,
@@ -1221,6 +1311,7 @@ async function prepareDocument(
     throw new AppError(400, 'PURCHASE_TDS_NATURE_INVALID', 'Choose a supported TDS nature.');
   }
   const supplierTinMissing = input.supplierTinMissing === true;
+  const supplierPsrMissing = !party.psr_verified && input.supplierPsrMissing === true;
   const withholdingEntity = settings.tax.withholdingEntity;
   const vdsApplicable = input.docType === 'IMPORT_BOE' || input.docType === 'DEBIT_NOTE' ? false : (input.vdsApplicable ?? withholdingEntity);
   const lines = await prepareLines(database, companyId, input.docType, input.lines, {
@@ -1231,7 +1322,7 @@ async function prepareDocument(
     supplierBin: party.bin,
     supplierTin: party.tin,
     supplierTinMissing,
-    supplierPsrMissing: input.supplierPsrMissing === true,
+    supplierPsrMissing,
     hasMushak63:
       input.docType === 'DEBIT_NOTE' || input.docType === 'IMPORT_BOE'
         ? true
@@ -1251,7 +1342,22 @@ async function prepareDocument(
   const importVatPoisha = parseMoney(input.importVat ?? '0', 'Import VAT');
   const aitImportPoisha = parseMoney(input.aitImport ?? '0', 'Import AIT');
   const atImportPoisha = parseMoney(input.atImport ?? '0', 'Import AT');
+  const customHouseCode = optionalText(input.customHouseCode, 64, 'Custom House code');
+  const boeNumber = optionalText(input.boeNumber, 64, 'Bill of Entry number');
+  const boeDate = optionalText(input.boeDate, 10, 'BoE date');
+  if (boeDate && !isValidIsoDate(boeDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real BoE date in YYYY-MM-DD format.');
+  }
   if (input.docType === 'IMPORT_BOE') {
+    if (!boeNumber) {
+      throw new AppError(400, 'PURCHASE_BOE_NUMBER_REQUIRED', 'Bill of Entry number (boeNumber) is required for IMPORT_BOE.');
+    }
+    if (!boeDate) {
+      throw new AppError(400, 'PURCHASE_BOE_DATE_REQUIRED', 'Bill of Entry date (boeDate) is required for IMPORT_BOE.');
+    }
+    if (!customHouseCode) {
+      throw new AppError(400, 'PURCHASE_CUSTOM_HOUSE_REQUIRED', 'Custom House code (customHouseCode) is required for IMPORT_BOE.');
+    }
     applyImportBoeToLinesAndDecision(lines, decision, {
       assessableValuePoisha: assessableValuePoisha > 0n ? assessableValuePoisha : decision.subtotalPoisha,
       cdPoisha,
@@ -1265,9 +1371,23 @@ async function prepareDocument(
   if (decision.grossPoisha <= 0n) {
     throw new AppError(400, 'PURCHASE_ZERO_VALUE', 'A purchase document must have a positive supplier payable.');
   }
-  const boeDate = optionalText(input.boeDate, 10, 'BoE date');
-  if (boeDate && !isValidIsoDate(boeDate)) {
-    throw new AppError(400, 'INVALID_DATE', 'Use a real BoE date in YYYY-MM-DD format.');
+  const debitReason = optionalText(input.debitReason, 500, 'Debit note reason');
+  if (input.docType === 'DEBIT_NOTE') {
+    if (!debitReason || debitReason.length < 3) {
+      throw new AppError(
+        400,
+        'PURCHASE_DEBIT_REASON_REQUIRED',
+        'A debit note reason of at least 3 characters is required.',
+      );
+    }
+    await verifyDebitNoteOriginalBill(
+      database,
+      companyId,
+      input.originalDocumentId,
+      party.id,
+      decision.grossPoisha,
+      false,
+    );
   }
   return {
     party,
@@ -1284,17 +1404,18 @@ async function prepareDocument(
     supplierBin: party.bin,
     supplierTin: party.tin,
     supplierTinMissing,
+    supplierPsrMissing,
     withholdingEntity,
     vdsApplicable,
     tdsNature,
     paymentMethod,
     hasMushak63: Boolean(supplierMushak63Serial && supplierMushak63Date),
     originalDocumentId: input.originalDocumentId ?? null,
-    debitReason: optionalText(input.debitReason, 500, 'Debit note reason'),
+    debitReason,
     poId: input.poId ?? null,
     grnId: input.grnId ?? null,
-    customHouseCode: optionalText(input.customHouseCode, 64, 'Custom House code'),
-    boeNumber: optionalText(input.boeNumber, 64, 'Bill of Entry number'),
+    customHouseCode,
+    boeNumber,
     boeDate,
     assessableValuePoisha:
       input.docType === 'IMPORT_BOE' && assessableValuePoisha === 0n ? decision.subtotalPoisha : assessableValuePoisha,
@@ -1504,7 +1625,11 @@ async function insertDocument(
       document.atImportPoisha.toString(),
       document.decision.packVersion,
       document.decision.decisionState,
-      JSON.stringify({ ...purchaseTaxDecisionJson(document.decision), draft: true }),
+      JSON.stringify({
+        ...purchaseTaxDecisionJson(document.decision),
+        supplierPsrMissing: document.supplierPsrMissing,
+        draft: true,
+      }),
       input.actorUserId,
       input.createIdempotencyKey,
     ],
@@ -1669,7 +1794,11 @@ export async function updatePurchaseDraft(
         document.atImportPoisha.toString(),
         document.decision.packVersion,
         document.decision.decisionState,
-        JSON.stringify({ ...purchaseTaxDecisionJson(document.decision), draft: true }),
+        JSON.stringify({
+        ...purchaseTaxDecisionJson(document.decision),
+        supplierPsrMissing: document.supplierPsrMissing,
+        draft: true,
+      }),
         input.actorUserId,
       ],
     );
@@ -2079,7 +2208,7 @@ export async function listPurchaseDocuments(
   };
 }
 
-async function resolvePurchasePeriod(
+export async function resolvePurchasePeriod(
   database: Queryable,
   companyId: string,
   date: string,
@@ -2121,9 +2250,11 @@ const DEFAULT_SEQUENCE_PREFIXES: Record<string, string> = {
   IMPORT_BOE: 'BOE-',
   MUSHAK_68: 'M68-',
   PURCHASE_ORDER: 'PO-',
+  GRN: 'GRN-',
+  SUPPLIER_ADVANCE: 'ADV-',
 };
 
-async function allocatePurchaseNumber(
+export async function allocatePurchaseNumber(
   client: PoolClient,
   companyId: string,
   fiscalYearId: string,
@@ -2313,6 +2444,8 @@ async function insertTaxEvidence(
         supplierBin: input.bill.supplierBin,
         supplierTin: input.bill.supplierTin,
         supplierTinMissing: input.bill.supplierTinMissing,
+        supplierPsrMissing: input.bill.supplierPsrMissing,
+        supplierPsrVerified: input.bill.party.psr_verified,
         hasMushak63: input.bill.hasMushak63,
         supplierMushak63Serial: input.bill.supplierMushak63Serial,
         supplierMushak63Date: input.bill.supplierMushak63Date,
@@ -2391,11 +2524,15 @@ async function insertTaxEvidence(
     );
   }
   if (input.decision.tdsPoisha > 0n) {
+    const tdsRule = PURCHASE_TAX_PACK.tdsRates[input.decision.tdsNature as PurchaseTdsNature];
+    const baseRateBps = tdsRule?.rateBps ?? input.decision.tdsRateBps;
+    const psrPenaltyApplied = input.bill.supplierPsrMissing && input.decision.tdsRateBps > baseRateBps;
     await client.query(
       `INSERT INTO purchase_document_taxes (
          company_id, document_id, line_id, tax_type, tax_category, rate_bps, base_poisha,
-         amount_poisha, claimable_poisha, disallowed_poisha, rule_id, rule_pack_version
-       ) VALUES ($1,$2,NULL,'TDS',$3,$4,$5,$6,0,0,$7,$8)`,
+         amount_poisha, claimable_poisha, disallowed_poisha, rule_id, rule_pack_version,
+         psr_penalty_applied, base_rate_bps
+       ) VALUES ($1,$2,NULL,'TDS',$3,$4,$5,$6,0,0,$7,$8,$9,$10)`,
       [
         input.companyId,
         input.documentId,
@@ -2403,8 +2540,10 @@ async function insertTaxEvidence(
         input.decision.tdsRateBps,
         input.decision.subtotalPoisha.toString(),
         input.decision.tdsPoisha.toString(),
-        PURCHASE_TAX_PACK.tdsRates[input.decision.tdsNature as PurchaseTdsNature]?.ruleId ?? null,
+        tdsRule?.ruleId ?? null,
         input.decision.packVersion,
+        psrPenaltyApplied,
+        baseRateBps,
       ],
     );
   }
@@ -2505,6 +2644,9 @@ export async function postPurchaseDocument(
     const aitImportPoisha = BigInt(row.ait_import_poisha ?? '0');
     const atImportPoisha = BigInt(row.at_import_poisha ?? '0');
 
+    const supplierPsrMissing =
+      !party.psr_verified && row.tax_snapshot_json?.supplierPsrMissing === true;
+
     const bill: PreparedDocument = {
       party,
       branch: row.branch_id ? { id: row.branch_id, code: row.branch_code ?? '', name_en: row.branch_name ?? '' } : null,
@@ -2520,6 +2662,7 @@ export async function postPurchaseDocument(
       supplierBin: row.supplier_bin,
       supplierTin: row.supplier_tin,
       supplierTinMissing: row.supplier_tin_missing,
+      supplierPsrMissing,
       withholdingEntity: settings.tax.withholdingEntity,
       vdsApplicable: docType === 'IMPORT_BOE' || docType === 'DEBIT_NOTE' ? false : row.vds_applicable,
       tdsNature: docType === 'IMPORT_BOE' || docType === 'DEBIT_NOTE' ? 'NONE' : row.tds_nature,
@@ -2560,6 +2703,7 @@ export async function postPurchaseDocument(
       supplierBin: bill.supplierBin,
       supplierTin: bill.supplierTin,
       supplierTinMissing: bill.supplierTinMissing,
+      supplierPsrMissing: bill.supplierPsrMissing,
       hasMushak63: bill.hasMushak63,
       paymentMethod: bill.paymentMethod,
       isWithholdingEntity: bill.withholdingEntity,
@@ -2570,6 +2714,15 @@ export async function postPurchaseDocument(
     const overrides = await getStoredTaxRateOverrides(client, input.companyId);
     const decision = applyTax(lines, facts, overrides);
     if (docType === 'IMPORT_BOE') {
+      if (!bill.boeNumber) {
+        throw new AppError(400, 'PURCHASE_BOE_NUMBER_REQUIRED', 'Bill of Entry number (boeNumber) is required for IMPORT_BOE.');
+      }
+      if (!bill.boeDate) {
+        throw new AppError(400, 'PURCHASE_BOE_DATE_REQUIRED', 'Bill of Entry date (boeDate) is required for IMPORT_BOE.');
+      }
+      if (!bill.customHouseCode) {
+        throw new AppError(400, 'PURCHASE_CUSTOM_HOUSE_REQUIRED', 'Custom House code (customHouseCode) is required for IMPORT_BOE.');
+      }
       applyImportBoeToLinesAndDecision(lines, decision, {
         assessableValuePoisha: assessableValuePoisha > 0n ? assessableValuePoisha : decision.subtotalPoisha,
         cdPoisha,
@@ -2579,6 +2732,23 @@ export async function postPurchaseDocument(
         aitImportPoisha,
         atImportPoisha,
       });
+    }
+    if (docType === 'DEBIT_NOTE') {
+      if (!bill.debitReason || bill.debitReason.trim().length < 3) {
+        throw new AppError(
+          400,
+          'PURCHASE_DEBIT_REASON_REQUIRED',
+          'A debit note reason of at least 3 characters is required.',
+        );
+      }
+      await verifyDebitNoteOriginalBill(
+        client,
+        input.companyId,
+        bill.originalDocumentId,
+        party.id,
+        decision.grossPoisha,
+        true,
+      );
     }
     bill.lines = lines;
     bill.decision = decision;
@@ -2614,6 +2784,104 @@ export async function postPurchaseDocument(
           traceId: decision.traceId,
         },
       );
+    }
+
+    const poLineBilledIncrements: Array<{ poLineId: string; quantity: bigint }> = [];
+    if (row.po_id && docType !== 'DEBIT_NOTE') {
+      const poRes = await client.query<{ id: string; party_id: string; status: string }>(
+        `SELECT id, party_id, status FROM purchase_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [input.companyId, row.po_id],
+      );
+      const po = poRes.rows[0];
+      if (!po) {
+        throw new AppError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Linked Purchase Order not found.');
+      }
+      if (po.party_id !== party.id) {
+        throw new AppError(400, 'PURCHASE_ORDER_PARTY_MISMATCH', 'Linked Purchase Order belongs to a different supplier.');
+      }
+      if (po.status === 'CANCELLED') {
+        throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot post a bill against a cancelled Purchase Order.');
+      }
+      if (row.grn_id) {
+        const grnRes = await client.query<{ id: string; po_id: string | null; party_id: string; status: string }>(
+          `SELECT id, po_id, party_id, status FROM goods_received_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+          [input.companyId, row.grn_id],
+        );
+        const grn = grnRes.rows[0];
+        if (!grn) {
+          throw new AppError(404, 'GRN_NOT_FOUND', 'Linked Goods Received Note not found.');
+        }
+        if (grn.party_id !== party.id || (grn.po_id && grn.po_id !== row.po_id)) {
+          throw new AppError(400, 'GRN_PO_MISMATCH', 'Linked GRN does not match the Purchase Order and supplier.');
+        }
+        if (grn.status === 'CANCELLED') {
+          throw new AppError(409, 'GRN_CANCELLED', 'Cannot post a bill against a cancelled Goods Received Note.');
+        }
+      }
+      const poLinesRes = await client.query<{
+        id: string;
+        line_no: number;
+        item_id: string | null;
+        description_en: string;
+        quantity: string;
+        received_quantity: string;
+        billed_quantity: string;
+        unit_price_poisha: string;
+      }>(
+        `SELECT id, line_no, item_id, description_en,
+                quantity::text AS quantity,
+                received_quantity::text AS received_quantity,
+                billed_quantity::text AS billed_quantity,
+                unit_price_poisha::text AS unit_price_poisha
+           FROM purchase_order_lines
+          WHERE company_id = $1 AND po_id = $2
+          ORDER BY line_no ASC
+          FOR UPDATE`,
+        [input.companyId, row.po_id],
+      );
+      const poLines = poLinesRes.rows;
+      const addedByPoLine = new Map<string, bigint>();
+      for (const [idx, line] of lines.entries()) {
+        const matchedPoLine =
+          (line.itemId ? poLines.find((pl) => pl.item_id === line.itemId) : undefined) ??
+          poLines.find((pl) => pl.description_en === line.descriptionEn) ??
+          poLines[idx];
+        if (!matchedPoLine) {
+          throw new AppError(
+            422,
+            'PURCHASE_THREE_WAY_MATCH_FAILED',
+            `Bill line ${idx + 1} (${line.descriptionEn}) has no matching Purchase Order line.`,
+          );
+        }
+        const prevAdded = addedByPoLine.get(matchedPoLine.id) ?? 0n;
+        const nextAdded = prevAdded + line.quantity;
+        addedByPoLine.set(matchedPoLine.id, nextAdded);
+        const cumulativeBilled = parseStoredQuantity(matchedPoLine.billed_quantity) + nextAdded;
+        const match = validateThreeWayMatch({
+          poQuantity: parseStoredQuantity(matchedPoLine.quantity),
+          grnAcceptedQuantity: parseStoredQuantity(matchedPoLine.received_quantity),
+          billQuantity: cumulativeBilled,
+          poUnitPricePoisha: BigInt(matchedPoLine.unit_price_poisha),
+          billUnitPricePoisha: line.unitPricePoisha,
+          toleranceBps: 0,
+        });
+        if (!match.matched) {
+          throw new AppError(
+            422,
+            'PURCHASE_THREE_WAY_MATCH_FAILED',
+            `Three-way match failed on line ${idx + 1}: ${match.reasons.join(' ')}`,
+            {
+              poId: row.po_id,
+              grnId: row.grn_id,
+              poLineId: matchedPoLine.id,
+              reasons: match.reasons,
+            },
+          );
+        }
+      }
+      for (const [poLineId, quantity] of addedByPoLine) {
+        poLineBilledIncrements.push({ poLineId, quantity });
+      }
     }
 
     const period = await resolvePurchasePeriod(client, input.companyId, docDate);
@@ -2720,12 +2988,47 @@ export async function postPurchaseDocument(
       ...input,
       companyId: input.companyId,
       documentId: input.documentId,
+      docType,
       lines,
       decision,
       journalId: journal.id,
       partyId: party.id,
       docDate,
     });
+
+    if (row.po_id && poLineBilledIncrements.length > 0) {
+      for (const inc of poLineBilledIncrements) {
+        const upd = await client.query(
+          `UPDATE purchase_order_lines
+              SET billed_quantity = billed_quantity + $2::numeric
+            WHERE id = $1 AND po_id = $3 AND company_id = $4`,
+          [inc.poLineId, formatQuantity(inc.quantity), row.po_id, input.companyId],
+        );
+        if (upd.rowCount !== 1) {
+          throw new AppError(409, 'PURCHASE_ORDER_LINE_NOT_FOUND', 'Matched Purchase Order line could not be updated.');
+        }
+      }
+      await client.query(
+        `UPDATE purchase_orders
+            SET status = CASE
+                  WHEN NOT EXISTS (
+                    SELECT 1 FROM purchase_order_lines
+                     WHERE company_id = $1 AND po_id = $2 AND billed_quantity < quantity
+                  ) THEN 'BILLED'
+                  ELSE status
+                END,
+                updated_at = now()
+          WHERE company_id = $1 AND id = $2`,
+        [input.companyId, row.po_id],
+      );
+      if (row.grn_id) {
+        await client.query(
+          `UPDATE goods_received_notes SET status = 'BILLED', updated_at = now()
+            WHERE company_id = $1 AND id = $2 AND status = 'RECEIVED'`,
+          [input.companyId, row.grn_id],
+        );
+      }
+    }
 
     try {
       await client.query(
@@ -2757,7 +3060,10 @@ export async function postPurchaseDocument(
           decision.netPayablePoisha.toString(),
           decision.packVersion,
           decision.decisionState,
-          JSON.stringify(purchaseTaxDecisionJson(decision)),
+          JSON.stringify({
+            ...purchaseTaxDecisionJson(decision),
+            supplierPsrMissing: bill.supplierPsrMissing,
+          }),
           input.actorUserId,
           input.idempotencyKey,
           mushak68Number,
@@ -2839,6 +3145,7 @@ async function insertBillWithholdingLiabilities(
   input: PurchaseAuditContext & {
     companyId: string;
     documentId: string;
+    docType: PurchaseDocumentType;
     lines: readonly PreparedLine[];
     decision: PurchaseTaxDecision;
     journalId: string;
@@ -2846,6 +3153,7 @@ async function insertBillWithholdingLiabilities(
     docDate: string;
   },
 ): Promise<void> {
+  if (input.docType === 'DEBIT_NOTE') return;
   const periodCode = input.docDate.slice(0, 7);
   for (const line of input.lines) {
     if (line.taxCategory !== 'REVERSE_CHARGE' || line.vatPoisha <= 0n) continue;
@@ -2927,6 +3235,33 @@ export async function reversePurchaseDocument(
         409,
         'PURCHASE_DOCUMENT_HAS_PAYMENTS',
         'This document has posted supplier payment allocations. Reverse the payment first, then reverse the document.',
+      );
+    }
+    const advanceAllocations = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+         FROM supplier_advance_allocations
+        WHERE company_id = $1 AND document_id = $2`,
+      [input.companyId, input.documentId],
+    );
+    if (Number(advanceAllocations.rows[0]?.count ?? 0) > 0) {
+      throw new AppError(
+        409,
+        'PURCHASE_DOCUMENT_HAS_ADVANCE_ALLOCATIONS',
+        'This document has applied supplier advance allocations and cannot be reversed directly.',
+      );
+    }
+    const postedDebitNotes = await client.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+         FROM purchase_documents
+        WHERE company_id = $1 AND original_document_id = $2
+          AND doc_type = 'DEBIT_NOTE' AND status = 'POSTED'`,
+      [input.companyId, input.documentId],
+    );
+    if (Number(postedDebitNotes.rows[0]?.count ?? 0) > 0) {
+      throw new AppError(
+        409,
+        'PURCHASE_DOCUMENT_HAS_DEBIT_NOTES',
+        'This document has posted debit notes. Reverse the debit notes first, then reverse the bill.',
       );
     }
     const deposited = await client.query<{ count: string }>(
@@ -3129,9 +3464,17 @@ export async function createPurchaseOrder(
   return withTransaction(pool, async (client) => {
     const party = await loadParty(client, input.companyId, input.order.partyId);
     const branch = await loadBranch(client, input.companyId, input.order.branchId ?? null);
-    const poNumber =
-      optionalText(input.order.poNumber, 64, 'PO number') ??
-      `PO-${input.order.orderDate.slice(0, 4)}-${Math.floor(100000 + Math.random() * 900000)}`;
+    let poNumber = optionalText(input.order.poNumber, 64, 'PO number');
+    if (!poNumber) {
+      const period = await resolvePurchasePeriod(client, input.companyId, input.order.orderDate);
+      poNumber = await allocatePurchaseNumber(
+        client,
+        input.companyId,
+        period.fiscal_year_id,
+        period.fiscal_start,
+        'PURCHASE_ORDER',
+      );
+    }
     const poId = randomUUID();
     let subtotalPoisha = 0n;
     let vatPoisha = 0n;
@@ -3154,12 +3497,12 @@ export async function createPurchaseOrder(
         lineTotalPoisha: basePoisha + lineVat,
       };
     });
-    const totalPoisha = subtotalPoisha + vatPoisha;
+    const grossPoisha = subtotalPoisha + vatPoisha;
     await client.query(
       `INSERT INTO purchase_orders (
-         id, company_id, branch_id, party_id, po_number, order_date, expected_delivery_date,
-         status, subtotal_poisha, vat_poisha, total_poisha, notes, created_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,'APPROVED',$8,$9,$10,$11,$12)`,
+         id, company_id, branch_id, party_id, po_number, po_date, expected_delivery_date,
+         status, subtotal_poisha, vat_poisha, gross_poisha, notes, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,$9,$10,$11,$12)`,
       [
         poId,
         input.companyId,
@@ -3170,7 +3513,7 @@ export async function createPurchaseOrder(
         optionalText(input.order.expectedDeliveryDate, 10, 'Expected delivery date'),
         subtotalPoisha.toString(),
         vatPoisha.toString(),
-        totalPoisha.toString(),
+        grossPoisha.toString(),
         optionalText(input.order.notes, 500, 'Notes'),
         input.actorUserId,
       ],
@@ -3178,11 +3521,12 @@ export async function createPurchaseOrder(
     for (const line of preparedLines) {
       await client.query(
         `INSERT INTO purchase_order_lines (
-           id, po_id, line_no, item_id, description_en, quantity_ordered,
-           unit_price_poisha, vat_rate_bps, line_total_poisha
-         ) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7,$8,$9)`,
+           id, company_id, po_id, line_no, item_id, description_en, quantity,
+           unit_price_poisha, tax_rate_bps, line_total_poisha
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7::numeric,$8,$9,$10)`,
         [
           line.id,
+          input.companyId,
           poId,
           line.lineNo,
           line.itemId,
@@ -3199,7 +3543,7 @@ export async function createPurchaseOrder(
       action: 'purchases.po_created',
       entityType: 'purchase_order',
       entityId: poId,
-      after: { poNumber, partyId: party.id, totalPoisha: totalPoisha.toString() },
+      after: { poNumber, partyId: party.id, totalPoisha: grossPoisha.toString() },
       reason: 'Purchase Order created.',
     });
     const list = await listPurchaseOrders(client, input.companyId, { poId });
@@ -3229,23 +3573,23 @@ export async function listPurchaseOrders(
     party_id: string;
     party_name_en: string;
     po_number: string;
-    order_date: Date;
+    po_date: Date;
     expected_delivery_date: Date | null;
     status: string;
     subtotal_poisha: string;
     vat_poisha: string;
-    total_poisha: string;
+    gross_poisha: string;
     notes: string | null;
     created_at: Date;
   }>(
     `SELECT po.id, po.company_id, po.branch_id, po.party_id, p.name_en AS party_name_en,
-            po.po_number, po.order_date, po.expected_delivery_date, po.status,
+            po.po_number, po.po_date, po.expected_delivery_date, po.status,
             po.subtotal_poisha::text AS subtotal_poisha, po.vat_poisha::text AS vat_poisha,
-            po.total_poisha::text AS total_poisha, po.notes, po.created_at
+            po.gross_poisha::text AS gross_poisha, po.notes, po.created_at
        FROM purchase_orders po
        JOIN parties p ON p.company_id = po.company_id AND p.id = po.party_id
       WHERE ${where.join(' AND ')}
-      ORDER BY po.order_date DESC, po.created_at DESC`,
+      ORDER BY po.po_date DESC, po.created_at DESC`,
     params,
   );
   const result: PurchaseOrderDto[] = [];
@@ -3255,24 +3599,24 @@ export async function listPurchaseOrders(
       line_no: number;
       item_id: string | null;
       description_en: string;
-      quantity_ordered: string;
-      quantity_received: string;
-      quantity_billed: string;
+      quantity: string;
+      received_quantity: string;
+      billed_quantity: string;
       unit_price_poisha: string;
-      vat_rate_bps: number;
+      tax_rate_bps: number;
       line_total_poisha: string;
     }>(
       `SELECT id, line_no, item_id, description_en,
-              quantity_ordered::text AS quantity_ordered,
-              quantity_received::text AS quantity_received,
-              quantity_billed::text AS quantity_billed,
+              quantity::text AS quantity,
+              received_quantity::text AS received_quantity,
+              billed_quantity::text AS billed_quantity,
               unit_price_poisha::text AS unit_price_poisha,
-              vat_rate_bps,
+              tax_rate_bps,
               line_total_poisha::text AS line_total_poisha
          FROM purchase_order_lines
-        WHERE po_id = $1
+        WHERE company_id = $1 AND po_id = $2
         ORDER BY line_no ASC`,
-      [row.id],
+      [companyId, row.id],
     );
     result.push({
       id: row.id,
@@ -3281,15 +3625,15 @@ export async function listPurchaseOrders(
       partyId: row.party_id,
       partyNameEn: row.party_name_en,
       poNumber: row.po_number,
-      orderDate: formatDatabaseDate(row.order_date),
+      orderDate: formatDatabaseDate(row.po_date),
       expectedDeliveryDate: row.expected_delivery_date ? formatDatabaseDate(row.expected_delivery_date) : null,
       status: row.status,
       subtotalPoisha: row.subtotal_poisha,
       subtotalBdt: formatPoishaAsBdt(row.subtotal_poisha),
       vatPoisha: row.vat_poisha,
       vatBdt: formatPoishaAsBdt(row.vat_poisha),
-      totalPoisha: row.total_poisha,
-      totalBdt: formatPoishaAsBdt(row.total_poisha),
+      totalPoisha: row.gross_poisha,
+      totalBdt: formatPoishaAsBdt(row.gross_poisha),
       notes: row.notes,
       createdAt: row.created_at.toISOString(),
       lines: lines.rows.map((l) => ({
@@ -3297,12 +3641,12 @@ export async function listPurchaseOrders(
         lineNo: l.line_no,
         itemId: l.item_id,
         descriptionEn: l.description_en,
-        quantityOrdered: l.quantity_ordered,
-        quantityReceived: l.quantity_received,
-        quantityBilled: l.quantity_billed,
+        quantityOrdered: l.quantity,
+        quantityReceived: l.received_quantity,
+        quantityBilled: l.billed_quantity,
         unitPricePoisha: l.unit_price_poisha,
         unitPriceBdt: formatPoishaAsBdt(l.unit_price_poisha),
-        vatRateBps: l.vat_rate_bps,
+        vatRateBps: l.tax_rate_bps,
         lineTotalPoisha: l.line_total_poisha,
         lineTotalBdt: formatPoishaAsBdt(l.line_total_poisha),
       })),
@@ -3367,15 +3711,39 @@ export async function createGoodsReceivedNote(
   return withTransaction(pool, async (client) => {
     const party = await loadParty(client, input.companyId, input.grn.partyId);
     await loadWarehouseForPurchase(client, input.companyId, input.grn.warehouseId);
-    const grnNumber =
-      optionalText(input.grn.grnNumber, 64, 'GRN number') ??
-      `GRN-${input.grn.receivedDate.slice(0, 4)}-${Math.floor(100000 + Math.random() * 900000)}`;
+    if (input.grn.poId) {
+      const poCheck = await client.query<{ id: string; party_id: string; status: string }>(
+        `SELECT id, party_id, status FROM purchase_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [input.companyId, input.grn.poId],
+      );
+      const po = poCheck.rows[0];
+      if (!po) {
+        throw new AppError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Purchase Order not found.');
+      }
+      if (po.party_id !== party.id) {
+        throw new AppError(400, 'GRN_PO_PARTY_MISMATCH', 'GRN supplier must match the Purchase Order supplier.');
+      }
+      if (po.status === 'CANCELLED') {
+        throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot receive goods against a cancelled Purchase Order.');
+      }
+    }
+    let grnNumber = optionalText(input.grn.grnNumber, 64, 'GRN number');
+    if (!grnNumber) {
+      const period = await resolvePurchasePeriod(client, input.companyId, input.grn.receivedDate);
+      grnNumber = await allocatePurchaseNumber(
+        client,
+        input.companyId,
+        period.fiscal_year_id,
+        period.fiscal_start,
+        'GRN',
+      );
+    }
     const grnId = randomUUID();
     await client.query(
       `INSERT INTO goods_received_notes (
-         id, company_id, po_id, party_id, warehouse_id, grn_number, received_date,
-         supplier_challan_no, status, notes, created_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'POSTED',$9,$10)`,
+         id, company_id, po_id, party_id, warehouse_id, grn_number, grn_date,
+         challan_no, status, notes, created_by
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED',$9,$10)`,
       [
         grnId,
         input.companyId,
@@ -3390,37 +3758,71 @@ export async function createGoodsReceivedNote(
       ],
     );
     for (const [idx, line] of input.grn.lines.entries()) {
-      await loadItemForPurchase(client, input.companyId, line.itemId);
+      const item = await loadItemForPurchase(client, input.companyId, line.itemId);
       const qtyReceived = parseLineQuantity(line.quantityReceived, `GRN line ${idx + 1} quantity received`);
       const qtyAccepted = line.quantityAccepted
         ? parseLineQuantity(line.quantityAccepted, `GRN line ${idx + 1} quantity accepted`)
         : qtyReceived;
-      const qtyRejected = line.quantityRejected ? (parseQuantity(line.quantityRejected) ?? 0n) : 0n;
+      if (qtyAccepted > qtyReceived) {
+        throw new AppError(
+          400,
+          'GRN_ACCEPTED_EXCEEDS_RECEIVED',
+          `GRN line ${idx + 1}: accepted quantity cannot exceed received quantity.`,
+        );
+      }
       const unitCostPoisha = parseMoney(line.unitCost, `GRN line ${idx + 1} unit cost`);
       await client.query(
         `INSERT INTO goods_received_note_lines (
-           id, grn_id, po_line_id, item_id, quantity_received, quantity_accepted,
-           quantity_rejected, unit_cost_poisha
-         ) VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7::numeric,$8)`,
+           id, company_id, grn_id, po_line_id, line_no, item_id, description_en,
+           quantity_received, quantity_accepted, unit, unit_cost_poisha
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9::numeric,$10,$11)`,
         [
           randomUUID(),
+          input.companyId,
           grnId,
           line.poLineId ?? null,
+          idx + 1,
           line.itemId,
+          item.name_en,
           formatQuantity(qtyReceived),
           formatQuantity(qtyAccepted),
-          formatQuantity(qtyRejected),
+          item.unit,
           unitCostPoisha.toString(),
         ],
       );
       if (line.poLineId) {
-        await client.query(
+        if (!input.grn.poId) {
+          throw new AppError(400, 'GRN_PO_REQUIRED', 'Specify poId on the GRN when linking to a Purchase Order line.');
+        }
+        const upd = await client.query(
           `UPDATE purchase_order_lines
-              SET quantity_received = quantity_received + $2::numeric
-            WHERE id = $1`,
-          [line.poLineId, formatQuantity(qtyAccepted)],
+              SET received_quantity = received_quantity + $2::numeric
+            WHERE id = $1 AND po_id = $3 AND company_id = $4`,
+          [line.poLineId, formatQuantity(qtyAccepted), input.grn.poId, input.companyId],
         );
+        if (upd.rowCount !== 1) {
+          throw new AppError(
+            400,
+            'GRN_PO_LINE_INVALID',
+            `GRN line ${idx + 1}: poLineId does not belong to the linked Purchase Order.`,
+          );
+        }
       }
+    }
+    if (input.grn.poId) {
+      await client.query(
+        `UPDATE purchase_orders
+            SET status = CASE
+                  WHEN NOT EXISTS (
+                    SELECT 1 FROM purchase_order_lines
+                     WHERE company_id = $1 AND po_id = $2 AND received_quantity < quantity
+                  ) THEN 'RECEIVED'
+                  ELSE 'PARTIALLY_RECEIVED'
+                END,
+                updated_at = now()
+          WHERE company_id = $1 AND id = $2 AND status IN ('OPEN', 'PARTIALLY_RECEIVED')`,
+        [input.companyId, input.grn.poId],
+      );
     }
     await writeAuditEvent(client, {
       ...auditBase(input, input.companyId),
@@ -3462,19 +3864,19 @@ export async function listGoodsReceivedNotes(
     party_name_en: string;
     warehouse_id: string;
     grn_number: string;
-    received_date: Date;
-    supplier_challan_no: string | null;
+    grn_date: Date;
+    challan_no: string | null;
     status: string;
     notes: string | null;
     created_at: Date;
   }>(
     `SELECT g.id, g.company_id, g.po_id, g.party_id, p.name_en AS party_name_en,
-            g.warehouse_id, g.grn_number, g.received_date, g.supplier_challan_no,
+            g.warehouse_id, g.grn_number, g.grn_date, g.challan_no,
             g.status, g.notes, g.created_at
        FROM goods_received_notes g
        JOIN parties p ON p.company_id = g.company_id AND p.id = g.party_id
       WHERE ${where.join(' AND ')}
-      ORDER BY g.received_date DESC, g.created_at DESC`,
+      ORDER BY g.grn_date DESC, g.created_at DESC`,
     params,
   );
   const result: GoodsReceivedNoteDto[] = [];
@@ -3485,17 +3887,16 @@ export async function listGoodsReceivedNotes(
       item_id: string;
       quantity_received: string;
       quantity_accepted: string;
-      quantity_rejected: string;
       unit_cost_poisha: string;
     }>(
       `SELECT id, po_line_id, item_id,
               quantity_received::text AS quantity_received,
               quantity_accepted::text AS quantity_accepted,
-              quantity_rejected::text AS quantity_rejected,
               unit_cost_poisha::text AS unit_cost_poisha
          FROM goods_received_note_lines
-        WHERE grn_id = $1`,
-      [row.id],
+        WHERE company_id = $1 AND grn_id = $2
+        ORDER BY line_no ASC`,
+      [companyId, row.id],
     );
     result.push({
       id: row.id,
@@ -3505,21 +3906,26 @@ export async function listGoodsReceivedNotes(
       partyNameEn: row.party_name_en,
       warehouseId: row.warehouse_id,
       grnNumber: row.grn_number,
-      receivedDate: formatDatabaseDate(row.received_date),
-      supplierChallanNo: row.supplier_challan_no,
+      receivedDate: formatDatabaseDate(row.grn_date),
+      supplierChallanNo: row.challan_no,
       status: row.status,
       notes: row.notes,
       createdAt: row.created_at.toISOString(),
-      lines: lines.rows.map((l) => ({
-        id: l.id,
-        poLineId: l.po_line_id,
-        itemId: l.item_id,
-        quantityReceived: l.quantity_received,
-        quantityAccepted: l.quantity_accepted,
-        quantityRejected: l.quantity_rejected,
-        unitCostPoisha: l.unit_cost_poisha,
-        unitCostBdt: formatPoishaAsBdt(l.unit_cost_poisha),
-      })),
+      lines: lines.rows.map((l) => {
+        const rec = parseStoredQuantity(l.quantity_received);
+        const acc = parseStoredQuantity(l.quantity_accepted);
+        const rej = rec > acc ? rec - acc : 0n;
+        return {
+          id: l.id,
+          poLineId: l.po_line_id,
+          itemId: l.item_id,
+          quantityReceived: l.quantity_received,
+          quantityAccepted: l.quantity_accepted,
+          quantityRejected: formatQuantity(rej),
+          unitCostPoisha: l.unit_cost_poisha,
+          unitCostBdt: formatPoishaAsBdt(l.unit_cost_poisha),
+        };
+      }),
     });
   }
   return result;

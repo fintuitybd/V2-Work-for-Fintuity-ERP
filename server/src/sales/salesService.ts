@@ -487,6 +487,7 @@ async function loadParty(
   companyId: string,
   partyId: string,
   requireActive = true,
+  forUpdate = false,
 ): Promise<{
   id: string;
   code: string;
@@ -513,7 +514,7 @@ async function loadParty(
   }>(
     `SELECT id, code, name_en, name_bn, bin, tin, type, credit_days,
             COALESCE(credit_limit_poisha, 0)::text AS credit_limit_poisha, status
-       FROM parties WHERE company_id = $1 AND id = $2 FOR SHARE`,
+       FROM parties WHERE company_id = $1 AND id = $2 ${forUpdate ? 'FOR UPDATE' : 'FOR SHARE'}`,
     [companyId, partyId],
   );
   const party = result.rows[0];
@@ -1061,6 +1062,12 @@ export async function resolvePeriodForNumbering(
   return period;
 }
 
+const DEFAULT_SALES_SEQUENCE_PREFIXES: Record<string, { prefix: string; pad: number }> = {
+  DEBIT_NOTE: { prefix: 'DN-', pad: 6 },
+  MUSHAK_68: { prefix: 'M68-', pad: 6 },
+  CUSTOMER_ADVANCE: { prefix: 'CADV-', pad: 4 },
+};
+
 export async function allocateSalesNumber(
   client: PoolClient,
   companyId: string,
@@ -1068,14 +1075,31 @@ export async function allocateSalesNumber(
   fiscalStart: Date,
   docType: string,
 ): Promise<string> {
-  const result = await client.query<{ id: string; prefix: string; pad: number; next_value: string }>(
+  let result = await client.query<{ id: string; prefix: string; pad: number; next_value: string }>(
     `SELECT id, prefix, pad, next_value::text AS next_value
        FROM number_sequences
       WHERE company_id = $1 AND fiscal_year_id = $2 AND doc_type = $3
       FOR UPDATE`,
     [companyId, fiscalYearId, docType],
   );
-  const sequence = result.rows[0];
+  let sequence = result.rows[0];
+  if (!sequence && DEFAULT_SALES_SEQUENCE_PREFIXES[docType]) {
+    const def = DEFAULT_SALES_SEQUENCE_PREFIXES[docType]!;
+    await client.query(
+      `INSERT INTO number_sequences (company_id, fiscal_year_id, doc_type, prefix, pad, next_value)
+       VALUES ($1, $2, $3, $4, $5, 1)
+       ON CONFLICT (company_id, fiscal_year_id, doc_type) DO NOTHING`,
+      [companyId, fiscalYearId, docType, def.prefix, def.pad],
+    );
+    result = await client.query<{ id: string; prefix: string; pad: number; next_value: string }>(
+      `SELECT id, prefix, pad, next_value::text AS next_value
+         FROM number_sequences
+        WHERE company_id = $1 AND fiscal_year_id = $2 AND doc_type = $3
+        FOR UPDATE`,
+      [companyId, fiscalYearId, docType],
+    );
+    sequence = result.rows[0];
+  }
   if (!sequence) {
     throw new AppError(
       409,
@@ -1195,7 +1219,7 @@ export async function getSalesDocument(
   const gross = BigInt(row.gross_poisha);
   const approvalRequired = threshold > 0n && gross >= threshold;
   let arOutstanding: string | null = null;
-  if (row.doc_type === 'SALES_INVOICE' && row.status === 'POSTED') {
+  if ((row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE') && row.status === 'POSTED') {
     const ar = await database.query<{ outstanding_poisha: string }>(
       `SELECT outstanding_poisha::text AS outstanding_poisha FROM sales_ar_open_items
         WHERE company_id = $1 AND document_id = $2`,
@@ -1204,7 +1228,7 @@ export async function getSalesDocument(
     arOutstanding = ar.rows[0]?.outstanding_poisha ?? null;
   }
   let taxPreview = row.tax_snapshot_json ?? {};
-  if (row.status === 'DRAFT' && row.doc_type === 'SALES_INVOICE') {
+  if (row.status === 'DRAFT' && (row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE')) {
     try {
       const prepared = linesResult.rows.map((line) => ({
         lineId: line.id,
@@ -1441,7 +1465,8 @@ async function prepareDocument(
   const isInvoiceOrQuote =
     input.docType === 'SALES_INVOICE' ||
     input.docType === 'SALES_QUOTATION' ||
-    input.docType === 'PROFORMA_INVOICE';
+    input.docType === 'PROFORMA_INVOICE' ||
+    input.docType === 'DEBIT_NOTE';
   const party = await loadParty(database, companyId, input.partyId, isInvoiceOrQuote);
   const branch = await loadBranch(database, companyId, input.branchId ?? null);
   let original: DocumentRow | null = null;
@@ -1449,8 +1474,26 @@ async function prepareDocument(
   let dueDate: string;
   let paymentTermsDays: number;
   if (isInvoiceOrQuote) {
-    if (input.originalDocumentId)
+    if (input.docType !== 'DEBIT_NOTE' && input.originalDocumentId) {
       throw new AppError(400, 'SALES_ORIGINAL_NOT_ALLOWED', 'A sales invoice or quotation cannot reference an original invoice.');
+    }
+    if (input.docType === 'DEBIT_NOTE') {
+      const originalId = input.originalDocumentId;
+      if (!originalId) {
+        throw new AppError(400, 'SALES_CREDIT_ORIGINAL_REQUIRED', 'Choose the original posted invoice for this debit note.');
+      }
+      if (!input.creditReason || input.creditReason.trim().length < 3) {
+        throw new AppError(
+          400,
+          'SALES_CREDIT_REASON_REQUIRED',
+          'A debit-note reason of at least 3 characters is required.',
+        );
+      }
+      original = await loadOriginalDocument(database, companyId, originalId);
+      if (original.party_id !== input.partyId) {
+        throw new AppError(400, 'SALES_CREDIT_PARTY_MISMATCH', 'The debit note must use the original invoice customer.');
+      }
+    }
     lines = await prepareInvoiceLines(database, companyId, input.lines);
     paymentTermsDays = input.paymentTermsDays ?? party.credit_days;
     if (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 3650) {
@@ -1506,7 +1549,10 @@ async function insertDocument(
   const narrationEn = requiredText(draft.narrationEn, 500, 'Narration');
   const narrationBn = optionalText(draft.narrationBn, 500, 'Bangla narration');
   const attachment = optionalText(draft.attachmentReference, 500, 'Attachment reference');
-  const creditReason = document.original ? requiredText(draft.creditReason, 500, 'Credit-note reason') : null;
+  const creditReason =
+    draft.docType === 'CREDIT_NOTE' || draft.docType === 'DEBIT_NOTE'
+      ? requiredText(draft.creditReason, 500, 'Credit/debit-note reason')
+      : null;
   await client.query(
     `INSERT INTO sales_documents (
        id, company_id, branch_id, doc_type, status, party_id, original_document_id,
@@ -1619,8 +1665,8 @@ export async function updateSalesDraft(
         'A draft cannot change between invoice and credit note.',
       );
     }
-    if (current.status === 'POSTED' || current.status === 'REVERSED') {
-      throw new AppError(409, 'SALES_DOCUMENT_NOT_DRAFT', 'Posted or reversed sales documents cannot be edited.');
+    if (current.status === 'POSTED' || current.status === 'REVERSED' || current.status === 'CONVERTED') {
+      throw new AppError(409, 'SALES_DOCUMENT_NOT_DRAFT', 'Posted, reversed, or converted sales documents cannot be edited.');
     }
     await client.query(
       `UPDATE sales_documents SET status = 'DRAFT', approved_at = NULL, approved_by = NULL, updated_by = $3
@@ -1635,7 +1681,10 @@ export async function updateSalesDraft(
     const narrationEn = requiredText(input.draft.narrationEn, 500, 'Narration');
     const narrationBn = optionalText(input.draft.narrationBn, 500, 'Bangla narration');
     const attachment = optionalText(input.draft.attachmentReference, 500, 'Attachment reference');
-    const creditReason = document.original ? requiredText(input.draft.creditReason, 500, 'Credit-note reason') : null;
+    const creditReason =
+      input.draft.docType === 'CREDIT_NOTE' || input.draft.docType === 'DEBIT_NOTE'
+        ? requiredText(input.draft.creditReason, 500, 'Credit/debit-note reason')
+        : null;
     await client.query(
       `UPDATE sales_documents
           SET branch_id = $3, party_id = $4, original_document_id = $5, original_document_no = $6,
@@ -1707,6 +1756,13 @@ export async function approveSalesDocument(
 ): Promise<SalesDocumentDto> {
   return withTransaction(pool, async (client) => {
     const row = await loadDocumentRow(client, input.companyId, input.documentId, true);
+    if (row.doc_type === 'SALES_QUOTATION' || row.doc_type === 'PROFORMA_INVOICE') {
+      throw new AppError(
+        409,
+        'SALES_QUOTATION_APPROVAL_NOT_ALLOWED',
+        'Quotations and proforma invoices are non-posting documents and cannot be approved. Convert to a sales invoice first.',
+      );
+    }
     if (row.status === 'APPROVED') return getSalesDocument(client, input.companyId, input.documentId);
     if (row.status !== 'DRAFT') {
       throw new AppError(409, 'SALES_DOCUMENT_NOT_DRAFT', 'Only a draft document can be approved.');
@@ -1798,7 +1854,7 @@ function buildJournalLines(input: {
       journalLines.push({ accountId, debit: '0', credit: formatPoishaAsBdt(amount), partyReference, partyName, memo });
     }
   };
-  if (input.docType === 'SALES_INVOICE') {
+  if (input.docType === 'SALES_INVOICE' || input.docType === 'DEBIT_NOTE') {
     debit(input.arAccountId, input.taxDecision.grossPoisha, 'Trade receivable');
     for (const [accountId, amount] of revenue) credit(accountId, amount, 'Sales revenue');
     credit(input.outputVatAccountId, input.taxDecision.vatPoisha, 'Output VAT');
@@ -2112,6 +2168,7 @@ export async function postSalesDocument(
     idempotencyKey: string;
     creditLimitOverride?: boolean;
     creditLimitOverrideReason?: string | null;
+    canOverrideCreditLimit?: boolean;
   },
 ): Promise<{ document: SalesDocumentDto; replayed: boolean }> {
   if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
@@ -2163,12 +2220,13 @@ export async function postSalesDocument(
     const docDate = formatDatabaseDate(row.doc_date);
     const policy = await requireApprovedSalesTaxPolicy(client, input.companyId, docDate);
     const arAccount = await loadArControlAccount(client, input.companyId);
-    const party = await loadParty(client, input.companyId, row.party_id, row.doc_type === 'SALES_INVOICE');
+    const isDebitSide = row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE';
+    const party = await loadParty(client, input.companyId, row.party_id, isDebitSide, isDebitSide);
     const threshold = await getApprovalThreshold(client, input.companyId);
     const storedGross = BigInt(row.gross_poisha);
     let creditOverrideApplied = row.credit_limit_override;
     let creditOverrideReason = row.credit_limit_override_reason;
-    if (row.doc_type === 'SALES_INVOICE') {
+    if (isDebitSide) {
       const creditLimitPoisha = BigInt(party.credit_limit_poisha ?? '0');
       if (creditLimitPoisha > 0n) {
         const openArResult = await client.query<{ open_ar: string }>(
@@ -2178,11 +2236,19 @@ export async function postSalesDocument(
           [input.companyId, party.id],
         );
         const openArPoisha = BigInt(openArResult.rows[0]?.open_ar ?? '0');
+        const requestedOverride = input.creditLimitOverride ?? row.credit_limit_override;
+        if (requestedOverride && input.canOverrideCreditLimit === false) {
+          throw new AppError(
+            403,
+            'CREDIT_LIMIT_OVERRIDE_FORBIDDEN',
+            'Overriding a customer credit limit requires the APPROVE_HIGH_VALUE permission.',
+          );
+        }
         const creditCheck = evaluateCustomerCreditLimit({
           creditLimitPoisha,
           openArPoisha,
           documentGrossPoisha: storedGross,
-          creditLimitOverride: input.creditLimitOverride ?? row.credit_limit_override,
+          creditLimitOverride: requestedOverride,
           creditLimitOverrideReason: input.creditLimitOverrideReason ?? row.credit_limit_override_reason,
         });
         creditOverrideApplied = creditCheck.overrideApplied;
@@ -2201,7 +2267,20 @@ export async function postSalesDocument(
     }
 
     let lines: PreparedLine[];
-    if (row.doc_type === 'SALES_INVOICE') {
+    if (isDebitSide) {
+      if (row.doc_type === 'DEBIT_NOTE') {
+        if (!row.original_document_id) {
+          throw new AppError(409, 'SALES_CREDIT_ORIGINAL_REQUIRED', 'The debit note has no original invoice.');
+        }
+        const original = await loadOriginalDocument(client, input.companyId, row.original_document_id, true);
+        if (original.party_id !== row.party_id) {
+          throw new AppError(
+            409,
+            'SALES_CREDIT_PARTY_MISMATCH',
+            'The debit note customer differs from the original invoice.',
+          );
+        }
+      }
       const inputs = await rereadStoredInvoiceLines(client, input.companyId, input.documentId);
       const ids = (
         await client.query<{ id: string }>(
@@ -2259,7 +2338,12 @@ export async function postSalesDocument(
       period.fiscal_start,
       row.doc_type,
     );
-    const serialType = row.doc_type === 'SALES_INVOICE' ? 'MUSHAK_63' : 'MUSHAK_67';
+    const serialType =
+      row.doc_type === 'SALES_INVOICE'
+        ? 'MUSHAK_63'
+        : row.doc_type === 'DEBIT_NOTE'
+          ? 'MUSHAK_68'
+          : 'MUSHAK_67';
     const statutorySerial = await allocateSalesNumber(
       client,
       input.companyId,
@@ -2270,7 +2354,7 @@ export async function postSalesDocument(
 
     let stockIssuePlan: Awaited<ReturnType<typeof planSalesStockIssue>> | null = null;
     let stockReturnPlan: Awaited<ReturnType<typeof planSalesStockReturn>> | null = null;
-    if (row.doc_type === 'SALES_INVOICE') {
+    if (isDebitSide) {
       const stockLines: SalesStockIssueLineInput[] = [];
       for (const line of lines) {
         if (line.isStockItem && line.itemId && line.warehouseId) {
@@ -2328,7 +2412,7 @@ export async function postSalesDocument(
       companyId: input.companyId,
       branchId: row.branch_id,
       date: docDate,
-      narration: `${row.doc_type === 'SALES_INVOICE' ? 'Sales invoice' : 'Credit note'} ${documentNo} — ${party.name_en}`,
+      narration: `${row.doc_type === 'SALES_INVOICE' ? 'Sales invoice' : row.doc_type === 'DEBIT_NOTE' ? 'Debit note' : 'Credit note'} ${documentNo} — ${party.name_en}`,
       sourceModule: 'SALES',
       sourceDocId: input.documentId,
       sourceDocRef: documentNo,
@@ -2387,7 +2471,7 @@ export async function postSalesDocument(
           input.documentId,
           documentNo,
           statutorySerial,
-          row.doc_type === 'SALES_INVOICE' ? 'M63' : 'M67',
+          row.doc_type === 'SALES_INVOICE' ? 'M63' : row.doc_type === 'DEBIT_NOTE' ? 'M68' : 'M67',
           decision.subtotalPoisha.toString(),
           decision.discountPoisha.toString(),
           decision.vatPoisha.toString(),
@@ -2486,7 +2570,7 @@ export async function reverseSalesDocument(
         { thresholdPoisha: reversalThreshold.toString() },
       );
     }
-    if (row.doc_type === 'SALES_INVOICE') {
+    if (row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE') {
       const allocations = await client.query<{ count: string }>(
         `SELECT count(*)::text AS count
            FROM sales_receipt_allocations al
@@ -2499,6 +2583,19 @@ export async function reverseSalesDocument(
           409,
           'SALES_DOCUMENT_HAS_RECEIPTS',
           'This invoice has posted receipt allocations. Reverse the customer receipt first, then reverse the invoice.',
+        );
+      }
+      const advanceAllocations = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+           FROM customer_advance_allocations
+          WHERE company_id = $1 AND document_id = $2`,
+        [input.companyId, input.documentId],
+      );
+      if (Number(advanceAllocations.rows[0]?.count ?? 0) > 0) {
+        throw new AppError(
+          409,
+          'SALES_DOCUMENT_HAS_ADVANCE_ALLOCATIONS',
+          'This invoice has applied customer advance allocations and cannot be reversed.',
         );
       }
       const credits = await client.query<{ count: string }>(

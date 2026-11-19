@@ -306,7 +306,7 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/inventory/commands/:commandId/reverse',
-    { config: { auth: { mode: 'company', permission: 'DISPATCH_OR_RECEIVE_STOCK' } } },
+    { config: { auth: { mode: 'company', permission: 'REVERSE_POSTED_JOURNAL' } } },
     async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -432,6 +432,13 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(executeBatchSchema, request.body);
+      if (body.allowNegativeStock && !ctx.canOverrideNegativeStock) {
+        throw new AppError(
+          403,
+          'NEGATIVE_STOCK_OVERRIDE_FORBIDDEN',
+          'Negative stock is disabled by default. A controller with OVERRIDE_NEGATIVE_STOCK must authorise the exception.',
+        );
+      }
       const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
       const result = await executeProductionBatch(app.db, {
         companyId,
@@ -442,6 +449,7 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
         batchNumber: body.batchNumber,
         notes: body.notes,
         allowNegativeStock: body.allowNegativeStock,
+        canOverrideNegativeStock: ctx.canOverrideNegativeStock,
         overrideReason: body.overrideReason,
         idempotencyKey,
         userId: ctx.auth.user.id,

@@ -123,10 +123,76 @@ function sumBigInt(value: string | null | undefined): bigint {
   return BigInt(value ?? '0');
 }
 
+function determineChronologicalClosingBalance(
+  rows: ReadonlyArray<{
+    statement_id: string | null;
+    line_no: number;
+    value_date: Date;
+    debit_poisha: string;
+    credit_poisha: string;
+    balance_poisha: string;
+  }>,
+): bigint | null {
+  if (rows.length === 0) return null;
+  const maxDate = formatDatabaseDate(rows[rows.length - 1]!.value_date);
+  const latestDayRows = rows.filter((row) => formatDatabaseDate(row.value_date) === maxDate);
+  if (latestDayRows.length === 1) {
+    return BigInt(latestDayRows[0]!.balance_poisha);
+  }
+
+  let ascContinuity = 0;
+  let descContinuity = 0;
+  for (let i = 1; i < latestDayRows.length; i += 1) {
+    const prev = latestDayRows[i - 1]!;
+    const curr = latestDayRows[i]!;
+    const prevBal = BigInt(prev.balance_poisha);
+    const currBal = BigInt(curr.balance_poisha);
+    const prevMovement = BigInt(prev.debit_poisha) - BigInt(prev.credit_poisha);
+    const currMovement = BigInt(curr.debit_poisha) - BigInt(curr.credit_poisha);
+    if (prevBal + currMovement === currBal) ascContinuity += 1;
+    if (currBal + prevMovement === prevBal) descContinuity += 1;
+  }
+
+  if (descContinuity > ascContinuity) {
+    return BigInt(latestDayRows[0]!.balance_poisha);
+  }
+  if (ascContinuity > descContinuity) {
+    return BigInt(latestDayRows[latestDayRows.length - 1]!.balance_poisha);
+  }
+
+  const targetStatementId = latestDayRows[latestDayRows.length - 1]!.statement_id;
+  if (targetStatementId) {
+    const sameStatement = rows
+      .filter((row) => row.statement_id === targetStatementId)
+      .slice()
+      .sort((a, b) => a.line_no - b.line_no);
+    if (sameStatement.length >= 2) {
+      const firstDate = formatDatabaseDate(sameStatement[0]!.value_date);
+      const lastDate = formatDatabaseDate(sameStatement[sameStatement.length - 1]!.value_date);
+      if (firstDate > lastDate) {
+        return BigInt(latestDayRows[0]!.balance_poisha);
+      }
+    }
+  }
+
+  return BigInt(latestDayRows[latestDayRows.length - 1]!.balance_poisha);
+}
+
+function assertReconciliationPeriodNotLocked(period: PeriodRow, operation: 'preparing' | 'reviewing'): void {
+  if (period.status === 'LOCKED') {
+    throw new AppError(
+      409,
+      'BANK_PERIOD_LOCKED',
+      `Period ${period.code} is LOCKED. Reopen it through the controlled period workflow before ${operation} a reconciliation.`,
+    );
+  }
+}
+
 export async function computeReconciliationProof(
   database: Queryable,
   bank: BankAccountRow,
   period: PeriodRow,
+  options: { explicitClosingBalancePoisha?: bigint | null } = {},
 ): Promise<BankReconciliationProof> {
   const start = formatDatabaseDate(period.start_date);
   const end = formatDatabaseDate(period.end_date);
@@ -150,10 +216,10 @@ export async function computeReconciliationProof(
             count(*) FILTER (WHERE status = 'UNMATCHED')::text AS unmatched_count,
             count(*) FILTER (WHERE status = 'CATEGORIZED')::text AS categorized_count,
             count(*) FILTER (WHERE status = 'EXCLUDED')::text AS excluded_count,
-            COALESCE(sum(debit_poisha), 0)::text AS debit_poisha,
-            COALESCE(sum(credit_poisha), 0)::text AS credit_poisha,
-            min(value_date) AS first_date,
-            max(value_date) AS last_date
+            COALESCE(sum(debit_poisha) FILTER (WHERE status <> 'EXCLUDED'), 0)::text AS debit_poisha,
+            COALESCE(sum(credit_poisha) FILTER (WHERE status <> 'EXCLUDED'), 0)::text AS credit_poisha,
+            min(value_date) FILTER (WHERE status <> 'EXCLUDED') AS first_date,
+            max(value_date) FILTER (WHERE status <> 'EXCLUDED') AS last_date
        FROM bank_statement_lines
       WHERE company_id = $1 AND bank_account_id = $2
         AND value_date BETWEEN $3::date AND $4::date`,
@@ -163,17 +229,30 @@ export async function computeReconciliationProof(
   const statementDebit = sumBigInt(statementRows.debit_poisha);
   const statementCredit = sumBigInt(statementRows.credit_poisha);
   const statementMovement = statementDebit - statementCredit;
-  const closing = await database.query<{ balance_poisha: string }>(
-    `SELECT balance_poisha::text AS balance_poisha
+  const closing = await database.query<{
+    statement_id: string | null;
+    line_no: number;
+    value_date: Date;
+    debit_poisha: string;
+    credit_poisha: string;
+    balance_poisha: string;
+  }>(
+    `SELECT statement_id, line_no, value_date,
+            debit_poisha::text AS debit_poisha,
+            credit_poisha::text AS credit_poisha,
+            balance_poisha::text AS balance_poisha
        FROM bank_statement_lines
       WHERE company_id = $1 AND bank_account_id = $2
         AND value_date BETWEEN $3::date AND $4::date
+        AND status <> 'EXCLUDED'
         AND balance_poisha IS NOT NULL
-      ORDER BY value_date DESC, created_at DESC, line_no DESC
-      LIMIT 1`,
+      ORDER BY value_date ASC, created_at ASC, line_no ASC`,
     [bank.company_id, bank.id, start, end],
   );
-  const statementClosing = closing.rows[0] ? BigInt(closing.rows[0].balance_poisha) : null;
+  const statementClosing =
+    options.explicitClosingBalancePoisha !== undefined
+      ? options.explicitClosingBalancePoisha
+      : determineChronologicalClosingBalance(closing.rows);
 
   const gl = await database.query<{
     period_debit: string;
@@ -187,7 +266,7 @@ export async function computeReconciliationProof(
             COALESCE(sum(CASE WHEN j.posting_date <= $4::date THEN jl.credit_poisha ELSE 0 END), 0)::text AS closing_credit
        FROM journal_lines jl
        JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
-      WHERE jl.company_id = $1 AND jl.account_id = $2 AND j.status = 'POSTED'`,
+      WHERE jl.company_id = $1 AND jl.account_id = $2 AND j.status IN ('POSTED', 'REVERSED')`,
     [bank.company_id, bank.gl_account_id, start, end],
   );
   const glRows = gl.rows[0]!;
@@ -196,10 +275,51 @@ export async function computeReconciliationProof(
   const glMovement = glDebit - glCredit;
   const glClosing = sumBigInt(glRows.closing_debit) - sumBigInt(glRows.closing_credit);
 
+  const timingRes = await database.query<{
+    closing_timing_poisha: string;
+    period_timing_poisha: string;
+  }>(
+    `SELECT COALESCE(sum(
+              CASE
+                WHEN j.posting_date <= $4::date AND l.value_date > $4::date
+                  THEN CASE WHEN l.debit_poisha > 0 THEN m.amount_poisha ELSE -m.amount_poisha END
+                WHEN l.value_date <= $4::date AND j.posting_date > $4::date
+                  THEN CASE WHEN l.debit_poisha > 0 THEN -m.amount_poisha ELSE m.amount_poisha END
+                ELSE 0
+              END
+            ), 0)::text AS closing_timing_poisha,
+            COALESCE(sum(
+              CASE
+                WHEN (j.posting_date BETWEEN $3::date AND $4::date) AND NOT (l.value_date BETWEEN $3::date AND $4::date)
+                  THEN CASE WHEN l.debit_poisha > 0 THEN m.amount_poisha ELSE -m.amount_poisha END
+                WHEN (l.value_date BETWEEN $3::date AND $4::date) AND NOT (j.posting_date BETWEEN $3::date AND $4::date)
+                  THEN CASE WHEN l.debit_poisha > 0 THEN -m.amount_poisha ELSE m.amount_poisha END
+                ELSE 0
+              END
+            ), 0)::text AS period_timing_poisha
+       FROM bank_statement_line_matches m
+       JOIN bank_statement_lines l ON l.company_id = m.company_id AND l.id = m.statement_line_id
+       JOIN journals j ON j.company_id = m.company_id AND j.id = m.journal_id
+      WHERE m.company_id = $1 AND m.bank_account_id = $2
+        AND m.status = 'ACTIVE'
+        AND l.status <> 'EXCLUDED'
+        AND j.status IN ('POSTED', 'REVERSED')`,
+    [bank.company_id, bank.id, start, end],
+  );
+  const closingTiming = sumBigInt(timingRes.rows[0]?.closing_timing_poisha);
+  const periodTiming = sumBigInt(timingRes.rows[0]?.period_timing_poisha);
+
   const differenceBasis = statementClosing !== null ? 'STATEMENT_CLOSING_BALANCE' : 'PERIOD_MOVEMENT';
-  const difference = statementClosing !== null ? glClosing - statementClosing : glMovement - statementMovement;
+  const rawDifference = statementClosing !== null ? glClosing - statementClosing : glMovement - statementMovement;
+  const documentedTiming = statementClosing !== null ? closingTiming : periodTiming;
+  const difference = rawDifference - documentedTiming;
   const blockers: BankReconciliationBlocker[] = [];
   const warnings: string[] = [];
+  if (documentedTiming !== 0n) {
+    warnings.push(
+      `Documented cross-period timing differences of ${formatPoishaAsBdt(documentedTiming)} BDT are included in the reconciliation proof.`,
+    );
+  }
   if (Number(statementRows.line_count) === 0) {
     blockers.push({
       code: 'BANK_RECONCILIATION_NO_STATEMENT',
@@ -353,13 +473,7 @@ export async function prepareReconciliation(
     ]);
     const bank = await loadBankAccount(client, input.companyId, input.bankAccountId);
     const period = await loadPeriodById(client, input.companyId, input.periodId);
-    if (period.status === 'LOCKED') {
-      throw new AppError(
-        409,
-        'BANK_PERIOD_LOCKED',
-        `Period ${period.code} is LOCKED. Reopen it through the controlled period workflow before preparing a reconciliation.`,
-      );
-    }
+    assertReconciliationPeriodNotLocked(period, 'preparing');
     const existing = await client.query<ReconciliationRow>(
       `${RECONCILIATION_SELECT}
         WHERE r.company_id = $1 AND r.bank_account_id = $2 AND r.period_id = $3
@@ -473,7 +587,10 @@ export async function reviewReconciliation(
     );
     const row = existing.rows[0];
     if (!row) throw new AppError(404, 'BANK_RECONCILIATION_NOT_FOUND', 'Reconciliation not found.');
-    if (row.status === 'REVIEWED' || row.status === 'LOCKED') {
+    if (row.status === 'LOCKED') {
+      throw new AppError(409, 'BANK_RECONCILIATION_LOCKED', 'This reconciliation is locked and cannot be reviewed.');
+    }
+    if (row.status === 'REVIEWED') {
       throw new AppError(409, 'BANK_RECONCILIATION_ALREADY_SIGNED_OFF', 'This reconciliation is already signed off.');
     }
     if (row.status !== 'PREPARED') {
@@ -488,6 +605,7 @@ export async function reviewReconciliation(
     }
     const bank = await loadBankAccount(client, input.companyId, row.bank_account_id);
     const period = await loadPeriodById(client, input.companyId, row.period_id);
+    assertReconciliationPeriodNotLocked(period, 'reviewing');
     const proof = await computeReconciliationProof(client, bank, period);
     if (snapshotIsStale(row.snapshot_json, proof)) {
       throw new AppError(
@@ -557,17 +675,25 @@ export async function listReconciliations(
   companyId: string,
   bankAccountId: string,
 ): Promise<BankReconciliationDto[]> {
-  await loadBankAccount(database, companyId, bankAccountId);
+  const bank = await loadBankAccount(database, companyId, bankAccountId);
   const rows = await database.query<ReconciliationRow>(
     `${RECONCILIATION_SELECT}
       WHERE r.company_id = $1 AND r.bank_account_id = $2
       ORDER BY r.created_at DESC`,
     [companyId, bankAccountId],
   );
+  if (rows.rows.length === 0) return [];
+  const periodIds = [...new Set(rows.rows.map((row) => row.period_id))];
+  const periodsRes = await database.query<PeriodRow>(
+    `SELECT id, company_id, fiscal_year_id, code, label, start_date, end_date, status
+       FROM periods
+      WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+    [companyId, periodIds],
+  );
+  const periodById = new Map(periodsRes.rows.map((period) => [period.id, period]));
   const result: BankReconciliationDto[] = [];
   for (const row of rows.rows) {
-    const bank = await loadBankAccount(database, companyId, row.bank_account_id);
-    const period = await loadPeriodById(database, companyId, row.period_id);
+    const period = periodById.get(row.period_id) ?? (await loadPeriodById(database, companyId, row.period_id));
     const proof = await computeReconciliationProof(database, bank, period);
     result.push(mapReconciliation(row, proof));
   }

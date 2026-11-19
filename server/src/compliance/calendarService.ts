@@ -13,8 +13,19 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { withTransaction } from '../db/transaction.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
+
+async function runWithTransaction<T>(
+  database: Queryable,
+  fn: (client: Queryable) => Promise<T>,
+): Promise<T> {
+  if ('connect' in database && typeof (database as Pool).connect === 'function') {
+    return withTransaction(database as Pool, (client) => fn(client));
+  }
+  return fn(database);
+}
 
 export type StatutoryBody = 'NBR_VAT' | 'NBR_TAX' | 'RJSC' | 'MOLE';
 export type ComplianceCategory =
@@ -193,7 +204,7 @@ export async function getGazettedHolidays(database: Queryable, companyId?: strin
  * - VAT_91: 2120 (Output VAT) - 1140 (Input Rebate) + 2130 (Withholding VAT)
  * - TDS_MONTHLY: 2140 (Vendor TDS) + 2141 (Salary TDS)
  * - VDS_DEPOSIT: 2130 (Withholding VAT)
- * - AIT_Q: 1/4 of Corporate Tax Provision (2170)
+ * - AIT_Q: 1/4 of Corporate Tax Provision (2150 / Corporate Income Tax Provision; never 2170 Payroll Payable)
  */
 export async function computeLiveLiabilities(
   database: Queryable,
@@ -214,15 +225,28 @@ export async function computeLiveLiabilities(
             COALESCE(SUM(l.debit_poisha), 0)::text AS total_debit,
             COALESCE(SUM(l.credit_poisha), 0)::text AS total_credit
        FROM accounts a
-       LEFT JOIN journal_lines l ON l.company_id = a.company_id AND l.account_id = a.id
-       LEFT JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id AND j.status IN ('POSTED', 'REVERSED')
+       JOIN journal_lines l ON l.company_id = a.company_id AND l.account_id = a.id
+       JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
       WHERE a.company_id = $1
-        AND a.code IN ('1140', '2120', '2130', '2140', '2141', '2170')
+        AND j.status IN ('POSTED', 'REVERSED')
+        AND (
+          a.code IN ('1140', '2120', '2130', '2140', '2141', '2150', '2160')
+          OR (
+            a.account_type = 'LIABILITY'
+            AND a.code NOT IN ('2120', '2130', '2140', '2141', '2170')
+            AND (
+              a.name_en ILIKE '%corporate tax%'
+              OR a.name_en ILIKE '%income tax%'
+              OR a.name_en ILIKE '%tax provision%'
+            )
+          )
+        )
       GROUP BY a.code`,
     [companyId],
   );
 
   const balances = new Map<string, bigint>();
+  let taxProvisionBalance = 0n;
   for (const row of result.rows) {
     const debit = BigInt(row.total_debit);
     const credit = BigInt(row.total_credit);
@@ -231,7 +255,11 @@ export async function computeLiveLiabilities(
       balances.set(row.code, debit - credit);
     } else {
       // Liability normal balance = Credit - Debit
-      balances.set(row.code, credit - debit);
+      const bal = credit - debit;
+      balances.set(row.code, bal);
+      if (!['2120', '2130', '2140', '2141', '2170'].includes(row.code)) {
+        taxProvisionBalance += bal;
+      }
     }
   }
 
@@ -240,7 +268,6 @@ export async function computeLiveLiabilities(
   const b2130 = balances.get('2130') ?? 0n;
   const b2140 = balances.get('2140') ?? 0n;
   const b2141 = balances.get('2141') ?? 0n;
-  const b2170 = balances.get('2170') ?? 0n;
 
   // VAT_91 = 2120 - 1140 + 2130
   const rawVat = b2120 - b1140 + b2130;
@@ -253,8 +280,8 @@ export async function computeLiveLiabilities(
   // VDS_DEPOSIT = 2130
   const vdsDeposit = b2130 > 0n ? b2130 : 0n;
 
-  // AIT_Q = 1/4 of Corporate Tax Provision (2170)
-  const aitQuarterly = b2170 > 0n ? b2170 / 4n : 0n;
+  // AIT_Q = 1/4 of Corporate Tax Provision (2150 / Income Tax Provision)
+  const aitQuarterly = taxProvisionBalance > 0n ? taxProvisionBalance / 4n : 0n;
 
   // Total Withheld Pending Deposit = VDS (2130) + Vendor TDS (2140) + Salary TDS (2141)
   const totalWithheldPending = (b2130 > 0n ? b2130 : 0n) + (b2140 > 0n ? b2140 : 0n) + (b2141 > 0n ? b2141 : 0n);
@@ -270,142 +297,84 @@ export async function generateComplianceEventsForFiscalYear(
   companyId: string,
   fiscalYearId?: string | null,
 ): Promise<{ generatedCount: number; events: ComplianceCalendarEventDto[] }> {
-  // If fiscalYearId is omitted, pick the active or latest fiscal year
-  let fyId = fiscalYearId;
-  if (!fyId) {
-    const fyResult = await database.query<{ id: string }>(
-      `SELECT id FROM fiscal_years WHERE company_id = $1 ORDER BY start_date DESC LIMIT 1`,
-      [companyId],
-    );
-    if (fyResult.rows.length === 0) {
-      throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'No fiscal year found for company.');
+  return runWithTransaction(database, async (client) => {
+    // If fiscalYearId is omitted, pick the active or latest fiscal year
+    let fyId = fiscalYearId;
+    if (!fyId) {
+      const fyResult = await client.query<{ id: string }>(
+        `SELECT id FROM fiscal_years WHERE company_id = $1 ORDER BY start_date DESC LIMIT 1`,
+        [companyId],
+      );
+      if (fyResult.rows.length === 0) {
+        throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'No fiscal year found for company.');
+      }
+      fyId = fyResult.rows[0]!.id;
     }
-    fyId = fyResult.rows[0]!.id;
-  }
 
-  // Load periods
-  const periodsResult = await database.query<{
-    id: string;
-    code: string;
-    label: string;
-    start_date: string;
-    end_date: string;
-  }>(
-    `SELECT id, code, label, start_date::text AS start_date, end_date::text AS end_date
-       FROM periods
-      WHERE company_id = $1 AND fiscal_year_id = $2
-      ORDER BY start_date ASC`,
-    [companyId, fyId],
-  );
-
-  const holidays = await getGazettedHolidays(database, companyId);
-  const liabilities = await computeLiveLiabilities(database, companyId);
-
-  let generatedCount = 0;
-
-  for (let idx = 0; idx < periodsResult.rows.length; idx++) {
-    const period = periodsResult.rows[idx]!;
-    const endIso = period.end_date.slice(0, 10);
-    const endDate = parseIsoDate(endIso);
-
-    // Statutory Deadline for 15-day rule (Ordinance No. 38 of 2026 Section 64):
-    // 15th day of the month immediately following the period end date.
-    const nextMonthYear = endDate.getUTCMonth() === 11 ? endDate.getUTCFullYear() + 1 : endDate.getUTCFullYear();
-    const nextMonth = (endDate.getUTCMonth() + 1) % 12;
-    const statutoryDate15 = toIsoDate(new Date(Date.UTC(nextMonthYear, nextMonth, 15)));
-
-    // 1. VAT_91 (Mushak 9.1 Return)
-    const vatAdv = advanceDeadline(statutoryDate15, holidays);
-    await database.query(
-      `INSERT INTO compliance_calendar_events (
-         company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
-         category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
-         status, auto_lock_period_on_expiry
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING', true)
-       ON CONFLICT (company_id, period_id, category)
-       DO UPDATE SET
-         statutory_deadline = EXCLUDED.statutory_deadline,
-         adjusted_deadline = EXCLUDED.adjusted_deadline,
-         estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
-         updated_at = now()`,
-      [
-        companyId,
-        fyId,
-        period.id,
-        `Mushak 9.1 VAT Return (${period.label})`,
-        `মূসক ৯.১ ভ্যাট দাখিলপত্র (${period.label})`,
-        'NBR_VAT',
-        'VAT_91',
-        statutoryDate15,
-        vatAdv.adjustedDate,
-        liabilities.vat91.toString(),
-      ],
+    // Load periods
+    const periodsResult = await client.query<{
+      id: string;
+      code: string;
+      label: string;
+      start_date: string;
+      end_date: string;
+    }>(
+      `SELECT id, code, label, start_date::text AS start_date, end_date::text AS end_date
+         FROM periods
+        WHERE company_id = $1 AND fiscal_year_id = $2
+        ORDER BY start_date ASC`,
+      [companyId, fyId],
     );
-    generatedCount++;
 
-    // 2. VDS_DEPOSIT (A-Challan Deposit)
-    const vdsAdv = advanceDeadline(statutoryDate15, holidays);
-    await database.query(
-      `INSERT INTO compliance_calendar_events (
-         company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
-         category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
-         status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING')
-       ON CONFLICT (company_id, period_id, category)
-       DO UPDATE SET
-         statutory_deadline = EXCLUDED.statutory_deadline,
-         adjusted_deadline = EXCLUDED.adjusted_deadline,
-         estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
-         updated_at = now()`,
-      [
-        companyId,
-        fyId,
-        period.id,
-        `VDS Treasury Deposit (${period.label})`,
-        `উৎস কর্তনকৃত ভ্যাট ট্রেজারি জমা (${period.label})`,
-        'NBR_VAT',
-        'VDS_DEPOSIT',
-        statutoryDate15,
-        vdsAdv.adjustedDate,
-        liabilities.vdsDeposit.toString(),
-      ],
-    );
-    generatedCount++;
+    const holidays = await getGazettedHolidays(client, companyId);
+    const liabilities = await computeLiveLiabilities(client, companyId);
 
-    // 3. TDS_MONTHLY (ITA 2023 Withholding Tax Deposit)
-    const tdsAdv = advanceDeadline(statutoryDate15, holidays);
-    await database.query(
-      `INSERT INTO compliance_calendar_events (
-         company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
-         category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
-         status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING')
-       ON CONFLICT (company_id, period_id, category)
-       DO UPDATE SET
-         statutory_deadline = EXCLUDED.statutory_deadline,
-         adjusted_deadline = EXCLUDED.adjusted_deadline,
-         estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
-         updated_at = now()`,
-      [
-        companyId,
-        fyId,
-        period.id,
-        `Monthly TDS Withholding Statement & Deposit (${period.label})`,
-        `মাসিক উৎসে কর বিবরণী ও জমা (${period.label})`,
-        'NBR_TAX',
-        'TDS_MONTHLY',
-        statutoryDate15,
-        tdsAdv.adjustedDate,
-        liabilities.tdsMonthly.toString(),
-      ],
-    );
-    generatedCount++;
+    let generatedCount = 0;
 
-    // 4. Quarterly AIT (Section 154) - Every 3rd period
-    if ((idx + 1) % 3 === 0) {
-      const qNum = (idx + 1) / 3;
-      const aitAdv = advanceDeadline(statutoryDate15, holidays);
-      await database.query(
+    for (let idx = 0; idx < periodsResult.rows.length; idx++) {
+      const period = periodsResult.rows[idx]!;
+      const endIso = period.end_date.slice(0, 10);
+      const endDate = parseIsoDate(endIso);
+
+      // Statutory Deadline for 15-day rule (Ordinance No. 38 of 2026 Section 64):
+      // 15th day of the month immediately following the period end date.
+      const nextMonthYear = endDate.getUTCMonth() === 11 ? endDate.getUTCFullYear() + 1 : endDate.getUTCFullYear();
+      const nextMonth = (endDate.getUTCMonth() + 1) % 12;
+      const statutoryDate15 = toIsoDate(new Date(Date.UTC(nextMonthYear, nextMonth, 15)));
+
+      // 1. VAT_91 (Mushak 9.1 Return)
+      const vatAdv = advanceDeadline(statutoryDate15, holidays);
+      await client.query(
+        `INSERT INTO compliance_calendar_events (
+           company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
+           category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
+           status, auto_lock_period_on_expiry
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING', true)
+         ON CONFLICT (company_id, period_id, category)
+         DO UPDATE SET
+           statutory_deadline = EXCLUDED.statutory_deadline,
+           adjusted_deadline = EXCLUDED.adjusted_deadline,
+           estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
+           updated_at = now()
+         WHERE compliance_calendar_events.status <> 'FILED'`,
+        [
+          companyId,
+          fyId,
+          period.id,
+          `Mushak 9.1 VAT Return (${period.label})`,
+          `মূসক ৯.১ ভ্যাট দাখিলপত্র (${period.label})`,
+          'NBR_VAT',
+          'VAT_91',
+          statutoryDate15,
+          vatAdv.adjustedDate,
+          liabilities.vat91.toString(),
+        ],
+      );
+      generatedCount++;
+
+      // 2. VDS_DEPOSIT (A-Challan Deposit)
+      const vdsAdv = advanceDeadline(statutoryDate15, holidays);
+      await client.query(
         `INSERT INTO compliance_calendar_events (
            company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
            category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
@@ -416,25 +385,26 @@ export async function generateComplianceEventsForFiscalYear(
            statutory_deadline = EXCLUDED.statutory_deadline,
            adjusted_deadline = EXCLUDED.adjusted_deadline,
            estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
-           updated_at = now()`,
+           updated_at = now()
+         WHERE compliance_calendar_events.status <> 'FILED'`,
         [
           companyId,
           fyId,
           period.id,
-          `Advance Income Tax (AIT Section 154) - Q${qNum}`,
-          `অগ্রিম আয়কর (এআইটি ধারা ১৫৪) - কিস্তি ${qNum}`,
-          'NBR_TAX',
-          'AIT_Q',
+          `VDS Treasury Deposit (${period.label})`,
+          `উৎস কর্তনকৃত ভ্যাট ট্রেজারি জমা (${period.label})`,
+          'NBR_VAT',
+          'VDS_DEPOSIT',
           statutoryDate15,
-          aitAdv.adjustedDate,
-          liabilities.aitQuarterly.toString(),
+          vdsAdv.adjustedDate,
+          liabilities.vdsDeposit.toString(),
         ],
       );
       generatedCount++;
 
-      // Section 177 Statement (Half-yearly / quarterly)
-      const sec177Adv = advanceDeadline(statutoryDate15, holidays);
-      await database.query(
+      // 3. TDS_MONTHLY (ITA 2023 Withholding Tax Deposit)
+      const tdsAdv = advanceDeadline(statutoryDate15, holidays);
+      await client.query(
         `INSERT INTO compliance_calendar_events (
            company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
            category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
@@ -444,26 +414,91 @@ export async function generateComplianceEventsForFiscalYear(
          DO UPDATE SET
            statutory_deadline = EXCLUDED.statutory_deadline,
            adjusted_deadline = EXCLUDED.adjusted_deadline,
-           updated_at = now()`,
+           estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
+           updated_at = now()
+         WHERE compliance_calendar_events.status <> 'FILED'`,
         [
           companyId,
           fyId,
           period.id,
-          `Section 177 Withholding Tax Return (${period.label})`,
-          `ধারা ১৭৭ উৎসে কর রিটার্ন (${period.label})`,
+          `Monthly TDS Withholding Statement & Deposit (${period.label})`,
+          `মাসিক উৎসে কর বিবরণী ও জমা (${period.label})`,
           'NBR_TAX',
-          'TDS_177',
+          'TDS_MONTHLY',
           statutoryDate15,
-          sec177Adv.adjustedDate,
+          tdsAdv.adjustedDate,
           liabilities.tdsMonthly.toString(),
         ],
       );
       generatedCount++;
-    }
-  }
 
-  const events = await listComplianceEvents(database, companyId, { fiscalYearId: fyId });
-  return { generatedCount, events };
+      // 4. Quarterly AIT (Section 154) - Every 3rd period
+      if ((idx + 1) % 3 === 0) {
+        const qNum = (idx + 1) / 3;
+        const aitAdv = advanceDeadline(statutoryDate15, holidays);
+        await client.query(
+          `INSERT INTO compliance_calendar_events (
+             company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
+             category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
+             status
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING')
+           ON CONFLICT (company_id, period_id, category)
+           DO UPDATE SET
+             statutory_deadline = EXCLUDED.statutory_deadline,
+             adjusted_deadline = EXCLUDED.adjusted_deadline,
+             estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
+             updated_at = now()
+           WHERE compliance_calendar_events.status <> 'FILED'`,
+          [
+            companyId,
+            fyId,
+            period.id,
+            `Advance Income Tax (AIT Section 154) - Q${qNum}`,
+            `অগ্রিম আয়কর (এআইটি ধারা ১৫৪) - কিস্তি ${qNum}`,
+            'NBR_TAX',
+            'AIT_Q',
+            statutoryDate15,
+            aitAdv.adjustedDate,
+            liabilities.aitQuarterly.toString(),
+          ],
+        );
+        generatedCount++;
+
+        // Section 177 Statement (Half-yearly / quarterly)
+        const sec177Adv = advanceDeadline(statutoryDate15, holidays);
+        await client.query(
+          `INSERT INTO compliance_calendar_events (
+             company_id, fiscal_year_id, period_id, title_en, title_bn, statutory_body,
+             category, statutory_deadline, adjusted_deadline, estimated_liability_poisha,
+             status
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING')
+           ON CONFLICT (company_id, period_id, category)
+           DO UPDATE SET
+             statutory_deadline = EXCLUDED.statutory_deadline,
+             adjusted_deadline = EXCLUDED.adjusted_deadline,
+             estimated_liability_poisha = EXCLUDED.estimated_liability_poisha,
+             updated_at = now()
+           WHERE compliance_calendar_events.status <> 'FILED'`,
+          [
+            companyId,
+            fyId,
+            period.id,
+            `Section 177 Withholding Tax Return (${period.label})`,
+            `ধারা ১৭৭ উৎসে কর রিটার্ন (${period.label})`,
+            'NBR_TAX',
+            'TDS_177',
+            statutoryDate15,
+            sec177Adv.adjustedDate,
+            liabilities.tdsMonthly.toString(),
+          ],
+        );
+        generatedCount++;
+      }
+    }
+
+    const events = await listComplianceEvents(client, companyId, { fiscalYearId: fyId });
+    return { generatedCount, events };
+  });
 }
 
 /**
@@ -586,16 +621,18 @@ export async function listComplianceEvents(
       effectiveStatus = 'OVERDUE';
     }
 
-    // Dynamic live liability directly from GL
+    // Dynamic live liability directly from GL for unfiled events; preserve historical snapshot for FILED events
     let liveLiability = BigInt(row.estimated_liability_poisha);
-    if (row.category === 'VAT_91') {
-      liveLiability = liabilities.vat91;
-    } else if (row.category === 'TDS_MONTHLY' || row.category === 'TDS_177') {
-      liveLiability = liabilities.tdsMonthly;
-    } else if (row.category === 'VDS_DEPOSIT') {
-      liveLiability = liabilities.vdsDeposit;
-    } else if (row.category === 'AIT_Q') {
-      liveLiability = liabilities.aitQuarterly;
+    if (row.status !== 'FILED') {
+      if (row.category === 'VAT_91') {
+        liveLiability = liabilities.vat91;
+      } else if (row.category === 'TDS_MONTHLY' || row.category === 'TDS_177') {
+        liveLiability = liabilities.tdsMonthly;
+      } else if (row.category === 'VDS_DEPOSIT') {
+        liveLiability = liabilities.vdsDeposit;
+      } else if (row.category === 'AIT_Q') {
+        liveLiability = liabilities.aitQuarterly;
+      }
     }
 
     return {
@@ -697,80 +734,105 @@ export async function recordFilingAndAck(
   eventId: string,
   input: FilingRecordInput,
 ): Promise<ComplianceCalendarEventDto> {
-  const eventResult = await database.query<{
-    id: string;
-    company_id: string;
-    period_id: string | null;
-    category: string;
-    status: string;
-  }>(
-    `SELECT id, company_id, period_id, category, status
-       FROM compliance_calendar_events
-      WHERE company_id = $1 AND id = $2`,
-    [companyId, eventId],
-  );
-
-  const event = eventResult.rows[0];
-  if (!event) {
-    throw new AppError(404, 'COMPLIANCE_EVENT_NOT_FOUND', 'Compliance calendar event not found.');
-  }
-
-  const now = new Date();
-
-  // Update compliance event to FILED
-  await database.query(
-    `UPDATE compliance_calendar_events
-        SET status = 'FILED',
-            filed_at = $3,
-            filing_reference = $4,
-            notes = COALESCE($5, notes),
-            updated_at = now()
-      WHERE company_id = $1 AND id = $2`,
-    [companyId, eventId, now, input.filingReference, input.notes ?? null],
-  );
-
-  // Lock period if requested and linked
-  if (input.lockPeriod && event.period_id) {
-    await database.query(
-      `UPDATE periods
-          SET status = 'LOCKED',
-              locked_at = COALESCE(locked_at, now()),
-              locked_by = COALESCE(locked_by, $3),
-              closed_at = COALESCE(closed_at, now()),
-              closed_by = COALESCE(closed_by, $3),
-              updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
-      [companyId, event.period_id, input.actorUserId ?? null],
+  return runWithTransaction(database, async (client) => {
+    const eventResult = await client.query<{
+      id: string;
+      company_id: string;
+      period_id: string | null;
+      category: string;
+      status: string;
+      estimated_liability_poisha: string;
+    }>(
+      `SELECT id, company_id, period_id, category, status, estimated_liability_poisha::text AS estimated_liability_poisha
+         FROM compliance_calendar_events
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [companyId, eventId],
     );
-  }
 
-  // Record audit log
-  await writeAuditEvent(database, {
-    organisationId: input.organisationId ?? null,
-    companyId,
-    actorUserId: input.actorUserId ?? null,
-    sessionId: input.sessionId ?? null,
-    action: 'compliance.filed',
-    entityType: 'compliance_calendar_event',
-    entityId: eventId,
-    before: { status: event.status },
-    after: {
-      status: 'FILED',
-      filingReference: input.filingReference,
-      lockPeriod: Boolean(input.lockPeriod && event.period_id),
-    },
-    reason: input.notes ?? 'Statutory return filed with NBR acknowledgement reference.',
-    ip: input.ip ?? null,
-    userAgent: input.userAgent ?? null,
-    requestId: input.requestId ?? null,
+    const event = eventResult.rows[0];
+    if (!event) {
+      throw new AppError(404, 'COMPLIANCE_EVENT_NOT_FOUND', 'Compliance calendar event not found.');
+    }
+    if (event.status === 'FILED') {
+      throw new AppError(
+        409,
+        'COMPLIANCE_EVENT_ALREADY_FILED',
+        'This compliance obligation has already been filed and cannot be overwritten.',
+      );
+    }
+
+    const liabilities = await computeLiveLiabilities(client, companyId);
+    let frozenLiability = BigInt(event.estimated_liability_poisha || '0');
+    if (event.category === 'VAT_91') {
+      frozenLiability = liabilities.vat91;
+    } else if (event.category === 'TDS_MONTHLY' || event.category === 'TDS_177') {
+      frozenLiability = liabilities.tdsMonthly;
+    } else if (event.category === 'VDS_DEPOSIT') {
+      frozenLiability = liabilities.vdsDeposit;
+    } else if (event.category === 'AIT_Q') {
+      frozenLiability = liabilities.aitQuarterly;
+    }
+
+    const now = new Date();
+
+    // Update compliance event to FILED and freeze the liability snapshot at filing time
+    await client.query(
+      `UPDATE compliance_calendar_events
+          SET status = 'FILED',
+              filed_at = $3,
+              filing_reference = $4,
+              notes = COALESCE($5, notes),
+              estimated_liability_poisha = $6,
+              updated_at = now()
+        WHERE company_id = $1 AND id = $2 AND status <> 'FILED'`,
+      [companyId, eventId, now, input.filingReference, input.notes ?? null, frozenLiability.toString()],
+    );
+
+    // Lock period if requested and linked
+    if (input.lockPeriod && event.period_id) {
+      await client.query(
+        `UPDATE periods
+            SET status = 'LOCKED',
+                locked_at = COALESCE(locked_at, now()),
+                locked_by = COALESCE(locked_by, $3),
+                closed_at = COALESCE(closed_at, now()),
+                closed_by = COALESCE(closed_by, $3),
+                updated_at = now()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, event.period_id, input.actorUserId ?? null],
+      );
+    }
+
+    // Record audit log
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId ?? null,
+      companyId,
+      actorUserId: input.actorUserId ?? null,
+      sessionId: input.sessionId ?? null,
+      action: 'compliance.filed',
+      entityType: 'compliance_calendar_event',
+      entityId: eventId,
+      before: { status: event.status },
+      after: {
+        status: 'FILED',
+        filingReference: input.filingReference,
+        estimatedLiabilityPoisha: frozenLiability.toString(),
+        lockPeriod: Boolean(input.lockPeriod && event.period_id),
+      },
+      reason: input.notes ?? 'Statutory return filed with NBR acknowledgement reference.',
+      ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
+      requestId: input.requestId ?? null,
+    });
+
+    const updatedEvents = await listComplianceEvents(client, companyId);
+    const updated = updatedEvents.find((e) => e.id === eventId);
+    if (!updated) {
+      throw new AppError(500, 'EVENT_LOAD_FAILED', 'Failed to retrieve updated event.');
+    }
+    return updated;
   });
-
-  const updatedEvents = await listComplianceEvents(database, companyId);
-  const updated = updatedEvents.find((e) => e.id === eventId);
-  if (!updated) {
-    throw new AppError(500, 'EVENT_LOAD_FAILED', 'Failed to retrieve updated event.');
-  }
-  return updated;
 }
 
 /**

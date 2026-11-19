@@ -119,7 +119,10 @@ export function computeStockCountVariance(
   }
   const varianceQty = countedQty - systemQty;
   if (varianceQty === 0n) {
-    const unitCost = systemQty > 0n ? impliedUnitCostPoisha(systemQty, systemValuePoisha) : fallbackUnitCostPoisha;
+    const unitCost =
+      systemQty > 0n && systemValuePoisha > 0n
+        ? impliedUnitCostPoisha(systemQty, systemValuePoisha)
+        : fallbackUnitCostPoisha;
     return {
       systemQty,
       countedQty,
@@ -158,7 +161,7 @@ export function computeStockCountVariance(
   const shortageAbsQty = -varianceQty;
   let shortageAbsValue: bigint;
   let unitCost: bigint;
-  if (systemQty > 0n && shortageAbsQty === systemQty) {
+  if (systemQty > 0n && systemValuePoisha > 0n && shortageAbsQty === systemQty) {
     shortageAbsValue = systemValuePoisha;
     unitCost = impliedUnitCostPoisha(shortageAbsQty, shortageAbsValue);
   } else if (systemQty > 0n && systemValuePoisha > 0n) {
@@ -285,8 +288,7 @@ export async function listStockCountSessions(
        JOIN warehouses w ON w.company_id = scs.company_id AND w.id = scs.warehouse_id
        JOIN accounts a ON a.company_id = scs.company_id AND a.id = scs.variance_account_id
       WHERE scs.company_id = $1
-      ORDER BY scs.count_date DESC, scs.created_at DESC
-      LIMIT 100`,
+      ORDER BY scs.count_date DESC, scs.created_at DESC`,
     [companyId],
   );
 
@@ -383,19 +385,82 @@ async function resolveDefaultVarianceAccount(client: PoolClient, companyId: stri
   }
   const fallback = await client.query<{ id: string }>(
     `SELECT id FROM accounts
-      WHERE company_id = $1 AND is_active = true AND code IN ('5100', '5110', '6900')
-      ORDER BY code ASC LIMIT 1`,
+      WHERE company_id = $1 AND is_active = true AND code IN ('5215', '5100', '5110', '6900')
+      ORDER BY CASE code WHEN '5215' THEN 1 WHEN '5100' THEN 2 WHEN '5110' THEN 3 ELSE 4 END, code ASC
+      LIMIT 1`,
     [companyId],
   );
   if (fallback.rows[0]) return fallback.rows[0].id;
   const anyExpense = await client.query<{ id: string }>(
     `SELECT id FROM accounts
-      WHERE company_id = $1 AND is_active = true AND account_type = 'EXPENSE' AND is_group = false
+      WHERE company_id = $1 AND is_active = true AND account_type = 'EXPENSE' AND code <> '5000'
       ORDER BY code ASC LIMIT 1`,
     [companyId],
   );
   if (anyExpense.rows[0]) return anyExpense.rows[0].id;
   throw new AppError(400, 'VARIANCE_ACCOUNT_REQUIRED', 'Please choose an inventory variance/offset account.');
+}
+
+async function allocateStockCountNumber(
+  client: PoolClient,
+  companyId: string,
+  countDate: string,
+): Promise<string> {
+  const yearStr = countDate.slice(0, 4);
+  const yearPrefix = `CNT-${yearStr}-`;
+  const fyRes = await client.query<{ id: string }>(
+    `SELECT id FROM fiscal_years
+      WHERE company_id = $1
+      ORDER BY (start_date <= $2::date AND end_date >= $2::date) DESC, start_date DESC
+      LIMIT 1`,
+    [companyId, countDate],
+  );
+  if (fyRes.rows[0]) {
+    const fyId = fyRes.rows[0].id;
+    await client.query('SAVEPOINT sp_stock_count_seq');
+    try {
+      await client.query(
+        `INSERT INTO number_sequences (company_id, fiscal_year_id, doc_type, prefix, pad, next_value)
+         VALUES ($1, $2, 'STOCK_COUNT', $3, 4, 1)
+         ON CONFLICT DO NOTHING`,
+        [companyId, fyId, yearPrefix],
+      );
+      const seqRes = await client.query<{ id: string; next_value: string }>(
+        `SELECT id, next_value::text AS next_value
+           FROM number_sequences
+          WHERE company_id = $1 AND fiscal_year_id = $2 AND doc_type = 'STOCK_COUNT'
+          FOR UPDATE`,
+        [companyId, fyId],
+      );
+      if (seqRes.rows[0]) {
+        const value = BigInt(seqRes.rows[0].next_value);
+        await client.query(
+          `UPDATE number_sequences SET next_value = $3, version = version + 1 WHERE company_id = $1 AND id = $2`,
+          [companyId, seqRes.rows[0].id, (value + 1n).toString()],
+        );
+        await client.query('RELEASE SAVEPOINT sp_stock_count_seq');
+        return `${yearPrefix}${value.toString().padStart(4, '0')}`;
+      }
+      await client.query('RELEASE SAVEPOINT sp_stock_count_seq');
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT sp_stock_count_seq');
+      const pgCode = (error as { code?: string })?.code;
+      if (pgCode !== '23514') {
+        throw error;
+      }
+    }
+  }
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    `stock_count_seq:${companyId}:${yearStr}`,
+  ]);
+  const maxRes = await client.query<{ max_seq: string }>(
+    `SELECT COALESCE(MAX(NULLIF(regexp_replace(count_number, '^.*-([0-9]+)$', '\\1'), '')::bigint), 0)::text AS max_seq
+       FROM stock_count_sessions
+      WHERE company_id = $1 AND count_number LIKE $2`,
+    [companyId, `${yearPrefix}%`],
+  );
+  const seq = BigInt(maxRes.rows[0]?.max_seq ?? '0') + 1n;
+  return `${yearPrefix}${seq.toString().padStart(4, '0')}`;
 }
 
 export async function createStockCountSession(
@@ -405,26 +470,54 @@ export async function createStockCountSession(
   if (!isValidIsoDate(input.countDate)) {
     throw new AppError(400, 'INVALID_DATE', 'Use a valid stock count date in YYYY-MM-DD format.');
   }
+  if (!input.idempotencyKey || !input.idempotencyKey.trim() || input.idempotencyKey.length > 200) {
+    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header (at most 200 characters) is required.');
+  }
+  const normalizedIdempotencyKey = input.idempotencyKey.trim().slice(0, 200);
   if (!input.lines || input.lines.length === 0) {
     throw new AppError(400, 'STOCK_COUNT_LINES_REQUIRED', 'Include at least one item in the physical stock count.');
   }
 
   const seenItems = new Set<string>();
-  for (const line of input.lines) {
-    if (seenItems.has(line.itemId)) {
+  const parsedLines: Array<{
+    idx: number;
+    itemId: string;
+    countedQty: bigint;
+    fallbackCost: bigint;
+  }> = [];
+  for (let idx = 0; idx < input.lines.length; idx++) {
+    const rawLine = input.lines[idx]!;
+    if (seenItems.has(rawLine.itemId)) {
       throw new AppError(400, 'STOCK_COUNT_DUPLICATE_ITEM', 'Each item may only appear once in a single count session.');
     }
-    seenItems.add(line.itemId);
+    seenItems.add(rawLine.itemId);
+    const countedQty = parseQuantity(rawLine.countedQty);
+    if (countedQty === null || countedQty < 0n) {
+      throw new AppError(400, 'STOCK_COUNT_QTY_INVALID', `Line ${idx + 1} counted quantity must be non-negative.`);
+    }
+    let fallbackCost = 0n;
+    if (rawLine.unitCostBdt !== undefined && rawLine.unitCostBdt !== null && rawLine.unitCostBdt.trim() !== '') {
+      const parsedCost = parseBdtToPoisha(rawLine.unitCostBdt.trim());
+      if (parsedCost === null || parsedCost < 0n) {
+        throw new AppError(
+          400,
+          'STOCK_COUNT_UNIT_COST_INVALID',
+          `Line ${idx + 1} unit cost must be a valid non-negative BDT amount with up to 2 decimal places.`,
+        );
+      }
+      fallbackCost = parsedCost;
+    }
+    parsedLines.push({ idx, itemId: rawLine.itemId, countedQty, fallbackCost });
   }
 
   return withTransaction(pool, async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-      `stock_count:${input.companyId}:${input.idempotencyKey}`,
+      `stock_count:${input.companyId}:${normalizedIdempotencyKey}`,
     ]);
 
     const existing = await client.query<{ id: string }>(
       `SELECT id FROM stock_count_sessions WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
-      [input.companyId, input.idempotencyKey],
+      [input.companyId, normalizedIdempotencyKey],
     );
     if (existing.rows[0]) {
       const all = await listStockCountSessions(client, input.companyId);
@@ -443,18 +536,71 @@ export async function createStockCountSession(
 
     const varianceAccountId = await resolveDefaultVarianceAccount(client, input.companyId, input.varianceAccountId);
 
-    const countRes = await client.query<{ total: string }>(
-      `SELECT count(*)::text AS total FROM stock_count_sessions WHERE company_id = $1`,
-      [input.companyId],
-    );
-    const seq = Number(countRes.rows[0]?.total ?? 0) + 1;
-    const countNumber = `CNT-${input.countDate.slice(0, 4)}-${String(seq).padStart(4, '0')}`;
+    const countNumber = await allocateStockCountNumber(client, input.companyId, input.countDate);
     const sessionId = randomUUID();
     const commandId = randomUUID();
 
     let totalSurplusPoisha = 0n;
     let totalShortagePoisha = 0n;
     let movementSeq = 0;
+
+    // Validate all items first and lock stock_balances in deterministic sorted itemId order to avoid deadlocks.
+    const sortedItemIds = [...seenItems].sort();
+    const itemsById = new Map<
+      string,
+      {
+        id: string;
+        sku: string;
+        name_en: string;
+        unit: string;
+        is_stock_item: boolean;
+        status: string;
+        inventory_account_id: string;
+      }
+    >();
+    for (const itemId of sortedItemIds) {
+      const itemRes = await client.query<{
+        id: string;
+        sku: string;
+        name_en: string;
+        unit: string;
+        is_stock_item: boolean;
+        status: string;
+        inventory_account_id: string | null;
+      }>(
+        `SELECT id, sku, name_en, unit, is_stock_item, status, inventory_account_id
+           FROM items WHERE company_id = $1 AND id = $2 FOR SHARE`,
+        [input.companyId, itemId],
+      );
+      const item = itemRes.rows[0];
+      if (!item || !item.is_stock_item || item.status !== 'ACTIVE' || !item.inventory_account_id) {
+        throw new AppError(400, 'STOCK_COUNT_ITEM_INVALID', 'All counted items must be active stock items with an inventory account.');
+      }
+      itemsById.set(item.id, {
+        ...item,
+        inventory_account_id: item.inventory_account_id,
+      });
+    }
+
+    const lockedBalances = new Map<string, { quantity: bigint; valuePoisha: bigint }>();
+    for (const itemId of sortedItemIds) {
+      await client.query(
+        `INSERT INTO stock_balances (company_id, item_id, warehouse_id, quantity, value_poisha)
+         VALUES ($1,$2,$3,0,0) ON CONFLICT DO NOTHING`,
+        [input.companyId, itemId, warehouse.id],
+      );
+      const balRes = await client.query<{ quantity: string; value_poisha: string }>(
+        `SELECT quantity::text AS quantity, value_poisha::text AS value_poisha
+           FROM stock_balances
+          WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3
+          FOR UPDATE`,
+        [input.companyId, itemId, warehouse.id],
+      );
+      lockedBalances.set(itemId, {
+        quantity: parseStoredQuantity(balRes.rows[0]?.quantity ?? '0'),
+        valuePoisha: BigInt(balRes.rows[0]?.value_poisha ?? '0'),
+      });
+    }
 
     // Insert session header first so foreign keys from stock_count_lines succeed
     await client.query(
@@ -472,62 +618,23 @@ export async function createStockCountSession(
         varianceAccountId,
         input.notes?.trim() || null,
         commandId,
-        input.idempotencyKey,
+        normalizedIdempotencyKey,
         input.actorUserId,
       ],
     );
 
-    for (let idx = 0; idx < input.lines.length; idx++) {
-      const rawLine = input.lines[idx]!;
-      const countedQty = parseQuantity(rawLine.countedQty);
-      if (countedQty === null || countedQty < 0n) {
-        throw new AppError(400, 'STOCK_COUNT_QTY_INVALID', `Line ${idx + 1} counted quantity must be non-negative.`);
-      }
-      const fallbackCost = rawLine.unitCostBdt?.trim()
-        ? (parseBdtToPoisha(rawLine.unitCostBdt) ?? 0n)
-        : 0n;
-
-      const itemRes = await client.query<{
-        id: string;
-        sku: string;
-        name_en: string;
-        unit: string;
-        is_stock_item: boolean;
-        status: string;
-        inventory_account_id: string | null;
-        purchase_price_poisha: string | null;
-      }>(
-        `SELECT id, sku, name_en, unit, is_stock_item, status, inventory_account_id,
-                purchase_price_poisha::text AS purchase_price_poisha
-           FROM items WHERE company_id = $1 AND id = $2 FOR SHARE`,
-        [input.companyId, rawLine.itemId],
-      );
-      const item = itemRes.rows[0];
-      if (!item || !item.is_stock_item || !item.inventory_account_id) {
-        throw new AppError(400, 'STOCK_COUNT_ITEM_INVALID', 'All counted items must be active stock items with an inventory account.');
-      }
-
-      await client.query(
-        `INSERT INTO stock_balances (company_id, item_id, warehouse_id, quantity, value_poisha)
-         VALUES ($1,$2,$3,0,0) ON CONFLICT DO NOTHING`,
-        [input.companyId, item.id, warehouse.id],
-      );
-      const balRes = await client.query<{ quantity: string; value_poisha: string }>(
-        `SELECT quantity::text AS quantity, value_poisha::text AS value_poisha
-           FROM stock_balances
-          WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3
-          FOR UPDATE`,
-        [input.companyId, item.id, warehouse.id],
-      );
-      const systemQty = parseStoredQuantity(balRes.rows[0]?.quantity ?? '0');
-      const systemValue = BigInt(balRes.rows[0]?.value_poisha ?? '0');
-      const defaultItemCost = item.purchase_price_poisha ? BigInt(item.purchase_price_poisha) : 0n;
+    for (const line of parsedLines) {
+      const { idx, countedQty, fallbackCost } = line;
+      const item = itemsById.get(line.itemId)!;
+      const lockedBal = lockedBalances.get(item.id)!;
+      const systemQty = lockedBal.quantity;
+      const systemValue = lockedBal.valuePoisha;
 
       const calc = computeStockCountVariance(
         systemQty,
         systemValue,
         countedQty,
-        fallbackCost > 0n ? fallbackCost : defaultItemCost,
+        fallbackCost,
       );
 
       let movementId: string | null = null;
@@ -596,6 +703,9 @@ export async function createStockCountSession(
           journalId = journal.id;
         }
 
+        const lineSuffix = `:line:${idx + 1}`;
+        const movementIdempotencyKey = `${normalizedIdempotencyKey.slice(0, 200 - lineSuffix.length)}${lineSuffix}`;
+
         await client.query(
           `INSERT INTO stock_movements (
              id, company_id, command_id, movement_no, idempotency_key, movement_type, movement_date,
@@ -610,7 +720,7 @@ export async function createStockCountSession(
             input.companyId,
             commandId,
             movementSeq,
-            `${input.idempotencyKey}:line:${idx + 1}`,
+            movementIdempotencyKey,
             calc.movementDirection,
             input.countDate,
             item.id,

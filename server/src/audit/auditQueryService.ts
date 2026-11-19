@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { escapeCsvCell } from '../company/csv.ts';
+import { isValidIsoDate } from '../company/dates.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -71,6 +72,9 @@ const COMPANY_SCOPE = `
     OR (
       ae.company_id IS NULL
       AND ae.organisation_id = (SELECT organisation_id FROM companies WHERE id = $1)
+      AND (ae.entity_type <> 'company' OR ae.entity_id = $1::text)
+      AND (ae.after_json->>'companyId' IS NULL OR ae.after_json->>'companyId' = $1::text)
+      AND (ae.before_json->>'companyId' IS NULL OR ae.before_json->>'companyId' = $1::text)
       AND EXISTS (
         SELECT 1
           FROM company_memberships cm
@@ -78,11 +82,16 @@ const COMPANY_SCOPE = `
          WHERE cm.company_id = $1
            AND cm.status = 'ACTIVE'
            AND m.status = 'ACTIVE'
+           AND m.organisation_id = ae.organisation_id
            AND m.user_id = ae.actor_user_id
       )
     )
   )
 `;
+
+function escapeIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 function buildFilter(input: AuditQueryInput): { where: string[]; values: unknown[] } {
   const values: unknown[] = [];
@@ -91,17 +100,28 @@ function buildFilter(input: AuditQueryInput): { where: string[]; values: unknown
     values.push(value);
     where.push(sql.replace('?', `$${values.length + 1}`));
   };
-  if (input.from) add('ae.created_at >= ?::date', input.from);
-  if (input.to) add("ae.created_at < (?::date + interval '1 day')", input.to);
+  if (input.from) {
+    if (!isValidIsoDate(input.from)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid "from" date; expected YYYY-MM-DD.');
+    }
+    add("ae.created_at >= (?::timestamp AT TIME ZONE 'Asia/Dhaka')", input.from);
+  }
+  if (input.to) {
+    if (!isValidIsoDate(input.to)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid "to" date; expected YYYY-MM-DD.');
+    }
+    add("ae.created_at < ((?::date + interval '1 day')::timestamp AT TIME ZONE 'Asia/Dhaka')", input.to);
+  }
   if (input.action) add('ae.action = ?', input.action);
   if (input.entityType) add('ae.entity_type = ?', input.entityType);
   if (input.entityId) add('ae.entity_id = ?', input.entityId);
   if (input.actorUserId) add('ae.actor_user_id = ?', input.actorUserId);
   if (input.q) {
-    values.push(`%${input.q.trim()}%`);
+    const escaped = escapeIlikePattern(input.q.trim());
+    values.push(`%${escaped}%`);
     const placeholder = `$${values.length + 1}`;
     where.push(
-      `(ae.action ILIKE ${placeholder} OR ae.entity_type ILIKE ${placeholder} OR ae.entity_id ILIKE ${placeholder} OR ae.reason ILIKE ${placeholder})`,
+      `(ae.action ILIKE ${placeholder} ESCAPE '\\' OR ae.entity_type ILIKE ${placeholder} ESCAPE '\\' OR COALESCE(ae.entity_id, '') ILIKE ${placeholder} ESCAPE '\\' OR COALESCE(ae.reason, '') ILIKE ${placeholder} ESCAPE '\\')`,
     );
   }
   return { where, values };
@@ -252,9 +272,15 @@ export async function exportAuditEventsCsv(
     userAgent: audit.userAgent,
     requestId: audit.requestId,
   });
+  const dhakaTodayIso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
   return {
     csv: `\uFEFF${lines.join('\r\n')}\r\n`,
-    filename: `audit-log-${companyId}-${new Date().toISOString().slice(0, 10)}.csv`,
+    filename: `audit-log-${companyId}-${dhakaTodayIso}.csv`,
     rowCount: rows.rows.length,
   };
 }

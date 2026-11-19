@@ -4,13 +4,23 @@ import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
+import { isValidIsoDate } from '../company/dates.ts';
 import { exportAuditEventsCsv, listAuditEvents } from '../audit/auditQueryService.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 
+const isoDateQueryParam = z
+  .string()
+  .trim()
+  .min(10)
+  .max(10)
+  .refine((val) => isValidIsoDate(val), {
+    message: 'Must be a valid calendar date in YYYY-MM-DD format.',
+  });
+
 const auditQuerySchema = z.object({
-  from: z.string().min(10).max(10).optional(),
-  to: z.string().min(10).max(10).optional(),
+  from: isoDateQueryParam.optional(),
+  to: isoDateQueryParam.optional(),
   action: z.string().trim().max(100).optional(),
   entityType: z.string().trim().max(100).optional(),
   entityId: z.string().trim().max(200).optional(),

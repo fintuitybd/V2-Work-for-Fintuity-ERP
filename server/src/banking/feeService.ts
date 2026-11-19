@@ -116,12 +116,27 @@ export async function listBankFeeRules(
   return result.rows.map(mapFeeRule);
 }
 
+function parseFeeFixedPoisha(fixedPoisha?: string, fixedBdt?: string): bigint | null {
+  if (typeof fixedBdt === 'string' && fixedBdt.trim() !== '') {
+    return parseBdtToPoisha(fixedBdt);
+  }
+  if (typeof fixedPoisha !== 'string') return null;
+  const text = fixedPoisha.trim();
+  if (!text) return null;
+  if (text.includes('.')) {
+    return parseBdtToPoisha(text);
+  }
+  if (!/^(?:0|[1-9][0-9]{0,17})$/.test(text)) return null;
+  return BigInt(text);
+}
+
 export async function createBankFeeRule(
   pool: Pool,
   input: BankingAuditContext & {
     bankAccountId: string;
     rateBps: number;
     fixedPoisha: string;
+    fixedBdt?: string;
     feeAccountId: string;
     policyReference: string;
     effectiveFrom: string;
@@ -131,9 +146,9 @@ export async function createBankFeeRule(
   if (!Number.isInteger(input.rateBps) || input.rateBps < 0 || input.rateBps > 10_000) {
     throw new AppError(400, 'BANK_FEE_RATE_INVALID', 'The fee rate must be between 0 and 100.00%.');
   }
-  const fixedPoisha = parseBdtToPoisha(input.fixedPoisha);
+  const fixedPoisha = parseFeeFixedPoisha(input.fixedPoisha, input.fixedBdt);
   if (fixedPoisha === null || fixedPoisha < 0n) {
-    throw new AppError(400, 'INVALID_AMOUNT', 'The fixed fee must be a non-negative BDT amount with up to 2 decimals.');
+    throw new AppError(400, 'INVALID_AMOUNT', 'The fixed fee must be a non-negative poisha integer or BDT amount with up to 2 decimals.');
   }
   if (input.rateBps === 0 && fixedPoisha === 0n) {
     throw new AppError(400, 'BANK_FEE_RULE_ZERO', 'A fee rule must have a percentage rate, a fixed fee, or both.');
@@ -161,6 +176,9 @@ export async function createBankFeeRule(
   }
 
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `bank-fee-rule:${input.companyId}:${input.bankAccountId}`,
+    ]);
     const bank = await loadBankAccount(client, input.companyId, input.bankAccountId);
     const feeAccount = await client.query<{
       id: string;
@@ -191,7 +209,8 @@ export async function createBankFeeRule(
         WHERE company_id = $1 AND bank_account_id = $2 AND status = 'ACTIVE'
           AND effective_from <= COALESCE($4::date, 'infinity'::date)
           AND COALESCE(effective_to, 'infinity'::date) >= $3::date
-        LIMIT 1`,
+        LIMIT 1
+        FOR UPDATE`,
       [input.companyId, input.bankAccountId, input.effectiveFrom, input.effectiveTo ?? null],
     );
     if (overlap.rowCount && overlap.rowCount > 0) {
@@ -264,12 +283,16 @@ export async function setBankFeeRuleStatus(
     if (!row) throw new AppError(404, 'BANK_FEE_RULE_NOT_FOUND', 'Fee rule not found.');
     if (row.status === input.status) return mapFeeRule(row);
     if (input.status === 'ACTIVE') {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `bank-fee-rule:${input.companyId}:${row.bank_account_id}`,
+      ]);
       const overlap = await client.query(
         `SELECT 1 FROM bank_fee_rules
           WHERE company_id = $1 AND bank_account_id = $2 AND status = 'ACTIVE' AND id <> $3
             AND effective_from <= COALESCE($5::date, 'infinity'::date)
             AND COALESCE(effective_to, 'infinity'::date) >= $4::date
-          LIMIT 1`,
+          LIMIT 1
+          FOR UPDATE`,
         [
           input.companyId,
           row.bank_account_id,
@@ -612,14 +635,14 @@ export async function postBankFee(
       lines: [
         {
           accountId: feeAccountId,
-          debit: amount.toString(),
+          debit: formatPoishaAsBdt(amount),
           credit: '0',
           memo: overrideReason ?? rule?.policy_reference ?? 'Bank/MFS fee',
         },
         {
           accountId: bank.gl_account_id,
           debit: '0',
-          credit: amount.toString(),
+          credit: formatPoishaAsBdt(amount),
           memo: `Fee deducted from ${bank.name}`,
         },
       ],

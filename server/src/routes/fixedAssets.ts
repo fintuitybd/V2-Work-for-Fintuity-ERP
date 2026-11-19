@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
@@ -9,6 +10,22 @@ import {
   listFixedAssets,
   runFixedAssetDepreciation,
 } from '../ledger/fixedAssetService.ts';
+
+function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
+  if (!auth.user.emailVerifiedAt) {
+    throw new AppError(
+      403,
+      'EMAIL_VERIFICATION_REQUIRED',
+      'Verify your email address before modifying fixed assets or posting depreciation.',
+    );
+  }
+}
+
+function optionalIdempotencyKey(header: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(header) ? header[0] : header;
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const assetParams = z.object({ companyId: z.string().uuid(), assetId: z.string().uuid() });
@@ -29,7 +46,7 @@ const createAssetSchema = z.object({
   originalCostBdt: z.string().min(1).max(30),
   salvageValueBdt: z.string().max(30).optional(),
   usefulLifeMonths: z.number().int().min(1).max(1200),
-  depreciationMethod: z.enum(['STRAIGHT_LINE', 'REDUCING_BALANCE']),
+  depreciationMethod: z.enum(['STRAIGHT_LINE', 'REDUCING_BALANCE', 'WRITTEN_DOWN_VALUE']),
   depreciationRateBps: z.number().int().min(0).max(10000),
   taxWdvRateBps: z.number().int().min(0).max(10000).optional(),
   branchId: z.string().uuid().optional().nullable(),
@@ -67,6 +84,7 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
     async (request, reply) => {
       const auth = getAuth(request);
+      requireVerifiedEmail(auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(createAssetSchema, request.body);
       const created = await createFixedAsset(app.db, {
@@ -88,8 +106,10 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
       const auth = getAuth(request);
+      requireVerifiedEmail(auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(depreciationRunSchema, request.body);
+      const idempotencyKey = optionalIdempotencyKey(request.headers['idempotency-key']);
       return runFixedAssetDepreciation(app.db, {
         organisationId: auth.company!.organisationId,
         companyId,
@@ -98,6 +118,7 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
         ip: request.ip,
         userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
         ...body,
       });
     },
@@ -108,8 +129,10 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
       const auth = getAuth(request);
+      requireVerifiedEmail(auth);
       const { companyId, assetId } = parseInput(assetParams, request.params);
       const body = parseInput(disposeAssetSchema, request.body);
+      const idempotencyKey = optionalIdempotencyKey(request.headers['idempotency-key']);
       return disposeFixedAsset(app.db, {
         organisationId: auth.company!.organisationId,
         companyId,
@@ -119,6 +142,7 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
         ip: request.ip,
         userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
         ...body,
       });
     },

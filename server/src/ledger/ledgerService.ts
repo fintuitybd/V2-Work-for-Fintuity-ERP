@@ -11,6 +11,7 @@ type Queryable = Pick<Pool | PoolClient, 'query'>;
 
 const MAX_JOURNAL_LINES = 2_000;
 const MAX_POSTING_POISHA = 9_000_000_000_000_000_000n;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface LedgerAuditContext {
   organisationId: string;
@@ -28,6 +29,7 @@ export interface JournalLineInput {
   partyReference?: string | null;
   partyName?: string | null;
   costCenter?: string | null;
+  costCenterId?: string | null;
   projectCode?: string | null;
   memo?: string | null;
 }
@@ -49,6 +51,7 @@ interface ValidatedJournalLine {
   partyReference: string | null;
   partyName: string | null;
   costCenter: string | null;
+  costCenterId: string | null;
   projectCode: string | null;
   memo: string | null;
 }
@@ -67,6 +70,7 @@ export interface JournalLineDto {
   partyReference: string | null;
   partyName: string | null;
   costCenter: string | null;
+  costCenterId: string | null;
   projectCode: string | null;
   memo: string | null;
 }
@@ -217,6 +221,7 @@ interface JournalLineRow {
   party_reference: string | null;
   party_name: string | null;
   cost_center: string | null;
+  cost_center_id: string | null;
   project_code: string | null;
   memo: string | null;
 }
@@ -328,6 +333,7 @@ function mapLine(row: JournalLineRow): JournalLineDto {
     partyReference: row.party_reference,
     partyName: row.party_name,
     costCenter: row.cost_center,
+    costCenterId: row.cost_center_id,
     projectCode: row.project_code,
     memo: row.memo,
   };
@@ -338,7 +344,7 @@ async function loadJournalLines(database: Queryable, companyId: string, journalI
     `SELECT l.id, l.line_no, l.account_id, a.code AS account_code, a.name_en AS account_name_en,
             a.name_bn AS account_name_bn, l.debit_poisha::text AS debit_poisha,
             l.credit_poisha::text AS credit_poisha, l.party_reference, l.party_name,
-            l.cost_center, l.project_code, l.memo
+            l.cost_center, l.cost_center_id, l.project_code, l.memo
        FROM journal_lines l
        JOIN accounts a ON a.company_id = l.company_id AND a.id = l.account_id
       WHERE l.company_id = $1 AND l.journal_id = $2
@@ -662,6 +668,10 @@ function validateJournalInput(input: JournalInput): {
     }
     totalDebit += debit;
     totalCredit += credit;
+    const costCenterId = line.costCenterId ?? null;
+    if (costCenterId !== null && !UUID_PATTERN.test(costCenterId)) {
+      throw new AppError(400, 'JOURNAL_COST_CENTER_INVALID', `Line ${index + 1}: choose a valid cost centre.`);
+    }
     return {
       accountId: line.accountId,
       debit,
@@ -669,6 +679,7 @@ function validateJournalInput(input: JournalInput): {
       partyReference: cleanOptionalText(line.partyReference, 200, `Line ${index + 1} party reference`),
       partyName: cleanOptionalText(line.partyName, 200, `Line ${index + 1} party name`),
       costCenter: cleanOptionalText(line.costCenter, 120, `Line ${index + 1} cost centre`),
+      costCenterId,
       projectCode: cleanOptionalText(line.projectCode, 120, `Line ${index + 1} project code`),
       memo: cleanOptionalText(line.memo, 500, `Line ${index + 1} memo`),
     };
@@ -852,6 +863,34 @@ async function loadValidatedLines(
   return { lines, ...assertLinesPostable(lines) };
 }
 
+async function assertCostCentersBelong(
+  database: Queryable,
+  companyId: string,
+  lines: ReadonlyArray<{ costCenterId?: string | null }>,
+): Promise<void> {
+  const ids = [...new Set(lines.map((line) => line.costCenterId).filter((id): id is string => Boolean(id)))];
+  if (ids.length === 0) return;
+  for (const id of ids) {
+    if (!UUID_PATTERN.test(id)) {
+      throw new AppError(400, 'JOURNAL_COST_CENTER_INVALID', 'Choose a valid cost centre for every journal line.');
+    }
+  }
+  const result = await database.query<{ id: string }>(
+    `SELECT id FROM cost_centers WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+    [companyId, ids],
+  );
+  const found = new Set(result.rows.map((row) => row.id));
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length > 0) {
+    throw new AppError(
+      400,
+      'JOURNAL_COST_CENTER_INVALID',
+      'Every journal line cost centre must belong to this company.',
+      { costCenterIds: missing },
+    );
+  }
+}
+
 async function insertJournalLines(
   client: PoolClient,
   companyId: string,
@@ -863,16 +902,18 @@ async function insertJournalLines(
     partyReference?: string | null;
     partyName?: string | null;
     costCenter?: string | null;
+    costCenterId?: string | null;
     projectCode?: string | null;
     memo?: string | null;
   }>,
 ): Promise<void> {
+  await assertCostCentersBelong(client, companyId, lines);
   for (const [index, line] of lines.entries()) {
     await client.query(
       `INSERT INTO journal_lines (
          company_id, journal_id, line_no, account_id, party_reference, party_name,
-         cost_center, project_code, debit_poisha, credit_poisha, memo
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         cost_center, project_code, debit_poisha, credit_poisha, memo, cost_center_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
         companyId,
         journalId,
@@ -885,6 +926,7 @@ async function insertJournalLines(
         line.debit.toString(),
         line.credit.toString(),
         line.memo ?? null,
+        line.costCenterId ?? null,
       ],
     );
   }
@@ -972,6 +1014,18 @@ export async function postSystemJournalWithinTransaction(
     branchId: input.branchId ?? null,
     lines: input.lines,
   });
+  if (input.idempotencyKey) {
+    // Replay guard: a retried system posting must return the already-posted journal instead of
+    // inserting an orphan DRAFT row that later collides on the idempotency key.
+    const existing = await client.query<{ id: string; status: string }>(
+      `SELECT id, status FROM journals WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [input.companyId, input.idempotencyKey],
+    );
+    const prior = existing.rows[0];
+    if (prior && (prior.status === 'POSTED' || prior.status === 'REVERSED')) {
+      return await loadJournal(client, input.companyId, prior.id);
+    }
+  }
   const period = await resolveConfiguredPeriod(client, input.companyId, validated.date);
   await assertAccountsBelong(client, input.companyId, validated.lines);
   await assertBranchBelongs(client, input.companyId, validated.branchId);
@@ -1347,6 +1401,8 @@ export async function postJournalWithinTransaction(
     journalId: string;
     idempotencyKey?: string | null;
     enforceApproval?: boolean;
+    /** Public GL route only: restrict posting to MANUAL_JOURNAL so module drafts keep their own maker-checker. */
+    restrictToManualJournal?: boolean;
   },
 ): Promise<{ journal: JournalDetailDto; replayed: boolean }> {
   const existing = await client.query<{
@@ -1369,6 +1425,15 @@ export async function postJournalWithinTransaction(
   );
   const journal = existing.rows[0];
   if (!journal) throw new AppError(404, 'JOURNAL_NOT_FOUND', 'Journal not found.');
+
+  if (input.restrictToManualJournal === true && journal.source_module !== 'MANUAL_JOURNAL') {
+    throw new AppError(
+      409,
+      'JOURNAL_SOURCE_POSTING_RESTRICTED',
+      `A ${journal.source_module} journal cannot be posted from the General Ledger. Post it through its source module workflow so its maker-checker controls apply.`,
+      { sourceModule: journal.source_module },
+    );
+  }
 
   if (journal.status === 'POSTED' || journal.status === 'REVERSED') {
     if (journal.status === 'POSTED' && input.idempotencyKey && journal.idempotency_key === input.idempotencyKey) {
@@ -1485,7 +1550,9 @@ export async function postJournal(
     idempotencyKey?: string | null;
   },
 ): Promise<{ journal: JournalDetailDto; replayed: boolean }> {
-  return withTransaction(pool, (client) => postJournalWithinTransaction(client, { ...input, enforceApproval: true }));
+  return withTransaction(pool, (client) =>
+    postJournalWithinTransaction(client, { ...input, enforceApproval: true, restrictToManualJournal: true }),
+  );
 }
 
 export interface ReverseJournalInput extends LedgerAuditContext {
@@ -1495,9 +1562,19 @@ export interface ReverseJournalInput extends LedgerAuditContext {
   reason: string;
 }
 
+export interface ReverseJournalOptions {
+  /**
+   * When true (public GL reversal route), only MANUAL_JOURNAL / OPENING_BALANCE / IFRS_ADJUSTMENT
+   * journals may be reversed. Internal subledger services (sales, purchases, treasury, banking, PDC,
+   * inventory, ...) reverse their own journals with the default (false).
+   */
+  restrictToDirectModules?: boolean;
+}
+
 export async function reverseJournalWithinTransaction(
   client: PoolClient,
   input: ReverseJournalInput,
+  options: ReverseJournalOptions = {},
 ): Promise<{ original: JournalDetailDto; reversal: JournalDetailDto }> {
   if (!isValidIsoDate(input.date)) {
     throw new AppError(400, 'INVALID_DATE', 'Use a real reversal date in YYYY-MM-DD format.');
@@ -1553,7 +1630,7 @@ export async function reverseJournalWithinTransaction(
       throw new AppError(409, 'JOURNAL_NOT_POSTED', 'Only a posted journal can be reversed.');
     }
     const directReversibleModules = new Set(['MANUAL_JOURNAL', 'OPENING_BALANCE', 'IFRS_ADJUSTMENT']);
-    if (!directReversibleModules.has(original.source_module)) {
+    if (options.restrictToDirectModules === true && !directReversibleModules.has(original.source_module)) {
       throw new AppError(
         409,
         'SUBLEDGER_REVERSAL_RESTRICTED',
@@ -1570,12 +1647,13 @@ export async function reverseJournalWithinTransaction(
       party_reference: string | null;
       party_name: string | null;
       cost_center: string | null;
+      cost_center_id: string | null;
       project_code: string | null;
       debit_poisha: string;
       credit_poisha: string;
       memo: string | null;
     }>(
-      `SELECT account_id, party_reference, party_name, cost_center, project_code,
+      `SELECT account_id, party_reference, party_name, cost_center, cost_center_id, project_code,
               debit_poisha::text AS debit_poisha, credit_poisha::text AS credit_poisha, memo
          FROM journal_lines
         WHERE company_id = $1 AND journal_id = $2
@@ -1635,6 +1713,7 @@ export async function reverseJournalWithinTransaction(
         partyReference: line.party_reference,
         partyName: line.party_name,
         costCenter: line.cost_center,
+        costCenterId: line.cost_center_id,
         projectCode: line.project_code,
         memo: `Reversal of ${original.journal_number ?? input.journalId}`,
       })),
@@ -1707,7 +1786,9 @@ export async function reverseJournal(
   pool: Pool,
   input: ReverseJournalInput,
 ): Promise<{ original: JournalDetailDto; reversal: JournalDetailDto }> {
-  return withTransaction(pool, (client) => reverseJournalWithinTransaction(client, input));
+  return withTransaction(pool, (client) =>
+    reverseJournalWithinTransaction(client, input, { restrictToDirectModules: true }),
+  );
 }
 
 export interface JournalListFilters {
@@ -2149,75 +2230,75 @@ export async function verifyCompanyJournalHashChain(
   brokenAtJournalNumber: string | null;
 }> {
   const GENESIS = '0'.repeat(64);
-  try {
-    const result = await database.query<{
-      id: string;
-      journal_number: string | null;
-      posting_date: Date;
-      total_debit_poisha: string;
-      total_credit_poisha: string;
-      prev_hash: string | null;
-      entry_hash: string | null;
-    }>(
-      `SELECT id, journal_number, posting_date,
-              total_debit_poisha::text AS total_debit_poisha,
-              total_credit_poisha::text AS total_credit_poisha,
-              prev_hash, entry_hash
-         FROM journals
-        WHERE company_id = $1
-          AND status IN ('POSTED', 'REVERSED')
-        ORDER BY posted_at ASC NULLS LAST, journal_number ASC NULLS LAST, id ASC`,
-      [companyId],
-    );
+  // Totals are derived from journal_lines exactly as compute_journal_entry_hash() derives them
+  // (COALESCE(SUM(...), 0)::text), so the recomputed payload matches the trigger byte-for-byte.
+  const result = await database.query<{
+    id: string;
+    journal_number: string | null;
+    posting_date: Date;
+    total_debit_poisha: string;
+    total_credit_poisha: string;
+    prev_hash: string | null;
+    entry_hash: string | null;
+  }>(
+    `SELECT j.id, j.journal_number, j.posting_date,
+            COALESCE(SUM(jl.debit_poisha), 0)::text AS total_debit_poisha,
+            COALESCE(SUM(jl.credit_poisha), 0)::text AS total_credit_poisha,
+            j.prev_hash, j.entry_hash
+       FROM journals j
+       LEFT JOIN journal_lines jl ON jl.company_id = j.company_id AND jl.journal_id = j.id
+      WHERE j.company_id = $1
+        AND j.status IN ('POSTED', 'REVERSED')
+      GROUP BY j.id
+      ORDER BY j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC`,
+    [companyId],
+  );
 
-    const { createHash } = await import('node:crypto');
-    let expectedPrev = GENESIS;
-    let checked = 0;
+  const { createHash } = await import('node:crypto');
+  let expectedPrev = GENESIS;
+  let checked = 0;
 
-    for (const row of result.rows) {
-      if (!row.entry_hash) continue;
-      checked += 1;
-      const payload = [
-        companyId,
-        row.id,
-        row.journal_number ?? '',
-        formatDatabaseDate(row.posting_date),
-        row.total_debit_poisha,
-        row.total_credit_poisha,
-        expectedPrev,
-      ].join('|');
-      const expectedEntryHash = createHash('sha256').update(payload).digest('hex');
-
-      if (row.prev_hash !== expectedPrev || row.entry_hash !== expectedEntryHash) {
-        return {
-          valid: false,
-          checkedCount: checked,
-          headHash: row.entry_hash,
-          brokenAtJournalId: row.id,
-          brokenAtJournalNumber: row.journal_number,
-        };
-      }
-      expectedPrev = row.entry_hash;
-    }
-
-    return {
-      valid: true,
-      checkedCount: checked,
-      headHash: expectedPrev,
-      brokenAtJournalId: null,
-      brokenAtJournalNumber: null,
-    };
-  } catch (error) {
-    if ((error as { code?: string }).code === '42703') {
+  for (const row of result.rows) {
+    if (!row.entry_hash) {
+      // A posted/reversed journal without a hash is a gap in the chain; never skip past it.
       return {
-        valid: true,
-        checkedCount: 0,
-        headHash: GENESIS,
-        brokenAtJournalId: null,
-        brokenAtJournalNumber: null,
+        valid: false,
+        checkedCount: checked,
+        headHash: expectedPrev,
+        brokenAtJournalId: row.id,
+        brokenAtJournalNumber: row.journal_number,
       };
     }
-    throw error;
+    checked += 1;
+    const payload = [
+      companyId,
+      row.id,
+      row.journal_number ?? '',
+      formatDatabaseDate(row.posting_date),
+      row.total_debit_poisha,
+      row.total_credit_poisha,
+      expectedPrev,
+    ].join('|');
+    const expectedEntryHash = createHash('sha256').update(payload, 'utf8').digest('hex');
+
+    if (row.prev_hash !== expectedPrev || row.entry_hash !== expectedEntryHash) {
+      return {
+        valid: false,
+        checkedCount: checked,
+        headHash: row.entry_hash,
+        brokenAtJournalId: row.id,
+        brokenAtJournalNumber: row.journal_number,
+      };
+    }
+    expectedPrev = row.entry_hash;
   }
+
+  return {
+    valid: true,
+    checkedCount: checked,
+    headHash: expectedPrev,
+    brokenAtJournalId: null,
+    brokenAtJournalNumber: null,
+  };
 }
 

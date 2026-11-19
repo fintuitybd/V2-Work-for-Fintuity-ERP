@@ -15,6 +15,14 @@ import type { PurchaseAuditContext } from '../purchases/purchaseService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
+function isVdsMushak66EconomicCode(code: string | null | undefined): boolean {
+  if (!code) return false;
+  const normalized = code.trim().replace(/\s+/g, '');
+  if (/(^|[/-])1133([/-]|$)/.test(normalized)) return true;
+  if (/(^|[/-])1141([/-]|$)/.test(normalized) && /(^|[/-])0311$/.test(normalized)) return true;
+  return false;
+}
+
 export type TreasuryTaxType = 'VDS' | 'TDS' | 'REVERSE_CHARGE';
 export type TreasuryLiabilityStatus = 'PENDING' | 'DEPOSITED' | 'REVERSED';
 export type TreasuryCertificateType = 'VDS' | 'TDS';
@@ -712,49 +720,67 @@ export async function postTreasuryChallan(
         );
       }
       if (item.liability.tax_type === 'VDS' || item.liability.tax_type === 'TDS') {
-        const certificateId = randomUUID();
-        const isMushak66 =
-          item.liability.tax_type === 'VDS' &&
-          (item.economicCode === '1/1141/0010/0311' || item.economicCode?.includes('1141'));
-        const certificateNumber = isMushak66
-          ? await allocateDocumentSequenceNumber(
-              client,
-              input.companyId,
-              period.fiscal_year_id,
-              period.fiscal_start,
-              'MUSHAK_6_6',
-              '6.6',
-            )
-          : await allocateTreasuryNumber(
-              client,
-              input.companyId,
-              period.fiscal_year_id,
-              period.fiscal_start,
-              'TREASURY_CERTIFICATE',
-            );
-        await client.query(
-          `INSERT INTO treasury_certificates (
-             id, company_id, certificate_type, certificate_number, direction, party_id,
-             original_document_id, payment_id, liability_id, challan_id, certificate_date,
-             base_poisha, tax_poisha, status, evidence_reference, created_by
-           ) VALUES ($1,$2,$3,$4,'ISSUED',$5,$6,$7,$8,$9,$10,$11,$12,'DRAFT',$13,$14)`,
-          [
-            certificateId,
-            input.companyId,
-            item.liability.tax_type,
-            certificateNumber,
-            item.liability.party_id,
-            item.liability.bill_id,
-            item.liability.payment_id,
-            item.liability.id,
-            challanId,
-            input.deposit.depositDate,
-            item.liability.base_poisha,
-            item.liability.amount_poisha,
-            evidenceReference,
-            input.actorUserId,
-          ],
+        const existingDraft = await client.query<{ id: string; challan_id: string | null }>(
+          `SELECT id, challan_id FROM treasury_certificates
+            WHERE company_id = $1 AND liability_id = $2 AND status = 'DRAFT'
+            FOR UPDATE`,
+          [input.companyId, item.liability.id],
         );
+        const existingCert = existingDraft.rows[0];
+        if (existingCert) {
+          if (existingCert.challan_id === null) {
+            await client.query(
+              `UPDATE treasury_certificates
+                  SET challan_id = $3,
+                      evidence_reference = COALESCE(evidence_reference, $4)
+                WHERE company_id = $1 AND id = $2 AND status = 'DRAFT' AND challan_id IS NULL`,
+              [input.companyId, existingCert.id, challanId, evidenceReference],
+            );
+          }
+        } else {
+          const certificateId = randomUUID();
+          const isMushak66 =
+            item.liability.tax_type === 'VDS' && isVdsMushak66EconomicCode(item.economicCode);
+          const certificateNumber = isMushak66
+            ? await allocateDocumentSequenceNumber(
+                client,
+                input.companyId,
+                period.fiscal_year_id,
+                period.fiscal_start,
+                'MUSHAK_6_6',
+                '6.6',
+              )
+            : await allocateTreasuryNumber(
+                client,
+                input.companyId,
+                period.fiscal_year_id,
+                period.fiscal_start,
+                'TREASURY_CERTIFICATE',
+              );
+          await client.query(
+            `INSERT INTO treasury_certificates (
+               id, company_id, certificate_type, certificate_number, direction, party_id,
+               original_document_id, payment_id, liability_id, challan_id, certificate_date,
+               base_poisha, tax_poisha, status, evidence_reference, created_by
+             ) VALUES ($1,$2,$3,$4,'ISSUED',$5,$6,$7,$8,$9,$10,$11,$12,'DRAFT',$13,$14)`,
+            [
+              certificateId,
+              input.companyId,
+              item.liability.tax_type,
+              certificateNumber,
+              item.liability.party_id,
+              item.liability.bill_id,
+              item.liability.payment_id,
+              item.liability.id,
+              challanId,
+              input.deposit.depositDate,
+              item.liability.base_poisha,
+              item.liability.amount_poisha,
+              evidenceReference,
+              input.actorUserId,
+            ],
+          );
+        }
       }
     }
 
@@ -894,11 +920,12 @@ export async function reverseTreasuryChallan(
         'No deposited liabilities were linked to this challan; reversal was rolled back.',
       );
     }
+    const certCancelReason = `Deposit reversed: ${reason}`.slice(0, 500);
     await client.query(
       `UPDATE treasury_certificates
           SET status = 'CANCELLED', cancellation_reason = $3, cancelled_at = now(), cancelled_by = $4
         WHERE company_id = $1 AND challan_id = $2 AND status = 'DRAFT'`,
-      [input.companyId, input.challanId, `Deposit reversed: ${reason}`, input.actorUserId],
+      [input.companyId, input.challanId, certCancelReason, input.actorUserId],
     );
     await writeAuditEvent(client, {
       ...auditBase(input, input.companyId),
@@ -1435,11 +1462,12 @@ export async function reissueTreasuryCertificate(
       );
     }
     if (certificate.status === 'DRAFT') {
+      const reissueCancelReason = `Reissued: ${reason}`.slice(0, 500);
       const cancelled = await client.query(
         `UPDATE treasury_certificates
             SET status = 'CANCELLED', cancellation_reason = $3, cancelled_at = now(), cancelled_by = $4
           WHERE company_id = $1 AND id = $2 AND status = 'DRAFT'`,
-        [input.companyId, certificate.id, `Reissued: ${reason}`, input.actorUserId],
+        [input.companyId, certificate.id, reissueCancelReason, input.actorUserId],
       );
       if (cancelled.rowCount !== 1) {
         throw new AppError(
@@ -1454,8 +1482,8 @@ export async function reissueTreasuryCertificate(
         entityType: 'treasury_certificate',
         entityId: certificate.id,
         before: { status: 'DRAFT', certificateNumber: certificate.certificate_number },
-        after: { status: 'CANCELLED', reason: `Reissued: ${reason}` },
-        reason: `Reissued: ${reason}`,
+        after: { status: 'CANCELLED', reason: reissueCancelReason },
+        reason: reissueCancelReason,
       });
     }
     const period = await resolvePeriod(client, input.companyId, formatDatabaseDate(certificate.certificate_date));
@@ -1523,11 +1551,30 @@ export async function getTreasuryProof(
   if (!isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real proof date in YYYY-MM-DD format.');
   const policy = await requireApprovedPurchaseTaxPolicy(database, companyId, asOf);
   const liability = await database.query<{ tax_type: TreasuryTaxType; status: string; amount: string }>(
-    `SELECT l.tax_type, l.status, COALESCE(sum(l.amount_poisha), 0)::bigint::text AS amount
+    `SELECT l.tax_type,
+            CASE
+              WHEN l.status = 'REVERSED' AND COALESCE(rj.posting_date, l.reversed_at::date) <= $2::date
+                THEN 'REVERSED'
+              WHEN EXISTS (
+                SELECT 1
+                  FROM treasury_challan_items tci
+                  JOIN treasury_challans tc ON tc.company_id = tci.company_id AND tc.id = tci.challan_id
+                  JOIN journals cj ON cj.company_id = tc.company_id AND cj.id = tc.journal_id
+                  LEFT JOIN journals crj ON crj.company_id = cj.company_id AND crj.id = cj.reversed_by_journal_id
+                 WHERE tci.company_id = l.company_id
+                   AND tci.liability_id = l.id
+                   AND cj.posting_date <= $2::date
+                   AND cj.status IN ('POSTED', 'REVERSED')
+                   AND (tc.status = 'POSTED' OR COALESCE(crj.posting_date, tc.reversed_at::date) > $2::date)
+              ) THEN 'DEPOSITED'
+              ELSE 'PENDING'
+            END AS status,
+            COALESCE(sum(l.amount_poisha), 0)::bigint::text AS amount
        FROM purchase_withholding_liabilities l
        JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+       LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
       WHERE l.company_id = $1 AND j.posting_date <= $2::date AND j.status IN ('POSTED', 'REVERSED')
-      GROUP BY l.tax_type, l.status`,
+      GROUP BY l.tax_type, 2`,
     [companyId, asOf],
   );
   const liabilityByKey = new Map(liability.rows.map((row) => [`${row.tax_type}:${row.status}`, BigInt(row.amount)]));
@@ -1631,6 +1678,12 @@ export interface RecordCustomerMushak66Input {
   evidenceReference?: string | null;
   salesReceiptId?: string | null;
   salesDocumentId?: string | null;
+  idempotencyKey?: string | null;
+  organisationId?: string;
+  sessionId?: string;
+  ip?: string;
+  userAgent?: string | null;
+  requestId?: string;
 }
 
 export async function recordCustomerMushak66(
@@ -1641,33 +1694,205 @@ export async function recordCustomerMushak66(
     throw new AppError(400, 'INVALID_DATE', 'Use a real certificate date in YYYY-MM-DD format.');
   }
   const certNumber = input.certificateNumber.trim();
-  if (!certNumber) {
-    throw new AppError(400, 'CERTIFICATE_NUMBER_REQUIRED', 'Customer Mushak 6.6 certificate number is required.');
+  if (!certNumber || certNumber.length > 64) {
+    throw new AppError(
+      400,
+      'CERTIFICATE_NUMBER_INVALID',
+      'Customer Mushak 6.6 certificate number must be between 1 and 64 characters.',
+    );
+  }
+  if (input.basePoisha < 0n) {
+    throw new AppError(400, 'CERTIFICATE_BASE_INVALID', 'Base amount must be non-negative.');
   }
   if (input.taxPoisha <= 0n) {
     throw new AppError(400, 'CERTIFICATE_TAX_INVALID', 'Tax amount must be greater than zero.');
   }
+  const evidenceReference = optionalText(input.evidenceReference, 500, 'Evidence reference');
+  const idempotencyKey = input.idempotencyKey?.trim() || null;
+  if (idempotencyKey && idempotencyKey.length > 200) {
+    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'Idempotency-Key must be at most 200 characters.');
+  }
 
-  const certificateId = randomUUID();
-  await database.query(
-    `INSERT INTO treasury_certificates (
-       id, company_id, certificate_type, certificate_number, direction, party_id,
-       certificate_date, base_poisha, tax_poisha, status, evidence_reference, created_by
-     ) VALUES ($1, $2, 'VDS', $3, 'RECEIVED', $4, $5, $6, $7, 'DRAFT', $8, $9)`,
-    [
-      certificateId,
-      input.companyId,
-      certNumber,
-      input.partyId,
-      input.certificateDate,
-      input.basePoisha.toString(),
-      input.taxPoisha.toString(),
-      input.evidenceReference ?? null,
-      input.actorUserId,
-    ],
-  );
+  const run = async (db: Queryable): Promise<TreasuryCertificateDto> => {
+    if (idempotencyKey) {
+      const priorAudit = await db.query<{ entity_id: string }>(
+        `SELECT entity_id FROM audit_events
+          WHERE company_id = $1
+            AND action = 'treasury.customer_certificate_recorded'
+            AND after_json->>'idempotencyKey' = $2
+          ORDER BY created_at ASC
+          LIMIT 1`,
+        [input.companyId, idempotencyKey],
+      );
+      if (priorAudit.rows[0]?.entity_id) {
+        return certificateById(db, input.companyId, priorAudit.rows[0].entity_id);
+      }
+    }
 
-  return certificateById(database, input.companyId, certificateId);
+    const partyRes = await db.query<{ id: string; type: string; status: string }>(
+      `SELECT id, type, status FROM parties WHERE company_id = $1 AND id = $2`,
+      [input.companyId, input.partyId],
+    );
+    const party = partyRes.rows[0];
+    if (!party) {
+      throw new AppError(404, 'TREASURY_PARTY_NOT_FOUND', 'Customer party not found.');
+    }
+    if (party.type !== 'CUSTOMER' && party.type !== 'BOTH') {
+      throw new AppError(
+        400,
+        'TREASURY_PARTY_INVALID',
+        'A received customer Mushak 6.6 certificate must reference a customer party.',
+      );
+    }
+
+    if (input.salesDocumentId) {
+      const docRes = await db.query<{ id: string; party_id: string; status: string }>(
+        `SELECT id, party_id, status FROM sales_documents WHERE company_id = $1 AND id = $2`,
+        [input.companyId, input.salesDocumentId],
+      );
+      const doc = docRes.rows[0];
+      if (!doc || doc.status !== 'POSTED') {
+        throw new AppError(404, 'SALES_DOCUMENT_NOT_FOUND', 'Referenced posted sales document not found.');
+      }
+      if (doc.party_id !== input.partyId) {
+        throw new AppError(
+          400,
+          'TREASURY_CERTIFICATE_PARTY_MISMATCH',
+          'Referenced sales document belongs to a different customer.',
+        );
+      }
+    }
+
+    if (input.salesReceiptId) {
+      const recRes = await db.query<{ id: string; party_id: string; status: string }>(
+        `SELECT id, party_id, status FROM sales_receipts WHERE company_id = $1 AND id = $2`,
+        [input.companyId, input.salesReceiptId],
+      );
+      const rec = recRes.rows[0];
+      if (!rec || rec.status !== 'POSTED') {
+        throw new AppError(404, 'SALES_RECEIPT_NOT_FOUND', 'Referenced posted sales receipt not found.');
+      }
+      if (rec.party_id !== input.partyId) {
+        throw new AppError(
+          400,
+          'TREASURY_CERTIFICATE_PARTY_MISMATCH',
+          'Referenced sales receipt belongs to a different customer.',
+        );
+      }
+    }
+
+    const existingCert = await db.query<{
+      id: string;
+      direction: string;
+      party_id: string;
+      certificate_date: Date;
+      base_poisha: string;
+      tax_poisha: string;
+    }>(
+      `SELECT id, direction, party_id, certificate_date,
+              base_poisha::text AS base_poisha, tax_poisha::text AS tax_poisha
+         FROM treasury_certificates
+        WHERE company_id = $1 AND certificate_number = $2
+        LIMIT 1`,
+      [input.companyId, certNumber],
+    );
+    if (existingCert.rows[0]) {
+      const row = existingCert.rows[0];
+      if (
+        idempotencyKey &&
+        row.direction === 'RECEIVED' &&
+        row.party_id === input.partyId &&
+        formatDatabaseDate(row.certificate_date) === input.certificateDate &&
+        row.base_poisha === input.basePoisha.toString() &&
+        row.tax_poisha === input.taxPoisha.toString()
+      ) {
+        return certificateById(db, input.companyId, row.id);
+      }
+      throw new AppError(
+        409,
+        'TREASURY_CERTIFICATE_NUMBER_DUPLICATE',
+        'A treasury certificate with this certificate number already exists.',
+      );
+    }
+
+    const certificateId = randomUUID();
+    try {
+      await db.query(
+        `INSERT INTO treasury_certificates (
+           id, company_id, certificate_type, certificate_number, direction, party_id,
+           certificate_date, base_poisha, tax_poisha, status, evidence_reference, created_by
+         ) VALUES ($1, $2, 'VDS', $3, 'RECEIVED', $4, $5, $6, $7, 'DRAFT', $8, $9)`,
+        [
+          certificateId,
+          input.companyId,
+          certNumber,
+          input.partyId,
+          input.certificateDate,
+          input.basePoisha.toString(),
+          input.taxPoisha.toString(),
+          evidenceReference,
+          input.actorUserId,
+        ],
+      );
+    } catch (error) {
+      const pgError = error as { code?: string };
+      if (pgError.code === '23505') {
+        throw new AppError(
+          409,
+          'TREASURY_CERTIFICATE_NUMBER_DUPLICATE',
+          'A treasury certificate with this certificate number already exists.',
+        );
+      }
+      throw error;
+    }
+
+    let organisationId = input.organisationId;
+    if (!organisationId) {
+      const comp = await db.query<{ organisation_id: string }>(
+        `SELECT organisation_id FROM companies WHERE id = $1`,
+        [input.companyId],
+      );
+      organisationId = comp.rows[0]?.organisation_id;
+    }
+    if (organisationId) {
+      await writeAuditEvent(db, {
+        organisationId,
+        companyId: input.companyId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId ?? null,
+        ip: input.ip ?? null,
+        userAgent: input.userAgent ?? null,
+        requestId: input.requestId ?? null,
+        action: 'treasury.customer_certificate_recorded',
+        entityType: 'treasury_certificate',
+        entityId: certificateId,
+        after: {
+          certificateNumber: certNumber,
+          direction: 'RECEIVED',
+          partyId: input.partyId,
+          certificateDate: input.certificateDate,
+          basePoisha: input.basePoisha.toString(),
+          taxPoisha: input.taxPoisha.toString(),
+          salesReceiptId: input.salesReceiptId ?? null,
+          salesDocumentId: input.salesDocumentId ?? null,
+          idempotencyKey,
+        },
+        reason: 'Customer Mushak 6.6 VDS certificate recorded.',
+      });
+    }
+
+    return certificateById(db, input.companyId, certificateId);
+  };
+
+  if ('connect' in database && typeof (database as Pool).connect === 'function') {
+    return withTransaction(database as Pool, async (client) => {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `customer-mushak66:${input.companyId}:${idempotencyKey ?? certNumber}`,
+      ]);
+      return run(client);
+    });
+  }
+  return run(database);
 }
 
 export interface IssueSupplierMushak66Input extends PurchaseAuditContext {
@@ -1711,6 +1936,13 @@ export async function issueSupplierMushak66Certificate(
     if (liability.status === 'REVERSED') {
       throw new AppError(409, 'TREASURY_LIABILITY_REVERSED', 'Cannot issue a certificate for a reversed liability.');
     }
+    if (liability.tax_type !== 'VDS' && liability.tax_type !== 'TDS') {
+      throw new AppError(
+        409,
+        'TREASURY_CERTIFICATE_TAX_TYPE_INVALID',
+        'Withholding certificates can only be issued for VDS or TDS liabilities, not REVERSE_CHARGE.',
+      );
+    }
     const existing = await client.query<{ id: string }>(
       `SELECT id FROM treasury_certificates
         WHERE company_id = $1 AND liability_id = $2 AND status = 'DRAFT'
@@ -1749,7 +1981,7 @@ export async function issueSupplierMushak66Certificate(
       [
         certificateId,
         input.companyId,
-        liability.tax_type === 'TDS' ? 'TDS' : 'VDS',
+        liability.tax_type,
         certificateNumber,
         liability.party_id,
         liability.bill_id,

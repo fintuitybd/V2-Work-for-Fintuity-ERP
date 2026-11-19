@@ -140,7 +140,7 @@ const ITEM_SELECT = `
        SELECT 1 FROM suspense_resolutions sr
         WHERE sr.company_id = jl.company_id
           AND sr.source_line_id = jl.id
-          AND sr.status IN ('PENDING', 'APPROVED', 'POSTED')
+          AND sr.status = 'POSTED'
      )
 `;
 
@@ -315,8 +315,8 @@ export async function requestSuspenseResolution(
     const credit = BigInt(line.credit_poisha);
     const amount = debit > 0n ? debit : credit;
     if (amount <= 0n) throw new AppError(409, 'SUSPENSE_ITEM_EMPTY', 'The suspense line has no amount to resolve.');
-    const target = await client.query<{ id: string; code: string }>(
-      `SELECT id, code FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = true`,
+    const target = await client.query<{ id: string; code: string; control_subledger: string | null }>(
+      `SELECT id, code, control_subledger FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = true`,
       [input.companyId, input.targetAccountId],
     );
     if (!target.rows[0]) {
@@ -325,26 +325,61 @@ export async function requestSuspenseResolution(
     if (target.rows[0].id === line.account_id) {
       throw new AppError(409, 'SUSPENSE_TARGET_SAME', 'The target account must differ from the suspense account.');
     }
-    const inserted = await client.query<{ id: string }>(
-      `INSERT INTO suspense_resolutions (
-         company_id, period_id, source_journal_id, source_line_id, suspense_account_id,
-         amount_poisha, target_account_id, reason, attachment_reference, requested_by
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-       RETURNING id`,
-      [
-        input.companyId,
-        line.period_id,
-        line.journal_id,
-        line.id,
-        line.account_id,
-        amount.toString(),
-        input.targetAccountId,
-        reason,
-        attachment,
-        input.actorUserId,
-      ],
+    if (target.rows[0].control_subledger === 'SUSPENSE') {
+      throw new AppError(
+        400,
+        'SUSPENSE_TARGET_IS_SUSPENSE',
+        'The target account cannot be a suspense control account.',
+      );
+    }
+    const existingResolution = await client.query<{ id: string; status: string }>(
+      `SELECT id, status
+         FROM suspense_resolutions
+        WHERE company_id = $1
+          AND source_line_id = $2
+          AND status IN ('PENDING', 'APPROVED', 'POSTED')
+        LIMIT 1`,
+      [input.companyId, line.id],
     );
-    const id = inserted.rows[0]?.id;
+    if (existingResolution.rows[0]) {
+      throw new AppError(
+        409,
+        'SUSPENSE_RESOLUTION_ALREADY_EXISTS',
+        `A ${existingResolution.rows[0].status} suspense resolution already exists for this line.`,
+      );
+    }
+    let id: string | undefined;
+    try {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO suspense_resolutions (
+           company_id, period_id, source_journal_id, source_line_id, suspense_account_id,
+           amount_poisha, target_account_id, reason, attachment_reference, requested_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         RETURNING id`,
+        [
+          input.companyId,
+          line.period_id,
+          line.journal_id,
+          line.id,
+          line.account_id,
+          amount.toString(),
+          input.targetAccountId,
+          reason,
+          attachment,
+          input.actorUserId,
+        ],
+      );
+      id = inserted.rows[0]?.id;
+    } catch (error) {
+      if ((error as { code?: string })?.code === '23505') {
+        throw new AppError(
+          409,
+          'SUSPENSE_RESOLUTION_ALREADY_EXISTS',
+          'A suspense resolution request already exists for this suspense item.',
+        );
+      }
+      throw error;
+    }
     if (!id)
       throw new AppError(500, 'SUSPENSE_REQUEST_FAILED', 'The suspense resolution request could not be created.');
     const saved = await client.query<ResolutionRow>(`${RESOLUTION_SELECT} WHERE sr.company_id = $1 AND sr.id = $2`, [
@@ -477,6 +512,63 @@ export async function decideSuspenseResolution(
       if (amount !== BigInt(row.amount_poisha)) {
         throw new AppError(409, 'SUSPENSE_SOURCE_CHANGED', 'The source suspense amount changed; create a new request.');
       }
+      const targetCheck = await client.query<{ id: string; control_subledger: string | null; is_active: boolean }>(
+        `SELECT id, control_subledger, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
+        [input.companyId, row.target_account_id],
+      );
+      if (!targetCheck.rows[0] || !targetCheck.rows[0].is_active || targetCheck.rows[0].control_subledger === 'SUSPENSE') {
+        throw new AppError(
+          400,
+          'SUSPENSE_TARGET_INVALID',
+          'The target account is inactive or is a suspense control account.',
+        );
+      }
+
+      const sourcePostingIso = formatDatabaseDate(line.posting_date);
+      let resolutionPostingDate = sourcePostingIso;
+      let resolutionPeriodId = line.period_id;
+
+      const sourcePeriodRes = await client.query<{ id: string; status: string }>(
+        `SELECT id, status FROM periods WHERE company_id = $1 AND id = $2`,
+        [input.companyId, line.period_id],
+      );
+      if (sourcePeriodRes.rows[0]?.status !== 'OPEN') {
+        const openPeriodRes = await client.query<{ id: string; start_date: Date; end_date: Date }>(
+          `SELECT id, start_date, end_date
+             FROM periods
+            WHERE company_id = $1
+              AND status = 'OPEN'
+            ORDER BY
+              CASE
+                WHEN start_date <= CURRENT_DATE AND end_date >= CURRENT_DATE THEN 0
+                WHEN start_date >= $2::date THEN 1
+                ELSE 2
+              END,
+              start_date ASC
+            LIMIT 1`,
+          [input.companyId, sourcePostingIso],
+        );
+        const openPeriod = openPeriodRes.rows[0];
+        if (!openPeriod) {
+          throw new AppError(
+            409,
+            'NO_OPEN_PERIOD',
+            'No open accounting period is available to post the suspense resolution journal.',
+          );
+        }
+        const openStartIso = formatDatabaseDate(openPeriod.start_date);
+        const openEndIso = formatDatabaseDate(openPeriod.end_date);
+        const todayDhakaIso = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Dhaka',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date());
+        resolutionPostingDate =
+          todayDhakaIso >= openStartIso && todayDhakaIso <= openEndIso ? todayDhakaIso : openStartIso;
+        resolutionPeriodId = openPeriod.id;
+      }
+
       const journalLines: JournalLineInput[] =
         debit > 0n
           ? [
@@ -515,7 +607,7 @@ export async function decideSuspenseResolution(
         ip: input.ip,
         userAgent: input.userAgent,
         requestId: input.requestId,
-        date: formatDatabaseDate(line.posting_date),
+        date: resolutionPostingDate,
         narration: `Suspense resolution — ${line.journal_number ?? line.journal_id} — ${row.reason}`,
         sourceModule: 'SUSPENSE',
         sourceDocId: line.journal_id,
@@ -525,9 +617,14 @@ export async function decideSuspenseResolution(
       });
       await client.query(
         `UPDATE suspense_resolutions
-            SET status = 'POSTED', decided_by = $3, decided_at = now(), decision_reason = $4, journal_id = $5
+            SET status = 'POSTED',
+                period_id = $6,
+                decided_by = $3,
+                decided_at = now(),
+                decision_reason = $4,
+                journal_id = $5
           WHERE company_id = $1 AND id = $2`,
-        [input.companyId, input.resolutionId, input.actorUserId, decisionReason, journal.id],
+        [input.companyId, input.resolutionId, input.actorUserId, decisionReason, journal.id, resolutionPeriodId],
       );
       await writeAuditEvent(client, {
         organisationId: input.organisationId,

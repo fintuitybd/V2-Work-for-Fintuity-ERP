@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
+import { escapeCsvCell } from '../company/csv.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import { postSystemJournalWithinTransaction } from '../ledger/ledgerService.ts';
@@ -26,7 +27,43 @@ export type PayrollRunStatus = (typeof PAYROLL_RUN_STATUSES)[number];
 
 export const STATUTORY_DIVISOR_HOURS = 208; // Monthly statutory hours under Bangladesh Labour Act 2026 Section 108
 export const DEFAULT_PF_RATE_BPS = 1000; // 10.00% Provident Fund rate under Section 264
-export const DEFAULT_FESTIVAL_BONUS_BPS = 1000; // 10.00% of basic under SRO 53-Law/2026
+export const DEFAULT_FESTIVAL_BONUS_BPS = 10000; // 100.00% of basic under Labour Rules 2015 Rule 111(5)
+
+export interface TaxSlab2024 {
+  bandPoisha: bigint | null;
+  rateBps: number;
+}
+
+/**
+ * Bangladesh Income Tax Act 2023 (Finance Act 2024) progressive individual income tax slabs
+ * in poisha (1 BDT = 100 poisha):
+ * - First BDT 350,000: 0%
+ * - Next BDT 100,000: 5%
+ * - Next BDT 400,000: 10%
+ * - Next BDT 500,000: 15%
+ * - Next BDT 500,000: 20%
+ * - Next BDT 2,000,000: 25%
+ * - Remainder above BDT 3,850,000: 30%
+ */
+export const tax_slabs_2024: readonly TaxSlab2024[] = [
+  { bandPoisha: 35_000_000n, rateBps: 0 },
+  { bandPoisha: 10_000_000n, rateBps: 500 },
+  { bandPoisha: 40_000_000n, rateBps: 1000 },
+  { bandPoisha: 50_000_000n, rateBps: 1500 },
+  { bandPoisha: 50_000_000n, rateBps: 2000 },
+  { bandPoisha: 200_000_000n, rateBps: 2500 },
+  { bandPoisha: null, rateBps: 3000 },
+] as const;
+export const TAX_SLABS_2024 = tax_slabs_2024;
+export const ITA_2023_SALARY_EXEMPTION_CAP_POISHA = 45_000_000n; // BDT 450,000 Sixth Schedule Part 1 cap
+
+const BEFTN_128_MAX_POISHA = 9_999_999_999n; // 99,999,999.99 BDT (10-digit fixed poisha field)
+
+function safeCsvCell(raw: string | null | undefined): string {
+  const text = (raw ?? '').trim();
+  const sanitized = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return escapeCsvCell(sanitized);
+}
 
 export interface PayrollEmployeeDto {
   id: string;
@@ -50,6 +87,7 @@ export interface PayrollEmployeeDto {
   pfEnrolled: boolean;
   pfRateBps: number;
   paymentChannel: PaymentChannel;
+  branchNameEn?: string | null;
   bankName: string | null;
   bankAccountNumber: string | null;
   bankRoutingNumber: string | null;
@@ -68,6 +106,7 @@ export interface PayrollRunLineDto {
   employeeNameBn: string | null;
   workerClassification: WorkerClassification;
   paymentChannel: PaymentChannel;
+  branchNameEn?: string | null;
   bankName: string | null;
   bankAccountNumber: string | null;
   bankRoutingNumber: string | null;
@@ -124,6 +163,8 @@ export interface PayrollRunDto {
   status: PayrollRunStatus;
   journalId: string | null;
   journalNumber?: string | null;
+  disbursementJournalId?: string | null;
+  createdBy?: string | null;
   approvedBy: string | null;
   approvedByName?: string | null;
   approvedAt: string | null;
@@ -158,6 +199,7 @@ export interface CreateEmployeeInput {
   bankAccountNumber?: string | null;
   bankRoutingNumber?: string | null;
   mfsNumber?: string | null;
+  idempotencyKey?: string | null;
 }
 
 export interface UpdateEmployeeInput extends Partial<CreateEmployeeInput> {
@@ -173,12 +215,47 @@ export interface ComputePayrollInput {
   periodId: string;
   batchDate: string;
   includeFestivalBonus?: boolean;
+  festivalBonusRateBps?: number;
+  idempotencyKey?: string | null;
   adjustments?: Array<{
     employeeId: string;
     otHoursScaled?: number;
     festivalBonusPoisha?: bigint;
     tdsPoisha?: bigint;
   }>;
+}
+
+/**
+ * ITA 2023 Section 86 Progressive Monthly Salary AIT (TDS) Calculation:
+ * Annualises regular monthly pay + bonus, applies Sixth Schedule Part 1 standard salary exemption
+ * min(floor(annualGross / 3), BDT 450,000), evaluates progressive tax_slabs_2024, and divides by 12.
+ */
+export function calculateMonthlySalaryTdsPoisha(
+  monthlyRegularGrossPoisha: bigint,
+  annualBonusPoisha: bigint = 0n,
+  slabs: readonly TaxSlab2024[] = tax_slabs_2024,
+): bigint {
+  if (monthlyRegularGrossPoisha <= 0n && annualBonusPoisha <= 0n) return 0n;
+  const annualGross = monthlyRegularGrossPoisha * 12n + annualBonusPoisha;
+  const oneThirdExemption = annualGross / 3n;
+  const exemption =
+    oneThirdExemption < ITA_2023_SALARY_EXEMPTION_CAP_POISHA
+      ? oneThirdExemption
+      : ITA_2023_SALARY_EXEMPTION_CAP_POISHA;
+  const taxableAnnual = annualGross > exemption ? annualGross - exemption : 0n;
+  if (taxableAnnual <= 0n) return 0n;
+
+  let remaining = taxableAnnual;
+  let annualTax = 0n;
+  for (const slab of slabs) {
+    if (remaining <= 0n) break;
+    const slice = slab.bandPoisha === null || remaining < slab.bandPoisha ? remaining : slab.bandPoisha;
+    if (slab.rateBps > 0) {
+      annualTax += (slice * BigInt(slab.rateBps)) / 10000n;
+    }
+    remaining -= slice;
+  }
+  return annualTax / 12n;
 }
 
 /**
@@ -217,16 +294,46 @@ export function formatBeftn128Record(line: {
   amountPoisha: bigint;
   traceNumber: number;
 }): string {
+  if (line.amountPoisha <= 0n) {
+    throw new AppError(400, 'BEFTN_AMOUNT_INVALID', 'BEFTN 128-column record amount must be positive.');
+  }
+  if (line.amountPoisha > BEFTN_128_MAX_POISHA) {
+    throw new AppError(
+      400,
+      'BEFTN_AMOUNT_OVERFLOW',
+      `BEFTN 128-column record for ${line.employeeCode} exceeds maximum 99,999,999.99 BDT (10-digit poisha field). Split payout or use RTGS.`,
+    );
+  }
+  const cleanRouting = (line.routingNumber || '').replace(/\D/g, '');
+  if (cleanRouting.length !== 9) {
+    throw new AppError(
+      400,
+      'BEFTN_ROUTING_INVALID',
+      `BEFTN 128-column record for ${line.employeeCode} requires a valid 9-digit bank routing number.`,
+    );
+  }
+  const rawAccount = (line.accountNumber || '').replace(/[\r\n]/g, '').trim();
+  if (!rawAccount) {
+    throw new AppError(
+      400,
+      'BEFTN_ACCOUNT_REQUIRED',
+      `BEFTN 128-column record for ${line.employeeCode} requires a beneficiary bank account number.`,
+    );
+  }
+  const traceStr = String(line.traceNumber);
+  if (!Number.isInteger(line.traceNumber) || line.traceNumber < 1 || traceStr.length > 15) {
+    throw new AppError(400, 'BEFTN_TRACE_INVALID', 'BEFTN trace number must be a positive integer of at most 15 digits.');
+  }
+
   const recordType = '6';
   const txCode = '22'; // Demand Credit
-  const cleanRouting = (line.routingNumber || '').replace(/\D/g, '').padEnd(9, '0').slice(0, 9);
-  const cleanAccount = (line.accountNumber || '').trim().slice(0, 17).padEnd(17, ' ');
-  const amountStr = line.amountPoisha.toString().padStart(10, '0').slice(0, 10);
-  const empId = (line.employeeCode || '').trim().slice(0, 15).padEnd(15, ' ');
-  const cleanName = (line.beneficiaryName || '').trim().slice(0, 22).padEnd(22, ' ');
+  const cleanAccount = rawAccount.slice(0, 17).padEnd(17, ' ');
+  const amountStr = line.amountPoisha.toString().padStart(10, '0');
+  const empId = (line.employeeCode || '').replace(/[\r\n]/g, '').trim().slice(0, 15).padEnd(15, ' ');
+  const cleanName = (line.beneficiaryName || '').replace(/[\r\n]/g, '').trim().slice(0, 22).padEnd(22, ' ');
   const discData = '01';
   const addendaInd = '0';
-  const trace = String(line.traceNumber).padStart(15, '0').slice(0, 15);
+  const trace = traceStr.padStart(15, '0');
 
   const baseRecord = `${recordType}${txCode}${cleanRouting}${cleanAccount}${amountStr}${empId}${cleanName}${discData}${addendaInd}${trace}`;
   return baseRecord.padEnd(128, ' ');
@@ -280,6 +387,7 @@ function mapRunLine(row: any): PayrollRunLineDto {
     employeeNameBn: row.employee_name_bn ?? row.name_bn,
     workerClassification: (row.worker_classification ?? 'PERMANENT') as WorkerClassification,
     paymentChannel: (row.payment_channel ?? 'BANK') as PaymentChannel,
+    branchNameEn: row.branch_name_en ?? null,
     bankName: row.bank_name,
     bankAccountNumber: row.bank_account_number,
     bankRoutingNumber: row.bank_routing_number,
@@ -338,6 +446,7 @@ function mapRun(row: any, lines?: PayrollRunLineDto[]): PayrollRunDto {
     status: row.status as PayrollRunStatus,
     journalId: row.journal_id,
     journalNumber: row.journal_number,
+    createdBy: row.created_by ?? null,
     approvedBy: row.approved_by,
     approvedByName: row.approved_by_name,
     approvedAt: row.approved_at ? row.approved_at.toISOString() : null,
@@ -366,13 +475,42 @@ async function getCompanyOrgId(client: Queryable, companyId: string): Promise<st
 
 async function ensurePayrollAccounts(client: PoolClient, companyId: string): Promise<Record<string, string>> {
   const accountDefs = [
-    { code: '5310', nameEn: 'Salaries & Wages Expense', nameBn: 'বেতন ও মজুরি ব্যয়', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', ifrsCategory: 'OPERATING', controlSubledger: 'NONE' },
-    { code: '5320', nameEn: 'Overtime Allowance Expense', nameBn: 'ওভারটাইম ভাতা ব্যয়', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', ifrsCategory: 'OPERATING', controlSubledger: 'NONE' },
-    { code: '5330', nameEn: 'Festival Bonus Expense', nameBn: 'উৎসব ভাতা ব্যয়', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', ifrsCategory: 'OPERATING', controlSubledger: 'NONE' },
-    { code: '5340', nameEn: 'Employer PF Contribution Expense', nameBn: 'নিয়োগকর্তার পিএফ অনুদান ব্যয়', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', ifrsCategory: 'OPERATING', controlSubledger: 'NONE' },
-    { code: '2141', nameEn: 'Salary TDS Payable', nameBn: 'বেতন টিডিএস প্রদেয়', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'TDS_PAYABLE' },
-    { code: '2150', nameEn: 'Provident Fund Payable', nameBn: 'ভবিষ্য তহবিল প্রদেয়', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE' },
-    { code: '2160', nameEn: 'Net Salaries Payable', nameBn: 'নিট প্রদেয় বেতন', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE' },
+    {
+      code: '5205',
+      nameEn: 'Salaries, Wages & Staff Benefits',
+      nameBn: 'বেতন, মজুরি ও কর্মচারী ভাতা',
+      accountType: 'EXPENSE',
+      subCategory: 'OPERATING_EXPENSE',
+      ifrsCategory: 'OPERATING',
+      controlSubledger: 'NONE',
+    },
+    {
+      code: '2141',
+      nameEn: 'Salary TDS Withheld Payable',
+      nameBn: 'বেতন উৎসে আয়কর প্রদেয়',
+      accountType: 'LIABILITY',
+      subCategory: 'CURRENT_LIABILITY',
+      ifrsCategory: 'NA_BALANCE_SHEET',
+      controlSubledger: 'TDS_PAYABLE',
+    },
+    {
+      code: '2142',
+      nameEn: 'Employee & Employer Provident Fund Payable',
+      nameBn: 'কর্মচারী ও নিয়োগকর্তার প্রভিডেন্ট ফান্ড প্রদেয়',
+      accountType: 'LIABILITY',
+      subCategory: 'CURRENT_LIABILITY',
+      ifrsCategory: 'NA_BALANCE_SHEET',
+      controlSubledger: 'NONE',
+    },
+    {
+      code: '2170',
+      nameEn: 'Net Salaries & Wages Payable',
+      nameBn: 'নিট বেতন ও মজুরি প্রদেয়',
+      accountType: 'LIABILITY',
+      subCategory: 'CURRENT_LIABILITY',
+      ifrsCategory: 'NA_BALANCE_SHEET',
+      controlSubledger: 'NONE',
+    },
   ];
 
   const existing = await client.query<{ id: string; code: string }>(
@@ -401,6 +539,96 @@ async function ensurePayrollAccounts(client: PoolClient, companyId: string): Pro
   }
 
   return accountMap;
+}
+
+async function loadTaxSlabs2024(client: PoolClient): Promise<readonly TaxSlab2024[]> {
+  const reg = await client.query<{ rel: string | null }>(
+    `SELECT to_regclass('public.tax_slabs_2024')::text AS rel`,
+  );
+  if (!reg.rows[0]?.rel) return tax_slabs_2024;
+  await client.query('SAVEPOINT load_tax_slabs_2024');
+  try {
+    const res = await client.query<{ band_poisha: string | null; rate_bps: number }>(
+      `SELECT band_poisha, rate_bps FROM tax_slabs_2024 ORDER BY slab_order ASC`,
+    );
+    await client.query('RELEASE SAVEPOINT load_tax_slabs_2024');
+    if (res.rows.length > 0) {
+      return res.rows.map((r) => ({
+        bandPoisha: r.band_poisha === null ? null : BigInt(r.band_poisha),
+        rateBps: Number(r.rate_bps),
+      }));
+    }
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT load_tax_slabs_2024');
+    await client.query('RELEASE SAVEPOINT load_tax_slabs_2024');
+  }
+  return tax_slabs_2024;
+}
+
+async function resolvePayrollDisbursementBankGlAccount(
+  client: PoolClient,
+  companyId: string,
+  bankAccountId: string | null | undefined,
+): Promise<{ bankAccountId: string | null; glAccountId: string }> {
+  if (bankAccountId !== undefined) {
+    if (!bankAccountId) {
+      throw new AppError(
+        400,
+        'BANK_ACCOUNT_REQUIRED',
+        'A valid active bank account is required to disburse a payroll run.',
+      );
+    }
+    const bankRes = await client.query<{ id: string; gl_account_id: string | null; is_active: boolean }>(
+      `SELECT id, gl_account_id, is_active
+         FROM bank_accounts
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, bankAccountId],
+    );
+    const bank = bankRes.rows[0];
+    if (!bank || !bank.is_active || !bank.gl_account_id) {
+      throw new AppError(
+        400,
+        'INVALID_BANK_ACCOUNT',
+        'The selected bank account was not found, is inactive, or has no mapped GL account.',
+      );
+    }
+    return { bankAccountId: bank.id, glAccountId: bank.gl_account_id };
+  }
+
+  const defaultBankRes = await client.query<{ id: string; gl_account_id: string | null }>(
+    `SELECT id, gl_account_id
+       FROM bank_accounts
+      WHERE company_id = $1 AND is_active = true AND gl_account_id IS NOT NULL
+      ORDER BY created_at ASC
+      LIMIT 1`,
+    [companyId],
+  );
+  if (defaultBankRes.rows[0]?.gl_account_id) {
+    return {
+      bankAccountId: defaultBankRes.rows[0].id,
+      glAccountId: defaultBankRes.rows[0].gl_account_id,
+    };
+  }
+
+  const existingGl = await client.query<{ id: string }>(
+    `SELECT id FROM accounts WHERE company_id = $1 AND code = '1111' LIMIT 1`,
+    [companyId],
+  );
+  if (existingGl.rows[0]) {
+    return { bankAccountId: null, glAccountId: existingGl.rows[0].id };
+  }
+
+  const insGl = await client.query<{ id: string }>(
+    `INSERT INTO accounts (
+       company_id, code, name_en, name_bn, account_type, sub_category,
+       ifrs_category, control_subledger, currency, tax_mapping_json, is_active
+     ) VALUES ($1, '1111', 'Bank Current Account (Primary)', 'ব্যাংক চলতি হিসাব (প্রধান)',
+               'ASSET', 'CURRENT_ASSET', 'NA_BALANCE_SHEET', 'BANK_MFS', 'BDT', '{}', true)
+     ON CONFLICT (company_id, code) DO UPDATE SET is_active = true
+     RETURNING id`,
+    [companyId],
+  );
+  return { bankAccountId: null, glAccountId: insGl.rows[0]!.id };
 }
 
 // -----------------------------------------------------------------------------
@@ -457,12 +685,30 @@ export async function createEmployee(
   input: CreateEmployeeInput,
 ): Promise<PayrollEmployeeDto> {
   return withTransaction(pool, async (client) => {
+    if (input.idempotencyKey) {
+      const priorAudit = await client.query<{ entity_id: string }>(
+        `SELECT entity_id
+           FROM audit_events
+          WHERE company_id = $1
+            AND action = 'payroll.employee_created'
+            AND after_json->>'idempotencyKey' = $2
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        [input.companyId, input.idempotencyKey],
+      );
+      if (priorAudit.rows[0]?.entity_id) {
+        const replayed = await getEmployee(client, input.companyId, priorAudit.rows[0].entity_id);
+        if (replayed) return replayed;
+      }
+    }
+
+    const normalisedCode = input.employeeCode.trim().toUpperCase();
     const existing = await client.query(
       `SELECT id FROM payroll_employees WHERE company_id = $1 AND employee_code = $2`,
-      [input.companyId, input.employeeCode],
+      [input.companyId, normalisedCode],
     );
     if (existing.rows[0]) {
-      throw new AppError(409, 'EMPLOYEE_CODE_EXISTS', `Employee code ${input.employeeCode} already exists.`);
+      throw new AppError(409, 'EMPLOYEE_CODE_EXISTS', `Employee code ${normalisedCode} already exists.`);
     }
 
     const res = await client.query(
@@ -477,7 +723,7 @@ export async function createEmployee(
       [
         input.companyId,
         input.branchId ?? null,
-        input.employeeCode.trim().toUpperCase(),
+        normalisedCode,
         input.nameEn.trim(),
         input.nameBn?.trim() ?? null,
         input.workerClassification,
@@ -507,7 +753,11 @@ export async function createEmployee(
       action: 'payroll.employee_created',
       entityType: 'payroll_employees',
       entityId: emp.id,
-      after: { employeeCode: emp.employeeCode, nameEn: emp.nameEn },
+      after: {
+        employeeCode: emp.employeeCode,
+        nameEn: emp.nameEn,
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+      },
     });
     return emp;
   });
@@ -638,9 +888,11 @@ export async function getPayrollRun(
   const linesRes = await database.query(
     `SELECT l.*, e.employee_code, e.name_en AS employee_name_en, e.name_bn AS employee_name_bn,
             e.worker_classification, e.payment_channel, e.bank_name, e.bank_account_number,
-            e.bank_routing_number, e.mfs_number, e.etin
+            e.bank_routing_number, e.mfs_number, e.etin,
+            b.name_en AS branch_name_en
        FROM payroll_run_lines l
        JOIN payroll_employees e ON e.company_id = l.company_id AND e.id = l.employee_id
+       LEFT JOIN branches b ON b.company_id = e.company_id AND b.id = e.branch_id
       WHERE l.company_id = $1 AND l.run_id = $2
       ORDER BY e.employee_code ASC`,
     [companyId, runId],
@@ -695,7 +947,10 @@ export async function computeOrSavePayrollDraft(
       }
     }
 
-    // 5. Compute each employee line
+    // 5. Compute each employee line (including ITA 2023 s.86 progressive monthly AIT when not overridden)
+    const activeTaxSlabs = await loadTaxSlabs2024(client);
+    const bonusRateBps = input.festivalBonusRateBps ?? DEFAULT_FESTIVAL_BONUS_BPS;
+
     let totalBasic = 0n;
     let totalGross = 0n;
     let totalOt = 0n;
@@ -719,10 +974,11 @@ export async function computeOrSavePayrollDraft(
       if (adj?.festivalBonusPoisha !== undefined) {
         festivalBonus = adj.festivalBonusPoisha;
       } else if (input.includeFestivalBonus) {
-        festivalBonus = (basic * BigInt(DEFAULT_FESTIVAL_BONUS_BPS)) / 10000n;
+        festivalBonus = (basic * BigInt(bonusRateBps)) / 10000n;
       }
 
-      const gross = basic + hra + medical + conveyance + otAmount + festivalBonus;
+      const monthlyRegularGross = basic + hra + medical + conveyance + otAmount;
+      const gross = monthlyRegularGross + festivalBonus;
 
       const { pfEmployeePoisha, pfEmployerPoisha } = calculatePfPoisha(
         basic,
@@ -730,7 +986,10 @@ export async function computeOrSavePayrollDraft(
         Boolean(emp.pf_enrolled),
       );
 
-      const tds = adj?.tdsPoisha !== undefined ? adj.tdsPoisha : 0n;
+      const tds =
+        adj?.tdsPoisha !== undefined
+          ? adj.tdsPoisha
+          : calculateMonthlySalaryTdsPoisha(monthlyRegularGross, festivalBonus, activeTaxSlabs);
       const net = gross - pfEmployeePoisha - tds;
       if (net < 0n) {
         throw new AppError(400, 'NEGATIVE_NET_PAY', `Net pay for employee ${emp.employee_code} cannot be negative.`);
@@ -777,6 +1036,9 @@ export async function computeOrSavePayrollDraft(
                 total_pf_employer_poisha = $10,
                 net_payable_poisha = $11,
                 status = 'DRAFT',
+                created_by = $12,
+                approved_by = NULL,
+                approved_at = NULL,
                 updated_at = now()
           WHERE company_id = $1 AND id = $2`,
         [
@@ -791,6 +1053,7 @@ export async function computeOrSavePayrollDraft(
           totalPfEmployee.toString(),
           totalPfEmployer.toString(),
           netPayable.toString(),
+          input.userId,
         ],
       );
       await client.query(`DELETE FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2`, [input.companyId, runId]);
@@ -799,8 +1062,8 @@ export async function computeOrSavePayrollDraft(
         `INSERT INTO payroll_runs (
            id, company_id, period_id, batch_date, total_basic_poisha, total_gross_poisha,
            total_ot_poisha, total_bonus_poisha, total_tds_poisha, total_pf_employee_poisha,
-           total_pf_employer_poisha, net_payable_poisha, status
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'DRAFT')`,
+           total_pf_employer_poisha, net_payable_poisha, status, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'DRAFT',$13)`,
         [
           runId,
           input.companyId,
@@ -814,6 +1077,7 @@ export async function computeOrSavePayrollDraft(
           totalPfEmployee.toString(),
           totalPfEmployer.toString(),
           netPayable.toString(),
+          input.userId,
         ],
       );
     }
@@ -858,6 +1122,7 @@ export async function computeOrSavePayrollDraft(
         periodCode: period.period_code,
         employeesCount: computedLines.length,
         netPayablePoisha: netPayable.toString(),
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
       },
     });
 
@@ -868,16 +1133,40 @@ export async function computeOrSavePayrollDraft(
 
 export async function approvePayrollRun(
   pool: Pool,
-  input: { companyId: string; runId: string; userId: string },
+  input: { companyId: string; runId: string; userId: string; idempotencyKey?: string | null },
 ): Promise<PayrollRunDto> {
   return withTransaction(pool, async (client) => {
-    const runRes = await client.query(
-      `SELECT id, status FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    const runRes = await client.query<{ id: string; status: string; created_by: string | null }>(
+      `SELECT id, status, created_by FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [input.companyId, input.runId],
     );
     if (!runRes.rows[0]) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
-    if (runRes.rows[0].status !== 'DRAFT') {
-      throw new AppError(409, 'INVALID_PAYROLL_STATUS', `Cannot approve payroll in ${runRes.rows[0].status} status.`);
+    const run = runRes.rows[0];
+    if (run.status === 'APPROVED' && input.idempotencyKey) {
+      const priorAudit = await client.query<{ id: string }>(
+        `SELECT id
+           FROM audit_events
+          WHERE company_id = $1
+            AND entity_id = $2
+            AND action = 'payroll.run_approved'
+            AND after_json->>'idempotencyKey' = $3
+          LIMIT 1`,
+        [input.companyId, input.runId, input.idempotencyKey],
+      );
+      if (priorAudit.rows[0]) {
+        const existing = await getPayrollRun(client, input.companyId, input.runId);
+        return existing!;
+      }
+    }
+    if (run.status !== 'DRAFT') {
+      throw new AppError(409, 'INVALID_PAYROLL_STATUS', `Cannot approve payroll in ${run.status} status.`);
+    }
+    if (run.created_by && run.created_by === input.userId) {
+      throw new AppError(
+        403,
+        'MAKER_CHECKER_VIOLATION',
+        'The user who prepared this payroll draft cannot approve it (maker-checker segregation).',
+      );
     }
 
     await client.query(
@@ -898,7 +1187,10 @@ export async function approvePayrollRun(
       action: 'payroll.run_approved',
       entityType: 'payroll_runs',
       entityId: input.runId,
-      after: { approvedBy: input.userId },
+      after: {
+        approvedBy: input.userId,
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+      },
     });
 
     const updated = await getPayrollRun(client, input.companyId, input.runId);
@@ -907,14 +1199,11 @@ export async function approvePayrollRun(
 }
 
 /**
- * Atomic Payroll GL Journal Posting:
- * DR 5310 Salaries & Wages Expense: sum(grossPayPoisha - otAmountPoisha - festivalBonusPoisha)
- * DR 5320 Overtime Allowance Expense: sum(otAmountPoisha)
- * DR 5330 Festival Bonus Expense: sum(festivalBonusPoisha)
- * DR 5340 Employer PF Contribution Expense: sum(pfEmployerPoisha)
- * CR 2141 Salary TDS Payable (Economic Code 1/1141/0010/0112): sum(tdsPoisha)
- * CR 2150 Provident Fund Payable: sum(pfEmployeePoisha + pfEmployerPoisha)
- * CR 2160 Net Salaries Payable: sum(netPayPoisha)
+ * Atomic Payroll GL Journal Posting (aligned with canonical defaultCoa.ts):
+ * DR 5205 Salaries, Wages & Staff Benefits: Basic + Allowances + Overtime + Festival Bonus + Employer PF
+ * CR 2141 Salary TDS Withheld Payable (Economic Code 1/1141/0010/0112): sum(tdsPoisha)
+ * CR 2142 Employee & Employer Provident Fund Payable: sum(pfEmployeePoisha + pfEmployerPoisha)
+ * CR 2170 Net Salaries & Wages Payable: sum(netPayPoisha)
  */
 export async function postPayrollRun(
   pool: Pool,
@@ -922,6 +1211,7 @@ export async function postPayrollRun(
     companyId: string;
     runId: string;
     userId: string;
+    idempotencyKey?: string | null;
     sessionId?: string | null;
     ip?: string | null;
     userAgent?: string | null;
@@ -941,7 +1231,24 @@ export async function postPayrollRun(
     const run = runRes.rows[0];
 
     if (run.status === 'POSTED' || run.status === 'DISBURSED') {
+      if (input.idempotencyKey && run.journal_id) {
+        const journalKeyRes = await client.query<{ id: string }>(
+          `SELECT id FROM journals WHERE company_id = $1 AND id = $2 AND idempotency_key = $3 LIMIT 1`,
+          [input.companyId, run.journal_id, input.idempotencyKey],
+        );
+        if (journalKeyRes.rows[0]) {
+          const existingRun = await getPayrollRun(client, input.companyId, input.runId);
+          return { run: existingRun!, journalId: run.journal_id as string };
+        }
+      }
       throw new AppError(409, 'PAYROLL_ALREADY_POSTED', 'This payroll run is already posted to the General Ledger.');
+    }
+    if (run.status !== 'APPROVED') {
+      throw new AppError(
+        409,
+        'PAYROLL_NOT_APPROVED',
+        'Payroll run must be APPROVED before posting to the General Ledger.',
+      );
     }
 
     // 2. Load lines
@@ -953,17 +1260,17 @@ export async function postPayrollRun(
       throw new AppError(400, 'PAYROLL_EMPTY', 'Payroll run contains no lines to post.');
     }
 
-    // 3. Resolve accounts
+    // 3. Resolve canonical COA accounts (5205, 2141, 2142, 2170)
     const accountMap = await ensurePayrollAccounts(client, input.companyId);
 
     // 4. Calculate journal legs
-    let dr5310 = 0n; // Basic + HRA + Medical + Conveyance
-    let dr5320 = 0n; // Overtime
-    let dr5330 = 0n; // Festival bonus
-    let dr5340 = 0n; // Employer PF
+    let drSalaries = 0n; // Basic + HRA + Medical + Conveyance
+    let drOvertime = 0n; // Overtime
+    let drBonus = 0n; // Festival bonus
+    let drEmployerPf = 0n; // Employer PF
     let cr2141 = 0n; // Salary TDS
-    let cr2150 = 0n; // Employee PF + Employer PF
-    let cr2160 = 0n; // Net Payable
+    let cr2142 = 0n; // Employee PF + Employer PF
+    let cr2170 = 0n; // Net Salaries Payable
 
     for (const line of linesRes.rows) {
       const basic = BigInt(line.basic_poisha);
@@ -977,18 +1284,18 @@ export async function postPayrollRun(
       const tds = BigInt(line.tds_poisha);
       const net = BigInt(line.net_pay_poisha);
 
-      dr5310 += basic + hra + medical + conveyance;
-      dr5320 += ot;
-      dr5330 += bonus;
-      dr5340 += pfEmpr;
+      drSalaries += basic + hra + medical + conveyance;
+      drOvertime += ot;
+      drBonus += bonus;
+      drEmployerPf += pfEmpr;
 
       cr2141 += tds;
-      cr2150 += pfEmp + pfEmpr;
-      cr2160 += net;
+      cr2142 += pfEmp + pfEmpr;
+      cr2170 += net;
     }
 
-    const totalDebits = dr5310 + dr5320 + dr5330 + dr5340;
-    const totalCredits = cr2141 + cr2150 + cr2160;
+    const totalDebits = drSalaries + drOvertime + drBonus + drEmployerPf;
+    const totalCredits = cr2141 + cr2142 + cr2170;
 
     if (totalDebits !== totalCredits) {
       throw new AppError(
@@ -1000,59 +1307,59 @@ export async function postPayrollRun(
 
     const journalLines: Array<{ accountId: string; debit: string; credit: string; memo?: string }> = [];
 
-    if (dr5310 > 0n) {
+    if (drSalaries > 0n) {
       journalLines.push({
-        accountId: accountMap['5310']!,
-        debit: dr5310.toString(),
-        credit: '0',
+        accountId: accountMap['5205']!,
+        debit: formatPoishaAsBdt(drSalaries),
+        credit: '0.00',
         memo: 'Salaries & Wages Expense (Basic & Standard Allowances)',
       });
     }
-    if (dr5320 > 0n) {
+    if (drOvertime > 0n) {
       journalLines.push({
-        accountId: accountMap['5320']!,
-        debit: dr5320.toString(),
-        credit: '0',
+        accountId: accountMap['5205']!,
+        debit: formatPoishaAsBdt(drOvertime),
+        credit: '0.00',
         memo: 'Overtime Allowance Expense (Section 108 double-rate)',
       });
     }
-    if (dr5330 > 0n) {
+    if (drBonus > 0n) {
       journalLines.push({
-        accountId: accountMap['5330']!,
-        debit: dr5330.toString(),
-        credit: '0',
-        memo: 'Festival Bonus Expense (SRO 53-Law/2026)',
+        accountId: accountMap['5205']!,
+        debit: formatPoishaAsBdt(drBonus),
+        credit: '0.00',
+        memo: 'Festival Bonus Expense (Labour Rules 2015 Rule 111(5))',
       });
     }
-    if (dr5340 > 0n) {
+    if (drEmployerPf > 0n) {
       journalLines.push({
-        accountId: accountMap['5340']!,
-        debit: dr5340.toString(),
-        credit: '0',
+        accountId: accountMap['5205']!,
+        debit: formatPoishaAsBdt(drEmployerPf),
+        credit: '0.00',
         memo: 'Employer PF Contribution Expense (Section 264)',
       });
     }
     if (cr2141 > 0n) {
       journalLines.push({
         accountId: accountMap['2141']!,
-        debit: '0',
-        credit: cr2141.toString(),
+        debit: '0.00',
+        credit: formatPoishaAsBdt(cr2141),
         memo: 'Salary TDS Payable (Section 86 / 1/1141/0010/0112)',
       });
     }
-    if (cr2150 > 0n) {
+    if (cr2142 > 0n) {
       journalLines.push({
-        accountId: accountMap['2150']!,
-        debit: '0',
-        credit: cr2150.toString(),
-        memo: 'Provident Fund Payable (Employee 10% + Employer 10%)',
+        accountId: accountMap['2142']!,
+        debit: '0.00',
+        credit: formatPoishaAsBdt(cr2142),
+        memo: 'Provident Fund Payable (Employee + Employer Match)',
       });
     }
-    if (cr2160 > 0n) {
+    if (cr2170 > 0n) {
       journalLines.push({
-        accountId: accountMap['2160']!,
-        debit: '0',
-        credit: cr2160.toString(),
+        accountId: accountMap['2170']!,
+        debit: '0.00',
+        credit: formatPoishaAsBdt(cr2170),
         memo: 'Net Salaries Payable (Bank & MFS Disbursement Queue)',
       });
     }
@@ -1080,10 +1387,11 @@ export async function postPayrollRun(
       requestId: input.requestId ?? `req-payroll-${randomUUID()}`,
       companyId: input.companyId,
       date: postingDate,
-      narration: `Payroll accrual for period ${run.period_code} — ${linesRes.rows.length} employees (Labour Act 2026 & SRO 53-Law/2026)`,
+      narration: `Payroll accrual for period ${run.period_code} — ${linesRes.rows.length} employees (Labour Act 2026 & ITA 2023 s.86)`,
       sourceModule: 'PAYROLL',
       sourceDocId: run.id,
       sourceDocRef: `PAYROLL-${run.period_code}`,
+      idempotencyKey: input.idempotencyKey ?? null,
       lines: journalLines,
     });
 
@@ -1110,6 +1418,7 @@ export async function postPayrollRun(
         journalId: journal.id,
         journalNumber: journal.journalNumber,
         totalDebitsPoisha: totalDebits.toString(),
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
       },
     });
 
@@ -1120,16 +1429,102 @@ export async function postPayrollRun(
 
 export async function disbursePayrollRun(
   pool: Pool,
-  input: { companyId: string; runId: string; userId: string },
+  input: {
+    companyId: string;
+    runId: string;
+    userId: string;
+    bankAccountId?: string | null;
+    idempotencyKey?: string | null;
+    sessionId?: string | null;
+    ip?: string | null;
+    userAgent?: string | null;
+    requestId?: string | null;
+  },
 ): Promise<PayrollRunDto> {
   return withTransaction(pool, async (client) => {
     const runRes = await client.query(
-      `SELECT id, status FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+      `SELECT r.*, p.code AS period_code
+         FROM payroll_runs r
+         JOIN periods p ON p.company_id = r.company_id AND p.id = r.period_id
+        WHERE r.company_id = $1 AND r.id = $2 FOR UPDATE`,
       [input.companyId, input.runId],
     );
     if (!runRes.rows[0]) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
-    if (runRes.rows[0].status !== 'POSTED') {
+    const run = runRes.rows[0];
+
+    if (run.status === 'DISBURSED' && input.idempotencyKey) {
+      const priorJournal = await client.query<{ id: string }>(
+        `SELECT id
+           FROM journals
+          WHERE company_id = $1
+            AND source_module = 'PAYROLL'
+            AND source_doc_id = $2
+            AND idempotency_key = $3
+          LIMIT 1`,
+        [input.companyId, input.runId, input.idempotencyKey],
+      );
+      if (priorJournal.rows[0]) {
+        const replayed = await getPayrollRun(client, input.companyId, input.runId);
+        return { ...replayed!, disbursementJournalId: priorJournal.rows[0].id };
+      }
+    }
+
+    if (run.status !== 'POSTED') {
       throw new AppError(409, 'INVALID_PAYROLL_STATUS', 'Only posted payroll runs can be marked as disbursed.');
+    }
+
+    const { bankAccountId, glAccountId } = await resolvePayrollDisbursementBankGlAccount(
+      client,
+      input.companyId,
+      input.bankAccountId,
+    );
+    const netPayablePoisha = BigInt(run.net_payable_poisha);
+    const orgId = await getCompanyOrgId(client, input.companyId);
+
+    let disbursementJournalId: string | null = null;
+    if (netPayablePoisha > 0n) {
+      const accountMap = await ensurePayrollAccounts(client, input.companyId);
+      let resolvedSessionId = input.sessionId ?? null;
+      if (!resolvedSessionId) {
+        const sessRes = await client.query<{ id: string }>(
+          `SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+          [input.userId],
+        );
+        if (sessRes.rows[0]) {
+          resolvedSessionId = sessRes.rows[0].id;
+        }
+      }
+
+      const disbursementJournal = await postSystemJournalWithinTransaction(client, {
+        organisationId: orgId,
+        actorUserId: input.userId,
+        sessionId: (resolvedSessionId ?? null) as unknown as string,
+        ip: input.ip ?? '127.0.0.1',
+        userAgent: input.userAgent ?? null,
+        requestId: input.requestId ?? `req-payroll-disburse-${randomUUID()}`,
+        companyId: input.companyId,
+        date: formatDatabaseDate(run.batch_date),
+        narration: `Payroll net salary disbursement for period ${run.period_code}`,
+        sourceModule: 'PAYROLL',
+        sourceDocId: run.id,
+        sourceDocRef: `PAYROLL-DISB-${run.period_code}`,
+        idempotencyKey: input.idempotencyKey ?? null,
+        lines: [
+          {
+            accountId: accountMap['2170']!,
+            debit: formatPoishaAsBdt(netPayablePoisha),
+            credit: '0.00',
+            memo: 'Clear Net Salaries & Wages Payable on disbursement',
+          },
+          {
+            accountId: glAccountId,
+            debit: '0.00',
+            credit: formatPoishaAsBdt(netPayablePoisha),
+            memo: 'Payroll bank/MFS disbursement settlement',
+          },
+        ],
+      });
+      disbursementJournalId = disbursementJournal.id;
     }
 
     await client.query(
@@ -1140,7 +1535,6 @@ export async function disbursePayrollRun(
       [input.companyId, input.runId],
     );
 
-    const orgId = await getCompanyOrgId(client, input.companyId);
     await writeAuditEvent(client, {
       organisationId: orgId,
       companyId: input.companyId,
@@ -1148,16 +1542,33 @@ export async function disbursePayrollRun(
       action: 'payroll.run_disbursed',
       entityType: 'payroll_runs',
       entityId: input.runId,
+      after: {
+        bankAccountId,
+        bankGlAccountId: glAccountId,
+        disbursementJournalId,
+        netPayablePoisha: netPayablePoisha.toString(),
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+      },
     });
 
     const updated = await getPayrollRun(client, input.companyId, input.runId);
-    return updated!;
+    return { ...updated!, disbursementJournalId };
   });
 }
 
 // -----------------------------------------------------------------------------
 // Payout File Exports (BEFTN 128, BEFTN CSV, MFS CSV)
 // -----------------------------------------------------------------------------
+
+function assertExportablePayrollRun(run: PayrollRunDto): void {
+  if (run.status === 'DRAFT') {
+    throw new AppError(
+      409,
+      'PAYROLL_RUN_NOT_APPROVED',
+      'Cannot export payout files for a DRAFT payroll run. Approve or post the payroll run first.',
+    );
+  }
+}
 
 export async function exportBeftn128(
   database: Queryable,
@@ -1166,17 +1577,27 @@ export async function exportBeftn128(
 ): Promise<{ filename: string; content: string }> {
   const run = await getPayrollRun(database, companyId, runId);
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
+  assertExportablePayrollRun(run);
 
   const bankLines = run.lines.filter((l) => l.paymentChannel === 'BANK' && BigInt(l.netPayPoisha) > 0n);
   const rows: string[] = [];
 
   let traceNumber = 1;
   for (const line of bankLines) {
+    const routing = (line.bankRoutingNumber ?? '').trim();
+    const account = (line.bankAccountNumber ?? '').trim();
+    if (!routing || !account) {
+      throw new AppError(
+        400,
+        'EMPLOYEE_BANK_DETAILS_MISSING',
+        `Bank routing number and account number are required for employee ${line.employeeCode} before BEFTN export.`,
+      );
+    }
     const record = formatBeftn128Record({
       employeeCode: line.employeeCode,
       beneficiaryName: line.employeeNameEn,
-      routingNumber: line.bankRoutingNumber ?? '000000000',
-      accountNumber: line.bankAccountNumber ?? '',
+      routingNumber: routing,
+      accountNumber: account,
       amountPoisha: BigInt(line.netPayPoisha),
       traceNumber,
     });
@@ -1196,6 +1617,7 @@ export async function exportBeftnCsv(
 ): Promise<{ filename: string; content: string }> {
   const run = await getPayrollRun(database, companyId, runId);
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
+  assertExportablePayrollRun(run);
 
   const bankLines = run.lines.filter((l) => l.paymentChannel === 'BANK' && BigInt(l.netPayPoisha) > 0n);
   const header = 'Sl No,Employee Code,Beneficiary Name,Bank Name,Branch Name,Routing Number,Account Number,Amount (BDT),Payment Reference';
@@ -1203,12 +1625,31 @@ export async function exportBeftnCsv(
 
   let sl = 1;
   for (const line of bankLines) {
-    const nameEscaped = `"${(line.employeeNameEn || '').replace(/"/g, '""')}"`;
-    const bankEscaped = `"${(line.bankName || 'BRAC Bank Ltd.').replace(/"/g, '""')}"`;
-    const bdtAmount = (Number(line.netPayPoisha) / 100).toFixed(2);
-    const ref = `"Salary ${run.periodCode ?? run.batchDate}"`;
+    const bankName = (line.bankName ?? '').trim();
+    const routing = (line.bankRoutingNumber ?? '').trim();
+    const account = (line.bankAccountNumber ?? '').trim();
+    if (!bankName || !routing || !account) {
+      throw new AppError(
+        400,
+        'EMPLOYEE_BANK_DETAILS_MISSING',
+        `Bank name, routing number, and account number are required for employee ${line.employeeCode} before BEFTN CSV export.`,
+      );
+    }
+    const branchName = (line.branchNameEn ?? '').trim() || `Routing ${routing}`;
+    const bdtAmount = formatPoishaAsBdt(BigInt(line.netPayPoisha));
+    const ref = `Salary ${run.periodCode ?? run.batchDate}`;
     csvRows.push(
-      `${sl},${line.employeeCode},${nameEscaped},${bankEscaped},"Main Branch",${line.bankRoutingNumber ?? ''},${line.bankAccountNumber ?? ''},${bdtAmount},${ref}`,
+      [
+        String(sl),
+        safeCsvCell(line.employeeCode),
+        safeCsvCell(line.employeeNameEn),
+        safeCsvCell(bankName),
+        safeCsvCell(branchName),
+        safeCsvCell(routing),
+        safeCsvCell(account),
+        bdtAmount,
+        safeCsvCell(ref),
+      ].join(','),
     );
     sl++;
   }
@@ -1226,6 +1667,7 @@ export async function exportMfsCsv(
 ): Promise<{ filename: string; content: string }> {
   const run = await getPayrollRun(database, companyId, runId);
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
+  assertExportablePayrollRun(run);
 
   const mfsLines = run.lines.filter(
     (l) => l.paymentChannel === provider && BigInt(l.netPayPoisha) > 0n,
@@ -1235,11 +1677,26 @@ export async function exportMfsCsv(
   const csvRows: string[] = [header];
 
   for (const line of mfsLines) {
-    const nameEscaped = `"${(line.employeeNameEn || '').replace(/"/g, '""')}"`;
-    const bdtAmount = (Number(line.netPayPoisha) / 100).toFixed(2);
-    const ref = `"PAY-${run.periodCode ?? run.batchDate}-${line.employeeCode}"`;
-    const msisdn = (line.mfsNumber || '').replace(/\D/g, '');
-    csvRows.push(`${msisdn},${nameEscaped},${bdtAmount},${ref},"Salary disbursement",${provider}`);
+    const msisdn = (line.mfsNumber ?? '').replace(/\D/g, '');
+    if (!msisdn) {
+      throw new AppError(
+        400,
+        'EMPLOYEE_MFS_NUMBER_MISSING',
+        `MFS wallet number is required for employee ${line.employeeCode} before ${provider} CSV export.`,
+      );
+    }
+    const bdtAmount = formatPoishaAsBdt(BigInt(line.netPayPoisha));
+    const ref = `PAY-${run.periodCode ?? run.batchDate}-${line.employeeCode}`;
+    csvRows.push(
+      [
+        safeCsvCell(msisdn),
+        safeCsvCell(line.employeeNameEn),
+        bdtAmount,
+        safeCsvCell(ref),
+        safeCsvCell('Salary disbursement'),
+        safeCsvCell(provider),
+      ].join(','),
+    );
   }
 
   const content = csvRows.join('\r\n');

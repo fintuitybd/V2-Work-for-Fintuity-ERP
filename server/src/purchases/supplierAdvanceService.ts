@@ -5,8 +5,13 @@ import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
+import { getCompanySettings } from '../company/settingsService.ts';
 import { postSystemJournalWithinTransaction, type JournalLineInput } from '../ledger/ledgerService.ts';
-import type { PurchaseAuditContext } from './purchaseService.ts';
+import {
+  allocatePurchaseNumber,
+  resolvePurchasePeriod,
+  type PurchaseAuditContext,
+} from './purchaseService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -72,6 +77,7 @@ export interface CreateSupplierAdvanceInput extends PurchaseAuditContext {
   reference?: string | null;
   narrationEn: string;
   narrationBn?: string | null;
+  canApproveHighValue?: boolean;
 }
 
 export interface ApplySupplierAdvanceInput extends PurchaseAuditContext {
@@ -285,21 +291,37 @@ async function resolveSupplierAdvanceAccount(
   advanceAccountId?: string | null,
 ): Promise<{ id: string; code: string; name_en: string }> {
   if (advanceAccountId) {
-    const res = await client.query<{ id: string; code: string; name_en: string; is_active: boolean }>(
-      `SELECT id, code, name_en, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
+    const res = await client.query<{
+      id: string;
+      code: string;
+      name_en: string;
+      account_type: string;
+      is_active: boolean;
+    }>(
+      `SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
       [companyId, advanceAccountId],
     );
     const acc = res.rows[0];
-    if (!acc || !acc.is_active) {
-      throw new AppError(400, 'INVALID_ADVANCE_ACCOUNT', 'Select an active asset account for Supplier Advances.');
+    if (!acc || !acc.is_active || acc.account_type !== 'ASSET' || acc.code === '1140') {
+      throw new AppError(
+        400,
+        'INVALID_ADVANCE_ACCOUNT',
+        'Select an active Advance to Suppliers asset account (1160 — never 1140 Input VAT).',
+      );
     }
     return acc;
   }
   const fallback = await client.query<{ id: string; code: string; name_en: string }>(
     `SELECT id, code, name_en FROM accounts
-      WHERE company_id = $1 AND is_active = true AND account_type = 'ASSET'
-        AND (code IN ('1140', '1150', '1160') OR name_en ILIKE '%advance%' OR name_en ILIKE '%prepay%')
-      ORDER BY CASE WHEN code = '1140' THEN 0 ELSE 1 END, code ASC
+      WHERE company_id = $1 AND is_active = true AND account_type = 'ASSET' AND control_subledger = 'NONE'
+        AND code <> '1140'
+        AND (
+          code = '1160'
+          OR name_en ILIKE '%Advance to Supplier%'
+          OR name_en ILIKE '%Supplier Advance%'
+          OR name_en ILIKE '%Prepaid%'
+        )
+      ORDER BY CASE WHEN code = '1160' THEN 0 ELSE 1 END, code ASC
       LIMIT 1`,
     [companyId],
   );
@@ -307,7 +329,7 @@ async function resolveSupplierAdvanceAccount(
   throw new AppError(
     409,
     'ADVANCE_ACCOUNT_NOT_FOUND',
-    'Select an active Advance to Suppliers asset account (e.g. 1140).',
+    'Select an active Advance to Suppliers asset account (1160).',
   );
 }
 
@@ -315,6 +337,9 @@ export async function createSupplierAdvance(
   pool: Pool,
   input: CreateSupplierAdvanceInput,
 ): Promise<{ advance: SupplierAdvanceDto; replayed: boolean }> {
+  if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
+    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header is required.');
+  }
   if (!isValidIsoDate(input.advanceDate)) {
     throw new AppError(400, 'INVALID_DATE', 'Use a real advance date in YYYY-MM-DD format.');
   }
@@ -329,6 +354,9 @@ export async function createSupplierAdvance(
   const cashPaidPoisha = grossPoisha - tdsPoisha;
 
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `supplier-adv:${input.companyId}:${input.idempotencyKey}`,
+    ]);
     const existing = await client.query<{ id: string }>(
       `SELECT id FROM supplier_advances WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
       [input.companyId, input.idempotencyKey],
@@ -339,13 +367,24 @@ export async function createSupplierAdvance(
       return { advance: found, replayed: true };
     }
 
-    const partyRes = await client.query<{ id: string; code: string; name_en: string; type: string }>(
-      `SELECT id, code, name_en, type FROM parties WHERE company_id = $1 AND id = $2`,
+    const settings = await getCompanySettings(client, input.companyId);
+    const highValueThreshold = BigInt(settings.approvalThresholds.highValuePoisha);
+    if (highValueThreshold > 0n && grossPoisha >= highValueThreshold && input.canApproveHighValue === false) {
+      throw new AppError(
+        403,
+        'SUPPLIER_ADVANCE_APPROVAL_REQUIRED',
+        'This supplier advance is at or above the configured approval threshold and requires APPROVE_HIGH_VALUE permission.',
+        { thresholdPoisha: highValueThreshold.toString(), grossPoisha: grossPoisha.toString() },
+      );
+    }
+
+    const partyRes = await client.query<{ id: string; code: string; name_en: string; type: string; status: string }>(
+      `SELECT id, code, name_en, type, status FROM parties WHERE company_id = $1 AND id = $2`,
       [input.companyId, input.partyId],
     );
     const party = partyRes.rows[0];
-    if (!party || (party.type !== 'SUPPLIER' && party.type !== 'BOTH')) {
-      throw new AppError(400, 'PURCHASE_PARTY_INVALID', 'Select a valid supplier for the advance payment.');
+    if (!party || party.status !== 'ACTIVE' || (party.type !== 'SUPPLIER' && party.type !== 'BOTH')) {
+      throw new AppError(400, 'PURCHASE_PARTY_INVALID', 'Select a valid active supplier for the advance payment.');
     }
 
     const bankRes = await client.query<{ id: string; name: string; gl_account_id: string }>(
@@ -380,15 +419,34 @@ export async function createSupplierAdvance(
 
     if (tdsPoisha > 0n) {
       let tdsAccountId = input.tdsPayableAccountId ?? null;
-      if (!tdsAccountId) {
+      if (tdsAccountId) {
+        const explicitTds = await client.query<{ id: string; code: string; account_type: string; is_active: boolean }>(
+          `SELECT id, code, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
+          [input.companyId, tdsAccountId],
+        );
+        const acc = explicitTds.rows[0];
+        if (!acc || !acc.is_active || acc.account_type !== 'LIABILITY' || acc.code === '2130' || acc.code === '2120') {
+          throw new AppError(
+            400,
+            'TDS_ACCOUNT_INVALID',
+            'Choose an active TDS Payable liability account (2140 — never 2130/2120).',
+          );
+        }
+      } else {
         const tdsAccRes = await client.query<{ id: string }>(
-          `SELECT id FROM accounts WHERE company_id = $1 AND is_active = true AND code IN ('2130', '2120') ORDER BY code DESC LIMIT 1`,
+          `SELECT id FROM accounts
+            WHERE company_id = $1 AND is_active = true AND account_type = 'LIABILITY' AND code = '2140'
+            LIMIT 1`,
           [input.companyId],
         );
         tdsAccountId = tdsAccRes.rows[0]?.id ?? null;
       }
       if (!tdsAccountId) {
-        throw new AppError(409, 'TDS_ACCOUNT_NOT_FOUND', 'Configure an active TDS Payable account (2130) to withhold TDS on advances.');
+        throw new AppError(
+          409,
+          'TDS_ACCOUNT_NOT_FOUND',
+          'Configure an active TDS Payable account (2140) to withhold TDS on advances.',
+        );
       }
       journalLines.push({
         accountId: tdsAccountId,
@@ -401,7 +459,14 @@ export async function createSupplierAdvance(
     }
 
     const id = randomUUID();
-    const advanceNumber = `ADV-${input.advanceDate.slice(0, 4)}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const period = await resolvePurchasePeriod(client, input.companyId, input.advanceDate);
+    const advanceNumber = await allocatePurchaseNumber(
+      client,
+      input.companyId,
+      period.fiscal_year_id,
+      period.fiscal_start,
+      'SUPPLIER_ADVANCE',
+    );
 
     const journal = await postSystemJournalWithinTransaction(client, {
       organisationId: input.organisationId,
@@ -452,6 +517,38 @@ export async function createSupplierAdvance(
       ],
     );
 
+    if (tdsPoisha > 0n) {
+      const effectiveRateBps = grossPoisha > 0n ? Number((tdsPoisha * 10_000n) / grossPoisha) : 0;
+      const taxPeriod = input.advanceDate.slice(0, 7);
+      await client.query(`SAVEPOINT sp_supp_adv_withholding`);
+      try {
+        await client.query(
+          `INSERT INTO purchase_withholding_liabilities (
+             company_id, source_type, bill_id, payment_id, allocation_id, party_id,
+             tax_type, tax_period, base_poisha, rate_bps, amount_poisha, status, journal_id, created_by
+           ) VALUES ($1,'ADVANCE',NULL,NULL,NULL,$2,'TDS',$3,$4,$5,$6,'PENDING',$7,$8)`,
+          [
+            input.companyId,
+            party.id,
+            taxPeriod,
+            grossPoisha.toString(),
+            effectiveRateBps,
+            tdsPoisha.toString(),
+            journal.id,
+            input.actorUserId,
+          ],
+        );
+        await client.query(`RELEASE SAVEPOINT sp_supp_adv_withholding`);
+      } catch (err) {
+        const pgErr = err as { code?: string };
+        if (pgErr.code === '23514') {
+          await client.query(`ROLLBACK TO SAVEPOINT sp_supp_adv_withholding`);
+        } else {
+          throw err;
+        }
+      }
+    }
+
     await writeAuditEvent(client, {
       organisationId: input.organisationId,
       companyId: input.companyId,
@@ -481,7 +578,10 @@ export async function createSupplierAdvance(
 export async function applySupplierAdvanceToBill(
   pool: Pool,
   input: ApplySupplierAdvanceInput,
-): Promise<{ advance: SupplierAdvanceDto; allocationId: string; journalId: string }> {
+): Promise<{ advance: SupplierAdvanceDto; allocationId: string; journalId: string; replayed: boolean }> {
+  if (!input.idempotencyKey || input.idempotencyKey.length > 200) {
+    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header is required.');
+  }
   if (!isValidIsoDate(input.allocationDate)) {
     throw new AppError(400, 'INVALID_DATE', 'Use a real knock-off date in YYYY-MM-DD format.');
   }
@@ -491,6 +591,32 @@ export async function applySupplierAdvanceToBill(
   }
 
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `supplier-adv-apply:${input.companyId}:${input.idempotencyKey}`,
+    ]);
+    const existingAlloc = await client.query<{ id: string; advance_id: string; journal_id: string | null }>(
+      `SELECT id, advance_id, journal_id FROM supplier_advance_allocations
+        WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [input.companyId, input.idempotencyKey],
+    );
+    if (existingAlloc.rows[0]) {
+      if (existingAlloc.rows[0].advance_id !== input.advanceId) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_REUSED',
+          'That Idempotency-Key was already used to apply a different supplier advance.',
+        );
+      }
+      const list = await listSupplierAdvances(client, input.companyId);
+      const found = list.advances.find((a) => a.id === existingAlloc.rows[0]!.advance_id)!;
+      return {
+        advance: found,
+        allocationId: existingAlloc.rows[0].id,
+        journalId: existingAlloc.rows[0].journal_id ?? '',
+        replayed: true,
+      };
+    }
+
     const advRes = await client.query<{
       id: string;
       advance_number: string;
@@ -519,6 +645,7 @@ export async function applySupplierAdvanceToBill(
 
     const billRes = await client.query<{
       id: string;
+      doc_type: string;
       document_no: string | null;
       supplier_invoice_no: string;
       party_id: string;
@@ -528,7 +655,7 @@ export async function applySupplierAdvanceToBill(
       gross_poisha: string;
       allocated_poisha: string;
     }>(
-      `SELECT d.id, d.document_no, d.supplier_invoice_no, d.party_id, p.code AS party_code,
+      `SELECT d.id, d.doc_type, d.document_no, d.supplier_invoice_no, d.party_id, p.code AS party_code,
               p.name_en AS party_name_en, d.status, d.gross_poisha::text AS gross_poisha,
               (
                 COALESCE((
@@ -541,7 +668,15 @@ export async function applySupplierAdvanceToBill(
                 COALESCE((
                   SELECT sum(saa.amount_poisha)
                     FROM supplier_advance_allocations saa
-                   WHERE saa.company_id = d.company_id AND saa.document_id = d.id
+                    JOIN supplier_advances sa ON sa.company_id = saa.company_id AND sa.id = saa.advance_id
+                   WHERE saa.company_id = d.company_id AND saa.document_id = d.id AND sa.status <> 'REVERSED'
+                ), 0)
+                +
+                COALESCE((
+                  SELECT sum(dn.gross_poisha)
+                    FROM purchase_documents dn
+                   WHERE dn.company_id = d.company_id AND dn.original_document_id = d.id
+                     AND dn.doc_type = 'DEBIT_NOTE' AND dn.status = 'POSTED'
                 ), 0)
               )::bigint::text AS allocated_poisha
          FROM purchase_documents d
@@ -551,8 +686,12 @@ export async function applySupplierAdvanceToBill(
       [input.companyId, input.documentId],
     );
     const bill = billRes.rows[0];
-    if (!bill || bill.status !== 'POSTED') {
-      throw new AppError(404, 'PURCHASE_DOCUMENT_NOT_FOUND', 'Posted supplier bill not found.');
+    if (!bill || bill.status !== 'POSTED' || bill.doc_type === 'DEBIT_NOTE') {
+      throw new AppError(
+        404,
+        'PURCHASE_DOCUMENT_NOT_FOUND',
+        'Posted supplier bill not found. Supplier advances cannot be applied to debit notes.',
+      );
     }
     if (bill.party_id !== adv.party_id) {
       throw new AppError(400, 'SUPPLIER_ADVANCE_PARTY_MISMATCH', 'The advance and the purchase bill must belong to the same supplier.');
@@ -664,6 +803,7 @@ export async function applySupplierAdvanceToBill(
       advance: list.advances.find((a) => a.id === adv.id)!,
       allocationId,
       journalId: journal.id,
+      replayed: false,
     };
   });
 }

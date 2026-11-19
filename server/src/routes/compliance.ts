@@ -47,6 +47,16 @@ const fileEventSchema = z.object({
   lockPeriod: z.boolean().optional(),
 });
 
+function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
+  if (!auth.user.emailVerifiedAt) {
+    throw new AppError(
+      403,
+      'EMAIL_VERIFICATION_REQUIRED',
+      'Verify your email address before modifying statutory compliance filings or locking periods.',
+    );
+  }
+}
+
 function context(request: Parameters<typeof getAuth>[0]) {
   const auth = getAuth(request);
   const company = auth.company;
@@ -103,6 +113,8 @@ export const complianceRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/compliance/generate',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(generateSchema, request.body ?? {});
       const result = await generateComplianceEventsForFiscalYear(app.db, companyId, body.fiscalYearId ?? null);
@@ -119,6 +131,18 @@ export const complianceRoutes: FastifyPluginAsync = async (app) => {
       const { companyId, eventId } = parseInput(eventParams, request.params);
       const body = parseInput(fileEventSchema, request.body);
       const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+
+      if (body.lockPeriod) {
+        const perms = (ctx.company as { permissions?: readonly string[] }).permissions;
+        if (!Array.isArray(perms) || !perms.includes('APPROVE_CLOSE_CHECKER')) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            'Locking an accounting period requires the APPROVE_CLOSE_CHECKER permission.',
+          );
+        }
+      }
 
       const event = await recordFilingAndAck(app.db, companyId, eventId, {
         filingReference: body.filingReference,

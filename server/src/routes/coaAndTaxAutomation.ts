@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
+import { hasPermission, isRole } from '../auth/permissions.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 
 function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
@@ -86,6 +87,7 @@ const batchAccountsSchema = z.object({
         subCategory: z.enum(ACCOUNT_SUB_CATEGORIES),
         ifrsCategory: z.enum(IFRS_CATEGORIES).default('NA_BALANCE_SHEET'),
         parentId: z.string().uuid().optional().nullable(),
+        parentCode: z.string().trim().max(32).optional().nullable(),
         controlSubledger: z.enum(CONTROL_SUBLEDGERS).default('NONE'),
         taxMapping: z.record(z.string(), z.string()).default({}),
         isActive: z.boolean().default(true),
@@ -154,16 +156,21 @@ export const coaAndTaxAutomationRoutes: FastifyPluginAsync = async (app) => {
         `SELECT industry FROM companies WHERE id = $1`,
         [params.companyId],
       );
+      const canManageCompanySettings = Boolean(
+        auth.role && isRole(auth.role) && hasPermission(auth.role, 'MANAGE_COMPANY_SETTINGS'),
+      );
       return preloadCoaForCompany(app.db, {
         companyId: params.companyId,
         organisationId: auth.company!.organisationId,
         actorUserId: auth.user.id,
+        actorRole: auth.role ?? null,
+        actorName: auth.user.name,
         sessionId: auth.session.id,
         ip: request.ip,
         userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
         requestId: request.id,
         preset: body.preset ?? companyRes.rows[0]?.industry ?? 'STANDARD_BD',
-        autoActivateTaxPolicy: body.autoActivateTaxPolicy ?? true,
+        autoActivateTaxPolicy: canManageCompanySettings ? (body.autoActivateTaxPolicy ?? true) : false,
       });
     },
   );

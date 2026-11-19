@@ -70,7 +70,7 @@ const documentSchema = z
     lines: z.array(documentLineSchema).min(1).max(200),
   })
   .superRefine((value, context) => {
-    if (value.docType === 'CREDIT_NOTE') {
+    if (value.docType === 'CREDIT_NOTE' || value.docType === 'DEBIT_NOTE') {
       if (!value.originalDocumentId) {
         context.addIssue({
           code: 'custom',
@@ -79,8 +79,17 @@ const documentSchema = z
         });
       }
       if (!value.creditReason || value.creditReason.trim().length < 3) {
-        context.addIssue({ code: 'custom', path: ['creditReason'], message: 'A credit-note reason is required.' });
+        context.addIssue({
+          code: 'custom',
+          path: ['creditReason'],
+          message:
+            value.docType === 'DEBIT_NOTE'
+              ? 'A debit-note reason is required.'
+              : 'A credit-note reason is required.',
+        });
       }
+    }
+    if (value.docType === 'CREDIT_NOTE') {
       value.lines.forEach((line, index) => {
         if (!line.originalLineId) {
           context.addIssue({
@@ -91,6 +100,13 @@ const documentSchema = z
         }
       });
     } else {
+      if (value.docType !== 'DEBIT_NOTE' && value.originalDocumentId) {
+        context.addIssue({
+          code: 'custom',
+          path: ['originalDocumentId'],
+          message: 'A sales invoice or quotation cannot reference an original invoice.',
+        });
+      }
       value.lines.forEach((line, index) => {
         if (!line.unitPrice) {
           context.addIssue({ code: 'custom', path: ['lines', index, 'unitPrice'], message: 'Unit price is required.' });
@@ -395,12 +411,21 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(documentParams, request.params);
       const body = parseInput(postDocumentBodySchema, request.body ?? {});
+      const canOverrideCreditLimit = ctx.auth.permissions.includes('APPROVE_HIGH_VALUE');
+      if (body.creditLimitOverride && !canOverrideCreditLimit) {
+        throw new AppError(
+          403,
+          'CREDIT_LIMIT_OVERRIDE_FORBIDDEN',
+          'Overriding a customer credit limit requires the APPROVE_HIGH_VALUE permission.',
+        );
+      }
       const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
       return postSalesDocument(app.db, {
         ...ctx.audit,
         companyId: params.companyId,
         documentId: params.documentId,
         idempotencyKey,
+        canOverrideCreditLimit,
         ...(body.creditLimitOverride !== undefined ? { creditLimitOverride: body.creditLimitOverride } : {}),
         ...(body.creditLimitOverrideReason !== undefined
           ? { creditLimitOverrideReason: body.creditLimitOverrideReason }

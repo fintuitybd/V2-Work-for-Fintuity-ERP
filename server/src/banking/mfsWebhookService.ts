@@ -6,6 +6,7 @@ import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
 import { isValidIsoDate } from '../company/dates.ts';
 import { allocateSalesNumber, resolvePeriodForNumbering } from '../sales/salesService.ts';
 import { postSystemJournalWithinTransaction } from '../ledger/ledgerService.ts';
+import { assertStatementImportAllowed } from './common.ts';
 
 export type MfsProvider = 'BKASH' | 'NAGAD' | 'SSLCOMMERZ' | 'AAMARPAY';
 
@@ -71,6 +72,7 @@ export interface PgwBatchTransactionInput {
   amount?: string | number;
   mdrFeeBps?: number;
   valueDate?: string;
+  signature?: string;
 }
 
 export interface PgwBatchSettlementInput {
@@ -81,6 +83,7 @@ export interface PgwBatchSettlementInput {
   transactions: PgwBatchTransactionInput[];
   secret?: string;
   signature?: string;
+  idempotencyKey?: string | null;
   audit?: {
     organisationId?: string | null;
     actorUserId?: string | null;
@@ -95,6 +98,7 @@ export interface PgwBatchReconciliationResult {
   batchReference: string;
   provider: MfsProvider;
   settlementDate: string;
+  verificationStatus?: 'VERIFIED' | 'PENDING_VERIFICATION';
   totalTransactions: number;
   reconciledCount: number;
   replayedCount: number;
@@ -107,16 +111,25 @@ export interface PgwBatchReconciliationResult {
   events: MfsWebhookEventDto[];
 }
 
-export function getWebhookSecret(provider: string, overrideSecret?: string): string {
+export function getWebhookSecret(provider: string, overrideSecret?: string, companyId?: string): string {
   if (overrideSecret && overrideSecret.trim()) return overrideSecret.trim();
-  const upper = provider.toUpperCase();
+  const upper = provider.toUpperCase().trim();
+  if (companyId && companyId.trim()) {
+    const normalizedCompany = companyId.trim().replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
+    const companySecret =
+      process.env[`${upper}_WEBHOOK_SECRET_${normalizedCompany}`] ||
+      process.env[`${upper}_WEBHOOK_SECRET_${companyId.trim()}`];
+    if (companySecret && companySecret.trim()) {
+      return companySecret.trim();
+    }
+  }
   const providerKey = `${upper}_WEBHOOK_SECRET`;
-  const secret = process.env[providerKey] || process.env.MFS_WEBHOOK_SECRET;
+  const secret = process.env[providerKey];
   if (!secret || !secret.trim()) {
     throw new AppError(
       500,
       'MFS_WEBHOOK_SECRET_NOT_CONFIGURED',
-      `Webhook secret is not configured for provider ${provider}. Set ${providerKey} or MFS_WEBHOOK_SECRET in environment variables.`,
+      `Webhook secret is not configured for provider ${provider}. Set ${providerKey} in environment variables.`,
     );
   }
   return secret.trim();
@@ -161,8 +174,8 @@ export function calculateMdrFeeSplit(
   if (grossAmountPoisha < 0n) {
     throw new AppError(400, 'INVALID_AMOUNT', 'Gross amount cannot be negative.');
   }
-  if (mdrFeeBps < 0 || mdrFeeBps > 10000) {
-    throw new AppError(400, 'INVALID_MDR_RATE', 'MDR fee basis points must be between 0 and 10000.');
+  if (!Number.isInteger(mdrFeeBps) || mdrFeeBps < 0 || mdrFeeBps > 10000) {
+    throw new AppError(400, 'INVALID_MDR_RATE', 'MDR fee basis points must be an integer between 0 and 10000.');
   }
   const mdrFeePoisha = (grossAmountPoisha * BigInt(mdrFeeBps)) / 10000n;
   const netSettledPoisha = grossAmountPoisha - mdrFeePoisha;
@@ -269,10 +282,10 @@ async function resolveMfsAccounts(
     mfsWallet = inserted.rows[0]!;
   }
 
-  // 2. MDR Fee Expense: Account 5190 (IFRS 18 Operating Expenses)
+  // 2. MDR Fee Expense: Account 5510 (Bank & MFS Charges, IFRS 18 Operating Expenses)
   let mdrFee = (
     await client.query<{ id: string; code: string }>(
-      `SELECT id, code FROM accounts WHERE company_id = $1 AND code = '5190' AND is_active = true LIMIT 1`,
+      `SELECT id, code FROM accounts WHERE company_id = $1 AND code = '5510' AND is_active = true LIMIT 1`,
       [companyId],
     )
   ).rows[0];
@@ -290,7 +303,7 @@ async function resolveMfsAccounts(
     const inserted = await client.query<{ id: string; code: string }>(
       `INSERT INTO accounts (
          company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category, control_subledger, currency, is_active
-       ) VALUES ($1, '5190', 'MFS & Payment Gateway MDR Charges', 'এমএফএস ও গেটওয়ে এমডিআর খরচ', 'EXPENSE', 'OPERATING_EXPENSE', 'OPERATING', 'NONE', 'BDT', true)
+       ) VALUES ($1, '5510', 'Bank & MFS Charges', 'ব্যাংক ও এমএফএস চার্জ', 'EXPENSE', 'OPERATING_EXPENSE', 'OPERATING', 'NONE', 'BDT', true)
        RETURNING id, code`,
       [companyId],
     );
@@ -358,9 +371,52 @@ async function resolveBankAccountId(
   return inserted.rows[0]!.id;
 }
 
+async function resolveSystemActor(
+  client: PoolClient,
+  companyId: string,
+  preferredUserId?: string | null,
+): Promise<string> {
+  if (preferredUserId && preferredUserId.trim()) {
+    const memberCheck = await client.query<{ user_id: string }>(
+      `SELECT m.user_id
+         FROM company_memberships cm
+         JOIN memberships m ON m.id = cm.membership_id
+        WHERE cm.company_id = $1 AND m.user_id = $2
+        LIMIT 1`,
+      [companyId, preferredUserId.trim()],
+    );
+    if (memberCheck.rows[0]?.user_id) {
+      return memberCheck.rows[0].user_id;
+    }
+    const directUser = await client.query<{ id: string }>(
+      `SELECT id FROM users WHERE id = $1 LIMIT 1`,
+      [preferredUserId.trim()],
+    );
+    if (directUser.rows[0]?.id) {
+      return directUser.rows[0].id;
+    }
+  }
+
+  const companyMember = await client.query<{ user_id: string }>(
+    `SELECT m.user_id
+       FROM company_memberships cm
+       JOIN memberships m ON m.id = cm.membership_id
+      WHERE cm.company_id = $1
+        AND m.user_id IS NOT NULL
+      ORDER BY (cm.status = 'ACTIVE' AND m.status = 'ACTIVE') DESC, cm.created_at ASC
+      LIMIT 1`,
+    [companyId],
+  );
+  const actorUserId = companyMember.rows[0]?.user_id;
+  if (!actorUserId) {
+    throw new AppError(500, 'USER_NOT_FOUND', 'No valid company user found to attribute transaction.');
+  }
+  return actorUserId;
+}
+
 export async function processMfsWebhook(
   pool: Pool,
-  input: ProcessMfsWebhookInput,
+  input: ProcessMfsWebhookInput & { allowUnsignedBatch?: boolean },
 ): Promise<{
   event: MfsWebhookEventDto;
   replayed: boolean;
@@ -377,11 +433,19 @@ export async function processMfsWebhook(
       ? input.rawPayload
       : JSON.stringify(input.payload);
 
-  const secret = getWebhookSecret(provider, input.secret);
-  const signatureVerified = verifyWebhookSignature(rawPayload, input.signature, secret);
-
-  if (!signatureVerified) {
-    throw new AppError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature verification failed');
+  let signatureVerified = false;
+  if (input.signature && input.signature.trim()) {
+    const secret = getWebhookSecret(provider, input.secret, input.companyId);
+    signatureVerified = verifyWebhookSignature(rawPayload, input.signature, secret);
+    if (!signatureVerified) {
+      throw new AppError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature verification failed');
+    }
+  } else if (!input.allowUnsignedBatch) {
+    const secret = getWebhookSecret(provider, input.secret, input.companyId);
+    signatureVerified = verifyWebhookSignature(rawPayload, input.signature, secret);
+    if (!signatureVerified) {
+      throw new AppError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature verification failed');
+    }
   }
 
   const externalTrxId = String(
@@ -397,8 +461,26 @@ export async function processMfsWebhook(
   }
 
   let grossAmountPoisha: bigint;
-  if (input.payload.grossAmountPoisha !== undefined && input.payload.grossAmountPoisha !== null) {
-    grossAmountPoisha = BigInt(input.payload.grossAmountPoisha);
+  if (
+    input.payload.grossAmountPoisha !== undefined &&
+    input.payload.grossAmountPoisha !== null &&
+    String(input.payload.grossAmountPoisha).trim() !== ''
+  ) {
+    const rawPoisha = input.payload.grossAmountPoisha;
+    if (typeof rawPoisha === 'bigint') {
+      grossAmountPoisha = rawPoisha;
+    } else if (typeof rawPoisha === 'number') {
+      if (!Number.isInteger(rawPoisha)) {
+        throw new AppError(400, 'INVALID_AMOUNT', 'grossAmountPoisha must be an integer poisha amount.');
+      }
+      grossAmountPoisha = BigInt(rawPoisha);
+    } else {
+      const text = String(rawPoisha).trim();
+      if (!/^-?\d+$/.test(text)) {
+        throw new AppError(400, 'INVALID_AMOUNT', 'grossAmountPoisha must be an integer poisha amount.');
+      }
+      grossAmountPoisha = BigInt(text);
+    }
   } else if (input.payload.amount !== undefined && input.payload.amount !== null) {
     const parsed = parseBdtToPoisha(String(input.payload.amount));
     if (parsed === null) throw new AppError(400, 'INVALID_AMOUNT', 'Invalid transaction amount.');
@@ -412,7 +494,7 @@ export async function processMfsWebhook(
   }
 
   const mdrFeeBpsRaw = input.payload.mdrFeeBps ?? input.payload.mdr_fee_bps;
-  const mdrFeeBps = mdrFeeBpsRaw !== undefined ? Number(mdrFeeBpsRaw) : 150; // default 1.50%
+  const mdrFeeBps = mdrFeeBpsRaw !== undefined && mdrFeeBpsRaw !== null ? Number(mdrFeeBpsRaw) : 150; // default 1.50%
   const { mdrFeePoisha, netSettledPoisha } = calculateMdrFeeSplit(grossAmountPoisha, mdrFeeBps);
 
   const targetInvoiceId = (
@@ -469,6 +551,7 @@ export async function processMfsWebhook(
       id: string;
       company_id: string;
       branch_id: string | null;
+      doc_type: string;
       party_id: string;
       party_code: string;
       party_name: string;
@@ -484,20 +567,22 @@ export async function processMfsWebhook(
         id: string;
         company_id: string;
         branch_id: string | null;
-        party_id: string;
-        party_code: string;
-        party_name: string;
+        doc_type: string;
+        party_id: string | null;
+        party_code: string | null;
+        party_name: string | null;
+        party_status: string | null;
         status: string;
         gross_poisha: string;
         document_no: string | null;
         created_by: string;
         posted_by: string | null;
       }>(
-        `SELECT sd.id, sd.company_id, sd.branch_id, sd.party_id, sd.status, sd.gross_poisha::text,
+        `SELECT sd.id, sd.company_id, sd.branch_id, sd.doc_type, sd.party_id, sd.status, sd.gross_poisha::text,
                 sd.document_no, sd.created_by, sd.posted_by,
-                p.code AS party_code, p.name_en AS party_name
+                p.code AS party_code, p.name_en AS party_name, p.status AS party_status
            FROM sales_documents sd
-           JOIN parties p ON p.company_id = sd.company_id AND p.id = sd.party_id
+           LEFT JOIN parties p ON p.company_id = sd.company_id AND p.id = sd.party_id
           WHERE sd.company_id = $1 AND sd.id = $2
             FOR UPDATE OF sd`,
         [input.companyId, targetInvoiceId],
@@ -506,21 +591,49 @@ export async function processMfsWebhook(
       if (!invRes.rows[0]) {
         throw new AppError(404, 'SALES_DOCUMENT_NOT_FOUND', `Invoice ${targetInvoiceId} not found.`);
       }
-      invoiceRow = invRes.rows[0];
-
-      if (invoiceRow.status !== 'POSTED') {
+      const foundInvoice = invRes.rows[0];
+      if (foundInvoice.doc_type !== 'SALES_INVOICE') {
+        throw new AppError(
+          409,
+          'SALES_DOCUMENT_INVALID_TYPE',
+          `Only SALES_INVOICE documents can be settled via MFS/PGW. Found ${foundInvoice.doc_type}.`,
+        );
+      }
+      if (!foundInvoice.party_id || !foundInvoice.party_code || !foundInvoice.party_name) {
+        throw new AppError(
+          409,
+          'SALES_DOCUMENT_PARTY_REQUIRED',
+          'Invoice must be linked to a valid customer party before settlement.',
+        );
+      }
+      if (foundInvoice.party_status && foundInvoice.party_status !== 'ACTIVE') {
+        throw new AppError(
+          409,
+          'PARTY_INACTIVE',
+          `Customer party ${foundInvoice.party_code} is not active.`,
+        );
+      }
+      if (foundInvoice.status !== 'POSTED') {
         throw new AppError(
           409,
           'SALES_DOCUMENT_NOT_POSTED',
-          `Only posted invoices can be settled. Current status is ${invoiceRow.status}.`,
+          `Only posted invoices can be settled. Current status is ${foundInvoice.status}.`,
         );
       }
+
+      invoiceRow = {
+        ...foundInvoice,
+        party_id: foundInvoice.party_id,
+        party_code: foundInvoice.party_code,
+        party_name: foundInvoice.party_name,
+      };
 
       // Check open AR amount
       const openRes = await client.query<{ outstanding_poisha: string }>(
         `SELECT outstanding_poisha::text AS outstanding_poisha
            FROM sales_ar_open_items
-          WHERE company_id = $1 AND document_id = $2`,
+          WHERE company_id = $1 AND document_id = $2
+            FOR UPDATE`,
         [input.companyId, targetInvoiceId],
       );
       const openPoisha = openRes.rows[0] ? BigInt(openRes.rows[0].outstanding_poisha) : BigInt(invoiceRow.gross_poisha);
@@ -534,24 +647,14 @@ export async function processMfsWebhook(
       }
     }
 
-    // Resolve system user ID for audit/tracking
-    let actorUserId = input.audit?.actorUserId || invoiceRow?.posted_by || invoiceRow?.created_by;
-    if (!actorUserId) {
-      const userRes = await client.query<{ user_id: string }>(
-        `SELECT membership_id AS user_id FROM company_memberships WHERE company_id = $1 LIMIT 1`,
-        [input.companyId],
-      );
-      actorUserId = userRes.rows[0]?.user_id;
-    }
-    if (!actorUserId) {
-      const ownerRes = await client.query<{ id: string }>(`SELECT id FROM users LIMIT 1`);
-      actorUserId = ownerRes.rows[0]?.id;
-    }
-    if (!actorUserId) {
-      throw new AppError(500, 'USER_NOT_FOUND', 'No valid user found to attribute transaction.');
-    }
+    // Resolve system user ID strictly within company_id
+    const actorUserId = await resolveSystemActor(
+      client,
+      input.companyId,
+      input.audit?.actorUserId || invoiceRow?.posted_by || invoiceRow?.created_by,
+    );
 
-    // Resolve accounts: 1120 (MFS Wallet), 5190 (MDR Fee Charges), 1210 (Accounts Receivable)
+    // Resolve accounts: 1120 (MFS Wallet), 5510 (MDR Fee Charges), 1210 (Accounts Receivable)
     const { mfsWalletAccount, mdrFeeAccount, arAccount } = await resolveMfsAccounts(
       client,
       input.companyId,
@@ -566,9 +669,47 @@ export async function processMfsWebhook(
       mfsWalletAccount.id,
     );
 
+    // Ensure statement line import is allowed for this period and reconciliation status
+    await assertStatementImportAllowed(client, input.companyId, bankAccountId, valueDate);
+
+    // Resolve party linkage for AR control line even when no targetInvoiceId is supplied
+    let partyCode: string | null = invoiceRow?.party_code ?? null;
+    let partyName: string | null = invoiceRow?.party_name ?? null;
+    if (!partyCode || !partyName) {
+      const payloadPartyId =
+        typeof input.payload.partyId === 'string'
+          ? input.payload.partyId.trim()
+          : typeof input.payload.party_id === 'string'
+            ? input.payload.party_id.trim()
+            : null;
+      if (payloadPartyId) {
+        const partyRes = await client.query<{ code: string; name_en: string; status: string }>(
+          `SELECT code, name_en, status FROM parties WHERE company_id = $1 AND id = $2 LIMIT 1`,
+          [input.companyId, payloadPartyId],
+        );
+        const p = partyRes.rows[0];
+        if (!p || p.status !== 'ACTIVE') {
+          throw new AppError(409, 'SALES_DOCUMENT_PARTY_REQUIRED', 'A valid active customer party is required.');
+        }
+        partyCode = p.code;
+        partyName = p.name_en;
+      } else {
+        const defaultCustomer = await client.query<{ code: string; name_en: string }>(
+          `SELECT code, name_en FROM parties
+            WHERE company_id = $1 AND status = 'ACTIVE' AND kind IN ('CUSTOMER', 'BOTH')
+            ORDER BY created_at ASC LIMIT 1`,
+          [input.companyId],
+        );
+        if (defaultCustomer.rows[0]) {
+          partyCode = defaultCustomer.rows[0].code;
+          partyName = defaultCustomer.rows[0].name_en;
+        }
+      }
+    }
+
     // 2. Post balanced 3-line GL journal:
     // DR 1120 MFS Merchant Wallet: netSettledPoisha
-    // DR 5190 MFS & Payment Gateway MDR Charges: mdrFeePoisha
+    // DR 5510 Bank & MFS Charges: mdrFeePoisha
     // CR 1210 Accounts Receivable: grossAmountPoisha
     const journalLines: Array<{
       accountId: string;
@@ -599,8 +740,8 @@ export async function processMfsWebhook(
       accountId: arAccount.id,
       debit: '0',
       credit: formatPoishaAsBdt(grossAmountPoisha),
-      partyReference: invoiceRow?.party_code ?? null,
-      partyName: invoiceRow?.party_name ?? null,
+      partyReference: partyCode,
+      partyName: partyName,
       memo: `AR cleared via ${provider} ${externalTrxId}`,
     });
 
@@ -674,7 +815,10 @@ export async function processMfsWebhook(
       );
     }
 
-    // 3. Auto-create matched bank_statement_lines record
+    // 3. Auto-create matched bank_statement_lines record with serialized line_no per bank account
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `bank-statement-lines:${input.companyId}:${bankAccountId}`,
+    ]);
     const lineNoRes = await client.query<{ next_line: string }>(
       `SELECT COALESCE(MAX(line_no), 0) + 1 AS next_line
          FROM bank_statement_lines
@@ -805,14 +949,14 @@ export async function reconcilePgwBatch(
       batchReference: input.batchReference,
       ...trx,
     });
-    const secret = getWebhookSecret(provider, input.secret);
-    const signature = crypto.createHmac('sha256', secret).update(rawPayload).digest('hex');
+    const providedSignature = trx.signature?.trim() || input.signature?.trim() || undefined;
 
     const result = await processMfsWebhook(pool, {
       companyId: input.companyId,
       provider,
-      signature,
-      secret,
+      ...(providedSignature ? { signature: providedSignature } : {}),
+      ...(input.secret ? { secret: input.secret } : {}),
+      allowUnsignedBatch: !providedSignature,
       rawPayload,
       payload: {
         externalTrxId: trx.externalTrxId,
@@ -836,10 +980,12 @@ export async function reconcilePgwBatch(
     totalNet += BigInt(result.event.netSettledPoisha);
   }
 
+  const allVerified = events.length > 0 && events.every((event) => event.signatureVerified);
   return {
     batchReference: input.batchReference,
     provider,
     settlementDate: input.settlementDate,
+    verificationStatus: allVerified ? 'VERIFIED' : 'PENDING_VERIFICATION',
     totalTransactions: input.transactions.length,
     reconciledCount,
     replayedCount,

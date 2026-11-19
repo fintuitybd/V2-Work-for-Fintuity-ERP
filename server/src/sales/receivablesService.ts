@@ -181,7 +181,7 @@ export interface ArAgeingDto {
 export interface CustomerStatementLineDto {
   id: string;
   date: string;
-  kind: 'SALES_INVOICE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF';
+  kind: 'SALES_INVOICE' | 'DEBIT_NOTE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF' | 'ADVANCE_ALLOCATION';
   reference: string;
   memo: string;
   debitPoisha: string;
@@ -484,21 +484,17 @@ async function resolveWithholdingOffsetAccount(
 ): Promise<string> {
   const byCode = await database.query<{ id: string }>(
     `SELECT id FROM accounts
-      WHERE company_id = $1 AND code = ANY($2::text[]) AND is_active = true
+      WHERE company_id = $1 AND code = ANY($2::text[]) AND is_active = true AND control_subledger = 'NONE'
       ORDER BY array_position($2::text[], code) ASC
       LIMIT 1`,
     [companyId, [...preferredCodes]],
   );
   if (byCode.rows[0]?.id) return byCode.rows[0].id;
-  const fallback = await database.query<{ id: string }>(
-    `SELECT id FROM accounts
-      WHERE company_id = $1 AND account_type = $2 AND is_active = true AND control_subledger = 'NONE'
-      ORDER BY code ASC
-      LIMIT 1`,
-    [companyId, fallbackType],
+  throw new AppError(
+    409,
+    'SALES_WITHHOLDING_ACCOUNT_MISSING',
+    `Active ${fallbackType} account (${preferredCodes.join(', ')}) for customer tax withholding not found.`,
   );
-  if (fallback.rows[0]?.id) return fallback.rows[0].id;
-  throw new AppError(400, 'SALES_WITHHOLDING_ACCOUNT_MISSING', `Active ${fallbackType} account for customer tax withholding not found.`);
 }
 
 async function receiptById(database: Queryable, companyId: string, receiptId: string): Promise<SalesReceiptDto> {
@@ -695,7 +691,18 @@ export async function postSalesReceipt(
     if (allocationInputs.some((entry) => entry.amount + entry.writeOff <= 0n)) {
       throw new AppError(400, 'SALES_RECEIPT_ALLOCATION_INVALID', 'Every allocation must clear a positive amount.');
     }
-    const documentIds = [...new Set(allocationInputs.map((entry) => entry.documentId))];
+    const seenDocumentIds = new Set<string>();
+    for (const entry of allocationInputs) {
+      if (seenDocumentIds.has(entry.documentId)) {
+        throw new AppError(
+          400,
+          'SALES_RECEIPT_DUPLICATE_INVOICE',
+          `Duplicate invoice ${entry.documentId} in receipt allocations. Combine amounts into a single allocation per invoice.`,
+        );
+      }
+      seenDocumentIds.add(entry.documentId);
+    }
+    const documentIds = [...seenDocumentIds];
     await lockInvoices(client, input.companyId, party.id, documentIds);
     const openAmounts = await loadOpenAmounts(client, input.companyId, documentIds);
     const cashAllocated = allocationInputs.reduce((sum, entry) => sum + entry.amount, 0n);
@@ -775,8 +782,8 @@ export async function postSalesReceipt(
       const vdsOffsetAccountId = await resolveWithholdingOffsetAccount(
         client,
         input.companyId,
-        ['2130', '1145', '2141'],
-        'LIABILITY',
+        ['1125', '1145', '1140'],
+        'ASSET',
       );
       journalLines.push({
         accountId: vdsOffsetAccountId,
@@ -966,7 +973,18 @@ export async function allocateSalesReceipt(
         { unappliedPoisha: unapplied.toString() },
       );
     }
-    const documentIds = [...new Set(allocationInputs.map((entry) => entry.documentId))];
+    const seenDocumentIds = new Set<string>();
+    for (const entry of allocationInputs) {
+      if (seenDocumentIds.has(entry.documentId)) {
+        throw new AppError(
+          400,
+          'SALES_RECEIPT_DUPLICATE_INVOICE',
+          `Duplicate invoice ${entry.documentId} in receipt allocations. Combine amounts into a single allocation per invoice.`,
+        );
+      }
+      seenDocumentIds.add(entry.documentId);
+    }
+    const documentIds = [...seenDocumentIds];
     await lockInvoices(client, input.companyId, receipt.party_id, documentIds);
     const openAmounts = await loadOpenAmounts(client, input.companyId, documentIds);
     for (const allocation of allocationInputs) {
@@ -1272,7 +1290,7 @@ export async function getArAgeing(
           WHERE doc_type = 'CREDIT_NOTE' AND status = 'POSTED' AND doc_date <= $2::date
           GROUP BY company_id, original_document_id
        ) c ON c.company_id = d.company_id AND c.original_document_id = d.id
-      WHERE d.company_id = $1 AND d.doc_type = 'SALES_INVOICE'
+      WHERE d.company_id = $1 AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
         AND d.status = 'POSTED' AND d.doc_date <= $2::date
         AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(caa.adv_allocated_poisha, 0)
              - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0)) <> 0${partyFilter}${branchFilter}
@@ -1302,7 +1320,8 @@ export async function getArAgeing(
   }>(
     `SELECT r.id AS receipt_id, r.receipt_number, r.receipt_date, r.party_id,
             p.code AS party_code, p.name_en AS party_name_en,
-            (r.amount_poisha - COALESCE(sum(al.amount_poisha), 0))::text AS unapplied_poisha
+            ((r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))
+              - COALESCE(sum(al.amount_poisha), 0))::text AS unapplied_poisha
        FROM sales_receipts r
        JOIN parties p ON p.company_id = r.company_id AND p.id = r.party_id
        LEFT JOIN sales_receipt_allocations al
@@ -1310,7 +1329,8 @@ export async function getArAgeing(
         AND al.created_at < ($2::date + interval '1 day')
       WHERE r.company_id = $1 AND r.status = 'POSTED' AND r.receipt_date <= $2::date${creditPartyFilter}
       GROUP BY r.id, p.code, p.name_en
-     HAVING (r.amount_poisha - COALESCE(sum(al.amount_poisha), 0)) > 0
+     HAVING ((r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))
+              - COALESCE(sum(al.amount_poisha), 0)) > 0
       ORDER BY r.receipt_date ASC`,
     creditsParams,
   );
@@ -1456,33 +1476,40 @@ export async function getCustomerStatement(
     credits: string;
     receipts: string;
     write_offs: string;
+    advance_allocations: string;
   }>(
     `SELECT
        COALESCE((SELECT sum(gross_poisha) FROM sales_documents
-                  WHERE company_id = $1 AND party_id = $2 AND doc_type = 'SALES_INVOICE'
+                  WHERE company_id = $1 AND party_id = $2 AND doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
                     AND status = 'POSTED' AND doc_date < $3::date), 0)::text AS invoices,
        COALESCE((SELECT sum(gross_poisha) FROM sales_documents
                   WHERE company_id = $1 AND party_id = $2 AND doc_type = 'CREDIT_NOTE'
                     AND status = 'POSTED' AND doc_date < $3::date), 0)::text AS credits,
-       COALESCE((SELECT sum(amount_poisha) FROM sales_receipts
+       COALESCE((SELECT sum(amount_poisha + COALESCE(tds_deducted_poisha, 0) + COALESCE(vds_deducted_poisha, 0))
+                   FROM sales_receipts
                   WHERE company_id = $1 AND party_id = $2 AND status = 'POSTED'
                     AND receipt_date < $3::date), 0)::text AS receipts,
        COALESCE((SELECT sum(al.write_off_poisha) FROM sales_receipt_allocations al
                   JOIN sales_receipts r ON r.company_id = al.company_id AND r.id = al.receipt_id
                  WHERE al.company_id = $1 AND r.party_id = $2 AND r.status = 'POSTED'
-                   AND r.receipt_date < $3::date), 0)::text AS write_offs`,
+                   AND r.receipt_date < $3::date), 0)::text AS write_offs,
+       COALESCE((SELECT sum(caa.amount_poisha) FROM customer_advance_allocations caa
+                  JOIN customer_advances ca ON ca.company_id = caa.company_id AND ca.id = caa.advance_id
+                 WHERE caa.company_id = $1 AND ca.party_id = $2
+                   AND caa.allocation_date < $3::date), 0)::text AS advance_allocations`,
     [companyId, partyId, from],
   );
   const opening =
     BigInt(before.rows[0]?.invoices ?? '0') -
     BigInt(before.rows[0]?.credits ?? '0') -
     BigInt(before.rows[0]?.receipts ?? '0') -
-    BigInt(before.rows[0]?.write_offs ?? '0');
+    BigInt(before.rows[0]?.write_offs ?? '0') -
+    BigInt(before.rows[0]?.advance_allocations ?? '0');
 
   const entries = await database.query<{
     id: string;
     entry_date: Date;
-    kind: 'SALES_INVOICE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF';
+    kind: 'SALES_INVOICE' | 'DEBIT_NOTE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF' | 'ADVANCE_ALLOCATION';
     reference: string;
     memo: string;
     debit_poisha: string;
@@ -1491,10 +1518,10 @@ export async function getCustomerStatement(
   }>(
     `SELECT d.id, d.doc_date AS entry_date, d.doc_type AS kind,
             COALESCE(d.document_no, 'Draft') AS reference,
-            CONCAT('Invoice for ', d.document_no) AS memo,
+            CONCAT(CASE WHEN d.doc_type = 'DEBIT_NOTE' THEN 'Debit note ' ELSE 'Invoice for ' END, d.document_no) AS memo,
             d.gross_poisha::text AS debit_poisha, '0' AS credit_poisha, 1 AS sort_order
        FROM sales_documents d
-      WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type = 'SALES_INVOICE'
+      WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
         AND d.status = 'POSTED' AND d.doc_date BETWEEN $3::date AND $4::date
      UNION ALL
      SELECT d.id, d.doc_date, d.doc_type,
@@ -1507,7 +1534,7 @@ export async function getCustomerStatement(
      UNION ALL
      SELECT r.id, r.receipt_date, 'RECEIPT', r.receipt_number,
             CONCAT('Customer receipt', CASE WHEN r.reference IS NULL THEN '' ELSE CONCAT(' · ', r.reference) END),
-            '0', r.amount_poisha::text, 3
+            '0', (r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))::text, 3
        FROM sales_receipts r
       WHERE r.company_id = $1 AND r.party_id = $2 AND r.status = 'POSTED'
         AND r.receipt_date BETWEEN $3::date AND $4::date
@@ -1521,6 +1548,15 @@ export async function getCustomerStatement(
         AND r.receipt_date BETWEEN $3::date AND $4::date
       GROUP BY r.id
      HAVING sum(al.write_off_poisha) > 0
+     UNION ALL
+     SELECT caa.id, caa.allocation_date, 'ADVANCE_ALLOCATION', ca.advance_number,
+            CONCAT('Customer advance applied to ', COALESCE(d.document_no, 'invoice')),
+            '0', caa.amount_poisha::text, 5
+       FROM customer_advance_allocations caa
+       JOIN customer_advances ca ON ca.company_id = caa.company_id AND ca.id = caa.advance_id
+       LEFT JOIN sales_documents d ON d.company_id = caa.company_id AND d.id = caa.document_id
+      WHERE caa.company_id = $1 AND ca.party_id = $2
+        AND caa.allocation_date BETWEEN $3::date AND $4::date
       ORDER BY entry_date ASC, sort_order ASC, reference ASC`,
     [companyId, partyId, from, to],
   );
@@ -1859,29 +1895,27 @@ async function resolveCustomerAdvanceLiabilityAccount(
       [companyId, advanceAccountId],
     );
     const acc = res.rows[0];
-    if (!acc || !acc.is_active) {
-      throw new AppError(400, 'ADVANCE_ACCOUNT_INVALID', 'Choose an active customer advance / unearned revenue account.');
+    if (!acc || !acc.is_active || acc.account_type !== 'LIABILITY') {
+      throw new AppError(400, 'ADVANCE_ACCOUNT_INVALID', 'Choose an active LIABILITY customer advance / unearned revenue account.');
     }
     return acc;
   }
+  const preferredCodes = ['2152', '2150'];
   const byCode = await client.query<{ id: string; code: string; name_en: string }>(
     `SELECT id, code, name_en FROM accounts
-      WHERE company_id = $1 AND is_active = true
-        AND (code IN ('2160', '2150', '2210') OR name_en ILIKE '%Customer Advance%' OR name_en ILIKE '%Unearned%')
-      ORDER BY code ASC LIMIT 1`,
-    [companyId],
+      WHERE company_id = $1 AND is_active = true AND account_type = 'LIABILITY' AND control_subledger = 'NONE'
+        AND (code = ANY($2::text[]) OR name_en ILIKE '%Customer Advance%' OR name_en ILIKE '%Unearned%')
+        AND code NOT IN ('2000', '2120')
+      ORDER BY array_position($2::text[], code) ASC NULLS LAST, code ASC
+      LIMIT 1`,
+    [companyId, preferredCodes],
   );
   if (byCode.rows[0]) return byCode.rows[0];
-  const anyLiability = await client.query<{ id: string; code: string; name_en: string }>(
-    `SELECT id, code, name_en FROM accounts
-      WHERE company_id = $1 AND is_active = true AND account_type = 'LIABILITY' AND control_subledger = 'NONE'
-      ORDER BY code ASC LIMIT 1`,
-    [companyId],
+  throw new AppError(
+    409,
+    'ADVANCE_ACCOUNT_MISSING',
+    'Configure an active customer advance liability account (2152 or 2150) before recording customer advances.',
   );
-  if (!anyLiability.rows[0]) {
-    throw new AppError(409, 'ADVANCE_ACCOUNT_MISSING', 'Configure an active liability account for customer advances.');
-  }
-  return anyLiability.rows[0];
 }
 
 export async function listCustomerAdvances(
@@ -1958,12 +1992,14 @@ export async function createCustomerAdvance(
     const bank = await loadBankAccount(client, input.companyId, advance.bankAccountId);
     const advanceAcc = await resolveCustomerAdvanceLiabilityAccount(client, input.companyId, advance.advanceAccountId);
 
-    const countRes = await client.query<{ total: string }>(
-      `SELECT count(*)::text AS total FROM customer_advances WHERE company_id = $1`,
-      [input.companyId],
+    const period = await resolvePeriodForNumbering(client, input.companyId, advance.advanceDate);
+    const advanceNumber = await allocateSalesNumber(
+      client,
+      input.companyId,
+      period.fiscal_year_id,
+      period.fiscal_start,
+      'CUSTOMER_ADVANCE',
     );
-    const seq = Number(countRes.rows[0]?.total ?? 0) + 1;
-    const advanceNumber = `CADV-${advance.advanceDate.slice(0, 4)}-${String(seq).padStart(4, '0')}`;
 
     const journalLines: JournalLineInput[] = [
       {
@@ -1995,8 +2031,8 @@ export async function createCustomerAdvance(
       const vdsOffsetAccountId = await resolveWithholdingOffsetAccount(
         client,
         input.companyId,
-        ['2130', '1145', '2141', '1140'],
-        'LIABILITY',
+        ['1125', '1145', '1140'],
+        'ASSET',
       );
       journalLines.push({
         accountId: vdsOffsetAccountId,
@@ -2123,6 +2159,13 @@ export async function allocateCustomerAdvanceToInvoice(
       [input.companyId, input.idempotencyKey],
     );
     if (existing.rows[0]) {
+      if (existing.rows[0].advance_id !== input.advanceId) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_REUSED',
+          'That Idempotency-Key was already used to allocate a different customer advance.',
+        );
+      }
       const advRow = await client.query<CustomerAdvanceRow>(
         `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
         [input.companyId, existing.rows[0].advance_id],

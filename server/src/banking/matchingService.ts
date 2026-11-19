@@ -1046,6 +1046,17 @@ async function validateGlAccount(
   return account;
 }
 
+function parseGlTaxPoisha(taxPoisha?: string): bigint | null {
+  if (typeof taxPoisha !== 'string') return 0n;
+  const text = taxPoisha.trim();
+  if (!text) return 0n;
+  if (text.includes('.')) {
+    return parseBdtToPoisha(text);
+  }
+  if (!/^(?:0|[1-9][0-9]{0,17})$/.test(text)) return null;
+  return BigInt(text);
+}
+
 export async function createBankGlRequest(
   pool: Pool,
   input: BankingAuditContext & {
@@ -1064,12 +1075,16 @@ export async function createBankGlRequest(
   if (amount === null || amount <= 0n) {
     throw new AppError(400, 'INVALID_AMOUNT', 'The GL amount must be a positive BDT amount with up to 2 decimals.');
   }
-  const tax = input.taxPoisha ? parseBdtToPoisha(input.taxPoisha) : 0n;
+  const tax = input.taxPoisha ? parseGlTaxPoisha(input.taxPoisha) : 0n;
   if (tax === null || tax < 0n) {
     throw new AppError(400, 'INVALID_AMOUNT', 'Tax must be a non-negative BDT amount with up to 2 decimals.');
   }
-  if (tax > amount) {
-    throw new AppError(400, 'BANK_GL_TAX_EXCEEDS_AMOUNT', 'Tax cannot exceed the statement amount being categorised.');
+  if (tax >= amount) {
+    throw new AppError(
+      400,
+      'BANK_GL_TAX_EXCEEDS_AMOUNT',
+      'Tax must be less than the statement amount being categorised.',
+    );
   }
   const reason = input.reason.trim();
   if (reason.length < 3 || reason.length > 500) {
@@ -1166,8 +1181,9 @@ export async function createBankGlRequest(
 
     const requestId = randomUUID();
     const narration = `Bank reconciliation — ${line.description}`.slice(0, 500);
-    const bankLineAmount = amount.toString();
-    const netToPrimary = (amount - tax).toString();
+    const bankLineAmount = formatPoishaAsBdt(amount);
+    const netToPrimary = formatPoishaAsBdt(amount - tax);
+    const taxAmountBdt = formatPoishaAsBdt(tax);
     const journalLines: JournalLineInput[] = [];
     if (BigInt(line.debit_poisha) > 0n) {
       journalLines.push({
@@ -1188,7 +1204,7 @@ export async function createBankGlRequest(
         journalLines.push({
           accountId: taxAccount.id,
           debit: '0',
-          credit: tax.toString(),
+          credit: taxAmountBdt,
           memo: `Tax included in bank reconciliation — ${reason}`.slice(0, 500),
         });
       }
@@ -1204,7 +1220,7 @@ export async function createBankGlRequest(
       if (taxAccount) {
         journalLines.push({
           accountId: taxAccount.id,
-          debit: tax.toString(),
+          debit: taxAmountBdt,
           credit: '0',
           memo: `Tax included in bank reconciliation — ${reason}`.slice(0, 500),
         });
@@ -1312,11 +1328,6 @@ export async function submitBankGlRequest(
           SET status = 'SUBMITTED', submitted_at = now(), submitted_by = $3
         WHERE company_id = $1 AND id = $2`,
       [input.companyId, row.id, input.actorUserId],
-    );
-    await client.query(
-      `UPDATE journals SET status = 'SUBMITTED', submitted_at = now(), submitted_by = $3
-        WHERE company_id = $1 AND id = $2`,
-      [input.companyId, row.journal_id, input.actorUserId],
     );
     await writeAuditEvent(client, {
       organisationId: input.organisationId,
@@ -1595,10 +1606,16 @@ export async function rejectBankGlRequest(
     }
     await client.query(
       `UPDATE bank_gl_requests
-          SET status = 'REJECTED', cancelled_at = now(), cancelled_by = $3, cancellation_reason = $4
+          SET status = 'REJECTED', journal_id = NULL, cancelled_at = now(), cancelled_by = $3, cancellation_reason = $4
         WHERE company_id = $1 AND id = $2`,
       [input.companyId, row.id, input.actorUserId, reason],
     );
+    if (row.journal_id) {
+      await client.query(`DELETE FROM journals WHERE company_id = $1 AND id = $2 AND status = 'DRAFT'`, [
+        input.companyId,
+        row.journal_id,
+      ]);
+    }
     await client.query(
       `UPDATE bank_statement_lines SET status = 'UNMATCHED'
         WHERE company_id = $1 AND id = $2 AND status = 'CATEGORIZED'
@@ -1621,7 +1638,7 @@ export async function rejectBankGlRequest(
       before: { status: 'SUBMITTED', journalId: row.journal_id },
       after: {
         status: 'REJECTED',
-        journalRemainsUnposted: true,
+        journalId: null,
         statementLineId: row.statement_line_id,
       },
       reason,

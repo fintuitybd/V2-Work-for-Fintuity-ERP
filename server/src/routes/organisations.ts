@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
@@ -10,7 +10,7 @@ import { createOrResendInvitation, resendInvitation, revokeInvitation } from '..
 import { updateMembership } from '../auth/memberService.ts';
 import { isRole, ROLES } from '../auth/permissions.ts';
 import { consumeRateLimit } from '../auth/rateLimit.ts';
-import { truncateUserAgent } from '../auth/tokens.ts';
+import { hashEmail, normaliseEmail, truncateUserAgent } from '../auth/tokens.ts';
 
 const roleSchema = z.enum(ROLES);
 const organisationParamsSchema = z.object({ organisationId: z.string().uuid() });
@@ -51,9 +51,16 @@ function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
   }
 }
 
-async function limit(app: FastifyInstance, key: string, max: number, windowMinutes: number): Promise<void> {
+async function limit(
+  app: FastifyInstance,
+  reply: FastifyReply,
+  key: string,
+  max: number,
+  windowMinutes: number,
+): Promise<void> {
   const result = await consumeRateLimit(app.db, key, max, windowMinutes * 60, windowMinutes * 60);
   if (!result.allowed) {
+    reply.header('retry-after', String(result.retryAfterSeconds));
     throw new AppError(429, 'RATE_LIMITED', 'Too many attempts. Wait and try again.');
   }
 }
@@ -139,7 +146,16 @@ export const organisationRoutes: FastifyPluginAsync<OrganisationRoutesOptions> =
       if (!auth.membership || params.organisationId !== auth.membership.organisationId) {
         throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
       }
-      await limit(app, `invitation:create:${auth.user.id}`, 20, config.authRateLimitWindowMinutes);
+      const targetEmailHash = hashEmail(normaliseEmail(body.email));
+      await limit(app, reply, `invitation:create:actor:${auth.user.id}`, 20, config.authRateLimitWindowMinutes);
+      await limit(app, reply, `invitation:create:org:${params.organisationId}`, 50, config.authRateLimitWindowMinutes);
+      await limit(
+        app,
+        reply,
+        `invitation:create:target:${params.organisationId}:${targetEmailHash}`,
+        5,
+        config.authRateLimitWindowMinutes,
+      );
 
       const result = await createOrResendInvitation(app.db, config, {
         actor: auth.membership,
@@ -181,14 +197,26 @@ export const organisationRoutes: FastifyPluginAsync<OrganisationRoutesOptions> =
         auth: { mode: 'organisation', permission: 'MANAGE_USERS_AND_ORG' },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const auth = getAuth(request);
       requireVerifiedEmail(auth);
       const params = parseInput(invitationParamsSchema, request.params);
-      await limit(app, `invitation:resend:${auth.user.id}`, 10, config.authRateLimitWindowMinutes);
+      if (!auth.membership || params.organisationId !== auth.membership.organisationId) {
+        throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
+      }
+      await limit(app, reply, `invitation:resend:actor:${auth.user.id}`, 10, config.authRateLimitWindowMinutes);
+      await limit(app, reply, `invitation:resend:org:${params.organisationId}`, 30, config.authRateLimitWindowMinutes);
+      await limit(
+        app,
+        reply,
+        `invitation:resend:target:${params.organisationId}:${params.invitationId}`,
+        5,
+        config.authRateLimitWindowMinutes,
+      );
       const result = await resendInvitation(app.db, config, {
         invitationId: params.invitationId,
         organisationId: params.organisationId,
+        actor: auth.membership,
         actorUserId: auth.user.id,
         actorName: auth.user.name,
       });
@@ -219,9 +247,13 @@ export const organisationRoutes: FastifyPluginAsync<OrganisationRoutesOptions> =
       const auth = getAuth(request);
       requireVerifiedEmail(auth);
       const params = parseInput(invitationParamsSchema, request.params);
+      if (!auth.membership || params.organisationId !== auth.membership.organisationId) {
+        throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
+      }
       await revokeInvitation(app.db, {
         invitationId: params.invitationId,
         organisationId: params.organisationId,
+        actor: auth.membership,
         actorUserId: auth.user.id,
       });
       return { revoked: true };

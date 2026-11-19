@@ -85,6 +85,7 @@ const documentSchema = z.object({
   narrationBn: z.string().trim().max(500).optional().nullable(),
   paymentMethod: z.enum(PURCHASE_PAYMENT_METHODS),
   supplierTinMissing: z.boolean().optional().nullable(),
+  supplierPsrMissing: z.boolean().optional().nullable(),
   vdsApplicable: z.boolean().optional().nullable(),
   tdsNature: z.enum(PURCHASE_TDS_NATURES).optional().nullable(),
   originalDocumentId: z.string().uuid().optional().nullable(),
@@ -275,6 +276,7 @@ function draftFromBody(body: z.infer<typeof documentSchema>) {
     narrationBn: body.narrationBn ?? null,
     paymentMethod: body.paymentMethod,
     supplierTinMissing: body.supplierTinMissing ?? false,
+    supplierPsrMissing: body.supplierPsrMissing ?? null,
     vdsApplicable: body.vdsApplicable ?? null,
     tdsNature: body.tdsNature ?? 'NONE',
     originalDocumentId: body.originalDocumentId ?? null,
@@ -726,12 +728,12 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(createAdvanceSchema, request.body);
-      const idempotencyKey =
-        readIdempotencyKey(request.headers['idempotency-key']) ?? `SUPP-ADV-${companyId}-${Date.now()}`;
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
       const result = await createSupplierAdvance(app.db, {
         ...ctx.audit,
         companyId,
         idempotencyKey,
+        canApproveHighValue: ctx.auth.permissions.includes('APPROVE_HIGH_VALUE'),
         ...body,
       });
       reply.code(result.replayed ? 200 : 201);
@@ -747,8 +749,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(advanceParams, request.params);
       const body = parseInput(applyAdvanceSchema, request.body);
-      const idempotencyKey =
-        readIdempotencyKey(request.headers['idempotency-key']) ?? `ADV-APPLY-${params.advanceId}-${Date.now()}`;
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
       const result = await applySupplierAdvanceToBill(app.db, {
         ...ctx.audit,
         companyId: params.companyId,
@@ -758,7 +759,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
         amountBdt: body.amountBdt,
         idempotencyKey,
       });
-      reply.code(201);
+      reply.code(result.replayed ? 200 : 201);
       return result;
     },
   );
