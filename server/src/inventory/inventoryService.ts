@@ -872,11 +872,7 @@ function requireWarehouse(value: string | null | undefined): string {
   return value;
 }
 
-async function assertOpenInventoryPeriod(
-  client: Queryable,
-  companyId: string,
-  date: string,
-): Promise<void> {
+async function assertOpenInventoryPeriod(client: Queryable, companyId: string, date: string): Promise<void> {
   const result = await client.query<{ id: string; code: string; status: string }>(
     `SELECT id, code, status
        FROM periods

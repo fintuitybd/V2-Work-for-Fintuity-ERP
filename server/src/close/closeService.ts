@@ -453,7 +453,8 @@ export async function buildCloseChecks(
     const outputRelevant = outputActivity || BigInt(vat.totals.creditNoteVatPoisha) !== 0n;
     const relevantChecks = vat.checks.filter(
       (check) =>
-        (outputRelevant && check.key === 'VAT_OUTPUT_GL_PROOF') || (inputActivity && check.key === 'VAT_INPUT_GL_PROOF'),
+        (outputRelevant && check.key === 'VAT_OUTPUT_GL_PROOF') ||
+        (inputActivity && check.key === 'VAT_INPUT_GL_PROOF'),
     );
     const checked = relevantChecks.length
       ? relevantChecks
@@ -1486,10 +1487,10 @@ export async function closeFiscalYear(
       }
       const finalPeriodOriginalStatus = finalPeriod.status;
       if (finalPeriodOriginalStatus !== 'OPEN') {
-        await client.query(
-          `UPDATE periods SET status = 'OPEN', updated_at = now() WHERE company_id = $1 AND id = $2`,
-          [input.companyId, finalPeriod.id],
-        );
+        await client.query(`UPDATE periods SET status = 'OPEN', updated_at = now() WHERE company_id = $1 AND id = $2`, [
+          input.companyId,
+          finalPeriod.id,
+        ]);
       }
 
       const journal = await postSystemJournalWithinTransaction(client, {
@@ -1512,10 +1513,11 @@ export async function closeFiscalYear(
       closingJournalNumber = journal.journalNumber;
 
       if (finalPeriodOriginalStatus !== 'OPEN') {
-        await client.query(
-          `UPDATE periods SET status = $3, updated_at = now() WHERE company_id = $1 AND id = $2`,
-          [input.companyId, finalPeriod.id, finalPeriodOriginalStatus === 'LOCKED' ? 'LOCKED' : 'CLOSED'],
-        );
+        await client.query(`UPDATE periods SET status = $3, updated_at = now() WHERE company_id = $1 AND id = $2`, [
+          input.companyId,
+          finalPeriod.id,
+          finalPeriodOriginalStatus === 'LOCKED' ? 'LOCKED' : 'CLOSED',
+        ]);
       }
     }
 

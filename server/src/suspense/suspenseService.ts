@@ -516,7 +516,11 @@ export async function decideSuspenseResolution(
         `SELECT id, control_subledger, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
         [input.companyId, row.target_account_id],
       );
-      if (!targetCheck.rows[0] || !targetCheck.rows[0].is_active || targetCheck.rows[0].control_subledger === 'SUSPENSE') {
+      if (
+        !targetCheck.rows[0] ||
+        !targetCheck.rows[0].is_active ||
+        targetCheck.rows[0].control_subledger === 'SUSPENSE'
+      ) {
         throw new AppError(
           400,
           'SUSPENSE_TARGET_INVALID',

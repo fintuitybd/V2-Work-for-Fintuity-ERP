@@ -33,7 +33,7 @@ services:
       LOG_LEVEL: info
       TRUST_PROXY: 'false'
       DB_SSL: disable
-      APP_ORIGIN: http://localhost:5173
+      APP_ORIGIN: http://localhost:3000
       COOKIE_SECURE: 'false'
       EMAIL_TRANSPORT: file
       EMAIL_OUTBOX_DIR: /tmp/ledgervault-mail
@@ -49,7 +49,7 @@ services:
       dockerfile: server/Dockerfile
     environment: *api_environment
     ports:
-      - '127.0.0.1:3000:3000'
+      - '127.0.0.1:3001:3000'
     depends_on:
       migrate:
         condition: service_completed_successfully

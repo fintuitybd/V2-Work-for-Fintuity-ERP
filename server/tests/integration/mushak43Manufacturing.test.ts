@@ -119,13 +119,11 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
       ownerCookies = (await login(app, ownerEmail)).cookies;
 
       // 2. Create manufacturing company
-      const companyRes = await authed(
-        app,
-        ownerCookies,
-        'POST',
-        `/api/v1/organisations/${organisationId}/companies`,
-        { legalName: `Bengal Garments Ltd ${suffix}`, tradeName: `Bengal Garments ${suffix}`, ...COMPANY_PROFILE },
-      );
+      const companyRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
+        legalName: `Bengal Garments Ltd ${suffix}`,
+        tradeName: `Bengal Garments ${suffix}`,
+        ...COMPANY_PROFILE,
+      });
       expect(companyRes.statusCode).toBe(201);
       companyId = companyRes.json().company.id as string;
 
@@ -138,11 +136,41 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
 
       // 4. Create standard accounts
       const accountsToSeed = [
-        { code: '1010', nameEn: 'Bank Current Account', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
-        { code: '1310', nameEn: 'Raw Materials Inventory', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'INVENTORY' },
-        { code: '1320', nameEn: 'Finished Goods Inventory', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'INVENTORY' },
-        { code: '5100', nameEn: 'Cost of Goods Sold', accountType: 'EXPENSE', subCategory: 'COST_OF_SALES', controlSubledger: 'NONE' },
-        { code: '5210', nameEn: 'Direct Labor & Overhead Absorbed', accountType: 'EXPENSE', subCategory: 'COST_OF_SALES', controlSubledger: 'NONE' },
+        {
+          code: '1010',
+          nameEn: 'Bank Current Account',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'BANK_MFS',
+        },
+        {
+          code: '1310',
+          nameEn: 'Raw Materials Inventory',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'INVENTORY',
+        },
+        {
+          code: '1320',
+          nameEn: 'Finished Goods Inventory',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'INVENTORY',
+        },
+        {
+          code: '5100',
+          nameEn: 'Cost of Goods Sold',
+          accountType: 'EXPENSE',
+          subCategory: 'COST_OF_SALES',
+          controlSubledger: 'NONE',
+        },
+        {
+          code: '5210',
+          nameEn: 'Direct Labor & Overhead Absorbed',
+          accountType: 'EXPENSE',
+          subCategory: 'COST_OF_SALES',
+          controlSubledger: 'NONE',
+        },
       ];
       for (const acc of accountsToSeed) {
         await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/accounts`, acc);

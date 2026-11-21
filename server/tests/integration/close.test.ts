@@ -101,6 +101,7 @@ const ACCOUNTS = [
 interface Fixture {
   organisationId: string;
   companyId: string;
+  fiscalYearId: string;
   ownerId: string;
   ownerCookies: AuthCookies;
   controllerId: string;
@@ -195,6 +196,7 @@ describe.skipIf(!databaseAvailable)('Phase 12 close, approvals, controls and aud
     return {
       organisationId,
       companyId,
+      fiscalYearId: fiscalYear.id,
       ownerId,
       ownerCookies,
       controllerId,
@@ -530,6 +532,65 @@ describe.skipIf(!databaseAvailable)('Phase 12 close, approvals, controls and aud
     );
     expect(audit.rows[0]?.reason).toBe('Late supplier invoice received before the filing deadline');
     expect(audit.rows[0]?.actor_user_id).toBe(fixture.ownerId);
+  });
+
+  it('closes the fiscal year with a balanced CLOSING journal to retained earnings', async () => {
+    const fixture = await createFixture('Fiscal year close');
+    await postManualJournal(fixture, {
+      date: '2026-11-01',
+      debitAccountId: fixture.accounts.bank!.id,
+      creditAccountId: fixture.accounts.revenue!.id,
+      amount: '1250.25',
+      narration: 'Earned service revenue',
+    });
+    await postManualJournal(fixture, {
+      date: '2026-12-01',
+      debitAccountId: fixture.accounts.expense!.id,
+      creditAccountId: fixture.accounts.bank!.id,
+      amount: '400.50',
+      narration: 'Paid operating expense',
+    });
+    const closed = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/close/fiscal-years/${fixture.fiscalYearId}/close`,
+      { retainedEarningsAccountId: fixture.accounts.retained!.id },
+    );
+    expect(closed.statusCode, closed.body).toBe(200);
+    const { fiscalYearClose } = closed.json();
+    expect(fiscalYearClose).toMatchObject({
+      status: 'CLOSED',
+      fiscalYearId: fixture.fiscalYearId,
+      closingJournalId: expect.any(String),
+      retainedEarningsAccountId: fixture.accounts.retained!.id,
+      totalRevenuePoisha: '125025',
+      totalExpensePoisha: '40050',
+      netProfitPoisha: '84975',
+    });
+
+    const detail = await authed(
+      app,
+      fixture.ownerCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/journals/${fiscalYearClose.closingJournalId}`,
+    );
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json().journal).toMatchObject({
+      status: 'POSTED',
+      sourceModule: 'CLOSING',
+      sourceDocId: fixture.fiscalYearId,
+      totalDebitPoisha: '125025',
+      totalCreditPoisha: '125025',
+      lines: expect.arrayContaining([
+        expect.objectContaining({ accountId: fixture.accounts.retained!.id, debitPoisha: '0', creditPoisha: '84975' }),
+      ]),
+    });
+    const statuses = await database.pool.query<{ status: string }>(
+      'SELECT DISTINCT status FROM periods WHERE company_id = $1 AND fiscal_year_id = $2',
+      [fixture.companyId, fixture.fiscalYearId],
+    );
+    expect(statuses.rows).toEqual([{ status: 'CLOSED' }]);
   });
 
   it('exposes an append-only audit log, exports it and isolates companies', async () => {

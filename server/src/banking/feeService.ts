@@ -148,7 +148,11 @@ export async function createBankFeeRule(
   }
   const fixedPoisha = parseFeeFixedPoisha(input.fixedPoisha, input.fixedBdt);
   if (fixedPoisha === null || fixedPoisha < 0n) {
-    throw new AppError(400, 'INVALID_AMOUNT', 'The fixed fee must be a non-negative poisha integer or BDT amount with up to 2 decimals.');
+    throw new AppError(
+      400,
+      'INVALID_AMOUNT',
+      'The fixed fee must be a non-negative poisha integer or BDT amount with up to 2 decimals.',
+    );
   }
   if (input.rateBps === 0 && fixedPoisha === 0n) {
     throw new AppError(400, 'BANK_FEE_RULE_ZERO', 'A fee rule must have a percentage rate, a fixed fee, or both.');

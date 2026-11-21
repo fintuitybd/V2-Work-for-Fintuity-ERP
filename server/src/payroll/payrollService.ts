@@ -10,13 +10,7 @@ import { postSystemJournalWithinTransaction } from '../ledger/ledgerService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
-export const WORKER_CLASSIFICATIONS = [
-  'PERMANENT',
-  'PROBATIONARY',
-  'CONTRACTUAL',
-  'PIECE_RATE',
-  'APPRENTICE',
-] as const;
+export const WORKER_CLASSIFICATIONS = ['PERMANENT', 'PROBATIONARY', 'CONTRACTUAL', 'PIECE_RATE', 'APPRENTICE'] as const;
 export type WorkerClassification = (typeof WORKER_CLASSIFICATIONS)[number];
 
 export const PAYMENT_CHANNELS = ['BANK', 'BKASH', 'NAGAD', 'CASH'] as const;
@@ -239,9 +233,7 @@ export function calculateMonthlySalaryTdsPoisha(
   const annualGross = monthlyRegularGrossPoisha * 12n + annualBonusPoisha;
   const oneThirdExemption = annualGross / 3n;
   const exemption =
-    oneThirdExemption < ITA_2023_SALARY_EXEMPTION_CAP_POISHA
-      ? oneThirdExemption
-      : ITA_2023_SALARY_EXEMPTION_CAP_POISHA;
+    oneThirdExemption < ITA_2023_SALARY_EXEMPTION_CAP_POISHA ? oneThirdExemption : ITA_2023_SALARY_EXEMPTION_CAP_POISHA;
   const taxableAnnual = annualGross > exemption ? annualGross - exemption : 0n;
   if (taxableAnnual <= 0n) return 0n;
 
@@ -322,15 +314,27 @@ export function formatBeftn128Record(line: {
   }
   const traceStr = String(line.traceNumber);
   if (!Number.isInteger(line.traceNumber) || line.traceNumber < 1 || traceStr.length > 15) {
-    throw new AppError(400, 'BEFTN_TRACE_INVALID', 'BEFTN trace number must be a positive integer of at most 15 digits.');
+    throw new AppError(
+      400,
+      'BEFTN_TRACE_INVALID',
+      'BEFTN trace number must be a positive integer of at most 15 digits.',
+    );
   }
 
   const recordType = '6';
   const txCode = '22'; // Demand Credit
   const cleanAccount = rawAccount.slice(0, 17).padEnd(17, ' ');
   const amountStr = line.amountPoisha.toString().padStart(10, '0');
-  const empId = (line.employeeCode || '').replace(/[\r\n]/g, '').trim().slice(0, 15).padEnd(15, ' ');
-  const cleanName = (line.beneficiaryName || '').replace(/[\r\n]/g, '').trim().slice(0, 22).padEnd(22, ' ');
+  const empId = (line.employeeCode || '')
+    .replace(/[\r\n]/g, '')
+    .trim()
+    .slice(0, 15)
+    .padEnd(15, ' ');
+  const cleanName = (line.beneficiaryName || '')
+    .replace(/[\r\n]/g, '')
+    .trim()
+    .slice(0, 22)
+    .padEnd(22, ' ');
   const discData = '01';
   const addendaInd = '0';
   const trace = traceStr.padStart(15, '0');
@@ -465,10 +469,9 @@ function mapRun(row: any, lines?: PayrollRunLineDto[]): PayrollRunDto {
 // -----------------------------------------------------------------------------
 
 async function getCompanyOrgId(client: Queryable, companyId: string): Promise<string> {
-  const res = await client.query<{ organisation_id: string }>(
-    `SELECT organisation_id FROM companies WHERE id = $1`,
-    [companyId],
-  );
+  const res = await client.query<{ organisation_id: string }>(`SELECT organisation_id FROM companies WHERE id = $1`, [
+    companyId,
+  ]);
   if (!res.rows[0]) throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
   return res.rows[0].organisation_id;
 }
@@ -532,7 +535,16 @@ async function ensurePayrollAccounts(client: PoolClient, companyId: string): Pro
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'BDT', '{}', true)
          ON CONFLICT (company_id, code) DO UPDATE SET is_active = true
          RETURNING id`,
-        [companyId, def.code, def.nameEn, def.nameBn, def.accountType, def.subCategory, def.ifrsCategory, def.controlSubledger],
+        [
+          companyId,
+          def.code,
+          def.nameEn,
+          def.nameBn,
+          def.accountType,
+          def.subCategory,
+          def.ifrsCategory,
+          def.controlSubledger,
+        ],
       );
       accountMap[def.code] = ins.rows[0]!.id;
     }
@@ -542,9 +554,7 @@ async function ensurePayrollAccounts(client: PoolClient, companyId: string): Pro
 }
 
 async function loadTaxSlabs2024(client: PoolClient): Promise<readonly TaxSlab2024[]> {
-  const reg = await client.query<{ rel: string | null }>(
-    `SELECT to_regclass('public.tax_slabs_2024')::text AS rel`,
-  );
+  const reg = await client.query<{ rel: string | null }>(`SELECT to_regclass('public.tax_slabs_2024')::text AS rel`);
   if (!reg.rows[0]?.rel) return tax_slabs_2024;
   await client.query('SAVEPOINT load_tax_slabs_2024');
   try {
@@ -578,14 +588,14 @@ async function resolvePayrollDisbursementBankGlAccount(
         'A valid active bank account is required to disburse a payroll run.',
       );
     }
-    const bankRes = await client.query<{ id: string; gl_account_id: string | null; is_active: boolean }>(
-      `SELECT id, gl_account_id, is_active
+    const bankRes = await client.query<{ id: string; gl_account_id: string | null }>(
+      `SELECT id, gl_account_id
          FROM bank_accounts
-        WHERE company_id = $1 AND id = $2`,
+        WHERE company_id = $1 AND id = $2 AND status = 'ACTIVE'`,
       [companyId, bankAccountId],
     );
     const bank = bankRes.rows[0];
-    if (!bank || !bank.is_active || !bank.gl_account_id) {
+    if (!bank?.gl_account_id) {
       throw new AppError(
         400,
         'INVALID_BANK_ACCOUNT',
@@ -598,7 +608,7 @@ async function resolvePayrollDisbursementBankGlAccount(
   const defaultBankRes = await client.query<{ id: string; gl_account_id: string | null }>(
     `SELECT id, gl_account_id
        FROM bank_accounts
-      WHERE company_id = $1 AND is_active = true AND gl_account_id IS NOT NULL
+      WHERE company_id = $1 AND status = 'ACTIVE' AND gl_account_id IS NOT NULL
       ORDER BY created_at ASC
       LIMIT 1`,
     [companyId],
@@ -673,17 +683,14 @@ export async function getEmployee(
   companyId: string,
   employeeId: string,
 ): Promise<PayrollEmployeeDto | null> {
-  const result = await database.query(
-    `SELECT * FROM payroll_employees WHERE company_id = $1 AND id = $2`,
-    [companyId, employeeId],
-  );
+  const result = await database.query(`SELECT * FROM payroll_employees WHERE company_id = $1 AND id = $2`, [
+    companyId,
+    employeeId,
+  ]);
   return result.rows[0] ? mapEmployee(result.rows[0]) : null;
 }
 
-export async function createEmployee(
-  pool: Pool,
-  input: CreateEmployeeInput,
-): Promise<PayrollEmployeeDto> {
+export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Promise<PayrollEmployeeDto> {
   return withTransaction(pool, async (client) => {
     if (input.idempotencyKey) {
       const priorAudit = await client.query<{ entity_id: string }>(
@@ -763,10 +770,7 @@ export async function createEmployee(
   });
 }
 
-export async function updateEmployee(
-  pool: Pool,
-  input: UpdateEmployeeInput,
-): Promise<PayrollEmployeeDto> {
+export async function updateEmployee(pool: Pool, input: UpdateEmployeeInput): Promise<PayrollEmployeeDto> {
   return withTransaction(pool, async (client) => {
     const existing = await client.query(
       `SELECT * FROM payroll_employees WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -808,10 +812,10 @@ export async function updateEmployee(
         input.branchId !== undefined ? input.branchId : current.branch_id,
         input.employeeCode !== undefined ? input.employeeCode.trim().toUpperCase() : current.employee_code,
         input.nameEn !== undefined ? input.nameEn.trim() : current.name_en,
-        input.nameBn !== undefined ? input.nameBn?.trim() ?? null : current.name_bn,
+        input.nameBn !== undefined ? (input.nameBn?.trim() ?? null) : current.name_bn,
         input.workerClassification !== undefined ? input.workerClassification : current.worker_classification,
-        input.nidNumber !== undefined ? input.nidNumber?.trim() ?? null : current.nid_number,
-        input.etin !== undefined ? input.etin?.trim() ?? null : current.etin,
+        input.nidNumber !== undefined ? (input.nidNumber?.trim() ?? null) : current.nid_number,
+        input.etin !== undefined ? (input.etin?.trim() ?? null) : current.etin,
         input.joiningDate !== undefined ? input.joiningDate : current.joining_date,
         input.basicSalaryPoisha !== undefined ? input.basicSalaryPoisha.toString() : current.basic_salary_poisha,
         input.hraPoisha !== undefined ? input.hraPoisha.toString() : current.hra_poisha,
@@ -820,10 +824,10 @@ export async function updateEmployee(
         input.pfEnrolled !== undefined ? input.pfEnrolled : current.pf_enrolled,
         input.pfRateBps !== undefined ? input.pfRateBps : current.pf_rate_bps,
         input.paymentChannel !== undefined ? input.paymentChannel : current.payment_channel,
-        input.bankName !== undefined ? input.bankName?.trim() ?? null : current.bank_name,
-        input.bankAccountNumber !== undefined ? input.bankAccountNumber?.trim() ?? null : current.bank_account_number,
-        input.bankRoutingNumber !== undefined ? input.bankRoutingNumber?.trim() ?? null : current.bank_routing_number,
-        input.mfsNumber !== undefined ? input.mfsNumber?.trim() ?? null : current.mfs_number,
+        input.bankName !== undefined ? (input.bankName?.trim() ?? null) : current.bank_name,
+        input.bankAccountNumber !== undefined ? (input.bankAccountNumber?.trim() ?? null) : current.bank_account_number,
+        input.bankRoutingNumber !== undefined ? (input.bankRoutingNumber?.trim() ?? null) : current.bank_routing_number,
+        input.mfsNumber !== undefined ? (input.mfsNumber?.trim() ?? null) : current.mfs_number,
         input.status !== undefined ? input.status : current.status,
       ],
     );
@@ -847,10 +851,7 @@ export async function updateEmployee(
 // Payroll Runs & Calculations
 // -----------------------------------------------------------------------------
 
-export async function listPayrollRuns(
-  database: Queryable,
-  companyId: string,
-): Promise<PayrollRunDto[]> {
+export async function listPayrollRuns(database: Queryable, companyId: string): Promise<PayrollRunDto[]> {
   const query = `
     SELECT r.*, p.code AS period_code, j.journal_number,
            u_app.name AS approved_by_name, u_pos.name AS posted_by_name,
@@ -902,10 +903,7 @@ export async function getPayrollRun(
   return mapRun(runRes.rows[0], lines);
 }
 
-export async function computeOrSavePayrollDraft(
-  pool: Pool,
-  input: ComputePayrollInput,
-): Promise<PayrollRunDto> {
+export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrollInput): Promise<PayrollRunDto> {
   return withTransaction(pool, async (client) => {
     // 1. Period verification
     const periodRes = await client.query(
@@ -917,7 +915,11 @@ export async function computeOrSavePayrollDraft(
     }
     const period = periodRes.rows[0];
     if (period.status !== 'OPEN') {
-      throw new AppError(409, 'PERIOD_LOCKED', `Cannot create or edit payroll for locked period ${period.period_code}.`);
+      throw new AppError(
+        409,
+        'PERIOD_LOCKED',
+        `Cannot create or edit payroll for locked period ${period.period_code}.`,
+      );
     }
 
     // 2. Existing run check
@@ -927,7 +929,11 @@ export async function computeOrSavePayrollDraft(
     );
     const existingRun = existingRunRes.rows[0];
     if (existingRun && (existingRun.status === 'POSTED' || existingRun.status === 'DISBURSED')) {
-      throw new AppError(409, 'PAYROLL_ALREADY_POSTED', 'Payroll for this period has already been posted to the General Ledger.');
+      throw new AppError(
+        409,
+        'PAYROLL_ALREADY_POSTED',
+        'Payroll for this period has already been posted to the General Ledger.',
+      );
     }
 
     // 3. Load active employees
@@ -940,7 +946,10 @@ export async function computeOrSavePayrollDraft(
     }
 
     // 4. Index adjustments by employeeId
-    const adjustmentsMap = new Map<string, { otHoursScaled?: number; festivalBonusPoisha?: bigint; tdsPoisha?: bigint }>();
+    const adjustmentsMap = new Map<
+      string,
+      { otHoursScaled?: number; festivalBonusPoisha?: bigint; tdsPoisha?: bigint }
+    >();
     if (input.adjustments) {
       for (const adj of input.adjustments) {
         adjustmentsMap.set(adj.employeeId, adj);
@@ -1056,7 +1065,10 @@ export async function computeOrSavePayrollDraft(
           input.userId,
         ],
       );
-      await client.query(`DELETE FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2`, [input.companyId, runId]);
+      await client.query(`DELETE FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2`, [
+        input.companyId,
+        runId,
+      ]);
     } else {
       await client.query(
         `INSERT INTO payroll_runs (
@@ -1252,10 +1264,10 @@ export async function postPayrollRun(
     }
 
     // 2. Load lines
-    const linesRes = await client.query(
-      `SELECT * FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2`,
-      [input.companyId, input.runId],
-    );
+    const linesRes = await client.query(`SELECT * FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2`, [
+      input.companyId,
+      input.runId,
+    ]);
     if (linesRes.rows.length === 0) {
       throw new AppError(400, 'PAYROLL_EMPTY', 'Payroll run contains no lines to post.');
     }
@@ -1620,7 +1632,8 @@ export async function exportBeftnCsv(
   assertExportablePayrollRun(run);
 
   const bankLines = run.lines.filter((l) => l.paymentChannel === 'BANK' && BigInt(l.netPayPoisha) > 0n);
-  const header = 'Sl No,Employee Code,Beneficiary Name,Bank Name,Branch Name,Routing Number,Account Number,Amount (BDT),Payment Reference';
+  const header =
+    'Sl No,Employee Code,Beneficiary Name,Bank Name,Branch Name,Routing Number,Account Number,Amount (BDT),Payment Reference';
   const csvRows: string[] = [header];
 
   let sl = 1;
@@ -1669,9 +1682,7 @@ export async function exportMfsCsv(
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
   assertExportablePayrollRun(run);
 
-  const mfsLines = run.lines.filter(
-    (l) => l.paymentChannel === provider && BigInt(l.netPayPoisha) > 0n,
-  );
+  const mfsLines = run.lines.filter((l) => l.paymentChannel === provider && BigInt(l.netPayPoisha) > 0n);
 
   const header = 'MSISDN,Beneficiary Name,Amount (BDT),Reference,Purpose,Wallet Type';
   const csvRows: string[] = [header];

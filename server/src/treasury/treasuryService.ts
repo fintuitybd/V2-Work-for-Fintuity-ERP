@@ -739,8 +739,7 @@ export async function postTreasuryChallan(
           }
         } else {
           const certificateId = randomUUID();
-          const isMushak66 =
-            item.liability.tax_type === 'VDS' && isVdsMushak66EconomicCode(item.economicCode);
+          const isMushak66 = item.liability.tax_type === 'VDS' && isVdsMushak66EconomicCode(item.economicCode);
           const certificateNumber = isMushak66
             ? await allocateDocumentSequenceNumber(
                 client,
@@ -1848,10 +1847,9 @@ export async function recordCustomerMushak66(
 
     let organisationId = input.organisationId;
     if (!organisationId) {
-      const comp = await db.query<{ organisation_id: string }>(
-        `SELECT organisation_id FROM companies WHERE id = $1`,
-        [input.companyId],
-      );
+      const comp = await db.query<{ organisation_id: string }>(`SELECT organisation_id FROM companies WHERE id = $1`, [
+        input.companyId,
+      ]);
       organisationId = comp.rows[0]?.organisation_id;
     }
     if (organisationId) {
@@ -2013,5 +2011,3 @@ export async function issueSupplierMushak66Certificate(
     return certificateById(client, input.companyId, certificateId);
   });
 }
-
-

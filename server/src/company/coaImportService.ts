@@ -228,11 +228,7 @@ function parseDelimitedText(content: string): { headers: string[]; records: Arra
   return { headers, records };
 }
 
-function pickFieldValue(
-  row: Record<string, unknown>,
-  aliases: readonly string[],
-  explicitColumn?: string,
-): string {
+function pickFieldValue(row: Record<string, unknown>, aliases: readonly string[], explicitColumn?: string): string {
   if (explicitColumn && explicitColumn in row) {
     const direct = String(row[explicitColumn] ?? '').trim();
     if (direct) return direct;
@@ -249,7 +245,10 @@ function pickFieldValue(
 }
 
 function normalizeAccountType(raw: string): (typeof ACCOUNT_TYPES)[number] | null {
-  const upper = raw.trim().toUpperCase().replace(/[^A-Z]+/g, '_');
+  const upper = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z]+/g, '_');
   if (!upper) return null;
   if (upper.includes('ASSET') || upper === 'BANK' || upper === 'CASH' || upper === 'RECEIVABLE') return 'ASSET';
   if (upper.includes('LIAB') || upper === 'PAYABLE') return 'LIABILITY';
@@ -265,7 +264,10 @@ function inferSubCategory(
   nameEn: string,
   rawTypeHint: string,
 ): string {
-  const upper = rawSub.trim().toUpperCase().replace(/[^A-Z_]+/g, '_');
+  const upper = rawSub
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z_]+/g, '_');
   if ((ACCOUNT_SUB_CATEGORIES as readonly string[]).includes(upper)) {
     const valid = SUB_CATEGORIES_BY_TYPE[accountType];
     if (valid.includes(upper as never)) return upper;
@@ -274,7 +276,11 @@ function inferSubCategory(
   const combined = `${upper} ${nameEn} ${rawTypeHint}`.toLowerCase();
   switch (accountType) {
     case 'ASSET':
-      if (/fixed|equipment|machinery|furniture|vehicle|building|land|accumulated|depreciation|non.current|intangible/.test(combined)) {
+      if (
+        /fixed|equipment|machinery|furniture|vehicle|building|land|accumulated|depreciation|non.current|intangible/.test(
+          combined,
+        )
+      ) {
         return 'NON_CURRENT_ASSET';
       }
       return 'CURRENT_ASSET';
@@ -300,7 +306,10 @@ function inferSubCategory(
 }
 
 function inferIfrsCategory(raw: string, accountType: (typeof ACCOUNT_TYPES)[number], subCategory: string): string {
-  const upper = raw.trim().toUpperCase().replace(/[^A-Z_]+/g, '_');
+  const upper = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z_]+/g, '_');
   if ((IFRS_CATEGORIES as readonly string[]).includes(upper)) return upper;
   if (accountType === 'EQUITY' || subCategory === 'FINANCE_COST') return 'FINANCING';
   if (subCategory === 'TAX_EXPENSE') return 'INCOME_TAX';
@@ -316,7 +325,9 @@ function parseTaxMapping(raw: string): Record<string, string> {
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown>;
       return Object.fromEntries(
-        Object.entries(parsed).map(([k, v]) => [k, String(v ?? '').trim()]).filter(([, v]) => Boolean(v)),
+        Object.entries(parsed)
+          .map(([k, v]) => [k, String(v ?? '').trim()])
+          .filter(([, v]) => Boolean(v)),
       );
     } catch {
       return {};
@@ -438,7 +449,21 @@ export async function smartImportCoa(
     rows?: Array<Record<string, unknown>>;
     mode?: SmartImportMode;
     dryRun?: boolean;
-    columnMap?: Partial<Record<'code' | 'nameEn' | 'nameBn' | 'accountType' | 'subCategory' | 'ifrsCategory' | 'controlSubledger' | 'parentCode' | 'taxMapping' | 'isActive', string>>;
+    columnMap?: Partial<
+      Record<
+        | 'code'
+        | 'nameEn'
+        | 'nameBn'
+        | 'accountType'
+        | 'subCategory'
+        | 'ifrsCategory'
+        | 'controlSubledger'
+        | 'parentCode'
+        | 'taxMapping'
+        | 'isActive',
+        string
+      >
+    >;
   },
 ): Promise<SmartCoaImportResult> {
   const mode: SmartImportMode = input.mode ?? 'SKIP_EXISTING';
@@ -491,17 +516,9 @@ export async function smartImportCoa(
     const rawSub = pickFieldValue(rec, ['sub_category', 'subcategory', 'sub_type'], input.columnMap?.subCategory);
     const rawIfrs = pickFieldValue(rec, ['ifrs_category', 'ifrs', 'cash_flow'], input.columnMap?.ifrsCategory);
     const rawSubledger = normaliseToken(
-      pickFieldValue(
-        rec,
-        ['control_subledger', 'subledger', 'control'],
-        input.columnMap?.controlSubledger,
-      ),
+      pickFieldValue(rec, ['control_subledger', 'subledger', 'control'], input.columnMap?.controlSubledger),
     );
-    const rawParentCode = pickFieldValue(
-      rec,
-      ['parent_code', 'parent', 'parent_account'],
-      input.columnMap?.parentCode,
-    );
+    const rawParentCode = pickFieldValue(rec, ['parent_code', 'parent', 'parent_account'], input.columnMap?.parentCode);
     const parentCode = rawParentCode ? normaliseCode(rawParentCode) : null;
     const rawTaxMap = pickFieldValue(rec, ['tax_mapping', 'vat_tds', 'tax'], input.columnMap?.taxMapping);
     const rawActive = pickFieldValue(rec, ['is_active', 'active', 'status'], input.columnMap?.isActive);
@@ -537,9 +554,7 @@ export async function smartImportCoa(
 
     const subCategory = inferSubCategory(rawSub, accountType, nameEn, rawType);
     const ifrsCategory = inferIfrsCategory(rawIfrs, accountType, subCategory);
-    const controlSubledger = (CONTROL_SUBLEDGERS as readonly string[]).includes(rawSubledger)
-      ? rawSubledger
-      : 'NONE';
+    const controlSubledger = (CONTROL_SUBLEDGERS as readonly string[]).includes(rawSubledger) ? rawSubledger : 'NONE';
     try {
       validateControlForType(controlSubledger, accountType);
     } catch (err) {
@@ -621,8 +636,11 @@ export async function smartImportCoa(
 
   return withTransaction(pool, async (client) => {
     const idByCode = new Map<string, string>(
-      (await client.query<{ id: string; code: string }>(`SELECT id, code FROM accounts WHERE company_id = $1`, [input.companyId]))
-        .rows.map((r) => [normaliseCode(r.code), r.id]),
+      (
+        await client.query<{ id: string; code: string }>(`SELECT id, code FROM accounts WHERE company_id = $1`, [
+          input.companyId,
+        ])
+      ).rows.map((r) => [normaliseCode(r.code), r.id]),
     );
 
     const pendingInserts = parsedRows.filter((r) => r.action === 'INSERT');
@@ -818,7 +836,11 @@ export async function batchUpsertAccounts(
         throw new AppError(400, 'ACCOUNT_NAME_REQUIRED', `Account name is required (1–200 chars) for code ${code}.`);
       }
       if (nameBn && nameBn.length > 200) {
-        throw new AppError(400, 'ACCOUNT_NAME_INVALID', `The Bangla account name must be at most 200 characters for code ${code}.`);
+        throw new AppError(
+          400,
+          'ACCOUNT_NAME_INVALID',
+          `The Bangla account name must be at most 200 characters for code ${code}.`,
+        );
       }
 
       const accountType = normaliseToken(row.accountType) as (typeof ACCOUNT_TYPES)[number];

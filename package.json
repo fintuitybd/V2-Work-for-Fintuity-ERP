@@ -38,7 +38,7 @@
     "selfcheck:actions": "esbuild scripts/selfcheck-actions.ts --bundle --platform=node --format=cjs --outfile=.tmp/selfcheck-actions.cjs && node .tmp/selfcheck-actions.cjs",
     "selfcheck:import": "esbuild scripts/selfcheck-import.ts --bundle --platform=node --format=cjs --outfile=.tmp/selfcheck-import.cjs && node .tmp/selfcheck-import.cjs",
     "selfcheck:gate": "esbuild scripts/gate.ts --bundle --platform=node --format=cjs --outfile=.tmp/gate.cjs && node .tmp/gate.cjs",
-    "selfcheck:render": "esbuild scripts/smoke-render.ts --bundle --platform=node --format=cjs --outfile=.tmp/smoke-render.cjs && node .tmp/smoke-render.cjs",
+    "selfcheck:render": "esbuild scripts/smoke-render.ts --bundle --platform=node --format=esm --packages=external --loader:.css=empty --define:import.meta.env={} --outfile=.tmp/smoke-render.mjs && node --input-type=module -e \"process.env.NODE_ENV = 'production'; await import('./.tmp/smoke-render.mjs')\"",
     "check:secrets": "node scripts/check-secrets.mjs",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "check:built-security": "node scripts/check-built-security.mjs",

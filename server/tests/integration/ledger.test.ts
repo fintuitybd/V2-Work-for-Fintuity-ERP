@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
+import { withTransaction } from '../../src/db/transaction.ts';
 import { createLogger } from '../../src/logger.ts';
+import {
+  postSystemJournalWithinTransaction,
+  reverseJournalWithinTransaction,
+  verifyCompanyJournalHashChain,
+} from '../../src/ledger/ledgerService.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 import {
@@ -656,6 +662,25 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     expect(reversalJournal.totalDebitPoisha).toBe('100000');
     expect(reversalJournal.totalCreditPoisha).toBe('100000');
 
+    const hashRows = await database.pool.query<{ id: string; entry_hash: string; prev_hash: string }>(
+      'SELECT id, entry_hash, prev_hash FROM journals WHERE company_id = $1 ORDER BY posted_at, journal_number',
+      [fixture.companyId],
+    );
+    expect(hashRows.rows).toEqual([
+      { id: posted.id, entry_hash: expect.stringMatching(/^[a-f0-9]{64}$/), prev_hash: '0'.repeat(64) },
+      {
+        id: reversalJournal.id,
+        entry_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        prev_hash: hashRows.rows[0]!.entry_hash,
+      },
+    ]);
+    expect(await verifyCompanyJournalHashChain(database.pool, fixture.companyId)).toMatchObject({
+      valid: true,
+      checkedCount: 2,
+      headHash: hashRows.rows[1]!.entry_hash,
+      brokenAtJournalId: null,
+    });
+
     const trialBalance = await authed(
       app,
       fixture.auditorCookies,
@@ -697,6 +722,83 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     );
     expect(audit.rows).toHaveLength(1);
     expect(audit.rows[0]!.reason).toBe('Correction of revenue classification');
+  });
+
+  it('protects subledger journals from manual reversal and supports reversal inside the subledger transaction', async () => {
+    const fixture = await createFixture('Subledger reversal');
+    const session = await database.pool.query<{ id: string }>(
+      'SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1',
+      [fixture.ownerId],
+    );
+    const audit = {
+      organisationId: fixture.organisationId,
+      companyId: fixture.companyId,
+      actorUserId: fixture.ownerId,
+      sessionId: session.rows[0]!.id,
+      ip: '127.0.0.1',
+      userAgent: null,
+      requestId: randomUUID(),
+    };
+    const sourceDocId = randomUUID();
+    const posted = await withTransaction(database.pool, (client) =>
+      postSystemJournalWithinTransaction(client, {
+        ...audit,
+        date: '2025-02-01',
+        sourceModule: 'BANK_MFS',
+        sourceDocId,
+        narration: 'Bank service fee',
+        lines: [
+          { accountId: fixture.accounts.expense!.id, debit: '12.45', credit: '0' },
+          { accountId: fixture.accounts.bank!.id, debit: '0', credit: '12.45' },
+        ],
+      }),
+    );
+    const correction = { date: '2025-02-02', reason: 'Bank confirmed the charge was incorrect' };
+    const manual = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      correction,
+    );
+    expect(manual.statusCode, manual.body).toBe(409);
+    expect(manual.json().code).toBe('SUBLEDGER_REVERSAL_RESTRICTED');
+
+    const { original, reversal } = await withTransaction(database.pool, (client) =>
+      reverseJournalWithinTransaction(client, { ...audit, ...correction, journalId: posted.id }),
+    );
+    expect(original).toMatchObject({ sourceDocId, status: 'REVERSED', reversedByJournalId: reversal.id });
+    expect(reversal).toMatchObject({
+      reversalOfJournalId: posted.id,
+      status: 'POSTED',
+      totalDebitPoisha: '1245',
+      totalCreditPoisha: '1245',
+    });
+    expect(await verifyCompanyJournalHashChain(database.pool, fixture.companyId)).toMatchObject({
+      valid: true,
+      checkedCount: 2,
+    });
+  });
+
+  it.each(['f'.repeat(64), null])('detects a corrupted journal entry hash (%s)', async (entryHash) => {
+    const fixture = await createFixture('Corrupted hash');
+    const posted = await createSubmitAndPost(fixture, journalBody(fixture), 'hash-original');
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Simulate corruption in the test database and roll back both the row and trigger changes.
+      await client.query('ALTER TABLE journals DISABLE TRIGGER journals_protect_posted');
+      await client.query('ALTER TABLE journals DISABLE TRIGGER trg_journals_compute_hash');
+      await client.query('UPDATE journals SET entry_hash = $2 WHERE id = $1', [posted.id, entryHash]);
+      expect(await verifyCompanyJournalHashChain(client, fixture.companyId)).toMatchObject({
+        valid: false,
+        brokenAtJournalId: posted.id,
+        brokenAtJournalNumber: posted.journalNumber,
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 
   it('posts an approved opening-balance batch once, links it permanently and agrees to the trial balance', async () => {

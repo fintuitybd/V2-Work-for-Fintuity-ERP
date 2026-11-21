@@ -657,7 +657,11 @@ export async function postSalesReceipt(
   const vdsDeducted = parseNonNegativeMoney(input.receipt.vdsDeducted ?? '0', 'Customer VDS deducted');
   const totalSettlementPower = amount + tdsDeducted + vdsDeducted;
   if (totalSettlementPower <= 0n) {
-    throw new AppError(400, 'SALES_RECEIPT_AMOUNT_INVALID', 'Receipt amount plus any customer AIT/VDS deducted must be greater than zero.');
+    throw new AppError(
+      400,
+      'SALES_RECEIPT_AMOUNT_INVALID',
+      'Receipt amount plus any customer AIT/VDS deducted must be greater than zero.',
+    );
   }
   const aitCertificateDate = input.receipt.aitCertificateDate?.trim() || null;
   if (aitCertificateDate && !isValidIsoDate(aitCertificateDate)) {
@@ -1890,13 +1894,23 @@ async function resolveCustomerAdvanceLiabilityAccount(
   advanceAccountId?: string | null,
 ): Promise<{ id: string; code: string; name_en: string }> {
   if (advanceAccountId) {
-    const res = await client.query<{ id: string; code: string; name_en: string; account_type: string; is_active: boolean }>(
-      `SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
-      [companyId, advanceAccountId],
-    );
+    const res = await client.query<{
+      id: string;
+      code: string;
+      name_en: string;
+      account_type: string;
+      is_active: boolean;
+    }>(`SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`, [
+      companyId,
+      advanceAccountId,
+    ]);
     const acc = res.rows[0];
     if (!acc || !acc.is_active || acc.account_type !== 'LIABILITY') {
-      throw new AppError(400, 'ADVANCE_ACCOUNT_INVALID', 'Choose an active LIABILITY customer advance / unearned revenue account.');
+      throw new AppError(
+        400,
+        'ADVANCE_ACCOUNT_INVALID',
+        'Choose an active LIABILITY customer advance / unearned revenue account.',
+      );
     }
     return acc;
   }
@@ -1959,7 +1973,11 @@ export async function createCustomerAdvance(
   const aitPoisha = parseNonNegativeMoney(advance.aitDeducted ?? '0', 'AIT deducted');
   const vdsPoisha = parseNonNegativeMoney(advance.vdsWithheld ?? '0', 'VDS withheld');
   if (aitPoisha + vdsPoisha >= grossPoisha) {
-    throw new AppError(400, 'ADVANCE_WITHHOLDING_INVALID', 'AIT and VDS deducted cannot exceed or equal the gross advance.');
+    throw new AppError(
+      400,
+      'ADVANCE_WITHHOLDING_INVALID',
+      'AIT and VDS deducted cannot exceed or equal the gross advance.',
+    );
   }
   const cashReceivedPoisha = grossPoisha - aitPoisha - vdsPoisha;
   const narrationEn = advance.narrationEn?.trim() || 'Customer advance received';
@@ -2184,7 +2202,11 @@ export async function allocateCustomerAdvanceToInvoice(
     const adv = advRes.rows[0];
     if (!adv) throw new AppError(404, 'CUSTOMER_ADVANCE_NOT_FOUND', 'Customer advance not found.');
     if (adv.status !== 'OPEN') {
-      throw new AppError(409, 'CUSTOMER_ADVANCE_NOT_OPEN', `Customer advance is ${adv.status} and cannot be allocated.`);
+      throw new AppError(
+        409,
+        'CUSTOMER_ADVANCE_NOT_OPEN',
+        `Customer advance is ${adv.status} and cannot be allocated.`,
+      );
     }
     const unallocatedPoisha = BigInt(adv.gross_amount_poisha) - BigInt(adv.allocated_poisha);
     if (amountPoisha > unallocatedPoisha) {

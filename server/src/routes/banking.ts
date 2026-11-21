@@ -48,11 +48,7 @@ import {
   prepareReconciliation,
   reviewReconciliation,
 } from '../banking/reconciliationService.ts';
-import {
-  listMfsWebhookEvents,
-  processMfsWebhook,
-  reconcilePgwBatch,
-} from '../banking/mfsWebhookService.ts';
+import { listMfsWebhookEvents, processMfsWebhook, reconcilePgwBatch } from '../banking/mfsWebhookService.ts';
 import {
   bouncePdcCheque,
   clearPdcCheque,
@@ -100,7 +96,6 @@ const pgwBatchReconcileSchema = z.object({
     .min(1),
 });
 
-
 const companyParams = z.object({ companyId: z.string().uuid() });
 const bankAccountParams = z.object({ companyId: z.string().uuid(), bankAccountId: z.string().uuid() });
 const statementParams = z.object({
@@ -133,12 +128,7 @@ const previewSchema = z.object({
 
 const importSchema = previewSchema.extend({
   sourceFileName: z.string().trim().min(1).max(255),
-  sourceMimeType: z.enum([
-    'text/csv',
-    'text/plain',
-    'application/csv',
-    'application/vnd.ms-excel',
-  ]),
+  sourceMimeType: z.enum(['text/csv', 'text/plain', 'application/csv', 'application/vnd.ms-excel']),
 });
 
 const lineListQuery = z.object({
@@ -906,9 +896,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
           ? request.body
           : JSON.stringify(request.body ?? {});
     const bodyObj =
-      typeof request.body === 'object' && request.body !== null
-        ? (request.body as Record<string, unknown>)
-        : {};
+      typeof request.body === 'object' && request.body !== null ? (request.body as Record<string, unknown>) : {};
 
     const result = await processMfsWebhook(app.db, {
       companyId: params.companyId,
@@ -938,11 +926,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'public' } } },
     webhookHandler,
   );
-  app.post(
-    '/companies/:companyId/mfs/webhooks/:provider',
-    { config: { auth: { mode: 'public' } } },
-    webhookHandler,
-  );
+  app.post('/companies/:companyId/mfs/webhooks/:provider', { config: { auth: { mode: 'public' } } }, webhookHandler);
 
   // List MFS & PGW Webhook Events
   const listWebhooksHandler = async (request: any) => {

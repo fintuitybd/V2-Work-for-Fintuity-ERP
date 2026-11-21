@@ -61,7 +61,7 @@ const environmentSchema = z.object({
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
 
   // Browser/integration origin. Used for same-origin mutation checks and invitation links.
-  APP_ORIGIN: appOrigin.default('http://localhost:5173'),
+  APP_ORIGIN: appOrigin.default('http://localhost:3000'),
 
   // Sessions are opaque, server-side records. The idle window slides on authenticated activity;
   // the absolute window can never be extended.
@@ -236,10 +236,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       host: env.SMTP_HOST,
       port: env.SMTP_PORT,
       secure: env.SMTP_SECURE,
-      auth:
-        env.SMTP_USER && env.SMTP_PASS
-          ? { user: env.SMTP_USER, pass: env.SMTP_PASS }
-          : undefined,
+      auth: env.SMTP_USER && env.SMTP_PASS ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
       from: env.EMAIL_FROM,
       outboxDir: env.EMAIL_OUTBOX_DIR,
     },

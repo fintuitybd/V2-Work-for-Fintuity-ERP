@@ -115,7 +115,10 @@ export function getWebhookSecret(provider: string, overrideSecret?: string, comp
   if (overrideSecret && overrideSecret.trim()) return overrideSecret.trim();
   const upper = provider.toUpperCase().trim();
   if (companyId && companyId.trim()) {
-    const normalizedCompany = companyId.trim().replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
+    const normalizedCompany = companyId
+      .trim()
+      .replace(/[^a-zA-Z0-9]/g, '_')
+      .toUpperCase();
     const companySecret =
       process.env[`${upper}_WEBHOOK_SECRET_${normalizedCompany}`] ||
       process.env[`${upper}_WEBHOOK_SECRET_${companyId.trim()}`];
@@ -138,11 +141,7 @@ export function getWebhookSecret(provider: string, overrideSecret?: string, comp
 /**
  * Verify HMAC-SHA256 signature using crypto.timingSafeEqual.
  */
-export function verifyWebhookSignature(
-  rawPayload: string,
-  signature: string | undefined,
-  secret: string,
-): boolean {
+export function verifyWebhookSignature(rawPayload: string, signature: string | undefined, secret: string): boolean {
   if (!signature || !signature.trim()) return false;
   const cleanSig = signature.trim().replace(/^sha256=/i, '');
 
@@ -182,25 +181,23 @@ export function calculateMdrFeeSplit(
   return { mdrFeePoisha, netSettledPoisha };
 }
 
-function mapMfsWebhookEvent(
-  row: {
-    id: string;
-    company_id: string;
-    provider: string;
-    external_trx_id: string;
-    invoice_id: string | null;
-    invoice_number?: string | null;
-    customer_name?: string | null;
-    gross_amount_poisha: string | bigint;
-    mdr_fee_bps: number;
-    mdr_fee_poisha: string | bigint;
-    net_settled_poisha: string | bigint;
-    signature_verified: boolean;
-    journal_id: string | null;
-    raw_payload: string;
-    processed_at: Date | string;
-  },
-): MfsWebhookEventDto {
+function mapMfsWebhookEvent(row: {
+  id: string;
+  company_id: string;
+  provider: string;
+  external_trx_id: string;
+  invoice_id: string | null;
+  invoice_number?: string | null;
+  customer_name?: string | null;
+  gross_amount_poisha: string | bigint;
+  mdr_fee_bps: number;
+  mdr_fee_poisha: string | bigint;
+  net_settled_poisha: string | bigint;
+  signature_verified: boolean;
+  journal_id: string | null;
+  raw_payload: string;
+  processed_at: Date | string;
+}): MfsWebhookEventDto {
   const gross = BigInt(row.gross_amount_poisha);
   const mdr = BigInt(row.mdr_fee_poisha);
   const net = BigInt(row.net_settled_poisha);
@@ -388,10 +385,9 @@ async function resolveSystemActor(
     if (memberCheck.rows[0]?.user_id) {
       return memberCheck.rows[0].user_id;
     }
-    const directUser = await client.query<{ id: string }>(
-      `SELECT id FROM users WHERE id = $1 LIMIT 1`,
-      [preferredUserId.trim()],
-    );
+    const directUser = await client.query<{ id: string }>(`SELECT id FROM users WHERE id = $1 LIMIT 1`, [
+      preferredUserId.trim(),
+    ]);
     if (directUser.rows[0]?.id) {
       return directUser.rows[0].id;
     }
@@ -428,10 +424,7 @@ export async function processMfsWebhook(
     throw new AppError(400, 'UNSUPPORTED_PROVIDER', `Provider ${input.provider} is not supported.`);
   }
 
-  const rawPayload =
-    typeof input.rawPayload === 'string'
-      ? input.rawPayload
-      : JSON.stringify(input.payload);
+  const rawPayload = typeof input.rawPayload === 'string' ? input.rawPayload : JSON.stringify(input.payload);
 
   let signatureVerified = false;
   if (input.signature && input.signature.trim()) {
@@ -497,13 +490,11 @@ export async function processMfsWebhook(
   const mdrFeeBps = mdrFeeBpsRaw !== undefined && mdrFeeBpsRaw !== null ? Number(mdrFeeBpsRaw) : 150; // default 1.50%
   const { mdrFeePoisha, netSettledPoisha } = calculateMdrFeeSplit(grossAmountPoisha, mdrFeeBps);
 
-  const targetInvoiceId = (
-    input.payload.invoiceId ||
+  const targetInvoiceId = (input.payload.invoiceId ||
     input.payload.invoice_id ||
     input.payload.orderId ||
     input.payload.order_id ||
-    null
-  ) as string | null;
+    null) as string | null;
 
   const valueDate =
     input.payload.valueDate && isValidIsoDate(input.payload.valueDate)
@@ -607,11 +598,7 @@ export async function processMfsWebhook(
         );
       }
       if (foundInvoice.party_status && foundInvoice.party_status !== 'ACTIVE') {
-        throw new AppError(
-          409,
-          'PARTY_INACTIVE',
-          `Customer party ${foundInvoice.party_code} is not active.`,
-        );
+        throw new AppError(409, 'PARTY_INACTIVE', `Customer party ${foundInvoice.party_code} is not active.`);
       }
       if (foundInvoice.status !== 'POSTED') {
         throw new AppError(
@@ -654,19 +641,10 @@ export async function processMfsWebhook(
     );
 
     // Resolve accounts: 1120 (MFS Wallet), 5510 (MDR Fee Charges), 1210 (Accounts Receivable)
-    const { mfsWalletAccount, mdrFeeAccount, arAccount } = await resolveMfsAccounts(
-      client,
-      input.companyId,
-      provider,
-    );
+    const { mfsWalletAccount, mdrFeeAccount, arAccount } = await resolveMfsAccounts(client, input.companyId, provider);
 
     // Resolve bank account id for statement lines
-    const bankAccountId = await resolveBankAccountId(
-      client,
-      input.companyId,
-      provider,
-      mfsWalletAccount.id,
-    );
+    const bankAccountId = await resolveBankAccountId(client, input.companyId, provider, mfsWalletAccount.id);
 
     // Ensure statement line import is allowed for this period and reconciliation status
     await assertStatementImportAllowed(client, input.companyId, bankAccountId, valueDate);

@@ -607,9 +607,10 @@ export async function getVatReturnDraft(
   const increasingTotal = withholding.vds + withholding.reverseCharge + abnormalWastageClawback;
   const decreasingTotal = customerVdsDecreasing + creditVat;
   const netTaxBeforeTreasury = outputRegister - inputRegister + increasingTotal - customerVdsDecreasing;
-  const closingVatBalance = totalTreasuryDeposited > (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
-    ? totalTreasuryDeposited - (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
-    : 0n;
+  const closingVatBalance =
+    totalTreasuryDeposited > (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
+      ? totalTreasuryDeposited - (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
+      : 0n;
 
   const parts: VatReturnPartDto[] = [
     part(1, 'Part 1: Taxpayer Information', 'অংশ-১: করদাতার তথ্য', [
@@ -2037,10 +2038,7 @@ export async function getMushak621Report(
       const totalQty = openQty;
       const totalVal = openVal;
       const closeQty = openQty > evQty ? openQty - evQty : 0n;
-      const costOut =
-        openQty > 0n && evQty <= openQty
-          ? (openVal * evQty) / openQty
-          : openVal;
+      const costOut = openQty > 0n && evQty <= openQty ? (openVal * evQty) / openQty : openVal;
       const closeVal = openVal > costOut ? openVal - costOut : 0n;
       state.qty = closeQty;
       state.val = closeVal;

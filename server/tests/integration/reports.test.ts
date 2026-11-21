@@ -251,6 +251,13 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
   });
 
   it('produces draft VAT 9.1 with zero variance, a DRAFT watermark and no filing claim', async () => {
+    await database.pool.query(
+      `INSERT INTO treasury_certificates (
+         company_id, certificate_type, certificate_number, direction, party_id,
+         certificate_date, base_poisha, tax_poisha, status, created_by
+       ) VALUES ($1, 'VDS', 'VDS-RECEIVED-001', 'RECEIVED', $2, '2026-11-16', 1000000, 123456, 'DRAFT', $3)`,
+      [fixture.companyId, fixture.partyId, fixture.ownerId],
+    );
     const response = await get(fixture.ownerCookies, `/reports/vat-return?periodId=${fixture.periods.november}`);
     expect(response.statusCode, response.body).toBe(200);
     const report = response.json().report;
@@ -264,9 +271,55 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
     expect(report.glProof.outputVatGlPoisha).toBe('1450000');
     expect(report.glProof.inputVatGlPoisha).toBe('600000');
     expect(report.totals.netPayablePoisha).toBe('850000');
+    expect(report.parts.find((part: { part: number }) => part.part === 6)?.rows).toContainEqual(
+      expect.objectContaining({
+        labelEn: expect.stringContaining('Note 29:'),
+        amountPoisha: '123456',
+      }),
+    );
     expect(report.exceptions.some((entry: { code: string }) => entry.code === 'OUTPUT_VAT_GL_VARIANCE')).toBe(false);
     expect(JSON.stringify(report)).not.toContain('auditor');
     expect(JSON.stringify(report)).not.toContain('filed successfully');
+  });
+
+  it('builds the Mushak 6.2.1 stock register from posted purchases in the requested period', async () => {
+    const response = await get(fixture.ownerCookies, `/reports/mushak-6-2-1?periodId=${fixture.periods.november}`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().report).toMatchObject({
+      reportKey: 'MUSHAK_6_2_1',
+      lineCount: 1,
+      totalPurchaseValuePoisha: '4000000',
+      totalSalesValuePoisha: '0',
+      totalVatPoisha: '600000',
+      rows: [
+        expect.objectContaining({
+          sku: 'RICE-5KG',
+          date: '2026-11-08',
+          openingQty: '10.0000',
+          purchaseQty: '10.0000',
+          closingQty: '20.0000',
+          closingValuePoisha: '8000000',
+        }),
+      ],
+    });
+  });
+
+  it('calculates the corporate tax schedule from the scoped general ledger', async () => {
+    const response = await get(
+      fixture.ownerCookies,
+      `/reports/corporate-tax?periodId=${fixture.periods.november}&corporateTaxRateBps=2500`,
+    );
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().schedule).toMatchObject({
+      companyId: fixture.companyId,
+      from: '2026-11-01',
+      to: '2026-11-30',
+      corporateTaxRateBps: 2500,
+      grossReceiptsPoisha: '13000000',
+      accountingProfitBeforeTaxPoisha: '12000000',
+      taxableIncomePoisha: '12000000',
+      regularCorporateTaxPoisha: '3000000',
+    });
   });
 
   it('produces AR/AP ageing, stock valuation and a withholding register with control proofs', async () => {
@@ -403,6 +456,67 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
     expect(ar.statusCode, ar.body).toBe(200);
     expect(ar.json().report.canExport).toBe(false);
     expect(ar.json().report.ageing.proof.agrees).toBe(false);
+  });
+
+  it('includes only posted invoices above the Mushak 6.10 threshold', async () => {
+    const { companyId, branchId, periods, ownerId, accounts, supplierId, itemId, warehouseId } = fixture;
+    const enteredDocuments = [
+      { base: 20_000_000n, vat: 3_000_000n, suffix: 'BOUNDARY' },
+      { base: 20_000_100n, vat: 3_000_015n, suffix: 'QUALIFIES' },
+    ];
+    for (const [index, { base, vat, suffix }] of enteredDocuments.entries()) {
+      const id = randomUUID();
+      const number = `PB-610-${suffix}`;
+      const date = `2026-12-${20 + index}`;
+      await insertPostedJournal(database, {
+        companyId,
+        branchId,
+        periodId: periods.december,
+        number: `JE-2026-${61 + index}`,
+        date,
+        narration: number,
+        sourceModule: 'PURCHASES',
+        sourceDocId: id,
+        sourceDocRef: number,
+        createdBy: ownerId,
+        lines: [
+          { accountId: accounts.inventory, debit: base, credit: 0n },
+          { accountId: accounts.inputVat, debit: vat, credit: 0n },
+          { accountId: accounts.ap, debit: 0n, credit: base + vat, partyReference: 'SUP-001' },
+        ],
+      });
+      await insertPurchaseDocument(database, {
+        id,
+        companyId,
+        branchId,
+        partyId: supplierId,
+        status: 'POSTED',
+        number,
+        supplierInvoiceNo: `SUP-610-${suffix}`,
+        date,
+        dueDate: date,
+        narration: number,
+        base,
+        vat,
+        claimable: vat,
+        createdBy: ownerId,
+        postedBy: ownerId,
+        accountId: accounts.inventory,
+        itemId,
+        warehouseId,
+      });
+    }
+    const response = await get(fixture.ownerCookies, `/reports/mushak-6-10?periodId=${periods.december}`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().report).toMatchObject({
+      reportKey: 'MUSHAK_6_10',
+      totalPurchaseValuePoisha: '20000100',
+      totalSalesValuePoisha: '0',
+      salesOver200k: [],
+      purchasesOver200k: [
+        expect.objectContaining({ documentNo: 'PB-610-QUALIFIES', valuePoisha: '20000100', vatPoisha: '3000015' }),
+      ],
+    });
   });
 });
 

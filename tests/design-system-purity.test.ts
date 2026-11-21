@@ -42,7 +42,10 @@ describe('Quiet Ledger design system purity', () => {
     expect(
       violations,
       `Expected 0 legacy lv-* tokens across src/, but found ${violations.length} violations:\n` +
-        violations.map((v) => `  ${v.file}:${v.line} -> "${v.match}"`).slice(0, 30).join('\n'),
+        violations
+          .map((v) => `  ${v.file}:${v.line} -> "${v.match}"`)
+          .slice(0, 30)
+          .join('\n'),
     ).toEqual([]);
   });
 
@@ -67,7 +70,10 @@ describe('Quiet Ledger design system purity', () => {
     expect(
       violations,
       `Expected 0 occurrences of /LedgerVault/i across src/, but found ${violations.length} violations:\n` +
-        violations.map((v) => `  ${v.file}:${v.line} -> "${v.lineContent}"`).slice(0, 30).join('\n'),
+        violations
+          .map((v) => `  ${v.file}:${v.line} -> "${v.lineContent}"`)
+          .slice(0, 30)
+          .join('\n'),
     ).toEqual([]);
   });
 });

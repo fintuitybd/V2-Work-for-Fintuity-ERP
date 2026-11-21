@@ -79,6 +79,9 @@ jobs:
       - name: Domain self-checks and golden tax suite
         run: npm run selfcheck
 
+      - name: Smoke test server rendering
+        run: npm run selfcheck:render
+
       - name: Backup and restore drill
         run: npm run drill:backup-restore
 

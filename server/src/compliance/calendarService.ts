@@ -17,10 +17,7 @@ import { withTransaction } from '../db/transaction.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
-async function runWithTransaction<T>(
-  database: Queryable,
-  fn: (client: Queryable) => Promise<T>,
-): Promise<T> {
+async function runWithTransaction<T>(database: Queryable, fn: (client: Queryable) => Promise<T>): Promise<T> {
   if ('connect' in database && typeof (database as Pool).connect === 'function') {
     return withTransaction(database as Pool, (client) => fn(client));
   }
@@ -29,13 +26,7 @@ async function runWithTransaction<T>(
 
 export type StatutoryBody = 'NBR_VAT' | 'NBR_TAX' | 'RJSC' | 'MOLE';
 export type ComplianceCategory =
-  | 'VAT_91'
-  | 'VDS_DEPOSIT'
-  | 'TDS_MONTHLY'
-  | 'TDS_177'
-  | 'AIT_Q'
-  | 'ANNUAL_TAX'
-  | 'RJSC_ANNUAL';
+  'VAT_91' | 'VDS_DEPOSIT' | 'TDS_MONTHLY' | 'TDS_177' | 'AIT_Q' | 'ANNUAL_TAX' | 'RJSC_ANNUAL';
 export type ComplianceStatus = 'PENDING' | 'PREPARED' | 'FILED' | 'OVERDUE';
 
 export interface ComplianceCalendarEventDto {

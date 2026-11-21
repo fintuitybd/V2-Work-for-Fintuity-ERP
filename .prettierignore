@@ -11,7 +11,10 @@ build.log
 
 # Authoritative documents are excluded from the format gate.
 FINTUITY_ULTIMATE_HYPER_REVIEW.md
+FINTUITY_ANTIGRAVITY_SWARM_PROMPTS.md
 implementation_plan.md
+.agent
+.agents
 
 # Existing application source and legacy scripts are intentionally excluded from the Phase 0
 # format gate. Reformatting them would create a large, unrelated diff. Remove these entries in a

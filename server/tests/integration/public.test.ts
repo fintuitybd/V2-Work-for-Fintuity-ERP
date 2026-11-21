@@ -70,7 +70,7 @@ describe.skipIf(!databaseAvailable)('public demo-request API', () => {
       method: 'POST',
       url: '/api/v1/public/demo-requests',
       payload,
-      headers: { origin: 'http://localhost:5173' },
+      headers: { origin: 'http://localhost:3000' },
     });
     expect(allowed.statusCode).toBe(201);
 

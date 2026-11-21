@@ -7,11 +7,7 @@ import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
 import { getCompanySettings } from '../company/settingsService.ts';
 import { postSystemJournalWithinTransaction, type JournalLineInput } from '../ledger/ledgerService.ts';
-import {
-  allocatePurchaseNumber,
-  resolvePurchasePeriod,
-  type PurchaseAuditContext,
-} from './purchaseService.ts';
+import { allocatePurchaseNumber, resolvePurchasePeriod, type PurchaseAuditContext } from './purchaseService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -297,10 +293,10 @@ async function resolveSupplierAdvanceAccount(
       name_en: string;
       account_type: string;
       is_active: boolean;
-    }>(
-      `SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`,
-      [companyId, advanceAccountId],
-    );
+    }>(`SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`, [
+      companyId,
+      advanceAccountId,
+    ]);
     const acc = res.rows[0];
     if (!acc || !acc.is_active || acc.account_type !== 'ASSET' || acc.code === '1140') {
       throw new AppError(
@@ -326,11 +322,7 @@ async function resolveSupplierAdvanceAccount(
     [companyId],
   );
   if (fallback.rows[0]) return fallback.rows[0];
-  throw new AppError(
-    409,
-    'ADVANCE_ACCOUNT_NOT_FOUND',
-    'Select an active Advance to Suppliers asset account (1160).',
-  );
+  throw new AppError(409, 'ADVANCE_ACCOUNT_NOT_FOUND', 'Select an active Advance to Suppliers asset account (1160).');
 }
 
 export async function createSupplierAdvance(
@@ -349,7 +341,11 @@ export async function createSupplierAdvance(
   }
   const tdsPoisha = input.tdsBdt?.trim() ? (parseBdtToPoisha(input.tdsBdt.trim()) ?? 0n) : 0n;
   if (tdsPoisha < 0n || tdsPoisha >= grossPoisha) {
-    throw new AppError(400, 'INVALID_TDS_AMOUNT', 'TDS withheld on advance must be non-negative and less than gross advance.');
+    throw new AppError(
+      400,
+      'INVALID_TDS_AMOUNT',
+      'TDS withheld on advance must be non-negative and less than gross advance.',
+    );
   }
   const cashPaidPoisha = grossPoisha - tdsPoisha;
 
@@ -694,7 +690,11 @@ export async function applySupplierAdvanceToBill(
       );
     }
     if (bill.party_id !== adv.party_id) {
-      throw new AppError(400, 'SUPPLIER_ADVANCE_PARTY_MISMATCH', 'The advance and the purchase bill must belong to the same supplier.');
+      throw new AppError(
+        400,
+        'SUPPLIER_ADVANCE_PARTY_MISMATCH',
+        'The advance and the purchase bill must belong to the same supplier.',
+      );
     }
 
     const computed = computeSupplierAdvanceKnockOff({

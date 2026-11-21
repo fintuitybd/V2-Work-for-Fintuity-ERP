@@ -80,11 +80,26 @@ const corporateTaxQuery = scopeQuery.extend({
   entityProfile: z.enum(['NON_PUBLIC_COMPANY', 'PUBLIC_LISTED', 'OPC', 'RMG_EXPORT', 'BANK_NBFI']).optional(),
   corporateTaxRateBps: z.coerce.number().int().min(0).max(10000).optional(),
   minimumTurnoverTaxRateBps: z.coerce.number().int().min(0).max(5000).optional(),
-  cashPaymentsOver50kPoisha: z.string().regex(/^[0-9]+$/).optional(),
-  excessPerquisitesPoisha: z.string().regex(/^[0-9]+$/).optional(),
-  excessEntertainmentPoisha: z.string().regex(/^[0-9]+$/).optional(),
-  otherInadmissiblePoisha: z.string().regex(/^[0-9]+$/).optional(),
-  minimumTaxSettledFloorPoisha: z.string().regex(/^[0-9]+$/).optional(),
+  cashPaymentsOver50kPoisha: z
+    .string()
+    .regex(/^[0-9]+$/)
+    .optional(),
+  excessPerquisitesPoisha: z
+    .string()
+    .regex(/^[0-9]+$/)
+    .optional(),
+  excessEntertainmentPoisha: z
+    .string()
+    .regex(/^[0-9]+$/)
+    .optional(),
+  otherInadmissiblePoisha: z
+    .string()
+    .regex(/^[0-9]+$/)
+    .optional(),
+  minimumTaxSettledFloorPoisha: z
+    .string()
+    .regex(/^[0-9]+$/)
+    .optional(),
 });
 
 const section177SubmitSchema = z

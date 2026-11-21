@@ -180,11 +180,12 @@ function classifySchedule(natureOrSection: string): { schedule: WithholdingSched
     norm.includes('91') ||
     norm.includes('92')
   ) {
-    const sec = norm.includes('91') || norm.includes('TRANSPORT')
-      ? 'SEC_91'
-      : norm.includes('92') || norm.includes('MEDIA')
-        ? 'SEC_92'
-        : 'SEC_90';
+    const sec =
+      norm.includes('91') || norm.includes('TRANSPORT')
+        ? 'SEC_91'
+        : norm.includes('92') || norm.includes('MEDIA')
+          ? 'SEC_92'
+          : 'SEC_90';
     return { schedule: 'SCHEDULE_D', sectionCode: sec };
   }
   return { schedule: 'SCHEDULE_B', sectionCode: 'SEC_89' };
@@ -240,7 +241,11 @@ export async function generateSection177Return(
     );
     if (existing.rows[0]) {
       if (existing.rows[0].status === 'SUBMITTED') {
-        throw new AppError(409, 'RETURN_ALREADY_SUBMITTED', 'This Section 177 return has already been submitted to NBR.');
+        throw new AppError(
+          409,
+          'RETURN_ALREADY_SUBMITTED',
+          'This Section 177 return has already been submitted to NBR.',
+        );
       }
       await client.query(`DELETE FROM withholding_tax_returns WHERE company_id = $1 AND id = $2`, [
         companyId,
@@ -599,11 +604,7 @@ export async function getSection177Return(
             r.created_at, r.updated_at
        FROM withholding_tax_returns r
        LEFT JOIN users u ON u.id = r.verified_by
-      WHERE r.company_id = $1 AND ${
-        isUuid
-          ? 'r.id = $2'
-          : `to_char(r.period_start, 'YYYY-MM') = $2`
-      }`,
+      WHERE r.company_id = $1 AND ${isUuid ? 'r.id = $2' : `to_char(r.period_start, 'YYYY-MM') = $2`}`,
     [companyId, returnIdOrPeriod],
   );
 
@@ -788,10 +789,18 @@ export async function verifySection177Return(
     throw new AppError(404, 'WITHHOLDING_RETURN_NOT_FOUND', 'Section 177 return not found.');
   }
   if (current.status !== 'DRAFT') {
-    throw new AppError(409, 'RETURN_INVALID_STATE', `Only DRAFT Section 177 returns can be verified (current status: ${current.status}).`);
+    throw new AppError(
+      409,
+      'RETURN_INVALID_STATE',
+      `Only DRAFT Section 177 returns can be verified (current status: ${current.status}).`,
+    );
   }
   if (current.prepared_by === actorUserId) {
-    throw new AppError(403, 'MAKER_CHECKER_VIOLATION', 'The preparer of a Section 177 return cannot verify their own draft.');
+    throw new AppError(
+      403,
+      'MAKER_CHECKER_VIOLATION',
+      'The preparer of a Section 177 return cannot verify their own draft.',
+    );
   }
   await database.query(
     `UPDATE withholding_tax_returns
@@ -818,7 +827,11 @@ export async function submitSection177Return(
     throw new AppError(404, 'WITHHOLDING_RETURN_NOT_FOUND', 'Section 177 return not found.');
   }
   if (current.status !== 'VERIFIED') {
-    throw new AppError(409, 'RETURN_NOT_VERIFIED', `Section 177 return must be VERIFIED before submission (current status: ${current.status}).`);
+    throw new AppError(
+      409,
+      'RETURN_NOT_VERIFIED',
+      `Section 177 return must be VERIFIED before submission (current status: ${current.status}).`,
+    );
   }
   let normalizedAck: string | null = null;
   if (submissionAckNumber !== undefined && submissionAckNumber !== null) {
@@ -892,14 +905,7 @@ export async function exportSection177Excel(returnData: WithholdingReturnDto): P
     returnData.schedulesSummary.SCHEDULE_D.anomalyCount,
   ]);
   wsSum.addRow([]);
-  wsSum.addRow([
-    'Total',
-    '',
-    returnData.lines.length,
-    '',
-    returnData.totalDeductedBdt,
-    returnData.anomalyCount,
-  ]);
+  wsSum.addRow(['Total', '', returnData.lines.length, '', returnData.totalDeductedBdt, returnData.anomalyCount]);
   wsSum.getRow(10).font = { bold: true };
 
   const populateScheduleSheet = (ws: ExcelJS.Worksheet, schedKey: WithholdingSchedule, title: string) => {
@@ -938,14 +944,34 @@ export async function exportSection177Excel(returnData: WithholdingReturnDto): P
     });
   };
 
-  populateScheduleSheet(wb.addWorksheet('Schedule A - Salaries'), 'SCHEDULE_A', 'Schedule A — Deduction from Salaries (Section 86)');
-  populateScheduleSheet(wb.addWorksheet('Schedule B - Goods'), 'SCHEDULE_B', 'Schedule B — Deduction from Goods & Contracts (Sections 88 & 89)');
-  populateScheduleSheet(wb.addWorksheet('Schedule C - Rent'), 'SCHEDULE_C', 'Schedule C — Deduction from House Property Rent (Section 109)');
-  populateScheduleSheet(wb.addWorksheet('Schedule D - Services'), 'SCHEDULE_D', 'Schedule D — Deduction from Professional Services & Media (Sections 90, 91, 92)');
+  populateScheduleSheet(
+    wb.addWorksheet('Schedule A - Salaries'),
+    'SCHEDULE_A',
+    'Schedule A — Deduction from Salaries (Section 86)',
+  );
+  populateScheduleSheet(
+    wb.addWorksheet('Schedule B - Goods'),
+    'SCHEDULE_B',
+    'Schedule B — Deduction from Goods & Contracts (Sections 88 & 89)',
+  );
+  populateScheduleSheet(
+    wb.addWorksheet('Schedule C - Rent'),
+    'SCHEDULE_C',
+    'Schedule C — Deduction from House Property Rent (Section 109)',
+  );
+  populateScheduleSheet(
+    wb.addWorksheet('Schedule D - Services'),
+    'SCHEDULE_D',
+    'Schedule D — Deduction from Professional Services & Media (Sections 90, 91, 92)',
+  );
 
   // Anomalies Sheet
   const wsAnom = wb.addWorksheet('Compliance & Anomalies');
-  addHeader(wsAnom, 'NBR Withholding Tax Anomaly Register', 'Identifies Missing e-TIN, Undeposited TDS, and Late Treasury Deposits');
+  addHeader(
+    wsAnom,
+    'NBR Withholding Tax Anomaly Register',
+    'Identifies Missing e-TIN, Undeposited TDS, and Late Treasury Deposits',
+  );
   wsAnom.addRow([
     'Line #',
     'Schedule',
@@ -1014,7 +1040,11 @@ export async function getStatementDrillDown(
   }
 
   if (targetAccounts.length === 0) {
-    throw new AppError(404, 'DRILL_DOWN_ACCOUNT_NOT_FOUND', 'No matching accounts found for the specified note/account criteria.');
+    throw new AppError(
+      404,
+      'DRILL_DOWN_ACCOUNT_NOT_FOUND',
+      'No matching accounts found for the specified note/account criteria.',
+    );
   }
 
   const targetAccountIds = targetAccounts.map((a) => a.id);
@@ -1074,9 +1104,7 @@ export async function getStatementDrillDown(
 
     const isDebitNormal = acc.account_type === 'ASSET' || acc.account_type === 'EXPENSE';
     const openingNet = isDebitNormal ? op.debit - op.credit : op.credit - op.debit;
-    const closingNet = isDebitNormal
-      ? openingNet + cur.debit - cur.credit
-      : openingNet + cur.credit - cur.debit;
+    const closingNet = isDebitNormal ? openingNet + cur.debit - cur.credit : openingNet + cur.credit - cur.debit;
 
     totalOpening += openingNet;
     totalDebit += cur.debit;

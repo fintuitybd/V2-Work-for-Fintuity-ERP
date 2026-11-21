@@ -651,7 +651,7 @@ async function computeAllocationWithholding(
   const totalSubtotal = BigInt(bill.subtotal_poisha);
   const totalVds = bill.withholding_entity ? BigInt(bill.vds_poisha ?? 0) : 0n;
   const totalTds = bill.withholding_entity ? BigInt(bill.tds_poisha ?? 0) : 0n;
-  const totalNetPayable = BigInt(bill.net_payable_poisha ?? (totalGross - totalVds - totalTds));
+  const totalNetPayable = BigInt(bill.net_payable_poisha ?? totalGross - totalVds - totalTds);
 
   const priorGross = BigInt(bill.allocated_poisha ?? 0);
   const priorVds = BigInt(bill.prior_vds_poisha ?? 0);
@@ -692,7 +692,7 @@ async function computeAllocationWithholding(
   }
 
   const baseShare = isFinal
-    ? (totalSubtotal - (priorGross > 0n && totalGross > 0n ? (totalSubtotal * priorGross) / totalGross : 0n))
+    ? totalSubtotal - (priorGross > 0n && totalGross > 0n ? (totalSubtotal * priorGross) / totalGross : 0n)
     : divideRoundHalfUp(totalSubtotal * allocationPoisha, totalGross);
 
   const lineResult = await database.query<{
@@ -1121,7 +1121,10 @@ async function preparePurchasePayment(
     const includesExpenseVoucher = [...bills.values()].some((b) => b.doc_type === 'EXPENSE_VOUCHER');
     const includesClaimedInputVat = [...bills.values()].some((b) => BigInt(b.vat_claimable_poisha ?? '0') > 0n);
     const totalRequestedAllocation = parsedAllocations.reduce((sum, entry) => sum + entry.amount, 0n);
-    if (includesExpenseVoucher && (cashAmount > CASH_EXPENSE_LIMIT_POISHA || totalRequestedAllocation > CASH_EXPENSE_LIMIT_POISHA)) {
+    if (
+      includesExpenseVoucher &&
+      (cashAmount > CASH_EXPENSE_LIMIT_POISHA || totalRequestedAllocation > CASH_EXPENSE_LIMIT_POISHA)
+    ) {
       throw new AppError(
         422,
         'PURCHASE_CASH_PAYMENT_LIMIT_EXCEEDED',

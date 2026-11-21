@@ -339,8 +339,7 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
       const params = parseInput(recurringTemplateParams, request.params);
       const body = parseInput(executeRecurringSchema, request.body ?? {});
       const idempotencyKey =
-        readIdempotencyKey(request.headers['idempotency-key']) ??
-        `REC-EXEC-${params.templateId}-${Date.now()}`;
+        readIdempotencyKey(request.headers['idempotency-key']) ?? `REC-EXEC-${params.templateId}-${Date.now()}`;
       return executeRecurringTemplate(app.db, {
         ...ctx.audit,
         companyId: params.companyId,

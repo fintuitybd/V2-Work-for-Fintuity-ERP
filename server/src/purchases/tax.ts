@@ -241,7 +241,9 @@ export function calculatePurchaseTax(input: {
   if (!tinValid) {
     warnings.push('The supplier e-TIN is missing or invalid. The statutory TDS rate is upscaled by 50%.');
   } else if (psrMissing) {
-    warnings.push('The supplier Proof of Submission of Return (PSR under ITA 2023 s.264) is missing. The statutory TDS rate is upscaled by 50%.');
+    warnings.push(
+      'The supplier Proof of Submission of Return (PSR under ITA 2023 s.264) is missing. The statutory TDS rate is upscaled by 50%.',
+    );
   }
 
   const tdsConfig = tdsNature(facts.tdsNature, input.overrides);
@@ -250,9 +252,10 @@ export function calculatePurchaseTax(input: {
     if (!facts.isWithholdingEntity) {
       warnings.push('The company is not configured as a withholding entity, so no TDS is deducted.');
     } else {
-      tdsRateBps = tinValid && !psrMissing
-        ? tdsConfig.rateBps
-        : Math.round((tdsConfig.rateBps * (10_000 + PURCHASE_TAX_PACK.tdsNoTinUpscaleBps)) / 10_000);
+      tdsRateBps =
+        tinValid && !psrMissing
+          ? tdsConfig.rateBps
+          : Math.round((tdsConfig.rateBps * (10_000 + PURCHASE_TAX_PACK.tdsNoTinUpscaleBps)) / 10_000);
     }
   }
 
@@ -467,12 +470,48 @@ export function calculatePurchaseTax(input: {
 }
 
 export const SECTION_TDS_SPECS = {
-  SEC_89_GOODS: { baseBps: 300, penaltyBps: 450, section: 'SEC_89', economicCode: '1/1141/0010/0111', schedule: 'SCHED_B_GOODS' },
-  SEC_90_SERVICE: { baseBps: 1000, penaltyBps: 1500, section: 'SEC_90', economicCode: '1/1141/0010/0111', schedule: 'SCHED_D_PROF' },
-  SEC_91_TRANSPORT: { baseBps: 300, penaltyBps: 450, section: 'SEC_91', economicCode: '1/1141/0010/0111', schedule: 'SCHED_D_PROF' },
-  SEC_92_MEDIA: { baseBps: 500, penaltyBps: 750, section: 'SEC_92', economicCode: '1/1141/0010/0111', schedule: 'SCHED_D_PROF' },
-  SEC_109_RENT: { baseBps: 500, penaltyBps: 750, section: 'SEC_109', economicCode: '1/1141/0010/0111', schedule: 'SCHED_C_RENT' },
-  SEC_86_SALARY: { baseBps: 0, penaltyBps: 0, section: 'SEC_86', economicCode: '1/1141/0010/0112', schedule: 'SCHED_A_SALARY' },
+  SEC_89_GOODS: {
+    baseBps: 300,
+    penaltyBps: 450,
+    section: 'SEC_89',
+    economicCode: '1/1141/0010/0111',
+    schedule: 'SCHED_B_GOODS',
+  },
+  SEC_90_SERVICE: {
+    baseBps: 1000,
+    penaltyBps: 1500,
+    section: 'SEC_90',
+    economicCode: '1/1141/0010/0111',
+    schedule: 'SCHED_D_PROF',
+  },
+  SEC_91_TRANSPORT: {
+    baseBps: 300,
+    penaltyBps: 450,
+    section: 'SEC_91',
+    economicCode: '1/1141/0010/0111',
+    schedule: 'SCHED_D_PROF',
+  },
+  SEC_92_MEDIA: {
+    baseBps: 500,
+    penaltyBps: 750,
+    section: 'SEC_92',
+    economicCode: '1/1141/0010/0111',
+    schedule: 'SCHED_D_PROF',
+  },
+  SEC_109_RENT: {
+    baseBps: 500,
+    penaltyBps: 750,
+    section: 'SEC_109',
+    economicCode: '1/1141/0010/0111',
+    schedule: 'SCHED_C_RENT',
+  },
+  SEC_86_SALARY: {
+    baseBps: 0,
+    penaltyBps: 0,
+    section: 'SEC_86',
+    economicCode: '1/1141/0010/0112',
+    schedule: 'SCHED_A_SALARY',
+  },
 } as const;
 
 export function evaluateSection46Rebate(input: {

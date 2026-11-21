@@ -44,7 +44,7 @@ labelled synthetic demo or a later phase.
    ```
 
    The `migrate` service runs once and must complete before the `api` service starts.
-   The API is published on <http://127.0.0.1:3000>.
+   The API is published on <http://127.0.0.1:3001>.
 
    > Phase 2 verification note: Docker was not installed in the implementation environment. The
    > Compose file is provided but was not executed there. The same migration, build, start and
@@ -54,7 +54,7 @@ labelled synthetic demo or a later phase.
 3. Check health:
 
    ```bash
-   curl http://127.0.0.1:3000/health
+   curl http://127.0.0.1:3001/health
    ```
 
 4. Stop the stack without deleting data:
@@ -115,7 +115,7 @@ variable, never its value.
 | `DB_IDLE_TIMEOUT_MS`              | no       | `30000`                 | Idle connection timeout.                                  |
 | `DB_CONNECTION_TIMEOUT_MS`        | no       | `5000`                  | Connection acquisition timeout.                           |
 | `SHUTDOWN_TIMEOUT_MS`             | no       | `10000`                 | Graceful shutdown deadline before a forced exit.          |
-| `APP_ORIGIN`                      | no       | `http://localhost:5173` | Browser origin for same-origin checks and one-time links. |
+| `APP_ORIGIN`                      | no       | `http://localhost:3000` | Browser origin for same-origin checks and one-time links. |
 | `SESSION_IDLE_MINUTES`            | no       | `30`                    | Sliding idle session window.                              |
 | `SESSION_ABSOLUTE_HOURS`          | no       | `12`                    | Absolute session lifetime; never extended.                |
 | `COOKIE_SECURE`                   | no       | production              | Override secure cookies only for a deliberate TLS proxy.  |

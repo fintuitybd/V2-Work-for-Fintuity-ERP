@@ -17,20 +17,20 @@
 
 ## 2. Color Tokens (WCAG 2.2 AA Enforced)
 
-| Token | Light Mode RGB / Hex | Dark Mode RGB / Hex | Role |
-| --- | --- | --- | --- |
-| `--ql-paper` | `243 246 243` (`#F3F6F3`) | `7 18 28` (`#07121C`) | Warm-sage architectural canvas |
-| `--ql-surface` | `255 255 255` (`#FFFFFF`) | `11 26 39` (`#0B1A27`) | Primary card & dialog surface |
-| `--ql-surface-muted` | `246 249 246` (`#F6F9F6`) | `16 36 52` (`#102434`) | Inset wells, table headers, secondary chips |
-| `--ql-border` / `--ql-border-strong` | `226 233 229` (`#E2E9E5`) / `#BDCBC4` | `33 59 74` (`#213B4A`) / `#4A6E80` | Crisp hairlines & structural grid borders |
-| `--ql-brand` | `10 43 84` (`#0A2B54`) | `64 224 208` (`#40E0D0`) | Primary actions, brand identity, sidebar base (`#071F36`) |
-| `--ql-accent` | `10 129 114` (`#0A8172`) | `60 221 197` (`#3CDDC5`) | Live ledger dots, active focus, geometric diamond (`#0FAE9A`) |
-| `--ql-ink` | `20 46 58` (`#142E3A`) | `234 245 245` (`#EAF5F5`) | High-contrast slate-teal body & numerical figures |
-| `--ql-ink-muted` / `-subtle` | `#55696C` (`>= 5.5:1`) / `#5F7275` (`>= 4.8:1`) | `#AFC7CB` / `#8EABB1` | Supporting descriptions & metadata (`>= 4.8:1` contrast) |
-| `--ql-sand` / `--ql-sand-ink` | `242 238 227` (`#F2EEE3`) / `#746342` | `44 39 28` (`#2C271C`) / `#EBDAB3` | Warm sand archival badges & KPI icon accents (`ql.sand`) |
-| `--ql-success` | `10 129 114` (`#0A8172`) | `110 231 183` (`#6EE7B7`) | Balanced `Dr = Cr`, cleared filings, settled invoices |
-| `--ql-warning` | `169 109 22` (`#A96D16`) | `251 191 36` (`#FBBF24`) | Approaching VAT/TDS deadlines, unposted drafts |
-| `--ql-danger` | `176 69 58` (`#B0453A`) | `253 164 175` (`#FDA4AF`) | Terracotta rose overdue statutory alerts & unbalanced journals |
+| Token                                | Light Mode RGB / Hex                            | Dark Mode RGB / Hex                | Role                                                           |
+| ------------------------------------ | ----------------------------------------------- | ---------------------------------- | -------------------------------------------------------------- |
+| `--ql-paper`                         | `243 246 243` (`#F3F6F3`)                       | `7 18 28` (`#07121C`)              | Warm-sage architectural canvas                                 |
+| `--ql-surface`                       | `255 255 255` (`#FFFFFF`)                       | `11 26 39` (`#0B1A27`)             | Primary card & dialog surface                                  |
+| `--ql-surface-muted`                 | `246 249 246` (`#F6F9F6`)                       | `16 36 52` (`#102434`)             | Inset wells, table headers, secondary chips                    |
+| `--ql-border` / `--ql-border-strong` | `226 233 229` (`#E2E9E5`) / `#BDCBC4`           | `33 59 74` (`#213B4A`) / `#4A6E80` | Crisp hairlines & structural grid borders                      |
+| `--ql-brand`                         | `10 43 84` (`#0A2B54`)                          | `64 224 208` (`#40E0D0`)           | Primary actions, brand identity, sidebar base (`#071F36`)      |
+| `--ql-accent`                        | `10 129 114` (`#0A8172`)                        | `60 221 197` (`#3CDDC5`)           | Live ledger dots, active focus, geometric diamond (`#0FAE9A`)  |
+| `--ql-ink`                           | `20 46 58` (`#142E3A`)                          | `234 245 245` (`#EAF5F5`)          | High-contrast slate-teal body & numerical figures              |
+| `--ql-ink-muted` / `-subtle`         | `#55696C` (`>= 5.5:1`) / `#5F7275` (`>= 4.8:1`) | `#AFC7CB` / `#8EABB1`              | Supporting descriptions & metadata (`>= 4.8:1` contrast)       |
+| `--ql-sand` / `--ql-sand-ink`        | `242 238 227` (`#F2EEE3`) / `#746342`           | `44 39 28` (`#2C271C`) / `#EBDAB3` | Warm sand archival badges & KPI icon accents (`ql.sand`)       |
+| `--ql-success`                       | `10 129 114` (`#0A8172`)                        | `110 231 183` (`#6EE7B7`)          | Balanced `Dr = Cr`, cleared filings, settled invoices          |
+| `--ql-warning`                       | `169 109 22` (`#A96D16`)                        | `251 191 36` (`#FBBF24`)           | Approaching VAT/TDS deadlines, unposted drafts                 |
+| `--ql-danger`                        | `176 69 58` (`#B0453A`)                         | `253 164 175` (`#FDA4AF`)          | Terracotta rose overdue statutory alerts & unbalanced journals |
 
 **High Contrast Mode (`.hc`)**: Forces pure `#000000` / `#FFFFFF` ink & canvas, `1.5px`–`2px` solid borders, solid panel overrides on `.ql-terra-cash-panel` / `.ql-auth-panel` / `.ql-terra-sidebar-texture`, and removes translucent blurs (`[.hc_&]:backdrop-blur-none`). Always use `[.hc_&]:` (never an invalid `hc:` Tailwind prefix).
 
@@ -66,4 +66,3 @@
 
 - **Quiet Dark Sidebar Active State**: The persistent workspace rail (`#071F36` via `.ql-terra-sidebar-texture`) must NEVER render solid neon turquoise active pills (`bg-[#00B9A8]`) with black text, glowing box-shadows, decorative `[BD]` green jurisdiction pills, pulsing dots, or heavy blue borders. Active links use `border-white/[0.08] bg-white/[0.09]` with a `3px` `#26CFB9` left rail; section dividers use `border-white/[0.08]`.
 - **Clean Elevation Without Chrome Decoration**: Cards use `rounded-ql` (`14px`) with `--ql-shadow-card` / `--ql-shadow-card-hover`, never colored cyan hover drop-shadows, stacked rainbow top bars across white cards, or console/monospace typography.
-

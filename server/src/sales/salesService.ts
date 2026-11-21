@@ -1475,12 +1475,20 @@ async function prepareDocument(
   let paymentTermsDays: number;
   if (isInvoiceOrQuote) {
     if (input.docType !== 'DEBIT_NOTE' && input.originalDocumentId) {
-      throw new AppError(400, 'SALES_ORIGINAL_NOT_ALLOWED', 'A sales invoice or quotation cannot reference an original invoice.');
+      throw new AppError(
+        400,
+        'SALES_ORIGINAL_NOT_ALLOWED',
+        'A sales invoice or quotation cannot reference an original invoice.',
+      );
     }
     if (input.docType === 'DEBIT_NOTE') {
       const originalId = input.originalDocumentId;
       if (!originalId) {
-        throw new AppError(400, 'SALES_CREDIT_ORIGINAL_REQUIRED', 'Choose the original posted invoice for this debit note.');
+        throw new AppError(
+          400,
+          'SALES_CREDIT_ORIGINAL_REQUIRED',
+          'Choose the original posted invoice for this debit note.',
+        );
       }
       if (!input.creditReason || input.creditReason.trim().length < 3) {
         throw new AppError(
@@ -1491,7 +1499,11 @@ async function prepareDocument(
       }
       original = await loadOriginalDocument(database, companyId, originalId);
       if (original.party_id !== input.partyId) {
-        throw new AppError(400, 'SALES_CREDIT_PARTY_MISMATCH', 'The debit note must use the original invoice customer.');
+        throw new AppError(
+          400,
+          'SALES_CREDIT_PARTY_MISMATCH',
+          'The debit note must use the original invoice customer.',
+        );
       }
     }
     lines = await prepareInvoiceLines(database, companyId, input.lines);
@@ -1666,7 +1678,11 @@ export async function updateSalesDraft(
       );
     }
     if (current.status === 'POSTED' || current.status === 'REVERSED' || current.status === 'CONVERTED') {
-      throw new AppError(409, 'SALES_DOCUMENT_NOT_DRAFT', 'Posted, reversed, or converted sales documents cannot be edited.');
+      throw new AppError(
+        409,
+        'SALES_DOCUMENT_NOT_DRAFT',
+        'Posted, reversed, or converted sales documents cannot be edited.',
+      );
     }
     await client.query(
       `UPDATE sales_documents SET status = 'DRAFT', approved_at = NULL, approved_by = NULL, updated_by = $3
@@ -2104,7 +2120,8 @@ export async function convertQuotationToInvoice(
       };
     }
     const lineInputs = await rereadStoredInvoiceLines(client, input.companyId, input.documentId);
-    const invoiceDate = input.docDate && isValidIsoDate(input.docDate) ? input.docDate : formatDatabaseDate(row.doc_date);
+    const invoiceDate =
+      input.docDate && isValidIsoDate(input.docDate) ? input.docDate : formatDatabaseDate(row.doc_date);
     const draftInput: SalesDraftInput = {
       docType: 'SALES_INVOICE',
       partyId: row.party_id,
@@ -2339,11 +2356,7 @@ export async function postSalesDocument(
       row.doc_type,
     );
     const serialType =
-      row.doc_type === 'SALES_INVOICE'
-        ? 'MUSHAK_63'
-        : row.doc_type === 'DEBIT_NOTE'
-          ? 'MUSHAK_68'
-          : 'MUSHAK_67';
+      row.doc_type === 'SALES_INVOICE' ? 'MUSHAK_63' : row.doc_type === 'DEBIT_NOTE' ? 'MUSHAK_68' : 'MUSHAK_67';
     const statutorySerial = await allocateSalesNumber(
       client,
       input.companyId,

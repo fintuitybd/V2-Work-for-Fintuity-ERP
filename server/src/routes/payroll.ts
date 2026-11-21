@@ -360,10 +360,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
-      const query = parseInput(
-        z.object({ provider: z.enum(['BKASH', 'NAGAD']).default('BKASH') }),
-        request.query,
-      );
+      const query = parseInput(z.object({ provider: z.enum(['BKASH', 'NAGAD']).default('BKASH') }), request.query);
       const { filename, content } = await exportMfsCsv(app.db, companyId, runId, query.provider);
 
       reply

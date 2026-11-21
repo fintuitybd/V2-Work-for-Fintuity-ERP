@@ -14,11 +14,7 @@ import {
   type AppInstance,
   type AuthCookies,
 } from '../helpers/identity.ts';
-import {
-  advanceDeadline,
-  isBangladeshWeekend,
-  parseIsoDate,
-} from '../../src/compliance/calendarService.ts';
+import { advanceDeadline, isBangladeshWeekend, parseIsoDate } from '../../src/compliance/calendarService.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
 
@@ -167,13 +163,11 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       ownerCookies = (await login(app, ownerEmail)).cookies;
 
       // Create company
-      const companyRes = await authed(
-        app,
-        ownerCookies,
-        'POST',
-        `/api/v1/organisations/${organisationId}/companies`,
-        { legalName: `Compliance Test Ltd ${suffix}`, tradeName: `Compliance Trade ${suffix}`, ...COMPANY_PROFILE },
-      );
+      const companyRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
+        legalName: `Compliance Test Ltd ${suffix}`,
+        tradeName: `Compliance Trade ${suffix}`,
+        ...COMPANY_PROFILE,
+      });
       expect(companyRes.statusCode).toBe(201);
       companyId = companyRes.json().company.id as string;
 
@@ -220,13 +214,9 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
     });
 
     it('generates statutory compliance schedule with weekend/holiday advancement', async () => {
-      const genRes = await authed(
-        app,
-        ownerCookies,
-        'POST',
-        `/api/v1/companies/${companyId}/compliance/generate`,
-        { fiscalYearId },
-      );
+      const genRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/compliance/generate`, {
+        fiscalYearId,
+      });
       expect(genRes.statusCode).toBe(201);
       expect(genRes.json().generatedCount).toBeGreaterThan(0);
 

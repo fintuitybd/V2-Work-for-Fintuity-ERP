@@ -1313,7 +1313,10 @@ async function prepareDocument(
   const supplierTinMissing = input.supplierTinMissing === true;
   const supplierPsrMissing = !party.psr_verified && input.supplierPsrMissing === true;
   const withholdingEntity = settings.tax.withholdingEntity;
-  const vdsApplicable = input.docType === 'IMPORT_BOE' || input.docType === 'DEBIT_NOTE' ? false : (input.vdsApplicable ?? withholdingEntity);
+  const vdsApplicable =
+    input.docType === 'IMPORT_BOE' || input.docType === 'DEBIT_NOTE'
+      ? false
+      : (input.vdsApplicable ?? withholdingEntity);
   const lines = await prepareLines(database, companyId, input.docType, input.lines, {
     allowInactiveMasters: options.allowInactiveMasters === true,
   });
@@ -1350,13 +1353,21 @@ async function prepareDocument(
   }
   if (input.docType === 'IMPORT_BOE') {
     if (!boeNumber) {
-      throw new AppError(400, 'PURCHASE_BOE_NUMBER_REQUIRED', 'Bill of Entry number (boeNumber) is required for IMPORT_BOE.');
+      throw new AppError(
+        400,
+        'PURCHASE_BOE_NUMBER_REQUIRED',
+        'Bill of Entry number (boeNumber) is required for IMPORT_BOE.',
+      );
     }
     if (!boeDate) {
       throw new AppError(400, 'PURCHASE_BOE_DATE_REQUIRED', 'Bill of Entry date (boeDate) is required for IMPORT_BOE.');
     }
     if (!customHouseCode) {
-      throw new AppError(400, 'PURCHASE_CUSTOM_HOUSE_REQUIRED', 'Custom House code (customHouseCode) is required for IMPORT_BOE.');
+      throw new AppError(
+        400,
+        'PURCHASE_CUSTOM_HOUSE_REQUIRED',
+        'Custom House code (customHouseCode) is required for IMPORT_BOE.',
+      );
     }
     applyImportBoeToLinesAndDecision(lines, decision, {
       assessableValuePoisha: assessableValuePoisha > 0n ? assessableValuePoisha : decision.subtotalPoisha,
@@ -1702,11 +1713,7 @@ export async function updatePurchaseDraft(
   return withTransaction(pool, async (client) => {
     const current = await loadDocumentRow(client, input.companyId, input.documentId, true);
     if (current.doc_type !== input.draft.docType) {
-      throw new AppError(
-        400,
-        'PURCHASE_DOCUMENT_TYPE_IMMUTABLE',
-        'A draft cannot change its document type.',
-      );
+      throw new AppError(400, 'PURCHASE_DOCUMENT_TYPE_IMMUTABLE', 'A draft cannot change its document type.');
     }
     if (current.status !== 'DRAFT') {
       throw new AppError(409, 'PURCHASE_DOCUMENT_NOT_DRAFT', 'Posted or reversed purchase documents cannot be edited.');
@@ -1795,10 +1802,10 @@ export async function updatePurchaseDraft(
         document.decision.packVersion,
         document.decision.decisionState,
         JSON.stringify({
-        ...purchaseTaxDecisionJson(document.decision),
-        supplierPsrMissing: document.supplierPsrMissing,
-        draft: true,
-      }),
+          ...purchaseTaxDecisionJson(document.decision),
+          supplierPsrMissing: document.supplierPsrMissing,
+          draft: true,
+        }),
         input.actorUserId,
       ],
     );
@@ -2388,11 +2395,7 @@ function buildJournalLines(input: {
     input.docType === 'IMPORT_BOE' ? 'Import VAT & Advance Tax claimable (1140)' : 'Input VAT claimable',
   );
   if (input.docType === 'IMPORT_BOE' && input.aitImportPoisha && input.aitImportPoisha > 0n) {
-    debit(
-      input.aitAccountId ?? input.inputVatAccountId,
-      input.aitImportPoisha,
-      'Import Advance Income Tax (AIT 1150)',
-    );
+    debit(input.aitAccountId ?? input.inputVatAccountId, input.aitImportPoisha, 'Import Advance Income Tax (AIT 1150)');
   }
   credit(input.apAccountId, input.decision.grossPoisha, 'Trade payable');
   credit(input.reverseChargePayableAccountId, input.decision.reverseChargeVatPoisha, 'Reverse-charge VAT payable');
@@ -2644,8 +2647,7 @@ export async function postPurchaseDocument(
     const aitImportPoisha = BigInt(row.ait_import_poisha ?? '0');
     const atImportPoisha = BigInt(row.at_import_poisha ?? '0');
 
-    const supplierPsrMissing =
-      !party.psr_verified && row.tax_snapshot_json?.supplierPsrMissing === true;
+    const supplierPsrMissing = !party.psr_verified && row.tax_snapshot_json?.supplierPsrMissing === true;
 
     const bill: PreparedDocument = {
       party,
@@ -2715,13 +2717,25 @@ export async function postPurchaseDocument(
     const decision = applyTax(lines, facts, overrides);
     if (docType === 'IMPORT_BOE') {
       if (!bill.boeNumber) {
-        throw new AppError(400, 'PURCHASE_BOE_NUMBER_REQUIRED', 'Bill of Entry number (boeNumber) is required for IMPORT_BOE.');
+        throw new AppError(
+          400,
+          'PURCHASE_BOE_NUMBER_REQUIRED',
+          'Bill of Entry number (boeNumber) is required for IMPORT_BOE.',
+        );
       }
       if (!bill.boeDate) {
-        throw new AppError(400, 'PURCHASE_BOE_DATE_REQUIRED', 'Bill of Entry date (boeDate) is required for IMPORT_BOE.');
+        throw new AppError(
+          400,
+          'PURCHASE_BOE_DATE_REQUIRED',
+          'Bill of Entry date (boeDate) is required for IMPORT_BOE.',
+        );
       }
       if (!bill.customHouseCode) {
-        throw new AppError(400, 'PURCHASE_CUSTOM_HOUSE_REQUIRED', 'Custom House code (customHouseCode) is required for IMPORT_BOE.');
+        throw new AppError(
+          400,
+          'PURCHASE_CUSTOM_HOUSE_REQUIRED',
+          'Custom House code (customHouseCode) is required for IMPORT_BOE.',
+        );
       }
       applyImportBoeToLinesAndDecision(lines, decision, {
         assessableValuePoisha: assessableValuePoisha > 0n ? assessableValuePoisha : decision.subtotalPoisha,
@@ -2797,7 +2811,11 @@ export async function postPurchaseDocument(
         throw new AppError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Linked Purchase Order not found.');
       }
       if (po.party_id !== party.id) {
-        throw new AppError(400, 'PURCHASE_ORDER_PARTY_MISMATCH', 'Linked Purchase Order belongs to a different supplier.');
+        throw new AppError(
+          400,
+          'PURCHASE_ORDER_PARTY_MISMATCH',
+          'Linked Purchase Order belongs to a different supplier.',
+        );
       }
       if (po.status === 'CANCELLED') {
         throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot post a bill against a cancelled Purchase Order.');

@@ -51,11 +51,12 @@ Use `npm ci` for a reproducible install from `package-lock.json`. Use `npm insta
 ### One-Click Windows Setup & Launch (Recommended for Non-Developers)
 
 Simply double-click **`start.bat`** in the project root folder. It will automatically:
+
 1. Verify and install Node.js prerequisites if missing.
 2. Auto-detect or start your PostgreSQL database and create the `ledgervault` database.
 3. Configure your `.env` settings with secure local defaults.
 4. Install all npm dependencies and apply all database migrations.
-5. Bootstrap the initial owner account and save credentials to `LOGIN_CREDENTIALS.txt`.
+5. Bootstrap the initial owner account with a single-use password setup link.
 6. Start both the backend API and frontend servers concurrently.
 7. Automatically open the application in your default browser at `http://localhost:3000`.
 
@@ -66,9 +67,9 @@ Server-backed mode (the default):
 ```bash
 cp .env.example .env   # set DATABASE_URL and a local password
 npm run migrate
-npm run auth:bootstrap -- --email owner@example.test --name "Owner" --organisation "Example Organisation" --password "a-long-local-password"
-npm run server:dev     # API on http://127.0.0.1:3000
-npm run dev            # Vite on http://localhost:5173, proxying /api
+npm run auth:bootstrap -- --email owner@example.test --name "Owner" --organisation "Example Organisation"
+PORT=3001 npm run server:dev # API on http://127.0.0.1:3001
+npm run dev                  # Vite on http://localhost:3000, proxying /api
 ```
 
 The app opens at `/login`. Only a valid session with an active organisation/company membership can
@@ -492,7 +493,7 @@ not configured, some deep-panel localization is incomplete and no human release 
 ```bash
 cp .env.example .env   # replace the placeholder password
 docker compose up --build
-curl http://127.0.0.1:3000/health
+curl http://127.0.0.1:3001/health
 ```
 
 Full setup, environment, migration, rollback and reset instructions are in

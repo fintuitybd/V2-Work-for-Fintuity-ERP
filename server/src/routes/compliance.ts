@@ -33,8 +33,16 @@ const eventsQuerySchema = z.object({
     .nullable(),
   status: z.enum(['PENDING', 'PREPARED', 'FILED', 'OVERDUE']).optional().nullable(),
   statutoryBody: z.enum(['NBR_VAT', 'NBR_TAX', 'RJSC', 'MOLE']).optional().nullable(),
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
-  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  from: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  to: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
 });
 
 const generateSchema = z.object({

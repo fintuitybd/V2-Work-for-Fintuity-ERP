@@ -2301,4 +2301,3 @@ export async function verifyCompanyJournalHashChain(
     brokenAtJournalNumber: null,
   };
 }
-

@@ -124,13 +124,10 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     const ownerCookies = (await login(app, ownerEmail)).cookies;
     const accountantCookies = (await login(app, accountantEmail)).cookies;
 
-    const companyRes = await authed(
-      app,
-      ownerCookies,
-      'POST',
-      `/api/v1/organisations/${organisationId}/companies`,
-      { legalName: `Company ${suffix}`, ...COMPANY_PROFILE },
-    );
+    const companyRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
+      legalName: `Company ${suffix}`,
+      ...COMPANY_PROFILE,
+    });
     expect(companyRes.statusCode, companyRes.body).toBe(201);
     const companyId = companyRes.json().company.id as string;
 

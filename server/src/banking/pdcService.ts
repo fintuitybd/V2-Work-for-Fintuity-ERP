@@ -9,13 +9,7 @@ import { postSystemJournalWithinTransaction, reverseJournalWithinTransaction } f
 import { loadBankAccount, loadPeriodForDate, type BankingAuditContext, type Queryable } from './common.ts';
 
 export type PdcDirection = 'INBOUND' | 'OUTBOUND';
-export type PdcStatus =
-  | 'IN_HAND'
-  | 'ISSUED_PENDING'
-  | 'DEPOSITED_IN_CLEARING'
-  | 'CLEARED'
-  | 'BOUNCED'
-  | 'CANCELLED';
+export type PdcStatus = 'IN_HAND' | 'ISSUED_PENDING' | 'DEPOSITED_IN_CLEARING' | 'CLEARED' | 'BOUNCED' | 'CANCELLED';
 
 export interface PdcChequeDto {
   id: string;
@@ -163,11 +157,7 @@ async function resolvePartyControlAccountId(
     return byCode.rows[0].id;
   }
 
-  throw new AppError(
-    409,
-    'CONTROL_ACCOUNT_MISSING',
-    `Control account (${targetSubledger}) not found.`,
-  );
+  throw new AppError(409, 'CONTROL_ACCOUNT_MISSING', `Control account (${targetSubledger}) not found.`);
 }
 
 async function getPdcById(database: Queryable, companyId: string, chequeId: string): Promise<PdcChequeDto> {

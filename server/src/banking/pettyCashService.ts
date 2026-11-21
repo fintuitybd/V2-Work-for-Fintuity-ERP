@@ -203,9 +203,7 @@ export async function createPettyCashFund(
     throw new AppError(400, 'INVALID_IMPREST_LIMIT', 'Imprest limit must be a positive BDT amount.');
   }
 
-  const maxVoucherPoisha = input.maxVoucherLimit
-    ? parseBdtToPoisha(input.maxVoucherLimit)
-    : 5_000_000n; // Default BDT 50,000.00
+  const maxVoucherPoisha = input.maxVoucherLimit ? parseBdtToPoisha(input.maxVoucherLimit) : 5_000_000n; // Default BDT 50,000.00
   if (maxVoucherPoisha === null || maxVoucherPoisha <= 0n || maxVoucherPoisha > ITA_S30M_CASH_CAP_POISHA) {
     throw new AppError(
       400,
@@ -220,7 +218,11 @@ export async function createPettyCashFund(
       [input.companyId, input.glAccountId],
     );
     if (!accRes.rows[0]?.is_active || accRes.rows[0]?.account_type !== 'ASSET') {
-      throw new AppError(400, 'INVALID_GL_ACCOUNT', 'Select an active postable asset GL account for the petty cash float.');
+      throw new AppError(
+        400,
+        'INVALID_GL_ACCOUNT',
+        'Select an active postable asset GL account for the petty cash float.',
+      );
     }
 
     if (input.branchId) {
@@ -422,10 +424,11 @@ export async function postPettyCashVoucher(
     });
 
     const newBalance = currentBalance - amountPoisha;
-    await client.query(
-      `UPDATE petty_cash_funds SET current_balance_poisha = $3 WHERE company_id = $1 AND id = $2`,
-      [input.companyId, fund.id, newBalance.toString()],
-    );
+    await client.query(`UPDATE petty_cash_funds SET current_balance_poisha = $3 WHERE company_id = $1 AND id = $2`, [
+      input.companyId,
+      fund.id,
+      newBalance.toString(),
+    ]);
 
     await client.query(
       `INSERT INTO petty_cash_vouchers (
@@ -510,7 +513,11 @@ export async function replenishPettyCashFund(
     const current = BigInt(fund.current_balance_poisha);
     const maxReplenishable = limit > current ? limit - current : 0n;
     if (maxReplenishable <= 0n) {
-      throw new AppError(409, 'PETTY_CASH_ALREADY_AT_IMPREST_LIMIT', 'This petty cash float is already at its full imprest limit.');
+      throw new AppError(
+        409,
+        'PETTY_CASH_ALREADY_AT_IMPREST_LIMIT',
+        'This petty cash float is already at its full imprest limit.',
+      );
     }
 
     const amountPoisha = input.amount ? parseBdtToPoisha(input.amount) : maxReplenishable;
@@ -524,7 +531,11 @@ export async function replenishPettyCashFund(
 
     const bank = await loadBankAccount(client, input.companyId, input.bankAccountId, { requireActive: true });
     if (bank.gl_account_id === fund.gl_account_id) {
-      throw new AppError(400, 'SAME_GL_ACCOUNT', 'Replenishment bank account must map to a different GL account than the petty cash float.');
+      throw new AppError(
+        400,
+        'SAME_GL_ACCOUNT',
+        'Replenishment bank account must map to a different GL account than the petty cash float.',
+      );
     }
 
     const period = await loadPeriodForDate(client, input.companyId, input.replenishmentDate);
@@ -557,10 +568,11 @@ export async function replenishPettyCashFund(
     });
 
     const newBalance = current + amountPoisha;
-    await client.query(
-      `UPDATE petty_cash_funds SET current_balance_poisha = $3 WHERE company_id = $1 AND id = $2`,
-      [input.companyId, fund.id, newBalance.toString()],
-    );
+    await client.query(`UPDATE petty_cash_funds SET current_balance_poisha = $3 WHERE company_id = $1 AND id = $2`, [
+      input.companyId,
+      fund.id,
+      newBalance.toString(),
+    ]);
 
     await writeAuditEvent(client, {
       organisationId: input.organisationId,

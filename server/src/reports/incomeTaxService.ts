@@ -119,12 +119,7 @@ export interface CorporateTaxScheduleDto {
   netTaxPayableBdt: string;
 }
 
-export type CorporateTaxEntityProfile =
-  | 'NON_PUBLIC_COMPANY'
-  | 'PUBLIC_LISTED'
-  | 'OPC'
-  | 'RMG_EXPORT'
-  | 'BANK_NBFI';
+export type CorporateTaxEntityProfile = 'NON_PUBLIC_COMPANY' | 'PUBLIC_LISTED' | 'OPC' | 'RMG_EXPORT' | 'BANK_NBFI';
 
 const ENTITY_PROFILE_TAX_RATE_BPS: Record<CorporateTaxEntityProfile, number> = {
   NON_PUBLIC_COMPANY: 2750,
@@ -184,34 +179,25 @@ export function computeCorporateTaxBreakdown(input: CorporateTaxInput): Corporat
   const excessEntertainmentPoisha = input.excessEntertainmentPoisha ?? 0n;
   const otherInadmissiblePoisha = input.otherInadmissiblePoisha ?? 0n;
   const totalAddBacksPoisha =
-    cashPaymentsOver50kPoisha +
-    excessPerquisitesPoisha +
-    excessEntertainmentPoisha +
-    otherInadmissiblePoisha;
+    cashPaymentsOver50kPoisha + excessPerquisitesPoisha + excessEntertainmentPoisha + otherInadmissiblePoisha;
 
   const accountingDepreciationPoisha = input.accountingDepreciationPoisha ?? 0n;
   const thirdScheduleTaxDepreciationPoisha = input.thirdScheduleTaxDepreciationPoisha ?? 0n;
-  const netDepreciationAdjustmentPoisha =
-    accountingDepreciationPoisha - thirdScheduleTaxDepreciationPoisha;
+  const netDepreciationAdjustmentPoisha = accountingDepreciationPoisha - thirdScheduleTaxDepreciationPoisha;
 
   const accountingPpeCarryingPoisha = input.accountingPpeCarryingPoisha ?? 0n;
   const taxBasePpePoisha = input.taxBasePpePoisha ?? 0n;
-  const taxableTemporaryDifferencePoisha =
-    accountingPpeCarryingPoisha - taxBasePpePoisha;
+  const taxableTemporaryDifferencePoisha = accountingPpeCarryingPoisha - taxBasePpePoisha;
   const deferredTaxLiabilityPoisha =
     taxableTemporaryDifferencePoisha >= 0n
       ? mulBpsRoundHalfUp(taxableTemporaryDifferencePoisha, corporateTaxRateBps)
       : -mulBpsRoundHalfUp(-taxableTemporaryDifferencePoisha, corporateTaxRateBps);
 
   const taxableIncomePoisha =
-    input.accountingProfitBeforeTaxPoisha +
-    totalAddBacksPoisha +
-    netDepreciationAdjustmentPoisha;
+    input.accountingProfitBeforeTaxPoisha + totalAddBacksPoisha + netDepreciationAdjustmentPoisha;
 
   const regularCorporateTaxPoisha =
-    taxableIncomePoisha > 0n
-      ? mulBpsRoundHalfUp(taxableIncomePoisha, corporateTaxRateBps)
-      : 0n;
+    taxableIncomePoisha > 0n ? mulBpsRoundHalfUp(taxableIncomePoisha, corporateTaxRateBps) : 0n;
 
   const grossReceiptsPoisha = input.grossReceiptsPoisha > 0n ? input.grossReceiptsPoisha : 0n;
   // ITA 2023 s.163(5): 0.60% gross-receipts minimum turnover tax applies only at/above BDT 3 Crore (3,000,000,000 poisha).
@@ -221,26 +207,18 @@ export function computeCorporateTaxBreakdown(input: CorporateTaxInput): Corporat
   const aitPaidUnderSection154Poisha = input.aitPaidUnderSection154Poisha ?? 0n;
   const tdsDeductedByCustomersPoisha = input.tdsDeductedByCustomersPoisha ?? 0n;
   const importAitPoisha = input.importAitPoisha ?? 0n;
-  const totalAitAndTdsCreditPoisha =
-    aitPaidUnderSection154Poisha + tdsDeductedByCustomersPoisha + importAitPoisha;
+  const totalAitAndTdsCreditPoisha = aitPaidUnderSection154Poisha + tdsDeductedByCustomersPoisha + importAitPoisha;
 
-  const aitSettledFloorPoisha =
-    input.minimumTaxSettledFloorPoisha ??
-    tdsDeductedByCustomersPoisha + importAitPoisha;
+  const aitSettledFloorPoisha = input.minimumTaxSettledFloorPoisha ?? tdsDeductedByCustomersPoisha + importAitPoisha;
 
-  const minimumTaxFloorPoisha =
-    aitSettledFloorPoisha >= turnoverTaxPoisha ? aitSettledFloorPoisha : turnoverTaxPoisha;
+  const minimumTaxFloorPoisha = aitSettledFloorPoisha >= turnoverTaxPoisha ? aitSettledFloorPoisha : turnoverTaxPoisha;
 
   let applicableCorporateTaxPoisha = regularCorporateTaxPoisha;
-  let bindingBasis: 'REGULAR_TAX' | 'SECTION_163_AIT_FLOOR' | 'SECTION_163_TURNOVER_TAX' =
-    'REGULAR_TAX';
+  let bindingBasis: 'REGULAR_TAX' | 'SECTION_163_AIT_FLOOR' | 'SECTION_163_TURNOVER_TAX' = 'REGULAR_TAX';
 
   if (minimumTaxFloorPoisha > regularCorporateTaxPoisha) {
     applicableCorporateTaxPoisha = minimumTaxFloorPoisha;
-    bindingBasis =
-      aitSettledFloorPoisha >= turnoverTaxPoisha
-        ? 'SECTION_163_AIT_FLOOR'
-        : 'SECTION_163_TURNOVER_TAX';
+    bindingBasis = aitSettledFloorPoisha >= turnoverTaxPoisha ? 'SECTION_163_AIT_FLOOR' : 'SECTION_163_TURNOVER_TAX';
   }
 
   const netTaxPayablePoisha = applicableCorporateTaxPoisha - totalAitAndTdsCreditPoisha;
@@ -331,7 +309,7 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
                 FROM purchase_payment_allocations ppa
                 JOIN purchase_payments pp ON pp.company_id = ppa.company_id AND pp.id = ppa.payment_id
                WHERE ppa.company_id = d.company_id
-                 AND ppa.bill_id = d.id
+                 AND ppa.document_id = d.id
                  AND pp.status = 'POSTED'
             )
        ), 0)::text AS cash_bills_amount,
@@ -348,7 +326,7 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
                 FROM purchase_payment_allocations ppa
                 JOIN purchase_payments pp ON pp.company_id = ppa.company_id AND pp.id = ppa.payment_id
                WHERE ppa.company_id = d.company_id
-                 AND ppa.bill_id = d.id
+                 AND ppa.document_id = d.id
                  AND pp.status = 'POSTED'
             )
        ), 0) AS cash_bills_count,
@@ -459,8 +437,7 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
   );
 
   const tdsDeductedByCustomersPoisha =
-    BigInt(creditsRes.rows[0]?.customer_tds ?? '0') +
-    BigInt(creditsRes.rows[0]?.advance_ait ?? '0');
+    BigInt(creditsRes.rows[0]?.customer_tds ?? '0') + BigInt(creditsRes.rows[0]?.advance_ait ?? '0');
   const importAitPoisha = BigInt(creditsRes.rows[0]?.import_ait ?? '0');
   const glAit1150 = BigInt(creditsRes.rows[0]?.gl_ait_1150 ?? '0');
   const aitPaidUnderSection154Poisha =
@@ -513,7 +490,8 @@ export async function getItaSection30Audit(
     ),
   ]);
   const compRow = complianceRes.rows[0];
-  const aitSettledPoisha = facts.tdsDeductedByCustomersPoisha + facts.importAitPoisha + facts.aitPaidUnderSection154Poisha;
+  const aitSettledPoisha =
+    facts.tdsDeductedByCustomersPoisha + facts.importAitPoisha + facts.aitPaidUnderSection154Poisha;
   return {
     companyId,
     from,
@@ -552,13 +530,11 @@ export async function getCorporateTaxSchedule(
   const accountingProfitBeforeTaxPoisha = BigInt(pnl.totals.profitBeforeTaxPoisha ?? '0');
   const revenuePoisha = BigInt(pnl.totals.revenuePoisha ?? '0');
   const investingIncomePoisha = BigInt(pnl.totals.investingIncomePoisha ?? '0');
-  const grossReceiptsPoisha =
-    revenuePoisha + investingIncomePoisha > 0n ? revenuePoisha + investingIncomePoisha : 0n;
+  const grossReceiptsPoisha = revenuePoisha + investingIncomePoisha > 0n ? revenuePoisha + investingIncomePoisha : 0n;
 
   const facts = await loadTaxLiveFacts(database, companyId, from, to);
   const corporateTaxRateBps =
-    input.corporateTaxRateBps ??
-    (input.entityProfile ? ENTITY_PROFILE_TAX_RATE_BPS[input.entityProfile] : undefined);
+    input.corporateTaxRateBps ?? (input.entityProfile ? ENTITY_PROFILE_TAX_RATE_BPS[input.entityProfile] : undefined);
 
   const breakdown = computeCorporateTaxBreakdown({
     accountingProfitBeforeTaxPoisha,
@@ -567,12 +543,10 @@ export async function getCorporateTaxSchedule(
       input.cashPaymentsOver50kPoisha !== undefined
         ? BigInt(input.cashPaymentsOver50kPoisha)
         : facts.cashPaymentsOver50kPoisha,
-    excessPerquisitesPoisha:
-      input.excessPerquisitesPoisha !== undefined ? BigInt(input.excessPerquisitesPoisha) : 0n,
+    excessPerquisitesPoisha: input.excessPerquisitesPoisha !== undefined ? BigInt(input.excessPerquisitesPoisha) : 0n,
     excessEntertainmentPoisha:
       input.excessEntertainmentPoisha !== undefined ? BigInt(input.excessEntertainmentPoisha) : 0n,
-    otherInadmissiblePoisha:
-      input.otherInadmissiblePoisha !== undefined ? BigInt(input.otherInadmissiblePoisha) : 0n,
+    otherInadmissiblePoisha: input.otherInadmissiblePoisha !== undefined ? BigInt(input.otherInadmissiblePoisha) : 0n,
     accountingDepreciationPoisha: facts.accountingDepreciationPoisha,
     thirdScheduleTaxDepreciationPoisha: facts.thirdScheduleTaxDepreciationPoisha,
     accountingPpeCarryingPoisha: facts.accountingPpeCarryingPoisha,
@@ -607,22 +581,14 @@ export async function getCorporateTaxSchedule(
       totalAddBacksBdt: formatPoishaAsBdt(breakdown.section55AddBacks.totalAddBacksPoisha),
     },
     depreciationTiming: {
-      accountingDepreciationPoisha:
-        breakdown.depreciationTiming.accountingDepreciationPoisha.toString(),
-      thirdScheduleTaxDepreciationPoisha:
-        breakdown.depreciationTiming.thirdScheduleTaxDepreciationPoisha.toString(),
-      netDepreciationAdjustmentPoisha:
-        breakdown.depreciationTiming.netDepreciationAdjustmentPoisha.toString(),
-      accountingPpeCarryingPoisha:
-        breakdown.depreciationTiming.accountingPpeCarryingPoisha.toString(),
+      accountingDepreciationPoisha: breakdown.depreciationTiming.accountingDepreciationPoisha.toString(),
+      thirdScheduleTaxDepreciationPoisha: breakdown.depreciationTiming.thirdScheduleTaxDepreciationPoisha.toString(),
+      netDepreciationAdjustmentPoisha: breakdown.depreciationTiming.netDepreciationAdjustmentPoisha.toString(),
+      accountingPpeCarryingPoisha: breakdown.depreciationTiming.accountingPpeCarryingPoisha.toString(),
       taxBasePpePoisha: breakdown.depreciationTiming.taxBasePpePoisha.toString(),
-      taxableTemporaryDifferencePoisha:
-        breakdown.depreciationTiming.taxableTemporaryDifferencePoisha.toString(),
-      deferredTaxLiabilityPoisha:
-        breakdown.depreciationTiming.deferredTaxLiabilityPoisha.toString(),
-      deferredTaxLiabilityBdt: formatPoishaAsBdt(
-        breakdown.depreciationTiming.deferredTaxLiabilityPoisha,
-      ),
+      taxableTemporaryDifferencePoisha: breakdown.depreciationTiming.taxableTemporaryDifferencePoisha.toString(),
+      deferredTaxLiabilityPoisha: breakdown.depreciationTiming.deferredTaxLiabilityPoisha.toString(),
+      deferredTaxLiabilityBdt: formatPoishaAsBdt(breakdown.depreciationTiming.deferredTaxLiabilityPoisha),
     },
     taxableIncomePoisha: breakdown.taxableIncomePoisha.toString(),
     taxableIncomeBdt: formatPoishaAsBdt(breakdown.taxableIncomePoisha),
@@ -642,16 +608,11 @@ export async function getCorporateTaxSchedule(
     applicableCorporateTaxPoisha: breakdown.applicableCorporateTaxPoisha.toString(),
     applicableCorporateTaxBdt: formatPoishaAsBdt(breakdown.applicableCorporateTaxPoisha),
     taxCredits: {
-      aitPaidUnderSection154Poisha:
-        breakdown.taxCredits.aitPaidUnderSection154Poisha.toString(),
-      tdsDeductedByCustomersPoisha:
-        breakdown.taxCredits.tdsDeductedByCustomersPoisha.toString(),
+      aitPaidUnderSection154Poisha: breakdown.taxCredits.aitPaidUnderSection154Poisha.toString(),
+      tdsDeductedByCustomersPoisha: breakdown.taxCredits.tdsDeductedByCustomersPoisha.toString(),
       importAitPoisha: breakdown.taxCredits.importAitPoisha.toString(),
-      totalAitAndTdsCreditPoisha:
-        breakdown.taxCredits.totalAitAndTdsCreditPoisha.toString(),
-      totalAitAndTdsCreditBdt: formatPoishaAsBdt(
-        breakdown.taxCredits.totalAitAndTdsCreditPoisha,
-      ),
+      totalAitAndTdsCreditPoisha: breakdown.taxCredits.totalAitAndTdsCreditPoisha.toString(),
+      totalAitAndTdsCreditBdt: formatPoishaAsBdt(breakdown.taxCredits.totalAitAndTdsCreditPoisha),
     },
     netTaxPayablePoisha: breakdown.netTaxPayablePoisha.toString(),
     netTaxPayableBdt: formatPoishaAsBdt(breakdown.netTaxPayablePoisha),

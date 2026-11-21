@@ -15,12 +15,7 @@ function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
     );
   }
 }
-import {
-  ACCOUNT_SUB_CATEGORIES,
-  ACCOUNT_TYPES,
-  CONTROL_SUBLEDGERS,
-  IFRS_CATEGORIES,
-} from '../company/constants.ts';
+import { ACCOUNT_SUB_CATEGORIES, ACCOUNT_TYPES, CONTROL_SUBLEDGERS, IFRS_CATEGORIES } from '../company/constants.ts';
 import { COA_PRESET_CATALOG, resolvePresetKey } from '../company/defaultCoa.ts';
 import {
   batchUpsertAccounts,
@@ -121,10 +116,9 @@ const customTaxImportSchema = z.object({
 export const coaAndTaxAutomationRoutes: FastifyPluginAsync = async (app) => {
   app.get('/companies/:companyId/coa/presets', { config: { auth: { mode: 'company' } } }, async (request) => {
     const params = parseInput(companyParams, request.params);
-    const companyRes = await app.db.query<{ industry: string | null }>(
-      `SELECT industry FROM companies WHERE id = $1`,
-      [params.companyId],
-    );
+    const companyRes = await app.db.query<{ industry: string | null }>(`SELECT industry FROM companies WHERE id = $1`, [
+      params.companyId,
+    ]);
     return {
       presets: COA_PRESET_CATALOG,
       recommendedPreset: resolvePresetKey(undefined, companyRes.rows[0]?.industry ?? null),
@@ -227,17 +221,13 @@ export const coaAndTaxAutomationRoutes: FastifyPluginAsync = async (app) => {
     return { taxRates: await getCompanyTaxRates(app.db, params.companyId) };
   });
 
-  app.get(
-    '/companies/:companyId/tax-rates/template',
-    { config: { auth: { mode: 'company' } } },
-    async (request) => {
-      parseInput(companyParams, request.params);
-      return {
-        filename: 'fintuity-nbr-tax-vat-rates-template.csv',
-        content: exportTaxRatesSampleCsv(),
-      };
-    },
-  );
+  app.get('/companies/:companyId/tax-rates/template', { config: { auth: { mode: 'company' } } }, async (request) => {
+    parseInput(companyParams, request.params);
+    return {
+      filename: 'fintuity-nbr-tax-vat-rates-template.csv',
+      content: exportTaxRatesSampleCsv(),
+    };
+  });
 
   app.post(
     '/companies/:companyId/tax-rates/import-latest',

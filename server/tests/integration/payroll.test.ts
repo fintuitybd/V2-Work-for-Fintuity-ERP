@@ -7,6 +7,7 @@ import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpe
 import {
   authed,
   login,
+  seedCompanyMembership,
   seedMembership,
   seedOrganisation,
   seedUser,
@@ -14,11 +15,7 @@ import {
   type AppInstance,
   type AuthCookies,
 } from '../helpers/identity.ts';
-import {
-  calculateOvertimePoisha,
-  calculatePfPoisha,
-  formatBeftn128Record,
-} from '../../src/payroll/payrollService.ts';
+import { calculateOvertimePoisha, calculatePfPoisha, formatBeftn128Record } from '../../src/payroll/payrollService.ts';
 import { generateWithholdingReturn } from '../../src/reports/withholdingService.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
@@ -110,6 +107,9 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
     let companyId: string;
     let ownerId: string;
     let ownerCookies: AuthCookies;
+    let controllerId: string;
+    let controllerCookies: AuthCookies;
+    let auditorCookies: AuthCookies;
     let _fiscalYearId: string;
     let periods: Array<{ id: string; code: string; startDate: string; endDate: string }>;
 
@@ -128,15 +128,25 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       ownerCookies = (await login(app, ownerEmail)).cookies;
 
       // Create company
-      const companyRes = await authed(
-        app,
-        ownerCookies,
-        'POST',
-        `/api/v1/organisations/${organisationId}/companies`,
-        { legalName: `Apex Apparel Ltd ${suffix}`, tradeName: `Apex ${suffix}`, ...COMPANY_PROFILE },
-      );
+      const companyRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
+        legalName: `Apex Apparel Ltd ${suffix}`,
+        tradeName: `Apex ${suffix}`,
+        ...COMPANY_PROFILE,
+      });
       expect(companyRes.statusCode).toBe(201);
       companyId = companyRes.json().company.id as string;
+
+      const controllerEmail = `controller-${suffix}@example.test`;
+      controllerId = await seedUser(database.pool, { email: controllerEmail, name: 'Payroll Checker' });
+      const controllerMembership = await seedMembership(database.pool, organisationId, controllerId, 'CONTROLLER');
+      await seedCompanyMembership(database.pool, organisationId, companyId, controllerMembership);
+      controllerCookies = (await login(app, controllerEmail)).cookies;
+
+      const auditorEmail = `auditor-${suffix}@example.test`;
+      const auditorId = await seedUser(database.pool, { email: auditorEmail, name: 'Payroll Auditor' });
+      const auditorMembership = await seedMembership(database.pool, organisationId, auditorId, 'AUDITOR');
+      await seedCompanyMembership(database.pool, organisationId, companyId, auditorMembership);
+      auditorCookies = (await login(app, auditorEmail)).cookies;
 
       // Create fiscal year (2026-07-01 to 2027-06-30)
       const fyRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/fiscal-years`, {
@@ -155,7 +165,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
 
     let emp1Id: string;
     let emp2Id: string;
-    let _emp3Id: string;
+    let emp3Id: string;
 
     it('creates active employees under Labour Act 2026 classifications and payment channels', async () => {
       // 1. Permanent worker with Bank payout
@@ -218,7 +228,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         mfsNumber: '01811223344',
       });
       expect(emp3Res.statusCode).toBe(201);
-      _emp3Id = emp3Res.json().employee.id;
+      emp3Id = emp3Res.json().employee.id;
 
       // Duplicate employee code rejection
       const dupRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/payroll/employees`, {
@@ -256,6 +266,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         periodId: targetPeriod.id,
         batchDate: targetPeriod.endDate,
         includeFestivalBonus: true,
+        festivalBonusRateBps: 1000,
         adjustments: [
           {
             employeeId: emp1Id,
@@ -267,6 +278,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
             otHoursScaled: 0,
             tdsPoisha: '100000',
           },
+          { employeeId: emp3Id, tdsPoisha: '0' },
         ],
       });
 
@@ -306,17 +318,39 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
     });
 
     it('enforces maker-checker approval before posting', async () => {
-      const approveRes = await authed(
-        app,
-        ownerCookies,
-        'POST',
-        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/approve`,
-      );
-      expect(approveRes.statusCode).toBe(200);
-      expect(approveRes.json().run.status).toBe('APPROVED');
+      const runUrl = `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}`;
+      const draftPost = await authed(app, ownerCookies, 'POST', `${runUrl}/post`);
+      expect(draftPost.statusCode, draftPost.body).toBe(409);
+      expect(draftPost.json().code).toBe('PAYROLL_NOT_APPROVED');
+
+      const auditorApproval = await authed(app, auditorCookies, 'POST', `${runUrl}/approve`);
+      expect(auditorApproval.statusCode, auditorApproval.body).toBe(403);
+      const auditorPost = await authed(app, auditorCookies, 'POST', `${runUrl}/post`);
+      expect(auditorPost.statusCode, auditorPost.body).toBe(403);
+
+      const selfApproval = await authed(app, ownerCookies, 'POST', `${runUrl}/approve`);
+      expect(selfApproval.statusCode, selfApproval.body).toBe(403);
+      expect(selfApproval.json().code).toBe('MAKER_CHECKER_VIOLATION');
+
+      const approval = await authed(app, controllerCookies, 'POST', `${runUrl}/approve`);
+      expect(approval.statusCode, approval.body).toBe(200);
+      expect(approval.json().run).toMatchObject({ status: 'APPROVED', createdBy: ownerId, approvedBy: controllerId });
+      expect(approval.json().run.createdBy).not.toBe(approval.json().run.approvedBy);
     });
 
     let postedJournalId: string;
+
+    async function postedLines(journalId: string) {
+      const result = await database.pool.query<{ code: string; debit: string; credit: string }>(
+        `SELECT a.code, l.debit_poisha::text AS debit, l.credit_poisha::text AS credit
+           FROM journal_lines l
+           JOIN accounts a ON a.company_id = l.company_id AND a.id = l.account_id
+          WHERE l.company_id = $1 AND l.journal_id = $2
+          ORDER BY a.code, l.debit_poisha`,
+        [companyId, journalId],
+      );
+      return result.rows;
+    }
 
     it('posts atomic payroll GL journal and guarantees Debits === Credits down to the poisha', async () => {
       const postRes = await authed(
@@ -331,36 +365,26 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(postedJournalId).toBeTruthy();
 
       // Verify the posted journal in the General Ledger
-      const journalRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/journals/${postedJournalId}`);
+      const journalRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/journals/${postedJournalId}`,
+      );
       expect(journalRes.statusCode).toBe(200);
       const journal = journalRes.json().journal;
       expect(journal.sourceModule).toBe('PAYROLL');
       expect(journal.status).toBe('POSTED');
 
-      // Inspect lines in the GL entry
-      const lines = journal.lines;
-      const debitsSum = lines.reduce((acc: bigint, l: any) => acc + BigInt(l.debitPoisha), 0n);
-      const creditsSum = lines.reduce((acc: bigint, l: any) => acc + BigInt(l.creditPoisha), 0n);
-
-      expect(debitsSum).toBe(creditsSum);
-      expect(debitsSum).toBeGreaterThan(0n);
-
-      // Verify expected GL account legs:
-      // DR 5310 Salaries & Wages Expense
-      // DR 5320 Overtime Allowance Expense
-      // DR 5330 Festival Bonus Expense
-      // DR 5340 Employer PF Contribution Expense
-      // CR 2141 Salary TDS Payable
-      // CR 2150 Provident Fund Payable
-      // CR 2160 Net Salaries Payable
-      const lineCodes = lines.map((l: any) => l.accountCode);
-      expect(lineCodes).toContain('5310');
-      expect(lineCodes).toContain('5320');
-      expect(lineCodes).toContain('5330');
-      expect(lineCodes).toContain('5340');
-      expect(lineCodes).toContain('2141');
-      expect(lineCodes).toContain('2150');
-      expect(lineCodes).toContain('2160');
+      expect(await postedLines(postedJournalId)).toEqual([
+        { code: '2141', debit: '0', credit: '350000' },
+        { code: '2142', debit: '0', credit: '1640000' },
+        { code: '2170', debit: '0', credit: '17450000' },
+        { code: '5205', debit: '500000', credit: '0' },
+        { code: '5205', debit: '820000', credit: '0' },
+        { code: '5205', debit: '1020000', credit: '0' },
+        { code: '5205', debit: '17100000', credit: '0' },
+      ]);
 
       // Verify re-posting is prevented
       const repostRes = await authed(
@@ -372,15 +396,43 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(repostRes.statusCode).toBe(409);
     });
 
-    it('marks the payroll run as DISBURSED', async () => {
+    it('marks the payroll run as DISBURSED and credits the bank GL for the exact net pay', async () => {
+      const bankGl = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/accounts`, {
+        code: '1187',
+        nameEn: 'Payroll settlement bank GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(bankGl.statusCode, bankGl.body).toBe(201);
+      const bank = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/bank-accounts`, {
+        name: 'Payroll settlement account',
+        kind: 'BANK',
+        provider: 'Test Bank',
+        maskedNumber: '****1187',
+        glAccountId: bankGl.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(bank.statusCode, bank.body).toBe(201);
       const disburseRes = await authed(
         app,
         ownerCookies,
         'POST',
         `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/disburse`,
+        { bankAccountId: bank.json().bankAccount.id },
       );
-      expect(disburseRes.statusCode).toBe(200);
-      expect(disburseRes.json().run.status).toBe('DISBURSED');
+      expect(disburseRes.statusCode, disburseRes.body).toBe(200);
+      const { run } = disburseRes.json();
+      expect(run.status).toBe('DISBURSED');
+      expect(run.disbursementJournalId).toEqual(expect.any(String));
+      expect(run.disbursementJournalId).not.toBe(postedJournalId);
+      expect(await postedLines(run.disbursementJournalId)).toEqual([
+        { code: '1187', debit: '0', credit: '17450000' },
+        { code: '2170', debit: '17450000', credit: '0' },
+      ]);
     });
 
     it('exports Bangladesh Bank BEFTN 128-column payout file with exact 128 character width', async () => {

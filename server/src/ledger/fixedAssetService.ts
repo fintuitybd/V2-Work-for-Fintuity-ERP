@@ -9,12 +9,7 @@ import { postSystemJournalWithinTransaction } from './ledgerService.ts';
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
 export type FixedAssetCategory =
-  | 'BUILDING'
-  | 'PLANT_MACHINERY'
-  | 'OFFICE_EQUIPMENT'
-  | 'FURNITURE'
-  | 'VEHICLES'
-  | 'COMPUTERS';
+  'BUILDING' | 'PLANT_MACHINERY' | 'OFFICE_EQUIPMENT' | 'FURNITURE' | 'VEHICLES' | 'COMPUTERS';
 
 export type DepreciationMethod = 'STRAIGHT_LINE' | 'REDUCING_BALANCE' | 'WRITTEN_DOWN_VALUE';
 export type FixedAssetStatus = 'ACTIVE' | 'FULLY_DEPRECIATED' | 'DISPOSED' | 'WRITTEN_OFF';
@@ -353,10 +348,10 @@ export async function runFixedAssetDepreciation(
       start_date: Date;
       end_date: Date;
       status: string;
-    }>(
-      `SELECT id, code, start_date, end_date, status FROM periods WHERE company_id = $1 AND id = $2 FOR UPDATE`,
-      [input.companyId, input.periodId],
-    );
+    }>(`SELECT id, code, start_date, end_date, status FROM periods WHERE company_id = $1 AND id = $2 FOR UPDATE`, [
+      input.companyId,
+      input.periodId,
+    ]);
     const period = periodRes.rows[0];
     if (!period) throw new AppError(404, 'PERIOD_NOT_FOUND', 'Accounting period not found.');
     if (period.status !== 'OPEN') {
@@ -384,7 +379,11 @@ export async function runFixedAssetDepreciation(
       [input.companyId, input.periodId],
     );
     if (existingRun.rows[0]) {
-      throw new AppError(409, 'DEPRECIATION_ALREADY_RUN', `Depreciation has already been posted for period ${period.code}.`);
+      throw new AppError(
+        409,
+        'DEPRECIATION_ALREADY_RUN',
+        `Depreciation has already been posted for period ${period.code}.`,
+      );
     }
 
     const assetsRes = await client.query<FixedAssetRow>(
@@ -432,8 +431,7 @@ export async function runFixedAssetDepreciation(
       }
 
       const isWdvMethod =
-        asset.depreciation_method === 'REDUCING_BALANCE' ||
-        asset.depreciation_method === 'WRITTEN_DOWN_VALUE';
+        asset.depreciation_method === 'REDUCING_BALANCE' || asset.depreciation_method === 'WRITTEN_DOWN_VALUE';
       const rawMonthly = isWdvMethod
         ? ((cost - accum) * BigInt(asset.depreciation_rate_bps)) / 120000n
         : asset.months_depreciated + 1 >= asset.useful_life_months
@@ -478,7 +476,11 @@ export async function runFixedAssetDepreciation(
     }
 
     if (processed === 0 || totalIfrsDepr <= 0n) {
-      throw new AppError(409, 'NO_DEPRECIABLE_ASSETS', 'No active assets with remaining depreciable balance were found.');
+      throw new AppError(
+        409,
+        'NO_DEPRECIABLE_ASSETS',
+        'No active assets with remaining depreciable balance were found.',
+      );
     }
 
     const postedJournal = await postSystemJournalWithinTransaction(client, {
@@ -633,7 +635,8 @@ export async function disposeFixedAsset(
     const netDiff = proceedsPoisha - carrying;
     const isGain = netDiff >= 0n;
     const taxWdv = BigInt(asset.tax_wdv_poisha);
-    const balancingCharge = proceedsPoisha > taxWdv ? (proceedsPoisha > cost ? cost - taxWdv : proceedsPoisha - taxWdv) : 0n;
+    const balancingCharge =
+      proceedsPoisha > taxWdv ? (proceedsPoisha > cost ? cost - taxWdv : proceedsPoisha - taxWdv) : 0n;
     const capitalGain = proceedsPoisha > cost ? proceedsPoisha - cost : 0n;
 
     const lines: Array<{ accountId: string; debit: string; credit: string; memo: string }> = [];
@@ -806,14 +809,7 @@ export async function disposeFixedAsset(
                   status, asset_account_id, accumulated_depr_account_id, depr_expense_account_id,
                   disposed_at, disposal_proceeds_poisha::text, disposal_journal_id,
                   created_at, updated_at`,
-      [
-        input.companyId,
-        input.assetId,
-        input.disposalDate,
-        proceedsPoisha.toString(),
-        netDiff.toString(),
-        journal.id,
-      ],
+      [input.companyId, input.assetId, input.disposalDate, proceedsPoisha.toString(), netDiff.toString(), journal.id],
     );
 
     const updatedRow = updated.rows[0]!;

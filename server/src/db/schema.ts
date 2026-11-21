@@ -1871,10 +1871,14 @@ export const complianceCalendarEvents = pgTable(
   'compliance_calendar_events',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
     branchId: uuid('branch_id').references(() => branches.id, { onDelete: 'restrict' }),
     periodId: uuid('period_id').references(() => periods.id, { onDelete: 'restrict' }),
-    fiscalYearId: uuid('fiscal_year_id').notNull().references(() => fiscalYears.id, { onDelete: 'restrict' }),
+    fiscalYearId: uuid('fiscal_year_id')
+      .notNull()
+      .references(() => fiscalYears.id, { onDelete: 'restrict' }),
     titleEn: text('title_en').notNull(),
     titleBn: text('title_bn').notNull(),
     statutoryBody: text('statutory_body').notNull(), // 'NBR_VAT' | 'NBR_TAX' | 'RJSC' | 'MOLE'
@@ -1917,9 +1921,7 @@ export const documentSequences = pgTable(
     currentValue: bigint('current_value', { mode: 'bigint' }).notNull().default(0n),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
-  (t) => [
-    unique('doc_seq_company_unique').on(t.companyId, t.id),
-  ],
+  (t) => [unique('doc_seq_company_unique').on(t.companyId, t.id)],
 );
 
 export const withholdingTaxReturns = pgTable(
@@ -2249,7 +2251,9 @@ export const mfsWebhookEvents = pgTable(
   'mfs_webhook_events',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
     provider: text('provider').notNull(), // 'BKASH' | 'NAGAD' | 'SSLCOMMERZ' | 'AAMARPAY'
     externalTrxId: text('external_trx_id').notNull(),
     invoiceId: uuid('invoice_id').references(() => salesDocuments.id, { onDelete: 'restrict' }),
@@ -2266,7 +2270,7 @@ export const mfsWebhookEvents = pgTable(
     unique('mfs_webhook_provider_trx_uniq').on(t.companyId, t.provider, t.externalTrxId),
     index('mfs_webhook_events_company_invoice_idx').on(t.companyId, t.invoiceId),
     index('mfs_webhook_events_company_provider_idx').on(t.companyId, t.provider),
-  ]
+  ],
 );
 
 export const customerAdvances = pgTable(

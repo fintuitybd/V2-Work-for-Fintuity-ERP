@@ -83,9 +83,7 @@ const documentSchema = z
           code: 'custom',
           path: ['creditReason'],
           message:
-            value.docType === 'DEBIT_NOTE'
-              ? 'A debit-note reason is required.'
-              : 'A credit-note reason is required.',
+            value.docType === 'DEBIT_NOTE' ? 'A debit-note reason is required.' : 'A credit-note reason is required.',
         });
       }
     }

@@ -9,7 +9,7 @@
  * 3. Creates the application database ('ledgervault') if needed
  * 4. Generates or verifies root .env configuration
  * 5. Runs database migrations
- * 6. Bootstraps default Administrator user (and writes LOGIN_CREDENTIALS.txt)
+ * 6. Bootstraps the first owner with a single-use password setup link
  * 7. Compiles the server build
  * 8. Starts backend API & frontend application concurrently
  * 9. Waits for health checks and automatically opens the browser
@@ -22,6 +22,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parse as parseDotEnv } from 'dotenv';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,44 +83,21 @@ async function getPgClient() {
   }
 }
 
-// Parse simple KEY=VALUE from .env
 function readEnvFile(filePath) {
-  if (!fs.existsSync(filePath)) return {};
-  const content = fs.readFileSync(filePath, 'utf8');
-  const env = {};
-  for (const line of content.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx === -1) continue;
-    const key = trimmed.slice(0, eqIdx).trim();
-    let val = trimmed.slice(eqIdx + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    env[key] = val;
-  }
-  return env;
+  return fs.existsSync(filePath) ? parseDotEnv(fs.readFileSync(filePath)) : {};
 }
 
-// Write .env file
-function writeEnvFile(filePath, envMap) {
-  let content = '# Fintuity Accounting Suite Configuration (Auto-generated)\n\n';
-  content += '# Server Configuration\n';
-  content += `NODE_ENV=${envMap.NODE_ENV || 'development'}\n`;
-  content += `HOST=${envMap.HOST || '127.0.0.1'}\n`;
-  content += `PORT=${envMap.PORT || '3001'}\n`;
-  content += `APP_ORIGIN=${envMap.APP_ORIGIN || 'http://localhost:3000'}\n`;
-  content += `DATABASE_URL=${envMap.DATABASE_URL}\n`;
-  content += `COOKIE_SECURE=${envMap.COOKIE_SECURE || 'false'}\n`;
-  content += `LOG_LEVEL=${envMap.LOG_LEVEL || 'info'}\n\n`;
+function writeEnvFile(filePath, existingEnv, defaults) {
+  const lines = Object.entries(defaults)
+    .filter(([key]) => !Object.hasOwn(existingEnv, key) && !Object.hasOwn(process.env, key))
+    .map(([key, value]) => `${key}=${value}`);
+  if (lines.length === 0) return;
 
-  content += '# Frontend Configuration\n';
-  content += `VITE_API_BASE_URL=${envMap.VITE_API_BASE_URL || '/api/v1'}\n`;
-  content += `VITE_DEMO_MODE=${envMap.VITE_DEMO_MODE || 'false'}\n`;
-  content += `VITE_PUBLIC_SITE_URL=${envMap.VITE_PUBLIC_SITE_URL || 'http://localhost:3000'}\n`;
-
-  fs.writeFileSync(filePath, content, 'utf8');
+  // Preserve existing comments, quoting, multiline values and custom settings verbatim.
+  fs.appendFileSync(filePath, `\n# Fintuity launcher defaults\n${lines.join('\n')}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
 }
 
 // Test TCP port openness
@@ -150,6 +128,7 @@ async function tryPgConnect(connectionString) {
     await client.connect();
     return { ok: true, client };
   } catch (err) {
+    await client.end().catch(() => undefined);
     return { ok: false, error: err };
   }
 }
@@ -175,11 +154,16 @@ function tryStartWindowsPgService() {
 }
 
 // Try starting Docker postgres if docker is installed
-function tryStartDockerPostgres() {
+function tryStartDockerPostgres(password) {
+  if (!password) return false;
   try {
     execSync('docker info', { stdio: 'ignore' });
     logWarn('Starting PostgreSQL via Docker Compose...');
-    execSync('docker compose up -d postgres', { cwd: rootDir, stdio: 'inherit' });
+    execSync('docker compose up -d postgres', {
+      cwd: rootDir,
+      env: { ...process.env, POSTGRES_PASSWORD: password },
+      stdio: 'inherit',
+    });
     logSuccess('Docker PostgreSQL service initiated.');
     return true;
   } catch {
@@ -187,164 +171,90 @@ function tryStartDockerPostgres() {
   }
 }
 
-// Step 1: Detect and Configure Database
-async function setupDatabase() {
+async function ensureApplicationDatabase(client) {
+  try {
+    const existing = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [
+      'ledgervault',
+    ]);
+    if (existing.rowCount === 0) {
+      await client.query('CREATE DATABASE ledgervault');
+      logSuccess('Database "ledgervault" created successfully.');
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+function localPostgresUrl(port, user, password) {
+  return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@127.0.0.1:${port}/postgres`;
+}
+
+async function prepareLocalDatabase(maintenanceUrl) {
+  const result = await tryPgConnect(maintenanceUrl);
+  if (!result.ok) return null;
+  await ensureApplicationDatabase(result.client);
+
+  const appUrl = new URL(maintenanceUrl);
+  appUrl.pathname = '/ledgervault';
+  logSuccess(`PostgreSQL is ready on ${appUrl.host}.`);
+  return appUrl.href;
+}
+
+// Step 1: Detect and configure the database.
+async function setupDatabase(env) {
   logStep(1, 6, 'Checking and configuring PostgreSQL database...');
-
-  const envPath = path.join(rootDir, '.env');
-  const existingEnv = readEnvFile(envPath);
-
-  // 1. Try starting Windows PostgreSQL service if present and stopped
   tryStartWindowsPgService();
 
-  // Candidates for connection testing
-  const portsToTry = [];
-  if (existingEnv.DATABASE_URL) {
-    try {
-      const parsed = new URL(existingEnv.DATABASE_URL);
-      if (parsed.port) portsToTry.push(Number(parsed.port));
-    } catch {
-      // ignore
+  const configuredUrl = env.DATABASE_URL;
+  if (configuredUrl) {
+    const result = await tryPgConnect(configuredUrl);
+    if (result.ok) {
+      await result.client.end();
+      logSuccess('Connected to the configured PostgreSQL database.');
+      return configuredUrl;
     }
-  }
-  if (!portsToTry.includes(5432)) portsToTry.push(5432);
-  if (!portsToTry.includes(5433)) portsToTry.push(5433);
-
-  const passwordsToTry = [
-    process.env.PGPASSWORD,
-    process.env.POSTGRES_PASSWORD,
-    'postgres',
-    'ledgervault',
-    'admin',
-    'root',
-    '123456',
-    '',
-  ].filter((p) => p !== undefined);
-
-  // If existing DATABASE_URL has a password, put it first
-  if (existingEnv.DATABASE_URL) {
-    try {
-      const parsed = new URL(existingEnv.DATABASE_URL);
-      if (parsed.password && !passwordsToTry.includes(parsed.password)) {
-        passwordsToTry.unshift(parsed.password);
-      }
-    } catch {
-      // ignore
+    const url = new URL(configuredUrl);
+    if (
+      result.error.code === '3D000' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
+      url.pathname === '/ledgervault'
+    ) {
+      url.pathname = '/postgres';
+      const appUrl = await prepareLocalDatabase(url.href);
+      if (appUrl) return appUrl;
     }
+    throw new Error('Could not connect using DATABASE_URL. Check the configured PostgreSQL database.');
   }
 
-  const usersToTry = ['postgres', 'ledgervault'];
-
-  // Test if existing database URL works directly
-  if (existingEnv.DATABASE_URL) {
-    const res = await tryPgConnect(existingEnv.DATABASE_URL);
-    if (res.ok) {
-      logSuccess(`Connected to database using existing .env configuration.`);
-      await res.client.end();
-      return existingEnv.DATABASE_URL;
+  const localUser = env.PGUSER || 'postgres';
+  const localPassword = env.PGPASSWORD || '';
+  const dockerPassword = env.POSTGRES_PASSWORD;
+  for (const port of [5433, 5432]) {
+    if (!(await isPortOpen('127.0.0.1', port, 1000))) continue;
+    const localUrl = await prepareLocalDatabase(localPostgresUrl(port, localUser, localPassword));
+    if (localUrl) return localUrl;
+    if (dockerPassword) {
+      const dockerUrl = await prepareLocalDatabase(localPostgresUrl(port, 'ledgervault', dockerPassword));
+      if (dockerUrl) return dockerUrl;
     }
   }
 
-  // Probe ports and credentials
-  let workingMaintUrl = null;
-  let workingPort = null;
-  let workingUser = null;
-  let workingPassword = null;
-
-  for (const port of portsToTry) {
-    const open = await isPortOpen('127.0.0.1', port, 1000);
-    if (!open) continue;
-
-    for (const user of usersToTry) {
-      for (const pw of passwordsToTry) {
-        const testUrl = `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(pw)}@127.0.0.1:${port}/postgres`;
-        const res = await tryPgConnect(testUrl);
-        if (res.ok) {
-          workingMaintUrl = testUrl;
-          workingPort = port;
-          workingUser = user;
-          workingPassword = pw;
-          await res.client.end();
-          break;
-        }
-      }
-      if (workingMaintUrl) break;
-    }
-    if (workingMaintUrl) break;
-  }
-
-  // If not found, try docker
-  if (!workingMaintUrl) {
-    logWarn('No running local PostgreSQL detected on port 5432 or 5433.');
-    const startedDocker = tryStartDockerPostgres();
-    if (startedDocker) {
-      // Wait for docker postgres to be ready
-      for (let i = 0; i < 15; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const testUrl = 'postgresql://ledgervault:ledgervault@127.0.0.1:5432/postgres';
-        const res = await tryPgConnect(testUrl);
-        if (res.ok) {
-          workingMaintUrl = testUrl;
-          workingPort = 5432;
-          workingUser = 'ledgervault';
-          workingPassword = 'ledgervault';
-          await res.client.end();
-          break;
-        }
-      }
+  if (tryStartDockerPostgres(dockerPassword)) {
+    const maintenanceUrl = localPostgresUrl(5432, 'ledgervault', dockerPassword);
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const appUrl = await prepareLocalDatabase(maintenanceUrl);
+      if (appUrl) return appUrl;
     }
   }
 
-  if (!workingMaintUrl) {
-    logError('Could not connect to PostgreSQL on port 5432 or 5433.');
-    console.log(`
-${c.yellow}${c.bold}Please ensure PostgreSQL is installed and running:${c.reset}
-  1. If PostgreSQL is installed, make sure the service is running.
-  2. If using Docker, ensure Docker Desktop is started.
-  3. Or install PostgreSQL 16/17 via winget:
-     ${c.cyan}winget install PostgreSQL.PostgreSQL.16${c.reset}
-`);
-    throw new Error('PostgreSQL database connection failed.');
-  }
-
-  logSuccess(`Detected PostgreSQL server on 127.0.0.1:${workingPort} (user: ${workingUser})`);
-
-  // Ensure 'ledgervault' database exists
-  const Client = await getPgClient();
-  const maintClient = new Client({ connectionString: workingMaintUrl });
-  await maintClient.connect();
-
-  const checkDb = await maintClient.query('SELECT 1 FROM pg_database WHERE datname = $1', ['ledgervault']);
-  if (checkDb.rowCount === 0) {
-    logWarn('Database "ledgervault" does not exist yet. Creating it...');
-    await maintClient.query('CREATE DATABASE ledgervault');
-    logSuccess('Database "ledgervault" created successfully.');
-  } else {
-    logSuccess('Database "ledgervault" is present.');
-  }
-  await maintClient.end();
-
-  const finalDatabaseUrl = `postgresql://${encodeURIComponent(workingUser)}:${encodeURIComponent(workingPassword)}@127.0.0.1:${workingPort}/ledgervault`;
-
-  // Write/update .env file
-  existingEnv.DATABASE_URL = finalDatabaseUrl;
-  existingEnv.PORT = existingEnv.PORT || '3001';
-  existingEnv.APP_ORIGIN = existingEnv.APP_ORIGIN || 'http://localhost:3000';
-  existingEnv.COOKIE_SECURE = 'false';
-  existingEnv.NODE_ENV = 'development';
-  existingEnv.HOST = '127.0.0.1';
-  existingEnv.VITE_API_BASE_URL = '/api/v1';
-  existingEnv.VITE_DEMO_MODE = 'false';
-  existingEnv.VITE_PUBLIC_SITE_URL = 'http://localhost:3000';
-
-  writeEnvFile(envPath, existingEnv);
-  logSuccess('Configuration written to .env file.');
-
-  return finalDatabaseUrl;
+  throw new Error(
+    'Could not connect to local PostgreSQL. Set DATABASE_URL, PGUSER and PGPASSWORD for native PostgreSQL, or POSTGRES_PASSWORD for Docker Compose.',
+  );
 }
 
 // Step 2: Apply Migrations
-async function runMigrations() {
+async function runMigrations(databaseUrl) {
   logStep(2, 6, 'Applying database migrations...');
   return new Promise((resolve, reject) => {
     const isWindows = process.platform === 'win32';
@@ -353,7 +263,7 @@ async function runMigrations() {
       cwd: rootDir,
       stdio: 'inherit',
       shell: isWindows,
-      env: { ...process.env },
+      env: { ...process.env, DATABASE_URL: databaseUrl },
     });
 
     child.on('close', (code) => {
@@ -368,108 +278,63 @@ async function runMigrations() {
 }
 
 // Step 3: Bootstrap Administrator Account
-async function bootstrapAdmin(databaseUrl) {
+async function bootstrapAdmin(databaseUrl, env) {
   logStep(3, 6, 'Checking administrator account...');
 
   const Client = await getPgClient();
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
 
-  let userCount;
   try {
-    const res = await client.query('SELECT count(*) as count FROM users');
-    userCount = parseInt(res.rows[0].count, 10);
-  } catch {
-    userCount = 0;
-  }
-  await client.end();
-
-  const credentialsPath = path.join(rootDir, 'LOGIN_CREDENTIALS.txt');
-
-  if (userCount > 0) {
-    logSuccess('Administrator account already exists in database.');
-    if (!fs.existsSync(credentialsPath)) {
-      const info = `======================================================================
-       FINTUITY ACCOUNTING SUITE — ACCESS INFORMATION
-======================================================================
-
-Software URL:    http://localhost:3000
-API Health URL:  http://127.0.0.1:3001/health
-
-Default Email:   admin@fintuity.local
-Default Password: SuperSecure#2026!
-
-======================================================================
-`;
-      fs.writeFileSync(credentialsPath, info, 'utf8');
+    await client.query("SELECT pg_advisory_lock(hashtext('fintuity.launcher.bootstrap-owner'))");
+    const existing = await client.query('SELECT EXISTS (SELECT 1 FROM users) AS has_users');
+    if (existing.rows[0].has_users) {
+      logSuccess('Database already has user accounts.');
+      return;
     }
-    return;
-  }
+    const emailTransport = env.NODE_ENV === 'test' ? 'file' : (env.EMAIL_MODE ?? env.EMAIL_TRANSPORT ?? 'file');
+    const email = env.FINTUITY_BOOTSTRAP_EMAIL || (emailTransport === 'file' ? 'admin@fintuity.local' : '');
+    if (emailTransport === 'memory' || !email) {
+      throw new Error('Owner setup requires file delivery, or SMTP with FINTUITY_BOOTSTRAP_EMAIL configured.');
+    }
 
-  logWarn('No administrator account found. Bootstrapping initial owner user...');
-
-  const defaultEmail = 'admin@fintuity.local';
-  const defaultPassword = 'SuperSecure#2026!';
-  const defaultOrg = 'Fintuity ERP';
-  const defaultCompany = 'Fintuity Commercial';
-
-  await new Promise((resolve, reject) => {
-    const isWindows = process.platform === 'win32';
-    const npmCmd = isWindows ? 'npm.cmd' : 'npm';
-    const child = spawn(
-      npmCmd,
-      [
-        'run',
-        'auth:bootstrap',
-        '--',
-        '--email',
-        defaultEmail,
-        '--name',
-        'Administrator',
-        '--organisation',
-        defaultOrg,
-        '--company',
-        defaultCompany,
-        '--password',
-        defaultPassword,
-      ],
-      {
-        cwd: rootDir,
-        stdio: 'inherit',
-        shell: isWindows,
-        env: { ...process.env },
-      },
-    );
-
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`Bootstrap process exited with code ${code}`));
-      }
+    logWarn('No user accounts found. Creating the initial owner account...');
+    await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          path.join(rootDir, 'server', 'src', 'scripts', 'bootstrap.ts'),
+          '--email',
+          email,
+          '--name',
+          'Administrator',
+          '--organisation',
+          'Fintuity ERP',
+          '--company',
+          'Fintuity Commercial',
+        ],
+        {
+          cwd: rootDir,
+          stdio: 'inherit',
+          env: { ...process.env, DATABASE_URL: databaseUrl },
+        },
+      );
+      child.once('error', reject);
+      child.once('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`Bootstrap process exited with code ${code}`));
+      });
     });
-  });
 
-  const credentialsContent = `======================================================================
-       FINTUITY ACCOUNTING SUITE — LOGIN CREDENTIALS
-======================================================================
-
-Software URL:    http://localhost:3000
-Login Email:     ${defaultEmail}
-Password:        ${defaultPassword}
-
-Organisation:    ${defaultOrg}
-Company:         ${defaultCompany}
-
-----------------------------------------------------------------------
-Important: Keep these credentials safe. You can change your password
-in the application settings once logged in.
-======================================================================
-`;
-
-  fs.writeFileSync(credentialsPath, credentialsContent, 'utf8');
-  logSuccess('Initial administrator account created.');
-  logSuccess(`Credentials saved to ${c.bold}LOGIN_CREDENTIALS.txt${c.reset}`);
+    if (emailTransport === 'file') {
+      const directory = path.resolve(rootDir, env.EMAIL_OUTBOX_DIR ?? '.tmp/mail');
+      logSuccess(`Password setup link for ${email} is in the local outbox at ${directory}.`);
+    } else {
+      logSuccess(`Password setup link sent to ${email}.`);
+    }
+  } finally {
+    await client.end();
+  }
 }
 
 function getLatestMtimeMs(targetPath) {
@@ -521,48 +386,20 @@ async function buildServer() {
   });
 }
 
-// Step 5: Check and Free Ports
+// Step 5: Check the ports the local frontend and API need.
 async function checkPorts() {
   logStep(5, 6, 'Checking application ports (3000, 3001)...');
 
-  const port3000Open = await isPortOpen('127.0.0.1', 3000, 500);
-  const port3001Open = await isPortOpen('127.0.0.1', 3001, 500);
-
-  if (port3000Open || port3001Open) {
-    logWarn(`Port 3000 or 3001 is in use. Stopping any conflicting processes...`);
-    if (process.platform === 'win32') {
-      try {
-        const out = execSync('netstat -ano -p tcp', { encoding: 'utf8' });
-        const pids = new Set();
-        for (const line of out.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed.includes('LISTENING')) continue;
-          const parts = trimmed.split(/\s+/);
-          const localAddr = parts[1] ?? '';
-          const pid = parts[parts.length - 1] ?? '';
-          if ((localAddr.endsWith(':3000') || localAddr.endsWith(':3001')) && /^[1-9]\d*$/.test(pid)) {
-            pids.add(pid);
-          }
-        }
-        for (const pid of pids) {
-          if (pid !== String(process.pid)) {
-            try {
-              execSync(`taskkill /pid ${pid} /F /T`, { stdio: 'ignore' });
-            } catch {
-              // ignore
-            }
-          }
-        }
-      } catch {
-        // ignore
-      }
+  for (const port of [3000, 3001]) {
+    if (await isPortOpen('127.0.0.1', port, 500)) {
+      throw new Error(`Port ${port} is already in use. Stop that service before launching Fintuity.`);
     }
   }
   logSuccess('Ports 3000 and 3001 are ready.');
 }
 
 // Step 6: Start Servers & Open Browser
-async function startServers() {
+async function startServers(databaseUrl) {
   logStep(6, 6, 'Starting backend API and frontend application...');
 
   const isWindows = process.platform === 'win32';
@@ -572,7 +409,7 @@ async function startServers() {
   // 1. Spawn Backend with direct node.exe
   const backendProc = spawn(process.execPath, [serverScript], {
     cwd: rootDir,
-    env: { ...process.env },
+    env: { ...process.env, DATABASE_URL: databaseUrl },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -593,7 +430,7 @@ async function startServers() {
   });
 
   // 2. Spawn Frontend with direct node.exe
-  const frontendProc = spawn(process.execPath, [viteBin, '--host', '0.0.0.0', '--port', '3000'], {
+  const frontendProc = spawn(process.execPath, [viteBin, '--host', '0.0.0.0', '--port', '3000', '--strictPort'], {
     cwd: rootDir,
     env: { ...process.env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -616,23 +453,24 @@ async function startServers() {
   // Handle process shutdown
   const cleanup = () => {
     console.log(`\n${c.yellow}Shutting down application servers...${c.reset}`);
-    try {
-      if (isWindows) {
-        if (backendProc.pid) execSync(`taskkill /pid ${backendProc.pid} /T /F`, { stdio: 'ignore' });
-        if (frontendProc.pid) execSync(`taskkill /pid ${frontendProc.pid} /T /F`, { stdio: 'ignore' });
-      } else {
-        backendProc.kill('SIGTERM');
-        frontendProc.kill('SIGTERM');
-      }
-    } catch {
-      // ignore
+    for (const child of [backendProc, frontendProc]) {
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     }
-    process.exit(0);
   };
 
-  process.on('SIGINT', cleanup);
-  process.on('SIGTERM', cleanup);
-  process.on('exit', () => cleanup);
+  process.once('SIGINT', () => process.exit(130));
+  process.once('SIGTERM', () => process.exit(143));
+  process.once('exit', cleanup);
+  for (const [label, child] of [['API', backendProc], ['Frontend', frontendProc]]) {
+    child.once('error', (error) => {
+      logError(`${label} failed to start: ${error.message}`);
+      process.exit(1);
+    });
+    child.once('exit', (code, signal) => {
+      logError(`${label} stopped unexpectedly (${signal ?? code}).`);
+      process.exit(code || 1);
+    });
+  }
 
   // Poll backend health
   let backendReady = false;
@@ -658,7 +496,7 @@ async function startServers() {
   if (backendReady) {
     logSuccess('Backend API is healthy on http://127.0.0.1:3001');
   } else {
-    logError('Backend API did not respond to health check in time.');
+    throw new Error('Backend API did not respond to health check in time.');
   }
 
   // Poll frontend
@@ -685,7 +523,7 @@ async function startServers() {
   if (frontendReady) {
     logSuccess('Frontend application is healthy on http://localhost:3000');
   } else {
-    logError('Frontend did not respond in time.');
+    throw new Error('Frontend did not respond in time.');
   }
 
   // Success Box
@@ -697,10 +535,6 @@ ${c.green}${c.bold}╚═══════════════════�
   ${c.bold}▶ Web Application:${c.reset}    ${c.cyan}${c.bold}http://localhost:3000${c.reset}
   ${c.bold}▶ API Health Check:${c.reset}   ${c.dim}http://127.0.0.1:3001/health${c.reset}
 
-  ${c.bold}▶ Default Login:${c.reset}      ${c.bold}admin@fintuity.local${c.reset}
-  ${c.bold}▶ Default Password:${c.reset}   ${c.bold}SuperSecure#2026!${c.reset}
-
-  ${c.dim}Login details saved in: ${rootDir}\\LOGIN_CREDENTIALS.txt${c.reset}
   ${c.yellow}Press Ctrl+C at any time in this window to stop the server.${c.reset}
 ${c.green}${c.bold}════════════════════════════════════════════════════════════════════════${c.reset}
 `);
@@ -722,12 +556,31 @@ ${c.green}${c.bold}════════════════════�
 async function main() {
   banner();
   try {
-    const databaseUrl = await setupDatabase();
-    await runMigrations();
-    await bootstrapAdmin(databaseUrl);
+    const envPath = path.join(rootDir, '.env');
+    const existingEnv = readEnvFile(envPath);
+    const defaults = {
+      NODE_ENV: 'development',
+      HOST: '127.0.0.1',
+      PORT: '3001',
+      APP_ORIGIN: 'http://localhost:3000',
+      COOKIE_SECURE: 'false',
+      LOG_LEVEL: 'info',
+      VITE_API_BASE_URL: '/api/v1',
+      VITE_DEMO_MODE: 'false',
+      VITE_PUBLIC_SITE_URL: 'http://localhost:3000',
+    };
+    const env = { ...defaults, ...existingEnv, ...process.env };
+    if (Number(env.PORT) !== 3001) {
+      throw new Error('Set PORT to 3001 for the local launcher. The Vite proxy uses port 3001.');
+    }
+
+    const databaseUrl = await setupDatabase(env);
+    writeEnvFile(envPath, existingEnv, defaults);
+    await runMigrations(databaseUrl);
+    await bootstrapAdmin(databaseUrl, env);
     await buildServer();
     await checkPorts();
-    await startServers();
+    await startServers(databaseUrl);
   } catch (error) {
     console.error(`\n${c.red}${c.bold}[FATAL ERROR]${c.reset} ${error.message}`);
     process.exit(1);

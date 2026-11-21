@@ -12,14 +12,8 @@ import {
   getTrialBalanceReport,
   resolveNoteRef,
 } from './statements.ts';
-import {
-  getVatReturnDraft,
-  getWithholdingRegisterReport,
-} from './registers.ts';
-import {
-  getCorporateTaxSchedule,
-  type CorporateTaxScheduleDto,
-} from './incomeTaxService.ts';
+import { getVatReturnDraft, getWithholdingRegisterReport } from './registers.ts';
+import { getCorporateTaxSchedule, type CorporateTaxScheduleDto } from './incomeTaxService.ts';
 import type {
   AgeingReportDto,
   BalanceSheetDto,
@@ -990,7 +984,13 @@ export async function generateNineTabAuditPackBuffer(
   applyHeaderStyle(ws1.getRow(1), 5);
 
   const metaRows: Array<[string, string, string | number, string | number, string]> = [
-    ['Entity Legal Name', '', sanitizeCellValue(companyName) as string, '', db ? 'Verified Statutory Entity' : 'Template Mode'],
+    [
+      'Entity Legal Name',
+      '',
+      sanitizeCellValue(companyName) as string,
+      '',
+      db ? 'Verified Statutory Entity' : 'Template Mode',
+    ],
     ['Business Identification Number (BIN)', '', sanitizeCellValue(companyBin) as string, '', 'NBR VAT Registration'],
     ['Taxpayer Identification Number (TIN)', '', sanitizeCellValue(companyTin) as string, '', 'e-TIN Record'],
     ['Statutory Fiscal Year', '', sanitizeCellValue(fiscalYearLabel) as string, '', `${fromDate} to ${toDate}`],
@@ -1024,7 +1024,9 @@ export async function generateNineTabAuditPackBuffer(
     : 0;
   const pbfitCmp = pnl
     ? poishaToNumeric(
-        (BigInt(pnl.totals.operatingProfitComparativePoisha) + BigInt(pnl.totals.investingIncomeComparativePoisha)).toString(),
+        (
+          BigInt(pnl.totals.operatingProfitComparativePoisha) + BigInt(pnl.totals.investingIncomeComparativePoisha)
+        ).toString(),
       )
     : 0;
   const pbt = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxPoisha) : 0;
@@ -1096,13 +1098,7 @@ export async function generateNineTabAuditPackBuffer(
   ];
 
   for (const r of summaryData) {
-    const added = ws1.addRow([
-      sanitizeCellValue(r[0]),
-      r[1],
-      r[2],
-      r[3],
-      sanitizeCellValue(r[4]),
-    ]);
+    const added = ws1.addRow([sanitizeCellValue(r[0]), r[1], r[2], r[3], sanitizeCellValue(r[4])]);
     if (r[0].includes('Mandatory') || r[0].includes('Net Profit') || r[0].includes('Equation Delta')) {
       added.font = BOLD_FONT;
     }
@@ -1332,12 +1328,7 @@ export async function generateNineTabAuditPackBuffer(
   const totalEqLiabRow = ws3.addRow(['', 'TOTAL EQUITY AND LIABILITIES', totEqLiab, totEqLiabCmp]);
   totalEqLiabRow.font = BOLD_FONT;
 
-  const deltaRow = ws3.addRow([
-    '',
-    'ACCOUNTING EQUATION DELTA (Total Assets - [Liabilities + Equity])',
-    bsDelta,
-    0,
-  ]);
+  const deltaRow = ws3.addRow(['', 'ACCOUNTING EQUATION DELTA (Total Assets - [Liabilities + Equity])', bsDelta, 0]);
   deltaRow.font = BOLD_FONT;
 
   // ---------------------------------------------------------------------------------------------
@@ -1421,7 +1412,13 @@ export async function generateNineTabAuditPackBuffer(
     ws4.addRow(['P&L PBT', 'Profit Before Income Tax (PBT) — Indirect Starting Point', 0, 0, 0]);
   }
 
-  const opSumRow = ws4.addRow(['', 'Net cash generated from operating activities', cfOperating, cfOperating, cfOperatingCmp]);
+  const opSumRow = ws4.addRow([
+    '',
+    'Net cash generated from operating activities',
+    cfOperating,
+    cfOperating,
+    cfOperatingCmp,
+  ]);
   opSumRow.font = BOLD_FONT;
   ws4.addRow([]);
 
@@ -1535,8 +1532,7 @@ export async function generateNineTabAuditPackBuffer(
   const aitPaidS154 = corpTax
     ? -poishaToNumeric(
         (
-          BigInt(corpTax.taxCredits.aitPaidUnderSection154Poisha) +
-          BigInt(corpTax.taxCredits.importAitPoisha)
+          BigInt(corpTax.taxCredits.aitPaidUnderSection154Poisha) + BigInt(corpTax.taxCredits.importAitPoisha)
         ).toString(),
       )
     : 0;
@@ -1549,12 +1545,32 @@ export async function generateNineTabAuditPackBuffer(
 
   const taxRows: Array<[string, string, number, string]> = [
     ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Derived from IFRS 18 P&L'],
-    ['Add: Accounting depreciation & amortisation', 'IAS 16 / IAS 38', taxAcctDep, 'Derived from fixed_asset_depreciation_runs'],
-    ['Add: Inadmissible cash payments (> BDT 50,000 / 1,00,000)', 'ITA 2023 s.55', taxCashOver50k, 'Cash bills, cash payments & petty cash > 50k'],
+    [
+      'Add: Accounting depreciation & amortisation',
+      'IAS 16 / IAS 38',
+      taxAcctDep,
+      'Derived from fixed_asset_depreciation_runs',
+    ],
+    [
+      'Add: Inadmissible cash payments (> BDT 50,000 / 1,00,000)',
+      'ITA 2023 s.55',
+      taxCashOver50k,
+      'Cash bills, cash payments & petty cash > 50k',
+    ],
     ['Add: Un-vouched & penal expenses', 'ITA 2023 s.56', taxOtherAddBack, 'Statutory disallowance add-back'],
-    ['Less: Tax depreciation admissible per 3rd Schedule', 'ITA 2023 3rd Sch', tax3rdSchDep, 'Third Schedule tax depreciation allowance'],
+    [
+      'Less: Tax depreciation admissible per 3rd Schedule',
+      'ITA 2023 3rd Sch',
+      tax3rdSchDep,
+      'Third Schedule tax depreciation allowance',
+    ],
     ['Taxable Business Profit for the Year', 'ITA 2023 s.45', taxableBusinessProfit, 'Net assessable income'],
-    ['Statutory Corporate Tax Rate', 'ITA 2023', corpTaxRateDecimal, `Effective rate ${(corpTaxRateDecimal * 100).toFixed(2)}%`],
+    [
+      'Statutory Corporate Tax Rate',
+      'ITA 2023',
+      corpTaxRateDecimal,
+      `Effective rate ${(corpTaxRateDecimal * 100).toFixed(2)}%`,
+    ],
     ['Regular Corporate Income Tax Liability', 'ITA 2023 s.45', regularCorpTax, 'Assessable income * corporate rate'],
     [
       'Section 163 Minimum Tax Test (0.60% above BDT 3 Cr)',
@@ -1562,23 +1578,33 @@ export async function generateNineTabAuditPackBuffer(
       minTurnoverTax,
       corpTax?.section163MinimumTax.bindingBasis ?? 'REGULAR_TAX',
     ],
-    ['Higher of Regular Tax vs Minimum Tax (Applicable Tax)', 'ITA 2023', applicableCorpTax, 'Account 2170 tax computation'],
-    ['Less: Advance Income Tax (AIT) Paid under Section 154', 'ITA 2023 s.154', aitPaidS154, 'Deposited / Import AIT (Account 1150)'],
+    [
+      'Higher of Regular Tax vs Minimum Tax (Applicable Tax)',
+      'ITA 2023',
+      applicableCorpTax,
+      'Account 2170 tax computation',
+    ],
+    [
+      'Less: Advance Income Tax (AIT) Paid under Section 154',
+      'ITA 2023 s.154',
+      aitPaidS154,
+      'Deposited / Import AIT (Account 1150)',
+    ],
     ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', customerTds, 'Customer receipt & advance AIT'],
     ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', netTaxPayable, 'Applicable tax less AIT & TDS credits'],
     ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Net book value from fixed_assets'],
     ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Tax written down value from fixed_assets'],
     ['Taxable Temporary Difference', 'IAS 12', ppeTempDiff, 'Accounting carrying value minus tax base'],
-    ['Deferred Tax Liability / (Asset) Closing Balance', 'Account 2530', deferredTaxClosing, 'Temporary difference * corporate rate'],
+    [
+      'Deferred Tax Liability / (Asset) Closing Balance',
+      'Account 2530',
+      deferredTaxClosing,
+      'Temporary difference * corporate rate',
+    ],
   ];
 
   for (const r of taxRows) {
-    const added = ws5.addRow([
-      sanitizeCellValue(r[0]),
-      r[1],
-      r[2],
-      sanitizeCellValue(r[3]),
-    ]);
+    const added = ws5.addRow([sanitizeCellValue(r[0]), r[1], r[2], sanitizeCellValue(r[3])]);
     if (r[0].includes('Taxable Business') || r[0].includes('Applicable Tax') || r[0].includes('Net Tax Payable')) {
       added.font = BOLD_FONT;
     }
@@ -1882,7 +1908,7 @@ export async function generateNineTabAuditPackBuffer(
     '',
     '',
     '',
-    tb?.trialBalance.balanced ?? true ? 'OK (0.00 DIFFERENCE)' : 'OUT OF BALANCE',
+    (tb?.trialBalance.balanced ?? true) ? 'OK (0.00 DIFFERENCE)' : 'OUT OF BALANCE',
     '',
   ]);
   diffCheck.font = BOLD_FONT;

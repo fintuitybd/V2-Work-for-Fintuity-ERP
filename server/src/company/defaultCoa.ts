@@ -831,7 +831,8 @@ export const COA_PRESET_CATALOG: readonly CoaPresetMetadata[] = [
     key: 'STANDARD_BD',
     titleEn: 'Bangladesh Standard IFRS + Mushak Core',
     titleBn: 'বাংলাদেশ স্ট্যান্ডার্ড আইএফআরএস + মূসক কোর',
-    descriptionEn: 'Complete balance sheet, control subledgers, NBR VAT/VDS/TDS & P&L structure ready for immediate posting.',
+    descriptionEn:
+      'Complete balance sheet, control subledgers, NBR VAT/VDS/TDS & P&L structure ready for immediate posting.',
     descriptionBn: 'তাৎক্ষণিক পোস্টিংয়ের উপযোগী ব্যালেন্স শিট, কন্ট্রোল সাবলেজার ও এনবিআর ভ্যাট/ভিডিএস/টিডিএস কাঠামো।',
     accountCount: getDefaultCoaPack('STANDARD_BD').length,
   },

@@ -22,10 +22,9 @@ export type Queryable = {
 };
 
 async function getCompanyOrgId(client: Queryable, companyId: string): Promise<string> {
-  const res = await client.query<{ organisation_id: string }>(
-    `SELECT organisation_id FROM companies WHERE id = $1`,
-    [companyId],
-  );
+  const res = await client.query<{ organisation_id: string }>(`SELECT organisation_id FROM companies WHERE id = $1`, [
+    companyId,
+  ]);
   if (!res.rows[0]) throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
   return res.rows[0].organisation_id;
 }
@@ -110,9 +109,7 @@ export function calculateAbnormalWastageClawback(
   const abnormalBps = wastageBps - ABNORMAL_WASTAGE_THRESHOLD_BPS;
   const abnormalQuantityScaled = (netQuantityScaled * BigInt(abnormalBps)) / 10000n;
   const abnormalCostPoisha = (abnormalQuantityScaled * ratePerUnitPoisha) / 10000n;
-  const vatClawbackPoisha = rebatableInputVat
-    ? (abnormalCostPoisha * BigInt(STANDARD_VAT_RATE_BPS)) / 10000n
-    : 0n;
+  const vatClawbackPoisha = rebatableInputVat ? (abnormalCostPoisha * BigInt(STANDARD_VAT_RATE_BPS)) / 10000n : 0n;
 
   return {
     isAbnormal: true,
@@ -351,11 +348,7 @@ function parseNonNegativePoisha(value: string | bigint | number | null | undefin
   return BigInt(str);
 }
 
-async function assertOpenManufacturingPeriod(
-  client: Queryable,
-  companyId: string,
-  date: string,
-): Promise<void> {
+async function assertOpenManufacturingPeriod(client: Queryable, companyId: string, date: string): Promise<void> {
   const result = await client.query<{ id: string; code: string; status: string }>(
     `SELECT id, code, status
        FROM periods
@@ -523,7 +516,11 @@ export async function createMushak43Declaration(
 
   const outputQtyScaled = parsePositiveQuantity(input.outputQuantity, 'Output quantity');
   if (input.ingredients.length === 0) {
-    throw new AppError(400, 'BOM_INGREDIENTS_REQUIRED', 'A Mushak 4.3 declaration requires at least one raw material ingredient.');
+    throw new AppError(
+      400,
+      'BOM_INGREDIENTS_REQUIRED',
+      'A Mushak 4.3 declaration requires at least one raw material ingredient.',
+    );
   }
 
   const laborPoisha = parseNonNegativePoisha(input.directLaborCostPoisha, 'Direct labor cost');
@@ -539,7 +536,8 @@ export async function createMushak43Declaration(
       [input.companyId, input.finishedItemId],
     );
     if (!itemRes.rows[0]) throw new AppError(404, 'FINISHED_ITEM_NOT_FOUND', 'Finished goods item not found.');
-    if (itemRes.rows[0].status !== 'ACTIVE') throw new AppError(409, 'ITEM_INACTIVE', 'Finished goods item is inactive.');
+    if (itemRes.rows[0].status !== 'ACTIVE')
+      throw new AppError(409, 'ITEM_INACTIVE', 'Finished goods item is inactive.');
     if (!itemRes.rows[0].is_stock_item) {
       throw new AppError(400, 'ITEM_NOT_STOCK', 'Finished goods item must be a stock item.');
     }
@@ -933,7 +931,11 @@ export async function submitMushak43ToNbr(
     );
     if (!existing.rows[0]) throw new AppError(404, 'DECLARATION_NOT_FOUND', 'Mushak 4.3 declaration not found.');
     if (existing.rows[0].status === 'SUPERSEDED') {
-      throw new AppError(409, 'DECLARATION_SUPERSEDED', 'A superseded Mushak 4.3 declaration cannot be submitted or approved.');
+      throw new AppError(
+        409,
+        'DECLARATION_SUPERSEDED',
+        'A superseded Mushak 4.3 declaration cannot be submitted or approved.',
+      );
     }
 
     const newStatus = input.approveImmediately ? 'APPROVED' : 'SUBMITTED_TO_NBR';

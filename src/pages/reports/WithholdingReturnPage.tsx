@@ -12,6 +12,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
+import { ApiError } from '../../auth/api';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { localized } from '../../core/i18n';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -48,9 +49,11 @@ export function WithholdingReturnPage() {
     try {
       const response = await reportsApi.getSection177(companyId, { period: taxPeriod });
       setReturnData(response.return);
-    } catch {
-      // 404 is normal if return hasn't been generated yet
+    } catch (caught) {
       setReturnData(null);
+      if (!(caught instanceof ApiError && caught.code === 'WITHHOLDING_RETURN_NOT_FOUND')) {
+        setError(apiErrorMessage(caught));
+      }
     } finally {
       setLoading(false);
     }
@@ -109,7 +112,7 @@ export function WithholdingReturnPage() {
   const handleExport = () => {
     if (!companyId || !returnData) return;
     const url = reportsApi.exportSection177Url(companyId, returnData.id);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const filteredLines = useMemo(() => {

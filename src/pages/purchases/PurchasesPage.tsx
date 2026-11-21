@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -59,8 +59,12 @@ import { PurchaseFormPanel } from './PurchaseFormPanel';
 import { PurchaseDetailPanel } from './PurchaseDetailPanel';
 import { PaymentsPanel } from './PaymentsPanel';
 import { SupplierAdvancesPanel } from './SupplierAdvancesPanel';
-import { AgeingAndStatementPanel, WithholdingPanel } from './PayablesPanel';
-import { TaxPolicyPanel } from './TaxPolicyPanel';
+
+const AgeingAndStatementPanel = lazy(() =>
+  import('./PayablesPanel').then(({ AgeingAndStatementPanel }) => ({ default: AgeingAndStatementPanel })),
+);
+const WithholdingPanel = lazy(() => import('./PayablesPanel').then(({ WithholdingPanel }) => ({ default: WithholdingPanel })));
+const TaxPolicyPanel = lazy(() => import('./TaxPolicyPanel').then(({ TaxPolicyPanel }) => ({ default: TaxPolicyPanel })));
 
 type TabKey = 'BILLS' | 'PO_GRN' | 'PAYMENTS' | 'AGEING' | 'WITHHOLDING' | 'TAX';
 type PaymentsSubTab = 'PAYMENTS' | 'ADVANCES';
@@ -1310,9 +1314,11 @@ export default function PurchasesPage() {
         </div>
       ) : null}
 
-      {tab === 'AGEING' ? <AgeingAndStatementPanel companyId={companyId} refs={refs} /> : null}
-      {tab === 'WITHHOLDING' ? <WithholdingPanel companyId={companyId} /> : null}
-      {tab === 'TAX' ? <TaxPolicyPanel companyId={companyId} refs={refs} canManage={canManageSettings} /> : null}
+      <Suspense fallback={<Notice message={L('Loading purchase workspace…', 'ক্রয় কর্মক্ষেত্র লোড হচ্ছে…')} />}>
+        {tab === 'AGEING' ? <AgeingAndStatementPanel companyId={companyId} refs={refs} /> : null}
+        {tab === 'WITHHOLDING' ? <WithholdingPanel companyId={companyId} /> : null}
+        {tab === 'TAX' ? <TaxPolicyPanel companyId={companyId} refs={refs} canManage={canManageSettings} /> : null}
+      </Suspense>
     </div>
   );
 }

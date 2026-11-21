@@ -9,7 +9,12 @@ import {
 } from '../src/core/automation/entryAutomation';
 import type { SetupAccount } from '../src/setup/api';
 
-function makeAccount(code: string, nameEn: string, accountType: string, taxMapping: Record<string, string> = {}): SetupAccount {
+function makeAccount(
+  code: string,
+  nameEn: string,
+  accountType: string,
+  taxMapping: Record<string, string> = {},
+): SetupAccount {
   return {
     id: `acc-${code}`,
     companyId: 'comp-1',
@@ -59,7 +64,11 @@ describe('Bangladesh accounting automation helpers', () => {
     expect(courier?.taxCategory).toBe('PROCUREMENT_7_5');
     expect(courier?.tdsNature).toBe('TRANSPORT_OR_LOGISTICS');
 
-    const exportSale = suggestCodingFromDescription('B2B Software export development retainer', SAMPLE_ACCOUNTS, 'SALES');
+    const exportSale = suggestCodingFromDescription(
+      'B2B Software export development retainer',
+      SAMPLE_ACCOUNTS,
+      'SALES',
+    );
     expect(exportSale?.accountCode).toBe('4120');
     expect(exportSale?.taxCategory).toBe('EXPORT_ZERO');
   });

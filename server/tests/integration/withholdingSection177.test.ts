@@ -34,15 +34,78 @@ const COMPANY_PROFILE = {
 };
 
 const ACCOUNTS = [
-  { key: 'ap', code: '2110', nameEn: 'Trade accounts payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'AP' },
-  { key: 'inputVat', code: '1140', nameEn: 'VAT current account', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'VAT_CURRENT_ACCOUNT' },
-  { key: 'vdsPayable', code: '2130', nameEn: 'VDS withheld payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'VDS_PAYABLE' },
-  { key: 'tdsPayable', code: '2140', nameEn: 'TDS withheld payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'TDS_PAYABLE' },
-  { key: 'reverseChargePayable', code: '2150', nameEn: 'Reverse-charge VAT payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
-  { key: 'bank', code: '1010', nameEn: 'Bank current account', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
-  { key: 'expense', code: '5200', nameEn: 'Freight and delivery expense', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
-  { key: 'rentExpense', code: '5300', nameEn: 'Office rent expense', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
-  { key: 'serviceExpense', code: '5400', nameEn: 'Professional services expense', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
+  {
+    key: 'ap',
+    code: '2110',
+    nameEn: 'Trade accounts payable',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'AP',
+  },
+  {
+    key: 'inputVat',
+    code: '1140',
+    nameEn: 'VAT current account',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'VAT_CURRENT_ACCOUNT',
+  },
+  {
+    key: 'vdsPayable',
+    code: '2130',
+    nameEn: 'VDS withheld payable',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'VDS_PAYABLE',
+  },
+  {
+    key: 'tdsPayable',
+    code: '2140',
+    nameEn: 'TDS withheld payable',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'TDS_PAYABLE',
+  },
+  {
+    key: 'reverseChargePayable',
+    code: '2150',
+    nameEn: 'Reverse-charge VAT payable',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'bank',
+    code: '1010',
+    nameEn: 'Bank current account',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'BANK_MFS',
+  },
+  {
+    key: 'expense',
+    code: '5200',
+    nameEn: 'Freight and delivery expense',
+    accountType: 'EXPENSE',
+    subCategory: 'OPERATING_EXPENSE',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'rentExpense',
+    code: '5300',
+    nameEn: 'Office rent expense',
+    accountType: 'EXPENSE',
+    subCategory: 'OPERATING_EXPENSE',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'serviceExpense',
+    code: '5400',
+    nameEn: 'Professional services expense',
+    accountType: 'EXPENSE',
+    subCategory: 'OPERATING_EXPENSE',
+    controlSubledger: 'NONE',
+  },
 ] as const;
 
 interface Fixture {
@@ -88,9 +151,21 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
       controller: `controller-${suffix}@example.test`,
       accountant: `accountant-${suffix}@example.test`,
     };
-    const ownerId = await seedUser(database.pool, { email: emails.owner, name: `Owner ${suffix}`, password: TEST_PASSWORD });
-    const controllerId = await seedUser(database.pool, { email: emails.controller, name: `Controller ${suffix}`, password: TEST_PASSWORD });
-    const accountantId = await seedUser(database.pool, { email: emails.accountant, name: `Accountant ${suffix}`, password: TEST_PASSWORD });
+    const ownerId = await seedUser(database.pool, {
+      email: emails.owner,
+      name: `Owner ${suffix}`,
+      password: TEST_PASSWORD,
+    });
+    const controllerId = await seedUser(database.pool, {
+      email: emails.controller,
+      name: `Controller ${suffix}`,
+      password: TEST_PASSWORD,
+    });
+    const accountantId = await seedUser(database.pool, {
+      email: emails.accountant,
+      name: `Accountant ${suffix}`,
+      password: TEST_PASSWORD,
+    });
 
     await seedMembership(database.pool, organisationId, ownerId, 'OWNER');
     const controllerMembership = await seedMembership(database.pool, organisationId, controllerId, 'CONTROLLER');
@@ -441,7 +516,7 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
         certificateNumber: '6.6/2026-27/00888',
         certificateDate: '2026-11-18',
         basePoisha: '2000000', // 20,000 BDT
-        taxPoisha: '300000',   // 3,000 BDT
+        taxPoisha: '300000', // 3,000 BDT
         evidenceReference: 'evidence/customer-mushak66-apex.pdf',
       },
     );
@@ -470,9 +545,7 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
     expect(returnData.lines.length).toBeGreaterThan(0);
 
     // Verify anomaly detection: Missing e-TIN flagged on the line from supplierNoTinId
-    const missingTinLine = returnData.lines.find(
-      (l: { partyId: string }) => l.partyId === fixture.supplierNoTinId,
-    );
+    const missingTinLine = returnData.lines.find((l: { partyId: string }) => l.partyId === fixture.supplierNoTinId);
     expect(missingTinLine).toBeDefined();
     expect(missingTinLine.penaltyApplied).toBe(true);
     expect(missingTinLine.anomalies).toContain('MISSING_ETIN');
@@ -502,7 +575,7 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
       `/api/v1/companies/${fixture.companyId}/reports/withholding/section177/${returnData.id}/export`,
     );
     expect(exportRes.statusCode).toBe(200);
-    expect((exportRes.headers['content-type'] as string)).toContain('spreadsheetml.sheet');
+    expect(exportRes.headers['content-type'] as string).toContain('spreadsheetml.sheet');
     expect((exportRes.rawPayload as Buffer).length).toBeGreaterThan(1000);
   });
 

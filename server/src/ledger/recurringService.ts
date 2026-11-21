@@ -10,10 +10,7 @@ import { postSystemJournalWithinTransaction, type JournalLineInput } from './led
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
 export type RecurringScheduleKind =
-  | 'RECURRING_JOURNAL'
-  | 'PREPAYMENT_AMORTIZATION'
-  | 'ACCRUAL_PROVISION'
-  | 'DEFERRED_REVENUE';
+  'RECURRING_JOURNAL' | 'PREPAYMENT_AMORTIZATION' | 'ACCRUAL_PROVISION' | 'DEFERRED_REVENUE';
 
 export type RecurringFrequency = 'MONTHLY' | 'QUARTERLY' | 'ANNUAL';
 export type RecurringStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
@@ -122,11 +119,7 @@ export function computeAmortizationInstallment(
  * Pure helper: advances an ISO `YYYY-MM-DD` date by 1 month, 1 quarter (3 months), or 1 year,
  * preserving `targetDay` across shorter intermediate months (preventing month-end day drift).
  */
-export function advanceRunDate(
-  isoDate: string,
-  frequency: RecurringFrequency,
-  targetDay?: number,
-): string {
+export function advanceRunDate(isoDate: string, frequency: RecurringFrequency, targetDay?: number): string {
   const [yStr, mStr, dStr] = isoDate.split('-');
   const year = Number(yStr);
   const monthIndex = Number(mStr) - 1;
@@ -178,10 +171,7 @@ function mapTemplateRow(row: RecurringTemplateRow): RecurringTemplateDto {
   const installment = BigInt(row.installment_amount_poisha);
   const completed = row.completed_occurrences;
   const totalOccurrences = row.total_occurrences;
-  const recognized =
-    completed >= totalOccurrences
-      ? totalAmount
-      : installment * BigInt(completed);
+  const recognized = completed >= totalOccurrences ? totalAmount : installment * BigInt(completed);
   const unamortized = totalAmount > recognized ? totalAmount - recognized : 0n;
   const lines: RecurringTemplateLineDto[] = (Array.isArray(row.lines_json) ? row.lines_json : []).map((line) => ({
     accountId: line.accountId,
@@ -455,7 +445,11 @@ export async function executeRecurringTemplate(
     }
     const nextOccurrence = row.completed_occurrences + 1;
     if (nextOccurrence > row.total_occurrences) {
-      throw new AppError(409, 'RECURRING_TEMPLATE_COMPLETED', 'All occurrences of this schedule have already been posted.');
+      throw new AppError(
+        409,
+        'RECURRING_TEMPLATE_COMPLETED',
+        'All occurrences of this schedule have already been posted.',
+      );
     }
 
     if (row.branch_id) {
@@ -474,11 +468,7 @@ export async function executeRecurringTemplate(
     }
 
     const totalAmount = BigInt(row.total_amount_poisha);
-    const installmentPoisha = computeAmortizationInstallment(
-      totalAmount,
-      row.total_occurrences,
-      nextOccurrence,
-    );
+    const installmentPoisha = computeAmortizationInstallment(totalAmount, row.total_occurrences, nextOccurrence);
     const installmentBdt = formatPoishaAsBdt(installmentPoisha);
     const storedLines = Array.isArray(row.lines_json) ? row.lines_json : [];
     if (storedLines.length < 2) {

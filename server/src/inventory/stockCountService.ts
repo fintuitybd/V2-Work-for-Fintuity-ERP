@@ -182,10 +182,7 @@ export function computeStockCountVariance(
   };
 }
 
-export async function listReorderAlerts(
-  database: Queryable,
-  companyId: string,
-): Promise<ReorderAlertDto[]> {
+export async function listReorderAlerts(database: Queryable, companyId: string): Promise<ReorderAlertDto[]> {
   const rows = await database.query<{
     id: string;
     sku: string;
@@ -236,7 +233,11 @@ export async function updateItemReorderLevel(
 ): Promise<{ itemId: string; reorderLevelQty: string }> {
   const parsed = parseQuantity(reorderLevelQtyInput);
   if (parsed === null || parsed < 0n) {
-    throw new AppError(400, 'REORDER_LEVEL_INVALID', 'Reorder level must be a non-negative quantity (up to 4 decimals).');
+    throw new AppError(
+      400,
+      'REORDER_LEVEL_INVALID',
+      'Reorder level must be a non-negative quantity (up to 4 decimals).',
+    );
   }
   const formatted = formatQuantity(parsed);
   const res = await database.query<{ id: string }>(
@@ -252,10 +253,7 @@ export async function updateItemReorderLevel(
   return { itemId, reorderLevelQty: formatted };
 }
 
-export async function listStockCountSessions(
-  database: Queryable,
-  companyId: string,
-): Promise<StockCountSessionDto[]> {
+export async function listStockCountSessions(database: Queryable, companyId: string): Promise<StockCountSessionDto[]> {
   const sessionsRes = await database.query<{
     id: string;
     company_id: string;
@@ -374,7 +372,11 @@ export async function listStockCountSessions(
   }));
 }
 
-async function resolveDefaultVarianceAccount(client: PoolClient, companyId: string, explicitId?: string | null): Promise<string> {
+async function resolveDefaultVarianceAccount(
+  client: PoolClient,
+  companyId: string,
+  explicitId?: string | null,
+): Promise<string> {
   if (explicitId) {
     const res = await client.query<{ id: string }>(
       `SELECT id FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = true`,
@@ -401,11 +403,7 @@ async function resolveDefaultVarianceAccount(client: PoolClient, companyId: stri
   throw new AppError(400, 'VARIANCE_ACCOUNT_REQUIRED', 'Please choose an inventory variance/offset account.');
 }
 
-async function allocateStockCountNumber(
-  client: PoolClient,
-  companyId: string,
-  countDate: string,
-): Promise<string> {
+async function allocateStockCountNumber(client: PoolClient, companyId: string, countDate: string): Promise<string> {
   const yearStr = countDate.slice(0, 4);
   const yearPrefix = `CNT-${yearStr}-`;
   const fyRes = await client.query<{ id: string }>(
@@ -471,7 +469,11 @@ export async function createStockCountSession(
     throw new AppError(400, 'INVALID_DATE', 'Use a valid stock count date in YYYY-MM-DD format.');
   }
   if (!input.idempotencyKey || !input.idempotencyKey.trim() || input.idempotencyKey.length > 200) {
-    throw new AppError(400, 'IDEMPOTENCY_KEY_INVALID', 'A valid Idempotency-Key header (at most 200 characters) is required.');
+    throw new AppError(
+      400,
+      'IDEMPOTENCY_KEY_INVALID',
+      'A valid Idempotency-Key header (at most 200 characters) is required.',
+    );
   }
   const normalizedIdempotencyKey = input.idempotencyKey.trim().slice(0, 200);
   if (!input.lines || input.lines.length === 0) {
@@ -488,7 +490,11 @@ export async function createStockCountSession(
   for (let idx = 0; idx < input.lines.length; idx++) {
     const rawLine = input.lines[idx]!;
     if (seenItems.has(rawLine.itemId)) {
-      throw new AppError(400, 'STOCK_COUNT_DUPLICATE_ITEM', 'Each item may only appear once in a single count session.');
+      throw new AppError(
+        400,
+        'STOCK_COUNT_DUPLICATE_ITEM',
+        'Each item may only appear once in a single count session.',
+      );
     }
     seenItems.add(rawLine.itemId);
     const countedQty = parseQuantity(rawLine.countedQty);
@@ -574,7 +580,11 @@ export async function createStockCountSession(
       );
       const item = itemRes.rows[0];
       if (!item || !item.is_stock_item || item.status !== 'ACTIVE' || !item.inventory_account_id) {
-        throw new AppError(400, 'STOCK_COUNT_ITEM_INVALID', 'All counted items must be active stock items with an inventory account.');
+        throw new AppError(
+          400,
+          'STOCK_COUNT_ITEM_INVALID',
+          'All counted items must be active stock items with an inventory account.',
+        );
       }
       itemsById.set(item.id, {
         ...item,
@@ -630,12 +640,7 @@ export async function createStockCountSession(
       const systemQty = lockedBal.quantity;
       const systemValue = lockedBal.valuePoisha;
 
-      const calc = computeStockCountVariance(
-        systemQty,
-        systemValue,
-        countedQty,
-        fallbackCost,
-      );
+      const calc = computeStockCountVariance(systemQty, systemValue, countedQty, fallbackCost);
 
       let movementId: string | null = null;
       let journalId: string | null = null;

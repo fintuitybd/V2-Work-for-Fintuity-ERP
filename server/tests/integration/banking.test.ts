@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
+import { withTransaction } from '../../src/db/transaction.ts';
+import { reverseJournalWithinTransaction } from '../../src/ledger/ledgerService.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
@@ -90,6 +92,22 @@ const ACCOUNTS = [
     controlSubledger: 'NONE',
   },
   {
+    key: 'pettyCash',
+    code: '1185',
+    nameEn: 'Petty cash float',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'chequesInHand',
+    code: '1186',
+    nameEn: 'Cheques in hand',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'NONE',
+  },
+  {
     key: 'fee',
     code: '5820',
     nameEn: 'Bank and MFS charges',
@@ -175,6 +193,55 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       headers: { ...authHeaders(cookies), ...headers },
       ...(payload === undefined ? {} : { payload }),
     });
+  }
+
+  async function expectJournalAmounts(
+    journalId: string,
+    debitAccountId: string,
+    creditAccountId: string,
+    poisha: string,
+  ) {
+    const result = await database.pool.query<{ account_id: string; debit: string; credit: string }>(
+      `SELECT account_id, debit_poisha::text AS debit, credit_poisha::text AS credit
+         FROM journal_lines
+        WHERE company_id = $1 AND journal_id = $2
+        ORDER BY debit_poisha DESC`,
+      [fixture.companyId, journalId],
+    );
+    expect(result.rows).toEqual([
+      { account_id: debitAccountId, debit: poisha, credit: '0' },
+      { account_id: creditAccountId, debit: '0', credit: poisha },
+    ]);
+  }
+
+  async function reverseBankingJournal(journalId: string, date: string, reason: string) {
+    const blocked = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${journalId}/reverse`,
+      { date, reason },
+    );
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(blocked.json().code).toBe('SUBLEDGER_REVERSAL_RESTRICTED');
+
+    const session = await database.pool.query<{ id: string }>(
+      'SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1',
+      [fixture.ownerId],
+    );
+    await withTransaction(database.pool, (client) =>
+      reverseJournalWithinTransaction(client, {
+        organisationId: fixture.organisationId,
+        companyId: fixture.companyId,
+        actorUserId: fixture.ownerId,
+        sessionId: session.rows[0]!.id,
+        ip: '127.0.0.1',
+        userAgent: null,
+        requestId: randomUUID(),
+        journalId,
+        date,
+        reason,
+      }),
+    );
   }
 
   async function createFixture(): Promise<Fixture> {
@@ -687,6 +754,12 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       [fixture.companyId, approved.json().journalId],
     );
     expect(journal.rows[0]).toMatchObject({ status: 'POSTED', source_module: 'BANK_RECONCILIATION' });
+    await expectJournalAmounts(
+      approved.json().journalId,
+      fixture.accounts.fee!.id,
+      fixture.accounts.bankGl!.id,
+      '5000',
+    );
     const replayApprove = await authedWithHeaders(
       fixture.controllerCookies,
       'POST',
@@ -703,16 +776,11 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     expect(differentUserApprove.statusCode).toBe(409);
     expect(differentUserApprove.json().code).toBe('BANK_GL_REQUEST_ALREADY_POSTED');
 
-    const journalReversal = await authedWithHeaders(
-      fixture.ownerCookies,
-      'POST',
-      `/api/v1/companies/${fixture.companyId}/journals/${approved.json().journalId}/reverse`,
-      {
-        date: '2026-01-25',
-        reason: 'The bank charge was posted to the wrong expense account.',
-      },
+    await reverseBankingJournal(
+      approved.json().journalId,
+      '2026-01-25',
+      'The bank charge was posted to the wrong expense account.',
     );
-    expect(journalReversal.statusCode, journalReversal.body).toBe(200);
     const afterReversal = await authedWithHeaders(
       fixture.ownerCookies,
       'GET',
@@ -750,6 +818,12 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     );
     expect(first.statusCode, first.body).toBe(201);
     expect(first.json().posting.amountBdt).toBe('15.00');
+    await expectJournalAmounts(
+      first.json().posting.journalId,
+      fixture.accounts.fee!.id,
+      fixture.accounts.bankMfs!.id,
+      '1500',
+    );
     const replay = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
@@ -770,16 +844,11 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     expect(second.statusCode).toBe(409);
     expect(second.json().code).toBe('BANK_FEE_ALREADY_POSTED');
 
-    const feeReversal = await authedWithHeaders(
-      fixture.ownerCookies,
-      'POST',
-      `/api/v1/companies/${fixture.companyId}/journals/${first.json().posting.journalId}/reverse`,
-      {
-        date: '2026-01-24',
-        reason: 'The fee was duplicated by the provider and the journal was reversed.',
-      },
+    await reverseBankingJournal(
+      first.json().posting.journalId,
+      '2026-01-24',
+      'The fee was duplicated by the provider and the journal was reversed.',
     );
-    expect(feeReversal.statusCode, feeReversal.body).toBe(200);
     const reversedFee = await authedWithHeaders(
       fixture.ownerCookies,
       'GET',
@@ -851,6 +920,12 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     );
     expect(override.statusCode, override.body).toBe(201);
     expect(override.json().posting.amountBdt).toBe('9.00');
+    await expectJournalAmounts(
+      override.json().posting.journalId,
+      fixture.accounts.fee!.id,
+      fixture.accounts.bankMain!.id,
+      '900',
+    );
     expect(override.json().posting.evidenceReference).toBe('provider-email-2026-01-24');
     const overrideAgain = await authedWithHeaders(
       fixture.ownerCookies,
@@ -1000,6 +1075,12 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     expect(created.statusCode, created.body).toBe(201);
     expect(created.json().transfer.status).toBe('POSTED');
     expect(created.json().transfer.journalNumber).toMatch(/^JE-\d{4}-\d{2}-\d+$/);
+    await expectJournalAmounts(
+      created.json().transfer.journalId,
+      fixture.accounts.bankTransferTarget!.id,
+      fixture.accounts.bankMain!.id,
+      '25000',
+    );
     const replay = await authedWithHeaders(
       fixture.ownerCookies,
       'POST',
@@ -1035,6 +1116,94 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       { date: '2026-01-27', reason: 'Duplicate reversal attempt.' },
     );
     expect(secondReverse.statusCode).toBe(409);
+  });
+
+  it('posts exact poisha for funding, disbursing and replenishing a petty cash fund', async () => {
+    const base = `/api/v1/companies/${fixture.companyId}/petty-cash/funds`;
+    const pettyCash = fixture.accounts.pettyCash!.id;
+    const bank = fixture.accounts.bankMain!.id;
+    const expense = fixture.accounts.expense!.id;
+    const bankAccountId = fixture.bankAccounts.main!.id;
+    const created = await authed(app, fixture.ownerCookies, 'POST', base, {
+      nameEn: 'Office imprest',
+      glAccountId: pettyCash,
+      imprestLimit: '500.00',
+      maxVoucherLimit: '200.00',
+      fundingBankAccountId: bankAccountId,
+      fundingDate: '2026-02-01',
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const fundId = created.json().fund.id as string;
+    const funding = await database.pool.query<{ id: string }>(
+      "SELECT id FROM journals WHERE company_id = $1 AND source_doc_id = $2 AND source_module = 'PETTY_CASH'",
+      [fixture.companyId, fundId],
+    );
+    expect(funding.rows).toHaveLength(1);
+    await expectJournalAmounts(funding.rows[0]!.id, pettyCash, bank, '50000');
+
+    const voucher = await authed(app, fixture.ownerCookies, 'POST', `${base}/${fundId}/vouchers`, {
+      voucherDate: '2026-02-02',
+      expenseAccountId: expense,
+      payeeName: 'Office supply vendor',
+      descriptionEn: 'Office supply reimbursement',
+      amount: '75.42',
+    });
+    expect(voucher.statusCode, voucher.body).toBe(201);
+    await expectJournalAmounts(voucher.json().voucher.journalId, expense, pettyCash, '7542');
+
+    const replenish = await authed(app, fixture.ownerCookies, 'POST', `${base}/${fundId}/replenish`, {
+      bankAccountId,
+      replenishmentDate: '2026-02-03',
+      amount: '75.42',
+    });
+    expect(replenish.statusCode, replenish.body).toBe(201);
+    await expectJournalAmounts(replenish.json().journalId, pettyCash, bank, '7542');
+  });
+
+  it('posts and reverses a post-dated cheque at the same exact poisha value', async () => {
+    const customer = await database.pool.query<{ id: string }>(
+      `INSERT INTO parties (company_id, code, name_en, type, status)
+       VALUES ($1, 'CHEQUE-CUST', 'Cheque customer', 'CUSTOMER', 'ACTIVE')
+       RETURNING id`,
+      [fixture.companyId],
+    );
+    const ar = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${fixture.companyId}/accounts`, {
+      code: '1285',
+      nameEn: 'Receivables for cheque tests',
+      accountType: 'ASSET',
+      subCategory: 'CURRENT_ASSET',
+      ifrsCategory: 'NA_BALANCE_SHEET',
+      controlSubledger: 'AR',
+      taxMapping: {},
+      isActive: true,
+    });
+    expect(ar.statusCode, ar.body).toBe(201);
+    const arId = ar.json().account.id as string;
+    const clearingId = fixture.accounts.chequesInHand!.id;
+    const base = `/api/v1/companies/${fixture.companyId}/pdc-cheques`;
+    const registration = await authed(app, fixture.ownerCookies, 'POST', base, {
+      direction: 'INBOUND',
+      chequeNumber: 'TEST-PDC-001',
+      chequeDate: '2026-02-12',
+      issueOrReceiptDate: '2026-02-05',
+      bankAccountId: fixture.bankAccounts.main!.id,
+      clearingAccountId: clearingId,
+      partyId: customer.rows[0]!.id,
+      amount: '125.43',
+      drawerBankName: 'Test Bank',
+    });
+    expect(registration.statusCode, registration.body).toBe(201);
+    const { cheque } = registration.json();
+    expect(cheque.status).toBe('IN_HAND');
+    await expectJournalAmounts(cheque.initialJournalId, clearingId, arId, '12543');
+
+    const bounced = await authed(app, fixture.ownerCookies, 'POST', `${base}/${cheque.id}/bounce`, {
+      bounceDate: '2026-02-12',
+      reason: 'Bank returned the cheque unpaid.',
+    });
+    expect(bounced.statusCode, bounced.body).toBe(200);
+    expect(bounced.json().cheque.status).toBe('BOUNCED');
+    await expectJournalAmounts(bounced.json().cheque.bounceReversalJournalId, arId, clearingId, '12543');
   });
 
   it('enforces permissions, tenant isolation and reference-safe bank account deactivation', async () => {

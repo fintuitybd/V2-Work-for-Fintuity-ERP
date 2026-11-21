@@ -86,7 +86,9 @@ const TDS_LABELS: Record<string, [string, string]> = {
 };
 
 export function parsePercentToBps(raw: string | number): number {
-  const text = String(raw).replace(/[%\s,]/g, '').trim();
+  const text = String(raw)
+    .replace(/[%\s,]/g, '')
+    .trim();
   if (!/^-?\d+(?:\.\d{1,4})?$/.test(text)) {
     throw new AppError(400, 'TAX_RATE_INVALID', `Invalid tax rate percentage: "${raw}".`);
   }
@@ -219,8 +221,7 @@ export async function getCompanyTaxRates(database: Queryable, companyId: string)
     packTitle: stored?.packTitle ?? PURCHASE_TAX_PACK.titleEn,
     source: stored?.source ?? 'BUILTIN_PACK',
     feedStatus: stored?.feedStatus ?? 'VERIFIED_STATUTORY_BUNDLE',
-    sourceReference:
-      stored?.sourceReference ?? 'VAT & SD Act 2012, Ordinance No. 38 of 2026 & ITA 2023 ss. 89–109',
+    sourceReference: stored?.sourceReference ?? 'VAT & SD Act 2012, Ordinance No. 38 of 2026 & ITA 2023 ss. 89–109',
     syncedAt: stored?.syncedAt ?? null,
     effectiveFrom: stored?.effectiveFrom ?? PURCHASE_TAX_PACK.effectiveFrom,
     noTinUpscaleBps: PURCHASE_TAX_PACK.tdsNoTinUpscaleBps,
@@ -274,8 +275,9 @@ function resolveRequiredTaxAccounts(rows: readonly AccountCandidateRow[]) {
         /output\s*vat/i.test(a.name_en),
     );
   const inputVatAcc =
-    rows.find((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT' && a.code === '1140') ??
-    rows.find((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT');
+    rows.find(
+      (a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT' && a.code === '1140',
+    ) ?? rows.find((a) => a.account_type === 'ASSET' && a.control_subledger === 'VAT_CURRENT_ACCOUNT');
   const vdsAcc =
     rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'VDS_PAYABLE' && a.code === '2130') ??
     rows.find((a) => a.account_type === 'LIABILITY' && a.control_subledger === 'VDS_PAYABLE');
@@ -494,7 +496,11 @@ function validateRateEntryMap(
   label: string,
 ): RateEntryMap {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
-    throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', `${label} must be a JSON object mapping category codes to rate objects.`);
+    throw new AppError(
+      400,
+      'TAX_FEED_SCHEMA_INVALID',
+      `${label} must be a JSON object mapping category codes to rate objects.`,
+    );
   }
   const entries = Object.entries(rawMap as Record<string, unknown>);
   if (entries.length === 0) {
@@ -575,7 +581,11 @@ export function validateRemoteTaxRateFeed(
       json.sourceReference.trim().length === 0 ||
       json.sourceReference.trim().length > 500)
   ) {
-    throw new AppError(400, 'TAX_FEED_SCHEMA_INVALID', 'Remote tax rate feed sourceReference must be a 1–500 char string.');
+    throw new AppError(
+      400,
+      'TAX_FEED_SCHEMA_INVALID',
+      'Remote tax rate feed sourceReference must be a 1–500 char string.',
+    );
   }
 
   return {
@@ -764,7 +774,10 @@ export interface CustomTaxRateRowInput {
 
 /** Parses CSV/TSV tax rate schedule text (`kind,code,rate_percent,citation,status`). */
 export function parseTaxRatesCsv(content: string): CustomTaxRateRowInput[] {
-  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalized = content
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
   const nonEmptyFirstLine = normalized.split('\n').find((line) => line.trim().length > 0) ?? '';
   if (!nonEmptyFirstLine) {
     throw new AppError(400, 'TAX_IMPORT_EMPTY', 'Include a header row and at least one tax rate row.');
@@ -838,7 +851,12 @@ export function parseTaxRatesCsv(content: string): CustomTaxRateRowInput[] {
     throw new AppError(400, 'TAX_IMPORT_EMPTY', 'Include a header row and at least one tax rate row.');
   }
 
-  const headers = rows[0]!.map((h) => h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+  const headers = rows[0]!.map((h) =>
+    h
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, ''),
+  );
   const colIdx = (aliases: string[]) => headers.findIndex((h) => aliases.includes(h));
 
   const kindIdx = colIdx(['kind', 'tax_type', 'type']);

@@ -1,4 +1,5 @@
 <!-- impeccable:product-schema 1 -->
+
 # Fintuity ERP (Bangladesh)
 
 Bilingual Bangladesh accounting, VAT (Mushak), withholding tax (TDS/VDS), payroll, treasury, and statutory financial reporting ERP built on an integer poisha double-entry general ledger.

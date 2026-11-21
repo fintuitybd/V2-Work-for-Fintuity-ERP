@@ -73,7 +73,14 @@ export function resolveNoteRef(accountCode?: string | null, _accountType?: strin
   if (code === '1140') return 'Note 8';
   if (code === '1145' || code === '1125') return 'Note 9';
   if (code === '1150') return 'Note 10';
-  if (code.startsWith('111') || code.startsWith('112') || code.startsWith('113') || code.startsWith('101') || code.startsWith('102')) return 'Note 11';
+  if (
+    code.startsWith('111') ||
+    code.startsWith('112') ||
+    code.startsWith('113') ||
+    code.startsWith('101') ||
+    code.startsWith('102')
+  )
+    return 'Note 11';
   if (code.startsWith('311') || code.startsWith('310')) return 'Note 12';
   if (code.startsWith('321') || code.startsWith('320')) return 'Note 13';
   if (code.startsWith('331') || code.startsWith('330')) return 'Note 14';
@@ -1367,7 +1374,10 @@ function equityRows(
       shareCapitalPoisha: '0',
       retainedEarningsPoisha: '0',
       reservesPoisha: currentRow
-        ? normalAmount(currentRow.accountType, periodAmountExcludingClosing(currentRow, currentClosingEffects)).toString()
+        ? normalAmount(
+            currentRow.accountType,
+            periodAmountExcludingClosing(currentRow, currentClosingEffects),
+          ).toString()
         : '0',
       totalPoisha: currentRow ? normalAmount(currentRow.accountType, closingAmount(currentRow)).toString() : '0',
       comparativeTotalPoisha: comp ? normalAmount(comp.accountType, closingAmount(comp)).toString() : '0',
@@ -1395,22 +1405,8 @@ export async function getChangesInEquityReport(
   const from = resolved.from!;
   const to = resolved.to!;
   const [current, currentClosingEffects] = await Promise.all([
-    loadAccountBalances(
-      database,
-      companyId,
-      from,
-      to,
-      resolved.scope.branchId,
-      resolved.scope.branchScope,
-    ),
-    loadClosingJournalPeriodEffect(
-      database,
-      companyId,
-      from,
-      to,
-      resolved.scope.branchId,
-      resolved.scope.branchScope,
-    ),
+    loadAccountBalances(database, companyId, from, to, resolved.scope.branchId, resolved.scope.branchScope),
+    loadClosingJournalPeriodEffect(database, companyId, from, to, resolved.scope.branchId, resolved.scope.branchScope),
   ]);
   const [comparative, comparativeClosingEffects] =
     resolved.comparativeFrom && resolved.comparativeTo

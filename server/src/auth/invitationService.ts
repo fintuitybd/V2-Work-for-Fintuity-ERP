@@ -552,10 +552,10 @@ export async function acceptInvitation(
       }
       membershipId = membership.id;
       if (membership.status === 'REMOVED') {
-        await client.query(
-          `DELETE FROM company_memberships WHERE organisation_id = $1 AND membership_id = $2`,
-          [invitation.organisation_id, membershipId],
-        );
+        await client.query(`DELETE FROM company_memberships WHERE organisation_id = $1 AND membership_id = $2`, [
+          invitation.organisation_id,
+          membershipId,
+        ]);
       }
       await client.query(`UPDATE memberships SET role = $2, status = 'ACTIVE' WHERE id = $1`, [
         membershipId,
