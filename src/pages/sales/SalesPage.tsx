@@ -8,11 +8,11 @@ import {
   Clock3,
   FilePenLine,
   FilePlus2,
-  FileSpreadsheet,
   FileText,
   Receipt,
   ReceiptText,
   ScrollText,
+  Search,
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
@@ -21,12 +21,20 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
 import { setupApi } from '../../setup/api';
 import { masterApi } from '../../masters/api';
-import { salesApi, type SalesDocument, type SalesDocumentSummary, type SalesDocumentType, type SalesReceiptSummary, type SalesTaxPolicy } from '../../sales/api';
+import {
+  salesApi,
+  type SalesDocument,
+  type SalesDocumentSummary,
+  type SalesDocumentType,
+  type SalesReceiptSummary,
+  type SalesTaxPolicy,
+} from '../../sales/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
+import { MasterDetailSplitLayout } from '../../components/ui/ConnectedDocumentHeader';
 import { formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import type { SalesRefs } from './salesRefs';
-import { capsTrackingClass, todayIso } from './salesUi';
+import { SALES_INPUT, StatusChip, capsTrackingClass, formatDate, todayIso } from './salesUi';
 import { DocumentListPanel } from './DocumentListPanel';
 import { DocumentDetailPanel } from './DocumentDetailPanel';
 import { InvoiceFormPanel } from './InvoiceFormPanel';
@@ -35,41 +43,85 @@ import { AgeingPanel } from './AgeingPanel';
 import { VatRegisterPanel } from './VatRegisterPanel';
 import { TaxPolicyPanel } from './TaxPolicyPanel';
 
-type TabKey = 'QUOTATIONS' | 'INVOICES' | 'NEW' | 'CREDIT_NOTES' | 'RECEIPTS' | 'AGEING' | 'VAT' | 'TAX';
+type TabKey = 'DOCUMENTS' | 'RECEIPTS' | 'AGEING' | 'VAT' | 'TAX';
+type DocFilterKey = 'ALL' | 'SALES_INVOICE' | 'SALES_QUOTATION' | 'CREDIT_NOTE';
 
-const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; permission?: 'VIEW_REPORTS' | 'MANAGE_COMPANY_SETTINGS' }> = [
-  { key: 'QUOTATIONS', en: 'Quotations & Proforma', bn: 'কোটেশন ও প্রোফর্মা', icon: FileSpreadsheet },
-  { key: 'INVOICES', en: 'Invoices & AR', bn: 'চালান ও এআর', icon: FileText },
-  { key: 'NEW', en: 'New invoice', bn: 'নতুন চালান', icon: FilePlus2 },
-  { key: 'CREDIT_NOTES', en: 'Credit notes', bn: 'ক্রেডিট নোট', icon: ScrollText },
+const TABS: Array<{
+  key: TabKey;
+  en: string;
+  bn: string;
+  icon: typeof FileText;
+  permission?: 'VIEW_REPORTS' | 'MANAGE_COMPANY_SETTINGS';
+}> = [
+  { key: 'DOCUMENTS', en: 'Documents & Pipeline', bn: 'ডকুমেন্ট ও পাইপলাইন', icon: FileText },
   { key: 'RECEIPTS', en: 'Receipts & Advances', bn: 'রিসিট ও অগ্রিম', icon: Receipt },
   { key: 'AGEING', en: 'Ageing & statement', bn: 'এজিং ও বিবরণী', icon: CalendarClock, permission: 'VIEW_REPORTS' },
   { key: 'VAT', en: 'VAT register', bn: 'ভ্যাট রেজিস্টার', icon: TrendingUp, permission: 'VIEW_REPORTS' },
   { key: 'TAX', en: 'Tax policy', bn: 'কর নীতি', icon: ShieldCheck },
 ];
 
-const EMPTY_REFS: SalesRefs = { parties: [], items: [], branches: [], warehouses: [], accounts: [], bankAccounts: [] };
-const TAB_KEYS: readonly TabKey[] = ['QUOTATIONS', 'INVOICES', 'NEW', 'CREDIT_NOTES', 'RECEIPTS', 'AGEING', 'VAT', 'TAX'];
+const DOC_FILTERS: Array<{ key: DocFilterKey; en: string; bn: string }> = [
+  { key: 'ALL', en: 'All', bn: 'সব' },
+  { key: 'SALES_INVOICE', en: 'Invoices', bn: 'চালান' },
+  { key: 'SALES_QUOTATION', en: 'Quotes', bn: 'কোটেশন' },
+  { key: 'CREDIT_NOTE', en: 'Credit', bn: 'ক্রেডিট' },
+];
 
-function tabFromQuery(value: string | null): TabKey | null {
-  return value && (TAB_KEYS as readonly string[]).includes(value) ? (value as TabKey) : null;
+const EMPTY_REFS: SalesRefs = { parties: [], items: [], branches: [], warehouses: [], accounts: [], bankAccounts: [] };
+const DIRECT_TABS: readonly TabKey[] = ['DOCUMENTS', 'RECEIPTS', 'AGEING', 'VAT', 'TAX'];
+
+function docFilterForType(docType: SalesDocumentType): DocFilterKey {
+  if (docType === 'CREDIT_NOTE') return 'CREDIT_NOTE';
+  if (docType === 'SALES_QUOTATION' || docType === 'PROFORMA_INVOICE') return 'SALES_QUOTATION';
+  return 'SALES_INVOICE';
+}
+
+function resolveTabFromQuery(rawTab: string | null, rawNew: string | null): TabKey {
+  if (rawTab && (DIRECT_TABS as readonly string[]).includes(rawTab)) return rawTab as TabKey;
+  if (rawTab === 'INVOICES' || rawTab === 'QUOTATIONS' || rawTab === 'CREDIT_NOTES' || rawTab === 'NEW') {
+    return 'DOCUMENTS';
+  }
+  if (rawNew === '1' || rawNew === 'credit') return 'DOCUMENTS';
+  return 'DOCUMENTS';
+}
+
+function resolveDocFilterFromQuery(rawTab: string | null, rawNew: string | null): DocFilterKey {
+  if (rawTab === 'QUOTATIONS') return 'SALES_QUOTATION';
+  if (rawTab === 'CREDIT_NOTES' || rawNew === 'credit') return 'CREDIT_NOTE';
+  if (rawTab === 'INVOICES') return 'SALES_INVOICE';
+  return 'ALL';
+}
+
+function resolveFormModeFromQuery(
+  rawTab: string | null,
+  rawNew: string | null,
+): { docType: SalesDocumentType; editing: SalesDocument | null } | null {
+  if (rawNew === 'credit') return { docType: 'CREDIT_NOTE', editing: null };
+  if (rawNew === '1' || rawTab === 'NEW') return { docType: 'SALES_INVOICE', editing: null };
+  return null;
 }
 
 export default function SalesPage() {
-  const { locale, experienceMode } = usePreferences();
+  const { locale } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = tabFromQuery(searchParams.get('tab')) ?? (searchParams.get('new') === '1' ? 'NEW' : 'INVOICES');
-  const [tab, setTab] = useState<TabKey>(initialTab);
+
+  const [tab, setTab] = useState<TabKey>(() =>
+    resolveTabFromQuery(searchParams.get('tab'), searchParams.get('new')),
+  );
+  const [docFilter, setDocFilter] = useState<DocFilterKey>(() =>
+    resolveDocFilterFromQuery(searchParams.get('tab'), searchParams.get('new')),
+  );
+  const [docSearch, setDocSearch] = useState('');
+  const [formMode, setFormMode] = useState<{ docType: SalesDocumentType; editing: SalesDocument | null } | null>(() =>
+    resolveFormModeFromQuery(searchParams.get('tab'), searchParams.get('new')),
+  );
   const [refs, setRefs] = useState<SalesRefs>(EMPTY_REFS);
   const [policy, setPolicy] = useState<SalesTaxPolicy | null>(null);
   const [selectedDocument, setSelectedDocument] = useState<SalesDocument | null>(null);
-  const [editingDocument, setEditingDocument] = useState<SalesDocument | null>(null);
-  const [newDocType, setNewDocType] = useState<SalesDocumentType>('SALES_INVOICE');
-  const [creditFormOpen, setCreditFormOpen] = useState(false);
   const [receiptSeed, setReceiptSeed] = useState<{ partyId: string; invoiceId: string; key: number } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -100,7 +152,6 @@ export default function SalesPage() {
       (d) => d.docType === 'SALES_QUOTATION' || d.docType === 'PROFORMA_INVOICE',
     );
     const invoices = pipelineDocs.filter((d) => d.docType === 'SALES_INVOICE' && d.status !== 'REVERSED');
-    const credits = pipelineDocs.filter((d) => d.docType === 'CREDIT_NOTE' && d.status !== 'REVERSED');
     const activeReceipts = pipelineReceipts.filter((r) => r.status === 'POSTED');
 
     const openInvoices = invoices.filter((d) => toBigIntSafe(d.outstandingPoisha) > 0n);
@@ -118,7 +169,8 @@ export default function SalesPage() {
       summaryMetrics: [
         {
           id: 'outstanding',
-          targetTab: 'INVOICES' as TabKey,
+          targetTab: 'DOCUMENTS' as TabKey,
+          targetFilter: 'SALES_INVOICE' as DocFilterKey,
           label: L('Outstanding receivables', 'বকেয়া প্রাপ্য'),
           value: formatPoishaBdt(outstandingPoisha, locale),
           note: `${openInvoices.length} ${L('open invoices', 'খোলা চালান')}`,
@@ -128,6 +180,7 @@ export default function SalesPage() {
         {
           id: 'overdue',
           targetTab: 'AGEING' as TabKey,
+          targetFilter: null,
           label: L('Overdue balance', 'মেয়াদোত্তীর্ণ বকেয়া'),
           value: formatPoishaBdt(overduePoisha, locale),
           note:
@@ -140,6 +193,7 @@ export default function SalesPage() {
         {
           id: 'collected',
           targetTab: 'RECEIPTS' as TabKey,
+          targetFilter: null,
           label: L('Receipts collected', 'আদায় ও রিসিট'),
           value: formatPoishaBdt(collectedPoisha, locale),
           note: `${activeReceipts.length} ${L('posted receipts', 'পোস্টকৃত রিসিট')}`,
@@ -148,7 +202,8 @@ export default function SalesPage() {
         },
         {
           id: 'drafts',
-          targetTab: 'QUOTATIONS' as TabKey,
+          targetTab: 'DOCUMENTS' as TabKey,
+          targetFilter: 'SALES_QUOTATION' as DocFilterKey,
           label: L('Drafts & quotations', 'খসড়া ও কোটেশন'),
           value: formatPoishaBdt(draftQuotePoisha, locale),
           note: `${draftInvoices.length} ${L('drafts', 'খসড়া')} · ${quotations.length} ${L('quotes', 'কোটেশন')}`,
@@ -157,25 +212,54 @@ export default function SalesPage() {
         },
       ],
       tabCounts: {
-        QUOTATIONS: quotations.length,
-        INVOICES: invoices.length,
-        CREDIT_NOTES: credits.length,
+        DOCUMENTS: pipelineDocs.length,
         RECEIPTS: activeReceipts.length,
       } as Partial<Record<TabKey, number>>,
     };
   }, [L, locale, pipelineDocs, pipelineReceipts]);
 
-  // Deep links: the palette and dashboard use `?document=...` and `?tab=...`. The tab is derived
-  // from the URL only on arrival/query change; manual tab clicks stay in-page and clear stale params.
-  const requestedTab = tabFromQuery(searchParams.get('tab'));
+  const filteredRailDocs = useMemo(() => {
+    const q = docSearch.trim().toLowerCase();
+    return pipelineDocs.filter((doc) => {
+      if (docFilter === 'SALES_INVOICE' && doc.docType !== 'SALES_INVOICE') return false;
+      if (
+        docFilter === 'SALES_QUOTATION' &&
+        doc.docType !== 'SALES_QUOTATION' &&
+        doc.docType !== 'PROFORMA_INVOICE'
+      ) {
+        return false;
+      }
+      if (docFilter === 'CREDIT_NOTE' && doc.docType !== 'CREDIT_NOTE') return false;
+      if (!q) return true;
+      return (
+        (doc.documentNo ?? '').toLowerCase().includes(q) ||
+        (doc.statutorySerial ?? '').toLowerCase().includes(q) ||
+        doc.partyNameEn.toLowerCase().includes(q) ||
+        doc.partyCode.toLowerCase().includes(q)
+      );
+    });
+  }, [docFilter, docSearch, pipelineDocs]);
+
+  const requestedTab = searchParams.get('tab');
+  const requestedNew = searchParams.get('new');
   const requestedDocument = searchParams.get('document');
+
   useEffect(() => {
-    if (!requestedTab) return;
-    setTab(requestedTab);
-    setSelectedDocument(null);
-    setEditingDocument(null);
-    setCreditFormOpen(false);
-  }, [requestedTab]);
+    if (!requestedTab && !requestedNew) return;
+    setTab(resolveTabFromQuery(requestedTab, requestedNew));
+    const nextFilter = resolveDocFilterFromQuery(requestedTab, requestedNew);
+    if (requestedTab === 'INVOICES' || requestedTab === 'QUOTATIONS' || requestedTab === 'CREDIT_NOTES' || requestedNew === 'credit') {
+      setDocFilter(nextFilter);
+    }
+    const nextForm = resolveFormModeFromQuery(requestedTab, requestedNew);
+    if (nextForm) {
+      setFormMode(nextForm);
+      setSelectedDocument(null);
+    } else if (requestedTab && !requestedDocument) {
+      setFormMode(null);
+      setSelectedDocument(null);
+    }
+  }, [requestedDocument, requestedNew, requestedTab]);
 
   useEffect(() => {
     if (!companyId || !requestedDocument) return undefined;
@@ -186,7 +270,9 @@ export default function SalesPage() {
       .then((response) => {
         if (cancelled) return;
         setSelectedDocument(response.document);
-        setTab(response.document.docType === 'CREDIT_NOTE' ? 'CREDIT_NOTES' : 'INVOICES');
+        setFormMode(null);
+        setTab('DOCUMENTS');
+        setDocFilter(docFilterForType(response.document.docType));
       })
       .catch((caught) => {
         if (!cancelled) setError(apiErrorMessage(caught));
@@ -195,13 +281,6 @@ export default function SalesPage() {
       cancelled = true;
     };
   }, [companyId, requestedDocument]);
-
-  useEffect(() => {
-    if (searchParams.get('new') !== 'credit') return;
-    setTab('CREDIT_NOTES');
-    setCreditFormOpen(true);
-    setSelectedDocument(null);
-  }, [searchParams]);
 
   const canCreateDraft = auth.hasCompanyPermission('CREATE_COMMERCIAL_DRAFT');
   const canPost = auth.hasCompanyPermission('POST_TO_GL');
@@ -260,21 +339,21 @@ export default function SalesPage() {
 
   const openDocument = (documentId: string) => {
     setError(null);
+    setFormMode(null);
     setSearchParams({ document: documentId });
   };
 
-
-  const selectTab = (key: TabKey) => {
+  const selectTab = (key: TabKey, nextFilter?: DocFilterKey | null) => {
     setTab(key);
+    if (nextFilter) setDocFilter(nextFilter);
     setSelectedDocument(null);
-    setEditingDocument(null);
-    setCreditFormOpen(false);
+    setFormMode(null);
     setSearchParams({ tab: key });
   };
 
   const onDocumentChanged = (document: SalesDocument) => {
     setSelectedDocument(document);
-    setEditingDocument(null);
+    setFormMode(null);
     setRefreshKey((value) => value + 1);
     void salesApi
       .taxPolicy(companyId)
@@ -282,18 +361,11 @@ export default function SalesPage() {
       .catch(() => undefined);
   };
 
-  const openNewInvoice = (docType: SalesDocumentType = 'SALES_INVOICE') => {
-    setEditingDocument(null);
-    setNewDocType(docType);
-    selectTab('NEW');
-  };
-
-  const openNewCredit = () => {
-    setEditingDocument(null);
-    setCreditFormOpen(true);
+  const openNewDocument = (docType: SalesDocumentType = 'SALES_INVOICE') => {
     setSelectedDocument(null);
-    setTab('CREDIT_NOTES');
-    setSearchParams({ tab: 'CREDIT_NOTES', new: 'credit' });
+    setTab('DOCUMENTS');
+    setFormMode({ docType, editing: null });
+    setSearchParams({ tab: 'DOCUMENTS' });
   };
 
   const closeDocument = () => {
@@ -306,11 +378,20 @@ export default function SalesPage() {
   const onRecordReceipt = (document: SalesDocument) => {
     setReceiptSeed({ partyId: document.partyId, invoiceId: document.id, key: Date.now() });
     setSelectedDocument(null);
+    setFormMode(null);
     selectTab('RECEIPTS');
   };
 
   if (!company) {
-    return <Notice message={L('Select an active company to use sales and receivables.', 'বিক্রয় ও প্রাপ্য ব্যবহার করতে একটি সক্রিয় কোম্পানি নির্বাচন করুন।')} tone="warning" />;
+    return (
+      <Notice
+        message={L(
+          'Select an active company to use sales and receivables.',
+          'বিক্রয় ও প্রাপ্য ব্যবহার করতে একটি সক্রিয় কোম্পানি নির্বাচন করুন।',
+        )}
+        tone="warning"
+      />
+    );
   }
 
   const visibleTabs = TABS.filter((entry) => {
@@ -318,6 +399,13 @@ export default function SalesPage() {
     if (entry.permission === 'MANAGE_COMPANY_SETTINGS' && !canManageSettings) return false;
     return true;
   });
+
+  const quickNewDocType: SalesDocumentType =
+    docFilter === 'CREDIT_NOTE'
+      ? 'CREDIT_NOTE'
+      : docFilter === 'SALES_QUOTATION'
+        ? 'SALES_QUOTATION'
+        : 'SALES_INVOICE';
 
   return (
     <div className="space-y-4">
@@ -331,8 +419,14 @@ export default function SalesPage() {
         meta={
           <>
             <span className="ql-badge ql-badge-brand">{company.legalName}</span>
-            <span className="ql-badge ql-badge-neutral">{L('Currency', 'মুদ্রা')}: BDT · {L('poisha precision', 'পয়সা নির্ভুলতা')}</span>
-            {canPost ? <span className="ql-badge ql-badge-success">{L('Posting enabled', 'পোস্টিং সক্রিয়')}</span> : <span className="ql-badge ql-badge-warning">{L('Read-only', 'শুধু পাঠযোগ্য')}</span>}
+            <span className="ql-badge ql-badge-neutral">
+              {L('Currency', 'মুদ্রা')}: BDT · {L('poisha precision', 'পয়সা নির্ভুলতা')}
+            </span>
+            {canPost ? (
+              <span className="ql-badge ql-badge-success">{L('Posting enabled', 'পোস্টিং সক্রিয়')}</span>
+            ) : (
+              <span className="ql-badge ql-badge-warning">{L('Read-only', 'শুধু পাঠযোগ্য')}</span>
+            )}
             {policy?.canPost ? (
               <span className="ql-badge ql-badge-neutral ql-num">
                 {L('Rule pack', 'রুল প্যাক')} {policy.pack.version}
@@ -343,10 +437,18 @@ export default function SalesPage() {
         actions={
           canCreateDraft ? (
             <>
-              <button type="button" className="ql-btn ql-btn-secondary" onClick={openNewCredit}>
+              <button
+                type="button"
+                className="ql-btn ql-btn-secondary"
+                onClick={() => openNewDocument('CREDIT_NOTE')}
+              >
                 <ScrollText size={16} aria-hidden="true" /> {L('Credit note', 'ক্রেডিট নোট')}
               </button>
-              <button type="button" className="ql-btn ql-btn-primary" onClick={() => openNewInvoice('SALES_INVOICE')}>
+              <button
+                type="button"
+                className="ql-btn ql-btn-primary"
+                onClick={() => openNewDocument('SALES_INVOICE')}
+              >
                 <FilePlus2 size={16} aria-hidden="true" /> {L('New invoice', 'নতুন চালান')}
               </button>
             </>
@@ -360,13 +462,15 @@ export default function SalesPage() {
       >
         {summaryMetrics.map((metric) => {
           const Icon = metric.icon;
-          const resolvedTab = metric.targetTab === 'AGEING' && !canViewReports ? 'INVOICES' : metric.targetTab;
-          const active = tab === resolvedTab;
+          const resolvedTab = metric.targetTab === 'AGEING' && !canViewReports ? 'DOCUMENTS' : metric.targetTab;
+          const active =
+            tab === resolvedTab &&
+            (metric.targetFilter === null || docFilter === metric.targetFilter);
           return (
             <button
               key={metric.id}
               type="button"
-              onClick={() => selectTab(resolvedTab)}
+              onClick={() => selectTab(resolvedTab, metric.targetFilter)}
               aria-pressed={active}
               className={`ql-apple-card group flex flex-col justify-between p-4 text-left ${
                 active ? 'border-ql-accent/55 ring-1 ring-ql-accent/25' : ''
@@ -400,11 +504,22 @@ export default function SalesPage() {
       </section>
 
       {policy && !policy.canPost ? (
-        <div role="alert" className="flex items-start gap-2 rounded-ql border border-ql-warning/35 bg-ql-warning-soft px-3.5 py-2.5 text-[13px] text-ql-ink">
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-ql border border-ql-warning/35 bg-ql-warning-soft px-3.5 py-2.5 text-[13px] text-ql-ink"
+        >
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-ql-warning" aria-hidden="true" />
           <div>
-            <p className="font-semibold">{L('Sales posting is blocked pending tax-policy approval', 'কর-নীতি অনুমোদনের আগে বিক্রয় পোস্টিং বন্ধ')}</p>
-            <p className="mt-0.5 text-[12px] leading-relaxed text-ql-ink-muted">{policy.blockingReason ?? L('Record reviewer approval for the exact rule-pack version.', 'সঠিক রুল-প্যাক সংস্করণের জন্য পর্যালোচকের অনুমোদন সংরক্ষণ করুন।')}</p>
+            <p className="font-semibold">
+              {L('Sales posting is blocked pending tax-policy approval', 'কর-নীতি অনুমোদনের আগে বিক্রয় পোস্টিং বন্ধ')}
+            </p>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-ql-ink-muted">
+              {policy.blockingReason ??
+                L(
+                  'Record reviewer approval for the exact rule-pack version.',
+                  'সঠিক রুল-প্যাক সংস্করণের জন্য পর্যালোচকের অনুমোদন সংরক্ষণ করুন।',
+                )}
+            </p>
           </div>
         </div>
       ) : null}
@@ -448,133 +563,162 @@ export default function SalesPage() {
         </div>
       ) : null}
 
-      {tab === 'QUOTATIONS' ? (
-        selectedDocument ? (
-          <DocumentDetailPanel
-            companyId={companyId}
-            document={selectedDocument}
-            canCreateDraft={canCreateDraft}
-            canPost={canPost}
-            canApprove={canApprove}
-            canReverse={canReverse}
-            onBack={closeDocument}
-            onEdit={() => {
-              setEditingDocument(selectedDocument);
-              setNewDocType(selectedDocument.docType);
-              setTab('NEW');
-            }}
-            onChanged={onDocumentChanged}
-            onNewReceipt={onRecordReceipt}
-          />
-        ) : (
-          <DocumentListPanel
-            companyId={companyId}
-            docType="SALES_QUOTATION"
-            canCreate={canCreateDraft}
-            onOpen={openDocument}
-            onNew={() => openNewInvoice('SALES_QUOTATION')}
-            refreshKey={refreshKey}
-          />
-        )
-      ) : null}
-
-      {tab === 'INVOICES' ? (
-        selectedDocument ? (
-          <DocumentDetailPanel
-            companyId={companyId}
-            document={selectedDocument}
-            canCreateDraft={canCreateDraft}
-            canPost={canPost}
-            canApprove={canApprove}
-            canReverse={canReverse}
-            onBack={closeDocument}
-            onEdit={() => {
-              setEditingDocument(selectedDocument);
-              setNewDocType(selectedDocument.docType);
-              setTab('NEW');
-            }}
-            onChanged={onDocumentChanged}
-            onNewReceipt={onRecordReceipt}
-          />
-        ) : (
-          <DocumentListPanel
-            companyId={companyId}
-            docType="SALES_INVOICE"
-            canCreate={canCreateDraft}
-            onOpen={openDocument}
-            onNew={() => openNewInvoice('SALES_INVOICE')}
-            refreshKey={refreshKey}
-          />
-        )
-      ) : null}
-
-      {tab === 'NEW' ? (
-        <InvoiceFormPanel
-          key={editingDocument?.id ?? `new-${newDocType}`}
-          companyId={companyId}
-          refs={refs}
-          docType={editingDocument?.docType ?? newDocType}
-          initialDocument={editingDocument}
-          onSaved={(document) => {
-            setSelectedDocument(document);
-            setTab(
-              document.docType === 'CREDIT_NOTE'
-                ? 'CREDIT_NOTES'
-                : document.docType === 'SALES_QUOTATION' || document.docType === 'PROFORMA_INVOICE'
-                  ? 'QUOTATIONS'
-                  : 'INVOICES',
-            );
-            setSearchParams({ document: document.id });
-            setRefreshKey((value) => value + 1);
-          }}
-          onCancel={() => selectTab('INVOICES')}
-        />
-      ) : null}
-
-      {tab === 'CREDIT_NOTES' ? (
-        selectedDocument ? (
-          <DocumentDetailPanel
-            companyId={companyId}
-            document={selectedDocument}
-            canCreateDraft={canCreateDraft}
-            canPost={canPost}
-            canApprove={canApprove}
-            canReverse={canReverse}
-            onBack={closeDocument}
-            onEdit={() => {
-              setEditingDocument(selectedDocument);
-              setCreditFormOpen(true);
-            }}
-            onChanged={onDocumentChanged}
-            onNewReceipt={onRecordReceipt}
-          />
-        ) : creditFormOpen ? (
+      {tab === 'DOCUMENTS' ? (
+        formMode ? (
           <InvoiceFormPanel
-            key={editingDocument?.id ?? 'new-credit'}
+            key={formMode.editing?.id ?? `new-${formMode.docType}`}
             companyId={companyId}
             refs={refs}
-            docType="CREDIT_NOTE"
-            initialDocument={editingDocument}
+            docType={formMode.editing?.docType ?? formMode.docType}
+            initialDocument={formMode.editing}
             onSaved={(document) => {
-              setCreditFormOpen(false);
+              setFormMode(null);
               setSelectedDocument(document);
-              setTab('CREDIT_NOTES');
+              setTab('DOCUMENTS');
+              setDocFilter(docFilterForType(document.docType));
               setSearchParams({ document: document.id });
               setRefreshKey((value) => value + 1);
             }}
             onCancel={() => {
-              setCreditFormOpen(false);
-              setEditingDocument(null);
+              setFormMode(null);
+              const next = new URLSearchParams(searchParams);
+              next.delete('new');
+              if (next.get('tab') === 'NEW') next.set('tab', 'DOCUMENTS');
+              setSearchParams(next);
             }}
           />
         ) : (
-          <DocumentListPanel
-            companyId={companyId}
-            docType="CREDIT_NOTE"
-            canCreate={canCreateDraft}
-            onOpen={openDocument}
-            onNew={openNewCredit}
-            refreshKey={refreshKey}
+          <MasterDetailSplitLayout
+            masterAriaLabel={L('Sales documents rail', 'বিক্রয় ডকুমেন্ট তালিকা')}
+            master={
+              <div className="ql-card space-y-3 rounded-ql-card p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-ql-ink">
+                    {L('Sales Pipeline', 'বিক্রয় পাইপলাইন')}{' '}
+                    <span className="ql-num text-ql-ink-muted">({filteredRailDocs.length})</span>
+                  </span>
+                  {canCreateDraft ? (
+                    <button
+                      type="button"
+                      className="ql-btn ql-btn-primary min-h-9 px-2.5 text-[12px]"
+                      onClick={() => openNewDocument(quickNewDocType)}
+                    >
+                      <FilePlus2 size={14} aria-hidden="true" /> {L('New', 'নতুন')}
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="relative">
+                  <Search
+                    size={14}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ql-ink-muted"
+                  />
+                  <input
+                    type="search"
+                    value={docSearch}
+                    onChange={(event) => setDocSearch(event.target.value)}
+                    placeholder={L('Search number or customer…', 'নম্বর বা গ্রাহক খুঁজুন…')}
+                    aria-label={L('Search sales pipeline', 'বিক্রয় পাইপলাইন খুঁজুন')}
+                    className={`${SALES_INPUT} pl-8 text-[13px]`}
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1" role="group" aria-label={L('Filter document type', 'ডকুমেন্ট ধরন ফিল্টার')}>
+                  {DOC_FILTERS.map((f) => {
+                    const active = docFilter === f.key;
+                    return (
+                      <button
+                        key={f.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setDocFilter(f.key)}
+                        className={`min-h-8 rounded-ql-control border px-2.5 py-1 text-[12px] transition-colors ${
+                          active
+                            ? 'border-ql-accent bg-ql-accent-soft font-semibold text-ql-accent'
+                            : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:bg-ql-surface-muted'
+                        }`}
+                      >
+                        {L(f.en, f.bn)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {filteredRailDocs.length === 0 ? (
+                  <p className="rounded-ql-control border border-dashed border-ql-border px-3 py-6 text-center text-[12.5px] text-ql-ink-muted">
+                    {L('No matching documents found.', 'কোনো মিল থাকা ডকুমেন্ট পাওয়া যায়নি।')}
+                  </p>
+                ) : (
+                  <ul className="max-h-[580px] space-y-1.5 overflow-y-auto pr-0.5">
+                    {filteredRailDocs.map((doc) => {
+                      const active = doc.id === selectedDocumentId;
+                      const outPoisha = toBigIntSafe(doc.outstandingPoisha);
+                      return (
+                        <li key={doc.id}>
+                          <button
+                            type="button"
+                            onClick={() => openDocument(doc.id)}
+                            aria-current={active ? 'true' : undefined}
+                            className={`w-full rounded-ql-control border px-3 py-2.5 text-left transition-colors ${
+                              active
+                                ? 'border-ql-brand bg-ql-brand-soft/60 ring-1 ring-ql-brand/30'
+                                : 'border-ql-border bg-ql-surface hover:bg-ql-surface-muted/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="ql-num truncate text-[13px] font-semibold text-ql-ink">
+                                {doc.documentNo ?? L('Draft', 'খসড়া')}
+                              </span>
+                              <StatusChip status={doc.status} locale={locale} />
+                            </div>
+                            <p className="mt-1 truncate text-[12.5px] font-medium text-ql-ink">{doc.partyNameEn}</p>
+                            <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+                              <span>{formatDate(doc.docDate)}</span>
+                              <span className="ql-num font-semibold text-ql-ink">
+                                {formatPoishaBdt(doc.grossPoisha, locale)}
+                              </span>
+                            </div>
+                            {outPoisha > 0n ? (
+                              <p className="ql-num mt-0.5 text-right text-[12px] font-medium text-ql-brand">
+                                {L('Open', 'বাকি')}: {formatPoishaBdt(outPoisha, locale)}
+                              </p>
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            }
+            detail={
+              selectedDocument ? (
+                <DocumentDetailPanel
+                  companyId={companyId}
+                  document={selectedDocument}
+                  canCreateDraft={canCreateDraft}
+                  canPost={canPost}
+                  canApprove={canApprove}
+                  canReverse={canReverse}
+                  bankAccounts={refs.bankAccounts}
+                  onBack={closeDocument}
+                  onEdit={() => setFormMode({ docType: selectedDocument.docType, editing: selectedDocument })}
+                  onChanged={onDocumentChanged}
+                  onNewReceipt={onRecordReceipt}
+                  onReceiptRecorded={() => setRefreshKey((v) => v + 1)}
+                />
+              ) : (
+                <DocumentListPanel
+                  companyId={companyId}
+                  docType={docFilter === 'ALL' ? 'SALES_INVOICE' : docFilter}
+                  canCreate={canCreateDraft}
+                  onOpen={openDocument}
+                  onNew={() => openNewDocument(quickNewDocType)}
+                  refreshKey={refreshKey}
+                />
+              )
+            }
           />
         )
       ) : null}
@@ -603,27 +747,6 @@ export default function SalesPage() {
           onApproved={(next) => setPolicy(next)}
         />
       ) : null}
-
-      <footer className="rounded-ql-card border border-ql-border bg-ql-surface-muted px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-muted">
-        <span className="font-semibold text-ql-ink">
-          {L('Billing & VAT guidance:', 'বিলিং ও ভ্যাট নির্দেশিকা:')}
-        </span>{' '}
-        {experienceMode === 'accountant'
-          ? L(
-              'Posted invoices assign sequential Mushak 6.3 serials and post output VAT to Mushak 9.1 Note 4. Corporate buyers deducting VDS or AIT can be settled cleanly in Receipts with Mushak 6.6.',
-              'পোস্টকৃত চালানে ধারাবাহিক মূসক ৬.৩ সিরিয়াল বরাদ্দ হয় এবং আউটপুট ভ্যাট মূসক ৯.১ নোট ৪-এ যুক্ত হয়। কর্পোরেট ক্রেতা ভিডিএস বা এআইটি কাটলে রিসিটে মূসক ৬.৬ সহ সমন্বয় করুন।',
-            )
-          : experienceMode === 'cfo'
-            ? L(
-                'Monitor net collectible cash after corporate VDS/AIT deductions, track export zero-rating to claim refundable VAT, and review customer credit exposure before shipping.',
-                'কর্পোরেট ভিডিএস/এআইটি বাদে নিট আদায়যোগ্য নগদ দেখুন, রপ্তানির শূন্য-হারে ভ্যাট রিফান্ড নিশ্চিত করুন এবং সরবরাহের আগে ক্রেতার ঋণসীমা যাচাই করুন।',
-              )
-            : L(
-                'Start from a quotation or go straight to a tax invoice. If your customer is a corporate or government office, preview their VDS and AIT deductions right inside the invoice form.',
-                'কোটেশন থেকে শুরু করুন অথবা সরাসরি কর চালান তৈরি করুন। ক্রেতা কর্পোরেট বা সরকারি প্রতিষ্ঠান হলে চালান ফর্মেই ভিডিএস ও এআইটি কর্তনের পূর্বাভাস দেখুন।',
-              )}
-      </footer>
     </div>
   );
 }
-

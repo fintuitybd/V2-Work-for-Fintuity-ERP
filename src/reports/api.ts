@@ -299,7 +299,92 @@ export interface Mushak621Report extends ReportEnvelope {
   totalVatPoisha: string;
 }
 
-export type CorporateTaxEntityProfile = 'NON_LISTED_27_5' | 'LISTED_20' | 'RMG_12';
+export type ServerCorporateTaxEntityProfile =
+  | 'NON_PUBLIC_COMPANY'
+  | 'PUBLIC_LISTED'
+  | 'OPC'
+  | 'RMG_EXPORT'
+  | 'BANK_NBFI';
+
+export type CorporateTaxEntityProfile =
+  | 'NON_LISTED_27_5'
+  | 'LISTED_20'
+  | 'RMG_12'
+  | ServerCorporateTaxEntityProfile;
+
+export interface CorporateTaxScheduleDto {
+  companyId: string;
+  from: string;
+  to: string;
+  corporateTaxRateBps: number;
+  accountingProfitBeforeTaxPoisha: string;
+  accountingProfitBeforeTaxBdt: string;
+  grossReceiptsPoisha: string;
+  grossReceiptsBdt: string;
+  section55AddBacks: {
+    cashPaymentsOver50kPoisha: string;
+    excessPerquisitesPoisha: string;
+    excessEntertainmentPoisha: string;
+    otherInadmissiblePoisha: string;
+    totalAddBacksPoisha: string;
+    totalAddBacksBdt: string;
+  };
+  depreciationTiming: {
+    accountingDepreciationPoisha: string;
+    thirdScheduleTaxDepreciationPoisha: string;
+    netDepreciationAdjustmentPoisha: string;
+    accountingPpeCarryingPoisha: string;
+    taxBasePpePoisha: string;
+    taxableTemporaryDifferencePoisha: string;
+    deferredTaxLiabilityPoisha: string;
+    deferredTaxLiabilityBdt: string;
+  };
+  taxableIncomePoisha: string;
+  taxableIncomeBdt: string;
+  regularCorporateTaxPoisha: string;
+  regularCorporateTaxBdt: string;
+  section163MinimumTax: {
+    turnoverTaxRateBps: number;
+    turnoverTaxPoisha: string;
+    turnoverTaxBdt: string;
+    aitSettledFloorPoisha: string;
+    aitSettledFloorBdt: string;
+    minimumTaxFloorPoisha: string;
+    minimumTaxFloorBdt: string;
+    minimumTaxBinding: boolean;
+    bindingBasis: 'REGULAR_TAX' | 'SECTION_163_AIT_FLOOR' | 'SECTION_163_TURNOVER_TAX';
+  };
+  applicableCorporateTaxPoisha: string;
+  applicableCorporateTaxBdt: string;
+  taxCredits: {
+    aitPaidUnderSection154Poisha: string;
+    tdsDeductedByCustomersPoisha: string;
+    importAitPoisha: string;
+    totalAitAndTdsCreditPoisha: string;
+    totalAitAndTdsCreditBdt: string;
+  };
+  netTaxPayablePoisha: string;
+  netTaxPayableBdt: string;
+}
+
+export interface ItaSection30AuditDto {
+  companyId: string;
+  from: string;
+  to: string;
+  cashOver50kPoisha: string;
+  unverifiedPsrExpensePoisha: string;
+  unverifiedVdsExpensePoisha: string;
+  bookDepreciationPoisha: string;
+  taxDepreciation3rdSchedulePoisha: string;
+  aitSettledPoisha: string;
+  violations: {
+    cashBillCount: number;
+    cashPaymentCount: number;
+    pettyCashVoucherCount: number;
+    unverifiedPsrBillCount: number;
+    unverifiedVdsBillCount: number;
+  };
+}
 
 export interface CorporateTaxScheduleReport extends ReportEnvelope {
   entityProfile: CorporateTaxEntityProfile;
@@ -645,19 +730,143 @@ const PATHS: Record<ReportKey, string> = {
 
 export interface CorporateTaxScheduleParams extends ReportQuery {
   entityProfile?: CorporateTaxEntityProfile;
+  corporateTaxRateBps?: number;
+  minimumTurnoverTaxRateBps?: number;
   cashPaymentsOver50kPoisha?: string;
   excessPerquisitesPoisha?: string;
+  excessEntertainmentPoisha?: string;
+  otherInadmissiblePoisha?: string;
   bookDepreciationPoisha?: string;
   taxDepreciation3rdSchedulePoisha?: string;
   advanceAitSettledPoisha?: string;
+  minimumTaxSettledFloorPoisha?: string;
 }
 
-export function getCorporateTaxSchedule(
+const LEGACY_CORPORATE_TAX_PROFILE_ALIASES: Record<
+  'NON_LISTED_27_5' | 'LISTED_20' | 'RMG_12',
+  ServerCorporateTaxEntityProfile
+> = {
+  NON_LISTED_27_5: 'NON_PUBLIC_COMPANY',
+  LISTED_20: 'PUBLIC_LISTED',
+  RMG_12: 'RMG_EXPORT',
+};
+
+function mapCorporateTaxProfile(
+  profile?: CorporateTaxEntityProfile,
+): ServerCorporateTaxEntityProfile | undefined {
+  if (!profile) return undefined;
+  if (profile in LEGACY_CORPORATE_TAX_PROFILE_ALIASES) {
+    return LEGACY_CORPORATE_TAX_PROFILE_ALIASES[
+      profile as keyof typeof LEGACY_CORPORATE_TAX_PROFILE_ALIASES
+    ];
+  }
+  return profile as ServerCorporateTaxEntityProfile;
+}
+
+function adaptCorporateTaxScheduleToReport(
+  schedule: CorporateTaxScheduleDto,
+  entityProfile: CorporateTaxEntityProfile,
+  params: CorporateTaxScheduleParams,
+): CorporateTaxScheduleReport {
+  const inadmissibleAdditionsPoisha = (
+    BigInt(schedule.section55AddBacks.totalAddBacksPoisha) +
+    BigInt(schedule.depreciationTiming.accountingDepreciationPoisha)
+  ).toString();
+  const effectiveTaxBasis: CorporateTaxScheduleReport['effectiveTaxBasis'] =
+    schedule.section163MinimumTax.bindingBasis === 'SECTION_163_AIT_FLOOR'
+      ? 'SEC_163_AIT_FLOOR'
+      : schedule.section163MinimumTax.bindingBasis === 'SECTION_163_TURNOVER_TAX'
+        ? 'SEC_163_TURNOVER_FLOOR'
+        : 'REGULAR_CORPORATE_TAX';
+
+  return {
+    reportKey: 'CORPORATE_TAX',
+    titleEn: 'ITA 2023 Corporate Tax & Section 163 Minimum Tax Schedule',
+    titleBn: 'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল',
+    scope: {
+      companyId: schedule.companyId,
+      companyName: '',
+      companyBin: null,
+      branchId: params.branchId ?? null,
+      branchCode: null,
+      branchName: null,
+      branchScope: params.branchId === 'UNASSIGNED' ? 'UNASSIGNED' : params.branchId ? 'BRANCH' : 'ALL',
+      periodId: params.periodId ?? null,
+      periodCode: null,
+      from: schedule.from,
+      to: schedule.to,
+      asOf: null,
+      comparativeFrom: null,
+      comparativeTo: null,
+      comparativeAsOf: null,
+      labelEn: `${schedule.from} to ${schedule.to}`,
+      labelBn: `${schedule.from} থেকে ${schedule.to}`,
+      comparativeLabelEn: null,
+      comparativeLabelBn: null,
+    },
+    basis: 'ACCRUAL',
+    reviewStatus: 'PENDING_TAX_COUNSEL',
+    template: {
+      key: 'CORPORATE_TAX',
+      version: 'bd-2026-v1',
+      reviewStatus: 'PENDING_TAX_COUNSEL',
+      source: 'ITA 2023',
+      labelEn: 'ITA 2023 Corporate Tax Schedule',
+      labelBn: 'আয়কর আইন ২০২৩ কর্পোরেট কর তফসিল',
+      filingClaim: false,
+    },
+    checks: [],
+    canExport: true,
+    generatedAt: /^\d{4}-\d{2}-\d{2}$/.test(schedule.to) ? `${schedule.to}T00:00:00.000Z` : new Date().toISOString(),
+    entityProfile,
+    taxRateBps: schedule.corporateTaxRateBps,
+    grossReceiptsPoisha: schedule.grossReceiptsPoisha,
+    accountingProfitPoisha: schedule.accountingProfitBeforeTaxPoisha,
+    cashPaymentsOver50kPoisha: schedule.section55AddBacks.cashPaymentsOver50kPoisha,
+    excessPerquisitesPoisha: schedule.section55AddBacks.excessPerquisitesPoisha,
+    bookDepreciationPoisha: schedule.depreciationTiming.accountingDepreciationPoisha,
+    inadmissibleAdditionsPoisha,
+    taxDepreciation3rdSchedulePoisha: schedule.depreciationTiming.thirdScheduleTaxDepreciationPoisha,
+    admissibleDeductionsPoisha: schedule.depreciationTiming.thirdScheduleTaxDepreciationPoisha,
+    taxableIncomePoisha: schedule.taxableIncomePoisha,
+    regularTaxPoisha: schedule.regularCorporateTaxPoisha,
+    minimumTaxGrossReceiptsPoisha: schedule.section163MinimumTax.turnoverTaxPoisha,
+    minimumTaxAdvanceAitPoisha: schedule.section163MinimumTax.aitSettledFloorPoisha,
+    finalTaxLiabilityPoisha: schedule.applicableCorporateTaxPoisha,
+    effectiveTaxBasis,
+  };
+}
+
+export async function getCorporateTaxSchedule(
   companyId: string,
   params: CorporateTaxScheduleParams = {},
-): Promise<{ report: CorporateTaxScheduleReport }> {
-  return apiRequest<{ report: CorporateTaxScheduleReport }>(
-    `/companies/${companyId}/reports/corporate-tax${queryString(params)}`,
+): Promise<{ schedule: CorporateTaxScheduleDto; report: CorporateTaxScheduleReport }> {
+  const mappedProfile = mapCorporateTaxProfile(params.entityProfile);
+  const resolvedFloor = params.minimumTaxSettledFloorPoisha ?? params.advanceAitSettledPoisha;
+  const serverQuery: Record<string, unknown> = { ...params };
+  delete serverQuery.entityProfile;
+  delete serverQuery.advanceAitSettledPoisha;
+  delete serverQuery.bookDepreciationPoisha;
+  delete serverQuery.taxDepreciation3rdSchedulePoisha;
+  delete serverQuery.minimumTaxSettledFloorPoisha;
+  if (mappedProfile) serverQuery.entityProfile = mappedProfile;
+  if (resolvedFloor !== undefined) serverQuery.minimumTaxSettledFloorPoisha = resolvedFloor;
+
+  const { schedule } = await apiRequest<{ schedule: CorporateTaxScheduleDto }>(
+    `/companies/${companyId}/reports/corporate-tax${queryString(serverQuery)}`,
+  );
+  return {
+    schedule,
+    report: adaptCorporateTaxScheduleToReport(schedule, mappedProfile ?? 'NON_PUBLIC_COMPANY', params),
+  };
+}
+
+export function getItaSection30Audit(
+  companyId: string,
+  query: ReportQuery = {},
+): Promise<{ audit: ItaSection30AuditDto }> {
+  return apiRequest<{ audit: ItaSection30AuditDto }>(
+    `/companies/${companyId}/reports/ita-section30-audit${queryString(query)}`,
   );
 }
 
@@ -746,14 +955,21 @@ export const reportsApi = {
       { method: 'POST' },
     ),
 
-  submitSection177: (companyId: string, returnId: string) =>
+  submitSection177: (
+    companyId: string,
+    returnId: string,
+    input?: { submissionAckNumber?: string; challanReference?: string },
+  ) =>
     apiRequest<{ return: WithholdingReturn }>(
       `/companies/${companyId}/reports/withholding/section177/${returnId}/submit`,
-      { method: 'POST' },
+      { method: 'POST', ...(input ? { body: input } : {}) },
     ),
 
   exportSection177Url: (companyId: string, returnId: string) =>
     `${API_BASE}/companies/${companyId}/reports/withholding/section177/${returnId}/export`,
+
+  auditPackUrl: (companyId: string, fiscalYearId: string) =>
+    `${API_BASE}/companies/${companyId}/reports/audit-pack/${encodeURIComponent(fiscalYearId)}`,
 
   statementDrillDown: (
     companyId: string,
@@ -764,4 +980,6 @@ export const reportsApi = {
     ),
 
   getCorporateTaxSchedule,
+
+  getItaSection30Audit,
 };

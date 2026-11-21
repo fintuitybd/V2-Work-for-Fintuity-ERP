@@ -399,8 +399,8 @@ export default function ClosePage() {
         eyebrow={L('Period Closing & Integrity', 'হিসাবকাল সমাপনী ও অখণ্ডতা')}
         title={L('Month-end close checklist', 'মাস-শেষ সমাপনী চেকলিস্ট')}
         description={L(
-          'Work through each readiness check at your own pace, attach close pack evidence, and send to a reviewer to finalize the period. If an adjustment comes up later, an authorized reviewer can reopen the period with a brief note.',
-          'প্রতিটি প্রস্তুতি যাচাই ধাপে ধাপে পর্যালোচনা করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং হিসাবকাল চূড়ান্ত করতে পর্যালোচকের কাছে পাঠান। পরবর্তীতে কোনো সমন্বয়ের প্রয়োজন হলে অনুমোদিত ব্যবহারকারী কারণসহ হিসাবকাল পুনরায় খুলতে পারবেন।',
+          'Verify readiness checks, attach close evidence, and submit for checker sign-off and period lock.',
+          'প্রস্তুতি যাচাই সম্পন্ন করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং হিসাবকাল লক করতে চেকার অনুমোদনের জন্য জমা দিন।',
         )}
         meta={
           <>

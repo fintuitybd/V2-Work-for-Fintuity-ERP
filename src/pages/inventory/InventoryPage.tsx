@@ -41,7 +41,7 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof History }>
 ];
 
 export default function InventoryPage() {
-  const { locale, experienceMode, money } = usePreferences();
+  const { locale, money } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -225,31 +225,17 @@ export default function InventoryPage() {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[14px] font-bold text-ql-ink">
-                  {experienceMode === 'guided'
-                    ? L('Manufacturing recipe & Mushak 4.3 readiness', 'উৎপাদন রেসিপি ও মূসক ৪.৩ প্রস্তুতি')
-                    : experienceMode === 'cfo'
-                      ? L('Unit economics, wastage drag & NBR 7.5% corridor', 'একক অর্থনীতি, অপচয় ও এনবিআর ৭.৫% সীমা')
-                      : L('Rule 21 Input-Output Coefficients & Sec 46(3) VAT check', 'বিধি ২১ ইনপুট-আউটপুট সহগ ও ধারা ৪৬(৩) ভ্যাট যাচাই')}
+                  {L('Rule 21 Input-Output Coefficients & Sec 46(3) VAT check', 'বিধি ২১ ইনপুট-আউটপুট সহগ ও ধারা ৪৬(৩) ভ্যাট যাচাই')}
                 </p>
                 <span className="ql-badge ql-badge-brand">
                   {L('Mushak 4.3 · NBR 7.5%', 'মূসক ৪.৩ · এনবিআর ৭.৫%')}
                 </span>
               </div>
               <p className="text-[13px] leading-relaxed text-ql-ink-muted">
-                {experienceMode === 'guided'
-                  ? L(
-                      'See plainly how raw material usage, normal workshop wastage (up to 10%), and conversion overhead build your declared product cost — with clear alerts before prices shift 7.5%.',
-                      'সহজভাবে দেখুন কীভাবে কাঁচামাল, স্বাভাবিক অপচয় (১০% পর্যন্ত) ও উৎপাদন খরচ পণ্যের ঘোষিত মূল্য তৈরি করে — দাম ৭.৫% পরিবর্তনের আগেই পরিষ্কার সতর্কতা পাবেন।',
-                    )
-                  : experienceMode === 'cfo'
-                    ? L(
-                        'Monitor weighted raw-material plus overhead drift against active Mushak 4.3 filings. Catch margin compression or abnormal wastage (>10% Sec 46(3) clawback) before batches dilute input VAT credit.',
-                        'সক্রিয় মূসক ৪.৩ ঘোষণার বিপরীতে কাঁচামাল ও ওভারহেড ব্যয়-বিচ্যুতি পর্যবেক্ষণ করুন। অস্বাভাবিক অপচয় (>১০% ধারা ৪৬(৩) ভ্যাট বাতিল) বা ৭.৫% মূল্য-সীমা অতিক্রমের আগেই পদক্ষেপ নিন।',
-                      )
-                    : L(
-                        'Normal wastage up to 10% retains full Section 46 input VAT rebate; excess triggers Mushak 9.1 Note 27 adjustment. Unit cost shifts of ±7.5% require a revised Mushak 4.3 declaration.',
-                        '১০% পর্যন্ত স্বাভাবিক অপচয়ে ধারা ৪৬ অনুযায়ী সম্পূর্ণ ইনপুট ভ্যাট রিবেট প্রযোজ্য থাকে; এর বেশি হলে মূসক ৯.১ নোট ২৭ সমন্বয় প্রয়োজন। একক ব্যয়ে ±৭.৫% পরিবর্তনে সংশোধিত মূসক ৪.৩ দাখিল আবশ্যক।',
-                      )}
+                {L(
+                  'Normal wastage up to 10% retains full Section 46 input VAT rebate; excess triggers Mushak 9.1 Note 27 adjustment.',
+                  '১০% পর্যন্ত স্বাভাবিক অপচয়ে ধারা ৪৬ অনুযায়ী সম্পূর্ণ ইনপুট ভ্যাট রেয়াত প্রযোজ্য থাকে; এর বেশি হলে মূসক ৯.১ নোট ২৭ সমন্বয় প্রয়োজন।',
+                )}
               </p>
             </div>
           </div>

@@ -13,7 +13,6 @@ import {
 import { formatCount, formatDate, formatPoishaCompact, toBanglaDigits } from '../../core/money';
 import type { SalesDocumentSummary } from '../../sales/api';
 import type { PurchaseDocumentSummary } from '../../purchases/api';
-import type { ExperienceMode } from '../../core/storage/preferences';
 import type { TreasuryLiability } from '../../treasury/api';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 
@@ -102,7 +101,6 @@ export function CashFlowActivityCard({
   money,
   locale,
   numeralScript,
-  experienceMode,
   L,
   canCreate = true,
   canViewReports = true,
@@ -112,7 +110,6 @@ export function CashFlowActivityCard({
   money: (poisha: bigint, opts?: { sign?: boolean }) => string;
   locale: 'en-BD' | 'bn-BD';
   numeralScript: 'latin' | 'bn';
-  experienceMode: ExperienceMode;
   L: (en: string, bn: string) => string;
   canCreate?: boolean;
   canViewReports?: boolean;
@@ -237,9 +234,7 @@ export function CashFlowActivityCard({
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[#4ad8c5] [.hc_&]:bg-ql-accent" aria-hidden="true" />
             <span>
-              {experienceMode === 'guided'
-                ? L('Money coming in vs. going out', 'ব্যবসায় আয় বনাম ব্যয়ের প্রবাহ')
-                : L('Commercial & cash pulse', 'বাণিজ্যিক ও নগদ প্রবাহ')}
+              {L('Commercial & cash pulse', 'বাণিজ্যিক ও নগদ প্রবাহ')}
             </span>
           </p>
           <h2
@@ -887,7 +882,6 @@ export function BangladeshTaxRadarCard({
   money,
   locale,
   numeralScript,
-  experienceMode,
   L,
 }: {
   vat: DashboardVatSummary | null;
@@ -895,7 +889,6 @@ export function BangladeshTaxRadarCard({
   money: (poisha: bigint, opts?: { sign?: boolean }) => string;
   locale: 'en-BD' | 'bn-BD';
   numeralScript: 'latin' | 'bn';
-  experienceMode: ExperienceMode;
   L: (en: string, bn: string) => string;
 }) {
   const unsettledVds = useMemo(
@@ -938,14 +931,6 @@ export function BangladeshTaxRadarCard({
           >
             {L('VAT position, VDS/TDS treasury & due dates', 'ভ্যাট অবস্থা, উৎসে কর জমা ও আসন্ন তারিখ')}
           </h2>
-          {experienceMode === 'guided' ? (
-            <p className="mt-1 text-[12.5px] text-ql-ink-muted">
-              {L(
-                'See VAT collected from customers, input VAT you can reclaim, and tax waiting to be deposited to the government treasury.',
-                'গ্রাহক থেকে সংগৃহীত ভ্যাট, ফেরতযোগ্য ইনপুট ভ্যাট এবং সরকারি কোষাগারে জমার অপেক্ষায় থাকা কর একসাথে দেখুন।',
-              )}
-            </p>
-          ) : null}
         </div>
         <Link to="/app/compliance" className="ql-btn ql-btn-sm ql-btn-secondary">
           {L('Compliance calendar', 'কমপ্লায়েন্স ক্যালেন্ডার')} <ArrowRight size={13} aria-hidden="true" />

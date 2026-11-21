@@ -219,6 +219,7 @@ export interface PurchaseDraftInput {
   narrationBn?: string | null;
   paymentMethod: PurchasePaymentMethod;
   supplierTinMissing?: boolean | null;
+  supplierPsrMissing?: boolean | null;
   vdsApplicable?: boolean | null;
   tdsNature?: PurchaseTdsNature | null;
   originalDocumentId?: string | null;
@@ -538,6 +539,107 @@ export interface PurchaseTaxPolicy {
   requiresProfessionalReview: true;
 }
 
+export interface PurchaseOrderLineInput {
+  itemId?: string | null;
+  descriptionEn: string;
+  quantityOrdered: string;
+  unitPrice: string;
+  vatRateBps?: number | null;
+}
+
+export interface PurchaseOrderInput {
+  partyId: string;
+  branchId?: string | null;
+  poNumber?: string | null;
+  orderDate: string;
+  expectedDeliveryDate?: string | null;
+  notes?: string | null;
+  lines: PurchaseOrderLineInput[];
+}
+
+export interface PurchaseOrderLine {
+  id: string;
+  lineNo: number;
+  itemId: string | null;
+  descriptionEn: string;
+  quantityOrdered: string;
+  quantityReceived: string;
+  quantityBilled: string;
+  unitPricePoisha: string;
+  unitPriceBdt: string;
+  vatRateBps: number;
+  lineTotalPoisha: string;
+  lineTotalBdt: string;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  partyId: string;
+  partyNameEn: string;
+  poNumber: string;
+  orderDate: string;
+  expectedDeliveryDate: string | null;
+  status: string;
+  subtotalPoisha: string;
+  subtotalBdt: string;
+  vatPoisha: string;
+  vatBdt: string;
+  totalPoisha: string;
+  totalBdt: string;
+  notes: string | null;
+  createdAt: string;
+  lines: PurchaseOrderLine[];
+}
+
+export interface GoodsReceivedNoteLineInput {
+  poLineId?: string | null;
+  itemId: string;
+  quantityReceived: string;
+  quantityAccepted?: string | null;
+  quantityRejected?: string | null;
+  unitCost: string;
+}
+
+export interface GoodsReceivedNoteInput {
+  poId?: string | null;
+  partyId: string;
+  warehouseId: string;
+  grnNumber?: string | null;
+  receivedDate: string;
+  supplierChallanNo?: string | null;
+  notes?: string | null;
+  lines: GoodsReceivedNoteLineInput[];
+}
+
+export interface GoodsReceivedNoteLine {
+  id: string;
+  poLineId: string | null;
+  itemId: string;
+  quantityReceived: string;
+  quantityAccepted: string;
+  quantityRejected: string;
+  unitCostPoisha: string;
+  unitCostBdt: string;
+}
+
+export interface GoodsReceivedNote {
+  id: string;
+  companyId: string;
+  poId: string | null;
+  partyId: string;
+  partyNameEn: string;
+  warehouseId: string;
+  grnNumber: string;
+  receivedDate: string;
+  supplierChallanNo: string | null;
+  status: string;
+  notes: string | null;
+  createdAt: string;
+  lines: GoodsReceivedNoteLine[];
+}
+
 export const purchaseApi = {
   documents: (
     companyId: string,
@@ -774,7 +876,36 @@ export const purchaseApi = {
         headers: { 'idempotency-key': idempotencyKey },
       },
     ),
+  listPurchaseOrders: (companyId: string, query: { partyId?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (query.partyId) params.set('partyId', query.partyId);
+    const suffix = params.toString();
+    return apiRequest<{ entries: PurchaseOrder[] }>(
+      `/companies/${companyId}/purchases/orders${suffix ? `?${suffix}` : ''}`,
+    );
+  },
+  createPurchaseOrder: (companyId: string, input: PurchaseOrderInput) =>
+    apiRequest<{ order: PurchaseOrder }>(`/companies/${companyId}/purchases/orders`, {
+      method: 'POST',
+      body: input,
+    }),
+  listGoodsReceivedNotes: (companyId: string, query: { poId?: string; partyId?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (query.poId) params.set('poId', query.poId);
+    if (query.partyId) params.set('partyId', query.partyId);
+    const suffix = params.toString();
+    return apiRequest<{ entries: GoodsReceivedNote[] }>(
+      `/companies/${companyId}/purchases/grns${suffix ? `?${suffix}` : ''}`,
+    );
+  },
+  createGoodsReceivedNote: (companyId: string, input: GoodsReceivedNoteInput) =>
+    apiRequest<{ grn: GoodsReceivedNote }>(`/companies/${companyId}/purchases/grns`, {
+      method: 'POST',
+      body: input,
+    }),
 };
+
+export const purchasesApi = purchaseApi;
 
 export interface SupplierAdvanceAllocation {
   id: string;

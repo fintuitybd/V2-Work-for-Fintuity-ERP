@@ -1,10 +1,50 @@
+import { Children, Fragment, cloneElement, isValidElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 export interface PageBreadcrumb {
   label: string;
   href?: string;
+}
+
+const STATUS_BADGE_CLASS_RE = /\bql-badge-(?:warning|warn|danger|success|accent)\b/;
+
+function flattenMetaNodes(node: ReactNode, prefix = ''): ReactNode[] {
+  const flattened: ReactNode[] = [];
+  Children.toArray(node).forEach((child, index) => {
+    if (typeof child === 'string' && child.trim() === '') return;
+    const childKey = prefix ? `${prefix}.${index}` : `${index}`;
+    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) {
+      flattened.push(...flattenMetaNodes(child.props.children, childKey));
+    } else if (isValidElement(child) && prefix) {
+      flattened.push(cloneElement(child, { key: `${childKey}-${child.key ?? ''}` }));
+    } else {
+      flattened.push(child);
+    }
+  });
+  return flattened;
+}
+
+function isStatusBadgeNode(node: ReactNode): boolean {
+  if (!isValidElement<{ className?: unknown }>(node)) return false;
+  const className = node.props?.className;
+  return typeof className === 'string' && STATUS_BADGE_CLASS_RE.test(className);
+}
+
+function filterMetaNodes(meta: ReactNode): ReactNode[] {
+  const kept: ReactNode[] = [];
+  let extraCount = 0;
+
+  for (const node of flattenMetaNodes(meta)) {
+    if (isStatusBadgeNode(node)) {
+      kept.push(node);
+    } else if (extraCount < 2) {
+      extraCount += 1;
+      kept.push(node);
+    }
+  }
+
+  return kept;
 }
 
 export function PageHeader({
@@ -22,6 +62,8 @@ export function PageHeader({
   meta?: ReactNode;
   actions?: ReactNode;
 }) {
+  const visibleMeta = meta ? filterMetaNodes(meta) : [];
+
   return (
     <header className="mb-6 border-b border-ql-border/80 pb-5">
       {breadcrumbs && breadcrumbs.length > 0 ? (
@@ -76,13 +118,16 @@ export function PageHeader({
             {title}
           </h1>
           {description ? (
-            <p className="mt-2 max-w-[680px] text-[14px] font-normal leading-[1.55] text-ql-ink-muted">
+            <p
+              title={description}
+              className="mt-2 line-clamp-1 max-w-[680px] text-[14px] font-normal leading-[1.55] text-ql-ink-muted"
+            >
               {description}
             </p>
           ) : null}
-          {meta ? (
+          {visibleMeta.length > 0 ? (
             <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-ql-ink-muted">
-              {meta}
+              {visibleMeta}
             </div>
           ) : null}
         </div>

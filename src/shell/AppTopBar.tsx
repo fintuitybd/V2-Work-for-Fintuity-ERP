@@ -20,34 +20,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { ROLE_LABELS } from '../auth/roles';
-import { usePreferences, type ExperienceMode } from '../preferences/AppPreferences';
+import { usePreferences } from '../preferences/AppPreferences';
 import { Dialog } from '../components/ui/Dialog';
 import { navigationGroup, resolveNavigationPath } from './navigation';
 import { complianceApi, type ComplianceCalendarEvent } from '../compliance/api';
-
-const EXPERIENCE_LENSES: Array<{ key: ExperienceMode; en: string; bn: string; hintEn: string; hintBn: string }> = [
-  {
-    key: 'guided',
-    en: 'Guided',
-    bn: 'সহজ',
-    hintEn: 'Plain language and smart presets for business owners',
-    hintBn: 'ব্যবসার মালিকদের জন্য সহজ ভাষা ও প্রস্তুত প্রিসেট',
-  },
-  {
-    key: 'accountant',
-    en: 'Accountant',
-    bn: 'হিসাবরক্ষক',
-    hintEn: 'Daily Bangladesh VAT, VDS/TDS, Mushak and GL tools',
-    hintBn: 'দৈনন্দিন ভ্যাট, ভিডিএস/টিডিএস, মূসক ও সাধারণ খতিয়ান',
-  },
-  {
-    key: 'cfo',
-    en: 'CFO & CFA',
-    bn: 'সিএফও ও সিএফএ',
-    hintEn: 'Executive margins, DuPont ROE, ratios and cash runway',
-    hintBn: 'নির্বাহী মার্জিন, ডুপন্ট আরওই, অনুপাত ও নগদ প্রবাহ',
-  },
-];
 
 export interface AppTopBarProps {
   currentPath: string;
@@ -66,13 +42,14 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
     setNumeralScript,
     grouping,
     setGrouping,
-    experienceMode,
-    setExperienceMode,
     theme,
     setTheme,
     toggleTheme,
     publishToast,
   } = usePreferences();
+  const canCreateCommercial = auth.hasCompanyPermission('CREATE_COMMERCIAL_DRAFT');
+  const canReconcile =
+    auth.hasCompanyPermission('POST_TO_GL') || auth.hasCompanyPermission('VIEW_REPORTS');
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -241,32 +218,6 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <div
-            role="group"
-            aria-label={L('Experience view', 'কাজের ধরন')}
-            className="hidden xl:inline-flex items-center rounded-[9px] border border-ql-border bg-ql-surface-muted/85 p-0.5"
-          >
-            {EXPERIENCE_LENSES.map((lens) => {
-              const active = experienceMode === lens.key;
-              return (
-                <button
-                  key={lens.key}
-                  type="button"
-                  onClick={() => setExperienceMode(lens.key)}
-                  title={L(lens.hintEn, lens.hintBn)}
-                  aria-pressed={active}
-                  className={`min-h-8 rounded-[7px] px-2.5 py-1 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
-                    active
-                      ? 'border border-ql-border/70 bg-ql-surface text-ql-ink shadow-sm'
-                      : 'border border-transparent text-ql-ink-muted hover:text-ql-ink'
-                  }`}
-                >
-                  {L(lens.en, lens.bn)}
-                </button>
-              );
-            })}
-          </div>
-
           {nextDeadline ? (
             <Link
               to="/app/compliance"
@@ -293,6 +244,39 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
                     : L(`${Math.abs(nextDeadline.daysRemaining)}d late`, `${Math.abs(nextDeadline.daysRemaining)} দিন বিলম্বিত`)}
               </span>
             </Link>
+          ) : null}
+
+          {canCreateCommercial || canReconcile ? (
+            <div
+              role="group"
+              aria-label={L('Quick create', 'দ্রুত তৈরি')}
+              className="ql-seg hidden xl:inline-flex"
+            >
+              {canCreateCommercial ? (
+                <>
+                  <Link
+                    to="/app/sales?new=1"
+                    className="ql-seg-item whitespace-nowrap hover:bg-ql-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                  >
+                    {L('+ Invoice', '+ চালান')}
+                  </Link>
+                  <Link
+                    to="/app/purchases?new=1"
+                    className="ql-seg-item whitespace-nowrap hover:bg-ql-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                  >
+                    {L('+ Bill', '+ বিল')}
+                  </Link>
+                </>
+              ) : null}
+              {canReconcile ? (
+                <Link
+                  to="/app/banking"
+                  className="ql-seg-item whitespace-nowrap hover:bg-ql-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                >
+                  {L('Reconcile', 'সমন্বয়')}
+                </Link>
+              ) : null}
+            </div>
           ) : null}
 
           <button
@@ -398,33 +382,6 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
                   ) : null}
                 </div>
 
-                <div className="border-b border-ql-border py-2" role="group" aria-label={L('Workspace lens', 'কাজের ধরন')}>
-                  <p className="px-2.5 pb-1 text-[12px] font-semibold text-ql-ink-muted">
-                    {L('Experience view', 'কাজের ধরন')}
-                  </p>
-                  <div className="grid grid-cols-3 gap-1 px-1.5">
-                    {EXPERIENCE_LENSES.map((lens) => {
-                      const active = experienceMode === lens.key;
-                      return (
-                        <button
-                          key={lens.key}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          onClick={() => setExperienceMode(lens.key)}
-                          className={`min-h-8 rounded-ql-control border px-1.5 py-1 text-center text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
-                            active
-                              ? 'border-ql-brand bg-ql-brand-soft font-semibold text-ql-brand'
-                              : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink'
-                          }`}
-                        >
-                          {L(lens.en, lens.bn)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 <div className="border-b border-ql-border py-2" role="group" aria-label={L('Display appearance', 'থিম ও সংখ্যা বিন্যাস')}>
                   <p className="px-2.5 pb-1 text-[12px] font-semibold text-ql-ink-muted">
                     {L('Theme', 'থিম')}
@@ -528,8 +485,8 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
         size="md"
         title={L('Quick tips & keyboard shortcuts', 'দ্রুত নির্দেশিকা ও শর্টকাট')}
         description={L(
-          'Navigate swiftly using keyboard shortcuts, switch between Guided, Accountant, and CFO & CFA views at any time, or search anything with Cmd/Ctrl+K.',
-          'কীবোর্ড শর্টকাট ব্যবহার করে দ্রুত কাজ করুন, যেকোনো সময় সহজ, হিসাবরক্ষক ও সিএফও মোডের মধ্যে পরিবর্তন করুন।',
+          'Navigate swiftly using keyboard shortcuts, jump straight to quick actions from the top bar, or search anything with Cmd/Ctrl+K.',
+          'কীবোর্ড শর্টকাট ব্যবহার করে দ্রুত কাজ করুন, উপরের বার থেকে সরাসরি দ্রুত কাজে যান, অথবা Cmd/Ctrl+K দিয়ে যেকোনো কিছু খুঁজুন।',
         )}
       >
         <dl className="space-y-3 text-[13.5px] leading-6 text-ql-ink-muted">

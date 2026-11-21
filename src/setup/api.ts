@@ -1,4 +1,4 @@
-import { apiRequest } from '../auth/api';
+import { apiRequest, authApi } from '../auth/api';
 
 export type OnboardingStepKey =
   | 'COMPANY'
@@ -484,77 +484,125 @@ export const setupApi = {
   approveTaxPolicy: async (
     companyId: string,
     kind: 'sales' | 'purchase',
-    options?: { accounts?: SetupAccount[] },
+    options?: {
+      accounts?: SetupAccount[];
+      reviewerName?: string;
+      reviewerQualification?: string;
+      sourceReference?: string;
+      reviewedAt?: string;
+    },
   ) => {
     const today = new Date().toISOString().slice(0, 10);
+    const reviewedAt = options?.reviewedAt ?? today;
     const accounts =
       options?.accounts && options.accounts.length > 0
         ? options.accounts
         : (await setupApi.accounts(companyId)).accounts;
 
+    const parentIds = new Set(accounts.map((a) => a.parentId).filter((id): id is string => Boolean(id)));
+    const isLeaf = (a: SetupAccount) =>
+      a.isActive && !parentIds.has(a.id) && !/^[1-5]000$/.test(a.code);
+
+    let reviewerName = options?.reviewerName?.trim() ?? '';
+    if (reviewerName.length < 3) {
+      const user = (await authApi.me().catch(() => null))?.user;
+      const trimmedName = user?.name?.trim() ?? '';
+      const trimmedEmail = user?.email?.trim() ?? '';
+      reviewerName =
+        trimmedName.length >= 3
+          ? trimmedName
+          : trimmedEmail.length >= 3
+            ? trimmedEmail
+            : 'Company Finance Approver';
+    }
+    const reviewerQualification =
+      options?.reviewerQualification?.trim() || 'Authenticated Finance Approver';
+    const sourceReference =
+      options?.sourceReference?.trim() || 'Bangladesh NBR statutory baseline (bd-2026-v1)';
+
+    const leafLiabilities = accounts.filter((a) => isLeaf(a) && a.accountType === 'LIABILITY');
+
     if (kind === 'sales') {
       const outputVatAccount =
-        accounts.find(
+        leafLiabilities.find((a) => a.code === '2120') ??
+        leafLiabilities.find(
           (a) =>
-            a.isActive &&
-            a.accountType === 'LIABILITY' &&
-            (a.code === '2110' || a.code === '2120' || a.nameEn.toLowerCase().includes('vat')),
-        ) ?? accounts.find((a) => a.isActive && a.accountType === 'LIABILITY');
+            a.controlSubledger === 'NONE' &&
+            a.code !== '2110' &&
+            a.code !== '2152' &&
+            a.code !== '2175' &&
+            /output\s*vat/i.test(a.nameEn),
+        ) ??
+        leafLiabilities.find(
+          (a) =>
+            a.code !== '2110' &&
+            a.code !== '2152' &&
+            a.code !== '2175' &&
+            /\bvat\b/i.test(a.nameEn),
+        );
       if (!outputVatAccount) {
-        throw new Error('An active LIABILITY account is required to approve the sales tax policy.');
+        throw new Error(
+          'An active leaf Output VAT LIABILITY account (code 2120) is required to approve the sales tax policy.',
+        );
       }
       return apiRequest<{ policy: unknown }>(`/companies/${companyId}/sales/tax-policy/approval`, {
         method: 'POST',
         body: {
-          reviewerName: 'Statutory Tax Counsel',
-          reviewerQualification: 'FCA, Bangladesh tax practice',
-          sourceReference: 'NBR SRO and statutory baseline bd-2026-v1',
-          reviewedAt: today,
+          reviewerName,
+          reviewerQualification,
+          sourceReference,
+          reviewedAt,
           outputVatAccountId: outputVatAccount.id,
           rulePackVersion: 'bd-2026-v1',
         },
       });
     }
 
+    const leafAssets = accounts.filter((a) => isLeaf(a) && a.accountType === 'ASSET');
     const inputVatAccount =
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'ASSET' && a.controlSubledger === 'VAT_CURRENT_ACCOUNT',
-      ) ??
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'ASSET' && (a.code === '1140' || a.nameEn.toLowerCase().includes('vat')),
-      ) ??
-      accounts.find((a) => a.isActive && a.accountType === 'ASSET');
+      leafAssets.find((a) => a.controlSubledger === 'VAT_CURRENT_ACCOUNT' && a.code === '1140') ??
+      leafAssets.find((a) => a.controlSubledger === 'VAT_CURRENT_ACCOUNT') ??
+      leafAssets.find((a) => a.code === '1140');
     const vdsAccount =
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'LIABILITY' && a.controlSubledger === 'VDS_PAYABLE',
-      ) ??
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'LIABILITY' && (a.code === '2130' || a.nameEn.toLowerCase().includes('vds')),
-      ) ??
-      accounts.find((a) => a.isActive && a.accountType === 'LIABILITY');
+      leafLiabilities.find((a) => a.controlSubledger === 'VDS_PAYABLE' && a.code === '2130') ??
+      leafLiabilities.find((a) => a.controlSubledger === 'VDS_PAYABLE') ??
+      leafLiabilities.find((a) => a.code === '2130');
     const tdsAccount =
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'LIABILITY' && a.controlSubledger === 'TDS_PAYABLE',
-      ) ??
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'LIABILITY' && (a.code === '2140' || a.nameEn.toLowerCase().includes('tds')),
-      ) ??
-      accounts.find((a) => a.isActive && a.accountType === 'LIABILITY');
+      leafLiabilities.find((a) => a.controlSubledger === 'TDS_PAYABLE' && a.code === '2140') ??
+      leafLiabilities.find((a) => a.controlSubledger === 'TDS_PAYABLE' && a.code !== '2141') ??
+      leafLiabilities.find((a) => a.controlSubledger === 'TDS_PAYABLE') ??
+      leafLiabilities.find((a) => a.code === '2140');
     const rcAccount =
-      accounts.find(
-        (a) => a.isActive && a.accountType === 'LIABILITY' && a.controlSubledger === 'NONE',
-      ) ?? accounts.find((a) => a.isActive && a.accountType === 'LIABILITY');
+      leafLiabilities.find((a) => a.controlSubledger === 'NONE' && a.code === '2150') ??
+      leafLiabilities.find((a) => a.controlSubledger === 'NONE' && a.code === '2120') ??
+      leafLiabilities.find(
+        (a) =>
+          a.controlSubledger === 'NONE' &&
+          a.code !== '2000' &&
+          a.code !== '2110' &&
+          a.code !== '2152' &&
+          a.code !== '2175' &&
+          /reverse[\s-]*charge/i.test(a.nameEn),
+      );
 
     if (!inputVatAccount || !vdsAccount || !tdsAccount || !rcAccount) {
-      throw new Error('Active accounts for VAT, VDS and TDS are required to approve the purchase tax policy.');
+      const missing = [
+        !inputVatAccount ? 'Input VAT / VAT Current Account (1140)' : null,
+        !vdsAccount ? 'VDS Payable (2130)' : null,
+        !tdsAccount ? 'TDS Payable (2140)' : null,
+        !rcAccount ? 'Reverse Charge VAT Payable (2150)' : null,
+      ].filter((item): item is string => Boolean(item));
+      throw new Error(
+        `Missing active leaf statutory tax account(s) required to approve the purchase tax policy: ${missing.join(', ')}.`,
+      );
     }
     return apiRequest<{ policy: unknown }>(`/companies/${companyId}/purchases/tax-policy/approval`, {
       method: 'POST',
       body: {
-        reviewerName: 'Statutory Tax Counsel',
-        reviewerQualification: 'FCA, Bangladesh tax practice',
-        sourceReference: 'NBR SRO and statutory baseline bd-2026-v1',
-        reviewedAt: today,
+        reviewerName,
+        reviewerQualification,
+        sourceReference,
+        reviewedAt,
         inputVatAccountId: inputVatAccount.id,
         vdsPayableAccountId: vdsAccount.id,
         tdsPayableAccountId: tdsAccount.id,

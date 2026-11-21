@@ -76,6 +76,7 @@ interface AuthContextValue {
   hasCompany: boolean;
   demoMode: boolean;
   login: (email: string, password: string) => Promise<MeResponse>;
+  sandboxLogin: () => Promise<MeResponse>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   selectCompany: (companyId: string) => Promise<void>;
@@ -137,6 +138,14 @@ export function AuthProvider({
 
   const login = useCallback(async (email: string, password: string): Promise<MeResponse> => {
     const response = demoMode ? createDemoMe() : await authApi.login(email, password);
+    setMe(response);
+    setStatus('authenticated');
+    setError(null);
+    return response;
+  }, [demoMode]);
+
+  const sandboxLogin = useCallback(async (): Promise<MeResponse> => {
+    const response = demoMode ? createDemoMe() : await authApi.sandboxLogin();
     setMe(response);
     setStatus('authenticated');
     setError(null);
@@ -245,6 +254,7 @@ export function AuthProvider({
       hasCompany: Boolean(activeCompany),
       demoMode,
       login,
+      sandboxLogin,
       logout,
       refresh,
       selectCompany,
@@ -263,6 +273,7 @@ export function AuthProvider({
       activeMembership,
       demoMode,
       login,
+      sandboxLogin,
       logout,
       refresh,
       selectCompany,

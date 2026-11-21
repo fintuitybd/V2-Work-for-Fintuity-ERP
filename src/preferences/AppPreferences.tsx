@@ -69,8 +69,8 @@ function initialState(): AppPreferences {
     locale: stored.locale ?? 'en-BD',
     numeralScript: stored.numeralScript ?? 'latin',
     grouping: stored.grouping ?? 'LAKH_CRORE',
-    mode: stored.mode ?? 'PRO',
-    experienceMode: stored.experienceMode ?? 'accountant',
+    mode: 'PRO',
+    experienceMode: 'accountant',
     motionTier: stored.motionTier ?? 'FULL',
     theme: stored.theme ?? 'LIGHT',
     bookFilter: stored.bookFilter ?? 'ALL_IFRS_BOOKS',
@@ -175,11 +175,11 @@ export function AppPreferencesProvider({
   const setMode = useCallback((mode: AppSettings['mode']) => {
     setState((current) => ({ ...current, mode }));
   }, []);
-  const setExperienceMode = useCallback((experienceMode: ExperienceMode) => {
+  const setExperienceMode = useCallback((_experienceMode: ExperienceMode) => {
     setState((current) => ({
       ...current,
-      experienceMode,
-      mode: experienceMode === 'guided' ? 'GUIDED' : 'PRO',
+      experienceMode: 'accountant',
+      mode: 'PRO',
     }));
   }, []);
   const setMotionTier = useCallback((motionTier: AppSettings['motion']) => {

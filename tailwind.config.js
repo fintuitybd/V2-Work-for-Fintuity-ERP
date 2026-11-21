@@ -208,6 +208,7 @@ export default {
         '4xl': '2rem',
         '5xl': '2.75rem',
         ql: 'var(--ql-radius-card)',
+        'ql-card': 'var(--ql-radius-card)',
         'ql-control': 'var(--ql-radius-control)',
         'ql-modal': 'var(--ql-radius-modal)',
       },

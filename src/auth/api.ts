@@ -166,6 +166,11 @@ export const authApi = {
       body: { email, password },
       authFailureEvent: false,
     }),
+  sandboxLogin: () =>
+    apiRequest<MeResponse>('/auth/sandbox-login', {
+      method: 'POST',
+      authFailureEvent: false,
+    }),
   logout: () => apiRequest<void>('/auth/logout', { method: 'POST' }),
   forgotPassword: (email: string) =>
     apiRequest<{ message: string }>('/auth/forgot-password', {
@@ -240,6 +245,8 @@ export const authApi = {
     }),
 };
 
+export const sandboxLogin = (): Promise<MeResponse> => authApi.sandboxLogin();
+
 export const ALL_SERVER_PERMISSIONS: readonly ServerPermission[] = [
   'MANAGE_COMPANY_SETTINGS',
   'MANAGE_MASTERS_AND_COA',
@@ -251,6 +258,7 @@ export const ALL_SERVER_PERMISSIONS: readonly ServerPermission[] = [
   'REVERSE_POSTED_JOURNAL',
   'SUBMIT_CLOSE_MAKER',
   'APPROVE_CLOSE_CHECKER',
+  'REOPEN_PERIOD',
   'MANAGE_USERS_AND_ORG',
   'VIEW_REPORTS',
   'VIEW_LIMITED_REPORTS',

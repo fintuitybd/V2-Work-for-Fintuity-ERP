@@ -11,12 +11,24 @@ import {
   Wallet,
 } from 'lucide-react';
 import { bankingApi, type MfsWebhookEvent, type PgwBatchReconciliationResult } from '../../banking/api';
+import { applyRateBps, bdtToPoisha, formatPoisha } from '../../core/money';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { Dialog } from '../../components/ui/Dialog';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, todayIso } from './bankingUi';
+
+function safeParsePositivePoisha(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0n;
+  try {
+    const parsed = bdtToPoisha(trimmed);
+    return parsed >= 0n ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 export function MfsSettlementStudioPanel({
   companyId,
@@ -105,26 +117,30 @@ export function MfsSettlementStudioPanel({
     };
   }, [events, money]);
 
-  // Live simulation split preview
+  // Live simulation split preview (BigInt poisha math, zero float drift)
   const simPreview = useMemo(() => {
-    const grossNum = parseFloat(simAmount) || 0;
-    const bps = parseInt(simMdrBps, 10) || 0;
-    const mdrNum = (grossNum * bps) / 10000;
-    const netNum = grossNum - mdrNum;
+    const grossPoisha = safeParsePositivePoisha(simAmount) ?? 0n;
+    const parsedBps = Number.parseInt(simMdrBps, 10);
+    const bps = Number.isFinite(parsedBps) && parsedBps >= 0 ? parsedBps : 0;
+    const mdrPoisha = applyRateBps(grossPoisha, bps, 'HALF_UP');
+    const netPoisha = grossPoisha - mdrPoisha;
     return {
-      gross: grossNum.toFixed(2),
-      mdr: mdrNum.toFixed(2),
-      net: netNum.toFixed(2),
+      gross: formatPoisha(grossPoisha, { locale, showSymbol: false }),
+      mdr: formatPoisha(mdrPoisha, { locale, showSymbol: false }),
+      net: formatPoisha(netPoisha, { locale, showSymbol: false }),
       bps,
+      isValid: safeParsePositivePoisha(simAmount) !== null && grossPoisha > 0n,
     };
-  }, [simAmount, simMdrBps]);
+  }, [simAmount, simMdrBps, locale]);
 
   const handleSimulateWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!simTrxId.trim() || !simAmount.trim()) {
-      setError(L('Please provide transaction ID and amount.', 'অনুগ্রহ করে ট্রানজেকশন আইডি এবং পরিমাণ প্রদান করুন।'));
+    const parsedAmount = safeParsePositivePoisha(simAmount);
+    if (!simTrxId.trim() || parsedAmount === null || parsedAmount <= 0n) {
+      setError(L('Please provide a valid transaction ID and positive BDT amount.', 'অনুগ্রহ করে বৈধ ট্রানজেকশন আইডি এবং ধনাত্মক টাকার পরিমাণ প্রদান করুন।'));
       return;
     }
+    const parsedBps = Number.parseInt(simMdrBps, 10);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -132,7 +148,7 @@ export function MfsSettlementStudioPanel({
       const payload: Record<string, unknown> = {
         externalTrxId: simTrxId.trim(),
         amount: simAmount.trim(),
-        mdrFeeBps: parseInt(simMdrBps, 10) || 150,
+        mdrFeeBps: Number.isFinite(parsedBps) && parsedBps >= 0 ? parsedBps : 150,
         valueDate: todayIso(),
       };
       if (simInvoiceId.trim()) {

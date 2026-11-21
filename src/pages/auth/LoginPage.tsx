@@ -23,6 +23,7 @@ export default function LoginPage() {
   const passwordId = useId();
   const [error, setError] = useState<string | null>(params.get('expired') === '1' ? ui.L('Your session expired. Sign in again to continue.', 'আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।') : null);
   const [pending, setPending] = useState(false);
+  const [sandboxPending, setSandboxPending] = useState(false);
 
   if (auth.status === 'authenticated') {
     return <Navigate to={returnTo} replace />;
@@ -43,6 +44,26 @@ export default function LoginPage() {
       );
     } finally {
       setPending(false);
+    }
+  };
+
+  const enterSandbox = async (): Promise<void> => {
+    setError(null);
+    setSandboxPending(true);
+    try {
+      await auth.sandboxLogin();
+      navigate(returnTo, { replace: true });
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : ui.L(
+              'Live sandbox login could not be completed. Try again.',
+              'লাইভ স্যান্ডবক্স লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
+            ),
+      );
+    } finally {
+      setSandboxPending(false);
     }
   };
 
@@ -81,7 +102,7 @@ export default function LoginPage() {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="name@company.com"
-            disabled={pending || auth.demoMode}
+            disabled={pending || sandboxPending || auth.demoMode}
           />
         </Field>
         <Field label={ui.L('Password', 'পাসওয়ার্ড')} htmlFor={passwordId}>
@@ -95,12 +116,12 @@ export default function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="••••••••••••"
-              disabled={pending || auth.demoMode}
+              disabled={pending || sandboxPending || auth.demoMode}
             />
             <button
               type="button"
               onClick={() => setShowPassword((value) => !value)}
-              disabled={pending || auth.demoMode}
+              disabled={pending || sandboxPending || auth.demoMode}
               aria-label={
                 showPassword
                   ? ui.L('Hide password', 'পাসওয়ার্ড লুকান')
@@ -128,7 +149,7 @@ export default function LoginPage() {
 
         <button
           type="submit"
-          disabled={pending || auth.demoMode}
+          disabled={pending || sandboxPending || auth.demoMode}
           className="ql-btn ql-btn-primary min-h-11 w-full justify-center text-[14px]"
         >
           {pending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
@@ -144,6 +165,16 @@ export default function LoginPage() {
           className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center text-[14px]"
         >
           {ui.L('Enter the synthetic demo', 'কৃত্রিম ডেমোতে প্রবেশ করুন')}
+        </button>
+      ) : import.meta.env.DEV || import.meta.env.VITE_ALLOW_SANDBOX_LOGIN === 'true' ? (
+        <button
+          type="button"
+          onClick={() => void enterSandbox()}
+          disabled={pending || sandboxPending}
+          className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center text-[14px]"
+        >
+          {sandboxPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
+          {ui.L('Enter Live Sandbox Workspace', 'লাইভ স্যান্ডবক্স ওয়ার্কস্পেসে প্রবেশ করুন')}
         </button>
       ) : null}
     </AuthLayout>

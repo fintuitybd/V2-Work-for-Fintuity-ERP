@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Ban, CheckCircle2, CreditCard, FilePenLine, Printer, RotateCcw, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Ban, BookOpen, CheckCircle2, CreditCard, FilePenLine, Landmark, Printer, Receipt, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
-import type { PurchaseDocument } from '../../purchases/api';
+import type { GoodsReceivedNote, PurchaseDocument, PurchaseOrder } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
+import type { BankAccount } from '../../setup/api';
 import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
 import { localized } from '../../core/i18n';
 import { DataTableContainer } from '../../components/ui/DataTable';
-import { humanizeEnumLabel, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
+import {
+  ConnectedDocumentHeader,
+  type DocumentAction,
+  type DocumentStatusBadge,
+  type DocumentStatusStep,
+  type SmartButtonItem,
+} from '../../components/ui/ConnectedDocumentHeader';
+import { formatPoishaBdt, humanizeEnumLabel, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setupUi';
+import { InlineSupplierPaymentDrawer } from './InlineSupplierPaymentDrawer';
 import {
   EmptyState,
   SectionCard,
@@ -19,10 +28,25 @@ import {
   docTypeLabel,
   formatDate,
   newKey,
-  statusChip,
   taxStateChip,
   thLabelClass,
 } from './purchasesUi';
+
+type MatchBadge = { label: string; className: string };
+
+/** 3-way match (PO ↔ GRN ↔ Bill) via integer poisha comparison only. */
+function threeWayMatchBadge(
+  po: PurchaseOrder | null,
+  document: PurchaseDocument,
+  L: (en: string, bn: string) => string,
+): MatchBadge {
+  if (!document.poId && !document.grnId) return { label: L('Direct Bill (No PO/GRN)', 'সরাসরি বিল (পিও/জিআরএন নেই)'), className: 'ql-badge ql-badge-neutral' };
+  if (po && toBigIntSafe(document.grossPoisha) > toBigIntSafe(po.totalPoisha)) {
+    return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
+  }
+  if (po && document.grnId) return { label: L('3-Way Matched', '৩-পথ মিলেছে'), className: 'ql-badge ql-badge-success' };
+  return { label: L('2-Way Linked', '২-পথ সংযুক্ত'), className: 'ql-badge ql-badge-info' };
+}
 
 function taxWarnings(document: PurchaseDocument): string[] {
   const warnings = document.taxSnapshot?.warnings;
@@ -38,8 +62,8 @@ export function PurchaseDetailPanel({
   canEdit,
   onEdit,
   onChanged,
-  onPay,
   onBack,
+  bankAccounts = [],
 }: {
   companyId: string;
   documentId: string;
@@ -49,8 +73,8 @@ export function PurchaseDetailPanel({
   canEdit: boolean;
   onEdit: (document: PurchaseDocument) => void;
   onChanged: (document: PurchaseDocument) => void;
-  onPay: (document: PurchaseDocument) => void;
   onBack: () => void;
+  bankAccounts?: BankAccount[];
 }) {
   const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
@@ -68,6 +92,9 @@ export function PurchaseDetailPanel({
   const [reversalReason, setReversalReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [voucherOpen, setVoucherOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
+  const [linkedPo, setLinkedPo] = useState<PurchaseOrder | null>(null);
+  const [linkedGrn, setLinkedGrn] = useState<GoodsReceivedNote | null>(null);
 
   const voucherData = useMemo<InstitutionalVoucherData | null>(() => {
     if (!document) return null;
@@ -226,6 +253,28 @@ export function PurchaseDetailPanel({
     void load();
   }, [load]);
 
+  const linkedPoId = document?.poId ?? null;
+  const linkedGrnId = document?.grnId ?? null;
+  const linkedPartyId = document?.partyId ?? null;
+  useEffect(() => {
+    let cancelled = false;
+    if (!linkedPoId) setLinkedPo(null);
+    if (!linkedGrnId) setLinkedGrn(null);
+    if (linkedPoId) {
+      purchaseApi
+        .listPurchaseOrders(companyId, { partyId: linkedPartyId ?? undefined })
+        .then((res) => { if (!cancelled) setLinkedPo(res.entries.find((po) => po.id === linkedPoId) ?? null); })
+        .catch(() => { if (!cancelled) setLinkedPo(null); });
+    }
+    if (linkedGrnId) {
+      purchaseApi
+        .listGoodsReceivedNotes(companyId, { partyId: linkedPartyId ?? undefined })
+        .then((res) => { if (!cancelled) setLinkedGrn(res.entries.find((grn) => grn.id === linkedGrnId) ?? null); })
+        .catch(() => { if (!cancelled) setLinkedGrn(null); });
+    }
+    return () => { cancelled = true; };
+  }, [companyId, linkedPoId, linkedGrnId, linkedPartyId]);
+
   const post = async () => {
     if (!document) return;
     setBusy(true);
@@ -316,60 +365,141 @@ export function PurchaseDetailPanel({
   const warnings = taxWarnings(document);
   const isDraft = document.status === 'DRAFT';
   const isPosted = document.status === 'POSTED';
+  const isReversed = document.status === 'REVERSED';
+  const openPoisha = toBigIntSafe(document.apOutstandingPoisha ?? document.grossPoisha);
+  const awaitingApproval = isDraft && document.approvalRequired && !document.approvedAt;
+  const canPay = isPosted && document.docType !== 'DEBIT_NOTE' && canPost && openPoisha > 0n;
+  const openPayDrawer = () => setPayOpen(true);
+
+  const statusBadge: DocumentStatusBadge = isPosted
+    ? { label: L('Posted', 'পোস্টকৃত'), tone: 'success' }
+    : isReversed
+      ? { label: L('Reversed', 'রিভার্সকৃত'), tone: 'danger' }
+      : { label: L('Draft', 'খসড়া'), tone: 'neutral' };
+
+  const printAction: DocumentAction = {
+    label: L('Print Official Voucher', 'অফিসিয়াল ভাউচার প্রিন্ট'),
+    icon: <Printer size={15} aria-hidden="true" />,
+    onClick: () => setVoucherOpen(true),
+  };
+  const primaryAction: DocumentAction =
+    canApprove && awaitingApproval
+      ? { label: L('Approve High-Value Bill', 'উচ্চ-মূল্যের বিল অনুমোদন'), icon: <ShieldCheck size={15} aria-hidden="true" />, onClick: () => setApprovalOpen(true), tone: 'primary' }
+      : canPost && isDraft
+        ? { label: L('Post Document', 'ডকুমেন্ট পোস্ট করুন'), icon: <CheckCircle2 size={15} aria-hidden="true" />, onClick: () => setConfirmPost(true), tone: 'primary' }
+        : canPay
+          ? { label: L('Pay Bill', 'বিল পরিশোধ'), icon: <CreditCard size={15} aria-hidden="true" />, onClick: openPayDrawer, tone: 'primary' }
+          : { ...printAction, tone: 'primary' };
+  const primaryIsPrint = primaryAction.onClick === printAction.onClick;
+  const secondaryActions: DocumentAction[] = [
+    { label: L('Back', 'ফিরে যান'), icon: <ArrowLeft size={15} aria-hidden="true" />, onClick: onBack, tone: 'ghost' },
+    ...(canEdit && isDraft ? [{ label: L('Edit Draft', 'খসড়া সম্পাদনা'), icon: <FilePenLine size={15} aria-hidden="true" />, onClick: () => onEdit(document) }] : []),
+    ...(primaryIsPrint ? [] : [printAction]),
+    ...(canReverse && isPosted ? [{ label: L('Reverse', 'রিভার্স'), icon: <RotateCcw size={15} aria-hidden="true" />, onClick: () => setReversalOpen(true), tone: 'danger' as const }] : []),
+  ];
+
+  const steps: DocumentStatusStep[] = [
+    ...(document.poId ? [{ id: 'po', label: L('PO', 'পিও'), state: 'complete' as const, hint: linkedPo?.poNumber }] : []),
+    ...(document.grnId ? [{ id: 'grn', label: L('GRN', 'জিআরএন'), state: 'complete' as const, hint: linkedGrn?.grnNumber }] : []),
+    { id: 'draft', label: L('Draft', 'খসড়া'), state: 'complete' },
+    ...(document.approvalRequired || document.approvedAt
+      ? [{ id: 'approved', label: L('Approved', 'অনুমোদিত'), state: document.approvedAt ? ('complete' as const) : isDraft ? ('current' as const) : ('upcoming' as const) }]
+      : []),
+    { id: 'posted', label: L('Posted', 'পোস্টকৃত'), state: !isDraft ? 'complete' : awaitingApproval ? 'upcoming' : 'current' },
+    ...(isReversed
+      ? [{ id: 'reversed', label: L('Reversed', 'রিভার্সকৃত'), state: 'cancelled' as const }]
+      : document.docType !== 'DEBIT_NOTE'
+        ? [{
+            id: 'paid',
+            label: L('Paid', 'পরিশোধিত'),
+            state: isPosted && openPoisha === 0n ? ('complete' as const) : isPosted ? ('current' as const) : ('upcoming' as const),
+            hint: isPosted && openPoisha > 0n ? formatPoishaBdt(openPoisha, locale) : undefined,
+          }]
+        : []),
+  ];
+
+  const smartButtons: SmartButtonItem[] = [
+    { id: 'gross', label: L('Gross Bill', 'মোট বিল'), value: formatPoishaBdt(document.grossPoisha, locale), icon: <Receipt size={16} /> },
+    {
+      id: 'ap',
+      label: L('AP Outstanding', 'বকেয়া প্রদেয়'),
+      value: document.apOutstandingPoisha !== null ? formatPoishaBdt(document.apOutstandingPoisha, locale) : '—',
+      icon: <CreditCard size={16} />,
+      onClick: canPay ? openPayDrawer : undefined,
+      active: canPay,
+    },
+    {
+      id: 'wht',
+      label: L('VDS / TDS', 'ভিডিএস / টিডিএস'),
+      value: formatPoishaBdt(toBigIntSafe(document.vdsPoisha) + toBigIntSafe(document.tdsPoisha), locale),
+      icon: <Landmark size={16} />,
+      href: '/app/treasury',
+    },
+    {
+      id: 'journal',
+      label: L('Journal', 'জার্নাল'),
+      value: document.journalNumber ?? L('Not posted', 'পোস্ট হয়নি'),
+      icon: <BookOpen size={16} />,
+      href: isPosted || isReversed ? '/app/ledger' : undefined,
+    },
+  ];
+
+  const match = threeWayMatchBadge(linkedPo, document, L);
 
   return (
     <div className="space-y-4">
-      <section className="ql-card p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <button type="button" className="mb-2 inline-flex min-h-10 items-center gap-1 text-[13px] font-semibold text-ql-brand hover:underline" onClick={onBack}>
-              <ArrowLeft size={14} /> {L('Bills & payables', 'বিল ও প্রদেয়')}
-            </button>
-            <h2 className="ql-num mt-1 text-[24px] font-semibold tracking-[-0.03em] text-ql-ink">
-              {document.documentNo ?? L('Draft document', 'খসড়া ডকুমেন্ট')}
-            </h2>
-            <p className="mt-1 text-[14px] text-ql-ink-muted">
-              {docTypeLabel(document.docType, locale)} · {document.partyNameEn} · {L('supplier invoice', 'সরবরাহকারী চালান')} <span className="ql-num font-medium text-ql-ink-muted">{document.supplierInvoiceNo}</span> · {formatDate(document.docDate)}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {statusChip(document.status, locale)}
+      <ConnectedDocumentHeader
+        breadcrumbs={[
+          { label: L('Purchases & AP', 'ক্রয় ও প্রদেয়'), href: '/app/purchases' },
+          { label: document.documentNo ?? L('Draft', 'খসড়া') },
+        ]}
+        eyebrow={docTypeLabel(document.docType, locale)}
+        title={document.partyNameEn}
+        documentNumber={document.documentNo ?? L('DRAFT', 'খসড়া')}
+        status={statusBadge}
+        meta={
+          <>
+            <span>{L('Supplier invoice', 'সরবরাহকারী চালান')} <span className="ql-num font-medium text-ql-ink">{document.supplierInvoiceNo}</span></span>
+            <span aria-hidden="true">·</span>
+            <span>{L('Date', 'তারিখ')} <span className="ql-num">{formatDate(document.docDate)}</span></span>
+            <span aria-hidden="true">·</span>
+            <span>{L('Due', 'নির্ধারিত')} <span className="ql-num">{formatDate(document.dueDate)}</span></span>
             {taxStateChip(document.taxDecisionState, locale)}
-            <button
-              type="button"
-              className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
-              onClick={() => setVoucherOpen(true)}
-              data-testid="print-purchase-voucher-btn"
-            >
-              <Printer size={15} /> {L('Print Official Voucher (Bill / Mushak 6.8 / BoE)', 'অফিসিয়াল ভাউচার প্রিন্ট করুন (বিল / মূসক ৬.৮ / বিওই)')}
-            </button>
-            {canEdit && isDraft ? (
-              <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => onEdit(document)}>
-                <FilePenLine size={15} /> {L('Edit draft', 'খসড়া সম্পাদনা')}
-              </button>
-            ) : null}
-            {canApprove && isDraft && document.approvalRequired && !document.approvedAt ? (
-              <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => setApprovalOpen(true)}>
-                <ShieldCheck size={15} /> {L('Approve high-value bill', 'উচ্চ-মূল্যের বিল অনুমোদন')}
-              </button>
-            ) : null}
-            {canPost && isDraft ? (
-              <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" onClick={() => setConfirmPost(true)}>
-                <CheckCircle2 size={15} /> {L('Post document', 'ডকুমেন্ট পোস্ট করুন')}
-              </button>
-            ) : null}
-            {isPosted ? (
-              <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => onPay(document)}>
-                <CreditCard size={15} /> {L('Record payment', 'পরিশোধ লিপিবদ্ধ করুন')}
-              </button>
-            ) : null}
-            {canReverse && isPosted ? (
-              <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px] text-ql-danger" onClick={() => setReversalOpen(true)}>
-                <RotateCcw size={15} /> {L('Reverse', 'রিভার্স')}
-              </button>
-            ) : null}
-          </div>
+          </>
+        }
+        primaryAction={primaryAction}
+        secondaryActions={secondaryActions}
+        steps={steps}
+        smartButtons={smartButtons}
+      />
+
+      <div className="ql-card rounded-ql-card flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[12.5px]" data-testid="three-way-match-strip">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-ql-ink-muted">
+          <span>
+            {L('PO', 'পিও')}:{' '}
+            {linkedPo ? (
+              <span className="ql-num font-semibold text-ql-ink">{linkedPo.poNumber} · ৳{linkedPo.totalBdt}</span>
+            ) : (
+              <span className="text-ql-ink">{document.poId ? L('Linked', 'সংযুক্ত') : L('None', 'নেই')}</span>
+            )}
+          </span>
+          <span>
+            {L('GRN', 'জিআরএন')}:{' '}
+            {linkedGrn ? (
+              <span className="ql-num font-semibold text-ql-ink">{linkedGrn.grnNumber} · {linkedGrn.lines.length} {L('lines', 'সারি')}</span>
+            ) : (
+              <span className="text-ql-ink">{document.grnId ? L('Linked', 'সংযুক্ত') : L('None', 'নেই')}</span>
+            )}
+          </span>
+          <span>
+            {L('Bill', 'বিল')}:{' '}
+            <span className="ql-num font-semibold text-ql-ink">{document.documentNo ?? document.supplierInvoiceNo} · ৳{document.grossBdt}</span>
+          </span>
         </div>
+        <span className={match.className}>{match.label}</span>
+      </div>
+
+      <div>
 
         {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
@@ -468,7 +598,7 @@ export function PurchaseDetailPanel({
             </div>
           </div>
         ) : null}
-      </section>
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <SectionCard title={L('Document totals', 'ডকুমেন্টের মোট হিসাব')}>
@@ -521,7 +651,7 @@ export function PurchaseDetailPanel({
             </thead>
             <tbody>
               {document.lines.map((line) => (
-                <tr key={line.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                <tr key={line.id} className="hover:bg-ql-surface-muted/50">
                   <td className="ql-num text-ql-ink-muted">{line.lineNo}</td>
                   <td>
                     <p className="font-medium text-ql-ink">{line.descriptionEn}</p>
@@ -575,6 +705,25 @@ export function PurchaseDetailPanel({
         voucher={voucherData}
         locale={locale}
       />
+      {document.docType !== 'DEBIT_NOTE' ? (
+        <InlineSupplierPaymentDrawer
+          open={payOpen}
+          onClose={() => setPayOpen(false)}
+          companyId={companyId}
+          document={document}
+          bankAccounts={bankAccounts}
+          onRecorded={(result) => {
+            setError(null);
+            setNotice(
+              result.approvalRequest
+                ? L('Payment exceeds the approval threshold and was sent for a second approver.', 'পরিশোধ অনুমোদন সীমা ছাড়িয়েছে এবং দ্বিতীয় অনুমোদনকারীর কাছে পাঠানো হয়েছে।')
+                : L(`Payment ${result.payment?.paymentNumber ?? ''} posted with VDS / TDS withheld at source.`, `পরিশোধ ${result.payment?.paymentNumber ?? ''} উৎসে ভিডিএস / টিডিএস কর্তনসহ পোস্ট হয়েছে।`),
+            );
+            void load();
+            onChanged(document);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

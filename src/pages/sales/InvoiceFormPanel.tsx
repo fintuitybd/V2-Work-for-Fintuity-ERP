@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
+import { applyRateBps, bdtToPoisha, normalizeDigits } from '../../core/money';
 import { localized } from '../../core/i18n';
-import type { TaxCategory } from '../../core/types';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { SalesDocument, SalesDocumentType, SalesDraftInput } from '../../sales/api';
 import { salesApi } from '../../sales/api';
 import { setupApi } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
+import { CollapsibleStatutoryGlDrawer } from '../../components/ui/ConnectedDocumentHeader';
 import {
   BalanceBeamSvg,
   CreditLimitBar,
@@ -32,14 +33,7 @@ import {
   suggestCodingFromDescription,
   suggestTaxCategoryFromHsCode,
 } from '../../core/automation/entryAutomation';
-import {
-  SALES_TAX_SCENARIOS,
-  estimateSalesCollectionPreview,
-  getSalesScenarioNote,
-  type SalesAitPreviewNature,
-  type SalesScenarioId,
-  type SalesTaxScenario,
-} from '../shared/bdTaxScenarios';
+import type { SalesAitPreviewNature } from '../shared/bdTaxScenarios';
 import { SALES_INPUT, addDaysIso, newIdempotencyKey, todayIso } from './salesUi';
 import type { SalesRefs } from './salesRefs';
 
@@ -56,6 +50,42 @@ interface FormLine {
   warehouseId: string;
   originalLineId: string | null;
   originalLabel: string | null;
+}
+
+const formatPoishaInput = (poisha: bigint): string => {
+  const safe = poisha < 0n ? 0n : poisha;
+  return `${safe / 100n}.${(safe % 100n).toString().padStart(2, '0')}`;
+};
+
+function safePoisha(raw: string): bigint {
+  if (!raw.trim()) return 0n;
+  try {
+    const value = bdtToPoisha(raw);
+    return value < 0n ? 0n : value;
+  } catch {
+    return 0n;
+  }
+}
+
+/** Parse a quantity with up to 4 decimals into a 10_000n-scaled integer (negatives clamp to zero). */
+function parseQtyScaled4(raw: string): bigint {
+  const text = normalizeDigits(raw).replace(/[,\s]/g, '');
+  if (!/^\d*(\.\d*)?$/.test(text) || text === '' || text === '.') return 0n;
+  const [whole = '0', frac = ''] = text.split('.');
+  return BigInt(whole === '' ? '0' : whole) * 10_000n + BigInt((frac + '0000').slice(0, 4));
+}
+
+function computeLineBasePoisha(quantity: string, unitPrice: string, discount: string): bigint {
+  const gross = (parseQtyScaled4(quantity) * safePoisha(unitPrice) + 5000n) / 10_000n;
+  const net = gross - safePoisha(discount);
+  return net > 0n ? net : 0n;
+}
+
+function vatRateBpsForCategory(category: string): number {
+  if (category === 'STANDARD_15') return 1500;
+  if (category === 'TRADING_5') return 500;
+  if (category === 'PROCUREMENT_7_5') return 750;
+  return 0;
 }
 
 function blankLine(): FormLine {
@@ -107,11 +137,8 @@ export function InvoiceFormPanel({
   onSaved: (document: SalesDocument) => void;
   onCancel: () => void;
 }) {
-  const { locale, defaultBranchId, experienceMode } = usePreferences();
+  const { locale, defaultBranchId } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
-  const [selectedScenarioId, setSelectedScenarioId] = useState<SalesScenarioId | null>(null);
-  const [reducedRate, setReducedRate] = useState<'PROCUREMENT_7_5' | 'TRADING_5'>('PROCUREMENT_7_5');
-  const [withholdingPreviewForced, setWithholdingPreviewForced] = useState(false);
   const [aitPreviewNature, setAitPreviewNature] = useState<SalesAitPreviewNature>('NONE');
   const customers = useMemo(
     () => refs.parties.filter((party) => party.type === 'CUSTOMER' || party.type === 'BOTH'),
@@ -376,26 +403,7 @@ export function InvoiceFormPanel({
   const customerIsWithholding = Boolean(
     selectedCustomer?.isWithholdingBuyer || selectedCustomer?.isGovernment,
   );
-  const selectedScenario = useMemo(
-    () => SALES_TAX_SCENARIOS.find((entry) => entry.id === selectedScenarioId) ?? null,
-    [selectedScenarioId],
-  );
-  const applySalesScenario = (scenario: SalesTaxScenario) => {
-    setSelectedScenarioId(scenario.id);
-    setWithholdingPreviewForced(scenario.withholdingBuyerPreview);
-    if (scenario.withholdingBuyerPreview) {
-      setAitPreviewNature((current) => (current === 'NONE' ? scenario.defaultAitNature : current));
-    } else if (scenario.id !== 'corporate_withholding') {
-      setAitPreviewNature('NONE');
-    }
-    const nextCategory: TaxCategory =
-      scenario.id === 'truncated_reduced' ? reducedRate : scenario.taxCategory;
-    if (!isCredit) {
-      setLines((current) => current.map((line) => ({ ...line, taxCategory: nextCategory })));
-    }
-  };
-  const showWithholdingPreview =
-    !isCredit && (withholdingPreviewForced || customerIsWithholding);
+  const showWithholdingPreview = !isCredit && customerIsWithholding;
 
   const customerComboboxOptions = useMemo(
     () =>
@@ -416,18 +424,9 @@ export function InvoiceFormPanel({
     const sdPoisha = 0n;
     let vatPoisha = 0n;
     for (const line of lines) {
-      const qty = Math.max(0, Number(line.quantity) || 0);
-      const price = Math.max(0, Number(line.unitPrice) || 0);
-      const disc = Math.max(0, Number(line.discount) || 0);
-      const baseBdt = Math.max(0, qty * price - disc);
-      const lineBaseP = BigInt(Math.round(baseBdt * 100));
+      const lineBaseP = computeLineBasePoisha(line.quantity, line.unitPrice, line.discount);
       netPoisha += lineBaseP;
-      let vatRateBps = 0n;
-      if (line.taxCategory === 'STANDARD_15') vatRateBps = 1500n;
-      else if (line.taxCategory === 'TRADING_5') vatRateBps = 500n;
-      else if (line.taxCategory === 'PROCUREMENT_7_5') vatRateBps = 750n;
-      const lineVatP = (lineBaseP * vatRateBps) / 10000n;
-      vatPoisha += lineVatP;
+      vatPoisha += applyRateBps(lineBaseP, vatRateBpsForCategory(line.taxCategory), 'HALF_UP');
     }
     const grossPoisha = netPoisha + sdPoisha + vatPoisha;
     const creditLimitPoisha = toBigIntSafe(selectedCustomer?.creditLimitPoisha ?? 0n);
@@ -454,14 +453,26 @@ export function InvoiceFormPanel({
   }, [activeDocType, customerExposurePoisha, isCredit, lines, selectedCustomer]);
 
   const collectionPreview = useMemo(() => {
-    const primaryTaxCategory = (lines[0]?.taxCategory ?? 'STANDARD_15') as TaxCategory;
-    return estimateSalesCollectionPreview({
-      taxableBase: Number(liveCalculation.netPoisha) / 100,
-      vatAmount: Number(liveCalculation.vatPoisha) / 100,
-      withholdingApplies: showWithholdingPreview,
-      aitNature: aitPreviewNature,
-      taxCategory: primaryTaxCategory,
-    });
+    const primaryTaxCategory = lines[0]?.taxCategory ?? 'STANDARD_15';
+    const grossInvoicePoisha = liveCalculation.netPoisha + liveCalculation.vatPoisha;
+    const vdsDeductedPoisha =
+      showWithholdingPreview && liveCalculation.vatPoisha > 0n && primaryTaxCategory !== 'EXPORT_ZERO'
+        ? liveCalculation.vatPoisha
+        : 0n;
+    const aitRatePercent =
+      !showWithholdingPreview || aitPreviewNature === 'NONE' ? 0 : aitPreviewNature === 'GOODS_S89' ? 3 : 10;
+    const aitDeductedPoisha =
+      liveCalculation.netPoisha > 0n && aitRatePercent > 0
+        ? applyRateBps(liveCalculation.netPoisha, aitRatePercent * 100, 'HALF_UP')
+        : 0n;
+    const deductions = vdsDeductedPoisha + aitDeductedPoisha;
+    return {
+      grossInvoicePoisha,
+      vdsDeductedPoisha,
+      aitRatePercent,
+      aitDeductedPoisha,
+      expectedNetCashPoisha: grossInvoicePoisha > deductions ? grossInvoicePoisha - deductions : 0n,
+    };
   }, [aitPreviewNature, lines, liveCalculation.netPoisha, liveCalculation.vatPoisha, showWithholdingPreview]);
 
   const payload = useMemo<SalesDraftInput>(
@@ -796,112 +807,6 @@ export function InvoiceFormPanel({
         </div>
       ) : null}
 
-      {/* 1-Click Sales Tax Scenario Pills */}
-      {!isCredit ? (
-        <div className="ql-card mt-4 p-4" data-testid="sales-scenario-picker">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[13.5px] font-semibold text-ql-ink">
-                {L('1-Click Bangladesh Sales VAT Scenario', 'এক ক্লিকে বিক্রয় ভ্যাট ধরন')}
-              </p>
-              <p className="mt-0.5 text-[12.5px] text-ql-ink-muted">
-                {L(
-                  'Choose how this sale is taxed to apply the right VAT rate and preview corporate buyer VDS/AIT deductions — lines stay manually editable.',
-                  'এই বিক্রয়ের কর ধরন নির্বাচন করলে সঠিক ভ্যাট হার ও কর্পোরেট ক্রেতার ভিডিএস/এআইটি প্রিভিউ দেখাবে—প্রতিটি লাইন পরে সম্পাদনাযোগ্য থাকবে।',
-                )}
-              </p>
-            </div>
-            {selectedScenario ? (
-              <button
-                type="button"
-                className="ql-btn ql-btn-ghost min-h-10 px-3 text-[12px]"
-                onClick={() => {
-                  setSelectedScenarioId(null);
-                  setWithholdingPreviewForced(false);
-                }}
-              >
-                {L('Clear guide', 'নির্দেশিকা লুকান')}
-              </button>
-            ) : null}
-          </div>
-
-          <div
-            className="mt-3 flex flex-wrap gap-2"
-            role="group"
-            aria-label={L('Sales VAT scenarios', 'বিক্রয় ভ্যাট ধরন')}
-          >
-            {SALES_TAX_SCENARIOS.map((scenario) => {
-              const active = selectedScenarioId === scenario.id;
-              return (
-                <button
-                  key={scenario.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-active={active ? 'true' : undefined}
-                  onClick={() => applySalesScenario(scenario)}
-                  className="ql-scenario-chip text-left"
-                >
-                  <span className="font-semibold">{L(scenario.labelEn, scenario.labelBn)}</span>
-                  <span className="ml-1.5 text-[12px] opacity-80">
-                    · {L(scenario.badgeEn, scenario.badgeBn)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedScenarioId === 'truncated_reduced' ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-medium text-ql-ink-muted">
-                {L('Reduced VAT rate:', 'হ্রাসকৃত ভ্যাট হার:')}
-              </span>
-              <div className="ql-pill-switch" role="tablist" aria-label={L('Reduced VAT rate', 'হ্রাসকৃত ভ্যাট হার')}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={reducedRate === 'PROCUREMENT_7_5'}
-                  data-active={reducedRate === 'PROCUREMENT_7_5' ? 'true' : undefined}
-                  className="ql-pill-option"
-                  onClick={() => {
-                    setReducedRate('PROCUREMENT_7_5');
-                    setLines((current) => current.map((line) => ({ ...line, taxCategory: 'PROCUREMENT_7_5' })));
-                  }}
-                >
-                  {L('7.5% Procurement / Service', '৭.৫% প্রকিউরমেন্ট / সেবা')}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={reducedRate === 'TRADING_5'}
-                  data-active={reducedRate === 'TRADING_5' ? 'true' : undefined}
-                  className="ql-pill-option"
-                  onClick={() => {
-                    setReducedRate('TRADING_5');
-                    setLines((current) => current.map((line) => ({ ...line, taxCategory: 'TRADING_5' })));
-                  }}
-                >
-                  {L('5% Commercial Trading', '৫% কমার্শিয়াল ট্রেডিং')}
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {selectedScenario ? (
-            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-muted">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-ql-ink">
-                  {L(selectedScenario.labelEn, selectedScenario.labelBn)}
-                </span>
-                <span className="ql-badge ql-badge-neutral text-[12px]">
-                  {L(selectedScenario.statutoryRefEn, selectedScenario.statutoryRefBn)}
-                </span>
-              </div>
-              <p className="mt-1">{getSalesScenarioNote(selectedScenario, experienceMode, locale)}</p>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
       {isTaxPolicyError ? (
         <div
           role="alert"
@@ -947,9 +852,7 @@ export function InvoiceFormPanel({
       </div>
 
       {/* 2-Column Split-Pane Workbench */}
-      <div className="ql-workbench-split mt-5">
-        {/* Left Pane: Form & Line Items Grid */}
-        <div className="min-w-0 space-y-5">
+      <div className="mt-5 min-w-0 space-y-5">
           <div className="ql-sheet-meta sm:grid-cols-2 xl:grid-cols-4">
             {isCredit ? (
               <div className="ql-sheet-meta-cell xl:col-span-2">
@@ -1198,10 +1101,7 @@ export function InvoiceFormPanel({
               <tbody>
                 {lines.map((line, index) => {
                   const item = refs.items.find((entry) => entry.id === line.itemId);
-                  const lineNet = Math.max(
-                    0,
-                    (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0) - (Number(line.discount) || 0),
-                  );
+                  const lineNetPoisha = computeLineBasePoisha(line.quantity, line.unitPrice, line.discount);
                   const suggestion =
                     !isCredit && line.descriptionEn.trim().length >= 3
                       ? suggestCodingFromDescription(line.descriptionEn, revenueAccounts, 'SALES')
@@ -1400,7 +1300,7 @@ export function InvoiceFormPanel({
                         )}
                       </td>
                       <td className="ql-sheet-cell-pad ql-num text-right font-semibold text-ql-ink">
-                        {lineNet.toFixed(2)}
+                        {formatPoishaInput(lineNetPoisha)}
                       </td>
                       <td className="text-center">
                         <SheetRemoveButton
@@ -1422,109 +1322,156 @@ export function InvoiceFormPanel({
             </p>
           ) : null}
 
-          {/* Expected Collection & Withholding Preview for Corporate / Government Buyers */}
-          {showWithholdingPreview ? (
-            <div className="ql-card mt-4 p-4" data-testid="sales-collection-preview">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
-                <div>
-                  <p className="text-[12.5px] font-bold tracking-tight text-ql-ink">
-                    {L(
-                      'Expected Collection & Buyer Withholding Preview',
-                      'সম্ভাব্য আদায় ও ক্রেতার উৎসে কর কর্তন প্রিভিউ',
-                    )}
-                  </p>
-                  <p className="mt-0.5 text-[12px] text-ql-ink-muted">
-                    {customerIsWithholding
-                      ? L(
+          <CollapsibleStatutoryGlDrawer
+            defaultOpen={false}
+            title={L('Statutory Tax & GL Preview', 'সংবিধিবদ্ধ কর ও জিএল প্রিভিউ')}
+            badge={
+              <>
+                <span className="ql-badge ql-badge-neutral text-[12px]">
+                  {isCredit
+                    ? 'Mushak 6.7'
+                    : activeDocType === 'SALES_QUOTATION' || activeDocType === 'PROFORMA_INVOICE'
+                      ? L('Non-posting Quote', 'কোটেশন')
+                      : 'Mushak 6.3'}
+                </span>
+                <BalanceBeamSvg
+                  debitPoisha={liveCalculation.grossPoisha}
+                  creditPoisha={liveCalculation.netPoisha + liveCalculation.sdPoisha + liveCalculation.vatPoisha}
+                  locale={locale}
+                />
+              </>
+            }
+            summary={`${formatPoishaBdt(liveCalculation.netPoisha, locale)} + VAT ${formatPoishaBdt(liveCalculation.vatPoisha, locale)} = ${formatPoishaBdt(liveCalculation.grossPoisha, locale)}`}
+          >
+            <div className="space-y-4">
+              <CreditLimitBar
+                currentExposurePoisha={customerExposurePoisha}
+                documentPoisha={isCredit ? 0n : liveCalculation.grossPoisha}
+                creditLimitPoisha={liveCalculation.creditLimitPoisha}
+                partyName={selectedCustomer?.nameEn}
+                locale={locale}
+              />
+              <TaxWaterfallBar
+                netPoisha={liveCalculation.netPoisha}
+                sdPoisha={liveCalculation.sdPoisha}
+                vatPoisha={liveCalculation.vatPoisha}
+                locale={locale}
+              />
+              <div className="ql-surface-elevated p-3.5 text-[12px]">
+                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-ink">
+                  <BookOpen size={14} className="text-ql-brand" />
+                  {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
+                </span>
+                <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 text-[12px]">
+                  {isCredit ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ql-num font-medium text-ql-ink">Dr 4100 Sales Return</span>
+                        <span className="ql-num font-semibold text-ql-ink">{formatPoishaBdt(liveCalculation.netPoisha, locale)}</span>
+                      </div>
+                      {liveCalculation.vatPoisha > 0n ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="ql-num font-medium text-ql-ink">Dr 2120 Output VAT Adj.</span>
+                          <span className="ql-num font-semibold text-ql-ink">{formatPoishaBdt(liveCalculation.vatPoisha, locale)}</span>
+                        </div>
+                      ) : null}
+                      <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
+                        <span className="ql-num">Cr 1210 Accounts Receivable</span>
+                        <span className="ql-num font-semibold text-ql-ink">{formatPoishaBdt(liveCalculation.grossPoisha, locale)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ql-num font-medium text-ql-ink">Dr 1210 Accounts Receivable</span>
+                        <span className="ql-num font-semibold text-ql-ink">{formatPoishaBdt(liveCalculation.grossPoisha, locale)}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
+                        <span className="ql-num">Cr 4100 Sales Revenue</span>
+                        <span className="ql-num font-semibold text-ql-ink">{formatPoishaBdt(liveCalculation.netPoisha, locale)}</span>
+                      </div>
+                      {liveCalculation.vatPoisha > 0n ? (
+                        <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
+                          <span className="ql-num">Cr 2120 Output VAT Payable</span>
+                          <span className="ql-num font-semibold text-ql-ink">{formatPoishaBdt(liveCalculation.vatPoisha, locale)}</span>
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+                <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">
+                  {poishaToWords(liveCalculation.grossPoisha, locale)}
+                </p>
+              </div>
+              {showWithholdingPreview ? (
+                <div className="ql-card p-4" data-testid="sales-collection-preview">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
+                    <div>
+                      <p className="text-[12.5px] font-bold tracking-tight text-ql-ink">
+                        {L('Expected Collection & Buyer Withholding Preview', 'সম্ভাব্য আদায় ও ক্রেতার উৎসে কর কর্তন প্রিভিউ')}
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+                        {L(
                           `${selectedCustomer?.nameEn ?? 'This customer'} is marked as a withholding / government buyer in Masters.`,
                           `${selectedCustomer?.nameBn ?? selectedCustomer?.nameEn ?? 'এই গ্রাহক'} মাস্টার্সে উৎসে কর্তনকারী / সরকারি ক্রেতা হিসেবে চিহ্নিত।`,
-                        )
-                      : L(
-                          'Previewing client-side VDS (Mushak 6.6) & AIT deductions expected at customer collection.',
-                          'রিসিট আদায়ের সময় কর্পোরেট ক্রেতার সম্ভাব্য ভিডিএস (মূসক ৬.৬) ও এআইটি কর্তন প্রিভিউ।',
                         )}
-                  </p>
-                </div>
-                <div className="ql-pill-switch" role="tablist" aria-label={L('Buyer AIT basis', 'ক্রেতার এআইটি ধরন')}>
-                  {(
-                    [
-                      ['NONE', L('VDS Only (No AIT)', 'শুধু ভিডিএস')],
-                      ['GOODS_S89', L('3% Goods AIT (s.89)', '৩% পণ্য এআইটি')],
-                      ['SERVICES_S90', L('10% Service AIT (s.90)', '১০% সেবা এআইটি')],
-                    ] as const
-                  ).map(([natureKey, label]) => {
-                    const active = aitPreviewNature === natureKey;
-                    return (
-                      <button
-                        key={natureKey}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        data-active={active ? 'true' : undefined}
-                        className="ql-pill-option"
-                        onClick={() => setAitPreviewNature(natureKey)}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="mt-3.5 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border text-[12.5px] sm:grid-cols-4">
-                <div className="bg-ql-surface px-3.5 py-3">
-                  <p className="text-[12px] font-medium text-ql-ink-muted">
-                    {L('Gross Invoice Total', 'মোট চালান মূল্য')}
-                  </p>
-                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">
-                    ৳{collectionPreview.grossInvoice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </p>
-                </div>
-
-                <div className="bg-ql-warning-soft/55 px-3.5 py-3">
-                  <p className="text-[12px] font-medium text-ql-warning">
-                    {L('Buyer VDS (Mushak 6.6)', 'ক্রেতার ভিডিএস (মূসক ৬.৬)')}
-                  </p>
-                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-warning">
-                    −৳{collectionPreview.vdsDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </p>
-                </div>
-
-                <div className="bg-ql-info-soft/55 px-3.5 py-3">
-                  <p className="text-[12px] font-medium text-ql-info">
+                      </p>
+                    </div>
+                    <div className="ql-pill-switch" role="tablist" aria-label={L('Buyer AIT basis', 'ক্রেতার এআইটি ধরন')}>
+                      {(
+                        [
+                          ['NONE', L('VDS Only (No AIT)', 'শুধু ভিডিএস')],
+                          ['GOODS_S89', L('3% Goods AIT (s.89)', '৩% পণ্য এআইটি')],
+                          ['SERVICES_S90', L('10% Service AIT (s.90)', '১০% সেবা এআইটি')],
+                        ] as const
+                      ).map(([natureKey, label]) => {
+                        const active = aitPreviewNature === natureKey;
+                        return (
+                          <button
+                            key={natureKey}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            data-active={active ? 'true' : undefined}
+                            className="ql-pill-option"
+                            onClick={() => setAitPreviewNature(natureKey)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="mt-3.5 grid gap-px overflow-hidden rounded-ql-card border border-ql-border bg-ql-border text-[12.5px] sm:grid-cols-4">
+                    <div className="bg-ql-surface px-3.5 py-3">
+                      <p className="text-[12px] font-medium text-ql-ink-muted">{L('Gross Invoice Total', 'মোট চালান মূল্য')}</p>
+                      <p className="ql-num mt-1 text-[16px] font-semibold text-ql-ink">{formatPoishaBdt(collectionPreview.grossInvoicePoisha, locale)}</p>
+                    </div>
+                    <div className="bg-ql-warning-soft/55 px-3.5 py-3">
+                      <p className="text-[12px] font-medium text-ql-warning">{L('Buyer VDS (Mushak 6.6)', 'ক্রেতার ভিডিএস (মূসক ৬.৬)')}</p>
+                      <p className="ql-num mt-1 text-[16px] font-semibold text-ql-warning">−{formatPoishaBdt(collectionPreview.vdsDeductedPoisha, locale)}</p>
+                    </div>
+                    <div className="bg-ql-info-soft/55 px-3.5 py-3">
+                      <p className="text-[12px] font-medium text-ql-info">
+                        {L(`Buyer AIT (${collectionPreview.aitRatePercent}%)`, `ক্রেতার এআইটি (${collectionPreview.aitRatePercent}%)`)}
+                      </p>
+                      <p className="ql-num mt-1 text-[16px] font-semibold text-ql-info">−{formatPoishaBdt(collectionPreview.aitDeductedPoisha, locale)}</p>
+                    </div>
+                    <div className="bg-ql-accent-soft/55 px-3.5 py-3">
+                      <p className="text-[12px] font-semibold text-ql-accent">{L('Expected Cash to Bank', 'ব্যাংকে সম্ভাব্য নগদ আদায়')}</p>
+                      <p className="ql-num mt-1 text-[17px] font-bold text-ql-accent">{formatPoishaBdt(collectionPreview.expectedNetCashPoisha, locale)}</p>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-[12px] text-ql-ink-muted">
                     {L(
-                      `Buyer AIT (${collectionPreview.aitRatePercent}%)`,
-                      `ক্রেতার এআইটি (${collectionPreview.aitRatePercent}%)`,
+                      'Collect the buyer’s Mushak 6.6 certificate and A-Challan / TDS certificate when recording the receipt.',
+                      'রিসিট রেকর্ডের সময় ক্রেতার মূসক ৬.৬ সনদ ও এ-চালান/টিডিএস প্রমাণ সংগ্রহ করুন।',
                     )}
                   </p>
-                  <p className="ql-num mt-1 text-[16px] font-semibold text-ql-info">
-                    −৳{collectionPreview.aitDeducted.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </p>
                 </div>
-
-                <div className="bg-ql-accent-soft/55 px-3.5 py-3">
-                  <p className="text-[12px] font-semibold text-ql-accent">
-                    {L('Expected Cash to Bank', 'ব্যাংকে সম্ভাব্য নগদ আদায়')}
-                  </p>
-                  <p className="ql-num mt-1 text-[17px] font-bold text-ql-accent">
-                    ৳{collectionPreview.expectedNetCash.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </p>
-                </div>
-              </div>
-
-              <p className="mt-2.5 text-[12px] text-ql-ink-muted">
-                {experienceMode === 'cfo'
-                  ? L(
-                      'Note: Buyer-deducted AIT sits as advance tax credit and under ITA 2023 s.163 often sets your minimum corporate income tax liability for those receipts.',
-                      'নোট: ক্রেতার কর্তনকৃত এআইটি অগ্রিম কর হিসেবে জমা থাকে এবং আয়কর আইন ২০২৩ ধারা ১৬৩ অনুযায়ী প্রায়ই ন্যূনতম কর ভিত্তি নির্ধারণ করে।',
-                    )
-                  : L(
-                      'Collect the buyer’s Mushak 6.6 certificate and A-Challan / TDS certificate when recording the receipt in Receipts & Advances.',
-                      'রিসিট ও অগ্রিম ট্যাবে টাকা আদায় এন্ট্রির সময় ক্রেতার কাছ থেকে মূসক ৬.৬ সনদ ও এ-চালান/টিডিএস প্রমাণ সংগ্রহ করুন।',
-                    )}
-              </p>
+              ) : null}
             </div>
-          ) : null}
+          </CollapsibleStatutoryGlDrawer>
 
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface py-3">
             {!isCredit ? (
@@ -1548,101 +1495,6 @@ export function InvoiceFormPanel({
             )}
           </p>
         </div>
-
-        {/* Right Sticky Inspector Rail */}
-        <aside className="ql-workbench-rail" aria-label={L('Live financial inspector', 'লাইভ আর্থিক পরিদর্শক')}>
-          <CreditLimitBar
-            currentExposurePoisha={customerExposurePoisha}
-            documentPoisha={isCredit ? 0n : liveCalculation.grossPoisha}
-            creditLimitPoisha={liveCalculation.creditLimitPoisha}
-            partyName={selectedCustomer?.nameEn}
-            locale={locale}
-          />
-
-          <TaxWaterfallBar
-            netPoisha={liveCalculation.netPoisha}
-            sdPoisha={liveCalculation.sdPoisha}
-            vatPoisha={liveCalculation.vatPoisha}
-            locale={locale}
-          />
-
-          <BalanceBeamSvg
-            debitPoisha={liveCalculation.grossPoisha}
-            creditPoisha={liveCalculation.netPoisha + liveCalculation.sdPoisha + liveCalculation.vatPoisha}
-            locale={locale}
-          />
-
-          <div className="ql-surface-elevated p-3.5 text-[12px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-ink">
-                <BookOpen size={14} className="text-ql-brand" />
-                {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
-              </span>
-              <span className="ql-badge ql-badge-neutral text-[12px]">
-                {activeDocType === 'CREDIT_NOTE'
-                  ? 'Mushak 6.7'
-                  : activeDocType === 'SALES_QUOTATION' || activeDocType === 'PROFORMA_INVOICE'
-                    ? L('Non-posting Quote', 'কোটেশন')
-                    : 'Mushak 6.3'}
-              </span>
-            </div>
-
-            <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 text-[12px]">
-              {isCredit ? (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ql-num font-medium text-ql-ink">Dr 4100 Sales Return</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(liveCalculation.netPoisha, locale)}
-                    </span>
-                  </div>
-                  {liveCalculation.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="ql-num font-medium text-ql-ink">Dr 2140 Output VAT Adj.</span>
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
-                      </span>
-                    </div>
-                  ) : null}
-                  <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
-                    <span className="ql-num">Cr 1210 Accounts Receivable</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ql-num font-medium text-ql-ink">Dr 1210 Accounts Receivable</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(liveCalculation.grossPoisha, locale)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
-                    <span className="ql-num">Cr 4100 Sales Revenue</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(liveCalculation.netPoisha, locale)}
-                    </span>
-                  </div>
-                  {liveCalculation.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between gap-2 pl-3 text-ql-ink-muted">
-                      <span className="ql-num">Cr 2140 Output VAT Payable</span>
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {formatPoishaBdt(liveCalculation.vatPoisha, locale)}
-                      </span>
-                    </div>
-                  ) : null}
-                </>
-              )}
-            </div>
-
-            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">
-              {poishaToWords(liveCalculation.grossPoisha, locale)}
-            </p>
-          </div>
-        </aside>
-      </div>
       {unsavedGuardDialog}
     </section>
   );

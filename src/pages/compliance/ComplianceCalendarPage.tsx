@@ -27,6 +27,7 @@ import { formatPoisha } from '../../core/money';
 import {
   complianceApi,
   type ComplianceCalendarEvent,
+  type ComplianceCategory,
   type ComplianceStatus,
   type ComplianceSummary,
   type GazettedHoliday,
@@ -34,6 +35,30 @@ import {
 } from '../../compliance/api';
 
 type CalendarViewMode = 'TIMELINE' | 'MATRIX';
+
+function getDeadlineAction(category: ComplianceCategory): {
+  to: string;
+  shortCode: string;
+  en: string;
+  bn: string;
+} {
+  switch (category) {
+    case 'VAT_91':
+      return { to: '/app/reports?report=VAT_RETURN_DRAFT', shortCode: '9.1', en: 'Open Mushak 9.1 Return', bn: 'মূসক ৯.১ রিটার্ন খুলুন' };
+    case 'VDS_DEPOSIT':
+      return { to: '/app/treasury', shortCode: 'VDS', en: 'Assemble A-Challan', bn: 'এ-চালান তৈরি করুন' };
+    case 'TDS_MONTHLY':
+      return { to: '/app/treasury', shortCode: 'TDS', en: 'Assemble A-Challan', bn: 'এ-চালান তৈরি করুন' };
+    case 'TDS_177':
+      return { to: '/app/reports?report=SECTION_177_RETURN', shortCode: 's.177', en: 'Open Sec 177 Return', bn: 'ধারা ১৭৭ রিটার্ন খুলুন' };
+    case 'AIT_Q':
+      return { to: '/app/reports?report=QUARTERLY_TAX_RETURN', shortCode: 'AIT', en: 'Open Quarterly Return', bn: 'ত্রৈমাসিক রিটার্ন খুলুন' };
+    case 'ANNUAL_TAX':
+      return { to: '/app/reports?report=CORPORATE_TAX', shortCode: 'CIT', en: 'Open Corporate Tax s.163', bn: 'কর্পোরেট কর ধারা ১৬৩' };
+    case 'RJSC_ANNUAL':
+      return { to: '/app/setup', shortCode: 'RJSC', en: 'Open Company Setup', bn: 'কোম্পানি সেটআপ খুলুন' };
+  }
+}
 
 export default function ComplianceCalendarPage() {
   const auth = useAuth();
@@ -388,8 +413,8 @@ export default function ComplianceCalendarPage() {
         eyebrow={L('Statutory Calendar · Ordinance 38/2026', 'সংবিধিবদ্ধ তফসিল · অধ্যাদেশ ৩৮/২০২৬')}
         title={L('Statutory Compliance Calendar', 'সংবিধিবদ্ধ সম্মতি ক্যালেন্ডার')}
         description={L(
-          'Holiday-aware deadline advancement engine (BD Friday-Saturday weekend, Section 64 VAT rule & ITA 2023).',
-          'ছুটি সচেতন সময়সীমা সমন্বয় ইঞ্জিন (বাংলাদেশ শুক্র-শনি সাপ্তাহিক ছুটি, মূসক ধারা ৬৪ ও আয়কর আইন ২০২৩)।',
+          'Holiday-adjusted statutory deadlines for NBR VAT, Tax and RJSC.',
+          'ছুটি সমন্বিত এনবিআর মূসক, আয়কর ও আরজেএসসি সময়সীমা।',
         )}
         meta={
           <>
@@ -626,7 +651,7 @@ export default function ComplianceCalendarPage() {
               </span>
             </div>
             <p className="mt-1 text-[12px] text-ql-success">
-              {L('Friday-Saturday weekend & gazetted holiday immunity applied.', 'শুক্র-শনিবার ও সরকারি ছুটির দায়মুক্তি কার্যকর।')}
+              {L('Fri–Sat weekend & holiday shifts active.', 'শুক্র-শনি ও সরকারি ছুটি সমন্বিত।')}
             </p>
           </div>
         </div>
@@ -741,7 +766,9 @@ export default function ComplianceCalendarPage() {
                 </div>
 
                 <div className="divide-y divide-ql-border">
-                  {group.events.map((evt) => (
+                  {group.events.map((evt) => {
+                    const action = getDeadlineAction(evt.category);
+                    return (
                     <div
                       key={evt.id}
                       className="flex flex-col gap-3 p-4 transition-colors hover:bg-ql-surface-muted/30 lg:flex-row lg:items-center lg:justify-between"
@@ -760,9 +787,12 @@ export default function ComplianceCalendarPage() {
                                 ? 'NBR Tax'
                                 : 'RJSC'}
                           </span>
-                          <span className="text-[13px] font-bold text-ql-ink">
+                          <Link
+                            to={action.to}
+                            className="text-[13px] font-bold text-ql-ink hover:text-ql-brand hover:underline"
+                          >
                             {L(evt.titleEn, evt.titleBn)}
-                          </span>
+                          </Link>
                           {evt.periodLabel ? (
                             <span className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[12px] text-ql-ink-muted">
                               {evt.periodLabel}
@@ -799,7 +829,7 @@ export default function ComplianceCalendarPage() {
                         <p className="text-[12px] font-medium text-ql-ink-muted">
                           {L('Estimated Liability', 'আনুমানিক প্রদেয় দায়')}
                         </p>
-                        <p className="ql-num text-sm font-bold text-ql-ink">
+                        <p className="ql-num ql-money text-sm font-bold text-ql-ink">
                           {formatPoisha(BigInt(evt.estimatedLiabilityPoisha), {
                             locale,
                             showSymbol: true,
@@ -808,57 +838,23 @@ export default function ComplianceCalendarPage() {
                         </p>
                       </div>
 
-                      {/* Right: Contextual One-Click Actions */}
+                      {/* Right: Target Action Route & Filing ACK */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {evt.category === 'VAT_91' ? (
-                          <Link
-                            to="/app/reports?report=VAT_RETURN_DRAFT"
-                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
-                          >
+                        <Link
+                          to={action.to}
+                          className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
+                        >
+                          {evt.category === 'VAT_91' ? (
                             <FileCheck2 size={13} aria-hidden />
-                            <span>{L('Open Mushak 9.1 Return', 'মূসক ৯.১ রিটার্ন খুলুন')}</span>
-                          </Link>
-                        ) : null}
-
-                        {evt.category === 'VDS_DEPOSIT' || evt.category === 'TDS_MONTHLY' ? (
-                          <Link
-                            to="/app/treasury"
-                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
-                          >
+                          ) : evt.category === 'VDS_DEPOSIT' || evt.category === 'TDS_MONTHLY' || evt.category === 'RJSC_ANNUAL' ? (
                             <Building2 size={13} aria-hidden />
-                            <span>{L('Assemble A-Challan', 'এ-চালান তৈরি করুন')}</span>
-                          </Link>
-                        ) : null}
-
-                        {evt.category === 'TDS_177' ? (
-                          <Link
-                            to="/app/reports?report=SECTION_177_RETURN"
-                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
-                          >
-                            <Scale size={13} aria-hidden />
-                            <span>{L('Open Sec 177 Return', 'ধারা ১৭৭ রিটার্ন খুলুন')}</span>
-                          </Link>
-                        ) : null}
-
-                        {evt.category === 'AIT_Q' ? (
-                          <Link
-                            to="/app/reports?report=QUARTERLY_TAX_RETURN"
-                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
-                          >
+                          ) : evt.category === 'AIT_Q' ? (
                             <CalendarDays size={13} aria-hidden />
-                            <span>{L('Open Quarterly Return', 'ত্রৈমাসিক রিটার্ন খুলুন')}</span>
-                          </Link>
-                        ) : null}
-
-                        {evt.category === 'ANNUAL_TAX' ? (
-                          <Link
-                            to="/app/reports?report=CORPORATE_TAX"
-                            className="flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border px-3 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted"
-                          >
+                          ) : (
                             <Scale size={13} aria-hidden />
-                            <span>{L('Open Corporate Tax s.163', 'কর্পোরেট কর ধারা ১৬৩')}</span>
-                          </Link>
-                        ) : null}
+                          )}
+                          <span>{L(action.en, action.bn)}</span>
+                        </Link>
 
                         {evt.status === 'FILED' ? (
                           <div className="flex min-h-9 items-center gap-1 rounded border border-ql-success/35 bg-ql-success-soft px-2.5 py-1 text-[12px] text-ql-ink">
@@ -877,7 +873,8 @@ export default function ComplianceCalendarPage() {
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ))
@@ -988,7 +985,7 @@ export default function ComplianceCalendarPage() {
                             }`}
                           >
                             <span className="mr-1 font-bold">
-                              {evt.category === 'VAT_91' ? '9.1' : evt.category === 'VDS_DEPOSIT' ? 'VDS' : 'TDS'}
+                              {getDeadlineAction(evt.category).shortCode}
                             </span>
                             <span>{L(evt.titleEn, evt.titleBn).split('(')[0]?.trim()}</span>
                           </button>
@@ -1010,16 +1007,24 @@ export default function ComplianceCalendarPage() {
           onClose={() => setFilingModalEvent(null)}
           title={L('Record Statutory Filing & Acknowledgement', 'সংবিধিবদ্ধ দাখিল ও প্রাপ্তি স্বীকার নথিভুক্ত করুন')}
           description={L(
-            'Record the NBR / RJSC receipt ACK number and optionally lock the accounting period to preserve audit integrity.',
-            'এনবিআর বা আরজেএসসি প্রাপ্তি স্বীকার নম্বর লিখুন এবং অডিট সুরক্ষায় হিসাবকাল লক করুন।',
+            'Enter the ACK reference and optionally lock the accounting period.',
+            'প্রাপ্তি স্বীকার নম্বর লিখুন এবং প্রয়োজনে হিসাবকাল লক করুন।',
           )}
         >
           <div className="space-y-4 pt-2">
             {/* Obligation Summary Banner */}
-            <div className="rounded-ql border border-ql-border bg-ql-surface-muted/50 p-3 text-[13px]">
+            <div className="rounded-ql-card border border-ql-border bg-ql-surface-muted/50 p-3 text-[13px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-ql-ink">{L(filingModalEvent.titleEn, filingModalEvent.titleBn)}</span>
-                <span className="ql-badge ql-badge-brand text-[12px]">{humanizeEnumLabel(filingModalEvent.category, locale)}</span>
+                <div className="flex items-center gap-2">
+                  <Link
+                    to={getDeadlineAction(filingModalEvent.category).to}
+                    className="ql-badge ql-badge-neutral text-[12px] hover:border-ql-brand"
+                  >
+                    {L(getDeadlineAction(filingModalEvent.category).en, getDeadlineAction(filingModalEvent.category).bn)}
+                  </Link>
+                  <span className="ql-badge ql-badge-brand text-[12px]">{humanizeEnumLabel(filingModalEvent.category, locale)}</span>
+                </div>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2 text-[12px] text-ql-ink-muted">
                 <div>
@@ -1028,7 +1033,7 @@ export default function ComplianceCalendarPage() {
                 </div>
                 <div>
                   <span>{L('Estimated Liability:', 'আনুমানিক দায়:')}</span>{' '}
-                  <strong className="ql-num text-ql-ink">
+                  <strong className="ql-num ql-money text-ql-ink">
                     {formatPoisha(BigInt(filingModalEvent.estimatedLiabilityPoisha), {
                       locale,
                       showSymbol: true,
@@ -1074,8 +1079,8 @@ export default function ComplianceCalendarPage() {
                   </span>
                   <p className="text-[12px] text-ql-ink-muted">
                     {L(
-                      'Closes the accounting period after filing to preserve audit-ready financial records under VAT Act Section 64.',
-                      'ভ্যাট আইন ধারা ৬৪ অনুযায়ী অডিট-প্রস্তুত আর্থিক রেকর্ড সংরক্ষণে দাখিলের পর হিসাবকাল বন্ধ রাখা হবে।',
+                      'Locks this accounting period once filing is confirmed.',
+                      'দাখিল নিশ্চিত হলে হিসাবকাল লক করবে।',
                     )}
                   </p>
                 </div>

@@ -2,24 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CheckCircle2, Plus, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { localized } from '../../core/i18n';
+import { applyRateBps, bdtToPoisha, normalizeDigits, poishaToBdtNumber } from '../../core/money';
 import type { TaxCategory } from '../../core/types';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import type {
+  GoodsReceivedNote,
   PurchaseDocument,
   PurchaseDocumentType,
   PurchaseDraftInput,
+  PurchaseOrder,
   PurchasePaymentMethod,
   PurchaseTdsNature,
 } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
 import { setupApi } from '../../setup/api';
+import { CollapsibleStatutoryGlDrawer } from '../../components/ui/ConnectedDocumentHeader';
 import {
   BalanceBeamSvg,
   TaxWaterfallBar,
   formatPoishaBdt,
   humanizeEnumLabel,
   poishaToWords,
+  toBigIntSafe,
 } from '../../components/ui/WorkstationVisuals';
 import { AccountCombobox } from '../../components/ui/AccountCombobox';
 import { EntityCombobox } from '../../components/ui/EntityCombobox';
@@ -36,15 +41,9 @@ import {
   suggestTaxCategoryFromHsCode,
 } from '../../core/automation/entryAutomation';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
-import {
-  PURCHASE_TAX_SCENARIOS,
-  evaluatePurchaseSec46Status,
-  getPurchaseScenarioNote,
-  type PurchaseScenarioId,
-  type PurchaseTaxScenario,
-} from '../shared/bdTaxScenarios';
+import { evaluatePurchaseSec46Status } from '../shared/bdTaxScenarios';
 import type { PurchaseRefs } from './purchasesRefs';
-import { addDaysIso, newKey, todayIso } from './purchasesUi';
+import { addDaysIso, formatDate, newKey, todayIso } from './purchasesUi';
 
 const TAX_CATEGORY_OPTIONS = [
   ['STANDARD_15', 'Standard 15% VAT', 'স্ট্যান্ডার্ড ১৫% ভ্যাট'],
@@ -117,11 +116,47 @@ function fromDocument(document: PurchaseDocument): FormLine[] {
   }));
 }
 
+function safeBdtToPoisha(raw: string): bigint {
+  try {
+    const val = bdtToPoisha(raw.trim() || '0');
+    return val < 0n ? 0n : val;
+  } catch {
+    return 0n;
+  }
+}
+
+function poishaToInput(poisha: string | bigint | null | undefined): string {
+  if (poisha === null || poisha === undefined || poisha === '') return '0.00';
+  const raw = toBigIntSafe(poisha);
+  const safe = raw < 0n ? 0n : raw;
+  return `${safe / 100n}.${(safe % 100n).toString().padStart(2, '0')}`;
+}
+
+function parseQtyScaled4(raw: string): bigint {
+  const cleaned = normalizeDigits(raw).replace(/[,\s]/g, '').trim();
+  if (!cleaned || !/^\d*(\.\d*)?$/.test(cleaned) || cleaned === '.') return 0n;
+  const [wholeRaw = '0', fracRaw = ''] = cleaned.split('.');
+  const whole = wholeRaw === '' ? 0n : BigInt(wholeRaw);
+  const frac = BigInt((fracRaw + '0000').slice(0, 4));
+  return whole * 10_000n + frac;
+}
+
+function computeLineBasePoisha(line: FormLine): bigint {
+  const qtyScaled = parseQtyScaled4(line.quantity);
+  const unitPricePoisha = safeBdtToPoisha(line.unitPrice);
+  const discountPoisha = safeBdtToPoisha(line.discount);
+  const gross = (qtyScaled * unitPricePoisha + 5_000n) / 10_000n;
+  return gross > discountPoisha ? gross - discountPoisha : 0n;
+}
+
 export function PurchaseFormPanel({
   companyId,
   refs,
   docType,
   initialDocument,
+  initialPoId,
+  initialGrnId,
+  initialPartyId,
   onSaved,
   onCancel,
 }: {
@@ -129,10 +164,13 @@ export function PurchaseFormPanel({
   refs: PurchaseRefs;
   docType: PurchaseDocumentType;
   initialDocument?: PurchaseDocument | null;
+  initialPoId?: string | null;
+  initialGrnId?: string | null;
+  initialPartyId?: string | null;
   onSaved: (document: PurchaseDocument) => void;
   onCancel: () => void;
 }) {
-  const { locale, defaultBranchId, experienceMode } = usePreferences();
+  const { locale, defaultBranchId } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const mushak63InputRef = useRef<HTMLInputElement | null>(null);
   const reverseChallanInputRef = useRef<HTMLInputElement | null>(null);
@@ -163,11 +201,21 @@ export function PurchaseFormPanel({
   const isImportBoe = activeDocType === 'IMPORT_BOE';
   const isDebitNote = activeDocType === 'DEBIT_NOTE';
 
-  const [partyId, setPartyId] = useState(initialDocument?.partyId ?? '');
+  const initPartyId = initialDocument?.partyId ?? initialPartyId ?? '';
+  const initSupplier = suppliers.find((entry) => entry.id === initPartyId);
+  const [partyId, setPartyId] = useState(initPartyId);
+  const [poId, setPoId] = useState(initialDocument?.poId ?? initialPoId ?? '');
+  const [grnId, setGrnId] = useState(initialDocument?.grnId ?? initialGrnId ?? '');
+  const [partyPos, setPartyPos] = useState<PurchaseOrder[]>([]);
+  const [partyGrns, setPartyGrns] = useState<GoodsReceivedNote[]>([]);
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
-  const [dueDate, setDueDate] = useState(initialDocument?.dueDate ?? addDaysIso(todayIso(), 30));
-  const [paymentTermsDays, setPaymentTermsDays] = useState(String(initialDocument?.paymentTermsDays ?? 30));
+  const [dueDate, setDueDate] = useState(
+    initialDocument?.dueDate ?? addDaysIso(todayIso(), initSupplier?.creditDays ?? 30),
+  );
+  const [paymentTermsDays, setPaymentTermsDays] = useState(
+    String(initialDocument?.paymentTermsDays ?? initSupplier?.creditDays ?? 30),
+  );
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState(initialDocument?.supplierInvoiceNo ?? '');
   const [supplierInvoiceDate, setSupplierInvoiceDate] = useState(
     initialDocument?.supplierInvoiceDate ?? todayIso(),
@@ -186,7 +234,12 @@ export function PurchaseFormPanel({
   const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod>(
     (initialDocument?.paymentMethod as PurchasePaymentMethod) ?? 'BANK',
   );
-  const [supplierTinMissing, setSupplierTinMissing] = useState(initialDocument?.supplierTinMissing ?? false);
+  const [supplierTinMissing, setSupplierTinMissing] = useState(
+    initialDocument?.supplierTinMissing ?? (initSupplier ? !initSupplier.tin : false),
+  );
+  const [supplierPsrMissing, setSupplierPsrMissing] = useState(
+    Boolean((initialDocument?.taxSnapshot as { psrPenaltyApplied?: boolean } | undefined)?.psrPenaltyApplied ?? false),
+  );
   const [vdsApplicable, setVdsApplicable] = useState(initialDocument?.vdsApplicable ?? true);
   const [tdsNature, setTdsNature] = useState<PurchaseTdsNature>(
     (initialDocument?.tdsNature as PurchaseTdsNature) ?? 'NONE',
@@ -196,30 +249,12 @@ export function PurchaseFormPanel({
   const [customHouseCode, setCustomHouseCode] = useState(initialDocument?.customHouseCode ?? '301-CHATTOGRAM');
   const [boeNumber, setBoeNumber] = useState(initialDocument?.boeNumber ?? '');
   const [boeDate, setBoeDate] = useState(initialDocument?.boeDate ?? todayIso());
-  const [cdBdt, setCdBdt] = useState(
-    initialDocument?.cdPoisha ? (Number(initialDocument.cdPoisha) / 100).toFixed(2) : '0.00',
-  );
-  const [rdBdt, setRdBdt] = useState(
-    initialDocument?.rdPoisha ? (Number(initialDocument.rdPoisha) / 100).toFixed(2) : '0.00',
-  );
-  const [sdBdt, setSdBdt] = useState(
-    initialDocument?.sdPoisha ? (Number(initialDocument.sdPoisha) / 100).toFixed(2) : '0.00',
-  );
-  const [importVatBdt, setImportVatBdt] = useState(
-    initialDocument?.importVatPoisha
-      ? (Number(initialDocument.importVatPoisha) / 100).toFixed(2)
-      : '0.00',
-  );
-  const [aitImportBdt, setAitImportBdt] = useState(
-    initialDocument?.aitImportPoisha
-      ? (Number(initialDocument.aitImportPoisha) / 100).toFixed(2)
-      : '0.00',
-  );
-  const [atImportBdt, setAtImportBdt] = useState(
-    initialDocument?.atImportPoisha
-      ? (Number(initialDocument.atImportPoisha) / 100).toFixed(2)
-      : '0.00',
-  );
+  const [cdBdt, setCdBdt] = useState(poishaToInput(initialDocument?.cdPoisha));
+  const [rdBdt, setRdBdt] = useState(poishaToInput(initialDocument?.rdPoisha));
+  const [sdBdt, setSdBdt] = useState(poishaToInput(initialDocument?.sdPoisha));
+  const [importVatBdt, setImportVatBdt] = useState(poishaToInput(initialDocument?.importVatPoisha));
+  const [aitImportBdt, setAitImportBdt] = useState(poishaToInput(initialDocument?.aitImportPoisha));
+  const [atImportBdt, setAtImportBdt] = useState(poishaToInput(initialDocument?.atImportPoisha));
   const [originalDocumentId, setOriginalDocumentId] = useState(initialDocument?.originalDocumentId ?? '');
   const [mushak68Number, setMushak68Number] = useState(initialDocument?.mushak68Number ?? '');
   const [debitReason, setDebitReason] = useState(initialDocument?.debitReason ?? '');
@@ -244,25 +279,28 @@ export function PurchaseFormPanel({
       cancelled = true;
     };
   }, [companyId, isDebitNote]);
+  useEffect(() => {
+    if (activeDocType !== 'PURCHASE_BILL' || !partyId || !companyId) {
+      setPartyPos([]);
+      setPartyGrns([]);
+      return undefined;
+    }
+    let cancelled = false;
+    void Promise.all([
+      purchaseApi.listPurchaseOrders(companyId, { partyId }).catch(() => ({ entries: [] as PurchaseOrder[] })),
+      purchaseApi.listGoodsReceivedNotes(companyId, { partyId }).catch(() => ({ entries: [] as GoodsReceivedNote[] })),
+    ]).then(([poRes, grnRes]) => {
+      if (cancelled) return;
+      setPartyPos(poRes.entries);
+      setPartyGrns(grnRes.entries);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDocType, companyId, partyId]);
+
   const [lines, setLines] = useState<FormLine[]>(initialDocument ? fromDocument(initialDocument) : [blankLine()]);
   const addLine = () => setLines((current) => [...current, blankLine()]);
-  const [selectedScenarioId, setSelectedScenarioId] = useState<PurchaseScenarioId | null>(null);
-  const selectedScenario = useMemo(
-    () => PURCHASE_TAX_SCENARIOS.find((entry) => entry.id === selectedScenarioId) ?? null,
-    [selectedScenarioId],
-  );
-  const applyScenario = (scenario: PurchaseTaxScenario) => {
-    setSelectedScenarioId(scenario.id);
-    setTdsNature(scenario.tdsNature);
-    setPaymentMethod(scenario.paymentMethod);
-    setVdsApplicable(scenario.vdsApplicable);
-    setLines((current) =>
-      current.map((line) => ({
-        ...line,
-        taxCategory: scenario.taxCategory,
-      })),
-    );
-  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
@@ -327,6 +365,8 @@ export function PurchaseFormPanel({
   const onSupplierChange = (value: string) => {
     setPartyId(value);
     if (initialDocument) return;
+    setPoId('');
+    setGrnId('');
     const supplier = suppliers.find((entry) => entry.id === value);
     if (supplier) {
       setPaymentTermsDays(String(supplier.creditDays));
@@ -392,16 +432,15 @@ export function PurchaseFormPanel({
     },
   });
 
-  const bdtToPoishaString = (bdtText: string): string => {
-    const val = Math.max(0, Number(bdtText) || 0);
-    return String(Math.round(val * 100));
-  };
+  const bdtToPoishaString = (bdtText: string): string => safeBdtToPoisha(bdtText).toString();
 
   const payload = useMemo<PurchaseDraftInput>(
     () => ({
       docType: activeDocType,
       partyId,
       branchId: branchId || null,
+      poId: poId || null,
+      grnId: grnId || null,
       docDate,
       dueDate,
       paymentTermsDays: Number(paymentTermsDays),
@@ -414,6 +453,7 @@ export function PurchaseFormPanel({
       narrationEn,
       paymentMethod,
       supplierTinMissing,
+      supplierPsrMissing,
       vdsApplicable,
       tdsNature,
       ...(isImportBoe
@@ -461,6 +501,7 @@ export function PurchaseFormPanel({
       debitReason,
       docDate,
       dueDate,
+      grnId,
       importVatBdt,
       isDebitNote,
       isImportBoe,
@@ -471,6 +512,7 @@ export function PurchaseFormPanel({
       partyId,
       paymentMethod,
       paymentTermsDays,
+      poId,
       rdBdt,
       reverseChargeChallanReference,
       sdBdt,
@@ -478,6 +520,7 @@ export function PurchaseFormPanel({
       supplierInvoiceNo,
       supplierMushak63Date,
       supplierMushak63Serial,
+      supplierPsrMissing,
       supplierTinMissing,
       tdsNature,
       vdsApplicable,
@@ -502,38 +545,35 @@ export function PurchaseFormPanel({
   );
 
   const statutorySplit = useMemo(() => {
-    let baseTotal = 0;
-    let vatTotal = 0;
+    let basePoisha = 0n;
+    let vatPoisha = 0n;
 
     for (const line of lines) {
-      const q = parseFloat(line.quantity) || 0;
-      const p = parseFloat(line.unitPrice) || 0;
-      const d = parseFloat(line.discount) || 0;
-      const lineBase = Math.max(0, q * p - d);
-      baseTotal += lineBase;
+      const lineBasePoisha = computeLineBasePoisha(line);
+      basePoisha += lineBasePoisha;
 
-      let vatRate = 0;
-      if (line.taxCategory === 'STANDARD_15') vatRate = 0.15;
-      else if (line.taxCategory === 'TRADING_5') vatRate = 0.05;
-      else if (line.taxCategory === 'PROCUREMENT_7_5') vatRate = 0.075;
-      vatTotal += lineBase * vatRate;
+      let vatRateBps = 0;
+      if (line.taxCategory === 'STANDARD_15') vatRateBps = 1500;
+      else if (line.taxCategory === 'TRADING_5') vatRateBps = 500;
+      else if (line.taxCategory === 'PROCUREMENT_7_5') vatRateBps = 750;
+      if (vatRateBps > 0) vatPoisha += applyRateBps(lineBasePoisha, vatRateBps);
     }
 
-    const cdVal = isImportBoe ? Math.max(0, parseFloat(cdBdt) || 0) : 0;
-    const rdVal = isImportBoe ? Math.max(0, parseFloat(rdBdt) || 0) : 0;
-    const sdVal = isImportBoe ? Math.max(0, parseFloat(sdBdt) || 0) : 0;
-    const importVatVal = isImportBoe ? Math.max(0, parseFloat(importVatBdt) || 0) : 0;
-    const aitImportVal = isImportBoe ? Math.max(0, parseFloat(aitImportBdt) || 0) : 0;
-    const atImportVal = isImportBoe ? Math.max(0, parseFloat(atImportBdt) || 0) : 0;
+    const cdPoisha = isImportBoe ? safeBdtToPoisha(cdBdt) : 0n;
+    const rdPoisha = isImportBoe ? safeBdtToPoisha(rdBdt) : 0n;
+    const sdPoisha = isImportBoe ? safeBdtToPoisha(sdBdt) : 0n;
+    const importVatPoisha = isImportBoe ? safeBdtToPoisha(importVatBdt) : 0n;
+    const aitImportPoisha = isImportBoe ? safeBdtToPoisha(aitImportBdt) : 0n;
+    const atImportPoisha = isImportBoe ? safeBdtToPoisha(atImportBdt) : 0n;
 
-    const nonRebatableDutyTotal = cdVal + rdVal + sdVal;
-    const landedCostTotal = baseTotal + nonRebatableDutyTotal;
-    const effectiveVatTotal = isImportBoe ? importVatVal + atImportVal : vatTotal;
+    const dutyPoisha = cdPoisha + rdPoisha + sdPoisha;
+    const landedCostPoisha = basePoisha + dutyPoisha;
+    const effectiveVatPoisha = isImportBoe ? importVatPoisha + atImportPoisha : vatPoisha;
 
     const sec46 = isImportBoe
       ? {
-          status: effectiveVatTotal > 0 ? ('CLAIMABLE' as const) : ('NONE' as const),
-          claimableVat: effectiveVatTotal,
+          status: effectiveVatPoisha > 0n ? ('CLAIMABLE' as const) : ('NONE' as const),
+          claimableVat: poishaToBdtNumber(effectiveVatPoisha),
           atRiskVat: 0,
           nonRebateableVat: 0,
           issues: [],
@@ -548,8 +588,8 @@ export function PurchaseFormPanel({
           }
         : evaluatePurchaseSec46Status({
             taxCategories: lines.map((line) => line.taxCategory as TaxCategory),
-            baseTotal,
-            vatTotal: effectiveVatTotal,
+            baseTotal: poishaToBdtNumber(basePoisha),
+            vatTotal: poishaToBdtNumber(effectiveVatPoisha),
             paymentMethod,
             supplierBin: selectedSupplier?.bin,
             mushak63Serial: supplierMushak63Serial,
@@ -558,10 +598,10 @@ export function PurchaseFormPanel({
           });
     const isSec46Eligible = isImportBoe || sec46.status === 'CLAIMABLE';
 
-    const vdsAmount = !isImportBoe && !isDebitNote && vdsApplicable ? vatTotal : 0;
+    const vdsPoisha = !isImportBoe && !isDebitNote && vdsApplicable ? vatPoisha : 0n;
 
     const hasTin = Boolean(selectedSupplier?.tin && /^\d{12}$/.test(selectedSupplier.tin.trim()));
-    const penaltyApplied = supplierTinMissing || !hasTin;
+    const penaltyApplied = supplierTinMissing || supplierPsrMissing || !hasTin;
 
     let tdsRateBps = 0;
     let sectionLabel = 'None';
@@ -585,39 +625,28 @@ export function PurchaseFormPanel({
       sectionLabel = 'Sec 88 Contract';
     }
 
-    const tdsAmount = !isImportBoe && !isDebitNote ? (baseTotal * tdsRateBps) / 10000 : 0;
-    const grossDocumentTotal =
-      landedCostTotal + effectiveVatTotal + aitImportVal;
-    const netPayable = grossDocumentTotal - vdsAmount - tdsAmount;
-    const treasuryObligation = vdsAmount + tdsAmount;
-
-    const basePoisha = BigInt(Math.round(baseTotal * 100));
-    const landedCostPoisha = BigInt(Math.round(landedCostTotal * 100));
-    const dutyPoisha = BigInt(Math.round(nonRebatableDutyTotal * 100));
-    const vatPoisha = BigInt(Math.round(effectiveVatTotal * 100));
-    const aitImportPoisha = BigInt(Math.round(aitImportVal * 100));
-    const withholdingPoisha = BigInt(Math.round((vdsAmount + tdsAmount) * 100));
-    const grossPoisha = landedCostPoisha + vatPoisha + aitImportPoisha;
+    const tdsPoisha = !isImportBoe && !isDebitNote && tdsRateBps > 0 ? applyRateBps(basePoisha, tdsRateBps) : 0n;
+    const grossPoisha = landedCostPoisha + effectiveVatPoisha + aitImportPoisha;
+    const treasuryPoisha = vdsPoisha + tdsPoisha;
+    const netPayablePoisha = grossPoisha > treasuryPoisha ? grossPoisha - treasuryPoisha : 0n;
 
     return {
-      baseTotal,
-      vatTotal: effectiveVatTotal,
       sec46,
       isSec46Eligible,
-      vdsAmount,
-      tdsAmount,
       tdsRateBps,
       sectionLabel,
       penaltyApplied,
-      netPayable,
-      treasuryObligation,
       basePoisha,
-      landedCostPoisha,
-      dutyPoisha,
       vatPoisha,
+      dutyPoisha,
+      landedCostPoisha,
+      effectiveVatPoisha,
+      vdsPoisha,
+      tdsPoisha,
       aitImportPoisha,
-      withholdingPoisha,
       grossPoisha,
+      treasuryPoisha,
+      netPayablePoisha,
     };
   }, [
     aitImportBdt,
@@ -634,6 +663,7 @@ export function PurchaseFormPanel({
     selectedSupplier,
     supplierMushak63Date,
     supplierMushak63Serial,
+    supplierPsrMissing,
     supplierTinMissing,
     tdsNature,
     vdsApplicable,
@@ -881,68 +911,7 @@ export function PurchaseFormPanel({
         </div>
       ) : null}
 
-      {/* 1-Click Bangladesh Business Scenario Picker */}
-      {!isImportBoe && !isDebitNote ? (
-        <div className="ql-card mt-4 p-4" data-testid="purchase-scenario-picker">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[13.5px] font-semibold text-ql-ink">
-                {L('1-Click Bangladesh Tax Scenario', 'এক ক্লিকে বাংলাদেশ কর ধরন')}
-              </p>
-              <p className="mt-0.5 text-[12.5px] text-ql-ink-muted">
-                {L(
-                  'Pick the everyday purchase type to pre-fill VAT rate, TDS section, VDS, and bank method — you can adjust any field afterwards.',
-                  'সাধারণ ক্রয়ের ধরন নির্বাচন করলে ভ্যাট হার, টিডিএস ধারা, ভিডিএস ও পরিশোধ মাধ্যম স্বয়ংক্রিয়ভাবে বসে যাবে—পরে যেকোনো ঘর পরিবর্তন করতে পারবেন।',
-                )}
-              </p>
-            </div>
-            {selectedScenario ? (
-              <button
-                type="button"
-                className="ql-btn ql-btn-ghost min-h-10 px-3 text-[12px]"
-                onClick={() => setSelectedScenarioId(null)}
-              >
-                {L('Clear guide', 'নির্দেশিকা লুকান')}
-              </button>
-            ) : null}
-          </div>
-
-          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={L('Purchase tax scenarios', 'ক্রয় কর ধরন')}>
-            {PURCHASE_TAX_SCENARIOS.map((scenario) => {
-              const active = selectedScenarioId === scenario.id;
-              return (
-                <button
-                  key={scenario.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-active={active ? 'true' : undefined}
-                  onClick={() => applyScenario(scenario)}
-                  className="ql-scenario-chip text-left"
-                >
-                  <span className="font-semibold">{L(scenario.labelEn, scenario.labelBn)}</span>
-                  <span className="ml-1.5 text-[12px] opacity-75">
-                    · {L(scenario.badgeEn, scenario.badgeBn)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedScenario ? (
-            <div className="mt-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 px-3 py-2.5 text-[12.5px] leading-relaxed text-ql-ink-muted">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-ql-ink">
-                  {L(selectedScenario.labelEn, selectedScenario.labelBn)}
-                </span>
-                <span className="ql-badge ql-badge-neutral text-[12px]">
-                  {L(selectedScenario.statutoryRefEn, selectedScenario.statutoryRefBn)}
-                </span>
-              </div>
-              <p className="mt-1">{getPurchaseScenarioNote(selectedScenario, experienceMode, locale)}</p>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {/* 1-Click Bangladesh Business Scenario Picker removed */}
 
       {isTaxPolicyError ? (
         <div
@@ -985,10 +954,8 @@ export function PurchaseFormPanel({
         <ValidationSummary errors={summaryErrors} title={L('Fix the following before saving', 'সংরক্ষণের আগে নিচের বিষয়গুলো ঠিক করুন')} />
       </div>
 
-      {/* 2-Column Split-Pane Workbench */}
-      <div className="ql-workbench-split mt-5">
-        {/* Left Pane: Form & Line Items */}
-        <div className="min-w-0 space-y-5">
+      {/* Full-Width Purchase Workbench */}
+      <div className="mt-5 min-w-0 space-y-5">
           <div className="ql-sheet-meta sm:grid-cols-2 xl:grid-cols-4">
             <div className="ql-sheet-meta-cell xl:col-span-2">
               <label htmlFor="purchase-party" className="ql-sheet-meta-label">
@@ -1182,6 +1149,53 @@ export function PurchaseFormPanel({
                 placeholder={L('Purpose or summary of purchase…', 'ক্রয়ের উদ্দেশ্য বা বিবরণ…')}
               />
             </div>
+            {activeDocType === 'PURCHASE_BILL' ? (
+              <>
+                <div className="ql-sheet-meta-cell">
+                  <label htmlFor="purchase-linked-po" className="ql-sheet-meta-label">
+                    {L('Linked PO (optional)', 'সংযুক্ত পিও (ঐচ্ছিক)')}
+                  </label>
+                  <select
+                    id="purchase-linked-po"
+                    value={poId}
+                    disabled={!partyId}
+                    onChange={(event) => setPoId(event.target.value)}
+                  >
+                    <option value="">{L('None (direct bill)', 'নেই (সরাসরি বিল)')}</option>
+                    {partyPos.map((po) => (
+                      <option key={po.id} value={po.id}>
+                        {po.poNumber} · ৳{po.totalBdt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="ql-sheet-meta-cell">
+                  <label htmlFor="purchase-linked-grn" className="ql-sheet-meta-label">
+                    {L('Linked GRN (optional)', 'সংযুক্ত জিআরএন (ঐচ্ছিক)')}
+                  </label>
+                  <select
+                    id="purchase-linked-grn"
+                    value={grnId}
+                    disabled={!partyId}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      setGrnId(nextId);
+                      const matched = partyGrns.find((entry) => entry.id === nextId);
+                      if (matched?.poId && !poId) setPoId(matched.poId);
+                    }}
+                  >
+                    <option value="">{L('None', 'নেই')}</option>
+                    {partyGrns
+                      .filter((entry) => !poId || !entry.poId || entry.poId === poId)
+                      .map((grn) => (
+                        <option key={grn.id} value={grn.id}>
+                          {grn.grnNumber} · {formatDate(grn.receivedDate)}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </>
+            ) : null}
           </div>
 
           {/* Conditional Import Bill of Entry (IMPORT_BOE) Section */}
@@ -1338,6 +1352,14 @@ export function PurchaseFormPanel({
               {L('Treat supplier e-TIN as missing (upscales TDS by 50%)', 'সরবরাহকারীর ই-টিআইএন অনুপস্থিত গণ্য করুন (টিডিএস ৫০% বৃদ্ধি পায়)')}
             </label>
             <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-muted">
+              <input
+                type="checkbox"
+                checked={supplierPsrMissing}
+                onChange={(event) => setSupplierPsrMissing(event.target.checked)}
+              />
+              {L('Treat Proof of Submission of Return (PSR) as missing (ITA 2023 s.264 — +50% TDS)', 'রিটার্ন দাখিলের প্রমাণ (PSR) অনুপস্থিত গণ্য করুন (আয়কর আইন ২০২৩ ধারা ২৬৪ — +৫০% টিডিএস)')}
+            </label>
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-ql-ink-muted">
               <input type="checkbox" checked={vdsApplicable} onChange={(event) => setVdsApplicable(event.target.checked)} />
               {L('Apply VDS on payment', 'পরিশোধে ভিডিএস প্রয়োগ করুন')}
             </label>
@@ -1377,10 +1399,7 @@ export function PurchaseFormPanel({
                 {lines.map((line, index) => {
                   const item = refs.items.find((entry) => entry.id === line.itemId);
                   const stock = Boolean(item?.isStockItem);
-                  const lineNet = Math.max(
-                    0,
-                    (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0) - (Number(line.discount) || 0),
-                  );
+                  const lineNetPoisha = computeLineBasePoisha(line);
                   const suggestion =
                     line.descriptionEn.trim().length >= 3
                       ? suggestCodingFromDescription(line.descriptionEn, lineAccounts, 'PURCHASE')
@@ -1562,7 +1581,7 @@ export function PurchaseFormPanel({
                         )}
                       </td>
                       <td className="ql-sheet-cell-pad ql-num text-right font-semibold text-ql-ink">
-                        {lineNet.toFixed(2)}
+                        {formatPoishaBdt(lineNetPoisha, locale)}
                       </td>
                       <td className="text-center">
                         <SheetRemoveButton
@@ -1578,149 +1597,298 @@ export function PurchaseFormPanel({
             </table>
           </SpreadsheetGrid>
 
-          <div className="ql-card p-4 sm:p-5" data-testid="live-cash-split-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[12.5px] font-bold tracking-tight text-ql-ink">
-                  {L('Live Cash Split & Section 46 Rebate', 'লাইভ নগদ বিভাজন ও ধারা ৪৬ ভ্যাট রেয়াত')}
+          <CollapsibleStatutoryGlDrawer
+            title={L('Statutory Tax Split, Section 46 Rebate & GL Preview', 'বিধিবদ্ধ কর বিভাজন, ধারা ৪৬ রেয়াত ও জিএল প্রিভিউ')}
+            defaultOpen={false}
+            badge={
+              statutorySplit.sec46.status === 'CLAIMABLE' ? (
+                <span className="ql-badge ql-badge-success text-[12px]">
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                  {L('s.46 Claimable', 'ধারা ৪৬ রেয়াতযোগ্য')}
                 </span>
-                {statutorySplit.sec46.status === 'CLAIMABLE' ? (
-                  <span className="ql-badge ql-badge-success text-[12px]">
-                    <CheckCircle2 size={12} aria-hidden="true" />
-                    {L('Claimable (Mushak 9.1 s.46)', 'রেয়াতযোগ্য (মূসক ৯.১ ধারা ৪৬)')}
-                  </span>
-                ) : statutorySplit.sec46.status === 'AT_RISK' ? (
-                  <span className="ql-badge ql-badge-warning text-[12px]">
-                    {L('At Risk — Fix in 1 Click', 'ঝুঁকিপূর্ণ — ১ ক্লিকে ঠিক করুন')}
-                  </span>
-                ) : statutorySplit.sec46.status === 'NON_REBATEABLE' ? (
-                  <span className="ql-badge ql-badge-neutral text-[12px]">
-                    {L('Added to Cost (s.46)', 'ব্যয়ের সাথে যুক্ত (ধারা ৪৬)')}
-                  </span>
-                ) : (
-                  <span className="ql-badge ql-badge-neutral text-[12px]">
-                    {L('No VAT Credit Applicable', 'কোনো ভ্যাট রেয়াত প্রযোজ্য নয়')}
-                  </span>
-                )}
-                {statutorySplit.penaltyApplied && statutorySplit.tdsRateBps > 0 ? (
-                  <span className="ql-badge ql-badge-danger text-[12px]">
-                    {L('+50% Sec 120 No e-TIN Rate', 'টিআইএন না থাকায় +৫০% টিডিএস')}
-                  </span>
-                ) : null}
-              </div>
-              <span className="ql-num text-[12px] font-medium text-ql-ink-muted">
-                {L('Taxable Base', 'করযোগ্য মূল্য')}: ৳
-                {statutorySplit.baseTotal.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}{' '}
-                · {L('Method', 'মাধ্যম')}: {humanizeEnumLabel(paymentMethod, locale)}
-              </span>
-            </div>
-
-            <div className="mt-3.5 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border sm:grid-cols-3">
-              {/* Pay to Supplier */}
-              <div className="bg-ql-accent-soft/55 px-4 py-3">
-                <p className="text-[12px] font-semibold text-ql-accent">
-                  {L('Pay to Supplier', 'সরবরাহকারীকে পরিশোধ')}
-                </p>
-                <p className="ql-num mt-1 text-[18px] font-bold text-ql-accent">
-                  ৳{statutorySplit.netPayable.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-                <p className="mt-0.5 text-[12px] text-ql-ink-muted">
-                  {L('Gross invoice less VDS & TDS', 'মোট বিল বাদ ভিডিএস ও টিডিএস')}
-                </p>
-              </div>
-
-              {/* Deposit to Govt Treasury (TDS + VDS) */}
-              <div className="bg-ql-surface px-4 py-3">
-                <p className="text-[12px] font-semibold text-ql-ink-muted">
-                  {L('Deposit to Govt Treasury (TDS + VDS)', 'সরকারি ট্রেজারিতে জমা (টিডিএস + ভিডিএস)')}
-                </p>
-                <p className="ql-num mt-1 text-[18px] font-bold text-ql-ink">
-                  ৳{statutorySplit.treasuryObligation.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-                <p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">
-                  {L('TDS', 'টিডিএস')} ({statutorySplit.sectionLabel}): ৳
-                  {statutorySplit.tdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                  · {L('VDS', 'ভিডিএস')}: ৳
-                  {statutorySplit.vdsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-              </div>
-
-              {/* Input VAT Rebate (Mushak 9.1 s.46) */}
-              <div
-                className={`px-4 py-3 ${
-                  statutorySplit.sec46.status === 'CLAIMABLE'
-                    ? 'bg-ql-brand-soft/45'
-                    : statutorySplit.sec46.status === 'AT_RISK'
-                      ? 'bg-ql-warning-soft/65'
-                      : 'bg-ql-surface-muted/70'
-                }`}
-              >
-                <p className="text-[12px] font-semibold text-ql-ink-muted">
-                  {L('Input VAT Rebate (Mushak 9.1 s.46)', 'ইনপুট ভ্যাট রেয়াত (মূসক ৯.১ ধারা ৪৬)')}
-                </p>
-                <p
-                  className={`ql-num mt-1 text-[18px] font-bold ${
-                    statutorySplit.sec46.status === 'CLAIMABLE'
-                      ? 'text-ql-brand'
-                      : statutorySplit.sec46.status === 'AT_RISK'
-                        ? 'text-ql-warning'
-                        : 'text-ql-ink-muted'
-                  }`}
-                >
-                  ৳{statutorySplit.vatTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
-                <p className="mt-0.5 text-[12px] text-ql-ink-muted">
-                  {statutorySplit.sec46.status === 'CLAIMABLE'
-                    ? L('Claimable in your monthly VAT return', 'মাসিক ভ্যাট রিটার্নে সমন্বয়যোগ্য')
-                    : statutorySplit.sec46.status === 'AT_RISK'
-                      ? L('At risk until missing compliance checks are resolved', 'প্রয়োজনীয় তথ্য না দিলে রেয়াত ঝুঁকিতে')
-                      : statutorySplit.sec46.status === 'NON_REBATEABLE'
-                        ? L('Reduced VAT absorbs into inventory / expense cost', 'হ্রাসকৃত ভ্যাট খরচের সাথে যুক্ত হয়')
-                        : L('Zero input VAT on this bill', 'এই বিলে কোনো ইনপুট ভ্যাট নেই')}
-                </p>
-              </div>
-            </div>
-
-            {statutorySplit.sec46.issues.length > 0 ? (
-              <div className="mt-3 space-y-2 rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-3">
-                {statutorySplit.sec46.issues.map((issue) => (
-                  <div key={issue.code} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                    <span className="font-medium text-ql-warning">
-                      {L(issue.labelEn, issue.labelBn)}
+              ) : statutorySplit.sec46.status === 'AT_RISK' ? (
+                <span className="ql-badge ql-badge-warning text-[12px]">
+                  {L('s.46 At Risk', 'ধারা ৪৬ ঝুঁকিতে')}
+                </span>
+              ) : statutorySplit.sec46.status === 'NON_REBATEABLE' ? (
+                <span className="ql-badge ql-badge-neutral text-[12px]">
+                  {L('VAT Absorbed', 'ভ্যাট ব্যয়ে যুক্ত')}
+                </span>
+              ) : (
+                <span className="ql-badge ql-badge-neutral text-[12px]">
+                  {L('No VAT Credit', 'ভ্যাট ক্রেডিট নেই')}
+                </span>
+              )
+            }
+            summary={`${L('Pay Supplier', 'সরবরাহকারীকে')} ${formatPoishaBdt(statutorySplit.netPayablePoisha, locale)} · ${L('Treasury', 'ট্রেজারি')} ${formatPoishaBdt(statutorySplit.treasuryPoisha, locale)} · ${L('VAT', 'ভ্যাট')} ${formatPoishaBdt(statutorySplit.effectiveVatPoisha, locale)}`}
+          >
+            <div className="space-y-4">
+              <div className="ql-card p-4 sm:p-5" data-testid="live-cash-split-card">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12.5px] font-bold tracking-tight text-ql-ink">
+                      {L('Live Cash Split & Section 46 Rebate', 'লাইভ নগদ বিভাজন ও ধারা ৪৬ ভ্যাট রেয়াত')}
                     </span>
-                    {issue.code === 'CASH_OVER_LIMIT' ? (
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('BANK')}
-                        className="ql-btn ql-btn-primary min-h-10 px-3 text-[12px]"
-                      >
-                        {L(issue.actionEn ?? 'Switch to Banking Channel', issue.actionBn ?? 'ব্যাংক চ্যানেলে পরিবর্তন করুন')}
-                      </button>
-                    ) : issue.code === 'MISSING_MUSHAK_63' ? (
-                      <button
-                        type="button"
-                        onClick={() => mushak63InputRef.current?.focus()}
-                        className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
-                      >
-                        {L('Enter Mushak 6.3 now', 'মূসক ৬.৩ লিখুন')}
-                      </button>
-                    ) : issue.code === 'MISSING_REVERSE_CHALLAN' ? (
-                      <button
-                        type="button"
-                        onClick={() => reverseChallanInputRef.current?.focus()}
-                        className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
-                      >
-                        {L('Add Challan Reference', 'চালান নম্বর লিখুন')}
-                      </button>
+                    {statutorySplit.sec46.status === 'CLAIMABLE' ? (
+                      <span className="ql-badge ql-badge-success text-[12px]">
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        {L('Claimable (Mushak 9.1 s.46)', 'রেয়াতযোগ্য (মূসক ৯.১ ধারা ৪৬)')}
+                      </span>
+                    ) : statutorySplit.sec46.status === 'AT_RISK' ? (
+                      <span className="ql-badge ql-badge-warning text-[12px]">
+                        {L('At Risk — Fix in 1 Click', 'ঝুঁকিপূর্ণ — ১ ক্লিকে ঠিক করুন')}
+                      </span>
+                    ) : statutorySplit.sec46.status === 'NON_REBATEABLE' ? (
+                      <span className="ql-badge ql-badge-neutral text-[12px]">
+                        {L('Added to Cost (s.46)', 'ব্যয়ের সাথে যুক্ত (ধারা ৪৬)')}
+                      </span>
+                    ) : (
+                      <span className="ql-badge ql-badge-neutral text-[12px]">
+                        {L('No VAT Credit Applicable', 'কোনো ভ্যাট রেয়াত প্রযোজ্য নয়')}
+                      </span>
+                    )}
+                    {statutorySplit.penaltyApplied && statutorySplit.tdsRateBps > 0 ? (
+                      <span className="ql-badge ql-badge-danger text-[12px]">
+                        {L('+50% Sec 120 / 264 No e-TIN / PSR Rate', 'ই-টিআইএন / পিএসআর না থাকায় +৫০% টিডিএস')}
+                      </span>
                     ) : null}
                   </div>
-                ))}
+                  <span className="ql-num text-[12px] font-medium text-ql-ink-muted">
+                    {L('Taxable Base', 'করযোগ্য মূল্য')}: {formatPoishaBdt(statutorySplit.basePoisha, locale)} · {L('Method', 'মাধ্যম')}:{' '}
+                    {humanizeEnumLabel(paymentMethod, locale)}
+                  </span>
+                </div>
+
+                <div className="mt-3.5 grid gap-px overflow-hidden rounded-xl border border-ql-border bg-ql-border sm:grid-cols-3">
+                  {/* Pay to Supplier */}
+                  <div className="bg-ql-accent-soft/55 px-4 py-3">
+                    <p className="text-[12px] font-semibold text-ql-accent">
+                      {L('Pay to Supplier', 'সরবরাহকারীকে পরিশোধ')}
+                    </p>
+                    <p className="ql-num mt-1 text-[18px] font-bold text-ql-accent">
+                      {formatPoishaBdt(statutorySplit.netPayablePoisha, locale)}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+                      {L('Gross invoice less VDS & TDS', 'মোট বিল বাদ ভিডিএস ও টিডিএস')}
+                    </p>
+                  </div>
+
+                  {/* Deposit to Govt Treasury (TDS + VDS) */}
+                  <div className="bg-ql-surface px-4 py-3">
+                    <p className="text-[12px] font-semibold text-ql-ink-muted">
+                      {L('Deposit to Govt Treasury (TDS + VDS)', 'সরকারি ট্রেজারিতে জমা (টিডিএস + ভিডিএস)')}
+                    </p>
+                    <p className="ql-num mt-1 text-[18px] font-bold text-ql-ink">
+                      {formatPoishaBdt(statutorySplit.treasuryPoisha, locale)}
+                    </p>
+                    <p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">
+                      {L('TDS', 'টিডিএস')} ({statutorySplit.sectionLabel}): {formatPoishaBdt(statutorySplit.tdsPoisha, locale)} · {L('VDS', 'ভিডিএস')}:{' '}
+                      {formatPoishaBdt(statutorySplit.vdsPoisha, locale)}
+                    </p>
+                  </div>
+
+                  {/* Input VAT Rebate (Mushak 9.1 s.46) */}
+                  <div
+                    className={`px-4 py-3 ${
+                      statutorySplit.sec46.status === 'CLAIMABLE'
+                        ? 'bg-ql-brand-soft/45'
+                        : statutorySplit.sec46.status === 'AT_RISK'
+                          ? 'bg-ql-warning-soft/65'
+                          : 'bg-ql-surface-muted/70'
+                    }`}
+                  >
+                    <p className="text-[12px] font-semibold text-ql-ink-muted">
+                      {L('Input VAT Rebate (Mushak 9.1 s.46)', 'ইনপুট ভ্যাট রেয়াত (মূসক ৯.১ ধারা ৪৬)')}
+                    </p>
+                    <p
+                      className={`ql-num mt-1 text-[18px] font-bold ${
+                        statutorySplit.sec46.status === 'CLAIMABLE'
+                          ? 'text-ql-brand'
+                          : statutorySplit.sec46.status === 'AT_RISK'
+                            ? 'text-ql-warning'
+                            : 'text-ql-ink-muted'
+                      }`}
+                    >
+                      {formatPoishaBdt(statutorySplit.effectiveVatPoisha, locale)}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-ql-ink-muted">
+                      {statutorySplit.sec46.status === 'CLAIMABLE'
+                        ? L('Claimable in your monthly VAT return', 'মাসিক ভ্যাট রিটার্নে সমন্বয়যোগ্য')
+                        : statutorySplit.sec46.status === 'AT_RISK'
+                          ? L('At risk until missing compliance checks are resolved', 'প্রয়োজনীয় তথ্য না দিলে রেয়াত ঝুঁকিতে')
+                          : statutorySplit.sec46.status === 'NON_REBATEABLE'
+                            ? L('Reduced VAT absorbs into inventory / expense cost', 'হ্রাসকৃত ভ্যাট খরচের সাথে যুক্ত হয়')
+                            : L('Zero input VAT on this bill', 'এই বিলে কোনো ইনপুট ভ্যাট নেই')}
+                    </p>
+                  </div>
+                </div>
+
+                {statutorySplit.sec46.issues.length > 0 ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-ql-warning/35 bg-ql-warning-soft p-3">
+                    {statutorySplit.sec46.issues.map((issue) => (
+                      <div key={issue.code} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                        <span className="font-medium text-ql-warning">
+                          {L(issue.labelEn, issue.labelBn)}
+                        </span>
+                        {issue.code === 'CASH_OVER_LIMIT' ? (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod('BANK')}
+                            className="ql-btn ql-btn-primary min-h-10 px-3 text-[12px]"
+                          >
+                            {L(issue.actionEn ?? 'Switch to Banking Channel', issue.actionBn ?? 'ব্যাংক চ্যানেলে পরিবর্তন করুন')}
+                          </button>
+                        ) : issue.code === 'MISSING_MUSHAK_63' ? (
+                          <button
+                            type="button"
+                            onClick={() => mushak63InputRef.current?.focus()}
+                            className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                          >
+                            {L('Enter Mushak 6.3 now', 'মূসক ৬.৩ লিখুন')}
+                          </button>
+                        ) : issue.code === 'MISSING_REVERSE_CHALLAN' ? (
+                          <button
+                            type="button"
+                            onClick={() => reverseChallanInputRef.current?.focus()}
+                            className="ql-btn ql-btn-secondary min-h-10 px-3 text-[12px]"
+                          >
+                            {L('Add Challan Reference', 'চালান নম্বর লিখুন')}
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="space-y-4">
+                  <TaxWaterfallBar
+                    netPoisha={statutorySplit.basePoisha}
+                    sdPoisha={statutorySplit.dutyPoisha}
+                    vatPoisha={statutorySplit.effectiveVatPoisha + statutorySplit.aitImportPoisha}
+                    withholdingPoisha={statutorySplit.treasuryPoisha}
+                    locale={locale}
+                  />
+                  <BalanceBeamSvg
+                    debitPoisha={statutorySplit.grossPoisha}
+                    creditPoisha={statutorySplit.grossPoisha}
+                    locale={locale}
+                  />
+                </div>
+
+                <div className="ql-surface-elevated p-3.5 text-[12px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-ink">
+                      <BookOpen size={14} className="text-ql-brand" />
+                      {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
+                    </span>
+                    <span className="ql-badge ql-badge-neutral text-[12px]">
+                      {isImportBoe
+                        ? 'Customs BoE'
+                        : isDebitNote
+                          ? 'Mushak 6.8'
+                          : isExpense
+                            ? L('Expense', 'ব্যয়')
+                            : 'Mushak 6.1'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 text-[12px]">
+                    {isDebitNote ? (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ql-ink"><span className="ql-num font-medium">Dr 2110</span> Accounts Payable</span>
+                          <span className="ql-num font-semibold text-ql-ink">
+                            {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                          <span><span className="ql-num">Cr 1310 / 5100</span> Purchase Return</span>
+                          <span className="ql-num font-semibold text-ql-ink">
+                            {formatPoishaBdt(statutorySplit.basePoisha, locale)}
+                          </span>
+                        </div>
+                        {statutorySplit.effectiveVatPoisha > 0n ? (
+                          <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                            <span><span className="ql-num">Cr 1140</span> Input VAT Decreasing Adj.</span>
+                            <span className="ql-num font-semibold text-ql-ink">
+                              {formatPoishaBdt(statutorySplit.effectiveVatPoisha, locale)}
+                            </span>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : isImportBoe ? (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1310</span> Inventory (Landed Cost)</span>
+                          <span className="ql-num font-semibold text-ql-ink">
+                            {formatPoishaBdt(statutorySplit.landedCostPoisha, locale)}
+                          </span>
+                        </div>
+                        {statutorySplit.effectiveVatPoisha > 0n ? (
+                          <div className="flex items-center justify-between">
+                            <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1140</span> Input VAT &amp; AT Rebate</span>
+                            <span className="ql-num font-semibold text-ql-ink">
+                              {formatPoishaBdt(statutorySplit.effectiveVatPoisha, locale)}
+                            </span>
+                          </div>
+                        ) : null}
+                        {statutorySplit.aitImportPoisha > 0n ? (
+                          <div className="flex items-center justify-between">
+                            <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1150</span> Import AIT (u/s 120)</span>
+                            <span className="ql-num font-semibold text-ql-ink">
+                              {formatPoishaBdt(statutorySplit.aitImportPoisha, locale)}
+                            </span>
+                          </div>
+                        ) : null}
+                        <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                          <span><span className="ql-num">Cr 2110</span> Foreign Supplier / Customs</span>
+                          <span className="ql-num font-semibold text-ql-ink">
+                            {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-ql-ink">
+                            <span className="ql-num font-medium">Dr {isExpense ? '5200' : '1310'}</span> {isExpense ? 'Expense' : 'Inventory / Cost'}
+                          </span>
+                          <span className="ql-num font-semibold text-ql-ink">
+                            {formatPoishaBdt(
+                              statutorySplit.isSec46Eligible
+                                ? statutorySplit.basePoisha
+                                : statutorySplit.grossPoisha,
+                              locale,
+                            )}
+                          </span>
+                        </div>
+                        {statutorySplit.isSec46Eligible && statutorySplit.effectiveVatPoisha > 0n ? (
+                          <div className="flex items-center justify-between">
+                            <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1140</span> Input VAT Claimable</span>
+                            <span className="ql-num font-semibold text-ql-ink">
+                              {formatPoishaBdt(statutorySplit.effectiveVatPoisha, locale)}
+                            </span>
+                          </div>
+                        ) : null}
+                        <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
+                          <span><span className="ql-num">Cr 2110</span> Accounts Payable</span>
+                          <span className="ql-num font-semibold text-ql-ink">
+                            {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">
+                    {poishaToWords(statutorySplit.grossPoisha, locale)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </CollapsibleStatutoryGlDrawer>
 
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface py-3">
             <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={addLine}>
@@ -1741,134 +1909,6 @@ export function PurchaseFormPanel({
               'সরবরাহকারী, চালান নম্বর ও অন্তত একটি বৈধ লাইন দিলেই খসড়া স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়।',
             )}
           </p>
-        </div>
-
-        {/* Right Sticky Inspector Rail */}
-        <aside className="ql-workbench-rail" aria-label={L('Live procure-to-pay inspector', 'লাইভ ক্রয় পরিদর্শক')}>
-          <TaxWaterfallBar
-            netPoisha={statutorySplit.basePoisha}
-            sdPoisha={statutorySplit.dutyPoisha}
-            vatPoisha={statutorySplit.vatPoisha + statutorySplit.aitImportPoisha}
-            withholdingPoisha={statutorySplit.withholdingPoisha}
-            locale={locale}
-          />
-
-          <BalanceBeamSvg
-            debitPoisha={statutorySplit.grossPoisha}
-            creditPoisha={statutorySplit.grossPoisha}
-            locale={locale}
-          />
-
-          <div className="ql-surface-elevated p-3.5 text-[12px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ql-ink">
-                <BookOpen size={14} className="text-ql-brand" />
-                {L('Live GL Posting Preview', 'লাইভ জিএল পোস্টিং প্রিভিউ')}
-              </span>
-              <span className="ql-badge ql-badge-neutral text-[12px]">
-                {isImportBoe
-                  ? 'Customs BoE'
-                  : isDebitNote
-                    ? 'Mushak 6.8'
-                    : isExpense
-                      ? L('Expense', 'ব্যয়')
-                      : 'Mushak 6.1'}
-              </span>
-            </div>
-
-            <div className="mt-2.5 space-y-1.5 border-t border-ql-border pt-2.5 text-[12px]">
-              {isDebitNote ? (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-ql-ink"><span className="ql-num font-medium">Dr 2110</span> Accounts Payable</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span><span className="ql-num">Cr 1310 / 5100</span> Purchase Return</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(statutorySplit.basePoisha, locale)}
-                    </span>
-                  </div>
-                  {statutorySplit.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                      <span><span className="ql-num">Cr 1140</span> Input VAT Decreasing Adj.</span>
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
-                      </span>
-                    </div>
-                  ) : null}
-                </>
-              ) : isImportBoe ? (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1310</span> Inventory (Landed Cost)</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(statutorySplit.landedCostPoisha, locale)}
-                    </span>
-                  </div>
-                  {statutorySplit.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between">
-                      <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1140</span> Input VAT &amp; AT Rebate</span>
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
-                      </span>
-                    </div>
-                  ) : null}
-                  {statutorySplit.aitImportPoisha > 0n ? (
-                    <div className="flex items-center justify-between">
-                      <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1150</span> Import AIT (u/s 120)</span>
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {formatPoishaBdt(statutorySplit.aitImportPoisha, locale)}
-                      </span>
-                    </div>
-                  ) : null}
-                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span><span className="ql-num">Cr 2110</span> Foreign Supplier / Customs</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-ql-ink">
-                      <span className="ql-num font-medium">Dr {isExpense ? '5200' : '1310'}</span> {isExpense ? 'Expense' : 'Inventory / Cost'}
-                    </span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(
-                        statutorySplit.isSec46Eligible
-                          ? statutorySplit.basePoisha
-                          : statutorySplit.grossPoisha,
-                        locale,
-                      )}
-                    </span>
-                  </div>
-                  {statutorySplit.isSec46Eligible && statutorySplit.vatPoisha > 0n ? (
-                    <div className="flex items-center justify-between">
-                      <span className="text-ql-ink"><span className="ql-num font-medium">Dr 1140</span> Input VAT Claimable</span>
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {formatPoishaBdt(statutorySplit.vatPoisha, locale)}
-                      </span>
-                    </div>
-                  ) : null}
-                  <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                    <span><span className="ql-num">Cr 2110</span> Accounts Payable</span>
-                    <span className="ql-num font-semibold text-ql-ink">
-                      {formatPoishaBdt(statutorySplit.grossPoisha, locale)}
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <p className="mt-2.5 border-t border-ql-border pt-2 text-[12px] text-ql-ink-muted">
-              {poishaToWords(statutorySplit.grossPoisha, locale)}
-            </p>
-          </div>
-        </aside>
       </div>
     </section>
   );

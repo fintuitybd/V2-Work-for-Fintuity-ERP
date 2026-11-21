@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Boxes,
-  Calculator,
   CheckCircle2,
   Factory,
   FileText,
@@ -10,13 +9,12 @@ import {
   Plus,
   Printer,
   RefreshCw,
-  Scale,
   Send,
   Trash2,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { applyRateBps, bdtToPoisha, formatPoisha, normalizeDigits, safeParseBigInt } from '../../core/money';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { inventoryApi, type Mushak43Declaration, type ProductionBatch } from '../../inventory/api';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -25,6 +23,56 @@ import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { Mushak43PrintModal } from './Mushak43PrintModal';
 import type { InventoryRefs } from './inventoryUi';
+
+function safeBdtToPoisha(value: string | number | bigint, fallback = 0n): bigint {
+  try {
+    const parsed = bdtToPoisha(value);
+    return parsed >= 0n ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function parseBdtToPoishaStrict(value: string, label: string): bigint {
+  try {
+    const parsed = bdtToPoisha(value);
+    if (parsed < 0n) {
+      throw new Error(`Negative amount is not allowed for ${label}.`);
+    }
+    return parsed;
+  } catch {
+    throw new Error(`Invalid BDT amount for ${label}: ${value}`);
+  }
+}
+
+function parseQtyScaled4(value: string): bigint {
+  const s = normalizeDigits(String(value ?? '')).replace(/,/g, '').trim();
+  if (!s) return 0n;
+  if (!/^\d*(\.\d*)?$/.test(s) || s === '.') return 0n;
+  const [wholeRaw = '0', fracRaw = ''] = s.split('.');
+  const whole = wholeRaw === '' ? 0n : BigInt(wholeRaw);
+  const frac = BigInt((fracRaw + '0000').slice(0, 4));
+  return whole * 10000n + frac;
+}
+
+function formatScaled4(scaled: bigint): string {
+  const whole = scaled / 10000n;
+  const frac = scaled % 10000n;
+  return `${whole}.${frac.toString().padStart(4, '0')}`;
+}
+
+function safePercentToBps(value: string): number {
+  try {
+    const bps = Number(bdtToPoisha(value || '0'));
+    return Number.isFinite(bps) ? Math.max(0, Math.min(10000, bps)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function formatBdtPlain(poisha: bigint, locale: 'en-BD' | 'bn-BD'): string {
+  return formatPoisha(poisha, { locale, showSymbol: false });
+}
 
 interface Mushak43PageProps {
   companyId: string;
@@ -71,7 +119,7 @@ export function Mushak43Page({
   refreshKey = 0,
   onChanged,
 }: Mushak43PageProps) {
-  const { locale, experienceMode } = usePreferences();
+  const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
 
   const [activeSubTab, setActiveSubTab] = useState<'DECLARATIONS' | 'BATCHES'>('DECLARATIONS');
@@ -111,11 +159,6 @@ export function Mushak43Page({
   const [overrideReason, setOverrideReason] = useState('');
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [submittingDecl, setSubmittingDecl] = useState(false);
-
-  // Interactive Mushak 4.3 Input-Output Guide state
-  const [guideDeclId, setGuideDeclId] = useState('');
-  const [guideInputShiftPct, setGuideInputShiftPct] = useState(0);
-  const [guideWastageOverridePct, setGuideWastageOverridePct] = useState<number | null>(null);
 
   const loadData = useCallback(async () => {
     if (!companyId) return;
@@ -173,125 +216,27 @@ export function Mushak43Page({
     );
   };
 
-  // Calculations for preview in declaration modal
+  // Calculations for preview in declaration modal (BigInt poisha & 4dp scaled quantity)
   const computedIngredients = ingredients.map((ing) => {
-    const net = parseFloat(ing.netQuantity) || 0;
-    const wastage = ing.wastageBps / 10000;
-    const gross = net + net * wastage;
-    const rate = parseFloat(ing.ratePerUnitBdt) || 0;
-    const cost = gross * rate;
+    const netScaled = parseQtyScaled4(ing.netQuantity);
+    const grossScaled = netScaled + (netScaled * BigInt(ing.wastageBps)) / 10000n;
+    const ratePoisha = safeBdtToPoisha(ing.ratePerUnitBdt);
+    const costPoisha = (grossScaled * ratePoisha + 5000n) / 10000n;
     const isAbnormal = ing.wastageBps > 1000; // >10%
-    return { gross, cost, isAbnormal };
+    return { grossScaled, costPoisha, isAbnormal };
   });
 
-  const totalRmCostBdt = computedIngredients.reduce((sum, ing) => sum + ing.cost, 0);
-  const totalLaborBdt = parseFloat(directLaborBdt) || 0;
-  const totalOverheadBdt = parseFloat(overheadBdt) || 0;
-  const totalPackagingBdt = parseFloat(packagingBdt) || 0;
-  const totalProductionCostBdt = totalRmCostBdt + totalLaborBdt + totalOverheadBdt + totalPackagingBdt;
-  const profitBdt = (totalProductionCostBdt * profitMarginBps) / 10000;
-  const computedRetailPriceBdt = customRetailPriceBdt ? parseFloat(customRetailPriceBdt) || 0 : totalProductionCostBdt + profitBdt;
+  const totalRmCostPoisha = computedIngredients.reduce((sum, ing) => sum + ing.costPoisha, 0n);
+  const totalLaborPoisha = safeBdtToPoisha(directLaborBdt);
+  const totalOverheadPoisha = safeBdtToPoisha(overheadBdt);
+  const totalPackagingPoisha = safeBdtToPoisha(packagingBdt);
+  const totalProductionCostPoisha =
+    totalRmCostPoisha + totalLaborPoisha + totalOverheadPoisha + totalPackagingPoisha;
+  const profitPoisha = applyRateBps(totalProductionCostPoisha, profitMarginBps);
+  const computedRetailPricePoisha = customRetailPriceBdt
+    ? safeBdtToPoisha(customRetailPriceBdt)
+    : totalProductionCostPoisha + profitPoisha;
   const hasAbnormalWastageAny = computedIngredients.some((i) => i.isAbnormal);
-
-  const selectedGuideDecl = useMemo(
-    () =>
-      declarations.find((d) => d.id === guideDeclId) ??
-      declarations.find((d) => d.status !== 'SUPERSEDED') ??
-      declarations[0] ??
-      null,
-    [declarations, guideDeclId],
-  );
-
-  const guideMetrics = useMemo(() => {
-    const isSample = !selectedGuideDecl;
-    const outQty = selectedGuideDecl ? Math.max(parseFloat(selectedGuideDecl.outputQuantity || '1') || 1, 0.0001) : 1;
-    const declaredRmUnit = selectedGuideDecl
-      ? (parseFloat(selectedGuideDecl.totalRawMaterialCostBdt || '0') || 0) / outQty
-      : 420;
-    const declaredOverheadUnit = selectedGuideDecl
-      ? ((parseFloat(selectedGuideDecl.directLaborCostBdt || '0') || 0) +
-          (parseFloat(selectedGuideDecl.manufacturingOverheadBdt || '0') || 0) +
-          (parseFloat(selectedGuideDecl.packagingCostBdt || '0') || 0)) /
-        outQty
-      : 120;
-    const declaredUnitCost = selectedGuideDecl
-      ? (parseFloat(selectedGuideDecl.totalCostOfProductionBdt || '0') || declaredRmUnit + declaredOverheadUnit) / outQty
-      : declaredRmUnit + declaredOverheadUnit;
-    const declaredUnitPrice = selectedGuideDecl
-      ? (parseFloat(selectedGuideDecl.declaredRetailPriceBdt || '0') || declaredUnitCost * 1.15) / outQty
-      : declaredUnitCost * 1.15;
-
-    const ingList = selectedGuideDecl?.ingredients ?? [];
-    let weightedNetValue = 0;
-    let weightedWastageNumerator = 0;
-    let maxIngWastagePct = 0;
-    let rebatableCostSum = 0;
-    let totalIngCostSum = 0;
-
-    for (const ing of ingList) {
-      const net = parseFloat(ing.netQuantity || '0') || 0;
-      const rate = parseFloat(ing.ratePerUnitBdt || '0') || 0;
-      const wPct = (ing.wastageBps || 0) / 100;
-      const baseVal = net * rate;
-      const grossVal = parseFloat(ing.totalCostBdt || '0') || baseVal * (1 + wPct / 100);
-      weightedNetValue += baseVal;
-      weightedWastageNumerator += baseVal * wPct;
-      if (wPct > maxIngWastagePct) maxIngWastagePct = wPct;
-      totalIngCostSum += grossVal;
-      if (ing.rebatableInputVat) rebatableCostSum += grossVal;
-    }
-
-    const baselineWastagePct =
-      ingList.length > 0
-        ? weightedNetValue > 0
-          ? weightedWastageNumerator / weightedNetValue
-          : maxIngWastagePct
-        : 5;
-    const activeWastagePct = guideWastageOverridePct ?? Number(baselineWastagePct.toFixed(1));
-    const effectiveMaxWastagePct =
-      guideWastageOverridePct !== null
-        ? guideWastageOverridePct
-        : Math.max(activeWastagePct, selectedGuideDecl?.hasAbnormalWastage ? Math.max(maxIngWastagePct, 10.5) : maxIngWastagePct);
-
-    const rmMultiplierFromWastage = (1 + activeWastagePct / 100) / Math.max(1 + baselineWastagePct / 100, 0.0001);
-    const projectedRmUnit = declaredRmUnit * (1 + guideInputShiftPct / 100) * rmMultiplierFromWastage;
-    const projectedUnitCost = projectedRmUnit + declaredOverheadUnit;
-    const costVariancePct = declaredUnitCost > 0 ? ((projectedUnitCost - declaredUnitCost) / declaredUnitCost) * 100 : 0;
-    const absVariancePct = Math.abs(costVariancePct);
-
-    const valueAdditionBdt = declaredUnitPrice - declaredRmUnit;
-    const valueAdditionPct = declaredRmUnit > 0 ? (valueAdditionBdt / declaredRmUnit) * 100 : 0;
-    const rebatableSharePct =
-      totalIngCostSum > 0 ? (rebatableCostSum / totalIngCostSum) * 100 : 100;
-
-    const nbrThresholdTier: 'WITHIN' | 'APPROACHING' | 'REVISION_REQUIRED' =
-      absVariancePct >= 7.5 ? 'REVISION_REQUIRED' : absVariancePct >= 5.5 ? 'APPROACHING' : 'WITHIN';
-
-    const wastageTier: 'NORMAL' | 'APPROACHING' | 'ABNORMAL' =
-      effectiveMaxWastagePct > 10 ? 'ABNORMAL' : effectiveMaxWastagePct >= 8 ? 'APPROACHING' : 'NORMAL';
-
-    return {
-      isSample,
-      itemName: selectedGuideDecl?.finishedItemName ?? L('Sample Manufactured SKU', 'নমুনা উৎপাদিত পণ্য'),
-      unit: selectedGuideDecl?.outputUnit ?? 'Pcs',
-      declaredRmUnit,
-      declaredOverheadUnit,
-      declaredUnitCost,
-      declaredUnitPrice,
-      baselineWastagePct,
-      activeWastagePct,
-      effectiveMaxWastagePct,
-      projectedRmUnit,
-      projectedUnitCost,
-      costVariancePct,
-      absVariancePct,
-      valueAdditionBdt,
-      valueAdditionPct,
-      rebatableSharePct,
-      nbrThresholdTier,
-      wastageTier,
-    };
-  }, [L, guideInputShiftPct, guideWastageOverridePct, selectedGuideDecl]);
 
   // Submit Declaration Handler
   const handleCreateDeclaration = async (e: React.FormEvent) => {
@@ -308,6 +253,24 @@ export function Mushak43Page({
     setSubmittingDecl(true);
     setError(null);
     try {
+      const laborPoisha = parseBdtToPoishaStrict(directLaborBdt, L('Direct Labor', 'প্রত্যক্ষ শ্রম'));
+      const overheadPoisha = parseBdtToPoishaStrict(overheadBdt, L('Mfg Overhead', 'কারখানা উপরি ব্যয়'));
+      const packagingPoisha = parseBdtToPoishaStrict(packagingBdt, L('Packaging Cost', 'প্যাকিং খরচ'));
+      const parsedIngredients = ingredients.map((ing, idx) => ({
+        rawItemId: ing.rawItemId,
+        netQuantity: ing.netQuantity,
+        wastageBps: ing.wastageBps,
+        unit: ing.unit,
+        ratePerUnitPoisha: parseBdtToPoishaStrict(
+          ing.ratePerUnitBdt,
+          L(`Ingredient #${idx + 1} Rate`, `উপকরণ #${idx + 1} দর`),
+        ).toString(),
+        rebatableInputVat: ing.rebatableInputVat,
+      }));
+      const retailPricePoisha = customRetailPriceBdt
+        ? parseBdtToPoishaStrict(customRetailPriceBdt, L('Declared Price', 'ঘোষিত মূল্য'))
+        : computedRetailPricePoisha;
+
       await inventoryApi.mushak43Create(companyId, {
         finishedItemId: selectedFinishedItemId,
         outputQuantity,
@@ -315,19 +278,12 @@ export function Mushak43Page({
         effectiveFrom,
         effectiveTo: effectiveTo || null,
         nbrDivisionOffice: nbrDivisionOffice || null,
-        directLaborCostPoisha: Math.round(totalLaborBdt * 100),
-        manufacturingOverheadPoisha: Math.round(totalOverheadBdt * 100),
-        packagingCostPoisha: Math.round(totalPackagingBdt * 100),
+        directLaborCostPoisha: laborPoisha.toString(),
+        manufacturingOverheadPoisha: overheadPoisha.toString(),
+        packagingCostPoisha: packagingPoisha.toString(),
         targetProfitMarginBps: profitMarginBps,
-        declaredRetailPricePoisha: Math.round(computedRetailPriceBdt * 100),
-        ingredients: ingredients.map((ing) => ({
-          rawItemId: ing.rawItemId,
-          netQuantity: ing.netQuantity,
-          wastageBps: ing.wastageBps,
-          unit: ing.unit,
-          ratePerUnitPoisha: Math.round((parseFloat(ing.ratePerUnitBdt) || 0) * 100),
-          rebatableInputVat: ing.rebatableInputVat,
-        })),
+        declaredRetailPricePoisha: retailPricePoisha.toString(),
+        ingredients: parsedIngredients,
       });
 
       setShowCreateModal(false);
@@ -554,9 +510,10 @@ export function Mushak43Page({
                 {L('Total Manufactured Value', 'মোট উৎপাদিত পণ্যের মূল্য')}
               </p>
               <p className="mt-1.5 ql-num text-[20px] font-bold text-ql-success">
-                {batches
-                  .reduce((acc, b) => acc + parseFloat(b.totalCostBdt || '0'), 0)
-                  .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                {formatBdtPlain(
+                  batches.reduce((acc, b) => acc + safeParseBigInt(b.totalCostPoisha), 0n),
+                  locale,
+                )}{' '}
                 BDT
               </p>
             </div>
@@ -576,9 +533,10 @@ export function Mushak43Page({
                 {L('Wastage Clawback (Note 27)', 'অপচয় ভ্যাট বাতিল (নোট ২৭)')}
               </p>
               <p className="mt-1.5 ql-num text-[20px] font-bold text-ql-warning">
-                {batches
-                  .reduce((acc, b) => acc + parseFloat(b.vatRebateClawbackBdt || '0'), 0)
-                  .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                {formatBdtPlain(
+                  batches.reduce((acc, b) => acc + safeParseBigInt(b.vatRebateClawbackPoisha), 0n),
+                  locale,
+                )}{' '}
                 BDT
               </p>
             </div>
@@ -591,266 +549,6 @@ export function Mushak43Page({
           </p>
         </div>
       </div>
-
-      {/* Mushak 4.3 Input-Output Coefficient & Price Declaration Guide */}
-      <section className="ql-apple-card ql-card-pad space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ql-brand/10 text-ql-brand">
-              <Calculator size={18} aria-hidden="true" />
-            </div>
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15px] font-bold text-ql-ink">
-                  {L(
-                    'Mushak 4.3 Input-Output Coefficient & Price Declaration Guide',
-                    'মূসক ৪.৩ ইনপুট-আউটপুট সহগ ও মূল্য ঘোষণা নির্দেশিকা',
-                  )}
-                </h3>
-                {guideMetrics.isSample ? (
-                  <span className="ql-badge ql-badge-neutral">
-                    {L('Example', 'উদাহরণ')}
-                  </span>
-                ) : (
-                  <span className="ql-badge ql-badge-brand">
-                    {selectedGuideDecl?.declarationNumber} · {guideMetrics.itemName}
-                  </span>
-                )}
-              </div>
-              <p className="max-w-3xl text-[12.5px] leading-relaxed text-ql-ink-muted">
-                {experienceMode === 'guided'
-                  ? L(
-                      'Mushak 4.3 is your product recipe filed with NBR: add raw material net usage and normal wastage (%) to set raw material cost, then add labor, workshop overhead, packaging, and profit to declare your unit supply price. Normal wastage up to 10% keeps full input VAT credit.',
-                      'মূসক ৪.৩ হলো এনবিআর-এ দাখিলকৃত পণ্যের রেসিপি: নিট কাঁচামালের সাথে স্বাভাবিক অপচয় (%) যোগ করে কাঁচামাল ব্যয় এবং তার সাথে শ্রম, ওভারহেড, প্যাকেজিং ও মুনাফা যোগ করে ঘোষিত বিক্রয়মূল্য নির্ধারিত হয়। ১০% পর্যন্ত স্বাভাবিক অপচয়ে পূর্ণ ইনপুট ভ্যাট রেয়াত বহাল থাকে।',
-                    )
-                  : experienceMode === 'cfo'
-                    ? L(
-                        'Evaluate unit value-addition percentage, Section 46 input VAT rebate preservation, and cost-drift headroom against your declared Mushak 4.3 baseline. Weighted input cost + overhead shifts of ±7.5% or more trigger mandatory NBR revised-declaration filing.',
-                        'ঘোষিত মূসক ৪.৩ ভিত্তির বিপরীতে একক মূল্য সংযোজন হার, ধারা ৪৬ ইনপুট ভ্যাট রেয়াত সুরক্ষা এবং ব্যয়-বিচ্যুতি পর্যালোচনা করুন। কাঁচামাল ও ওভারহেড ব্যয়ে ±৭.৫% বা বেশি পরিবর্তন হলে এনবিআর-এ সংশোধিত মূসক ৪.৩ দাখিল করা বাধ্যতামূলক।',
-                      )
-                    : L(
-                        'Under VAT & SD Rules 2016 (Rule 21), gross input coefficients include normal wastage (up to 10% retains full Section 46 input VAT rebate; excess >10% requires Mushak 9.1 Part 5 Note 27 adjustment). A ±7.5% variance in weighted input cost or value addition requires filing a revised Mushak 4.3.',
-                        'মূসক ও সম্পূরক শুল্ক বিধিমালা ২০১৬ (বিধি ২১) অনুযায়ী স্বাভাবিক অপচয়সহ মোট সহগ হিসাব হয় (১০% পর্যন্ত ধারা ৪৬ অনুযায়ী সম্পূর্ণ ইনপুট ভ্যাট রেয়াত প্রযোজ্য; >১০% হলে মূসক ৯.১ অংশ ৫ নোট ২৭ সমন্বয় আবশ্যক)। কাঁচামাল ব্যয় বা মূল্য সংযোজনে ±৭.৫% পরিবর্তনে সংশোধিত মূসক ৪.৩ দাখিল করতে হয়।',
-                      )}
-              </p>
-            </div>
-          </div>
-
-          {declarations.length > 0 ? (
-            <div className="min-w-[220px]">
-              <label htmlFor="mushak43-guide-select" className="block text-xs font-semibold text-ql-ink-muted">
-                {L('Compare declaration', 'ঘোষণা তুলনা করুন')}
-              </label>
-              <select
-                id="mushak43-guide-select"
-                value={selectedGuideDecl?.id ?? ''}
-                onChange={(e) => {
-                  setGuideDeclId(e.target.value);
-                  setGuideWastageOverridePct(null);
-                  setGuideInputShiftPct(0);
-                }}
-                className="ql-input mt-1 w-full !py-1.5 text-xs"
-              >
-                {declarations.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.declarationNumber} — {d.finishedItemName}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-        </div>
-
-        {/* 3-Pillar Flow: Materials + Wastage -> Conversion & Value Addition -> 7.5% Revision Watch */}
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/55 p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
-                <Scale size={13} className="text-ql-brand" aria-hidden="true" />
-                {L('1. Inputs & Section 46 Wastage', '১. কাঁচামাল ও ধারা ৪৬ অপচয়')}
-              </span>
-              <span
-                className={`ql-badge ql-num ${
-                  guideMetrics.wastageTier === 'ABNORMAL'
-                    ? 'ql-badge-danger'
-                    : guideMetrics.wastageTier === 'APPROACHING'
-                      ? 'ql-badge-warning'
-                      : 'ql-badge-success'
-                }`}
-              >
-                {guideMetrics.effectiveMaxWastagePct.toFixed(1)}%{' '}
-                {L('wastage', 'অপচয়')}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between pt-1">
-              <span className="text-xs text-ql-ink-muted">
-                {L('Weighted input / unit', 'একক প্রতি কাঁচামাল')}
-              </span>
-              <span className="ql-num text-[15px] font-bold text-ql-ink">
-                {guideMetrics.projectedRmUnit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                BDT
-              </span>
-            </div>
-            <p className="text-xs leading-snug text-ql-ink-muted">
-              {guideMetrics.wastageTier === 'ABNORMAL'
-                ? L(
-                    'Wastage exceeds 10%: excess above 10% triggers a Section 46(3) Note 27 VAT rebate adjustment.',
-                    'অপচয় ১০% ছাড়িয়েছে: অতিরিক্ত অংশের উপর ধারা ৪৬(৩) নোট ২৭ ভ্যাট রেয়াত সমন্বয় প্রযোজ্য হবে।',
-                  )
-                : guideMetrics.wastageTier === 'APPROACHING'
-                  ? L(
-                      'Approaching the 10% normal wastage ceiling. Input VAT credit remains intact up to 10.0%.',
-                      '১০% স্বাভাবিক অপচয় সীমার কাছাকাছি। ১০.০% পর্যন্ত ইনপুট ভ্যাট রেয়াত সম্পূর্ণ বহাল থাকবে।',
-                    )
-                  : L(
-                      `${guideMetrics.rebatableSharePct.toFixed(0)}% of weighted raw materials preserve full Section 46 input VAT credit (wastage ≤ 10%).`,
-                      `ভারিত কাঁচামালের ${guideMetrics.rebatableSharePct.toFixed(0)}% সম্পূর্ণ ধারা ৪৬ ইনপুট ভ্যাট রেয়াত পাওয়ার যোগ্য (অপচয় ≤ ১০%)।`,
-                    )}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-ql-border bg-ql-surface-muted/55 p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
-                <Calculator size={13} className="text-ql-brand" aria-hidden="true" />
-                {L('2. Conversion & Value Addition', '২. উৎপাদন ব্যয় ও মূল্য সংযোজন')}
-              </span>
-              <span className="ql-badge ql-badge-brand ql-num">
-                +{guideMetrics.valueAdditionPct.toFixed(1)}% {L('VA', 'মূল্য সংযোজন')}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between pt-1">
-              <span className="text-xs text-ql-ink-muted">
-                {L('Declared supply price', 'ঘোষিত সরবরাহ মূল্য')}
-              </span>
-              <span className="ql-num text-[15px] font-bold text-ql-success">
-                {guideMetrics.declaredUnitPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                BDT / {guideMetrics.unit}
-              </span>
-            </div>
-            <p className="text-xs leading-snug text-ql-ink-muted">
-              {L(
-                `Overhead & labor (${guideMetrics.declaredOverheadUnit.toFixed(2)} BDT) + margin create ${guideMetrics.valueAdditionBdt.toFixed(2)} BDT value addition over raw inputs.`,
-                `ওভারহেড ও শ্রম (${guideMetrics.declaredOverheadUnit.toFixed(2)} টাকা) ও মুনাফা মিলে কাঁচামালের উপর ${guideMetrics.valueAdditionBdt.toFixed(2)} টাকা মূল্য সংযোজন তৈরি হয়েছে।`,
-              )}
-            </p>
-          </div>
-
-          <div
-            className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
-              guideMetrics.nbrThresholdTier === 'REVISION_REQUIRED'
-                ? 'border-ql-danger/50 bg-ql-danger-soft/50'
-                : guideMetrics.nbrThresholdTier === 'APPROACHING'
-                  ? 'border-ql-warning/50 bg-ql-warning-soft/50'
-                  : 'border-ql-success/50 bg-ql-success-soft/40'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ql-ink">
-                <TrendingUp size={13} className="text-ql-brand" aria-hidden="true" />
-                {L('3. NBR 7.5% Revision Watch', '৩. এনবিআর ৭.৫% সংশোধন নজরদারি')}
-              </span>
-              <span
-                className={`ql-badge ql-num ${
-                  guideMetrics.nbrThresholdTier === 'REVISION_REQUIRED'
-                    ? 'ql-badge-danger'
-                    : guideMetrics.nbrThresholdTier === 'APPROACHING'
-                      ? 'ql-badge-warning'
-                      : 'ql-badge-success'
-                }`}
-              >
-                {guideMetrics.costVariancePct >= 0 ? '+' : ''}
-                {guideMetrics.costVariancePct.toFixed(1)}%
-              </span>
-            </div>
-
-            <div className="flex items-baseline justify-between gap-2 text-xs pt-1">
-              <span className="text-ql-ink-muted">
-                {L('Declared vs. weighted cost:', 'ঘোষিত বনাম বর্তমান ব্যয়:')}
-              </span>
-              <span className="ql-num font-bold text-ql-ink">
-                {guideMetrics.declaredUnitCost.toFixed(2)} → {guideMetrics.projectedUnitCost.toFixed(2)} BDT
-              </span>
-            </div>
-
-            <div className="h-2 w-full overflow-hidden rounded-full bg-ql-surface-muted">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  guideMetrics.nbrThresholdTier === 'REVISION_REQUIRED'
-                    ? 'bg-ql-danger'
-                    : guideMetrics.nbrThresholdTier === 'APPROACHING'
-                      ? 'bg-ql-warning'
-                      : 'bg-ql-success'
-                }`}
-                style={{ width: `${Math.min((guideMetrics.absVariancePct / 7.5) * 100, 100)}%` }}
-              />
-            </div>
-
-            <p className="text-xs font-medium leading-snug text-ql-ink">
-              {guideMetrics.nbrThresholdTier === 'REVISION_REQUIRED'
-                ? L(
-                    'Threshold reached (≥7.5%): Prepare and submit a revised Mushak 4.3 declaration to your NBR Divisional Office.',
-                    '৭.৫% সীমা পূর্ণ হয়েছে: এনবিআর বিভাগীয় দপ্তরে সংশোধিত মূসক ৪.৩ ঘোষণা প্রস্তুত ও দাখিল করুন।',
-                  )
-                : guideMetrics.nbrThresholdTier === 'APPROACHING'
-                  ? L(
-                      'Approaching NBR’s 7.5% revised-declaration threshold. Review recent raw material invoices before your next batch.',
-                      'এনবিআর-এর ৭.৫% সংশোধিত ঘোষণার সীমার কাছাকাছি। পরবর্তী ব্যাচের আগে কাঁচামালের দর যাচাই করুন।',
-                    )
-                  : L(
-                      'Healthy buffer within NBR’s ±7.5% tolerance corridor. Your existing Mushak 4.3 remains valid.',
-                      'এনবিআর-এর ±৭.৫% সীমার মধ্যে নিরাপদ অবস্থানে আছে। বর্তমান মূসক ৪.৩ ঘোষণা বৈধ রয়েছে।',
-                    )}
-            </p>
-          </div>
-        </div>
-
-        {/* Interactive Cost & Wastage What-If Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-ql-border bg-ql-surface-muted/55 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-semibold text-ql-ink">
-              {L('Test supplier input shift:', 'কাঁচামাল দর পরিবর্তন পরীক্ষা:')}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[0, 4, 6, 8, 10].map((pct) => (
-                <button
-                  key={pct}
-                  type="button"
-                  onClick={() => setGuideInputShiftPct(pct)}
-                  className={`ql-scenario-chip ql-num ${guideInputShiftPct === pct ? 'border-ql-brand bg-ql-brand/10 text-ql-brand font-bold' : ''}`}
-                >
-                  {pct === 0 ? L('Filed (0%)', 'ঘোষিত (০%)') : `+${pct}%`}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-semibold text-ql-ink">
-              {L('Test wastage %:', 'অপচয় % পরীক্ষা:')}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setGuideWastageOverridePct(null)}
-                className={`ql-scenario-chip ql-num ${guideWastageOverridePct === null ? 'border-ql-brand bg-ql-brand/10 text-ql-brand font-bold' : ''}`}
-              >
-                {L('BOM actual', 'মূল বিওএম')} ({guideMetrics.baselineWastagePct.toFixed(1)}%)
-              </button>
-              {[8.5, 11.5].map((wPct) => (
-                <button
-                  key={wPct}
-                  type="button"
-                  onClick={() => setGuideWastageOverridePct(wPct)}
-                  className={`ql-scenario-chip ql-num ${guideWastageOverridePct === wPct ? 'border-ql-brand bg-ql-brand/10 text-ql-brand font-bold' : ''}`}
-                >
-                  {wPct}%
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
 
       {/* Sub-tab Navigation */}
       <div className="flex border-b border-ql-border">
@@ -919,11 +617,12 @@ export function Mushak43Page({
                   </thead>
                   <tbody>
                     {declarations.map((decl) => {
-                      const laborAndOverhead = (
-                        parseFloat(decl.directLaborCostBdt) +
-                        parseFloat(decl.manufacturingOverheadBdt) +
-                        parseFloat(decl.packagingCostBdt)
-                      ).toFixed(2);
+                      const laborAndOverhead = formatBdtPlain(
+                        safeParseBigInt(decl.directLaborCostPoisha) +
+                          safeParseBigInt(decl.manufacturingOverheadPoisha) +
+                          safeParseBigInt(decl.packagingCostPoisha),
+                        locale,
+                      );
 
                       return (
                         <tr key={decl.id}>
@@ -993,11 +692,12 @@ export function Mushak43Page({
 
               <div className="md:hidden space-y-3">
                 {declarations.map((decl) => {
-                  const laborAndOverhead = (
-                    parseFloat(decl.directLaborCostBdt) +
-                    parseFloat(decl.manufacturingOverheadBdt) +
-                    parseFloat(decl.packagingCostBdt)
-                  ).toFixed(2);
+                  const laborAndOverhead = formatBdtPlain(
+                    safeParseBigInt(decl.directLaborCostPoisha) +
+                      safeParseBigInt(decl.manufacturingOverheadPoisha) +
+                      safeParseBigInt(decl.packagingCostPoisha),
+                    locale,
+                  );
 
                   return (
                     <div key={decl.id} className="ql-apple-card ql-card-pad space-y-2">
@@ -1407,9 +1107,9 @@ export function Mushak43Page({
                             min={0}
                             max={100}
                             step="0.5"
-                            value={(ing.wastageBps / 100).toString()}
+                            value={String(Math.trunc(ing.wastageBps / 100)) + (ing.wastageBps % 100 ? `.${String(ing.wastageBps % 100).padStart(2, '0').replace(/0+$/, '')}` : '')}
                             onChange={(e) =>
-                              updateIngredientRow(idx, { wastageBps: Math.round(parseFloat(e.target.value || '0') * 100) })
+                              updateIngredientRow(idx, { wastageBps: safePercentToBps(e.target.value) })
                             }
                             className={`ql-input ql-num min-h-9 !w-16 text-xs ${
                               comp?.isAbnormal ? 'border-ql-warning text-ql-warning' : ''
@@ -1417,7 +1117,7 @@ export function Mushak43Page({
                           />
                         </td>
                         <td className="ql-num text-xs font-semibold">
-                          {comp?.gross.toFixed(4)} {ing.unit}
+                          {comp ? formatScaled4(comp.grossScaled) : '0.0000'} {ing.unit}
                         </td>
                         <td>
                           <input
@@ -1429,7 +1129,7 @@ export function Mushak43Page({
                           />
                         </td>
                         <td className="ql-num font-bold text-ql-ink">
-                          {comp?.cost.toFixed(2)}
+                          {comp ? formatBdtPlain(comp.costPoisha, locale) : '0.00'}
                         </td>
                         <td className="text-center">
                           <input
@@ -1494,8 +1194,8 @@ export function Mushak43Page({
                 min={0}
                 max={100}
                 step="0.5"
-                value={(profitMarginBps / 100).toString()}
-                onChange={(e) => setProfitMarginBps(Math.round(parseFloat(e.target.value || '0') * 100))}
+                value={String(Math.trunc(profitMarginBps / 100)) + (profitMarginBps % 100 ? `.${String(profitMarginBps % 100).padStart(2, '0').replace(/0+$/, '')}` : '')}
+                onChange={(e) => setProfitMarginBps(safePercentToBps(e.target.value))}
                 className="ql-input ql-num mt-1 w-full text-[13px]"
               />
             </label>
@@ -1506,13 +1206,13 @@ export function Mushak43Page({
             <div>
               <span className="text-xs text-ql-ink-muted">{L('Total Production Cost: ', 'মোট উৎপাদন ব্যয়: ')}</span>
               <span className="ql-num text-[16px] font-bold text-ql-ink">
-                {totalProductionCostBdt.toFixed(2)} BDT
+                {formatBdtPlain(totalProductionCostPoisha, locale)} BDT
               </span>
             </div>
             <div>
               <span className="text-xs text-ql-ink-muted">{L('Target Retail Price: ', 'প্রত্যাশিত সরবরাহ মূল্য: ')}</span>
               <span className="ql-num text-[18px] font-bold text-ql-success">
-                {computedRetailPriceBdt.toFixed(2)} BDT
+                {formatBdtPlain(computedRetailPricePoisha, locale)} BDT
               </span>
             </div>
           </div>

@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Clock,
   Lock,
-  Scale,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
@@ -351,27 +350,14 @@ export function BalanceBeamSvg({
   const isEmpty = debit === 0n && credit === 0n;
   const isBalanced = !isEmpty && diff === 0n;
 
-  const angle = isEmpty ? 0 : isBalanced ? 0 : diff > 0n ? -8 : 8;
-  const strokeColor = isEmpty
-    ? 'rgb(var(--ql-ink-muted))'
-    : isBalanced
-      ? 'rgb(var(--ql-success))'
-      : absDiff > 100000n
-        ? 'rgb(var(--ql-danger))'
-        : 'rgb(var(--ql-warning))';
-
   return (
     <div
-      className={`ql-surface-elevated p-3.5 ${className}`}
+      role="group"
+      aria-label={L('Double-entry equilibrium', 'ডাবল-এন্ট্রি ভারসাম্য')}
+      className={`ql-surface-elevated px-3.5 py-2.5 ${className}`}
       data-testid="workstation-balance-beam"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Scale size={15} aria-hidden="true" className="text-ql-brand" />
-          <span className="text-[13px] font-semibold text-ql-ink">
-            {L('Double-Entry Equilibrium', 'ডাবল-এন্ট্রি ভারসাম্য')}
-          </span>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {isEmpty ? (
           <span className="ql-badge ql-badge-neutral text-[12px]">
             {L('Draft · 0.00', 'খসড়া · ০.০০')}
@@ -387,119 +373,30 @@ export function BalanceBeamSvg({
             {L('Out of balance', 'ভারসাম্যহীন')}
           </span>
         )}
-      </div>
 
-      <div className="my-2.5 flex justify-center">
-        <svg
-          width="240"
-          height="66"
-          viewBox="0 0 240 66"
-          role="img"
-          aria-label={L('Double-entry balance beam', 'ডাবল-এন্ট্রি ভারসাম্য রশ্মি')}
-          className="overflow-visible"
-        >
-          {/* Base pedestal */}
-          <path
-            d="M104 58 L136 58 L120 36 Z"
-            fill="currentColor"
-            className="text-ql-border-strong"
-          />
-          <line
-            x1="84"
-            y1="58"
-            x2="156"
-            y2="58"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            className="text-ql-ink-subtle"
-          />
-
-          {/* Tilted beam group */}
-          <g
-            transform={`rotate(${angle} 120 34)`}
-            style={{ transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-          >
-            <line
-              x1="34"
-              y1="34"
-              x2="206"
-              y2="34"
-              stroke={strokeColor}
-              strokeWidth="3.5"
-              strokeLinecap="round"
-            />
-            {/* Left pan (Debit) */}
-            <line x1="42" y1="34" x2="42" y2="48" stroke={strokeColor} strokeWidth="1.75" />
-            <path
-              d="M20 48 Q42 55 64 48"
-              fill="none"
-              stroke={strokeColor}
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-            <text
-              x="42"
-              y="26"
-              textAnchor="middle"
-              fill={strokeColor}
-              fontSize="10"
-              fontWeight="700"
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+          <span className="inline-flex items-baseline gap-1 text-ql-ink-muted">
+            <span className="text-[12px] font-semibold">{L('Dr', 'ডেবিট')}</span>
+            <span className="ql-num font-bold text-ql-ink">{formatPoishaBdt(debit, locale)}</span>
+          </span>
+          <span className="inline-flex items-baseline gap-1 text-ql-ink-muted">
+            <span className="text-[12px] font-semibold">{L('Cr', 'ক্রেডিট')}</span>
+            <span className="ql-num font-bold text-ql-ink">{formatPoishaBdt(credit, locale)}</span>
+          </span>
+          {!isEmpty && !isBalanced ? (
+            <span
+              className="ql-badge ql-badge-danger ql-num text-[12px]"
+              title={
+                diff > 0n
+                  ? L('Variance (Debit heavy)', 'পার্থক্য (ডেবিট বেশি)')
+                  : L('Variance (Credit heavy)', 'পার্থক্য (ক্রেডিট বেশি)')
+              }
             >
-              DR
-            </text>
-
-            {/* Right pan (Credit) */}
-            <line x1="198" y1="34" x2="198" y2="48" stroke={strokeColor} strokeWidth="1.75" />
-            <path
-              d="M176 48 Q198 55 220 48"
-              fill="none"
-              stroke={strokeColor}
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-            <text
-              x="198"
-              y="26"
-              textAnchor="middle"
-              fill={strokeColor}
-              fontSize="10"
-              fontWeight="700"
-            >
-              CR
-            </text>
-
-            {/* Fulcrum pivot */}
-            <circle cx="120" cy="34" r="4.5" fill={strokeColor} />
-          </g>
-        </svg>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 border-t border-ql-border pt-2.5 text-[12.5px]">
-        <div>
-          <span className="block text-[12px] font-medium text-ql-ink-muted">
-            {L('Total Debit (Dr)', 'মোট ডেবিট')}
-          </span>
-          <span className="tabular-nums font-bold text-ql-ink">{formatPoishaBdt(debit, locale)}</span>
-        </div>
-        <div className="text-right">
-          <span className="block text-[12px] font-medium text-ql-ink-muted">
-            {L('Total Credit (Cr)', 'মোট ক্রেডিট')}
-          </span>
-          <span className="tabular-nums font-bold text-ql-ink">{formatPoishaBdt(credit, locale)}</span>
+              {L('Diff', 'পার্থক্য')} {formatPoishaBdt(absDiff, locale)}
+            </span>
+          ) : null}
         </div>
       </div>
-
-      {!isEmpty && !isBalanced ? (
-        <div className="mt-2 flex items-center justify-between rounded-lg bg-ql-danger-soft px-2.5 py-1.5 text-[12px] font-semibold text-ql-danger">
-          <span>
-            {diff > 0n
-              ? L('Variance (Debit heavy)', 'পার্থক্য (ডেবিট বেশি)')
-              : L('Variance (Credit heavy)', 'পার্থক্য (ক্রেডিট বেশি)')}
-          </span>
-          <span className="tabular-nums font-bold">{formatPoishaBdt(absDiff, locale)}</span>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { apiRequest } from '../auth/api';
+import { API_BASE, apiRequest } from '../auth/api';
 
 export type WorkerClassification =
   | 'PERMANENT'
@@ -149,6 +149,7 @@ export interface ComputePayrollPayload {
   periodId: string;
   batchDate: string;
   includeFestivalBonus?: boolean;
+  festivalBonusRateBps?: number;
   adjustments?: Array<{
     employeeId: string;
     otHoursScaled?: number;
@@ -207,7 +208,7 @@ export const payrollApi = {
   createEmployee: (companyId: string, payload: CreateEmployeePayload) =>
     apiRequest<{ employee: PayrollEmployee }>(`/companies/${companyId}/payroll/employees`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: payload,
     }),
 
   updateEmployee: (companyId: string, employeeId: string, payload: UpdateEmployeePayload) =>
@@ -215,7 +216,7 @@ export const payrollApi = {
       `/companies/${companyId}/payroll/employees/${employeeId}`,
       {
         method: 'PUT',
-        body: JSON.stringify(payload),
+        body: payload,
       },
     ),
 
@@ -228,7 +229,7 @@ export const payrollApi = {
   computeOrSaveDraft: (companyId: string, payload: ComputePayrollPayload) =>
     apiRequest<{ run: PayrollRun }>(`/companies/${companyId}/payroll/runs`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: payload,
     }),
 
   approveRun: (companyId: string, runId: string) =>
@@ -244,19 +245,20 @@ export const payrollApi = {
       },
     ),
 
-  disburseRun: (companyId: string, runId: string) =>
+  disburseRun: (companyId: string, runId: string, payload?: { bankAccountId?: string }) =>
     apiRequest<{ run: PayrollRun }>(`/companies/${companyId}/payroll/runs/${runId}/disburse`, {
       method: 'POST',
+      ...(payload ? { body: payload } : {}),
     }),
 
   getBeftn128Url: (companyId: string, runId: string) =>
-    `/api/v1/companies/${companyId}/payroll/runs/${runId}/export/beftn-128`,
+    `${API_BASE}/companies/${companyId}/payroll/runs/${runId}/export/beftn-128`,
 
   getBeftnCsvUrl: (companyId: string, runId: string) =>
-    `/api/v1/companies/${companyId}/payroll/runs/${runId}/export/beftn-csv`,
+    `${API_BASE}/companies/${companyId}/payroll/runs/${runId}/export/beftn-csv`,
 
   getMfsCsvUrl: (companyId: string, runId: string, provider: 'BKASH' | 'NAGAD' = 'BKASH') =>
-    `/api/v1/companies/${companyId}/payroll/runs/${runId}/export/mfs-csv?provider=${provider}`,
+    `${API_BASE}/companies/${companyId}/payroll/runs/${runId}/export/mfs-csv?provider=${provider}`,
 
   listWppfAllocations: (companyId: string) =>
     apiRequest<{ allocations: WppfAllocation[] }>(`/companies/${companyId}/payroll/wppf`),
@@ -264,6 +266,6 @@ export const payrollApi = {
   createWppfAllocation: (companyId: string, payload: CreateWppfAllocationPayload) =>
     apiRequest<{ allocation: WppfAllocation }>(`/companies/${companyId}/payroll/wppf`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: payload,
     }),
 };

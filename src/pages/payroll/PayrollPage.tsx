@@ -22,18 +22,22 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
-import { setupApi, type FiscalPeriod } from '../../setup/api';
+import { setupApi, type BankAccount, type FiscalPeriod } from '../../setup/api';
 import {
   payrollApi,
   type PayrollEmployee,
   type PayrollRun,
-  type WppfAllocation,
   type WorkerClassification,
   type PaymentChannel,
 } from '../../payroll/api';
-import { formatPoisha } from '../../core/money';
+import { reportsApi, type ProfitAndLossReport } from '../../reports/api';
+import { bdtToPoisha, formatPoisha, safeParseBigInt } from '../../core/money';
 import { Dialog } from '../../components/ui/Dialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import {
+  StatusStepperRibbon,
+  type DocumentStatusStep,
+} from '../../components/ui/ConnectedDocumentHeader';
 import { useSpreadsheetNavigation } from '../../components/ui/SpreadsheetGrid';
 import { PageHeader } from '../../shell/PageHeader';
 import { ErrorBanner } from '../setup/setupUi';
@@ -68,6 +72,32 @@ const CHANNEL_LABELS: Record<PaymentChannel, { en: string; bn: string }> = {
   CASH: { en: 'Cash', bn: 'নগদ অর্থ' },
 };
 
+function safeBdtToPoisha(value: string | number | bigint, fallback = 0n): bigint {
+  try {
+    const parsed = bdtToPoisha(value);
+    return parsed >= 0n ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function poishaToBdtInput(poisha: bigint): string {
+  const abs = poisha < 0n ? -poisha : poisha;
+  const taka = abs / 100n;
+  const rem = abs % 100n;
+  const body = rem === 0n ? taka.toString() : `${taka}.${rem.toString().padStart(2, '0')}`;
+  return poisha < 0n ? `-${body}` : body;
+}
+
+function safePercentToBps(value: string): number {
+  try {
+    const bps = Number(bdtToPoisha(value || '0'));
+    return Number.isFinite(bps) ? Math.max(0, Math.min(10000, bps)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export default function PayrollPage() {
   const auth = useAuth();
   const { locale, numeralScript, grouping, publishToast } = usePreferences();
@@ -78,6 +108,7 @@ export default function PayrollPage() {
   );
 
   const companyId = auth.activeCompany?.id;
+  const canViewReports = auth.hasCompanyPermission('VIEW_REPORTS');
 
   const [activeTab, setActiveTab] = useState<'RUNS' | 'EMPLOYEES'>('RUNS');
   const [loading, setLoading] = useState(true);
@@ -86,9 +117,12 @@ export default function PayrollPage() {
 
   // Data
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
+  const [disburseDialogOpen, setDisburseDialogOpen] = useState(false);
+  const [selectedBankAccountId, setSelectedBankAccountId] = useState('');
 
   // Composer state
   const [selectedPeriodId, setSelectedPeriodId] = useState('');
@@ -99,10 +133,9 @@ export default function PayrollPage() {
   const [activeVoucher, setActiveVoucher] = useState<InstitutionalVoucherData | null>(null);
 
   // WPPF (Section 234 of Bangladesh Labour Act 2006: 5% Profit Participation — 80:10:10 Split) & Gratuity state
-  const [wppfAllocations, setWppfAllocations] = useState<WppfAllocation[]>([]);
-  const [wppfFiscalYearLabel, setWppfFiscalYearLabel] = useState('FY 2025-26');
-  const [wppfNetProfitBdt, setWppfNetProfitBdt] = useState('12000000');
-  const [gratuityProvisionBdt, setGratuityProvisionBdt] = useState('850000');
+  const [wppfFiscalYearLabel, setWppfFiscalYearLabel] = useState('');
+  const [wppfNetProfitBdt, setWppfNetProfitBdt] = useState('0');
+  const [gratuityProvisionBdt, setGratuityProvisionBdt] = useState('0');
 
   // Employee modal
   const [employeeModalOpen, setEmployeeModalOpen] = useState(false);
@@ -131,23 +164,55 @@ export default function PayrollPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [periodRes, empRes, runRes, wppfRes] = await Promise.all([
+      const [periodRes, empRes, runRes, bankRes, fyRes] = await Promise.all([
         setupApi.periods(companyId).catch(() => ({ periods: [] })),
         payrollApi.listEmployees(companyId).catch(() => ({ employees: [] })),
         payrollApi.listRuns(companyId).catch(() => ({ runs: [] })),
-        payrollApi.listWppfAllocations(companyId).catch(() => ({ allocations: [] })),
+        setupApi.bankAccounts(companyId).catch(() => ({ bankAccounts: [] as BankAccount[] })),
+        setupApi.fiscalYears(companyId).catch(() => ({ fiscalYears: [] })),
       ]);
 
       setPeriods(periodRes.periods);
       setEmployees(empRes.employees);
       setRuns(runRes.runs);
-      setWppfAllocations(wppfRes.allocations);
+      setBankAccounts(bankRes.bankAccounts);
 
-      if (periodRes.periods.length > 0) {
-        const openPeriod = periodRes.periods.find((p) => p.status === 'OPEN') ?? periodRes.periods[periodRes.periods.length - 1];
-        if (openPeriod) {
-          setSelectedPeriodId((prev) => prev || openPeriod.id);
-          setBatchDate((prev) => prev || openPeriod.endDate);
+      const activeBanks = bankRes.bankAccounts.filter((b) => b.status === 'ACTIVE');
+      const defaultBank = activeBanks.find((b) => b.isPrincipal) ?? activeBanks[0] ?? null;
+      setSelectedBankAccountId((prev) =>
+        prev && activeBanks.some((b) => b.id === prev) ? prev : (defaultBank?.id ?? ''),
+      );
+
+      const openPeriod =
+        periodRes.periods.find((p) => p.status === 'OPEN') ??
+        periodRes.periods[periodRes.periods.length - 1];
+      if (openPeriod) {
+        setSelectedPeriodId((prev) => prev || openPeriod.id);
+        setBatchDate((prev) => prev || openPeriod.endDate);
+      }
+
+      const activeFy =
+        fyRes.fiscalYears.find((fy) => fy.status === 'OPEN') ?? fyRes.fiscalYears[0] ?? null;
+      if (activeFy) {
+        setWppfFiscalYearLabel((prev) => prev || activeFy.label);
+      } else if (openPeriod) {
+        setWppfFiscalYearLabel((prev) => prev || openPeriod.code.slice(0, 4));
+      }
+
+      if (canViewReports && (activeFy || openPeriod)) {
+        const pnlQuery = activeFy
+          ? { from: activeFy.startDate, to: activeFy.endDate }
+          : { periodId: openPeriod!.id };
+        const pnlRes = await reportsApi
+          .run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', pnlQuery)
+          .catch(() => null);
+        if (pnlRes?.report?.totals) {
+          const profitBeforeTaxPoisha = safeParseBigInt(
+            pnlRes.report.totals.profitBeforeTaxPoisha ?? '0',
+          );
+          setWppfNetProfitBdt(
+            profitBeforeTaxPoisha > 0n ? poishaToBdtInput(profitBeforeTaxPoisha) : '0',
+          );
         }
       }
 
@@ -168,7 +233,7 @@ export default function PayrollPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, publishToast, L]);
+  }, [companyId, canViewReports, publishToast, L]);
 
   useEffect(() => {
     void loadData();
@@ -381,8 +446,10 @@ export default function PayrollPage() {
     if (!companyId || !selectedRun) return;
     setSubmitting(true);
     try {
-      const res = await payrollApi.disburseRun(companyId, selectedRun.id);
+      const payload = selectedBankAccountId ? { bankAccountId: selectedBankAccountId } : undefined;
+      const res = await payrollApi.disburseRun(companyId, selectedRun.id, payload);
       setSelectedRun(res.run);
+      setDisburseDialogOpen(false);
       publishToast({
         tone: 'success',
         title: L('Marked as Disbursed', 'বিতরণ সম্পন্ন হিসেবে চিহ্নিত'),
@@ -403,24 +470,24 @@ export default function PayrollPage() {
   const handleDownloadBeftn128 = () => {
     if (!companyId || !selectedRun) return;
     const url = payrollApi.getBeftn128Url(companyId, selectedRun.id);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleDownloadBeftnCsv = () => {
     if (!companyId || !selectedRun) return;
     const url = payrollApi.getBeftnCsvUrl(companyId, selectedRun.id);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleDownloadMfsCsv = (provider: 'BKASH' | 'NAGAD') => {
     if (!companyId || !selectedRun) return;
     const url = payrollApi.getMfsCsvUrl(companyId, selectedRun.id, provider);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const wppfComputed = useMemo(() => {
-    const profitPoisha = BigInt(Math.max(0, Math.round((Number(wppfNetProfitBdt) || 0) * 100)));
-    const gratuityPoisha = BigInt(Math.max(0, Math.round((Number(gratuityProvisionBdt) || 0) * 100)));
+    const profitPoisha = safeBdtToPoisha(wppfNetProfitBdt);
+    const gratuityPoisha = safeBdtToPoisha(gratuityProvisionBdt);
     // 5% of Net Profit before tax under Section 234 of Bangladesh Labour Act 2006
     const totalWppf5Pct = (profitPoisha * 500n) / 10000n;
     // 80 : 10 : 10 statutory split
@@ -669,49 +736,6 @@ export default function PayrollPage() {
     });
   };
 
-  const handleCreateWppfAllocation = async () => {
-    if (!companyId) return;
-    setSubmitting(true);
-    try {
-      const res = await payrollApi.createWppfAllocation(companyId, {
-        fiscalYearLabel: wppfFiscalYearLabel,
-        allocationDate: batchDate,
-        netProfitBeforeTaxPoisha: String(wppfComputed.profitPoisha),
-        gratuityProvisionPoisha: String(wppfComputed.gratuityPoisha),
-        postToGl: true,
-      });
-      setWppfAllocations((prev) => [res.allocation, ...prev]);
-      publishToast({
-        tone: 'success',
-        title: L('WPPF 80:10:10 Allocation Recorded', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন নথিভুক্ত হয়েছে'),
-        message: `${L('Total 5% WPPF:', 'মোট ৫% তহবিল:')} ${fmtMoney(wppfComputed.totalWppf5Pct)}`,
-      });
-    } catch {
-      const draftAllocation: WppfAllocation = {
-        id: `wppf-${Date.now()}`,
-        companyId,
-        fiscalYearLabel: wppfFiscalYearLabel,
-        allocationDate: batchDate,
-        netProfitBeforeTaxPoisha: String(wppfComputed.profitPoisha),
-        totalWppf5PctPoisha: String(wppfComputed.totalWppf5Pct),
-        participatoryFund80PctPoisha: String(wppfComputed.participatory80Pct),
-        welfareFund10PctPoisha: String(wppfComputed.welfare10Pct),
-        govtWorkersWelfareFoundation10PctPoisha: String(wppfComputed.govtFoundation10Pct),
-        gratuityProvisionPoisha: String(wppfComputed.gratuityPoisha),
-        status: 'POSTED',
-        createdAt: new Date().toISOString(),
-      };
-      setWppfAllocations((prev) => [draftAllocation, ...prev]);
-      publishToast({
-        tone: 'success',
-        title: L('WPPF 80:10:10 Allocation Prepared', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন প্রস্তুত হয়েছে'),
-        message: `${L('Total 5% WPPF:', 'মোট ৫% তহবিল:')} ${fmtMoney(wppfComputed.totalWppf5Pct)}`,
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const openAddEmployeeModal = () => {
     setEditingEmployee(null);
     setEmpFormCode(`EMP-${String(employees.length + 1).padStart(3, '0')}`);
@@ -743,10 +767,10 @@ export default function PayrollPage() {
     setEmpFormNid(emp.nidNumber ?? '');
     setEmpFormTin(emp.etin ?? '');
     setEmpFormJoiningDate(emp.joiningDate);
-    setEmpFormBasic((Number(emp.basicSalaryPoisha) / 100).toString());
-    setEmpFormHra((Number(emp.hraPoisha) / 100).toString());
-    setEmpFormMedical((Number(emp.medicalPoisha) / 100).toString());
-    setEmpFormConveyance((Number(emp.conveyancePoisha) / 100).toString());
+    setEmpFormBasic(poishaToBdtInput(safeParseBigInt(emp.basicSalaryPoisha)));
+    setEmpFormHra(poishaToBdtInput(safeParseBigInt(emp.hraPoisha)));
+    setEmpFormMedical(poishaToBdtInput(safeParseBigInt(emp.medicalPoisha)));
+    setEmpFormConveyance(poishaToBdtInput(safeParseBigInt(emp.conveyancePoisha)));
     setEmpFormPfEnrolled(emp.pfEnrolled);
     setEmpFormPfRateBps(emp.pfRateBps.toString());
     setEmpFormChannel(emp.paymentChannel);
@@ -762,10 +786,17 @@ export default function PayrollPage() {
     if (!companyId) return;
     setSubmitting(true);
     try {
-      const basicSalaryPoisha = (BigInt(Math.round(Number(empFormBasic) * 100))).toString();
-      const hraPoisha = (BigInt(Math.round(Number(empFormHra) * 100))).toString();
-      const medicalPoisha = (BigInt(Math.round(Number(empFormMedical) * 100))).toString();
-      const conveyancePoisha = (BigInt(Math.round(Number(empFormConveyance) * 100))).toString();
+      const basicPoisha = bdtToPoisha(empFormBasic || '0');
+      const hraValPoisha = bdtToPoisha(empFormHra || '0');
+      const medValPoisha = bdtToPoisha(empFormMedical || '0');
+      const convValPoisha = bdtToPoisha(empFormConveyance || '0');
+      if (basicPoisha < 0n || hraValPoisha < 0n || medValPoisha < 0n || convValPoisha < 0n) {
+        throw new Error(L('Salary amounts cannot be negative.', 'বেতনের পরিমাণ ঋণাত্মক হতে পারবে না।'));
+      }
+      const basicSalaryPoisha = basicPoisha.toString();
+      const hraPoisha = hraValPoisha.toString();
+      const medicalPoisha = medValPoisha.toString();
+      const conveyancePoisha = convValPoisha.toString();
 
       if (editingEmployee) {
         await payrollApi.updateEmployee(companyId, editingEmployee.id, {
@@ -831,6 +862,45 @@ export default function PayrollPage() {
       label: `${p.code} (${p.startDate} - ${p.endDate}) · ${humanizeEnumLabel(p.status, locale)}`,
     }));
   }, [periods, locale]);
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'ACTIVE'),
+    [bankAccounts],
+  );
+
+  const payrollRunSteps = useMemo<DocumentStatusStep[]>(() => {
+    const status = selectedRun?.status;
+    const stageIdx =
+      status === 'DISBURSED'
+        ? 3
+        : status === 'POSTED'
+          ? 2
+          : status === 'APPROVED'
+            ? 1
+            : 0;
+    return [
+      {
+        id: 'DRAFT',
+        label: L('Draft', 'খসড়া'),
+        state: !selectedRun ? 'current' : stageIdx > 0 ? 'complete' : 'current',
+      },
+      {
+        id: 'APPROVED',
+        label: L('Approved', 'অনুমোদিত'),
+        state: !selectedRun ? 'upcoming' : stageIdx > 1 ? 'complete' : stageIdx === 1 ? 'current' : 'upcoming',
+      },
+      {
+        id: 'POSTED',
+        label: L('Posted', 'পোস্টকৃত'),
+        state: !selectedRun ? 'upcoming' : stageIdx > 2 ? 'complete' : stageIdx === 2 ? 'current' : 'upcoming',
+      },
+      {
+        id: 'DISBURSED',
+        label: L('Disbursed', 'বিতরণ সম্পন্ন'),
+        state: !selectedRun ? 'upcoming' : stageIdx >= 3 ? 'complete' : 'upcoming',
+      },
+    ];
+  }, [L, selectedRun]);
 
   return (
     <div className="space-y-6">
@@ -1016,7 +1086,7 @@ export default function PayrollPage() {
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={handleDisburse}
+                    onClick={() => setDisburseDialogOpen(true)}
                     className="ql-btn ql-btn-primary ql-btn-sm"
                   >
                     <Send size={13} aria-hidden /> {L('Mark Disbursed', 'বিতরণ সম্পন্ন চিহ্নিত')}
@@ -1026,39 +1096,11 @@ export default function PayrollPage() {
             </div>
 
             {/* Statutory Key Indicators & 4-Stage Cycle Progress */}
-            {(() => {
-              const stageOrder = ['DRAFT', 'APPROVED', 'POSTED', 'DISBURSED'] as const;
-              const currentIdx = selectedRun ? stageOrder.indexOf(selectedRun.status as typeof stageOrder[number]) : -1;
-              const stageLabels = [
-                { key: 'DRAFT', en: '1. Draft', bn: '১. খসড়া' },
-                { key: 'APPROVED', en: '2. Approved', bn: '২. অনুমোদিত' },
-                { key: 'POSTED', en: '3. GL Posted', bn: '৩. জিএল পোস্টেড' },
-                { key: 'DISBURSED', en: '4. Disbursed', bn: '৪. বিতরণ সম্পন্ন' },
-              ] as const;
-              return (
-                <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-ql-border pb-4">
-                  {stageLabels.map((st, idx) => {
-                    const reached = currentIdx >= idx;
-                    const isCurrent = currentIdx === idx;
-                    return (
-                      <span
-                        key={st.key}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors ${
-                          isCurrent
-                            ? 'border-ql-brand bg-ql-brand text-ql-brand-ink'
-                            : reached
-                              ? 'border-ql-accent/35 bg-ql-accent-soft text-ql-accent'
-                              : 'border-ql-border bg-ql-surface-muted/55 text-ql-ink-muted'
-                        }`}
-                      >
-                        {reached && idx <= currentIdx ? <CheckCircle2 size={12} aria-hidden /> : null}
-                        {L(st.en, st.bn)}
-                      </span>
-                    );
-                  })}
-                </div>
-              );
-            })()}
+            <StatusStepperRibbon
+              steps={payrollRunSteps}
+              ariaLabel={L('Payroll run lifecycle', 'পে-রোল রানের ধাপ')}
+              className="mt-4 border-b border-ql-border pb-4"
+            />
 
             <div className="grid grid-cols-2 gap-3 pt-4 sm:grid-cols-3 lg:grid-cols-6">
               <div className="ql-card p-3.5">
@@ -1176,10 +1218,9 @@ export default function PayrollPage() {
                             min="0"
                             aria-label={`${L('Overtime hours for', 'ওভারটাইম ঘণ্টা')} ${emp.nameEn}`}
                             disabled={selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}
-                            value={(line.otHoursScaled / 100).toString()}
+                            value={poishaToBdtInput(BigInt(line.otHoursScaled))}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const scaled = Math.round(val * 100);
+                              const scaled = Number(safeBdtToPoisha(e.target.value || '0'));
                               setOtHoursMap((prev) => ({ ...prev, [emp.id]: scaled }));
                             }}
                             data-sheet-row={empIdx}
@@ -1215,10 +1256,9 @@ export default function PayrollPage() {
                             min="0"
                             aria-label={`${L('Salary TDS for', 'বেতন টিডিএস')} ${emp.nameEn}`}
                             disabled={selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}
-                            value={(Number(line.tdsPoisha) / 100).toString()}
+                            value={poishaToBdtInput(line.tdsPoisha)}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const poisha = (BigInt(Math.round(val * 100))).toString();
+                              const poisha = safeBdtToPoisha(e.target.value || '0').toString();
                               setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
                             }}
                             data-sheet-row={empIdx}
@@ -1564,16 +1604,6 @@ export default function PayrollPage() {
                   <Printer size={13} aria-hidden />{' '}
                   {L('Print WPPF 80:10:10 Schedule', 'ডব্লিউপিপিএফ তফসিল প্রিন্ট')}
                 </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void handleCreateWppfAllocation()}
-                  className="ql-btn ql-btn-accent ql-btn-sm"
-                  data-testid="post-wppf-allocation-btn"
-                >
-                  <Scale size={13} aria-hidden />{' '}
-                  {L('Post WPPF 80:10:10 Allocation', 'ডব্লিউপিপিএফ ৮০:১০:১০ বণ্টন পোস্ট')}
-                </button>
               </div>
             </div>
 
@@ -1653,35 +1683,6 @@ export default function PayrollPage() {
                 </p>
               </div>
             </div>
-
-            {wppfAllocations.length > 0 ? (
-              <div className="mt-4 border-t border-ql-border pt-3">
-                <p className="mb-2 text-[13px] font-semibold text-ql-ink">
-                  {L('Recorded WPPF Allocations', 'নথিভুক্ত ডব্লিউপিপিএফ বণ্টন তালিকা')}
-                </p>
-                <div className="space-y-1.5">
-                  {wppfAllocations.map((alloc) => (
-                    <div
-                      key={alloc.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-[12.5px]"
-                    >
-                      <span className="ql-num font-semibold text-ql-ink">
-                        {alloc.fiscalYearLabel} · {alloc.allocationDate}
-                      </span>
-                      <span className="ql-num text-ql-ink-muted">
-                        {L('5% Pool:', '৫% তহবিল:')} {fmtMoney(BigInt(alloc.totalWppf5PctPoisha))} (80%:{' '}
-                        {fmtMoney(BigInt(alloc.participatoryFund80PctPoisha))} · 10%:{' '}
-                        {fmtMoney(BigInt(alloc.welfareFund10PctPoisha))} · 10%:{' '}
-                        {fmtMoney(BigInt(alloc.govtWorkersWelfareFoundation10PctPoisha))})
-                      </span>
-                      <span className="ql-badge ql-badge-success">
-                        {humanizeEnumLabel(alloc.status, locale)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
       )}
@@ -1975,8 +1976,8 @@ export default function PayrollPage() {
                     type="number"
                     min="0"
                     step="0.5"
-                    value={(parseInt(empFormPfRateBps, 10) / 100).toString()}
-                    onChange={(e) => setEmpFormPfRateBps((parseFloat(e.target.value) * 100).toString())}
+                    value={poishaToBdtInput(safeParseBigInt(empFormPfRateBps))}
+                    onChange={(e) => setEmpFormPfRateBps(safePercentToBps(e.target.value).toString())}
                     className="ql-input ql-num min-h-8 w-16 px-2 py-1 text-center text-[13px]"
                   />
                   <span>%</span>
@@ -2070,6 +2071,93 @@ export default function PayrollPage() {
             </button>
           </div>
         </form>
+      </Dialog>
+
+      <Dialog
+        open={disburseDialogOpen}
+        onClose={() => setDisburseDialogOpen(false)}
+        size="md"
+        title={L('Confirm Payroll Disbursement', 'বেতন বিতরণ নিশ্চিত করুন')}
+        description={L(
+          'Clears Net Salaries Payable (2170) against the selected bank or MFS settlement account.',
+          'নির্বাচিত ব্যাংক বা এমএফএস হিসাব থেকে নিট প্রদেয় বেতন (২১৭০) সমন্বয় করবে।',
+        )}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDisburseDialogOpen(false)}
+              disabled={submitting}
+              className="ql-btn ql-btn-secondary ql-btn-sm"
+            >
+              {L('Cancel', 'বাতিল')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDisburse()}
+              disabled={submitting}
+              className="ql-btn ql-btn-primary ql-btn-sm"
+              data-testid="confirm-disburse-btn"
+            >
+              <Send size={13} aria-hidden />
+              {submitting
+                ? L('Disbursing…', 'বিতরণ হচ্ছে…')
+                : L('Confirm & Mark Disbursed', 'বিতরণ নিশ্চিত করুন')}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3 text-[13px]">
+            <div>
+              <span className="block text-[12px] font-medium text-ql-ink-muted">
+                {L('Payroll Period', 'হিসাবকাল')}
+              </span>
+              <span className="ql-num font-semibold text-ql-ink">
+                {selectedRun?.periodCode ?? selectedRun?.batchDate ?? '—'}
+              </span>
+            </div>
+            <div className="text-right">
+              <span className="block text-[12px] font-medium text-ql-ink-muted">
+                {L('Net Payable', 'নিট প্রদেয়')}
+              </span>
+              <span className="ql-num font-bold text-ql-accent">
+                {fmtMoney(
+                  selectedRun ? safeParseBigInt(selectedRun.netPayablePoisha) : composerTotals.net,
+                )}
+              </span>
+            </div>
+          </div>
+
+          {activeBankAccounts.length > 0 ? (
+            <label className="block">
+              <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">
+                {L('Settlement Bank / MFS Account', 'পরিশোধ ব্যাংক / এমএফএস হিসাব')}
+              </span>
+              <select
+                value={selectedBankAccountId}
+                onChange={(e) => setSelectedBankAccountId(e.target.value)}
+                className="ql-select min-h-9 w-full py-1.5 text-[13px]"
+                data-testid="disburse-bank-account-select"
+              >
+                {activeBankAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.glAccountCode})
+                    {acc.maskedNumber ? ` · ${acc.maskedNumber}` : ''}
+                    {acc.isPrincipal ? ` · ${L('Principal', 'প্রধান')}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <div className="rounded-ql-control border border-ql-warning/35 bg-ql-warning-soft px-3 py-2 text-[12.5px] text-ql-ink">
+              {L(
+                'No active bank or MFS accounts are configured. Confirming will credit the default Bank GL (1111).',
+                'কোনো সক্রিয় ব্যাংক বা এমএফএস হিসাব নির্ধারিত নেই। নিশ্চিত করলে ডিফল্ট ব্যাংক জিএল (১১১১) ক্রেডিট হবে।',
+              )}
+            </div>
+          )}
+        </div>
       </Dialog>
 
       <InstitutionalVoucherModal

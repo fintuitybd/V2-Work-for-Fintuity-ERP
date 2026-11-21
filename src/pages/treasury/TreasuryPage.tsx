@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { bdtToPoisha } from '../../core/money';
 import { useAuth } from '../../auth/AuthContext';
 import type { AuthCompany } from '../../auth/types';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -37,7 +38,19 @@ import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from '../setup/setu
 import { PageHeader } from '../../shell/PageHeader';
 import { EmptyState, ProofRow, formatDate, newKey, oneYearAgoIso, ratePercent, todayIso } from '../purchases/purchasesUi';
 
-type TabKey = 'PENDING' | 'SUMMARY' | 'CHALLANS' | 'CERTIFICATES' | 'PROOF';
+type TabKey = 'PENDING' | 'CHALLANS' | 'CERTIFICATES';
+type PendingSubView = 'LIABILITIES' | 'SUMMARY';
+type ChallanSubView = 'REGISTER' | 'PROOF';
+
+function parseBdtToPoishaSafe(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0n;
+  try {
+    return bdtToPoisha(trimmed);
+  } catch {
+    return null;
+  }
+}
 
 function TreasurySection({
   title,
@@ -181,11 +194,13 @@ function downloadCsvFile(filename: string, headers: string[], rows: Array<Array<
 
 export default function TreasuryPage() {
   const auth = useAuth();
-  const { locale, experienceMode } = usePreferences();
+  const { locale } = usePreferences();
   const activeCompany = auth.activeCompany;
   const companyId = activeCompany?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [tab, setTab] = useState<TabKey>('PENDING');
+  const [pendingView, setPendingView] = useState<PendingSubView>('LIABILITIES');
+  const [challanView, setChallanView] = useState<ChallanSubView>('REGISTER');
   const [banks, setBanks] = useState<BankAccount[]>([]);
   const [companyProfile, setCompanyProfile] = useState<CompanyProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -215,17 +230,15 @@ export default function TreasuryPage() {
     void loadRefs();
   }, [loadRefs]);
 
-  const tabs: Array<{ key: TabKey; en: string; bn: string; icon: typeof Landmark }> = [
-    { key: 'PENDING', en: 'Pending liabilities', bn: 'অপেক্ষমাণ দায়', icon: FileClock },
-    { key: 'SUMMARY', en: 'Monthly & Quarterly Summary', bn: 'মাসিক ও ত্রৈমাসিক সারসংক্ষেপ', icon: CalendarRange },
-    { key: 'CHALLANS', en: 'Deposit register', bn: 'জমা রেজিস্টার', icon: Landmark },
-    { key: 'CERTIFICATES', en: 'Certificates', bn: 'প্রত্যয়নপত্র', icon: FileCheck2 },
-    { key: 'PROOF', en: 'Reconciliation', bn: 'মিলকরণ', icon: ShieldCheck },
+  const tabs: Array<{ key: TabKey; step: number; en: string; bn: string; icon: typeof Landmark }> = [
+    { key: 'PENDING', step: 1, en: 'Pending VDS/TDS', bn: 'অপেক্ষমাণ ভিডিএস/টিডিএস', icon: FileClock },
+    { key: 'CHALLANS', step: 2, en: 'A-Challan', bn: 'এ-চালান', icon: Landmark },
+    { key: 'CERTIFICATES', step: 3, en: 'Mushak 6.6', bn: 'মূসক ৬.৬', icon: FileCheck2 },
   ];
 
   if (!companyId) {
     return (
-      <section className="ql-card mx-auto mt-6 max-w-3xl p-6">
+      <section className="ql-card rounded-ql-card mx-auto mt-6 max-w-3xl p-6">
         <h2 className="text-[22px] font-semibold text-ql-ink">{L('No company selected', 'কোনো কোম্পানি নির্বাচিত নেই')}</h2>
         <p className="mt-2 text-[14px] text-ql-ink-muted">
           {L('Choose a company before working with treasury challans.', 'ট্রেজারি চালানের কাজ করার আগে একটি কোম্পানি নির্বাচন করুন।')}
@@ -237,10 +250,10 @@ export default function TreasuryPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title={L('Challans, deposits and certificates', 'চালান, জমা ও প্রত্যয়নপত্র')}
+        title={L('Treasury, A-Challan & Mushak 6.6', 'ট্রেজারি, এ-চালান ও মূসক ৬.৬')}
         description={L(
-          'Manage VDS, TDS, and reverse-charge liabilities from posted supplier bills and payments, assemble A-Challan batches by Economic Code, and prepare Mushak 6.6 certificates.',
-          'পোস্টকৃত সরবরাহকারী বিল ও পরিশোধ থেকে সৃষ্ট ভিডিএস, টিডিএস ও রিভার্স-চার্জ দায় পরিচালনা করুন, অর্থনৈতিক কোড অনুযায়ী এ-চালান ব্যাচ প্রস্তুত করুন এবং মূসক ৬.৬ সনদপত্র তৈরি করুন।',
+          'Batch withheld VDS/TDS liabilities, deposit A-Challans and issue Mushak 6.6 certificates.',
+          'কর্তিত ভিডিএস/টিডিএস দায় ব্যাচ করুন, এ-চালান জমা দিন এবং মূসক ৬.৬ সনদ ইস্যু করুন।',
         )}
         meta={
           <>
@@ -248,12 +261,7 @@ export default function TreasuryPage() {
               <ShieldCheck size={13} aria-hidden="true" /> {L('A-Challan & Mushak 6.6', 'এ-চালান ও মূসক ৬.৬')}
             </span>
             <span className="ql-badge ql-badge-success">
-              <CheckCircle2 size={13} aria-hidden="true" />{' '}
-              {experienceMode === 'guided'
-                ? L('Guided Treasury Flow', 'নির্দেশিত ট্রেজারি প্রবাহ')
-                : experienceMode === 'cfo'
-                  ? L('Cash & Tax Summary', 'নগদ ও কর সারসংক্ষেপ')
-                  : L('A-Challan Code 1/1141/0010/0311', 'এ-চালান কোড ১/১১৪১/০০১০/০৩১১')}
+              <CheckCircle2 size={13} aria-hidden="true" /> {L('A-Challan Code 1/1141/0010/0311', 'এ-চালান কোড ১/১১৪১/০০১০/০৩১১')}
             </span>
           </>
         }
@@ -262,64 +270,123 @@ export default function TreasuryPage() {
       {error ? <ErrorBanner message={error} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
-      <nav className="ql-tab-bar" aria-label={L('Treasury sections', 'ট্রেজারি বিভাগসমূহ')}>
-        {tabs.map((entry) => {
+      <nav className="ql-tab-bar" aria-label={L('Treasury pipeline', 'ট্রেজারি ধাপসমূহ')}>
+        {tabs.map((entry, idx) => {
           const Icon = entry.icon;
           const active = tab === entry.key;
           return (
-            <button
-              key={entry.key}
-              type="button"
-              onClick={() => {
-                setTab(entry.key);
-                setError(null);
-                setNotice(null);
-              }}
-              aria-current={active ? 'page' : undefined}
-              data-active={active}
-              className="ql-tab-item"
-            >
-              <Icon size={15} aria-hidden="true" className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
-              {L(entry.en, entry.bn)}
-            </button>
+            <div key={entry.key} className="inline-flex items-center">
+              {idx > 0 ? <span aria-hidden="true" className="mx-1 text-xs font-semibold text-ql-ink-subtle">→</span> : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setTab(entry.key);
+                  setError(null);
+                  setNotice(null);
+                }}
+                aria-current={active ? 'page' : undefined}
+                data-active={active}
+                className="ql-tab-item"
+              >
+                <span className={`ql-num inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold ${active ? 'bg-ql-accent text-ql-accent-ink' : 'bg-ql-surface-muted text-ql-ink-muted'}`}>
+                  {entry.step}
+                </span>
+                <Icon size={15} aria-hidden="true" className={active ? 'text-ql-accent' : 'text-ql-ink-muted'} />
+                {L(entry.en, entry.bn)}
+              </button>
+            </div>
           );
         })}
       </nav>
 
       {tab === 'PENDING' ? (
-        <PendingChallansPanel
-          companyId={companyId}
-          banks={banks}
-          canPost={canPost}
-          canView={canView}
-          onBusy={setBusy}
-          busy={busy}
-          onError={setError}
-          onNotice={setNotice}
-          onOpenSummary={() => setTab('SUMMARY')}
-          onDeposited={(challan) => {
-            setTab('CHALLANS');
-            setNotice(
-              L(
-                `Treasury challan ${challan.challanNumber} posted. ${challan.items.length} liabilities marked as Deposited.`,
-                `ট্রেজারি চালান ${challan.challanNumber} পোস্ট হয়েছে। ${challan.items.length}টি দায় জমাকৃত হিসেবে চিহ্নিত হয়েছে।`,
-              ),
-            );
-          }}
-        />
-      ) : null}
-      {tab === 'SUMMARY' ? (
-        <ChallanSummaryPanel companyId={companyId} canView={canView} onError={setError} />
+        <div className="space-y-4">
+          <div className="ql-seg flex-wrap" role="tablist" aria-label={L('Pending VDS/TDS views', 'অপেক্ষমাণ ভিডিএস/টিডিএস দৃশ্য')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pendingView === 'LIABILITIES'}
+              data-active={pendingView === 'LIABILITIES'}
+              onClick={() => setPendingView('LIABILITIES')}
+              className="ql-seg-item text-xs"
+            >
+              {L('Pending Liabilities & Batch', 'অপেক্ষমাণ দায় ও ব্যাচ')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pendingView === 'SUMMARY'}
+              data-active={pendingView === 'SUMMARY'}
+              onClick={() => setPendingView('SUMMARY')}
+              className="ql-seg-item text-xs"
+            >
+              {L('Monthly & Quarterly Summary', 'মাসিক ও ত্রৈমাসিক সারসংক্ষেপ')}
+            </button>
+          </div>
+          {pendingView === 'LIABILITIES' ? (
+            <PendingChallansPanel
+              companyId={companyId}
+              banks={banks}
+              canPost={canPost}
+              canView={canView}
+              onBusy={setBusy}
+              busy={busy}
+              onError={setError}
+              onNotice={setNotice}
+              onOpenSummary={() => setPendingView('SUMMARY')}
+              onDeposited={(challan) => {
+                setTab('CHALLANS');
+                setChallanView('REGISTER');
+                setNotice(
+                  L(
+                    `Treasury challan ${challan.challanNumber} posted. ${challan.items.length} liabilities marked as Deposited.`,
+                    `ট্রেজারি চালান ${challan.challanNumber} পোস্ট হয়েছে। ${challan.items.length}টি দায় জমাকৃত হিসেবে চিহ্নিত হয়েছে।`,
+                  ),
+                );
+              }}
+            />
+          ) : (
+            <ChallanSummaryPanel companyId={companyId} canView={canView} onError={setError} />
+          )}
+        </div>
       ) : null}
       {tab === 'CHALLANS' ? (
-        <ChallansPanel
-          companyId={companyId}
-          canReverse={canReverse}
-          onBusy={setBusy}
-          busy={busy}
-          onError={setError}
-          onNotice={setNotice}
-        />
+        <div className="space-y-4">
+          <div className="ql-seg flex-wrap" role="tablist" aria-label={L('A-Challan views', 'এ-চালান দৃশ্য')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={challanView === 'REGISTER'}
+              data-active={challanView === 'REGISTER'}
+              onClick={() => setChallanView('REGISTER')}
+              className="ql-seg-item text-xs"
+            >
+              {L('Deposit Register', 'জমা রেজিস্টার')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={challanView === 'PROOF'}
+              data-active={challanView === 'PROOF'}
+              onClick={() => setChallanView('PROOF')}
+              className="ql-seg-item text-xs"
+            >
+              {L('GL Control Proof', 'জিএল নিয়ন্ত্রণ মিলকরণ')}
+            </button>
+          </div>
+          {challanView === 'REGISTER' ? (
+            <ChallansPanel
+              companyId={companyId}
+              canReverse={canReverse}
+              onBusy={setBusy}
+              busy={busy}
+              onError={setError}
+              onNotice={setNotice}
+            />
+          ) : (
+            <ProofPanel companyId={companyId} canView={canView} onError={setError} />
+          )}
+        </div>
       ) : null}
       {tab === 'CERTIFICATES' ? (
         <CertificatesPanel
@@ -332,9 +399,6 @@ export default function TreasuryPage() {
           onError={setError}
           onNotice={setNotice}
         />
-      ) : null}
-      {tab === 'PROOF' ? (
-        <ProofPanel companyId={companyId} canView={canView} onError={setError} />
       ) : null}
     </div>
   );
@@ -772,7 +836,7 @@ function ChallanSummaryPanel({
   canView: boolean;
   onError: (value: string | null) => void;
 }) {
-  const { locale, money, experienceMode } = usePreferences();
+  const { locale, money } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [entries, setEntries] = useState<TreasuryLiability[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1061,11 +1125,7 @@ function ChallanSummaryPanel({
 
       <TreasurySection
         title={L('Monthly & Quarterly Challan Summary', 'মাসিক ও ত্রৈমাসিক চালান সারসংক্ষেপ')}
-        subtitle={
-          experienceMode === 'guided'
-            ? L('Group unsettled and deposited VDS, TDS, and Reverse-charge items by month or quarter for one-click A-Challan CSV export', 'সহজ এ-চালান সিএসভি রপ্তানির জন্য অজমাকৃত ও জমাকৃত ভিডিএস, টিডিএস এবং রিভার্স-চার্জ মাস বা ত্রৈমাসিক অনুযায়ী সাজান')
-            : L('Economic Code batching across Bangladesh Fiscal Quarters (Q1 Jul–Sep, Q2 Oct–Dec, Q3 Jan–Mar, Q4 Apr–Jun)', 'বাংলাদেশ অর্থবছরের ত্রৈমাসিক (Q1–Q4) ও অর্থনৈতিক কোড অনুযায়ী এ-চালান ব্যাচিং')
-        }
+        subtitle={L('Economic Code batching across Bangladesh Fiscal Quarters (Q1–Q4)', 'বাংলাদেশ অর্থবছরের ত্রৈমাসিক (Q1–Q4) ও অর্থনৈতিক কোড অনুযায়ী এ-চালান ব্যাচিং')}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -1606,11 +1666,15 @@ function CertificatesPanel({
 
   const handleRecordCustomer = async () => {
     if (!customerPartyId || !customerCertNo.trim() || !customerTaxBdt) return;
+    const basePoisha = parseBdtToPoishaSafe(customerBaseBdt);
+    const taxPoisha = parseBdtToPoishaSafe(customerTaxBdt);
+    if (basePoisha === null || basePoisha < 0n || taxPoisha === null || taxPoisha <= 0n) {
+      onError(L('Enter valid BDT amounts for taxable base and withheld VDS.', 'করযোগ্য ভিত্তি এবং কর্তিত ভিডিএস-এর জন্য বৈধ টাকার পরিমাণ লিখুন।'));
+      return;
+    }
     onBusy(true);
     onError(null);
     try {
-      const basePoisha = Math.round((parseFloat(customerBaseBdt) || 0) * 100);
-      const taxPoisha = Math.round((parseFloat(customerTaxBdt) || 0) * 100);
       await treasuryApi.recordCustomerCertificate(companyId, {
         partyId: customerPartyId,
         certificateNumber: customerCertNo.trim(),
@@ -2039,10 +2103,10 @@ function CertificatesPanel({
                       {selected.originalDocumentNo ?? selected.paymentNumber ?? '—'}
                     </td>
                     <td className="border-r border-neutral-300 p-2">{selected.certificateDate}</td>
-                    <td className="ql-num border-r border-neutral-300 p-2 text-right font-semibold">
+                    <td className="ql-num ql-money border-r border-neutral-300 p-2 text-right font-semibold">
                       ৳{selected.baseBdt}
                     </td>
-                    <td className="ql-num border-r border-neutral-300 p-2 text-right font-bold text-black">
+                    <td className="ql-num ql-money border-r border-neutral-300 p-2 text-right font-bold text-black">
                       ৳{selected.taxBdt}
                     </td>
                     <td className="p-2 ql-num text-[12px]">
@@ -2185,12 +2249,6 @@ function ProofPanel({ companyId, canView, onError }: { companyId: string; canVie
                 </p>
               </div>
             </div>
-            <p className="mt-3 text-[12px] leading-relaxed text-ql-ink-muted">
-              {L(
-                'Compares current pending liabilities with general ledger control balances as of the selected date. Settled items clear upon challan posting, and any variance is surfaced directly.',
-                'নির্বাচিত তারিখে অপেক্ষমাণ দায় এবং সাধারণ খতিয়ান কন্ট্রোল ব্যালেন্স তুলনা করে। চালান পোস্ট হলে দায় সমন্বয় হয় এবং কোনো পার্থক্য থাকলে তা সরাসরি প্রদর্শিত হয়।',
-              )}
-            </p>
           </>
         ) : null}
       </TreasurySection>

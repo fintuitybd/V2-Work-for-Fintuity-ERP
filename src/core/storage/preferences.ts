@@ -27,7 +27,10 @@ export function loadStoredPreferences(): StoredPreferences {
     const raw = window.localStorage.getItem(PREFERENCES_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as StoredPreferences;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed.experienceMode !== undefined
+      ? { ...parsed, experienceMode: 'accountant' }
+      : parsed;
   } catch {
     return {};
   }

@@ -572,8 +572,8 @@ function CreateCompanyPage({
             <h1 className="text-[26px] font-semibold tracking-[-0.03em] text-ql-ink">{L('Set up your company', 'আপনার কোম্পানি তৈরি করুন')}</h1>
             <p className="mt-2 text-[14px] leading-relaxed text-ql-ink-muted">
               {L(
-                'Start with your basic company profile. We will guide you smoothly through your fiscal year, chart of accounts, opening balances, and banking details—you can pause and resume anytime.',
-                'আপনার কোম্পানির প্রাথমিক তথ্য দিয়ে শুরু করুন। এরপর অর্থবছর, হিসাবের চার্ট, উদ্বোধনী ব্যালেন্স এবং ব্যাংক সেটআপ ধাপে ধাপে সম্পন্ন করতে পারবেন—যেকোনো সময় বিরতি দিয়ে পরে চালিয়ে যাওয়া যাবে।',
+                'Enter your company profile, tax registrations, and base chart of accounts to begin onboarding.',
+                'অনবোর্ডিং শুরু করতে কোম্পানির প্রোফাইল, কর নিবন্ধন ও প্রাথমিক হিসাবের তালিকা দিন।',
               )}
             </p>
           </div>

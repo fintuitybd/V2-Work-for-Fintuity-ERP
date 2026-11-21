@@ -116,7 +116,7 @@ function greetingPrefixLabel(L: (en: string, bn: string) => string): string {
 
 export default function DashboardPage() {
   const auth = useAuth();
-  const { locale, money, numeralScript, experienceMode } = usePreferences();
+  const { locale, money, numeralScript } = usePreferences();
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -543,23 +543,12 @@ export default function DashboardPage() {
   const firstName = auth.user?.name ? auth.user.name.trim().split(/\s+/)[0] : null;
   const greetingPrefix = greetingPrefixLabel(L);
 
-  const heroSubtitle =
-    experienceMode === 'cfo'
-      ? L(
-          'Liquidity, profitability margins, DuPont ROE drivers, working capital, and Bangladesh statutory compliance at a glance.',
-          'তারল্য, মুনাফার হার, ডুপন্ট আরওই, কার্যকরী মূলধন এবং বাংলাদেশ কর ও ভ্যাট অবস্থান এক নজরে।',
-        )
-      : experienceMode === 'guided'
-        ? L(
-            "Here's what's happening across your business today: cash on hand, upcoming bills, and statutory dates made clear.",
-            'আজ আপনার ব্যবসার পুরো চিত্র: হাতের নগদ, আসন্ন বিল ও সহজ করের তারিখ একসাথে দেখুন।',
-          )
-        : L(
-            'Daily overview of cash & bank balances, receivables, payables, Mushak 9.1 VAT, withholding challans, and period close.',
-            'নগদ ও ব্যাংক ব্যালেন্স, প্রাপ্য, প্রদেয়, মূসক ৯.১ ভ্যাট, উৎসে কর চালান এবং মাস সমাপনীর দৈনন্দিন চিত্র।',
-          );
+  const heroSubtitle = L(
+    'Daily overview of cash & bank balances, receivables, payables, Mushak 9.1 VAT, withholding challans, and period close.',
+    'নগদ ও ব্যাংক ব্যালেন্স, প্রাপ্য, প্রদেয়, মূসক ৯.১ ভ্যাট, উৎসে কর চালান এবং মাস সমাপনীর দৈনন্দিন চিত্র।',
+  );
 
-  const showCfoCard = experienceMode === 'cfo' || showCfoPreview;
+  const showCfoCard = showCfoPreview;
 
   const applicableChecks = data?.closeRun?.checks.filter((check) => check.applicable) ?? [];
   const passedChecks = applicableChecks.filter((check) => check.passed).length;
@@ -617,16 +606,14 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {experienceMode !== 'cfo' ? (
-            <button
-              type="button"
-              onClick={() => setShowCfoPreview((prev) => !prev)}
-              className="ql-btn ql-btn-sm ql-btn-secondary"
-            >
-              <BarChart3 size={14} aria-hidden="true" />
-              {showCfoPreview ? L('Hide CFO ratios', 'সিএফও অনুপাত লুকান') : L('CFO ratios', 'সিএফও অনুপাত')}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={() => setShowCfoPreview((prev) => !prev)}
+            className="ql-btn ql-btn-sm ql-btn-secondary"
+          >
+            <BarChart3 size={14} aria-hidden="true" />
+            {showCfoPreview ? L('Hide CFO ratios', 'সিএফও অনুপাত লুকান') : L('CFO ratios', 'সিএফও অনুপাত')}
+          </button>
           <button
             type="button"
             onClick={() => setRefreshKey((value) => value + 1)}
@@ -835,7 +822,6 @@ export default function DashboardPage() {
           money={money}
           locale={locale}
           numeralScript={numeralScript}
-          experienceMode={experienceMode}
           L={L}
           canCreate={canCreate}
           canViewReports={canViewReports}
@@ -1153,7 +1139,6 @@ export default function DashboardPage() {
           money={money}
           locale={locale}
           numeralScript={numeralScript}
-          experienceMode={experienceMode}
           L={L}
         />
 

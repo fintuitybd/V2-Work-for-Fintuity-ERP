@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
+import { withTransaction } from '../db/transaction.ts';
 import { parseInput } from '../validation.ts';
 import { buildMeResponse, listAccessibleCompanies, loadMemberships } from '../auth/access.ts';
 import {
@@ -21,10 +22,12 @@ import { consumeRateLimit, clearRateLimit } from '../auth/rateLimit.ts';
 import {
   clearedSessionCookies,
   csrfCookieHeader,
+  issueSession,
   listUserSessions,
   rotateCsrfToken,
   sessionCookieHeader,
   setSessionActiveCompany,
+  type SessionUserRow,
 } from '../auth/session.ts';
 import { hashEmail, normaliseEmail, truncateUserAgent } from '../auth/tokens.ts';
 
@@ -121,6 +124,104 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       result.companies,
       result.issued.session,
       result.activeCompanyId,
+    );
+  });
+
+  app.post('/auth/sandbox-login', { config: { auth: { mode: 'public' } } }, async (request, reply) => {
+    if (
+      config.nodeEnv === 'production' ||
+      process.env.NODE_ENV === 'production' ||
+      process.env.ALLOW_SANDBOX_LOGIN !== 'true'
+    ) {
+      throw new AppError(403, 'SANDBOX_LOGIN_DISABLED', 'Sandbox login is disabled in this environment.');
+    }
+
+    await rateLimitOrThrow(
+      reply,
+      app.db,
+      `auth:sandbox:ip:${request.ip}`,
+      config.authRateLimitMaxAttempts,
+      config.authRateLimitWindowMinutes,
+    );
+
+    const userResult = await app.db.query<{
+      id: string;
+      email: string;
+      name: string;
+      status: string;
+      email_verified_at: Date | null;
+      last_login_at: Date | null;
+      created_at: Date;
+    }>(
+      `SELECT id, email, name, status, email_verified_at, last_login_at, created_at
+         FROM users
+        WHERE lower(email) = 'admin@fintuity.local' AND status = 'ACTIVE'
+        LIMIT 1`,
+    );
+    const row = userResult.rows[0];
+    if (!row) {
+      throw new AppError(404, 'SANDBOX_ACCOUNT_NOT_FOUND', 'Sandbox account is not provisioned.');
+    }
+
+    const userRow: SessionUserRow = {
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      status: row.status,
+      emailVerifiedAt: row.email_verified_at,
+      lastLoginAt: row.last_login_at,
+      createdAt: row.created_at,
+    };
+
+    const memberships = await loadMemberships(app.db, userRow.id);
+    const companies = await listAccessibleCompanies(app.db, userRow.id);
+    const activeCompany = companies[0] ?? null;
+    const userAgent = truncateUserAgent(request.headers['user-agent']);
+
+    const { issued, lastLoginAt } = await withTransaction(app.db, async (client) => {
+      const updated = await client.query<{ last_login_at: Date }>(
+        `UPDATE users
+            SET last_login_at = now()
+          WHERE id = $1
+          RETURNING last_login_at`,
+        [userRow.id],
+      );
+      const issuedSession = await issueSession(
+        client,
+        {
+          userId: userRow.id,
+          ip: request.ip,
+          userAgent,
+          activeOrganisationId: activeCompany?.organisationId ?? null,
+          activeCompanyId: activeCompany?.id ?? null,
+        },
+        config,
+      );
+      await writeAuditEvent(client, {
+        action: 'auth.sandbox_login.succeeded',
+        entityType: 'session',
+        entityId: issuedSession.session.id,
+        actorUserId: userRow.id,
+        sessionId: issuedSession.session.id,
+        organisationId: activeCompany?.organisationId ?? null,
+        companyId: activeCompany?.id ?? null,
+        ip: request.ip,
+        userAgent,
+        requestId: request.id,
+      });
+      return {
+        issued: issuedSession,
+        lastLoginAt: updated.rows[0]?.last_login_at ?? new Date(),
+      };
+    });
+
+    setSessionCookies(reply, config, issued);
+    return buildMeResponse(
+      { ...userRow, lastLoginAt },
+      memberships,
+      companies,
+      issued.session,
+      activeCompany?.id ?? null,
     );
   });
 

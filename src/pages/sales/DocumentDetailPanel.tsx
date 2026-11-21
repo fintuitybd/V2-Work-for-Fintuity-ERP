@@ -4,14 +4,23 @@ import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { salesApi, type SalesDocument } from '../../sales/api';
+import type { BankAccount } from '../../setup/api';
 import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
-import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { formatPoishaBdt, humanizeEnumLabel, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
+import {
+  ConnectedDocumentHeader,
+  type DocumentAction,
+  type DocumentStatusBadge,
+  type DocumentStatusStep,
+  type SmartButtonItem,
+} from '../../components/ui/ConnectedDocumentHeader';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorDetails, apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
-import { SALES_INPUT, StatusChip, TERRA_THEAD_ROW_CLASS, TaxStateChip, formatDate, newIdempotencyKey, thLabelClass, todayIso } from './salesUi';
+import { InlineReceiptDrawer } from './InlineReceiptDrawer';
+import { SALES_INPUT, TERRA_THEAD_ROW_CLASS, TaxStateChip, formatDate, newIdempotencyKey, thLabelClass, todayIso } from './salesUi';
 
 interface SnapshotLine {
   lineId?: string;
@@ -62,6 +71,8 @@ export function DocumentDetailPanel({
   onEdit,
   onChanged,
   onNewReceipt,
+  bankAccounts = [],
+  onReceiptRecorded,
 }: {
   companyId: string;
   document: SalesDocument;
@@ -72,7 +83,9 @@ export function DocumentDetailPanel({
   onBack: () => void;
   onEdit: () => void;
   onChanged: (document: SalesDocument) => void;
-  onNewReceipt: (document: SalesDocument) => void;
+  onNewReceipt?: (document: SalesDocument) => void;
+  bankAccounts?: BankAccount[];
+  onReceiptRecorded?: () => void;
 }) {
   const { locale } = usePreferences();
   const auth = useAuth();
@@ -87,6 +100,7 @@ export function DocumentDetailPanel({
   const [reversalDate, setReversalDate] = useState(todayIso());
   const [notice, setNotice] = useState<string | null>(null);
   const [voucherOpen, setVoucherOpen] = useState(false);
+  const [receiptDrawerOpen, setReceiptDrawerOpen] = useState(false);
 
   const effectiveDocType = document.documentType ?? document.docType;
   const isDraft = document.status === 'DRAFT';
@@ -125,7 +139,7 @@ export function DocumentDetailPanel({
           ...(BigInt(document.vatPoisha || '0') > 0n
             ? [
                 {
-                  accountCode: '2140',
+                  accountCode: '2120',
                   accountName: 'Output VAT Decreasing Adjustment',
                   memo: `Mushak 6.7 ${document.statutorySerial ?? ''}`.trim(),
                   debitPoisha: document.vatPoisha,
@@ -159,7 +173,7 @@ export function DocumentDetailPanel({
           ...(BigInt(document.vatPoisha || '0') > 0n
             ? [
                 {
-                  accountCode: '2140',
+                  accountCode: '2120',
                   accountName: 'Output VAT Payable (Mushak 6.3)',
                   memo: document.statutorySerial ?? 'Mushak 6.3',
                   debitPoisha: '0',
@@ -273,75 +287,181 @@ export function DocumentDetailPanel({
       L('Document approved by a different controller.', 'অন্য নিয়ন্ত্রক ডকুমেন্ট অনুমোদন করেছেন।'),
     );
 
+  const openPoisha = toBigIntSafe(document.arOutstandingPoisha);
+  const isReversed = document.status === 'REVERSED';
+  const receiptPayable = isPosted && !isCredit && canPost && openPoisha > 0n;
+  const hasActiveBank = bankAccounts.some((bank) => bank.status === 'ACTIVE');
+
+  const openReceipt = () => {
+    if (!hasActiveBank && onNewReceipt) onNewReceipt(document);
+    else setReceiptDrawerOpen(true);
+  };
+
+  const handleReceiptRecorded = async (receiptNumber: string) => {
+    setError(null);
+    setDetails(undefined);
+    try {
+      const refreshed = await salesApi.document(companyId, document.id);
+      onChanged(refreshed.document);
+      onReceiptRecorded?.();
+      setNotice(
+        L(
+          `Receipt ${receiptNumber} recorded and allocated. AR outstanding updated.`,
+          `রিসিট ${receiptNumber} রেকর্ড ও বরাদ্দ হয়েছে। এআর বাকি হালনাগাদ হয়েছে।`,
+        ),
+      );
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+      setDetails(apiErrorDetails(caught));
+    }
+  };
+
+  const eyebrowLabel =
+    effectiveDocType === 'CREDIT_NOTE'
+      ? L('Mushak 6.7 Credit Note', 'মূসক ৬.৭ ক্রেডিট নোট')
+      : effectiveDocType === 'DEBIT_NOTE'
+        ? L('Mushak 6.8 Debit Note', 'মূসক ৬.৮ ডেবিট নোট')
+        : effectiveDocType === 'SALES_QUOTATION'
+          ? L('Sales Quotation', 'বিক্রয় কোটেশন')
+          : effectiveDocType === 'PROFORMA_INVOICE'
+            ? L('Proforma Invoice', 'প্রোফর্মা চালান')
+            : L('Mushak 6.3 Tax Invoice', 'মূসক ৬.৩ কর চালান');
+
+  const statusBadge: DocumentStatusBadge = {
+    label: humanizeEnumLabel(document.status, locale),
+    tone: isReversed ? 'danger' : isPosted ? 'success' : isApproved ? 'info' : 'neutral',
+  };
+
+  const printAction: DocumentAction = {
+    label: isCredit
+      ? L('Print Official Voucher (Mushak 6.7)', 'অফিসিয়াল ভাউচার প্রিন্ট (মূসক ৬.৭)')
+      : L('Print Official Voucher (Mushak 6.3)', 'অফিসিয়াল ভাউচার প্রিন্ট (মূসক ৬.৩)'),
+    icon: <Printer size={15} />,
+    onClick: () => setVoucherOpen(true),
+    tone: 'secondary',
+  };
+  const flowActions: DocumentAction[] = [];
+  if (isQuotationOrProforma && canCreateDraft) {
+    flowActions.push({
+      label: L('Convert to Sales Invoice', 'বিক্রয় চালানে রূপান্তর করুন'),
+      icon: <ArrowRightLeft size={15} />,
+      onClick: () => void convertToInvoice(),
+      disabled: busy,
+    });
+  }
+  if (isDraft && document.approvalRequired && canApprove) {
+    flowActions.push({
+      label: L('Approve Document', 'ডকুমেন্ট অনুমোদন'),
+      icon: <ShieldCheck size={15} />,
+      onClick: () => setConfirm('APPROVE'),
+    });
+  }
+  if ((isDraft || isApproved) && canPost) {
+    flowActions.push({
+      label: L('Review & Post', 'পর্যালোচনা ও পোস্ট'),
+      icon: <Send size={15} />,
+      onClick: () => setConfirm('POST'),
+    });
+  }
+  if (receiptPayable) {
+    flowActions.push({
+      label: L('Record Receipt', 'রিসিট রেকর্ড'),
+      icon: <Receipt size={15} />,
+      onClick: openReceipt,
+    });
+  }
+  const primaryAction: DocumentAction = { ...(flowActions[0] ?? printAction), tone: 'primary' };
+  const secondaryActions: DocumentAction[] = [
+    { label: L('Back', 'ফিরুন'), icon: <ArrowLeft size={15} />, onClick: onBack, tone: 'ghost' },
+    ...(isDraft && canCreateDraft
+      ? [{ label: L('Edit Draft', 'খসড়া সম্পাদনা'), icon: <FileText size={15} />, onClick: onEdit, tone: 'secondary' as const }]
+      : []),
+    ...(flowActions.length > 0 ? [printAction] : []),
+    ...flowActions.slice(1).map((action) => ({ ...action, tone: 'secondary' as const })),
+    ...(isPosted && canReverse
+      ? [{ label: L('Reverse', 'বাতিল'), icon: <RotateCcw size={15} />, onClick: () => setConfirm('REVERSE'), tone: 'danger' as const }]
+      : []),
+  ];
+
+  const collected = isPosted && !isCredit && document.arOutstandingPoisha !== null && openPoisha === 0n;
+  const showCollected = !isCredit && !isQuotationOrProforma;
+  const steps: DocumentStatusStep[] = [
+    { id: 'draft', label: L('Draft', 'খসড়া'), state: isDraft ? 'current' : 'complete' },
+  ];
+  if (document.approvalRequired || isApproved || document.approvedAt) {
+    steps.push({
+      id: 'approved',
+      label: L('Approved', 'অনুমোদিত'),
+      state: isApproved ? 'current' : isDraft && !document.approvedAt ? 'upcoming' : 'complete',
+    });
+  }
+  if (!isQuotationOrProforma) {
+    steps.push({
+      id: 'posted',
+      label: L('Posted', 'পোস্টকৃত'),
+      state: isReversed ? 'complete' : isPosted ? (showCollected ? 'complete' : 'current') : 'upcoming',
+    });
+  }
+  if (showCollected) {
+    steps.push({
+      id: 'collected',
+      label: L('Collected', 'আদায়কৃত'),
+      state: collected ? 'complete' : isPosted ? 'current' : 'upcoming',
+    });
+  }
+  if (isReversed) steps.push({ id: 'reversed', label: L('Reversed', 'বাতিলকৃত'), state: 'cancelled' });
+
+  const smartButtons: SmartButtonItem[] = [
+    { id: 'gross', label: L('Gross Total', 'মোট'), value: formatPoishaBdt(document.grossPoisha, locale) },
+    ...(isQuotationOrProforma
+      ? []
+      : [{
+          id: 'ar',
+          label: L('AR Outstanding', 'এআর বাকি'),
+          value: document.arOutstandingPoisha === null ? '—' : formatPoishaBdt(openPoisha, locale),
+          onClick: receiptPayable ? openReceipt : undefined,
+          active: receiptPayable,
+          badge: receiptPayable ? L('Collect', 'আদায়') : undefined,
+        }]),
+    {
+      id: 'journal',
+      label: L('Journal', 'জার্নাল'),
+      value: document.journalNumber ?? '—',
+      href: isPosted ? '/app/ledger' : undefined,
+    },
+    {
+      id: 'serial',
+      label: L('Mushak Serial', 'মূসক সিরিয়াল'),
+      value: document.statutorySerial ?? '—',
+      onClick: () => setVoucherOpen(true),
+    },
+  ];
+
   return (
     <div className="space-y-4">
+      <ConnectedDocumentHeader
+        breadcrumbs={[
+          { label: L('Sales & AR', 'বিক্রয় ও প্রাপ্য'), href: '/app/sales' },
+          { label: document.documentNo ?? L('Draft', 'খসড়া') },
+        ]}
+        eyebrow={eyebrowLabel}
+        title={document.partyNameEn}
+        documentNumber={document.documentNo ?? L('DRAFT', 'খসড়া')}
+        status={statusBadge}
+        meta={
+          <>
+            <span>{formatDate(document.docDate)}</span>
+            {!isCredit ? <span>{L('Due', 'পরিশোধ')} {formatDate(document.dueDate)}</span> : null}
+            <span className="ql-num">{document.currency}</span>
+            <TaxStateChip state={document.taxDecisionState ?? snapshot.decisionState ?? null} locale={locale} />
+          </>
+        }
+        primaryAction={primaryAction}
+        secondaryActions={secondaryActions}
+        steps={steps}
+        smartButtons={smartButtons}
+      />
       <section className="ql-card p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <button type="button" onClick={onBack} className="mt-0.5 grid h-11 w-11 place-items-center rounded-xl border border-ql-border text-ql-ink-muted hover:bg-ql-surface-muted" aria-label={L('Back to list', 'তালিকায় ফিরুন')}>
-              <ArrowLeft size={16} />
-            </button>
-            <div>
-              <h2 className="flex flex-wrap items-center gap-2 text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
-                {document.documentNo ?? L('Draft', 'খসড়া')}
-                <StatusChip status={document.status} locale={locale} />
-              </h2>
-              <p className="mt-1 text-[13px] text-ql-ink-muted">
-                {document.partyNameEn} · {formatDate(document.docDate)} · {document.currency}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setVoucherOpen(true)}
-              className="ql-btn ql-btn-secondary min-h-11 text-[13px]"
-              data-testid="print-sales-voucher-btn"
-            >
-              <Printer size={15} />{' '}
-              {isCredit
-                ? L('Print Official Voucher (Mushak 6.7)', 'অফিসিয়াল ভাউচার প্রিন্ট (মূসক ৬.৭)')
-                : L('Print Official Voucher (Mushak 6.3)', 'অফিসিয়াল ভাউচার প্রিন্ট (মূসক ৬.৩)')}
-            </button>
-            {isQuotationOrProforma && canCreateDraft ? (
-              <button
-                type="button"
-                onClick={() => void convertToInvoice()}
-                disabled={busy}
-                className="ql-btn ql-btn-primary min-h-11 text-[13px]"
-                data-testid="convert-quotation-btn"
-              >
-                <ArrowRightLeft size={15} />{' '}
-                {L('Convert to Sales Invoice', 'বিক্রয় চালানে রূপান্তর করুন')}
-              </button>
-            ) : null}
-            {isDraft && canCreateDraft ? (
-              <button type="button" onClick={onEdit} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-                <FileText size={15} /> {L('Edit draft', 'খসড়া সম্পাদনা')}
-              </button>
-            ) : null}
-            {isDraft && document.approvalRequired && canApprove ? (
-              <button type="button" onClick={() => setConfirm('APPROVE')} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-                <ShieldCheck size={15} /> {L('Approve high-value document', 'উচ্চ-মূল্যের ডকুমেন্ট অনুমোদন')}
-              </button>
-            ) : null}
-            {(isDraft || isApproved) && canPost ? (
-              <button type="button" onClick={() => setConfirm('POST')} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
-                <Send size={15} /> {L('Review & post', 'পর্যালোচনা ও পোস্ট')}
-              </button>
-            ) : null}
-            {isPosted && !isCredit && canPost ? (
-              <button type="button" onClick={() => onNewReceipt(document)} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
-                <Receipt size={15} /> {L('Record receipt', 'রিসিট রেকর্ড')}
-              </button>
-            ) : null}
-            {isPosted && canReverse ? (
-              <button type="button" onClick={() => setConfirm('REVERSE')} className="ql-btn ql-btn-secondary min-h-11 border-ql-danger/30 text-[13px] text-ql-danger">
-                <RotateCcw size={15} /> {L('Reverse', 'বাতিল')}
-              </button>
-            ) : null}
-          </div>
-        </div>
 
         {document.status === 'REVERSED' ? (
           <div className="mt-4 rounded-xl border border-ql-danger/30 bg-ql-danger-soft px-3 py-2.5 text-[13px] text-ql-danger">
@@ -483,7 +603,7 @@ export function DocumentDetailPanel({
             </thead>
             <tbody>
               {document.lines.map((line) => (
-                <tr key={line.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                <tr key={line.id} className="hover:bg-ql-surface-muted/50">
                   <td className="ql-num text-ql-ink-muted">{line.lineNo}</td>
                   <td>
                     <p className="font-medium text-ql-ink">{line.descriptionEn}</p>
@@ -583,6 +703,14 @@ export function DocumentDetailPanel({
         onClose={() => setVoucherOpen(false)}
         voucher={voucherData}
         locale={locale}
+      />
+      <InlineReceiptDrawer
+        open={receiptDrawerOpen}
+        onClose={() => setReceiptDrawerOpen(false)}
+        companyId={companyId}
+        document={document}
+        bankAccounts={bankAccounts}
+        onRecorded={(receipt) => void handleReceiptRecorded(receipt.receiptNumber)}
       />
     </div>
   );
