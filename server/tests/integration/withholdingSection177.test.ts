@@ -519,6 +519,7 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
         taxPoisha: '300000', // 3,000 BDT
         evidenceReference: 'evidence/customer-mushak66-apex.pdf',
       },
+      { 'idempotency-key': randomUUID() },
     );
     expect(response.statusCode, response.body).toBe(201);
     const cert = response.json().certificate;

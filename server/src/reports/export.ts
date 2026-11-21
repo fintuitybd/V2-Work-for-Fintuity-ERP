@@ -1355,7 +1355,7 @@ export async function generateNineTabAuditPackBuffer(
   const opSection = cf?.sections[0];
   if (opSection && opSection.lines.length > 0) {
     for (const line of opSection.lines) {
-      if (['1140', '1145', '1125', '2120', '2130', '1150', '2140', '2141', '2170'].includes(line.accountCode ?? '')) {
+      if (['1140', '1145', '1125', '2120', '2130', '1150', '2140', '2141'].includes(line.accountCode ?? '')) {
         continue;
       }
       ws4.addRow([
@@ -1582,7 +1582,7 @@ export async function generateNineTabAuditPackBuffer(
       'Higher of Regular Tax vs Minimum Tax (Applicable Tax)',
       'ITA 2023',
       applicableCorpTax,
-      'Account 2170 tax computation',
+      'Corporate income tax computation (ITA 2023)',
     ],
     [
       'Less: Advance Income Tax (AIT) Paid under Section 154',
@@ -1711,9 +1711,9 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws7.getRow(1), 14);
 
-  let totGross = 0;
-  let totTds = 0;
-  let totVds = 0;
+  let totGrossPoisha = 0n;
+  let totTdsPoisha = 0n;
+  let totVdsPoisha = 0n;
   let whtSerial = 0;
 
   if (db) {
@@ -1732,8 +1732,10 @@ export async function generateNineTabAuditPackBuffer(
 
     for (const entry of activeWhtRows) {
       whtSerial += 1;
-      const baseBdt = poishaToNumeric(entry.basePoisha);
-      const amtBdt = poishaToNumeric(entry.amountPoisha);
+      const basePoisha = BigInt(entry.basePoisha || '0');
+      const amtPoisha = BigInt(entry.amountPoisha || '0');
+      const baseBdt = poishaToNumeric(basePoisha);
+      const amtBdt = poishaToNumeric(amtPoisha);
       const isTds = entry.taxType === 'TDS';
       const isVds = entry.taxType === 'VDS';
       const partyMeta = partyTaxMap.get(entry.partyId);
@@ -1754,9 +1756,9 @@ export async function generateNineTabAuditPackBuffer(
         entry.depositDate ?? '',
         entry.status,
       ]);
-      totGross += baseBdt;
-      if (isTds) totTds += amtBdt;
-      if (isVds) totVds += amtBdt;
+      totGrossPoisha += basePoisha;
+      if (isTds) totTdsPoisha += amtPoisha;
+      if (isVds) totVdsPoisha += amtPoisha;
     }
 
     const payrollWhtRes = await db.query<{
@@ -1801,8 +1803,8 @@ export async function generateNineTabAuditPackBuffer(
         formatDatabaseDate(pRow.batch_date),
         'PAYROLL_POSTED',
       ]);
-      totGross += grossBdt;
-      totTds += tdsBdt;
+      totGrossPoisha += grossB;
+      totTdsPoisha += tdsB;
     }
   } else {
     ws7.addRow([
@@ -1830,10 +1832,10 @@ export async function generateNineTabAuditPackBuffer(
     '',
     '',
     '',
-    totGross,
+    poishaToNumeric(totGrossPoisha),
     '',
-    totTds,
-    totVds,
+    poishaToNumeric(totTdsPoisha),
+    poishaToNumeric(totVdsPoisha),
     '',
     '',
     '',
@@ -1861,42 +1863,54 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws8.getRow(1), 11);
 
-  let tod = 0;
-  let toc = 0;
-  let tpd = 0;
-  let tpc = 0;
-  let tcd = 0;
-  let tcc = 0;
+  let todPoisha = 0n;
+  let tocPoisha = 0n;
+  let tpdPoisha = 0n;
+  let tpcPoisha = 0n;
+  let tcdPoisha = 0n;
+  let tccPoisha = 0n;
   if (tb && tb.trialBalance?.rows?.length) {
     for (const r of tb.trialBalance.rows) {
-      const od = poishaToNumeric(r.openingDebitPoisha);
-      const oc = poishaToNumeric(r.openingCreditPoisha);
-      const pd = poishaToNumeric(r.periodDebitPoisha);
-      const pc = poishaToNumeric(r.periodCreditPoisha);
-      const cd = poishaToNumeric(r.closingDebitPoisha);
-      const cc = poishaToNumeric(r.closingCreditPoisha);
-      tod += od;
-      toc += oc;
-      tpd += pd;
-      tpc += pc;
-      tcd += cd;
-      tcc += cc;
+      const odPoisha = BigInt(r.openingDebitPoisha || '0');
+      const ocPoisha = BigInt(r.openingCreditPoisha || '0');
+      const pdPoisha = BigInt(r.periodDebitPoisha || '0');
+      const pcPoisha = BigInt(r.periodCreditPoisha || '0');
+      const cdPoisha = BigInt(r.closingDebitPoisha || '0');
+      const ccPoisha = BigInt(r.closingCreditPoisha || '0');
+      todPoisha += odPoisha;
+      tocPoisha += ocPoisha;
+      tpdPoisha += pdPoisha;
+      tpcPoisha += pcPoisha;
+      tcdPoisha += cdPoisha;
+      tccPoisha += ccPoisha;
       ws8.addRow([
         r.accountCode,
         sanitizeCellValue(r.accountNameEn),
         r.accountType,
         r.subCategory,
         resolveNoteRef(r.accountCode),
-        od,
-        oc,
-        pd,
-        pc,
-        cd,
-        cc,
+        poishaToNumeric(odPoisha),
+        poishaToNumeric(ocPoisha),
+        poishaToNumeric(pdPoisha),
+        poishaToNumeric(pcPoisha),
+        poishaToNumeric(cdPoisha),
+        poishaToNumeric(ccPoisha),
       ]);
     }
   }
-  const totTbRow = ws8.addRow(['', 'TOTAL BALANCES', '', '', '', tod, toc, tpd, tpc, tcd, tcc]);
+  const totTbRow = ws8.addRow([
+    '',
+    'TOTAL BALANCES',
+    '',
+    '',
+    '',
+    poishaToNumeric(todPoisha),
+    poishaToNumeric(tocPoisha),
+    poishaToNumeric(tpdPoisha),
+    poishaToNumeric(tpcPoisha),
+    poishaToNumeric(tcdPoisha),
+    poishaToNumeric(tccPoisha),
+  ]);
   totTbRow.font = BOLD_FONT;
   const diffCheck = ws8.addRow([
     '',
@@ -1934,6 +1948,7 @@ export async function generateNineTabAuditPackBuffer(
   ];
   applyHeaderStyle(ws9.getRow(1), 12);
 
+  const GL_ROW_CAP = 5000;
   if (db) {
     const glRes = await db.query<{
       journal_number: string | null;
@@ -1961,10 +1976,30 @@ export async function generateNineTabAuditPackBuffer(
           AND j.status IN ('POSTED', 'REVERSED')
           AND j.posting_date BETWEEN $2::date AND $3::date
         ORDER BY j.posting_date ASC, j.journal_number ASC, jl.line_no ASC
-        LIMIT 5000`,
+        LIMIT ${GL_ROW_CAP + 1}`,
       [companyId, fromDate, toDate],
     );
-    for (const row of glRes.rows) {
+    const isTruncated = glRes.rows.length > GL_ROW_CAP;
+    const glRows = isTruncated ? glRes.rows.slice(0, GL_ROW_CAP) : glRes.rows;
+    if (isTruncated) {
+      const warnRow = ws9.addRow([
+        'WARNING',
+        '',
+        'TRUNCATED',
+        '',
+        '',
+        `General Ledger export truncated at ${GL_ROW_CAP} rows`,
+        `More than ${GL_ROW_CAP} journal lines exist in ${fromDate} to ${toDate}. Export a narrower date range for complete GL detail.`,
+        '',
+        '',
+        '',
+        '',
+        'TRUNCATED',
+      ]);
+      warnRow.font = BOLD_FONT;
+      warnRow.fill = SECTION_FILL;
+    }
+    for (const row of glRows) {
       const hasHash = Boolean(row.entry_hash);
       ws9.addRow([
         sanitizeCellValue(String(row.journal_number ?? 'JRN')),
@@ -1980,6 +2015,24 @@ export async function generateNineTabAuditPackBuffer(
         row.prev_entry_hash ? row.prev_entry_hash.slice(0, 22) : 'GENESIS',
         hasHash && chainCheck?.valid ? 'VERIFIED' : 'UNVERIFIED',
       ]);
+    }
+    if (isTruncated) {
+      const footerWarnRow = ws9.addRow([
+        'WARNING',
+        '',
+        'TRUNCATED',
+        '',
+        '',
+        `TRUNCATION NOTICE: Export capped at ${GL_ROW_CAP} rows`,
+        `Journal lines beyond row ${GL_ROW_CAP} were omitted from this tab.`,
+        '',
+        '',
+        '',
+        '',
+        'TRUNCATED',
+      ]);
+      footerWarnRow.font = BOLD_FONT;
+      footerWarnRow.fill = SECTION_FILL;
     }
   }
 

@@ -81,7 +81,7 @@ const STATUTORY_ACCOUNTS = [
   },
   {
     key: 'taxProvision',
-    code: '2170',
+    code: '2180',
     nameEn: 'Provision for Corporate Income Tax',
     accountType: 'LIABILITY',
     subCategory: 'CURRENT_LIABILITY',
@@ -238,7 +238,7 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       expect(julyVat.shiftCallout).toContain('Statutory: 15 Aug (Sat) → Adjusted: 16 Aug (Sun)');
     });
 
-    it('computes live estimated liabilities directly from GL balances (2120 - 1140 + 2130, 2140 + 2141, 2170 / 4)', async () => {
+    it('computes live estimated liabilities directly from GL balances (2120 - 1140 + 2130, 2140 + 2141, 2180 / 4)', async () => {
       // Post a journal:
       // DR 1140 (Input Rebate): BDT 15,000.00 (1,500,000 poisha)
       // DR 5010 (Expense): BDT 100,000.00 (10,000,000 poisha)
@@ -246,7 +246,7 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       // CR 2130 (VDS Payable): BDT 5,000.00 (500,000 poisha)
       // CR 2140 (Vendor TDS): BDT 4,000.00 (400,000 poisha)
       // CR 2141 (Salary TDS): BDT 6,000.00 (600,000 poisha)
-      // CR 2170 (Tax Provision): BDT 40,000.00 (4,000,000 poisha)
+      // CR 2180 (Tax Provision): BDT 40,000.00 (4,000,000 poisha)
       // CR 1010 (Cash/Bank): Balance remainder (2,500,000 poisha)
       // Total DR = 1,500,000 + 10,000,000 = 11,500,000
       // Total CR = 3,500,000 + 500,000 + 400,000 + 600,000 + 4,000,000 + 2,500,000 = 11,500,000
@@ -281,7 +281,7 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       // VAT_91 liability should be: 2120 (3,500,000) - 1140 (1,500,000) + 2130 (500,000) = 2,500,000 poisha
       // TDS_MONTHLY liability should be: 2140 (400,000) + 2141 (600,000) = 1,000,000 poisha
       // VDS_DEPOSIT liability should be: 2130 = 500,000 poisha
-      // AIT_Q liability should be: 2170 (4,000,000) / 4 = 1,000,000 poisha
+      // AIT_Q liability should be: 2180 (4,000,000) / 4 = 1,000,000 poisha
 
       const evtsRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/events`);
       expect(evtsRes.statusCode).toBe(200);

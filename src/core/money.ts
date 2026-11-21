@@ -254,19 +254,25 @@ function enThree(n: number): string {
   return parts.join(' ');
 }
 
-export function numberToWordsEnglish(value: number): string {
-  const n = Math.trunc(Math.abs(value));
-  if (n === 0) return 'Zero';
-  const crore = Math.floor(n / 10000000);
-  const lakh = Math.floor((n % 10000000) / 100000);
-  const thousand = Math.floor((n % 100000) / 1000);
-  const rest = n % 1000;
+function wordsEnglish(n: bigint): string {
+  if (n === 0n) return 'Zero';
+  const crore = n / 10_000_000n;
+  const lakh = (n % 10_000_000n) / 100_000n;
+  const thousand = (n % 100_000n) / 1_000n;
+  const rest = n % 1_000n;
   const parts: string[] = [];
-  if (crore) parts.push(`${enThree(crore)} Crore`);
-  if (lakh) parts.push(`${enThree(lakh)} Lakh`);
-  if (thousand) parts.push(`${enThree(thousand)} Thousand`);
-  if (rest) parts.push(enThree(rest));
+  if (crore > 0n) {
+    parts.push(`${crore >= 1000n ? wordsEnglish(crore) : enThree(Number(crore))} Crore`);
+  }
+  if (lakh > 0n) parts.push(`${enThree(Number(lakh))} Lakh`);
+  if (thousand > 0n) parts.push(`${enThree(Number(thousand))} Thousand`);
+  if (rest > 0n) parts.push(enThree(Number(rest)));
   return parts.join(' ').trim();
+}
+
+export function numberToWordsEnglish(value: number): string {
+  if (!Number.isFinite(value)) return 'Zero';
+  return wordsEnglish(BigInt(Math.trunc(Math.abs(value))));
 }
 
 const BN_WORDS_0_99: string[] = [
@@ -295,50 +301,79 @@ function bnThree(n: number): string {
   return parts.join(' ');
 }
 
-export function numberToWordsBangla(value: number): string {
-  const n = Math.trunc(Math.abs(value));
-  if (n === 0) return 'শূন্য';
-  const crore = Math.floor(n / 10000000);
-  const lakh = Math.floor((n % 10000000) / 100000);
-  const thousand = Math.floor((n % 100000) / 1000);
-  const rest = n % 1000;
+function wordsBangla(n: bigint): string {
+  if (n === 0n) return 'শূন্য';
+  const crore = n / 10_000_000n;
+  const lakh = (n % 10_000_000n) / 100_000n;
+  const thousand = (n % 100_000n) / 1_000n;
+  const rest = n % 1_000n;
   const parts: string[] = [];
-  if (crore) parts.push(`${bnThree(crore)} কোটি`);
-  if (lakh) parts.push(`${bnThree(lakh)} লক্ষ`);
-  if (thousand) parts.push(`${bnThree(thousand)} হাজার`);
-  if (rest) parts.push(bnThree(rest));
+  if (crore > 0n) {
+    parts.push(`${crore >= 1000n ? wordsBangla(crore) : bnThree(Number(crore))} কোটি`);
+  }
+  if (lakh > 0n) parts.push(`${bnThree(Number(lakh))} লক্ষ`);
+  if (thousand > 0n) parts.push(`${bnThree(Number(thousand))} হাজার`);
+  if (rest > 0n) parts.push(bnThree(Number(rest)));
   return parts.join(' ').trim();
+}
+
+export function numberToWordsBangla(value: number): string {
+  if (!Number.isFinite(value)) return 'শূন্য';
+  return wordsBangla(BigInt(Math.trunc(Math.abs(value))));
 }
 
 export function takaInWords(poisha: bigint, locale: 'en-BD' | 'bn-BD'): string {
   const negative = poisha < 0n;
   const abs = absPoisha(poisha);
-  const taka = Number(abs / POISHA_PER_TAKA);
-  const paisa = Number(abs % POISHA_PER_TAKA);
+  const taka = abs / POISHA_PER_TAKA;
+  const paisa = abs % POISHA_PER_TAKA;
   if (locale === 'bn-BD') {
-    const t = `${numberToWordsBangla(taka)} টাকা`;
-    const p = paisa ? ` ${numberToWordsBangla(paisa)} পয়সা` : '';
+    const t = `${wordsBangla(taka)} টাকা`;
+    const p = paisa > 0n ? ` ${wordsBangla(paisa)} পয়সা` : '';
     return `${negative ? 'ঋণাত্মক ' : ''}${t}${p} মাত্র`;
   }
-  const t = `${numberToWordsEnglish(taka)} Taka`;
-  const p = paisa ? ` and ${numberToWordsEnglish(paisa)} Poisha` : '';
+  const t = `${wordsEnglish(taka)} Taka`;
+  const p = paisa > 0n ? ` and ${wordsEnglish(paisa)} Poisha` : '';
   return `${negative ? 'Minus ' : ''}${t}${p} Only`;
 }
 
+/**
+ * Parse an explicit integer/poisha value into a bigint without scaling BDT to poisha.
+ * Never pass BDT-denominated strings or numbers here — use `bdtToPoisha` or `safeParseBdtToPoisha`.
+ */
 export function safeParseBigInt(value: unknown, fallback = 0n): bigint {
   if (typeof value === 'bigint') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return bdtToPoisha(value);
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && Number.isInteger(value) ? BigInt(value) : fallback;
+  }
   if (typeof value === 'string') {
-    const cleaned = value.replace(/[৳,\s]/g, '').replace(/n$/, '');
-    if (!cleaned) return fallback;
+    const cleaned = normalizeDigits(value).replace(/[,\s]/g, '').replace(/n$/, '');
+    if (!cleaned || !/^[+-]?\d+$/.test(cleaned)) return fallback;
     try {
       return BigInt(cleaned);
     } catch {
-      try {
-        return bdtToPoisha(cleaned);
-      } catch {
-        return fallback;
-      }
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Parse a BDT-denominated spreadsheet, CSV, or user string/number into integer poisha,
+ * returning `fallback` when blank or unparseable.
+ */
+export function safeParseBdtToPoisha(value: unknown, fallback = 0n): bigint {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? bdtToPoisha(value) : fallback;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    try {
+      return bdtToPoisha(trimmed);
+    } catch {
+      return fallback;
     }
   }
   return fallback;
@@ -364,16 +399,30 @@ export function revivePoishaDeep<T>(value: T): T {
 }
 
 export function daysBetween(from: string, to: string): number {
-  const a = new Date(`${from}T00:00:00`).getTime();
-  const b = new Date(`${to}T00:00:00`).getTime();
+  const a = new Date(`${from}T00:00:00Z`).getTime();
+  const b = new Date(`${to}T00:00:00Z`).getTime();
   if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
   return Math.round((b - a) / 86400000);
 }
 
 export function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  const delta = Math.trunc(days);
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(date.trim());
+  let utc: Date;
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    utc = new Date(Date.UTC(y, m - 1, d + delta));
+  } else {
+    const parsed = new Date(date);
+    if (Number.isNaN(parsed.getTime())) return date;
+    utc = new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate() + delta));
+  }
+  const yyyy = String(utc.getUTCFullYear()).padStart(4, '0');
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(utc.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 export function currentDateISO(): string {

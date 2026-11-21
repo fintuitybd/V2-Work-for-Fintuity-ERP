@@ -164,6 +164,36 @@ function mulBpsRoundHalfUp(amountPoisha: bigint, bps: number): bigint {
   return (amountPoisha * BigInt(bps) + 5000n) / 10000n;
 }
 
+function clampNonNegative(value: bigint | undefined): bigint {
+  if (value === undefined || value <= 0n) return 0n;
+  return value;
+}
+
+/**
+ * Prorates annual 3rd Schedule tax depreciation across the exact UTC day span of [fromIso, toIso]
+ * when no fixed_asset_depreciation_runs have been posted for the period. Full 12-month fiscal
+ * years (365 or 366 days when spanning Feb 29) return the exact annual scheduled amount.
+ */
+export function prorateScheduledTaxDepreciationPoisha(
+  annualTaxDepPoisha: bigint,
+  fromIso: string,
+  toIso: string,
+): bigint {
+  if (annualTaxDepPoisha <= 0n) return 0n;
+  const [fy, fm, fd] = fromIso.split('-').map(Number);
+  const [ty, tm, td] = toIso.split('-').map(Number);
+  if (!fy || !fm || !fd || !ty || !tm || !td) return 0n;
+  const fromUtc = Date.UTC(fy, fm - 1, fd);
+  const toUtc = Date.UTC(ty, tm - 1, td);
+  if (toUtc < fromUtc) return 0n;
+  const periodDays = BigInt(Math.round((toUtc - fromUtc) / 86_400_000) + 1);
+  const nextYearUtc = Date.UTC(fy + 1, fm - 1, fd);
+  const yearDays = BigInt(Math.round((nextYearUtc - fromUtc) / 86_400_000));
+  if (yearDays <= 0n) return 0n;
+  if (periodDays === yearDays) return annualTaxDepPoisha;
+  return (annualTaxDepPoisha * periodDays + yearDays / 2n) / yearDays;
+}
+
 /**
  * Pure ITA 2023 Corporate Income Tax & IAS 12 Deferred Tax calculation engine:
  * - Section 55/56 inadmissible deductions (cash payments > BDT 50,000, excess perquisites, entertainment)
@@ -171,8 +201,8 @@ function mulBpsRoundHalfUp(amountPoisha: bigint, bps: number): bigint {
  * - Section 163 Minimum Tax Floor: MAX(Regular Corporate Tax, AIT/TDS settled floor, 0.60% Gross Receipts Turnover Tax)
  */
 export function computeCorporateTaxBreakdown(input: CorporateTaxInput): CorporateTaxBreakdown {
-  const corporateTaxRateBps = input.corporateTaxRateBps ?? 2750; // 27.50% non-public company standard rate
-  const turnoverTaxRateBps = input.minimumTurnoverTaxRateBps ?? 60; // 0.60% under ITA 2023 s.163
+  const corporateTaxRateBps = Math.max(0, input.corporateTaxRateBps ?? 2750); // 27.50% non-public company standard rate
+  const turnoverTaxRateBps = Math.max(0, input.minimumTurnoverTaxRateBps ?? 60); // 0.60% under ITA 2023 s.163
 
   const cashPaymentsOver50kPoisha = input.cashPaymentsOver50kPoisha ?? 0n;
   const excessPerquisitesPoisha = input.excessPerquisitesPoisha ?? 0n;
@@ -204,12 +234,16 @@ export function computeCorporateTaxBreakdown(input: CorporateTaxInput): Corporat
   const turnoverTaxPoisha =
     grossReceiptsPoisha >= 3_000_000_000n ? mulBpsRoundHalfUp(grossReceiptsPoisha, turnoverTaxRateBps) : 0n;
 
-  const aitPaidUnderSection154Poisha = input.aitPaidUnderSection154Poisha ?? 0n;
-  const tdsDeductedByCustomersPoisha = input.tdsDeductedByCustomersPoisha ?? 0n;
-  const importAitPoisha = input.importAitPoisha ?? 0n;
+  const aitPaidUnderSection154Poisha = clampNonNegative(input.aitPaidUnderSection154Poisha);
+  const tdsDeductedByCustomersPoisha = clampNonNegative(input.tdsDeductedByCustomersPoisha);
+  const importAitPoisha = clampNonNegative(input.importAitPoisha);
   const totalAitAndTdsCreditPoisha = aitPaidUnderSection154Poisha + tdsDeductedByCustomersPoisha + importAitPoisha;
 
-  const aitSettledFloorPoisha = input.minimumTaxSettledFloorPoisha ?? tdsDeductedByCustomersPoisha + importAitPoisha;
+  // ITA 2023 s.163(2): Customer TDS & import AIT constitute non-refundable minimum tax unless explicitly overridden.
+  const aitSettledFloorPoisha =
+    input.minimumTaxSettledFloorPoisha !== undefined
+      ? clampNonNegative(input.minimumTaxSettledFloorPoisha)
+      : tdsDeductedByCustomersPoisha + importAitPoisha;
 
   const minimumTaxFloorPoisha = aitSettledFloorPoisha >= turnoverTaxPoisha ? aitSettledFloorPoisha : turnoverTaxPoisha;
 
@@ -333,14 +367,20 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
        COALESCE((
          SELECT SUM(v.amount_poisha)
            FROM petty_cash_vouchers v
+           JOIN journals j ON j.company_id = v.company_id AND j.id = v.journal_id
           WHERE v.company_id = $1
+            AND j.status = 'POSTED'
+            AND j.reversed_by_journal_id IS NULL
             AND v.voucher_date BETWEEN $2::date AND $3::date
             AND v.amount_poisha > 5000000
        ), 0)::text AS petty_cash_amount,
        COALESCE((
          SELECT COUNT(*)::int
            FROM petty_cash_vouchers v
+           JOIN journals j ON j.company_id = v.company_id AND j.id = v.journal_id
           WHERE v.company_id = $1
+            AND j.status = 'POSTED'
+            AND j.reversed_by_journal_id IS NULL
             AND v.voucher_date BETWEEN $2::date AND $3::date
             AND v.amount_poisha > 5000000
        ), 0) AS petty_cash_count`,
@@ -354,6 +394,7 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
 
   // Accounting depreciation vs 3rd Schedule Tax Depreciation from real fixed_assets + fixed_asset_depreciation_runs
   const depRes = await database.query<{
+    run_count: number;
     acct_dep: string;
     run_tax_dep: string;
     carrying_poisha: string;
@@ -361,6 +402,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
     scheduled_tax_dep: string;
   }>(
     `SELECT
+       COALESCE((
+         SELECT COUNT(*)::int
+           FROM fixed_asset_depreciation_runs dr
+          WHERE dr.company_id = $1
+            AND dr.posting_date BETWEEN $2::date AND $3::date
+       ), 0) AS run_count,
        COALESCE((
          SELECT SUM(dr.total_ifrs_depr_poisha)
            FROM fixed_asset_depreciation_runs dr
@@ -376,24 +423,32 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
        COALESCE((
          SELECT SUM(fa.cost_poisha - fa.accumulated_depreciation_poisha)
            FROM fixed_assets fa
-          WHERE fa.company_id = $1 AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+          WHERE fa.company_id = $1
+            AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+            AND fa.acquisition_date <= $3::date
        ), 0)::text AS carrying_poisha,
        COALESCE((
          SELECT SUM(fa.tax_wdv_poisha)
            FROM fixed_assets fa
-          WHERE fa.company_id = $1 AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+          WHERE fa.company_id = $1
+            AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+            AND fa.acquisition_date <= $3::date
        ), 0)::text AS tax_wdv_poisha,
        COALESCE((
          SELECT SUM((fa.tax_wdv_poisha * fa.tax_third_schedule_rate_bps + 5000) / 10000)
            FROM fixed_assets fa
-          WHERE fa.company_id = $1 AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+          WHERE fa.company_id = $1
+            AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
+            AND fa.acquisition_date <= $3::date
        ), 0)::text AS scheduled_tax_dep`,
     [companyId, from, to],
   );
   const accountingDepreciationPoisha = BigInt(depRes.rows[0]?.acct_dep ?? '0');
   const runTaxDep = BigInt(depRes.rows[0]?.run_tax_dep ?? '0');
+  const runCount = depRes.rows[0]?.run_count ?? 0;
   const scheduledTaxDep = BigInt(depRes.rows[0]?.scheduled_tax_dep ?? '0');
-  const thirdScheduleTaxDepreciationPoisha = runTaxDep > 0n ? runTaxDep : scheduledTaxDep;
+  const thirdScheduleTaxDepreciationPoisha =
+    runCount > 0 || runTaxDep > 0n ? runTaxDep : prorateScheduledTaxDepreciationPoisha(scheduledTaxDep, from, to);
   const accountingPpeCarryingPoisha = BigInt(depRes.rows[0]?.carrying_poisha ?? '0');
   const taxBasePpePoisha = BigInt(depRes.rows[0]?.tax_wdv_poisha ?? '0');
 
@@ -424,12 +479,14 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
             AND pd.doc_date BETWEEN $2::date AND $3::date
        ), 0)::text AS import_ait,
        COALESCE((
-         SELECT SUM(jl.debit_poisha - jl.credit_poisha)
+         SELECT SUM(jl.debit_poisha)
            FROM journal_lines jl
            JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
            JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
           WHERE jl.company_id = $1
-            AND j.status IN ('POSTED', 'REVERSED')
+            AND j.status = 'POSTED'
+            AND j.reversal_of_journal_id IS NULL
+            AND j.source_module <> 'OPENING_BALANCE'
             AND j.posting_date BETWEEN $2::date AND $3::date
             AND a.code = '1150'
        ), 0)::text AS gl_ait_1150`,

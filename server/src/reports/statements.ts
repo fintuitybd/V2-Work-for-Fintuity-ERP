@@ -68,19 +68,12 @@ export function resolveNoteRef(accountCode?: string | null, _accountType?: strin
   if (code.startsWith('153')) return 'Note 5';
   if (code === '1540') return 'Note 27';
   if (code.startsWith('15')) return 'Note 4';
-  if (code.startsWith('13')) return 'Note 6';
-  if (code.startsWith('121')) return 'Note 7';
-  if (code === '1140') return 'Note 8';
+  if (code.startsWith('113') || code.startsWith('13')) return 'Note 6';
   if (code === '1145' || code === '1125') return 'Note 9';
+  if (code.startsWith('112') || code.startsWith('121')) return 'Note 7';
+  if (code === '1140') return 'Note 8';
   if (code === '1150') return 'Note 10';
-  if (
-    code.startsWith('111') ||
-    code.startsWith('112') ||
-    code.startsWith('113') ||
-    code.startsWith('101') ||
-    code.startsWith('102')
-  )
-    return 'Note 11';
+  if (code.startsWith('111') || code.startsWith('101') || code.startsWith('102')) return 'Note 11';
   if (code.startsWith('311') || code.startsWith('310')) return 'Note 12';
   if (code.startsWith('321') || code.startsWith('320')) return 'Note 13';
   if (code.startsWith('331') || code.startsWith('330')) return 'Note 14';
@@ -416,6 +409,28 @@ function balanceSheetSection(
   return buildSection(key, SECTION_TITLES[key], lines);
 }
 
+export type BalanceSheetSectionKey =
+  'assetsNonCurrent' | 'assetsCurrent' | 'equity' | 'liabilitiesNonCurrent' | 'liabilitiesCurrent';
+
+/**
+ * Classifies each balance-sheet account into a single mutually exclusive bucket so no account can
+ * ever be double-counted across Current and Non-Current sections or silently dropped.
+ */
+export function classifyBalanceSheetSection(
+  row: Pick<AccountBalanceRow, 'accountType' | 'subCategory'>,
+): BalanceSheetSectionKey | null {
+  if (row.accountType === 'ASSET') {
+    return row.subCategory === 'NON_CURRENT_ASSET' ? 'assetsNonCurrent' : 'assetsCurrent';
+  }
+  if (row.accountType === 'EQUITY') {
+    return 'equity';
+  }
+  if (row.accountType === 'LIABILITY') {
+    return row.subCategory === 'NON_CURRENT_LIABILITY' ? 'liabilitiesNonCurrent' : 'liabilitiesCurrent';
+  }
+  return null;
+}
+
 function unclosedProfit(rows: AccountBalanceRow[]): bigint {
   let total = 0n;
   for (const row of rows) {
@@ -460,30 +475,26 @@ export async function getBalanceSheetReport(
       'assetsNonCurrent',
       current,
       comparativeMap,
-      (row) => row.accountType === 'ASSET' && row.subCategory === 'NON_CURRENT_ASSET',
+      (row) => classifyBalanceSheetSection(row) === 'assetsNonCurrent',
     ),
     balanceSheetSection(
       'assetsCurrent',
       current,
       comparativeMap,
-      (row) =>
-        (row.accountType === 'ASSET' && row.subCategory === 'CURRENT_ASSET') ||
-        ['1140', '1145', '1125', '1150'].includes(row.code),
+      (row) => classifyBalanceSheetSection(row) === 'assetsCurrent',
     ),
-    balanceSheetSection('equity', current, comparativeMap, (row) => row.accountType === 'EQUITY'),
+    balanceSheetSection('equity', current, comparativeMap, (row) => classifyBalanceSheetSection(row) === 'equity'),
     balanceSheetSection(
       'liabilitiesNonCurrent',
       current,
       comparativeMap,
-      (row) => row.accountType === 'LIABILITY' && row.subCategory === 'NON_CURRENT_LIABILITY',
+      (row) => classifyBalanceSheetSection(row) === 'liabilitiesNonCurrent',
     ),
     balanceSheetSection(
       'liabilitiesCurrent',
       current,
       comparativeMap,
-      (row) =>
-        (row.accountType === 'LIABILITY' && row.subCategory === 'CURRENT_LIABILITY') ||
-        ['2120', '2130', '2140', '2141', '2170'].includes(row.code),
+      (row) => classifyBalanceSheetSection(row) === 'liabilitiesCurrent',
     ),
   ];
   const equitySection = sections.find((section) => section.key === 'equity')!;
@@ -951,7 +962,7 @@ export async function getCashFlowReport(
     if (['1140', '1145', '1125', '2120', '2130'].includes(entry.code)) {
       cashPaidForVdsAndVat += entry.amount;
     }
-    if (['1150', '2140', '2141', '2170'].includes(entry.code)) {
+    if (['1150', '2140', '2141'].includes(entry.code)) {
       cashPaidForTdsAndAit += entry.amount;
     }
   }
@@ -992,7 +1003,7 @@ export async function getCashFlowReport(
     if (
       row.accountType === 'LIABILITY' &&
       row.subCategory === 'CURRENT_LIABILITY' &&
-      !['2120', '2130', '2140', '2141', '2170'].includes(row.code)
+      !['2120', '2130', '2140', '2141'].includes(row.code)
     ) {
       wcPayables -= pAmt;
     }

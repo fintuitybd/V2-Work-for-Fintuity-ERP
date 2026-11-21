@@ -76,8 +76,13 @@ export const SUB_CATEGORIES_BY_TYPE: Record<(typeof ACCOUNT_TYPES)[number], read
 export const DOCUMENT_TYPES = [
   'SALES_INVOICE',
   'CREDIT_NOTE',
+  'SALES_QUOTATION',
+  'PROFORMA_INVOICE',
+  'DEBIT_NOTE',
   'PURCHASE_BILL',
   'EXPENSE_VOUCHER',
+  'IMPORT_BOE',
+  'PURCHASE_ORDER',
   'RECEIPT',
   'PAYMENT',
   'JOURNAL',
@@ -86,17 +91,25 @@ export const DOCUMENT_TYPES = [
   'TREASURY_CHALLAN',
   'TREASURY_CERTIFICATE',
   'BANK_TRANSFER',
-  // Internal statutory serial series. The legal format of Mushak 6.3/6.7 remains subject to
+  // Internal statutory serial series. The legal format of Mushak 6.3/6.7/6.8 remains subject to
   // professional verification; these sequences exist so a reversal can never reuse a serial.
   'MUSHAK_63',
   'MUSHAK_67',
+  'MUSHAK_68',
+  'CUSTOMER_ADVANCE',
+  'SUPPLIER_ADVANCE',
 ] as const;
 
 export const DEFAULT_NUMBER_PREFIXES: Record<(typeof DOCUMENT_TYPES)[number], string> = {
   SALES_INVOICE: 'INV-',
   CREDIT_NOTE: 'CN-',
+  SALES_QUOTATION: 'QTN-',
+  PROFORMA_INVOICE: 'PI-',
+  DEBIT_NOTE: 'DN-',
   PURCHASE_BILL: 'PB-',
   EXPENSE_VOUCHER: 'PV-',
+  IMPORT_BOE: 'BOE-',
+  PURCHASE_ORDER: 'PO-',
   RECEIPT: 'RCT-',
   PAYMENT: 'PAY-',
   JOURNAL: 'JE-',
@@ -107,6 +120,9 @@ export const DEFAULT_NUMBER_PREFIXES: Record<(typeof DOCUMENT_TYPES)[number], st
   BANK_TRANSFER: 'TRF-',
   MUSHAK_63: 'M63-',
   MUSHAK_67: 'M67-',
+  MUSHAK_68: 'M68-',
+  CUSTOMER_ADVANCE: 'CADV-',
+  SUPPLIER_ADVANCE: 'ADV-',
 };
 
 export const ONBOARDING_STEPS = [

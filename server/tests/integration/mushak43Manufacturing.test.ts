@@ -368,14 +368,14 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
       // Mfg Overhead = 50 * 100 = 5,000.00 BDT (500,000 poisha)
       // Packaging = 50 * 25 = 1,250.00 BDT (125,000 poisha)
       // Total Direct Labor & Overhead Absorbed = 750,000 + 500,000 + 125,000 = 1,375,000 poisha (13,750.00 BDT)
-      // Total Batch Cost (IAS 2) = 3,375,000 + 1,375,000 = 4,750,000 poisha (47,500.00 BDT)
-      // Unit Cost = 4,750,000 / 50 = 95,000 poisha (950.00 BDT)
       //
-      // Abnormal Wastage on Buttons:
+      // Abnormal Wastage on Buttons (IAS 2.16(a) expensed to 5215, excluded from FG inventory):
       // Net buttons required = 50 * 8 = 400 pcs (4000000 scaled)
       // Abnormal portion (2.50%) = (4000000 * 250) / 10000 = 100000 scaled (10 pcs)
       // Abnormal cost = (100000 * 500) / 10000 = 5,000 poisha (50.00 BDT)
       // Section 46(3) VAT Rebate Clawback (15%) = (5000 * 1500) / 10000 = 750 poisha (7.50 BDT)
+      // Total Capitalized Batch Cost (IAS 2.16(a)) = 3,375,000 - 5,000 + 1,375,000 = 4,745,000 poisha (47,450.00 BDT)
+      // Unit Cost = 4,745,000 / 50 = 94,900 poisha (949.00 BDT)
 
       const idempotencyKey = `batch-exec-1-${randomUUID().slice(0, 8)}`;
       const res = await app.inject({
@@ -399,8 +399,8 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
       expect(batch.batchQuantity).toBe('50.0000');
       expect(batch.status).toBe('COMPLETED');
       expect(batch.totalRawMaterialCostPoisha).toBe('3375000');
-      expect(batch.totalCostPoisha).toBe('4750000');
-      expect(batch.unitCostPoisha).toBe('95000');
+      expect(batch.totalCostPoisha).toBe('4745000');
+      expect(batch.unitCostPoisha).toBe('94900');
       expect(batch.hasAbnormalWastage).toBe(true);
       expect(batch.vatRebateClawbackPoisha).toBe('750');
       expect(batch.clawbackNote).toBe(MUSHAK_9_1_NOTE_27_CITATION);
@@ -422,19 +422,22 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
       );
       expect(balBtnRes.rows[0]?.quantity).toBe('4550.0000');
 
-      // Finished Good Shirts: started with 0, incremented by 50.0000 -> 50.0000
+      // Finished Good Shirts: started with 0, incremented by 50.0000 -> 50.0000 (4,745,000 poisha)
       const balFgRes = await database.pool.query<{ quantity: string; value_poisha: string }>(
         `SELECT quantity::text AS quantity, value_poisha::text AS value_poisha
            FROM stock_balances WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3`,
         [companyId, finishedItemId, warehouseId],
       );
       expect(balFgRes.rows[0]?.quantity).toBe('50.0000');
-      expect(balFgRes.rows[0]?.value_poisha).toBe('4750000');
+      expect(balFgRes.rows[0]?.value_poisha).toBe('4745000');
 
-      // Verify Balanced General Ledger Journal Posting:
-      // DR 1320 Finished Goods = 4,750,000 poisha
+      // Verify Balanced General Ledger Journal Posting (IAS 2.16(a) + Section 46(3) + canonical COA):
+      // DR 1320 Finished Goods = 4,745,000 poisha
+      // DR 5215 Abnormal Wastage Expense = 5,000 poisha
+      // DR 5215 Input VAT Rebate Clawback = 750 poisha
       // CR 1310 Raw Materials = 3,375,000 poisha
-      // CR 5210 Direct Labor & Overhead Absorbed = 1,375,000 poisha
+      // CR 5135 Manufacturing Labor & Overhead Absorbed = 1,375,000 poisha
+      // CR 1140 Input VAT Current Account (Clawback) = 750 poisha
       expect(data.journalId).toBeDefined();
       const journalLinesRes = await database.pool.query<{
         account_code: string;
@@ -450,28 +453,37 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
       );
 
       const lines = journalLinesRes.rows;
-      expect(lines.length).toBe(3);
+      expect(lines.length).toBe(6);
 
       const line1320 = lines.find((l) => l.account_code === '1320');
       expect(line1320).toBeDefined();
-      expect(line1320?.debit_amount_poisha).toBe('4750000');
+      expect(line1320?.debit_amount_poisha).toBe('4745000');
       expect(line1320?.credit_amount_poisha).toBe('0');
+
+      const lines5215 = lines.filter((l) => l.account_code === '5215');
+      expect(lines5215).toHaveLength(2);
+      expect(lines5215.map((l) => l.debit_amount_poisha)).toEqual(['5000', '750']);
 
       const line1310 = lines.find((l) => l.account_code === '1310');
       expect(line1310).toBeDefined();
       expect(line1310?.debit_amount_poisha).toBe('0');
       expect(line1310?.credit_amount_poisha).toBe('3375000');
 
-      const line5210 = lines.find((l) => l.account_code === '5210');
-      expect(line5210).toBeDefined();
-      expect(line5210?.debit_amount_poisha).toBe('0');
-      expect(line5210?.credit_amount_poisha).toBe('1375000');
+      const line5135 = lines.find((l) => l.account_code === '5135');
+      expect(line5135).toBeDefined();
+      expect(line5135?.debit_amount_poisha).toBe('0');
+      expect(line5135?.credit_amount_poisha).toBe('1375000');
+
+      const line1140 = lines.find((l) => l.account_code === '1140');
+      expect(line1140).toBeDefined();
+      expect(line1140?.debit_amount_poisha).toBe('0');
+      expect(line1140?.credit_amount_poisha).toBe('750');
 
       // Verify Mathematical Balance Invariant: Total Debits === Total Credits
       const totalDebits = lines.reduce((acc, l) => acc + BigInt(l.debit_amount_poisha), 0n);
       const totalCredits = lines.reduce((acc, l) => acc + BigInt(l.credit_amount_poisha), 0n);
       expect(totalDebits).toBe(totalCredits);
-      expect(totalDebits).toBe(4_750_000n);
+      expect(totalDebits).toBe(4_750_750n);
     });
 
     it('enforces idempotency on production batch execution', async () => {

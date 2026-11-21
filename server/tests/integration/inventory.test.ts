@@ -900,7 +900,17 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     expect(proof.differences).toHaveLength(1);
     expect(proof.differences[0].accountId).toBe(fixture.accounts.inventory!.id);
 
-    const reverse = await reverseCommand(fixture, issueCommandId, fixture.accountantCookies, {}, 'reverse-issue-1');
+    const accountantReverse = await reverseCommand(
+      fixture,
+      issueCommandId,
+      fixture.accountantCookies,
+      {},
+      'reverse-issue-forbidden',
+    );
+    expect(accountantReverse.statusCode).toBe(403);
+    expect(accountantReverse.json().code).toBe('FORBIDDEN');
+
+    const reverse = await reverseCommand(fixture, issueCommandId, fixture.controllerCookies, {}, 'reverse-issue-1');
     expect(reverse.statusCode, reverse.body).toBe(201);
     expect(reverse.json().movements).toHaveLength(1);
     expect(reverse.json().movements[0].movementType).toBe('REVERSAL_IN');
@@ -910,7 +920,7 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     const secondReverse = await reverseCommand(
       fixture,
       issueCommandId,
-      fixture.accountantCookies,
+      fixture.controllerCookies,
       {},
       'reverse-issue-2',
     );
@@ -921,7 +931,7 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     const reverseOfReversal = await reverseCommand(
       fixture,
       reversalCommandId,
-      fixture.accountantCookies,
+      fixture.controllerCookies,
       {},
       'reverse-issue-3',
     );

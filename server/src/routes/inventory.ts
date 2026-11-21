@@ -381,7 +381,7 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/inventory/mushak-43/:declarationId/submit-nbr',
-    { config: { auth: { mode: 'company', permission: 'DISPATCH_OR_RECEIVE_STOCK' } } },
+    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
     async (request) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -426,7 +426,7 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/inventory/production-batches',
-    { config: { auth: { mode: 'company', permission: 'DISPATCH_OR_RECEIVE_STOCK' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
@@ -502,7 +502,7 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
 
   app.post(
     '/companies/:companyId/inventory/stock-counts',
-    { config: { auth: { mode: 'company', permission: 'DISPATCH_OR_RECEIVE_STOCK' } } },
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request, reply) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);

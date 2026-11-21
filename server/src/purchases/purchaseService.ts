@@ -116,9 +116,15 @@ export function validateThreeWayMatch(input: {
 }): ThreeWayMatchResult {
   const toleranceBps = Math.max(0, input.toleranceBps ?? 0);
   const reasons: string[] = [];
-  const grnWithinPo = input.grnAcceptedQuantity <= input.poQuantity;
+  const grnWithinPo = input.grnAcceptedQuantity >= 0n && input.grnAcceptedQuantity <= input.poQuantity;
   const billWithinGrn = input.billQuantity <= input.grnAcceptedQuantity;
-  const quantityMatched = grnWithinPo && billWithinGrn && input.billQuantity > 0n;
+  const quantityMatched = input.poQuantity > 0n && grnWithinPo && billWithinGrn && input.billQuantity > 0n;
+  if (input.poQuantity <= 0n) {
+    reasons.push('PO ordered quantity must be greater than zero.');
+  }
+  if (input.billQuantity <= 0n) {
+    reasons.push('Billed quantity must be greater than zero.');
+  }
   if (!grnWithinPo) {
     reasons.push(
       `GRN accepted quantity (${formatQuantity(input.grnAcceptedQuantity)}) exceeds PO ordered quantity (${formatQuantity(input.poQuantity)}).`,
@@ -154,6 +160,26 @@ export function validateThreeWayMatch(input: {
     toleranceBps,
     reasons,
   };
+}
+
+interface MatchableOrderOrGrnLine {
+  id: string;
+  item_id: string | null;
+  description_en: string;
+}
+
+function findStrictMatchingLine<T extends MatchableOrderOrGrnLine>(
+  line: { itemId?: string | null; descriptionEn: string },
+  candidates: readonly T[],
+): T | undefined {
+  if (line.itemId) {
+    return (
+      candidates.find((c) => c.item_id === line.itemId && c.description_en === line.descriptionEn) ??
+      candidates.find((c) => c.item_id === line.itemId) ??
+      candidates.find((c) => c.item_id === null && c.description_en === line.descriptionEn)
+    );
+  }
+  return candidates.find((c) => c.description_en === line.descriptionEn);
 }
 
 export const PURCHASE_TDS_NATURES = [
@@ -706,6 +732,18 @@ function parseLineQuantity(value: string, field: string): bigint {
       400,
       'PURCHASE_QUANTITY_INVALID',
       `${field} must be a positive number with at most four decimals.`,
+    );
+  }
+  return quantity;
+}
+
+function parseNonNegativeLineQuantity(value: string, field: string): bigint {
+  const quantity = parseQuantity(value);
+  if (quantity === null || quantity < 0n) {
+    throw new AppError(
+      400,
+      'PURCHASE_QUANTITY_INVALID',
+      `${field} must be a non-negative number with at most four decimals.`,
     );
   }
   return quantity;
@@ -2801,25 +2839,52 @@ export async function postPurchaseDocument(
     }
 
     const poLineBilledIncrements: Array<{ poLineId: string; quantity: bigint }> = [];
-    if (row.po_id && docType !== 'DEBIT_NOTE') {
-      const poRes = await client.query<{ id: string; party_id: string; status: string }>(
-        `SELECT id, party_id, status FROM purchase_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
-        [input.companyId, row.po_id],
-      );
-      const po = poRes.rows[0];
-      if (!po) {
-        throw new AppError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Linked Purchase Order not found.');
-      }
-      if (po.party_id !== party.id) {
-        throw new AppError(
-          400,
-          'PURCHASE_ORDER_PARTY_MISMATCH',
-          'Linked Purchase Order belongs to a different supplier.',
+    let shouldMarkGrnBilled = false;
+    if ((row.po_id || row.grn_id) && docType !== 'DEBIT_NOTE') {
+      type LockedPoLine = {
+        id: string;
+        line_no: number;
+        item_id: string | null;
+        description_en: string;
+        quantity: string;
+        received_quantity: string;
+        billed_quantity: string;
+        unit_price_poisha: string;
+      };
+      type LockedGrnLine = {
+        id: string;
+        po_line_id: string | null;
+        line_no: number;
+        item_id: string | null;
+        description_en: string;
+        quantity_accepted: string;
+      };
+
+      let poLines: LockedPoLine[] = [];
+      if (row.po_id) {
+        const poRes = await client.query<{ id: string; party_id: string; status: string }>(
+          `SELECT id, party_id, status FROM purchase_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+          [input.companyId, row.po_id],
         );
+        const po = poRes.rows[0];
+        if (!po) {
+          throw new AppError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Linked Purchase Order not found.');
+        }
+        if (po.party_id !== party.id) {
+          throw new AppError(
+            400,
+            'PURCHASE_ORDER_PARTY_MISMATCH',
+            'Linked Purchase Order belongs to a different supplier.',
+          );
+        }
+        if (po.status === 'CANCELLED') {
+          throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot post a bill against a cancelled Purchase Order.');
+        }
       }
-      if (po.status === 'CANCELLED') {
-        throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot post a bill against a cancelled Purchase Order.');
-      }
+
+      let grnLines: LockedGrnLine[] = [];
+      const grnAcceptedByKey = new Map<string, bigint>();
+      const grnPriorBilledByKey = new Map<string, bigint>();
       if (row.grn_id) {
         const grnRes = await client.query<{ id: string; po_id: string | null; party_id: string; status: string }>(
           `SELECT id, po_id, party_id, status FROM goods_received_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -2829,74 +2894,189 @@ export async function postPurchaseDocument(
         if (!grn) {
           throw new AppError(404, 'GRN_NOT_FOUND', 'Linked Goods Received Note not found.');
         }
-        if (grn.party_id !== party.id || (grn.po_id && grn.po_id !== row.po_id)) {
+        if (
+          grn.party_id !== party.id ||
+          (row.po_id && grn.po_id && grn.po_id !== row.po_id) ||
+          (!row.po_id && grn.po_id)
+        ) {
           throw new AppError(400, 'GRN_PO_MISMATCH', 'Linked GRN does not match the Purchase Order and supplier.');
         }
         if (grn.status === 'CANCELLED') {
           throw new AppError(409, 'GRN_CANCELLED', 'Cannot post a bill against a cancelled Goods Received Note.');
         }
+        if (grn.status === 'BILLED') {
+          throw new AppError(
+            409,
+            'GRN_ALREADY_BILLED',
+            'Cannot post a bill against a Goods Received Note that has already been billed.',
+          );
+        }
+        const grnLinesRes = await client.query<LockedGrnLine>(
+          `SELECT id, po_line_id, line_no, item_id, description_en,
+                  quantity_accepted::text AS quantity_accepted
+             FROM goods_received_note_lines
+            WHERE company_id = $1 AND grn_id = $2
+            ORDER BY line_no ASC`,
+          [input.companyId, row.grn_id],
+        );
+        grnLines = grnLinesRes.rows;
       }
-      const poLinesRes = await client.query<{
-        id: string;
-        line_no: number;
-        item_id: string | null;
-        description_en: string;
-        quantity: string;
-        received_quantity: string;
-        billed_quantity: string;
-        unit_price_poisha: string;
-      }>(
-        `SELECT id, line_no, item_id, description_en,
-                quantity::text AS quantity,
-                received_quantity::text AS received_quantity,
-                billed_quantity::text AS billed_quantity,
-                unit_price_poisha::text AS unit_price_poisha
-           FROM purchase_order_lines
-          WHERE company_id = $1 AND po_id = $2
-          ORDER BY line_no ASC
-          FOR UPDATE`,
-        [input.companyId, row.po_id],
-      );
-      const poLines = poLinesRes.rows;
+
+      if (row.po_id) {
+        const poLinesRes = await client.query<LockedPoLine>(
+          `SELECT id, line_no, item_id, description_en,
+                  quantity::text AS quantity,
+                  received_quantity::text AS received_quantity,
+                  billed_quantity::text AS billed_quantity,
+                  unit_price_poisha::text AS unit_price_poisha
+             FROM purchase_order_lines
+            WHERE company_id = $1 AND po_id = $2
+            ORDER BY line_no ASC
+            FOR UPDATE`,
+          [input.companyId, row.po_id],
+        );
+        poLines = poLinesRes.rows;
+      }
+
+      const grnKeyForLine = (line: {
+        itemId?: string | null;
+        descriptionEn: string;
+        poLineId?: string | null;
+      }): string => {
+        if (row.po_id) {
+          const poLine = line.poLineId
+            ? poLines.find((pl) => pl.id === line.poLineId)
+            : findStrictMatchingLine({ itemId: line.itemId ?? null, descriptionEn: line.descriptionEn }, poLines);
+          if (poLine) return `po:${poLine.id}`;
+        }
+        const grnMatch = findStrictMatchingLine(
+          { itemId: line.itemId ?? null, descriptionEn: line.descriptionEn },
+          grnLines,
+        );
+        if (grnMatch) {
+          return grnMatch.item_id ? `item:${grnMatch.item_id}` : `desc:${grnMatch.description_en}`;
+        }
+        return line.itemId ? `item:${line.itemId}` : `desc:${line.descriptionEn}`;
+      };
+
+      if (row.grn_id) {
+        for (const gl of grnLines) {
+          const key = grnKeyForLine({
+            itemId: gl.item_id,
+            descriptionEn: gl.description_en,
+            poLineId: gl.po_line_id,
+          });
+          grnAcceptedByKey.set(key, (grnAcceptedByKey.get(key) ?? 0n) + parseStoredQuantity(gl.quantity_accepted));
+        }
+        const priorGrnBilledRes = await client.query<{
+          item_id: string | null;
+          description_en: string;
+          quantity: string;
+        }>(
+          `SELECT pdl.item_id, pdl.description_en, pdl.quantity::text AS quantity
+             FROM purchase_document_lines pdl
+             JOIN purchase_documents pd
+               ON pd.company_id = pdl.company_id AND pd.id = pdl.document_id
+            WHERE pd.company_id = $1
+              AND pd.grn_id = $2
+              AND pd.status = 'POSTED'
+              AND pd.doc_type <> 'DEBIT_NOTE'
+              AND pd.id <> $3`,
+          [input.companyId, row.grn_id, input.documentId],
+        );
+        for (const pl of priorGrnBilledRes.rows) {
+          const key = grnKeyForLine({ itemId: pl.item_id, descriptionEn: pl.description_en });
+          grnPriorBilledByKey.set(key, (grnPriorBilledByKey.get(key) ?? 0n) + parseStoredQuantity(pl.quantity));
+        }
+      }
+
       const addedByPoLine = new Map<string, bigint>();
+      const addedByGrnKey = new Map<string, bigint>();
       for (const [idx, line] of lines.entries()) {
-        const matchedPoLine =
-          (line.itemId ? poLines.find((pl) => pl.item_id === line.itemId) : undefined) ??
-          poLines.find((pl) => pl.description_en === line.descriptionEn) ??
-          poLines[idx];
-        if (!matchedPoLine) {
-          throw new AppError(
-            422,
-            'PURCHASE_THREE_WAY_MATCH_FAILED',
-            `Bill line ${idx + 1} (${line.descriptionEn}) has no matching Purchase Order line.`,
-          );
+        let matchedPoLine: LockedPoLine | undefined;
+        if (row.po_id) {
+          matchedPoLine = findStrictMatchingLine(line, poLines);
+          if (!matchedPoLine) {
+            throw new AppError(
+              422,
+              'PURCHASE_THREE_WAY_MATCH_FAILED',
+              `Bill line ${idx + 1} (${line.descriptionEn}) has no matching Purchase Order line.`,
+            );
+          }
+          const prevAdded = addedByPoLine.get(matchedPoLine.id) ?? 0n;
+          const nextAdded = prevAdded + line.quantity;
+          addedByPoLine.set(matchedPoLine.id, nextAdded);
+          const cumulativeBilled = parseStoredQuantity(matchedPoLine.billed_quantity) + nextAdded;
+          const poMatch = validateThreeWayMatch({
+            poQuantity: parseStoredQuantity(matchedPoLine.quantity),
+            grnAcceptedQuantity: parseStoredQuantity(matchedPoLine.received_quantity),
+            billQuantity: cumulativeBilled,
+            poUnitPricePoisha: BigInt(matchedPoLine.unit_price_poisha),
+            billUnitPricePoisha: line.unitPricePoisha,
+            toleranceBps: 0,
+          });
+          if (!poMatch.matched) {
+            throw new AppError(
+              422,
+              'PURCHASE_THREE_WAY_MATCH_FAILED',
+              `Three-way match failed on line ${idx + 1}: ${poMatch.reasons.join(' ')}`,
+              {
+                poId: row.po_id,
+                grnId: row.grn_id,
+                poLineId: matchedPoLine.id,
+                reasons: poMatch.reasons,
+              },
+            );
+          }
         }
-        const prevAdded = addedByPoLine.get(matchedPoLine.id) ?? 0n;
-        const nextAdded = prevAdded + line.quantity;
-        addedByPoLine.set(matchedPoLine.id, nextAdded);
-        const cumulativeBilled = parseStoredQuantity(matchedPoLine.billed_quantity) + nextAdded;
-        const match = validateThreeWayMatch({
-          poQuantity: parseStoredQuantity(matchedPoLine.quantity),
-          grnAcceptedQuantity: parseStoredQuantity(matchedPoLine.received_quantity),
-          billQuantity: cumulativeBilled,
-          poUnitPricePoisha: BigInt(matchedPoLine.unit_price_poisha),
-          billUnitPricePoisha: line.unitPricePoisha,
-          toleranceBps: 0,
-        });
-        if (!match.matched) {
-          throw new AppError(
-            422,
-            'PURCHASE_THREE_WAY_MATCH_FAILED',
-            `Three-way match failed on line ${idx + 1}: ${match.reasons.join(' ')}`,
-            {
-              poId: row.po_id,
-              grnId: row.grn_id,
-              poLineId: matchedPoLine.id,
-              reasons: match.reasons,
-            },
-          );
+
+        if (row.grn_id) {
+          const grnKey = matchedPoLine
+            ? `po:${matchedPoLine.id}`
+            : grnKeyForLine({ itemId: line.itemId, descriptionEn: line.descriptionEn });
+          const nextGrnAdded = (addedByGrnKey.get(grnKey) ?? 0n) + line.quantity;
+          addedByGrnKey.set(grnKey, nextGrnAdded);
+          const grnAccepted = grnAcceptedByKey.get(grnKey) ?? 0n;
+          const cumulativeGrnBilled = (grnPriorBilledByKey.get(grnKey) ?? 0n) + nextGrnAdded;
+          const grnMatch = validateThreeWayMatch({
+            poQuantity: matchedPoLine ? parseStoredQuantity(matchedPoLine.quantity) : grnAccepted,
+            grnAcceptedQuantity: grnAccepted,
+            billQuantity: cumulativeGrnBilled,
+            poUnitPricePoisha: matchedPoLine ? BigInt(matchedPoLine.unit_price_poisha) : line.unitPricePoisha,
+            billUnitPricePoisha: line.unitPricePoisha,
+            toleranceBps: 0,
+          });
+          if (!grnMatch.matched) {
+            throw new AppError(
+              422,
+              'PURCHASE_THREE_WAY_MATCH_FAILED',
+              `GRN three-way match failed on line ${idx + 1}: ${grnMatch.reasons.join(' ')}`,
+              {
+                poId: row.po_id,
+                grnId: row.grn_id,
+                poLineId: matchedPoLine?.id ?? null,
+                reasons: grnMatch.reasons,
+              },
+            );
+          }
         }
       }
+
+      if (row.grn_id && grnAcceptedByKey.size > 0) {
+        let anyPositiveAccepted = false;
+        let allAcceptedBilled = true;
+        for (const [key, accepted] of grnAcceptedByKey) {
+          if (accepted <= 0n) continue;
+          anyPositiveAccepted = true;
+          const totalBilledOnGrn = (grnPriorBilledByKey.get(key) ?? 0n) + (addedByGrnKey.get(key) ?? 0n);
+          if (totalBilledOnGrn < accepted) {
+            allAcceptedBilled = false;
+            break;
+          }
+        }
+        shouldMarkGrnBilled = anyPositiveAccepted && allAcceptedBilled;
+      }
+
       for (const [poLineId, quantity] of addedByPoLine) {
         poLineBilledIncrements.push({ poLineId, quantity });
       }
@@ -3039,13 +3219,13 @@ export async function postPurchaseDocument(
           WHERE company_id = $1 AND id = $2`,
         [input.companyId, row.po_id],
       );
-      if (row.grn_id) {
-        await client.query(
-          `UPDATE goods_received_notes SET status = 'BILLED', updated_at = now()
-            WHERE company_id = $1 AND id = $2 AND status = 'RECEIVED'`,
-          [input.companyId, row.grn_id],
-        );
-      }
+    }
+    if (row.grn_id && docType !== 'DEBIT_NOTE' && shouldMarkGrnBilled) {
+      await client.query(
+        `UPDATE goods_received_notes SET status = 'BILLED', updated_at = now()
+          WHERE company_id = $1 AND id = $2 AND status = 'RECEIVED'`,
+        [input.companyId, row.grn_id],
+      );
     }
 
     try {
@@ -3386,6 +3566,163 @@ export async function reversePurchaseDocument(
         WHERE company_id = $1 AND id = $2 AND status = 'POSTED'`,
       [input.companyId, input.documentId, input.actorUserId, reversed.reversal.id],
     );
+
+    if (row.po_id && row.doc_type !== 'DEBIT_NOTE') {
+      await client.query(`SELECT id FROM purchase_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`, [
+        input.companyId,
+        row.po_id,
+      ]);
+      const poLinesRes = await client.query<{
+        id: string;
+        line_no: number;
+        item_id: string | null;
+        description_en: string;
+        quantity: string;
+        received_quantity: string;
+        billed_quantity: string;
+      }>(
+        `SELECT id, line_no, item_id, description_en,
+                quantity::text AS quantity,
+                received_quantity::text AS received_quantity,
+                billed_quantity::text AS billed_quantity
+           FROM purchase_order_lines
+          WHERE company_id = $1 AND po_id = $2
+          ORDER BY line_no ASC
+          FOR UPDATE`,
+        [input.companyId, row.po_id],
+      );
+      const docLinesRes = await client.query<{
+        item_id: string | null;
+        description_en: string;
+        quantity: string;
+      }>(
+        `SELECT item_id, description_en, quantity::text AS quantity
+           FROM purchase_document_lines
+          WHERE company_id = $1 AND document_id = $2
+          ORDER BY line_no ASC`,
+        [input.companyId, input.documentId],
+      );
+      const decrementsByPoLine = new Map<string, bigint>();
+      for (const docLine of docLinesRes.rows) {
+        const matchedPoLine = findStrictMatchingLine(
+          { itemId: docLine.item_id, descriptionEn: docLine.description_en },
+          poLinesRes.rows,
+        );
+        if (!matchedPoLine) continue;
+        const qty = parseStoredQuantity(docLine.quantity);
+        decrementsByPoLine.set(matchedPoLine.id, (decrementsByPoLine.get(matchedPoLine.id) ?? 0n) + qty);
+      }
+      for (const [poLineId, decrementQty] of decrementsByPoLine) {
+        if (decrementQty <= 0n) continue;
+        await client.query(
+          `UPDATE purchase_order_lines
+              SET billed_quantity = GREATEST(0, billed_quantity - $2::numeric)
+            WHERE id = $1 AND po_id = $3 AND company_id = $4`,
+          [poLineId, formatQuantity(decrementQty), row.po_id, input.companyId],
+        );
+      }
+      await client.query(
+        `UPDATE purchase_orders
+            SET status = CASE
+                  WHEN NOT EXISTS (
+                    SELECT 1 FROM purchase_order_lines
+                     WHERE company_id = $1 AND po_id = $2 AND billed_quantity < quantity
+                  ) THEN 'BILLED'
+                  WHEN NOT EXISTS (
+                    SELECT 1 FROM purchase_order_lines
+                     WHERE company_id = $1 AND po_id = $2 AND received_quantity < quantity
+                  ) THEN 'RECEIVED'
+                  WHEN EXISTS (
+                    SELECT 1 FROM purchase_order_lines
+                     WHERE company_id = $1 AND po_id = $2 AND received_quantity > 0
+                  ) THEN 'PARTIALLY_RECEIVED'
+                  ELSE 'OPEN'
+                END,
+                updated_at = now()
+          WHERE company_id = $1 AND id = $2 AND status NOT IN ('CANCELLED', 'CLOSED')`,
+        [input.companyId, row.po_id],
+      );
+    }
+
+    if (row.grn_id && row.doc_type !== 'DEBIT_NOTE') {
+      await client.query(`SELECT id FROM goods_received_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`, [
+        input.companyId,
+        row.grn_id,
+      ]);
+      const otherPostedBills = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+           FROM purchase_documents
+          WHERE company_id = $1
+            AND grn_id = $2
+            AND id <> $3
+            AND status = 'POSTED'
+            AND doc_type <> 'DEBIT_NOTE'`,
+        [input.companyId, row.grn_id, input.documentId],
+      );
+      let shouldRevertGrn = Number(otherPostedBills.rows[0]?.count ?? 0) === 0;
+      if (!shouldRevertGrn) {
+        const grnLinesRes = await client.query<{
+          id: string;
+          item_id: string | null;
+          description_en: string;
+          quantity_accepted: string;
+        }>(
+          `SELECT id, item_id, description_en, quantity_accepted::text AS quantity_accepted
+             FROM goods_received_note_lines
+            WHERE company_id = $1 AND grn_id = $2
+            ORDER BY line_no ASC`,
+          [input.companyId, row.grn_id],
+        );
+        if (grnLinesRes.rows.length > 0) {
+          const remainingBillLinesRes = await client.query<{
+            item_id: string | null;
+            description_en: string;
+            quantity: string;
+          }>(
+            `SELECT pdl.item_id, pdl.description_en, pdl.quantity::text AS quantity
+               FROM purchase_document_lines pdl
+               JOIN purchase_documents pd
+                 ON pd.company_id = pdl.company_id AND pd.id = pdl.document_id
+              WHERE pd.company_id = $1
+                AND pd.grn_id = $2
+                AND pd.id <> $3
+                AND pd.status = 'POSTED'
+                AND pd.doc_type <> 'DEBIT_NOTE'`,
+            [input.companyId, row.grn_id, input.documentId],
+          );
+          const acceptedByKey = new Map<string, bigint>();
+          const billedByKey = new Map<string, bigint>();
+          const keyOf = (l: { item_id: string | null; description_en: string }) =>
+            l.item_id ? `item:${l.item_id}` : `desc:${l.description_en}`;
+          for (const gl of grnLinesRes.rows) {
+            const key = keyOf(gl);
+            acceptedByKey.set(key, (acceptedByKey.get(key) ?? 0n) + parseStoredQuantity(gl.quantity_accepted));
+          }
+          for (const bl of remainingBillLinesRes.rows) {
+            const matched = findStrictMatchingLine(
+              { itemId: bl.item_id, descriptionEn: bl.description_en },
+              grnLinesRes.rows,
+            );
+            const key = matched ? keyOf(matched) : keyOf(bl);
+            billedByKey.set(key, (billedByKey.get(key) ?? 0n) + parseStoredQuantity(bl.quantity));
+          }
+          for (const [key, accepted] of acceptedByKey) {
+            if (accepted > 0n && (billedByKey.get(key) ?? 0n) < accepted) {
+              shouldRevertGrn = true;
+              break;
+            }
+          }
+        }
+      }
+      if (shouldRevertGrn) {
+        await client.query(
+          `UPDATE goods_received_notes
+              SET status = 'RECEIVED', updated_at = now()
+            WHERE company_id = $1 AND id = $2 AND status = 'BILLED'`,
+          [input.companyId, row.grn_id],
+        );
+      }
+    }
     await insertEvent(
       client,
       input.companyId,
@@ -3729,6 +4066,16 @@ export async function createGoodsReceivedNote(
   return withTransaction(pool, async (client) => {
     const party = await loadParty(client, input.companyId, input.grn.partyId);
     await loadWarehouseForPurchase(client, input.companyId, input.grn.warehouseId);
+
+    type LockedGrnPoLine = {
+      id: string;
+      item_id: string | null;
+      description_en: string;
+      quantity: string;
+      received_quantity: string;
+    };
+    let poLines: LockedGrnPoLine[] = [];
+    const poLinesById = new Map<string, LockedGrnPoLine>();
     if (input.grn.poId) {
       const poCheck = await client.query<{ id: string; party_id: string; status: string }>(
         `SELECT id, party_id, status FROM purchase_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -3744,7 +4091,104 @@ export async function createGoodsReceivedNote(
       if (po.status === 'CANCELLED') {
         throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot receive goods against a cancelled Purchase Order.');
       }
+      const poLinesRes = await client.query<LockedGrnPoLine>(
+        `SELECT id, item_id, description_en,
+                quantity::text AS quantity,
+                received_quantity::text AS received_quantity
+           FROM purchase_order_lines
+          WHERE company_id = $1 AND po_id = $2
+          ORDER BY line_no ASC
+          FOR UPDATE`,
+        [input.companyId, input.grn.poId],
+      );
+      poLines = poLinesRes.rows;
+      for (const pl of poLines) {
+        poLinesById.set(pl.id, pl);
+      }
     }
+
+    const pendingReceivedByPoLine = new Map<string, bigint>();
+    const preparedGrnLines: Array<{
+      poLineId: string | null;
+      itemId: string;
+      descriptionEn: string;
+      unit: string;
+      qtyReceived: bigint;
+      qtyAccepted: bigint;
+      unitCostPoisha: bigint;
+    }> = [];
+
+    for (const [idx, line] of input.grn.lines.entries()) {
+      const item = await loadItemForPurchase(client, input.companyId, line.itemId);
+      const qtyReceived = parseLineQuantity(line.quantityReceived, `GRN line ${idx + 1} quantity received`);
+      const qtyAccepted =
+        line.quantityAccepted !== undefined && line.quantityAccepted !== null && line.quantityAccepted.trim() !== ''
+          ? parseNonNegativeLineQuantity(line.quantityAccepted, `GRN line ${idx + 1} quantity accepted`)
+          : qtyReceived;
+      if (qtyAccepted > qtyReceived) {
+        throw new AppError(
+          400,
+          'GRN_ACCEPTED_EXCEEDS_RECEIVED',
+          `GRN line ${idx + 1}: accepted quantity cannot exceed received quantity.`,
+        );
+      }
+      const unitCostPoisha = parseMoney(line.unitCost, `GRN line ${idx + 1} unit cost`);
+
+      let effectivePoLineId: string | null = line.poLineId ?? null;
+      if (line.poLineId) {
+        if (!input.grn.poId) {
+          throw new AppError(400, 'GRN_PO_REQUIRED', 'Specify poId on the GRN when linking to a Purchase Order line.');
+        }
+        const matchedPoLine = poLinesById.get(line.poLineId);
+        if (!matchedPoLine) {
+          throw new AppError(
+            400,
+            'GRN_PO_LINE_INVALID',
+            `GRN line ${idx + 1}: poLineId does not belong to the linked Purchase Order.`,
+          );
+        }
+        effectivePoLineId = matchedPoLine.id;
+      } else if (input.grn.poId) {
+        const autoMatched = findStrictMatchingLine({ itemId: line.itemId, descriptionEn: item.name_en }, poLines);
+        if (autoMatched) {
+          effectivePoLineId = autoMatched.id;
+        }
+      }
+
+      if (effectivePoLineId) {
+        const matchedPoLine = poLinesById.get(effectivePoLineId)!;
+        const orderedQty = parseStoredQuantity(matchedPoLine.quantity);
+        const currentReceived =
+          pendingReceivedByPoLine.get(effectivePoLineId) ?? parseStoredQuantity(matchedPoLine.received_quantity);
+        const nextReceived = currentReceived + qtyAccepted;
+        if (nextReceived > orderedQty) {
+          throw new AppError(
+            422,
+            'GRN_EXCEEDS_PO_QUANTITY',
+            `GRN line ${idx + 1}: accepted quantity (${formatQuantity(nextReceived)}) exceeds PO ordered quantity (${formatQuantity(orderedQty)}).`,
+            {
+              poId: input.grn.poId,
+              poLineId: effectivePoLineId,
+              orderedQuantity: formatQuantity(orderedQty),
+              alreadyReceivedQuantity: formatQuantity(parseStoredQuantity(matchedPoLine.received_quantity)),
+              attemptedAcceptedQuantity: formatQuantity(qtyAccepted),
+            },
+          );
+        }
+        pendingReceivedByPoLine.set(effectivePoLineId, nextReceived);
+      }
+
+      preparedGrnLines.push({
+        poLineId: effectivePoLineId,
+        itemId: line.itemId,
+        descriptionEn: item.name_en,
+        unit: item.unit,
+        qtyReceived,
+        qtyAccepted,
+        unitCostPoisha,
+      });
+    }
+
     let grnNumber = optionalText(input.grn.grnNumber, 64, 'GRN number');
     if (!grnNumber) {
       const period = await resolvePurchasePeriod(client, input.companyId, input.grn.receivedDate);
@@ -3775,20 +4219,7 @@ export async function createGoodsReceivedNote(
         input.actorUserId,
       ],
     );
-    for (const [idx, line] of input.grn.lines.entries()) {
-      const item = await loadItemForPurchase(client, input.companyId, line.itemId);
-      const qtyReceived = parseLineQuantity(line.quantityReceived, `GRN line ${idx + 1} quantity received`);
-      const qtyAccepted = line.quantityAccepted
-        ? parseLineQuantity(line.quantityAccepted, `GRN line ${idx + 1} quantity accepted`)
-        : qtyReceived;
-      if (qtyAccepted > qtyReceived) {
-        throw new AppError(
-          400,
-          'GRN_ACCEPTED_EXCEEDS_RECEIVED',
-          `GRN line ${idx + 1}: accepted quantity cannot exceed received quantity.`,
-        );
-      }
-      const unitCostPoisha = parseMoney(line.unitCost, `GRN line ${idx + 1} unit cost`);
+    for (const [idx, line] of preparedGrnLines.entries()) {
       await client.query(
         `INSERT INTO goods_received_note_lines (
            id, company_id, grn_id, po_line_id, line_no, item_id, description_en,
@@ -3798,31 +4229,29 @@ export async function createGoodsReceivedNote(
           randomUUID(),
           input.companyId,
           grnId,
-          line.poLineId ?? null,
+          line.poLineId,
           idx + 1,
           line.itemId,
-          item.name_en,
-          formatQuantity(qtyReceived),
-          formatQuantity(qtyAccepted),
-          item.unit,
-          unitCostPoisha.toString(),
+          line.descriptionEn,
+          formatQuantity(line.qtyReceived),
+          formatQuantity(line.qtyAccepted),
+          line.unit,
+          line.unitCostPoisha.toString(),
         ],
       );
-      if (line.poLineId) {
-        if (!input.grn.poId) {
-          throw new AppError(400, 'GRN_PO_REQUIRED', 'Specify poId on the GRN when linking to a Purchase Order line.');
-        }
+      if (line.poLineId && line.qtyAccepted > 0n) {
         const upd = await client.query(
           `UPDATE purchase_order_lines
               SET received_quantity = received_quantity + $2::numeric
-            WHERE id = $1 AND po_id = $3 AND company_id = $4`,
-          [line.poLineId, formatQuantity(qtyAccepted), input.grn.poId, input.companyId],
+            WHERE id = $1 AND po_id = $3 AND company_id = $4
+              AND received_quantity + $2::numeric <= quantity`,
+          [line.poLineId, formatQuantity(line.qtyAccepted), input.grn.poId, input.companyId],
         );
         if (upd.rowCount !== 1) {
           throw new AppError(
-            400,
-            'GRN_PO_LINE_INVALID',
-            `GRN line ${idx + 1}: poLineId does not belong to the linked Purchase Order.`,
+            422,
+            'GRN_EXCEEDS_PO_QUANTITY',
+            `GRN line ${idx + 1}: accepted quantity exceeds remaining PO ordered quantity.`,
           );
         }
       }

@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyBatchBalanceRules,
+  buildJournalsFromSimulation,
+  parseAndSimulateImport,
+  parseSpreadsheetTextToObjects,
+  type ImportState,
+} from '../src/core/import-export/xlsxEngine';
+import {
   JournalPostingError,
   journalTotals,
   postJournal,
   type JournalPostContext,
 } from '../src/core/ledger/ledgerEngine';
 import { createSeedDataset } from '../src/core/ledger/seedData';
-import { applyRateBps, bdtToPoisha, formatPoisha, sumPoisha } from '../src/core/money';
+import {
+  addDays,
+  applyRateBps,
+  bdtToPoisha,
+  daysBetween,
+  formatPoisha,
+  numberToWordsBangla,
+  numberToWordsEnglish,
+  safeParseBdtToPoisha,
+  safeParseBigInt,
+  sumPoisha,
+  takaInWords,
+} from '../src/core/money';
 import type { AccountingPeriod } from '../src/core/types';
 
 const dataset = createSeedDataset('APEX');
@@ -125,5 +144,114 @@ describe('money invariants (deterministic property cases)', () => {
       expect(error).toBeInstanceOf(JournalPostingError);
       expect((error as JournalPostingError).code).toBe('UNBALANCED');
     }
+  });
+
+  it('parses CSV/XLSX BDT strings like "1000" as 100000n poisha while keeping safeParseBigInt raw', () => {
+    expect(bdtToPoisha('1000')).toBe(100_000n);
+    expect(safeParseBdtToPoisha('1000')).toBe(100_000n);
+    expect(safeParseBdtToPoisha('1,250.50')).toBe(125_050n);
+    expect(safeParseBdtToPoisha('৳ ১,০০০')).toBe(100_000n);
+    expect(safeParseBdtToPoisha('')).toBe(0n);
+    expect(safeParseBdtToPoisha('invalid')).toBe(0n);
+
+    // Explicit raw poisha/integer parser must NOT multiply by 100 or coerce BDT decimals
+    expect(safeParseBigInt('1000')).toBe(1_000n);
+    expect(safeParseBigInt('100000n')).toBe(100_000n);
+    expect(safeParseBigInt(1000)).toBe(1_000n);
+    expect(safeParseBigInt('1000.50')).toBe(0n);
+    expect(safeParseBigInt(12.34)).toBe(0n);
+
+    const importState: ImportState = {
+      tenant: dataset.tenant,
+      accounts: dataset.accounts,
+      journals: [],
+      commercialDocs: [],
+      periods,
+      parties: dataset.parties,
+      bankAccounts: dataset.bankAccounts,
+    };
+
+    const bulkCsv = [
+      'journal_no,date,account_code,debit,credit,narration,party,book_type',
+      'CSV-JE-001,2026-10-15,5200,1000,0,Office rent,,STATUTORY_BD',
+      'CSV-JE-001,2026-10-15,1110,0,1000,Cash paid,,STATUTORY_BD',
+    ].join('\n');
+    const bulkRows = parseSpreadsheetTextToObjects(bulkCsv);
+    const bulkSim = applyBatchBalanceRules(parseAndSimulateImport(bulkRows, importState, { pipeline: 'BULK_JOURNAL' }));
+    expect(bulkSim.valid_rows).toBe(2);
+    expect(bulkSim.total_debit_poisha).toBe(100_000n);
+    expect(bulkSim.total_credit_poisha).toBe(100_000n);
+    expect(bulkSim.rows[0]?.amount_poisha).toBe(100_000n);
+    const bulkCommit = buildJournalsFromSimulation(bulkSim, {
+      state: importState,
+      batchId: 'BATCH-CSV-BULK',
+      committedBy: 'tester',
+    });
+    expect(bulkCommit.drafts).toHaveLength(1);
+    expect(bulkCommit.drafts[0]?.lines[0]?.debit_poisha).toBe(100_000n);
+    expect(bulkCommit.drafts[0]?.lines[1]?.credit_poisha).toBe(100_000n);
+
+    const salesCsv = [
+      'doc_type,doc_no,date,party_name,party_bin,party_tin,base_amount,tax_category,tds_nature,payment_method',
+      'SALES_INVOICE,CSV-INV-001,2026-10-15,Meghna Distribution Ltd.,004271836-0203,138547291063,1000,STANDARD_15,NONE,BANK',
+    ].join('\n');
+    const salesRows = parseSpreadsheetTextToObjects(salesCsv);
+    const salesSim = parseAndSimulateImport(salesRows, importState, { pipeline: 'SALES_PURCHASE' });
+    expect(salesSim.rows[0]?.amount_poisha).toBe(100_000n);
+    expect(salesSim.output_vat_poisha).toBe(15_000n);
+
+    const bankCsv = [
+      'bank_account,date,description,reference,receipt,payment,fee',
+      '1110,2026-10-15,Customer transfer,REF-1,1000,0,15.50',
+    ].join('\n');
+    const bankRows = parseSpreadsheetTextToObjects(bankCsv);
+    const bankSim = parseAndSimulateImport(bankRows, importState, { pipeline: 'BANK_MFS' });
+    expect(bankSim.rows[0]?.amount_poisha).toBe(100_000n);
+    const bankCommit = buildJournalsFromSimulation(bankSim, {
+      state: importState,
+      batchId: 'BATCH-CSV-BANK',
+      committedBy: 'tester',
+    });
+    expect(bankCommit.totalDebit).toBe(101_550n);
+  });
+
+  it('keeps addDays pure UTC across Asia/Dhaka, month, year, and leap-year boundaries', () => {
+    expect(addDays('2026-10-15', 0)).toBe('2026-10-15');
+    expect(addDays('2026-10-15', 1)).toBe('2026-10-16');
+    expect(addDays('2026-10-31', 1)).toBe('2026-11-01');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2026-01-01', -1)).toBe('2025-12-31');
+    expect(addDays('2024-02-28', 1)).toBe('2024-02-29');
+    expect(addDays('2024-02-29', 1)).toBe('2024-03-01');
+    expect(addDays('2025-02-28', 1)).toBe('2025-03-01');
+    expect(addDays('2024-03-01', -1)).toBe('2024-02-29');
+    expect(addDays('2025-03-01', -1)).toBe('2025-02-28');
+    expect(daysBetween('2026-10-15', addDays('2026-10-15', 45))).toBe(45);
+  });
+
+  it('formats takaInWords recursively for >= 1,000 crore without undefined output', () => {
+    const oneThousandCrorePoisha = 1_000n * 10_000_000n * 100n;
+    expect(takaInWords(oneThousandCrorePoisha, 'en-BD')).toBe('One Thousand Crore Taka Only');
+    expect(takaInWords(oneThousandCrorePoisha, 'bn-BD')).toBe('এক হাজার কোটি টাকা মাত্র');
+
+    const largeCrorePoisha = 125_432n * 10_000_000n * 100n;
+    expect(takaInWords(largeCrorePoisha, 'en-BD')).toBe(
+      'One Lakh Twenty Five Thousand Four Hundred Thirty Two Crore Taka Only',
+    );
+    expect(takaInWords(largeCrorePoisha, 'bn-BD')).toBe('এক লক্ষ পঁচিশ হাজার চারশত বত্রিশ কোটি টাকা মাত্র');
+
+    const mixedLargePoisha = oneThousandCrorePoisha + 5_025_000n * 100n + 50n;
+    expect(takaInWords(mixedLargePoisha, 'en-BD')).toBe(
+      'One Thousand Crore Fifty Lakh Twenty Five Thousand Taka and Fifty Poisha Only',
+    );
+    expect(takaInWords(-oneThousandCrorePoisha, 'en-BD')).toBe('Minus One Thousand Crore Taka Only');
+    expect(numberToWordsEnglish(1_000 * 10_000_000)).toBe('One Thousand Crore');
+    expect(numberToWordsBangla(1_000 * 10_000_000)).toBe('এক হাজার কোটি');
+
+    const oneCroreCrorePoisha = 10_000_000n * 10_000_000n * 100n;
+    expect(takaInWords(oneCroreCrorePoisha, 'en-BD')).toBe('One Crore Crore Taka Only');
+    expect(takaInWords(oneCroreCrorePoisha, 'bn-BD')).toBe('এক কোটি কোটি টাকা মাত্র');
+    expect(takaInWords(largeCrorePoisha, 'en-BD')).not.toContain('undefined');
+    expect(takaInWords(largeCrorePoisha, 'bn-BD')).not.toContain('undefined');
   });
 });

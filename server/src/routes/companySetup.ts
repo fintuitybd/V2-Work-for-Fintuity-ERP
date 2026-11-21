@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
-import type { Permission } from '../auth/permissions.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import {
   BANK_ACCOUNT_KINDS,
@@ -127,12 +126,6 @@ function companyContext(request: Parameters<typeof getAuth>[0]) {
   };
 }
 
-function requireAnyPermission(auth: ReturnType<typeof getAuth>, permissions: readonly Permission[]): void {
-  if (!permissions.some((permission) => auth.permissions.includes(permission))) {
-    throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
-  }
-}
-
 export const companySetupRoutes: FastifyPluginAsync = async (app) => {
   app.post(
     '/organisations/:organisationId/companies',
@@ -193,20 +186,23 @@ export const companySetupRoutes: FastifyPluginAsync = async (app) => {
     return { onboarding: await computeOnboarding(app.db, companyId) };
   });
 
-  app.patch('/companies/:companyId/onboarding', { config: { auth: { mode: 'company' } } }, async (request) => {
-    const context = companyContext(request);
-    requireVerifiedEmail(context.auth);
-    requireAnyPermission(context.auth, ['MANAGE_COMPANY_SETTINGS', 'MANAGE_MASTERS_AND_COA']);
-    const { companyId } = parseInput(companyParams, request.params);
-    const body = parseInput(z.object({ currentStep: z.enum(ONBOARDING_STEPS) }), request.body);
-    return {
-      onboarding: await setOnboardingStep(app.db, {
-        ...context.audit,
-        companyId,
-        currentStep: body.currentStep,
-      }),
-    };
-  });
+  app.patch(
+    '/companies/:companyId/onboarding',
+    { config: { auth: { mode: 'company', permission: 'MANAGE_COMPANY_SETTINGS' } } },
+    async (request) => {
+      const context = companyContext(request);
+      requireVerifiedEmail(context.auth);
+      const { companyId } = parseInput(companyParams, request.params);
+      const body = parseInput(z.object({ currentStep: z.enum(ONBOARDING_STEPS) }), request.body);
+      return {
+        onboarding: await setOnboardingStep(app.db, {
+          ...context.audit,
+          companyId,
+          currentStep: body.currentStep,
+        }),
+      };
+    },
+  );
 
   app.post(
     '/companies/:companyId/onboarding/complete',

@@ -51,6 +51,28 @@ export const tax_slabs_2024: readonly TaxSlab2024[] = [
 export const TAX_SLABS_2024 = tax_slabs_2024;
 export const ITA_2023_SALARY_EXEMPTION_CAP_POISHA = 45_000_000n; // BDT 450,000 Sixth Schedule Part 1 cap
 
+export const SALARY_TAXPAYER_CATEGORIES = [
+  'GENERAL',
+  'FEMALE_OR_SENIOR',
+  'DISABLED',
+  'THIRD_GENDER',
+  'FREEDOM_FIGHTER',
+] as const;
+export type SalaryTaxpayerCategory = (typeof SALARY_TAXPAYER_CATEGORIES)[number];
+
+export const ITA_2023_CATEGORY_ZERO_SLAB_POISHA: Record<SalaryTaxpayerCategory, bigint> = {
+  GENERAL: 35_000_000n, // BDT 350,000 general individual threshold
+  FEMALE_OR_SENIOR: 40_000_000n, // BDT 400,000 female & senior citizen (65+) threshold
+  DISABLED: 47_500_000n, // BDT 475,000 persons with disability threshold
+  THIRD_GENDER: 47_500_000n, // BDT 475,000 third-gender taxpayer threshold
+  FREEDOM_FIGHTER: 50_000_000n, // BDT 500,000 gazetted war-wounded freedom fighter threshold
+};
+
+export interface SalaryTdsOptions {
+  taxpayerCategory?: SalaryTaxpayerCategory;
+  minimumAnnualTaxPoisha?: bigint;
+}
+
 const BEFTN_128_MAX_POISHA = 9_999_999_999n; // 99,999,999.99 BDT (10-digit fixed poisha field)
 
 function safeCsvCell(raw: string | null | undefined): string {
@@ -210,36 +232,53 @@ export interface ComputePayrollInput {
   batchDate: string;
   includeFestivalBonus?: boolean;
   festivalBonusRateBps?: number;
+  taxpayerCategory?: SalaryTaxpayerCategory;
+  minimumAnnualTaxPoisha?: bigint;
   idempotencyKey?: string | null;
   adjustments?: Array<{
     employeeId: string;
     otHoursScaled?: number;
     festivalBonusPoisha?: bigint;
     tdsPoisha?: bigint;
+    taxpayerCategory?: SalaryTaxpayerCategory;
+    minimumAnnualTaxPoisha?: bigint;
   }>;
 }
 
+function resolveSlabsForCategory(
+  slabs: readonly TaxSlab2024[],
+  taxpayerCategory?: SalaryTaxpayerCategory,
+): readonly TaxSlab2024[] {
+  if (!taxpayerCategory || taxpayerCategory === 'GENERAL') {
+    return slabs;
+  }
+  const zeroSlabBand = ITA_2023_CATEGORY_ZERO_SLAB_POISHA[taxpayerCategory];
+  if (slabs.length > 0 && slabs[0]!.rateBps === 0) {
+    return [{ bandPoisha: zeroSlabBand, rateBps: 0 }, ...slabs.slice(1)];
+  }
+  return slabs;
+}
+
 /**
- * ITA 2023 Section 86 Progressive Monthly Salary AIT (TDS) Calculation:
- * Annualises regular monthly pay + bonus, applies Sixth Schedule Part 1 standard salary exemption
- * min(floor(annualGross / 3), BDT 450,000), evaluates progressive tax_slabs_2024, and divides by 12.
+ * Evaluates annual income tax under ITA 2023 Sixth Schedule Part 1 exemption + progressive slabs,
+ * applying optional taxpayer-category 0% threshold and minimum annual tax floor when taxable.
  */
-export function calculateMonthlySalaryTdsPoisha(
-  monthlyRegularGrossPoisha: bigint,
-  annualBonusPoisha: bigint = 0n,
+export function calculateAnnualSalaryTaxPoisha(
+  annualGrossPoisha: bigint,
   slabs: readonly TaxSlab2024[] = tax_slabs_2024,
+  options?: SalaryTdsOptions,
 ): bigint {
-  if (monthlyRegularGrossPoisha <= 0n && annualBonusPoisha <= 0n) return 0n;
-  const annualGross = monthlyRegularGrossPoisha * 12n + annualBonusPoisha;
-  const oneThirdExemption = annualGross / 3n;
+  if (annualGrossPoisha <= 0n) return 0n;
+  const oneThirdExemption = annualGrossPoisha / 3n;
   const exemption =
     oneThirdExemption < ITA_2023_SALARY_EXEMPTION_CAP_POISHA ? oneThirdExemption : ITA_2023_SALARY_EXEMPTION_CAP_POISHA;
-  const taxableAnnual = annualGross > exemption ? annualGross - exemption : 0n;
+  const taxableAnnual = annualGrossPoisha > exemption ? annualGrossPoisha - exemption : 0n;
   if (taxableAnnual <= 0n) return 0n;
 
+  const effectiveSlabs = resolveSlabsForCategory(slabs, options?.taxpayerCategory);
   let remaining = taxableAnnual;
   let annualTax = 0n;
-  for (const slab of slabs) {
+  for (const slab of effectiveSlabs) {
     if (remaining <= 0n) break;
     const slice = slab.bandPoisha === null || remaining < slab.bandPoisha ? remaining : slab.bandPoisha;
     if (slab.rateBps > 0) {
@@ -247,7 +286,40 @@ export function calculateMonthlySalaryTdsPoisha(
     }
     remaining -= slice;
   }
-  return annualTax / 12n;
+  const minimumAnnualTaxPoisha = options?.minimumAnnualTaxPoisha ?? 0n;
+  if (minimumAnnualTaxPoisha > 0n && annualTax > 0n && annualTax < minimumAnnualTaxPoisha) {
+    annualTax = minimumAnnualTaxPoisha;
+  }
+  return annualTax;
+}
+
+/**
+ * ITA 2023 Section 86 Progressive Monthly Salary AIT (TDS) Calculation:
+ * Annualises recurring monthly pay (basic + allowances) by 12, computes base monthly TDS
+ * (annualBaseTax / 12), and adds the incremental annual marginal tax on any one-off payout
+ * (overtime + festival bonus) so bonus/OT months neither under-withhold by 1/12 nor over-withhold by 12x.
+ */
+export function calculateMonthlySalaryTdsPoisha(
+  monthlyRecurringGrossPoisha: bigint,
+  oneOffPayoutPoisha: bigint = 0n,
+  slabs: readonly TaxSlab2024[] = tax_slabs_2024,
+  options?: SalaryTdsOptions,
+): bigint {
+  const recurringMonthly = monthlyRecurringGrossPoisha > 0n ? monthlyRecurringGrossPoisha : 0n;
+  const oneOff = oneOffPayoutPoisha > 0n ? oneOffPayoutPoisha : 0n;
+  if (recurringMonthly <= 0n && oneOff <= 0n) return 0n;
+
+  const annualBaseGross = recurringMonthly * 12n;
+  const annualBaseTax = calculateAnnualSalaryTaxPoisha(annualBaseGross, slabs, options);
+  const baseMonthlyTds = annualBaseTax / 12n;
+
+  if (oneOff <= 0n) {
+    return baseMonthlyTds;
+  }
+
+  const annualWithOneOffTax = calculateAnnualSalaryTaxPoisha(annualBaseGross + oneOff, slabs, options);
+  const marginalOneOffTax = annualWithOneOffTax > annualBaseTax ? annualWithOneOffTax - annualBaseTax : 0n;
+  return baseMonthlyTds + marginalOneOffTax;
 }
 
 /**
@@ -948,7 +1020,13 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
     // 4. Index adjustments by employeeId
     const adjustmentsMap = new Map<
       string,
-      { otHoursScaled?: number; festivalBonusPoisha?: bigint; tdsPoisha?: bigint }
+      {
+        otHoursScaled?: number;
+        festivalBonusPoisha?: bigint;
+        tdsPoisha?: bigint;
+        taxpayerCategory?: SalaryTaxpayerCategory;
+        minimumAnnualTaxPoisha?: bigint;
+      }
     >();
     if (input.adjustments) {
       for (const adj of input.adjustments) {
@@ -986,8 +1064,9 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
         festivalBonus = (basic * BigInt(bonusRateBps)) / 10000n;
       }
 
-      const monthlyRegularGross = basic + hra + medical + conveyance + otAmount;
-      const gross = monthlyRegularGross + festivalBonus;
+      const monthlyRecurringGross = basic + hra + medical + conveyance;
+      const oneOffPayout = otAmount + festivalBonus;
+      const gross = monthlyRecurringGross + oneOffPayout;
 
       const { pfEmployeePoisha, pfEmployerPoisha } = calculatePfPoisha(
         basic,
@@ -995,10 +1074,20 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
         Boolean(emp.pf_enrolled),
       );
 
+      const taxpayerCategory = adj?.taxpayerCategory ?? input.taxpayerCategory;
+      const minimumAnnualTaxPoisha = adj?.minimumAnnualTaxPoisha ?? input.minimumAnnualTaxPoisha;
+      const tdsOptions: SalaryTdsOptions | undefined =
+        taxpayerCategory !== undefined || minimumAnnualTaxPoisha !== undefined
+          ? {
+              ...(taxpayerCategory !== undefined ? { taxpayerCategory } : {}),
+              ...(minimumAnnualTaxPoisha !== undefined ? { minimumAnnualTaxPoisha } : {}),
+            }
+          : undefined;
+
       const tds =
         adj?.tdsPoisha !== undefined
           ? adj.tdsPoisha
-          : calculateMonthlySalaryTdsPoisha(monthlyRegularGross, festivalBonus, activeTaxSlabs);
+          : calculateMonthlySalaryTdsPoisha(monthlyRecurringGross, oneOffPayout, activeTaxSlabs, tdsOptions);
       const net = gross - pfEmployeePoisha - tds;
       if (net < 0n) {
         throw new AppError(400, 'NEGATIVE_NET_PAY', `Net pay for employee ${emp.employee_code} cannot be negative.`);
@@ -1154,22 +1243,50 @@ export async function approvePayrollRun(
     );
     if (!runRes.rows[0]) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
     const run = runRes.rows[0];
-    if (run.status === 'APPROVED' && input.idempotencyKey) {
-      const priorAudit = await client.query<{ id: string }>(
-        `SELECT id
+
+    if (input.idempotencyKey) {
+      const priorAudit = await client.query<{
+        id: string;
+        entity_id: string | null;
+        actor_user_id: string | null;
+      }>(
+        `SELECT id, entity_id, actor_user_id
            FROM audit_events
           WHERE company_id = $1
-            AND entity_id = $2
             AND action = 'payroll.run_approved'
-            AND after_json->>'idempotencyKey' = $3
+            AND after_json->>'idempotencyKey' = $2
+          ORDER BY created_at DESC
           LIMIT 1`,
-        [input.companyId, input.runId, input.idempotencyKey],
+        [input.companyId, input.idempotencyKey],
       );
-      if (priorAudit.rows[0]) {
-        const existing = await getPayrollRun(client, input.companyId, input.runId);
-        return existing!;
+      const prior = priorAudit.rows[0];
+      if (prior) {
+        if (prior.entity_id !== input.runId) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_KEY_REUSED',
+            'That Idempotency-Key was already used for another payroll approval.',
+          );
+        }
+        if (prior.actor_user_id && prior.actor_user_id !== input.userId) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_KEY_REUSED',
+            'That Idempotency-Key was already used by another approver.',
+          );
+        }
+        if (run.status === 'APPROVED' || run.status === 'POSTED' || run.status === 'DISBURSED') {
+          const existing = await getPayrollRun(client, input.companyId, input.runId);
+          return existing!;
+        }
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_REUSED',
+          'That Idempotency-Key was already consumed for an earlier approval of this payroll run.',
+        );
       }
     }
+
     if (run.status !== 'DRAFT') {
       throw new AppError(409, 'INVALID_PAYROLL_STATUS', `Cannot approve payroll in ${run.status} status.`);
     }
@@ -1180,16 +1297,26 @@ export async function approvePayrollRun(
         'The user who prepared this payroll draft cannot approve it (maker-checker segregation).',
       );
     }
+    const lineCheck = await client.query<{ id: string }>(
+      `SELECT id FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2 LIMIT 1`,
+      [input.companyId, input.runId],
+    );
+    if (!lineCheck.rows[0]) {
+      throw new AppError(400, 'PAYROLL_EMPTY', 'Payroll run contains no lines to approve.');
+    }
 
-    await client.query(
+    const upd = await client.query(
       `UPDATE payroll_runs
           SET status = 'APPROVED',
               approved_by = $3,
               approved_at = now(),
               updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
+        WHERE company_id = $1 AND id = $2 AND status = 'DRAFT'`,
       [input.companyId, input.runId, input.userId],
     );
+    if (upd.rowCount !== 1) {
+      throw new AppError(409, 'INVALID_PAYROLL_STATUS', 'Payroll run status changed concurrently during approval.');
+    }
 
     const orgId = await getCompanyOrgId(client, input.companyId);
     await writeAuditEvent(client, {
@@ -1464,20 +1591,56 @@ export async function disbursePayrollRun(
     if (!runRes.rows[0]) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
     const run = runRes.rows[0];
 
-    if (run.status === 'DISBURSED' && input.idempotencyKey) {
-      const priorJournal = await client.query<{ id: string }>(
-        `SELECT id
-           FROM journals
+    if (input.idempotencyKey) {
+      const priorAudit = await client.query<{
+        id: string;
+        entity_id: string | null;
+        after_json: { disbursementJournalId?: string | null } | null;
+      }>(
+        `SELECT id, entity_id, after_json
+           FROM audit_events
           WHERE company_id = $1
-            AND source_module = 'PAYROLL'
-            AND source_doc_id = $2
-            AND idempotency_key = $3
+            AND action = 'payroll.run_disbursed'
+            AND after_json->>'idempotencyKey' = $2
+          ORDER BY created_at DESC
           LIMIT 1`,
-        [input.companyId, input.runId, input.idempotencyKey],
+        [input.companyId, input.idempotencyKey],
       );
-      if (priorJournal.rows[0]) {
-        const replayed = await getPayrollRun(client, input.companyId, input.runId);
-        return { ...replayed!, disbursementJournalId: priorJournal.rows[0].id };
+      const prior = priorAudit.rows[0];
+      if (prior) {
+        if (prior.entity_id !== input.runId) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_KEY_REUSED',
+            'That Idempotency-Key was already used for another payroll disbursement.',
+          );
+        }
+        if (run.status === 'DISBURSED') {
+          const replayed = await getPayrollRun(client, input.companyId, input.runId);
+          return { ...replayed!, disbursementJournalId: prior.after_json?.disbursementJournalId ?? null };
+        }
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_REUSED',
+          'That Idempotency-Key was already consumed for another payroll operation.',
+        );
+      }
+      if (run.status === 'DISBURSED') {
+        const priorJournal = await client.query<{ id: string }>(
+          `SELECT id
+             FROM journals
+            WHERE company_id = $1
+              AND source_module = 'PAYROLL'
+              AND source_doc_id = $2
+              AND source_doc_ref LIKE 'PAYROLL-DISB-%'
+              AND idempotency_key = $3
+            LIMIT 1`,
+          [input.companyId, input.runId, input.idempotencyKey],
+        );
+        if (priorJournal.rows[0]) {
+          const replayed = await getPayrollRun(client, input.companyId, input.runId);
+          return { ...replayed!, disbursementJournalId: priorJournal.rows[0].id };
+        }
       }
     }
 
@@ -1520,7 +1683,7 @@ export async function disbursePayrollRun(
         sourceModule: 'PAYROLL',
         sourceDocId: run.id,
         sourceDocRef: `PAYROLL-DISB-${run.period_code}`,
-        idempotencyKey: input.idempotencyKey ?? null,
+        idempotencyKey: `PAYROLL-DISBURSE:${input.runId}`,
         lines: [
           {
             accountId: accountMap['2170']!,
@@ -1539,13 +1702,16 @@ export async function disbursePayrollRun(
       disbursementJournalId = disbursementJournal.id;
     }
 
-    await client.query(
+    const upd = await client.query(
       `UPDATE payroll_runs
           SET status = 'DISBURSED',
               updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
+        WHERE company_id = $1 AND id = $2 AND status = 'POSTED'`,
       [input.companyId, input.runId],
     );
+    if (upd.rowCount !== 1) {
+      throw new AppError(409, 'INVALID_PAYROLL_STATUS', 'Payroll run status changed concurrently during disbursement.');
+    }
 
     await writeAuditEvent(client, {
       organisationId: orgId,

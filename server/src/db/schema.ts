@@ -485,6 +485,7 @@ export const journals = pgTable(
     reversedBy: uuid('reversed_by').references(() => users.id, { onDelete: 'restrict' }),
     prevHash: text('prev_hash'),
     entryHash: text('entry_hash'),
+    hashSeq: bigint('hash_seq', { mode: 'bigint' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },

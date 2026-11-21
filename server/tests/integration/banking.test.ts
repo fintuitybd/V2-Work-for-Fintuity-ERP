@@ -460,10 +460,10 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
   it('previews and imports a CSV with invalid and duplicate rows without posting', async () => {
     const csv = [
       'date,description,reference,debit,credit,balance',
-      '2026-01-15,Office rent paid,RENT-001,,125.00,875.00',
-      '2026-01-15,Office rent paid,RENT-001,,125.00,875.00',
-      '2026-13-40,Bad date row,BAD-1,,5.00,870.00',
-      '2026-01-17,,MISSING-DESC,,5.00,865.00',
+      '2026-01-15,Office rent paid,RENT-001,125.00,,875.00',
+      '2026-01-15,Office rent paid,RENT-001,125.00,,875.00',
+      '2026-13-40,Bad date row,BAD-1,5.00,,870.00',
+      '2026-01-17,,MISSING-DESC,5.00,,865.00',
       '2026-01-18,Zero amount,ZERO,,,865.00',
     ].join('\n');
     const beforeJournals = await database.pool.query<{ count: string }>(
@@ -551,7 +551,7 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     const { imported } = await previewAndImport(
       fixture.ownerCookies,
       fixture.bankAccounts.main!.id,
-      ['date,description,reference,debit,credit,balance', '2026-01-20,Office rent paid,RENT-002,,125.00,750.00'].join(
+      ['date,description,reference,debit,credit,balance', '2026-01-20,Office rent paid,RENT-002,125.00,,750.00'].join(
         '\n',
       ),
       'rent-002.csv',
@@ -629,8 +629,8 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       fixture.bankAccounts.split!.id,
       [
         'date,description,reference,debit,credit,balance',
-        '2026-01-21,Split settlement part 1,SPLIT-001,,100.00,900.00',
-        '2026-01-21,Split settlement part 2,SPLIT-001,,200.00,700.00',
+        '2026-01-21,Split settlement part 1,SPLIT-001,100.00,,900.00',
+        '2026-01-21,Split settlement part 2,SPLIT-001,200.00,,700.00',
       ].join('\n'),
       'split-001.csv',
     );
@@ -684,7 +684,7 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       fixture.bankAccounts.gl!.id,
       [
         'date,description,reference,debit,credit,balance',
-        '2026-01-22,Unexplained bank charge,CHG-001,,50.00,950.00',
+        '2026-01-22,Unexplained bank charge,CHG-001,50.00,,950.00',
       ].join('\n'),
       'charge-001.csv',
     );
@@ -879,7 +879,7 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       fixture.bankAccounts.main!.id,
       [
         'date,description,reference,debit,credit,balance',
-        '2026-01-24,Unconfigured MFS fee,MFS-NO-RULE,,10.00,740.00',
+        '2026-01-24,Unconfigured MFS fee,MFS-NO-RULE,10.00,,740.00',
       ].join('\n'),
       'mfs-no-rule.csv',
     );
@@ -958,7 +958,7 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       fixture.bankAccounts.recon!.id,
       [
         'date,description,reference,debit,credit,balance',
-        '2026-03-10,Reconciliation test inflow,REC-001,1000.00,,1000.00',
+        '2026-03-10,Reconciliation test inflow,REC-001,,1000.00,1000.00',
       ].join('\n'),
       'recon-001.csv',
     );
@@ -1045,7 +1045,7 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       `/api/v1/companies/${fixture.companyId}/bank-accounts/${fixture.bankAccounts.recon!.id}/statements/import`,
       {
         content:
-          'date,description,reference,debit,credit,balance\n2026-03-11,Closed period import,CLOSED-1,1.00,,1001.00',
+          'date,description,reference,debit,credit,balance\n2026-03-11,Closed period import,CLOSED-1,,1.00,1001.00',
         sourceFileName: 'closed.csv',
         sourceMimeType: 'text/csv',
       },
@@ -1156,7 +1156,7 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
       replenishmentDate: '2026-02-03',
       amount: '75.42',
     });
-    expect(replenish.statusCode, replenish.body).toBe(201);
+    expect(replenish.statusCode, replenish.body).toBe(200);
     await expectJournalAmounts(replenish.json().journalId, pettyCash, bank, '7542');
   });
 

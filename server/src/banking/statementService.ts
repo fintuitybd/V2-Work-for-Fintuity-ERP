@@ -23,8 +23,12 @@ export type BankStatementMapping = {
   date: string;
   description: string;
   reference?: string | null;
-  debit: string;
-  credit: string;
+  debit?: string;
+  credit?: string;
+  amount?: string | null;
+  inflow?: string | null;
+  outflow?: string | null;
+  perspective?: 'BANK' | 'ACCOUNTING';
   balance?: string | null;
 };
 
@@ -107,13 +111,133 @@ export const MAX_IMPORT_ROWS = 5_000;
 const PREVIEW_ROW_LIMIT = 500;
 const MAX_ERROR_ROWS_STORED = 2_000;
 
-const HEADER_ALIASES: Record<keyof BankStatementMapping, readonly string[]> = {
-  date: ['date', 'valuedate', 'transactiondate', 'postingdate', 'trandate', 'valuedt'],
-  description: ['description', 'narration', 'details', 'particulars', 'transactiondetails', 'remarks'],
-  reference: ['reference', 'ref', 'referenceno', 'chequeno', 'instrumentno', 'transactionid', 'trxid'],
-  debit: ['debit', 'debitamount', 'deposit', 'depositamount', 'amountin', 'inflow', 'receipt'],
-  credit: ['credit', 'creditamount', 'withdrawal', 'withdrawalamount', 'amountout', 'outflow', 'payment'],
-  balance: ['balance', 'runningbalance', 'closingbalance', 'availablebalance'],
+const BASE_HEADER_ALIASES = {
+  date: [
+    'date',
+    'valuedate',
+    'transactiondate',
+    'postingdate',
+    'trandate',
+    'valuedt',
+    'trandt',
+    'txndate',
+    'transdate',
+  ],
+  description: [
+    'description',
+    'narration',
+    'details',
+    'particulars',
+    'particular',
+    'transactiondetails',
+    'remarks',
+    'narrationdetails',
+  ],
+  reference: [
+    'reference',
+    'ref',
+    'refno',
+    'referenceno',
+    'chequeno',
+    'chqno',
+    'instrumentno',
+    'transactionid',
+    'trxid',
+  ],
+  balance: ['balance', 'runningbalance', 'closingbalance', 'closingbal', 'availablebalance'],
+} as const;
+
+// Accounting-perspective inflow columns (deposit / money in -> GL debit to Bank Asset)
+const ACCOUNTING_INFLOW_ALIASES = [
+  'deposit',
+  'depositamount',
+  'deposits',
+  'depositbdt',
+  'depositamountbdt',
+  'amountin',
+  'inflow',
+  'receipt',
+  'creditdeposit',
+  'depositcredit',
+  'depositcr',
+] as const;
+
+// Accounting-perspective outflow columns (withdrawal / money out -> GL credit to Bank Asset)
+const ACCOUNTING_OUTFLOW_ALIASES = [
+  'withdrawal',
+  'withdrawalamount',
+  'withdrawals',
+  'withdraw',
+  'withdrawalbdt',
+  'withdrawalamountbdt',
+  'amountout',
+  'outflow',
+  'payment',
+  'debitwithdrawal',
+  'withdrawaldebit',
+  'withdrawaldr',
+] as const;
+
+// Bank-perspective Credit columns (bank credits customer's account -> money IN / GL debit to Bank Asset)
+const BANK_CREDIT_INFLOW_ALIASES = [
+  'credit',
+  'cr',
+  'creditamount',
+  'cramount',
+  'cramt',
+  'creditamt',
+  'creditbdt',
+  'creditcr',
+] as const;
+
+// Bank-perspective Debit columns (bank debits customer's account -> money OUT / GL credit to Bank Asset)
+const BANK_DEBIT_OUTFLOW_ALIASES = [
+  'debit',
+  'dr',
+  'debitamount',
+  'dramount',
+  'dramt',
+  'debitamt',
+  'debitbdt',
+  'debitdr',
+] as const;
+
+// Single-column signed amount headers (+ = inflow/credit, - = outflow/debit)
+const SIGNED_AMOUNT_ALIASES = [
+  'amount',
+  'amountbdt',
+  'bdtamount',
+  'txnamount',
+  'transactionamount',
+  'netamount',
+  'value',
+] as const;
+
+const MONTH_NAME_TO_NUMBER: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
 };
 
 function normaliseHeader(value: string): string {
@@ -132,12 +256,41 @@ function findHeader(headers: readonly string[], aliases: readonly string[]): str
   return null;
 }
 
-export function detectStatementMapping(headers: readonly string[]): Partial<BankStatementMapping> {
+export function detectStatementMapping(
+  headers: readonly string[],
+  perspective: 'BANK' | 'ACCOUNTING' = 'BANK',
+): Partial<BankStatementMapping> {
   const detected: Partial<BankStatementMapping> = {};
-  for (const key of Object.keys(HEADER_ALIASES) as Array<keyof BankStatementMapping>) {
-    const header = findHeader(headers, HEADER_ALIASES[key]);
+  for (const key of Object.keys(BASE_HEADER_ALIASES) as Array<keyof typeof BASE_HEADER_ALIASES>) {
+    const header = findHeader(headers, BASE_HEADER_ALIASES[key]);
     if (header) detected[key] = header;
   }
+
+  // Bank-perspective Debit/Dr = withdrawal (outflow -> creditPoisha) and Credit/Cr = deposit (inflow -> debitPoisha).
+  // Accounting-perspective Deposit/Inflow = inflow (debitPoisha) and Withdrawal/Outflow = outflow (creditPoisha).
+  const inflowHeader =
+    perspective === 'ACCOUNTING'
+      ? (findHeader(headers, ACCOUNTING_INFLOW_ALIASES) ?? findHeader(headers, BANK_DEBIT_OUTFLOW_ALIASES))
+      : (findHeader(headers, ACCOUNTING_INFLOW_ALIASES) ?? findHeader(headers, BANK_CREDIT_INFLOW_ALIASES));
+
+  const outflowHeader =
+    perspective === 'ACCOUNTING'
+      ? (findHeader(headers, ACCOUNTING_OUTFLOW_ALIASES) ?? findHeader(headers, BANK_CREDIT_INFLOW_ALIASES))
+      : (findHeader(headers, ACCOUNTING_OUTFLOW_ALIASES) ?? findHeader(headers, BANK_DEBIT_OUTFLOW_ALIASES));
+
+  if (inflowHeader && outflowHeader && normaliseHeader(inflowHeader) !== normaliseHeader(outflowHeader)) {
+    detected.debit = inflowHeader;
+    detected.credit = outflowHeader;
+  } else {
+    const amountHeader = findHeader(headers, SIGNED_AMOUNT_ALIASES);
+    if (amountHeader) {
+      detected.amount = amountHeader;
+    } else {
+      if (inflowHeader) detected.debit = inflowHeader;
+      if (outflowHeader) detected.credit = outflowHeader;
+    }
+  }
+
   return detected;
 }
 
@@ -145,8 +298,8 @@ function resolveMapping(
   headers: readonly string[],
   requested: Partial<BankStatementMapping> | undefined,
 ): BankStatementMapping {
-  const detected = detectStatementMapping(headers);
-  const source = { ...detected, ...(requested ?? {}) };
+  const perspective = requested?.perspective === 'ACCOUNTING' ? 'ACCOUNTING' : 'BANK';
+  const detected = detectStatementMapping(headers, perspective);
   const headerSet = new Set(headers.map(normaliseHeader));
   const resolve = (value: string | null | undefined, field: string, required: boolean): string => {
     const text = value?.trim();
@@ -168,13 +321,61 @@ function resolveMapping(
     }
     return text;
   };
+
+  const explicitTwoColumn =
+    Boolean(requested?.debit?.trim()) ||
+    Boolean(requested?.credit?.trim()) ||
+    Boolean(requested?.inflow?.trim()) ||
+    Boolean(requested?.outflow?.trim());
+  const requestedAmount = requested?.amount?.trim() || null;
+  const useSingleAmount =
+    Boolean(requestedAmount) ||
+    (!explicitTwoColumn && Boolean(detected.amount) && !(detected.debit && detected.credit));
+
+  if (useSingleAmount) {
+    return {
+      date: resolve(requested?.date ?? detected.date, 'date', true),
+      description: resolve(requested?.description ?? detected.description, 'description', true),
+      reference: resolve(
+        requested?.reference !== undefined ? requested.reference : detected.reference,
+        'reference',
+        false,
+      ),
+      debit: '',
+      credit: '',
+      amount: resolve(requestedAmount ?? detected.amount, 'amount', true),
+      ...(requested?.perspective ? { perspective: requested.perspective } : {}),
+      balance: resolve(requested?.balance !== undefined ? requested.balance : detected.balance, 'balance', false),
+    };
+  }
+
+  const inflow = resolve(requested?.inflow ?? requested?.debit ?? detected.debit, 'inflow (credit/deposit)', true);
+  const outflow = resolve(
+    requested?.outflow ?? requested?.credit ?? detected.credit,
+    'outflow (debit/withdrawal)',
+    true,
+  );
+  if (normaliseHeader(inflow) === normaliseHeader(outflow)) {
+    throw new AppError(
+      400,
+      'BANK_STATEMENT_MAPPING_INVALID',
+      'The inflow (credit/deposit) and outflow (debit/withdrawal) columns must be different.',
+      { field: 'debit', column: inflow },
+    );
+  }
+
   return {
-    date: resolve(source.date, 'date', true),
-    description: resolve(source.description, 'description', true),
-    reference: resolve(source.reference, 'reference', false),
-    debit: resolve(source.debit, 'debit/deposit', true),
-    credit: resolve(source.credit, 'credit/withdrawal', true),
-    balance: resolve(source.balance, 'balance', false),
+    date: resolve(requested?.date ?? detected.date, 'date', true),
+    description: resolve(requested?.description ?? detected.description, 'description', true),
+    reference: resolve(
+      requested?.reference !== undefined ? requested.reference : detected.reference,
+      'reference',
+      false,
+    ),
+    debit: inflow,
+    credit: outflow,
+    ...(requested?.perspective ? { perspective: requested.perspective } : {}),
+    balance: resolve(requested?.balance !== undefined ? requested.balance : detected.balance, 'balance', false),
   };
 }
 
@@ -182,28 +383,80 @@ function normaliseContent(content: string): string {
   return content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 }
 
-function cleanAmount(value: string): string {
-  return value
-    .trim()
-    .replace(/^(?:bdt|tk\.?|৳)\s*/i, '')
-    .replace(/\s+/g, '')
-    .replace(/,/g, '');
+function cleanAmount(value: string, allowDrCrSuffix = false): string {
+  let text = value.trim();
+  if (!text) return '';
+
+  let negative = false;
+  let explicitSign = false;
+
+  const parenMatch = /^\((.+)\)$/.exec(text);
+  if (parenMatch) {
+    negative = true;
+    explicitSign = true;
+    text = parenMatch[1]!.trim();
+  }
+
+  if (text.startsWith('-')) {
+    negative = !negative;
+    explicitSign = true;
+    text = text.slice(1).trim();
+  } else if (text.startsWith('+')) {
+    explicitSign = true;
+    text = text.slice(1).trim();
+  }
+
+  text = text.replace(/^(?:bdt|tk\.?|৳)\s*/i, '').trim();
+
+  if (text.startsWith('-')) {
+    negative = !negative;
+    explicitSign = true;
+    text = text.slice(1).trim();
+  } else if (text.startsWith('+')) {
+    explicitSign = true;
+    text = text.slice(1).trim();
+  }
+
+  if (allowDrCrSuffix && !explicitSign) {
+    const drCr = /\s*(cr|dr)\.?$/i.exec(text);
+    if (drCr) {
+      if (drCr[1]!.toLowerCase() === 'dr') {
+        negative = true;
+      }
+      text = text.slice(0, drCr.index).trim();
+    }
+  }
+
+  const cleaned = text.replace(/\s+/g, '').replace(/,/g, '');
+  if (!cleaned) return '';
+  return negative ? `-${cleaned}` : cleaned;
 }
 
-function parseStatementDate(value: string): string | null {
+export function parseStatementDate(value: string): string | null {
   const text = value.trim();
   if (!text) return null;
   if (isValidIsoDate(text)) return text;
-  const dmy = /^(\d{2})[/-](\d{2})[/-](\d{4})$/.exec(text);
-  if (dmy) {
-    const iso = `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
-    return isValidIsoDate(iso) ? iso : null;
-  }
-  const ymdSlash = /^(\d{4})[/](\d{2})[/](\d{2})$/.exec(text);
+
+  const ymdSlash = /^(\d{4})[/](\d{1,2})[/](\d{1,2})$/.exec(text);
   if (ymdSlash) {
-    const iso = `${ymdSlash[1]}-${ymdSlash[2]}-${ymdSlash[3]}`;
+    const iso = `${ymdSlash[1]}-${ymdSlash[2]!.padStart(2, '0')}-${ymdSlash[3]!.padStart(2, '0')}`;
     return isValidIsoDate(iso) ? iso : null;
   }
+
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(text);
+  if (dmy) {
+    const iso = `${dmy[3]}-${dmy[2]!.padStart(2, '0')}-${dmy[1]!.padStart(2, '0')}`;
+    return isValidIsoDate(iso) ? iso : null;
+  }
+
+  const dMonY = /^(\d{1,2})[\s/-]([A-Za-z]{3,9})[\s/-](\d{4})$/.exec(text);
+  if (dMonY) {
+    const month = MONTH_NAME_TO_NUMBER[dMonY[2]!.toLowerCase()];
+    if (!month) return null;
+    const iso = `${dMonY[3]}-${month}-${dMonY[1]!.padStart(2, '0')}`;
+    return isValidIsoDate(iso) ? iso : null;
+  }
+
   return null;
 }
 
@@ -222,6 +475,25 @@ interface ParsedRow {
 
 function error(rowNumber: number, field: string, code: string, message: string): BankStatementImportRowError {
   return { rowNumber, field, code, message };
+}
+
+export function parseStatementCsv(
+  content: string,
+  requestedMapping?: Partial<BankStatementMapping>,
+): { headers: string[]; mapping: BankStatementMapping; rows: ParsedRow[] } {
+  const normalised = normaliseContent(content);
+  validateImportBody(normalised);
+  const parsed = parseCsv(normalised);
+  if (parsed.errors.length > 0) {
+    throw new AppError(400, 'BANK_STATEMENT_CSV_INVALID', parsed.errors[0]!, { errors: parsed.errors });
+  }
+  if (parsed.rows.length === 0) {
+    throw new AppError(400, 'BANK_STATEMENT_EMPTY', 'The statement file is empty.');
+  }
+  const headers = parsed.rows[0]!.map((header) => header.trim());
+  const mapping = resolveMapping(headers, requestedMapping);
+  const result = parseRows(normalised, mapping, parsed);
+  return { headers: result.headers, mapping, rows: result.rows };
 }
 
 function parseRows(
@@ -261,8 +533,9 @@ function parseRows(
     date: indexFor(mapping.date),
     description: indexFor(mapping.description),
     reference: mapping.reference ? indexFor(mapping.reference) : null,
-    debit: indexFor(mapping.debit),
-    credit: indexFor(mapping.credit),
+    debit: mapping.debit ? indexFor(mapping.debit) : null,
+    credit: mapping.credit ? indexFor(mapping.credit) : null,
+    amount: mapping.amount ? indexFor(mapping.amount) : null,
     balance: mapping.balance ? indexFor(mapping.balance) : null,
   };
 
@@ -296,7 +569,7 @@ function parseRows(
           rowNumber,
           'date',
           'BANK_STATEMENT_DATE_INVALID',
-          'Use YYYY-MM-DD, DD/MM/YYYY or DD-MM-YYYY. Dates must be real calendar dates.',
+          'Use YYYY-MM-DD, DD-Mon-YYYY, D/M/YYYY or DD-MM-YYYY. Dates must be real calendar dates.',
         ),
       );
     }
@@ -320,60 +593,111 @@ function parseRows(
       );
     }
 
-    const rawDebit = indexes.debit === null ? '' : (cells[indexes.debit]?.trim() ?? '');
-    const rawCredit = indexes.credit === null ? '' : (cells[indexes.credit]?.trim() ?? '');
-    const debit = rawDebit ? parseSignedBdtToPoisha(cleanAmount(rawDebit)) : 0n;
-    const credit = rawCredit ? parseSignedBdtToPoisha(cleanAmount(rawCredit)) : 0n;
-    if (debit === null) {
-      errors.push(
-        error(
-          rowNumber,
-          'debit',
-          'BANK_STATEMENT_AMOUNT_INVALID',
-          'Debit/deposit must be a BDT amount with up to 2 decimals.',
-        ),
-      );
-    } else if (debit < 0n) {
-      errors.push(
-        error(
-          rowNumber,
-          'debit',
-          'BANK_STATEMENT_AMOUNT_INVALID',
-          'Debit/deposit cannot be negative. Put outflows in the credit column.',
-        ),
-      );
+    let debit: bigint | null = 0n;
+    let credit: bigint | null = 0n;
+
+    if (indexes.amount !== null) {
+      const rawAmount = cells[indexes.amount]?.trim() ?? '';
+      if (!rawAmount) {
+        errors.push(
+          error(
+            rowNumber,
+            'amount',
+            'BANK_STATEMENT_AMOUNT_SIDE_INVALID',
+            'Enter a non-zero signed amount: positive for money in, negative for money out.',
+          ),
+        );
+        debit = null;
+        credit = null;
+      } else {
+        const signed = parseSignedBdtToPoisha(cleanAmount(rawAmount, true));
+        if (signed === null) {
+          errors.push(
+            error(
+              rowNumber,
+              'amount',
+              'BANK_STATEMENT_AMOUNT_INVALID',
+              'Amount must be a BDT number with up to 2 decimals.',
+            ),
+          );
+          debit = null;
+          credit = null;
+        } else if (signed === 0n) {
+          errors.push(
+            error(
+              rowNumber,
+              'amount',
+              'BANK_STATEMENT_AMOUNT_SIDE_INVALID',
+              'Enter a non-zero signed amount: positive for money in, negative for money out.',
+            ),
+          );
+        } else if (signed > 0n) {
+          debit = signed;
+          credit = 0n;
+        } else {
+          debit = 0n;
+          credit = -signed;
+        }
+      }
+    } else {
+      const rawDebit = indexes.debit === null ? '' : (cells[indexes.debit]?.trim() ?? '');
+      const rawCredit = indexes.credit === null ? '' : (cells[indexes.credit]?.trim() ?? '');
+      debit = rawDebit ? parseSignedBdtToPoisha(cleanAmount(rawDebit)) : 0n;
+      credit = rawCredit ? parseSignedBdtToPoisha(cleanAmount(rawCredit)) : 0n;
+      if (debit === null) {
+        errors.push(
+          error(
+            rowNumber,
+            'debit',
+            'BANK_STATEMENT_AMOUNT_INVALID',
+            'Inflow (bank credit/deposit) must be a BDT amount with up to 2 decimals.',
+          ),
+        );
+      } else if (debit < 0n) {
+        errors.push(
+          error(
+            rowNumber,
+            'debit',
+            'BANK_STATEMENT_AMOUNT_INVALID',
+            'Inflow (bank credit/deposit) cannot be negative. Put outflows in the debit/withdrawal column.',
+          ),
+        );
+      }
+      if (credit === null) {
+        errors.push(
+          error(
+            rowNumber,
+            'credit',
+            'BANK_STATEMENT_AMOUNT_INVALID',
+            'Outflow (bank debit/withdrawal) must be a BDT amount with up to 2 decimals.',
+          ),
+        );
+      } else if (credit < 0n) {
+        errors.push(
+          error(
+            rowNumber,
+            'credit',
+            'BANK_STATEMENT_AMOUNT_INVALID',
+            'Outflow (bank debit/withdrawal) cannot be negative. Put inflows in the credit/deposit column.',
+          ),
+        );
+      }
+      const debitCheck = debit ?? 0n;
+      const creditCheck = credit ?? 0n;
+      if (debit !== null && credit !== null && debitCheck > 0n === creditCheck > 0n) {
+        errors.push(
+          error(
+            rowNumber,
+            'amount',
+            'BANK_STATEMENT_AMOUNT_SIDE_INVALID',
+            'Enter exactly one positive amount: bank credit/deposit for money in, bank debit/withdrawal for money out.',
+          ),
+        );
+      }
     }
-    if (credit === null) {
-      errors.push(
-        error(
-          rowNumber,
-          'credit',
-          'BANK_STATEMENT_AMOUNT_INVALID',
-          'Credit/withdrawal must be a BDT amount with up to 2 decimals.',
-        ),
-      );
-    } else if (credit < 0n) {
-      errors.push(
-        error(
-          rowNumber,
-          'credit',
-          'BANK_STATEMENT_AMOUNT_INVALID',
-          'Credit/withdrawal cannot be negative. Put inflows in the debit column.',
-        ),
-      );
-    }
+
     const debitValue = debit ?? 0n;
     const creditValue = credit ?? 0n;
-    if (debit !== null && credit !== null && debitValue > 0n === creditValue > 0n) {
-      errors.push(
-        error(
-          rowNumber,
-          'amount',
-          'BANK_STATEMENT_AMOUNT_SIDE_INVALID',
-          'Enter exactly one positive amount: debit/deposit for money in, credit/withdrawal for money out.',
-        ),
-      );
-    }
 
     const rawBalance = indexes.balance === null ? '' : (cells[indexes.balance]?.trim() ?? '');
     const balance = rawBalance ? parseSignedBdtToPoisha(cleanAmount(rawBalance)) : null;
@@ -604,7 +928,10 @@ export async function previewBankStatement(
   const summary = summariseRows(result.rows);
   return {
     headers: result.headers,
-    detectedMapping: detectStatementMapping(result.headers),
+    detectedMapping: detectStatementMapping(
+      result.headers,
+      input.mapping?.perspective === 'ACCOUNTING' ? 'ACCOUNTING' : 'BANK',
+    ),
     mapping,
     rows: result.rows.slice(0, PREVIEW_ROW_LIMIT).map((row) => ({
       rowNumber: row.rowNumber,

@@ -1888,10 +1888,11 @@ const CUSTOMER_ADVANCE_SELECT = `
     JOIN accounts acc ON acc.company_id = ca.company_id AND acc.id = ca.advance_account_id
 `;
 
-async function resolveCustomerAdvanceLiabilityAccount(
+export async function resolveCustomerAdvanceLiabilityAccount(
   client: Queryable,
   companyId: string,
   advanceAccountId?: string | null,
+  actorUserId?: string | null,
 ): Promise<{ id: string; code: string; name_en: string }> {
   if (advanceAccountId) {
     const res = await client.query<{
@@ -1899,36 +1900,79 @@ async function resolveCustomerAdvanceLiabilityAccount(
       code: string;
       name_en: string;
       account_type: string;
+      control_subledger: string;
       is_active: boolean;
-    }>(`SELECT id, code, name_en, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2`, [
-      companyId,
-      advanceAccountId,
-    ]);
+    }>(
+      `SELECT id, code, name_en, account_type, control_subledger, is_active
+         FROM accounts
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, advanceAccountId],
+    );
     const acc = res.rows[0];
-    if (!acc || !acc.is_active || acc.account_type !== 'LIABILITY') {
+    if (
+      !acc ||
+      !acc.is_active ||
+      acc.account_type !== 'LIABILITY' ||
+      acc.control_subledger !== 'NONE' ||
+      acc.code === '2150' ||
+      acc.code === '2120' ||
+      acc.code === '2000'
+    ) {
       throw new AppError(
         400,
         'ADVANCE_ACCOUNT_INVALID',
-        'Choose an active LIABILITY customer advance / unearned revenue account.',
+        'Choose an active LIABILITY customer advance / unearned revenue account (2152 — never 2150 Reverse-Charge VAT Payable).',
       );
     }
-    return acc;
+    return { id: acc.id, code: acc.code, name_en: acc.name_en };
   }
-  const preferredCodes = ['2152', '2150'];
+
   const byCode = await client.query<{ id: string; code: string; name_en: string }>(
     `SELECT id, code, name_en FROM accounts
-      WHERE company_id = $1 AND is_active = true AND account_type = 'LIABILITY' AND control_subledger = 'NONE'
-        AND (code = ANY($2::text[]) OR name_en ILIKE '%Customer Advance%' OR name_en ILIKE '%Unearned%')
-        AND code NOT IN ('2000', '2120')
-      ORDER BY array_position($2::text[], code) ASC NULLS LAST, code ASC
+      WHERE company_id = $1
+        AND is_active = true
+        AND account_type = 'LIABILITY'
+        AND control_subledger = 'NONE'
+        AND (code = '2152' OR name_en ILIKE '%Customer Advance%' OR name_en ILIKE '%Unearned%')
+        AND code NOT IN ('2000', '2120', '2150')
+      ORDER BY CASE WHEN code = '2152' THEN 0 ELSE 1 END, code ASC
       LIMIT 1`,
-    [companyId, preferredCodes],
+    [companyId],
   );
   if (byCode.rows[0]) return byCode.rows[0];
+
+  const parentRes = await client.query<{ id: string }>(
+    `SELECT id FROM accounts WHERE company_id = $1 AND code = '2000' LIMIT 1`,
+    [companyId],
+  );
+  const parentId = parentRes.rows[0]?.id ?? null;
+  const inserted = await client.query<{ id: string; code: string; name_en: string }>(
+    `INSERT INTO accounts (
+       company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
+       parent_id, control_subledger, currency, tax_mapping_json, is_active, created_by, updated_by
+     ) VALUES ($1, '2152', 'Customer Advances & Unearned Deposits', 'গ্রাহক অগ্রিম ও অনার্জিত আমানত', 'LIABILITY', 'CURRENT_LIABILITY', 'NA_BALANCE_SHEET', $2, 'NONE', 'BDT', '{}'::jsonb, true, $3, $3)
+     ON CONFLICT (company_id, code) DO NOTHING
+     RETURNING id, code, name_en`,
+    [companyId, parentId, actorUserId ?? null],
+  );
+  if (inserted.rows[0]) return inserted.rows[0];
+
+  const reselect = await client.query<{ id: string; code: string; name_en: string }>(
+    `SELECT id, code, name_en FROM accounts
+      WHERE company_id = $1
+        AND code = '2152'
+        AND is_active = true
+        AND account_type = 'LIABILITY'
+        AND control_subledger = 'NONE'
+      LIMIT 1`,
+    [companyId],
+  );
+  if (reselect.rows[0]) return reselect.rows[0];
+
   throw new AppError(
     409,
     'ADVANCE_ACCOUNT_MISSING',
-    'Configure an active customer advance liability account (2152 or 2150) before recording customer advances.',
+    'Configure an active customer advance liability account (2152 — never 2150 Reverse-Charge VAT Payable) before recording customer advances.',
   );
 }
 
@@ -2008,7 +2052,12 @@ export async function createCustomerAdvance(
     }
 
     const bank = await loadBankAccount(client, input.companyId, advance.bankAccountId);
-    const advanceAcc = await resolveCustomerAdvanceLiabilityAccount(client, input.companyId, advance.advanceAccountId);
+    const advanceAcc = await resolveCustomerAdvanceLiabilityAccount(
+      client,
+      input.companyId,
+      advance.advanceAccountId,
+      input.actorUserId,
+    );
 
     const period = await resolvePeriodForNumbering(client, input.companyId, advance.advanceDate);
     const advanceNumber = await allocateSalesNumber(

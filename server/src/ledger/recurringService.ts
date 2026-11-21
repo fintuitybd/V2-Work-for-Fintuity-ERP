@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { resolveCompanyAccess } from '../auth/access.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -383,12 +384,12 @@ export async function executeRecurringTemplate(
   installmentBdt: string;
 }> {
   return withTransaction(pool, async (client) => {
-    const existing = await client.query<RecurringTemplateRow>(
+    const existing = await client.query<RecurringTemplateRow & { created_by: string }>(
       `SELECT id, company_id, branch_id, template_code, name_en, name_bn, schedule_kind, frequency,
               start_date, end_date, next_run_date, total_occurrences, completed_occurrences,
               auto_reverse_next_period, total_amount_poisha::text AS total_amount_poisha,
               installment_amount_poisha::text AS installment_amount_poisha, lines_json, status,
-              last_journal_id, last_reversal_journal_id, created_at
+              last_journal_id, last_reversal_journal_id, created_by, created_at
          FROM recurring_journal_templates
         WHERE company_id = $1 AND id = $2
         FOR UPDATE`,
@@ -484,6 +485,33 @@ export async function executeRecurringTemplate(
         memo: `${line.memo ?? row.name_en} (${nextOccurrence}/${row.total_occurrences})`,
       };
     });
+
+    const thresholdResult = await client.query<{ value_json: Record<string, unknown> | null }>(
+      `SELECT value_json FROM company_settings WHERE company_id = $1 AND key = 'approval_thresholds'`,
+      [input.companyId],
+    );
+    const rawThreshold = thresholdResult.rows[0]?.value_json?.highValuePoisha;
+    const approvalThreshold =
+      typeof rawThreshold === 'string' && /^[0-9]+$/.test(rawThreshold) ? BigInt(rawThreshold) : 0n;
+    if (approvalThreshold > 0n && installmentPoisha >= approvalThreshold) {
+      if (row.created_by === input.actorUserId) {
+        throw new AppError(
+          403,
+          'RECURRING_SELF_APPROVAL',
+          `This recurring installment (${installmentBdt} BDT) is at or above the configured approval threshold of ${formatPoishaAsBdt(approvalThreshold)} BDT. The template creator cannot execute it; a different approver with APPROVE_HIGH_VALUE must execute it.`,
+          { thresholdPoisha: approvalThreshold.toString(), installmentPoisha: installmentPoisha.toString() },
+        );
+      }
+      const actorAccess = await resolveCompanyAccess(client, input.actorUserId, input.companyId);
+      if (!actorAccess || !actorAccess.permissions.includes('APPROVE_HIGH_VALUE')) {
+        throw new AppError(
+          403,
+          'RECURRING_APPROVAL_REQUIRED',
+          `This recurring installment (${installmentBdt} BDT) is at or above the configured approval threshold of ${formatPoishaAsBdt(approvalThreshold)} BDT and requires APPROVE_HIGH_VALUE permission from a different approver.`,
+          { thresholdPoisha: approvalThreshold.toString(), installmentPoisha: installmentPoisha.toString() },
+        );
+      }
+    }
 
     const occurrenceIdempotencyKey = `REC:${row.id}:${nextOccurrence}`;
     const journal = await postSystemJournalWithinTransaction(client, {

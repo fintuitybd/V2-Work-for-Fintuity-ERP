@@ -207,6 +207,130 @@ function isChallanLate(taxPeriod: string, depositDate: string): boolean {
   return depositDate > dueDateStr;
 }
 
+/**
+ * Computes proportional gross bill amount for a partial or full withholding payment line
+ * based on the settled base share relative to the bill subtotal.
+ */
+export function computeProportionalGrossPoisha(
+  billGrossPoisha: bigint | null,
+  billSubtotalPoisha: bigint | null,
+  basePoisha: bigint,
+  tdsPoisha: bigint,
+): bigint {
+  if (billGrossPoisha !== null && billSubtotalPoisha !== null && billSubtotalPoisha > 0n) {
+    return (billGrossPoisha * basePoisha + billSubtotalPoisha / 2n) / billSubtotalPoisha;
+  }
+  return basePoisha + tdsPoisha;
+}
+
+export interface SalaryChallanBalance {
+  challanId: string;
+  challanNumber: string;
+  depositDateStr: string;
+  bankName: string | null;
+  remainingPoisha: bigint;
+}
+
+export interface AllocatedSalaryTdsSlice {
+  grossAmountPoisha: bigint;
+  paidAmountPoisha: bigint;
+  tdsAmountPoisha: bigint;
+  challanId: string | null;
+  challanNumber: string | null;
+  challanDateStr: string | null;
+  bankName: string | null;
+  anomalies: WithholdingAnomaly[];
+  depositedPoisha: bigint;
+}
+
+/**
+ * Allocates one employee's payroll TDS sequentially across available salary challans,
+ * splitting across multiple challans when a single challan's remaining balance is smaller
+ * than the employee's TDS and emitting an UNDEPOSITED_TDS slice for any uncovered balance.
+ */
+export function allocateSalaryTdsAcrossChallans(input: {
+  grossPoisha: bigint;
+  paidPoisha: bigint;
+  tdsPoisha: bigint;
+  taxPeriod: string;
+  baseAnomalies: readonly WithholdingAnomaly[];
+  salaryChallans: SalaryChallanBalance[];
+}): AllocatedSalaryTdsSlice[] {
+  const rawSlices: Array<{
+    tdsPoisha: bigint;
+    challan: SalaryChallanBalance | null;
+  }> = [];
+
+  let uncoveredTds = input.tdsPoisha;
+  for (const challan of input.salaryChallans) {
+    if (uncoveredTds <= 0n) break;
+    if (challan.remainingPoisha <= 0n) continue;
+    const take = challan.remainingPoisha >= uncoveredTds ? uncoveredTds : challan.remainingPoisha;
+    challan.remainingPoisha -= take;
+    uncoveredTds -= take;
+    rawSlices.push({ tdsPoisha: take, challan });
+  }
+
+  if (uncoveredTds > 0n || rawSlices.length === 0) {
+    rawSlices.push({ tdsPoisha: uncoveredTds, challan: null });
+  }
+
+  let remainingGross = input.grossPoisha;
+  let remainingPaid = input.paidPoisha;
+  const results: AllocatedSalaryTdsSlice[] = [];
+
+  for (let idx = 0; idx < rawSlices.length; idx += 1) {
+    const slice = rawSlices[idx]!;
+    const isLast = idx === rawSlices.length - 1;
+    let sliceGross: bigint;
+    let slicePaid: bigint;
+    if (isLast || input.tdsPoisha <= 0n) {
+      sliceGross = remainingGross;
+      slicePaid = remainingPaid;
+    } else {
+      sliceGross = (input.grossPoisha * slice.tdsPoisha + input.tdsPoisha / 2n) / input.tdsPoisha;
+      if (sliceGross > remainingGross) sliceGross = remainingGross;
+      slicePaid = (input.paidPoisha * slice.tdsPoisha + input.tdsPoisha / 2n) / input.tdsPoisha;
+      if (slicePaid > remainingPaid) slicePaid = remainingPaid;
+    }
+    remainingGross -= sliceGross;
+    remainingPaid -= slicePaid;
+
+    const anomalies: WithholdingAnomaly[] = [...input.baseAnomalies];
+    if (slice.challan) {
+      if (isChallanLate(input.taxPeriod, slice.challan.depositDateStr)) {
+        anomalies.push('LATE_CHALLAN_DEPOSIT');
+      }
+      results.push({
+        grossAmountPoisha: sliceGross,
+        paidAmountPoisha: slicePaid,
+        tdsAmountPoisha: slice.tdsPoisha,
+        challanId: slice.challan.challanId,
+        challanNumber: slice.challan.challanNumber,
+        challanDateStr: slice.challan.depositDateStr,
+        bankName: slice.challan.bankName,
+        anomalies,
+        depositedPoisha: slice.tdsPoisha,
+      });
+    } else {
+      anomalies.push('UNDEPOSITED_TDS');
+      results.push({
+        grossAmountPoisha: sliceGross,
+        paidAmountPoisha: slicePaid,
+        tdsAmountPoisha: slice.tdsPoisha,
+        challanId: null,
+        challanNumber: null,
+        challanDateStr: null,
+        bankName: null,
+        anomalies,
+        depositedPoisha: 0n,
+      });
+    }
+  }
+
+  return results;
+}
+
 export async function generateSection177Return(
   database: Queryable,
   companyId: string,
@@ -264,6 +388,7 @@ export async function generateSection177Return(
       challan_id: string | null;
       deposited_at: Date | null;
       created_at: Date;
+      effective_payment_date: Date;
       party_id: string;
       party_name: string;
       party_tin: string | null;
@@ -274,23 +399,27 @@ export async function generateSection177Return(
       challan_number: string | null;
       deposit_date: Date | null;
       bank_name: string | null;
+      bill_subtotal_poisha: string | null;
       bill_gross_poisha: string | null;
     }>(
       `SELECT l.id, l.base_poisha::text AS base_poisha, l.rate_bps, l.amount_poisha::text AS amount_poisha,
               l.status, l.tax_period, l.economic_code, l.challan_id, l.deposited_at, l.created_at,
+              COALESCE(pay.payment_date, d.doc_date, l.created_at::date) AS effective_payment_date,
               l.party_id, p.name_en AS party_name, p.tin AS party_tin, p.bin AS party_bin,
               d.tds_nature, d.supplier_tin_missing, d.id AS bill_id,
               c.challan_number, c.deposit_date,
               b.name AS bank_name,
+              d.subtotal_poisha::text AS bill_subtotal_poisha,
               d.gross_poisha::text AS bill_gross_poisha
          FROM purchase_withholding_liabilities l
          JOIN parties p ON p.company_id = l.company_id AND p.id = l.party_id
          LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
+         LEFT JOIN purchase_payments pay ON pay.company_id = l.company_id AND pay.id = l.payment_id
          LEFT JOIN treasury_challans c ON c.company_id = l.company_id AND c.id = l.challan_id
          LEFT JOIN bank_accounts b ON b.company_id = c.company_id AND b.id = c.bank_account_id
         WHERE l.company_id = $1 AND l.tax_type = 'TDS' AND l.tax_period = $2
           AND l.status <> 'REVERSED'
-        ORDER BY l.created_at ASC`,
+        ORDER BY COALESCE(pay.payment_date, d.doc_date, l.created_at::date) ASC, l.created_at ASC`,
       [companyId, input.taxPeriod],
     );
 
@@ -326,7 +455,12 @@ export async function generateSection177Return(
       const classification = classifySchedule(row.tds_nature ?? 'SUPPLY_OF_GOODS');
       const basePoisha = BigInt(row.base_poisha);
       const tdsPoisha = BigInt(row.amount_poisha);
-      const grossPoisha = row.bill_gross_poisha ? BigInt(row.bill_gross_poisha) : basePoisha + tdsPoisha;
+      const grossPoisha = computeProportionalGrossPoisha(
+        row.bill_gross_poisha !== null ? BigInt(row.bill_gross_poisha) : null,
+        row.bill_subtotal_poisha !== null ? BigInt(row.bill_subtotal_poisha) : null,
+        basePoisha,
+        tdsPoisha,
+      );
 
       const anomalies: WithholdingAnomaly[] = [];
       const tinValid = Boolean(row.party_tin && /^\d{12}$/.test(row.party_tin.trim()));
@@ -361,7 +495,7 @@ export async function generateSection177Return(
               ? 'SCHED_C_RENT'
               : 'SCHED_D_PROF';
 
-      const paymentDateStr = formatDatabaseDate(row.created_at);
+      const paymentDateStr = formatDatabaseDate(row.effective_payment_date);
       const challanDateStr = row.deposit_date ? formatDatabaseDate(row.deposit_date) : null;
 
       linesToInsert.push({
@@ -420,7 +554,18 @@ export async function generateSection177Return(
         amount_poisha: string;
       }>(
         `SELECT c.id AS challan_id, c.challan_number, c.deposit_date, b.name AS bank_name,
-                SUM(ci.amount_poisha)::text AS amount_poisha
+                GREATEST(
+                  0,
+                  SUM(ci.amount_poisha) - COALESCE((
+                    SELECT SUM(wrl.tds_amount_poisha)
+                      FROM withholding_return_lines wrl
+                      JOIN withholding_tax_returns wr ON wr.company_id = wrl.company_id AND wr.id = wrl.return_id
+                     WHERE wrl.company_id = c.company_id
+                       AND wrl.challan_id = c.id
+                       AND wrl.schedule_code = 'SCHED_A_SALARY'
+                       AND NOT (wr.period_start = $2::date AND wr.period_end = $3::date AND wr.return_type = 'MONTHLY_177')
+                  ), 0)
+                )::text AS amount_poisha
            FROM treasury_challan_items ci
            JOIN treasury_challans c ON c.company_id = ci.company_id AND c.id = ci.challan_id
            LEFT JOIN bank_accounts b ON b.company_id = c.company_id AND b.id = c.bank_account_id
@@ -435,43 +580,35 @@ export async function generateSection177Return(
       ),
     ]);
 
-    const salaryChallans = salaryChallansQuery.rows.map((row) => ({
-      challanId: row.challan_id,
-      challanNumber: row.challan_number,
-      depositDateStr: formatDatabaseDate(row.deposit_date),
-      bankName: row.bank_name,
-      remainingPoisha: BigInt(row.amount_poisha),
-    }));
+    const salaryChallans: SalaryChallanBalance[] = salaryChallansQuery.rows
+      .map((row) => ({
+        challanId: row.challan_id,
+        challanNumber: row.challan_number,
+        depositDateStr: formatDatabaseDate(row.deposit_date),
+        bankName: row.bank_name,
+        remainingPoisha: BigInt(row.amount_poisha),
+      }))
+      .filter((c) => c.remainingPoisha > 0n);
 
     for (const pRow of payrollQuery.rows) {
       const grossPoisha = BigInt(pRow.gross_pay_poisha);
       const paidPoisha = BigInt(pRow.net_pay_poisha);
       const tdsPoisha = BigInt(pRow.tds_poisha);
 
-      const anomalies: WithholdingAnomaly[] = [];
+      const baseAnomalies: WithholdingAnomaly[] = [];
       const tinValid = Boolean(pRow.etin && /^\d{12}$/.test(pRow.etin.trim()));
       if (!tinValid) {
-        anomalies.push('MISSING_ETIN');
+        baseAnomalies.push('MISSING_ETIN');
       }
 
-      const matchedChallan = salaryChallans.find((c) => c.remainingPoisha >= tdsPoisha);
-      let challanId: string | null = null;
-      let challanNumber: string | null = null;
-      let challanDateStr: string | null = null;
-      let bankName: string | null = null;
-      if (matchedChallan) {
-        matchedChallan.remainingPoisha -= tdsPoisha;
-        challanId = matchedChallan.challanId;
-        challanNumber = matchedChallan.challanNumber;
-        challanDateStr = matchedChallan.depositDateStr;
-        bankName = matchedChallan.bankName;
-        totalDeposited += tdsPoisha;
-        if (isChallanLate(input.taxPeriod, challanDateStr)) {
-          anomalies.push('LATE_CHALLAN_DEPOSIT');
-        }
-      } else {
-        anomalies.push('UNDEPOSITED_TDS');
-      }
+      const slices = allocateSalaryTdsAcrossChallans({
+        grossPoisha,
+        paidPoisha,
+        tdsPoisha,
+        taxPeriod: input.taxPeriod,
+        baseAnomalies,
+        salaryChallans,
+      });
 
       totalGross += grossPoisha;
       totalDeducted += tdsPoisha;
@@ -479,28 +616,31 @@ export async function generateSection177Return(
       const rateBps = grossPoisha > 0n ? Number((tdsPoisha * 10000n) / grossPoisha) : 0;
       const paymentDateStr = formatDatabaseDate(pRow.batch_date);
 
-      linesToInsert.push({
-        id: randomUUID(),
-        scheduleCode: 'SCHED_A_SALARY',
-        partyId: null,
-        sourceDocumentId: pRow.run_id,
-        deducteeName: pRow.name_en,
-        deducteeTin: pRow.etin,
-        deducteeBin: null,
-        penaltyApplied: false,
-        sectionCode: 'SEC_86',
-        economicCode: '1/1141/0010/0112',
-        grossAmountPoisha: grossPoisha.toString(),
-        paidAmountPoisha: paidPoisha.toString(),
-        rateBps,
-        tdsAmountPoisha: tdsPoisha.toString(),
-        paymentDateStr,
-        challanId,
-        challanNumber,
-        challanDateStr,
-        bankName,
-        anomalies,
-      });
+      for (const slice of slices) {
+        totalDeposited += slice.depositedPoisha;
+        linesToInsert.push({
+          id: randomUUID(),
+          scheduleCode: 'SCHED_A_SALARY',
+          partyId: null,
+          sourceDocumentId: pRow.run_id,
+          deducteeName: pRow.name_en,
+          deducteeTin: pRow.etin,
+          deducteeBin: null,
+          penaltyApplied: false,
+          sectionCode: 'SEC_86',
+          economicCode: '1/1141/0010/0112',
+          grossAmountPoisha: slice.grossAmountPoisha.toString(),
+          paidAmountPoisha: slice.paidAmountPoisha.toString(),
+          rateBps,
+          tdsAmountPoisha: slice.tdsAmountPoisha.toString(),
+          paymentDateStr,
+          challanId: slice.challanId,
+          challanNumber: slice.challanNumber,
+          challanDateStr: slice.challanDateStr,
+          bankName: slice.bankName,
+          anomalies: slice.anomalies,
+        });
+      }
     }
 
     // Insert parent return FIRST to satisfy foreign key constraint
@@ -1157,7 +1297,7 @@ export async function getStatementDrillDown(
           AND j.posting_date >= $3::date
           AND j.posting_date <= $4::date
           AND j.status IN ('POSTED', 'REVERSED')
-        ORDER BY j.posting_date ASC, j.journal_number ASC, jl.line_no ASC
+        ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC, jl.line_no ASC
         LIMIT 1000`,
       [companyId, targetAccountIds, fromDate, toDate],
     ),

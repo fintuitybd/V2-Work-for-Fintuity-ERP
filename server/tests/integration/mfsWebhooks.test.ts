@@ -32,18 +32,33 @@ const COMPANY_PROFILE = {
   reportingFramework: 'IFRS_FOR_SMES_BFRS',
 };
 
+const TEST_WEBHOOK_SECRETS = {
+  BKASH_WEBHOOK_SECRET: 'test-bkash-webhook-secret',
+  NAGAD_WEBHOOK_SECRET: 'test-nagad-webhook-secret',
+  SSLCOMMERZ_WEBHOOK_SECRET: 'test-sslcommerz-webhook-secret',
+  AAMARPAY_WEBHOOK_SECRET: 'test-aamarpay-webhook-secret',
+} as const;
+
 const ACCOUNTS = [
   {
     key: 'mfsWallet',
-    code: '1120',
-    nameEn: 'Cash at MFS - bKash/Nagad Merchant Wallet',
+    code: '1112',
+    nameEn: 'bKash Merchant MFS Account',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'BANK_MFS',
+  },
+  {
+    key: 'nagadWallet',
+    code: '1113',
+    nameEn: 'Nagad Merchant MFS Account',
     accountType: 'ASSET',
     subCategory: 'CURRENT_ASSET',
     controlSubledger: 'BANK_MFS',
   },
   {
     key: 'ar',
-    code: '1210',
+    code: '1120',
     nameEn: 'Trade Accounts Receivable',
     accountType: 'ASSET',
     subCategory: 'CURRENT_ASSET',
@@ -90,8 +105,15 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
   let database: TestDatabase;
   let app: AppInstance;
   let fixture: Fixture;
+  const previousSecrets: Partial<Record<keyof typeof TEST_WEBHOOK_SECRETS, string | undefined>> = {};
 
   beforeAll(async () => {
+    for (const [key, value] of Object.entries(TEST_WEBHOOK_SECRETS) as Array<
+      [keyof typeof TEST_WEBHOOK_SECRETS, string]
+    >) {
+      previousSecrets[key] = process.env[key];
+      process.env[key] = value;
+    }
     database = await createTestDatabase();
     await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     const config = testConfig(database.url, { AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000' });
@@ -102,6 +124,14 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
   afterAll(async () => {
     await app?.close();
     await database?.cleanup();
+    for (const key of Object.keys(TEST_WEBHOOK_SECRETS) as Array<keyof typeof TEST_WEBHOOK_SECRETS>) {
+      const prev = previousSecrets[key];
+      if (prev === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = prev;
+      }
+    }
   });
 
   function signPayload(payload: string | object, secret: string): string {
@@ -382,8 +412,8 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     expect(journalRes.rows).toHaveLength(3);
     const lines = journalRes.rows;
 
-    // Line 1: DR 1120 (MFS Wallet) 985,000 poisha
-    expect(lines[0]!.account_code).toBe('1120');
+    // Line 1: DR 1112 (bKash MFS Wallet) 985,000 poisha
+    expect(lines[0]!.account_code).toBe('1112');
     expect(lines[0]!.debit_poisha).toBe('985000');
     expect(lines[0]!.credit_poisha).toBe('0');
 
@@ -392,8 +422,8 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     expect(lines[1]!.debit_poisha).toBe('15000');
     expect(lines[1]!.credit_poisha).toBe('0');
 
-    // Line 3: CR 1210 (Accounts Receivable) 1,000,000 poisha
-    expect(lines[2]!.account_code).toBe('1210');
+    // Line 3: CR 1120 (Trade Accounts Receivable) 1,000,000 poisha
+    expect(lines[2]!.account_code).toBe('1120');
     expect(lines[2]!.debit_poisha).toBe('0');
     expect(lines[2]!.credit_poisha).toBe('1000000');
 
@@ -517,11 +547,16 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
         },
       ],
     };
+    const secret = getWebhookSecret('SSLCOMMERZ');
+    const signature = signPayload(batchPayload, secret);
 
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/companies/${fixture.companyId}/banking/mfs/settlements/reconcile`,
-      headers: authHeaders(fixture.accountantCookies),
+      headers: {
+        ...authHeaders(fixture.accountantCookies),
+        'x-sslcommerz-signature': signature,
+      },
       payload: batchPayload,
     });
 
@@ -539,11 +574,39 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     const replayRes = await app.inject({
       method: 'POST',
       url: `/api/v1/companies/${fixture.companyId}/banking/mfs/settlements/reconcile`,
-      headers: authHeaders(fixture.accountantCookies),
+      headers: {
+        ...authHeaders(fixture.accountantCookies),
+        'x-sslcommerz-signature': signature,
+      },
       payload: batchPayload,
     });
     expect(replayRes.statusCode).toBe(200);
     expect(replayRes.json().result.replayedCount).toBe(2);
+  });
+
+  it('rejects an unsigned PGW batch settlement with 401 INVALID_WEBHOOK_SIGNATURE', async () => {
+    const unsignedBatchPayload = {
+      provider: 'SSLCOMMERZ' as const,
+      batchReference: `BATCH-UNSIGNED-${randomUUID().slice(0, 6)}`,
+      settlementDate: '2026-11-03',
+      transactions: [
+        {
+          externalTrxId: `SSL-UNSIGNED-${randomUUID().slice(0, 6)}`,
+          amount: '1000.00',
+          mdrFeeBps: 250,
+        },
+      ],
+    };
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/banking/mfs/settlements/reconcile`,
+      headers: authHeaders(fixture.accountantCookies),
+      payload: unsignedBatchPayload,
+    });
+
+    expect(res.statusCode, res.body).toBe(401);
+    expect(res.json().code).toBe('INVALID_WEBHOOK_SIGNATURE');
   });
 
   it('lists recorded MFS and PGW webhook events via GET endpoint', async () => {

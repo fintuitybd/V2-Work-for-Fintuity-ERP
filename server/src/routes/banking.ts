@@ -118,6 +118,10 @@ const mappingSchema = z.object({
   reference: z.string().trim().max(120).optional().nullable(),
   debit: z.string().trim().max(120).optional(),
   credit: z.string().trim().max(120).optional(),
+  amount: z.string().trim().max(120).optional().nullable(),
+  inflow: z.string().trim().max(120).optional().nullable(),
+  outflow: z.string().trim().max(120).optional().nullable(),
+  perspective: z.enum(['BANK', 'ACCOUNTING']).optional(),
   balance: z.string().trim().max(120).optional().nullable(),
 });
 
@@ -283,13 +287,21 @@ function context(request: Parameters<typeof getAuth>[0]) {
   };
 }
 
+const MAX_IDEMPOTENCY_CACHE_ENTRIES = 2_000;
 const bankingRouteIdempotencyCache = new Map<string, unknown>();
+const bankingRouteIdempotencyInFlight = new Map<string, Promise<unknown>>();
 
-async function withOptionalIdempotency<T extends Record<string, unknown>>(
+/**
+ * Deduplicate concurrent and repeated route executions when an optional `Idempotency-Key` header
+ * is supplied. Callers backed by DB idempotency columns (`journals.idempotency_key`,
+ * `mfs_webhook_events`, `sales_receipts.idempotency_key`, `purchase_payments.idempotency_key`) also
+ * receive `idempotencyKey` so replay safety survives process restarts.
+ */
+export async function withOptionalIdempotency<T extends Record<string, unknown>>(
   scopeKey: string,
   header: string | string[] | undefined,
   fn: (idempotencyKey: string | null) => Promise<T>,
-): Promise<{ result: T; replayed: boolean }> {
+): Promise<{ result: T & { replayed?: boolean }; replayed: boolean }> {
   const idempotencyKey = readIdempotencyKey(header);
   if (!idempotencyKey) {
     const result = await fn(null);
@@ -298,10 +310,34 @@ async function withOptionalIdempotency<T extends Record<string, unknown>>(
   const cacheKey = `${scopeKey}:${idempotencyKey}`;
   if (bankingRouteIdempotencyCache.has(cacheKey)) {
     const cached = bankingRouteIdempotencyCache.get(cacheKey) as T;
+    bankingRouteIdempotencyCache.delete(cacheKey);
+    bankingRouteIdempotencyCache.set(cacheKey, cached);
     return { result: { ...cached, replayed: true }, replayed: true };
   }
-  const result = await fn(idempotencyKey);
-  bankingRouteIdempotencyCache.set(cacheKey, result);
+  const inFlight = bankingRouteIdempotencyInFlight.get(cacheKey);
+  if (inFlight) {
+    const shared = (await inFlight) as T;
+    return { result: { ...shared, replayed: true }, replayed: true };
+  }
+
+  const execution = (async () => {
+    try {
+      const result = await fn(idempotencyKey);
+      if (bankingRouteIdempotencyCache.size >= MAX_IDEMPOTENCY_CACHE_ENTRIES) {
+        const oldestKey = bankingRouteIdempotencyCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          bankingRouteIdempotencyCache.delete(oldestKey);
+        }
+      }
+      bankingRouteIdempotencyCache.set(cacheKey, result);
+      return result;
+    } finally {
+      bankingRouteIdempotencyInFlight.delete(cacheKey);
+    }
+  })();
+
+  bankingRouteIdempotencyInFlight.set(cacheKey, execution);
+  const result = await execution;
   return { result, replayed: Boolean((result as { replayed?: boolean }).replayed) };
 }
 
@@ -957,6 +993,10 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
       (request.headers['x-aamarpay-signature'] as string) ||
       (request.headers['x-signature'] as string) ||
       (typeof request.headers.signature === 'string' ? request.headers.signature : undefined);
+    const rawPayload =
+      typeof (request as { rawBody?: string }).rawBody === 'string'
+        ? (request as { rawBody?: string }).rawBody
+        : undefined;
     const { result, replayed } = await withOptionalIdempotency(
       `pgw-batch:${params.companyId}:${body.provider}:${body.batchReference}`,
       request.headers['idempotency-key'],
@@ -968,6 +1008,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
           settlementDate: body.settlementDate,
           transactions: body.transactions,
           ...(body.signature || headerSignature ? { signature: body.signature ?? headerSignature } : {}),
+          ...(rawPayload ? { rawPayload } : {}),
           idempotencyKey,
           audit: ctx.audit,
         });
@@ -1027,6 +1068,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
           bankAccountId: z.string().uuid(),
           clearingAccountId: z.string().uuid().optional().nullable(),
           partyId: z.string().uuid(),
+          targetDocumentId: z.string().uuid().optional().nullable(),
           amount: z.string().trim().min(1).max(30),
           drawerBankName: z.string().trim().min(1).max(200),
           drawerBranchName: z.string().trim().max(200).optional().nullable(),
@@ -1037,11 +1079,12 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
       const { result, replayed } = await withOptionalIdempotency(
         `pdc-register:${companyId}`,
         request.headers['idempotency-key'],
-        async () =>
+        async (idempotencyKey) =>
           registerPdcCheque(app.db, {
             ...ctx.audit,
             companyId,
             ...body,
+            idempotencyKey,
           }),
       );
       reply.code(replayed ? 200 : 201);
@@ -1089,19 +1132,22 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         z.object({
           clearingDate: z.string().min(10).max(10),
           bacpsBatchNo: z.string().trim().max(100).optional().nullable(),
+          targetDocumentId: z.string().uuid().optional().nullable(),
         }),
         request.body,
       );
       const { result, replayed } = await withOptionalIdempotency(
         `pdc-clear:${params.companyId}:${params.chequeId}`,
         request.headers['idempotency-key'],
-        async () =>
+        async (idempotencyKey) =>
           clearPdcCheque(app.db, {
             ...ctx.audit,
             companyId: params.companyId,
             chequeId: params.chequeId,
             clearingDate: body.clearingDate,
             bacpsBatchNo: body.bacpsBatchNo ?? null,
+            targetDocumentId: body.targetDocumentId ?? null,
+            idempotencyKey,
           }),
       );
       if (replayed) reply.code(200);

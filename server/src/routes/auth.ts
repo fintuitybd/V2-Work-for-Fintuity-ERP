@@ -128,9 +128,10 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
   });
 
   app.post('/auth/sandbox-login', { config: { auth: { mode: 'public' } } }, async (request, reply) => {
+    const processNodeEnv = (process.env.NODE_ENV ?? '').trim().toLowerCase();
     if (
       config.nodeEnv === 'production' ||
-      process.env.NODE_ENV === 'production' ||
+      processNodeEnv === 'production' ||
       process.env.ALLOW_SANDBOX_LOGIN !== 'true'
     ) {
       throw new AppError(403, 'SANDBOX_LOGIN_DISABLED', 'Sandbox login is disabled in this environment.');

@@ -2250,7 +2250,7 @@ export async function verifyCompanyJournalHashChain(
       WHERE j.company_id = $1
         AND j.status IN ('POSTED', 'REVERSED')
       GROUP BY j.id
-      ORDER BY j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC`,
+      ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC`,
     [companyId],
   );
 

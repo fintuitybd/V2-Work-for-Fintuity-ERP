@@ -6,7 +6,7 @@
 // reversal journals instead of deleting history.
 //
 // Zero-dependency SpreadsheetML & CSV engine replacing SheetJS (xlsx).
-import { bdtToPoisha, formatPoisha, poishaToBdtNumber, safeParseBigInt } from '../money';
+import { formatPoisha, poishaToBdtNumber, safeParseBdtToPoisha } from '../money';
 import type {
   Account,
   AccountingPeriod,
@@ -119,11 +119,11 @@ function asString(row: ImportSheetRow, key: string): string {
   return String(value).trim();
 }
 
+/** Parse an import spreadsheet cell (always expressed in BDT, never raw poisha) into integer poisha. */
 function asPoisha(row: ImportSheetRow, key: string): bigint {
   const value = row[key];
   if (value === undefined || value === null || value === '') return 0n;
-  if (typeof value === 'number') return bdtToPoisha(value);
-  return safeParseBigInt(value);
+  return safeParseBdtToPoisha(value);
 }
 
 function isValidIsoDate(value: string): boolean {

@@ -85,6 +85,7 @@ function salesRegisterSql(companyId: string, from: string, to: string, branchId:
         JOIN sales_document_taxes t ON t.company_id = d.company_id AND t.document_id = d.id
         JOIN sales_document_lines l ON l.company_id = t.company_id AND l.id = t.line_id
        WHERE d.company_id = $1 AND d.status = 'POSTED'
+         AND d.doc_type IN ('SALES_INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE')
          AND d.doc_date BETWEEN $2::date AND $3::date ${branchFilter}
     `,
   };
@@ -107,7 +108,8 @@ function purchaseRegisterSql(companyId: string, from: string, to: string, branch
              0::int AS sd_rate_bps,
              0::bigint AS sd_poisha,
              t.tax_category, t.rate_bps, t.base_poisha, t.amount_poisha,
-             t.claimable_poisha, t.disallowed_poisha, 1::bigint AS sign
+             t.claimable_poisha, t.disallowed_poisha,
+             (CASE WHEN d.doc_type = 'DEBIT_NOTE' THEN -1 ELSE 1 END)::bigint AS sign
         FROM purchase_documents d
         JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
         JOIN purchase_document_taxes t ON t.company_id = d.company_id AND t.document_id = d.id
@@ -208,8 +210,8 @@ async function getRegisterReport(
        COALESCE(SUM(r.sign * r.base_poisha), 0)::text AS base_poisha,
        COALESCE(SUM(r.sign * r.sd_poisha), 0)::text AS sd_poisha,
        COALESCE(SUM(r.sign * r.amount_poisha), 0)::text AS vat_poisha,
-       COALESCE(SUM(r.claimable_poisha), 0)::text AS claimable_poisha,
-       COALESCE(SUM(r.disallowed_poisha), 0)::text AS disallowed_poisha,
+       COALESCE(SUM(r.sign * r.claimable_poisha), 0)::text AS claimable_poisha,
+       COALESCE(SUM(r.sign * r.disallowed_poisha), 0)::text AS disallowed_poisha,
        COALESCE(SUM(CASE WHEN r.doc_type = 'CREDIT_NOTE' THEN r.base_poisha ELSE 0 END), 0)::text AS credit_base_poisha,
        COALESCE(SUM(CASE WHEN r.doc_type = 'CREDIT_NOTE' THEN r.amount_poisha ELSE 0 END), 0)::text AS credit_vat_poisha,
        COUNT(*)::int AS line_count
@@ -220,8 +222,8 @@ async function getRegisterReport(
     `SELECT r.tax_category, r.rate_bps, COUNT(*)::int AS line_count,
             COALESCE(SUM(r.sign * r.base_poisha), 0)::text AS base_poisha,
             COALESCE(SUM(r.sign * r.amount_poisha), 0)::text AS vat_poisha,
-            COALESCE(SUM(r.claimable_poisha), 0)::text AS claimable_poisha,
-            COALESCE(SUM(r.disallowed_poisha), 0)::text AS disallowed_poisha
+            COALESCE(SUM(r.sign * r.claimable_poisha), 0)::text AS claimable_poisha,
+            COALESCE(SUM(r.sign * r.disallowed_poisha), 0)::text AS disallowed_poisha
        FROM (${sql.base}) r
       GROUP BY r.tax_category, r.rate_bps
       ORDER BY r.tax_category, r.rate_bps`,
@@ -236,8 +238,8 @@ async function getRegisterReport(
             r.tax_category, r.rate_bps,
             (r.sign * r.base_poisha)::text AS base_poisha,
             (r.sign * r.amount_poisha)::text AS vat_poisha,
-            r.claimable_poisha::text AS claimable_poisha,
-            r.disallowed_poisha::text AS disallowed_poisha
+            (r.sign * r.claimable_poisha)::text AS claimable_poisha,
+            (r.sign * r.disallowed_poisha)::text AS disallowed_poisha
        FROM (${sql.base}) r
       ORDER BY r.doc_date ASC, r.document_no ASC, r.line_no ASC
       LIMIT $${sql.values.length + 1} OFFSET $${sql.values.length + 2}`,
@@ -501,6 +503,51 @@ function categoryRows(
   }));
 }
 
+export function computeVatReturnBalances(input: {
+  outputRegister: bigint;
+  inputRegister: bigint;
+  vdsWithheld: bigint;
+  reverseCharge: bigint;
+  abnormalWastageClawback: bigint;
+  debitNoteVatClawback: bigint;
+  customerVdsDecreasing: bigint;
+  creditVat: bigint;
+  totalTreasuryDeposited: bigint;
+}): {
+  note26And27Total: bigint;
+  increasingTotal: bigint;
+  decreasingTotal: bigint;
+  netTaxBeforeTreasury: bigint;
+  closingVatBalance: bigint;
+} {
+  const note26And27Total = input.abnormalWastageClawback + input.debitNoteVatClawback;
+  const increasingTotal = input.vdsWithheld + input.reverseCharge + note26And27Total;
+  const decreasingTotal = input.customerVdsDecreasing + input.creditVat;
+  // DEBIT_NOTE (Mushak 6.8) is already negated in purchaseRegisterSql (inputRegister) and
+  // CREDIT_NOTE (Mushak 6.7) is already negated in salesRegisterSql (outputRegister), so neither
+  // is double-counted in netTaxBeforeTreasury.
+  const netTaxBeforeTreasury =
+    input.outputRegister -
+    input.inputRegister +
+    input.vdsWithheld +
+    input.reverseCharge +
+    input.abnormalWastageClawback -
+    input.customerVdsDecreasing;
+  const closingVatBalance =
+    netTaxBeforeTreasury < 0n
+      ? -netTaxBeforeTreasury + input.totalTreasuryDeposited
+      : input.totalTreasuryDeposited > netTaxBeforeTreasury
+        ? input.totalTreasuryDeposited - netTaxBeforeTreasury
+        : 0n;
+  return {
+    note26And27Total,
+    increasingTotal,
+    decreasingTotal,
+    netTaxBeforeTreasury,
+    closingVatBalance,
+  };
+}
+
 export async function getVatReturnDraft(
   database: Queryable,
   companyId: string,
@@ -599,18 +646,51 @@ export async function getVatReturnDraft(
   );
   const abnormalWastageClawback = BigInt(clawbackResult.rows[0]?.amount ?? '0');
 
+  const dnClawbackValues: unknown[] = [companyId, from, to];
+  const dnClawbackBranchFilter = addBranchFilter(dnClawbackValues, resolved.scope.branchId, 'd');
+  const dnClawbackResult = await database.query<{ amount: string }>(
+    `SELECT COALESCE(SUM(t.claimable_poisha), 0)::text AS amount
+       FROM purchase_documents d
+       JOIN purchase_document_taxes t ON t.company_id = d.company_id AND t.document_id = d.id
+      WHERE d.company_id = $1
+        AND d.status = 'POSTED'
+        AND d.doc_type = 'DEBIT_NOTE'
+        AND t.tax_type IN ('VAT', 'REVERSE_CHARGE')
+        AND d.doc_date BETWEEN $2::date AND $3::date
+        ${dnClawbackBranchFilter}`,
+    dnClawbackValues,
+  );
+  const debitNoteVatClawback = BigInt(dnClawbackResult.rows[0]?.amount ?? '0');
+
   const deposits = await challanDeposits(database, companyId, from, to);
   const totalTreasuryDeposited = deposits
     .filter((d) => d.status === 'POSTED')
     .reduce((sum, d) => sum + BigInt(d.totalPoisha), 0n);
 
-  const increasingTotal = withholding.vds + withholding.reverseCharge + abnormalWastageClawback;
-  const decreasingTotal = customerVdsDecreasing + creditVat;
-  const netTaxBeforeTreasury = outputRegister - inputRegister + increasingTotal - customerVdsDecreasing;
-  const closingVatBalance =
-    totalTreasuryDeposited > (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
-      ? totalTreasuryDeposited - (netTaxBeforeTreasury > 0n ? netTaxBeforeTreasury : 0n)
-      : 0n;
+  const { note26And27Total, increasingTotal, decreasingTotal, netTaxBeforeTreasury, closingVatBalance } =
+    computeVatReturnBalances({
+      outputRegister,
+      inputRegister,
+      vdsWithheld: withholding.vds,
+      reverseCharge: withholding.reverseCharge,
+      abnormalWastageClawback,
+      debitNoteVatClawback,
+      customerVdsDecreasing,
+      creditVat,
+      totalTreasuryDeposited,
+    });
+
+  const note26And27Notes: string[] = [];
+  if (debitNoteVatClawback > 0n) {
+    note26And27Notes.push(
+      `Includes ${formatPoishaAsBdt(debitNoteVatClawback)} BDT Mushak 6.8 debit note VAT clawback (reflected as negative lines in the purchase register).`,
+    );
+  }
+  if (abnormalWastageClawback > 0n) {
+    note26And27Notes.push(
+      `Includes ${formatPoishaAsBdt(abnormalWastageClawback)} BDT Mushak 4.3 abnormal wastage (>10%) VAT clawback.`,
+    );
+  }
 
   const parts: VatReturnPartDto[] = [
     part(1, 'Part 1: Taxpayer Information', 'অংশ-১: করদাতার তথ্য', [
@@ -738,11 +818,8 @@ export async function getVatReturnDraft(
         {
           labelEn: 'Note 26–27: Non-banking payment, Debit Note (6.8) & Abnormal Wastage VAT clawback',
           labelBn: 'নোট ২৬–২৭: ব্যাংকিং চ্যানেল বহির্ভূত, ডেবিট নোট (৬.৮) ও অস্বাভাবিক অপচয় ভ্যাট সমন্বয়',
-          amountPoisha: abnormalWastageClawback.toString(),
-          note:
-            abnormalWastageClawback > 0n
-              ? `Includes ${formatPoishaAsBdt(abnormalWastageClawback)} BDT Mushak 4.3 abnormal wastage (>10%) VAT clawback.`
-              : null,
+          amountPoisha: note26And27Total.toString(),
+          note: note26And27Notes.length > 0 ? note26And27Notes.join(' ') : null,
         },
       ],
       increasingTotal,
@@ -1661,7 +1738,7 @@ export async function getMushak68Report(
     debit_reason: string | null;
     supplier_invoice_no: string;
     supplier_mushak63_serial: string | null;
-    reversed_at: Date | null;
+    effective_return_date: Date;
     doc_date: Date;
     party_id: string;
     party_code: string;
@@ -1673,17 +1750,22 @@ export async function getMushak68Report(
   }>(
     `SELECT d.id, d.doc_type, d.document_no, d.mushak_68_number, d.debit_reason,
             d.supplier_invoice_no, d.supplier_mushak63_serial,
-            d.reversed_at, d.doc_date, d.party_id, p.code AS party_code,
-            p.name_en AS party_name_en, p.bin AS party_bin, d.narration_en,
+            CASE WHEN d.doc_type = 'DEBIT_NOTE'
+                 THEN d.doc_date
+                 ELSE COALESCE(rj.posting_date, d.reversed_at::date, d.doc_date)
+            END AS effective_return_date,
+            d.doc_date, d.party_id, p.code AS party_code,
+            p.name_en AS party_name_en, COALESCE(d.supplier_bin, p.bin) AS party_bin, d.narration_en,
             d.subtotal_poisha::text AS subtotal_poisha, d.vat_poisha::text AS vat_poisha
        FROM purchase_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+       LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
       WHERE d.company_id = $1 ${m68BranchFilter}
         AND (
           (d.doc_type = 'DEBIT_NOTE' AND d.status = 'POSTED' AND d.doc_date BETWEEN $2::date AND $3::date)
-          OR (d.doc_type <> 'DEBIT_NOTE' AND d.status = 'REVERSED' AND COALESCE(d.reversed_at::date, d.doc_date) BETWEEN $2::date AND $3::date)
+          OR (d.doc_type <> 'DEBIT_NOTE' AND d.status = 'REVERSED' AND COALESCE(rj.posting_date, d.reversed_at::date, d.doc_date) BETWEEN $2::date AND $3::date)
         )
-      ORDER BY COALESCE(d.reversed_at::date, d.doc_date) ASC, d.document_no ASC`,
+      ORDER BY effective_return_date ASC, d.document_no ASC`,
     m68Values,
   );
   const rows: Mushak68LineDto[] = result.rows.map((r, idx) => ({
@@ -1694,7 +1776,7 @@ export async function getMushak68Report(
       (r.doc_type === 'DEBIT_NOTE' && r.document_no
         ? r.document_no
         : `M68-${from.slice(0, 4)}-${String(idx + 1).padStart(4, '0')}`),
-    returnDate: formatDatabaseDate(r.doc_type === 'DEBIT_NOTE' ? r.doc_date : (r.reversed_at ?? r.doc_date)),
+    returnDate: formatDatabaseDate(r.effective_return_date),
     originalInvoiceNo: r.supplier_invoice_no,
     originalMushak63Serial: r.supplier_mushak63_serial,
     partyId: r.party_id,
@@ -1761,7 +1843,7 @@ export async function getMushak610Report(
     party_bin: string | null;
   }>(
     `SELECT d.id, d.document_no, d.supplier_mushak63_serial, d.supplier_invoice_no, d.doc_date,
-            (d.subtotal_poisha - d.discount_poisha)::text AS subtotal_poisha,
+            d.subtotal_poisha::text AS subtotal_poisha,
             d.vat_poisha::text AS vat_poisha,
             p.name_en AS party_name_en, COALESCE(NULLIF(p.address_en, ''), p.address_bn) AS party_address,
             COALESCE(d.supplier_bin, p.bin) AS party_bin
@@ -1770,8 +1852,9 @@ export async function getMushak610Report(
        LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
       WHERE d.company_id = $1
         AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))
+        AND d.doc_type IN ('PURCHASE_BILL', 'EXPENSE_VOUCHER', 'IMPORT_BOE')
         AND d.doc_date BETWEEN $2::date AND $3::date
-        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint ${purchaseBranchFilter}
+        AND d.subtotal_poisha > $4::bigint ${purchaseBranchFilter}
       ORDER BY d.doc_date ASC, d.document_no ASC`,
     purchaseValues,
   );
@@ -1790,7 +1873,7 @@ export async function getMushak610Report(
     party_bin: string | null;
   }>(
     `SELECT d.id, d.document_no, d.statutory_serial, d.doc_date,
-            (d.subtotal_poisha - d.discount_poisha)::text AS subtotal_poisha,
+            d.subtotal_poisha::text AS subtotal_poisha,
             d.vat_poisha::text AS vat_poisha,
             p.name_en AS party_name_en, COALESCE(NULLIF(p.address_en, ''), p.address_bn) AS party_address, p.bin AS party_bin
        FROM sales_documents d
@@ -1800,7 +1883,7 @@ export async function getMushak610Report(
         AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))
         AND d.doc_type = 'SALES_INVOICE'
         AND d.doc_date BETWEEN $2::date AND $3::date
-        AND (d.subtotal_poisha - d.discount_poisha) > $4::bigint ${salesBranchFilter}
+        AND d.subtotal_poisha > $4::bigint ${salesBranchFilter}
       ORDER BY d.doc_date ASC, d.document_no ASC`,
     salesValues,
   );
@@ -1973,7 +2056,7 @@ export async function getMushak621Report(
        JOIN sales_documents d ON d.company_id = l.company_id AND d.id = l.document_id
        JOIN items i ON i.company_id = l.company_id AND i.id = l.item_id
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
-       LEFT JOIN sales_document_taxes t ON t.company_id = l.company_id AND t.line_id = l.id
+       LEFT JOIN sales_document_taxes t ON t.company_id = l.company_id AND t.line_id = l.id AND t.tax_type = 'VAT'
        LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
       WHERE d.company_id = $1
         AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND rj.posting_date > $3::date))

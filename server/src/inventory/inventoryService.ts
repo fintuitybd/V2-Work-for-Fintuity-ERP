@@ -1314,6 +1314,8 @@ export interface ReverseStockCommandInput extends InventoryAuditContext {
 
 interface OriginalMovementRow {
   id: string;
+  command_id: string;
+  idempotency_key: string;
   movement_type: string;
   item_id: string;
   warehouse_id: string;
@@ -1322,9 +1324,28 @@ interface OriginalMovementRow {
   value_poisha: string;
   source_type: string;
   source_ref: string | null;
+  source_doc_id: string | null;
   journal_id: string | null;
+  journal_source_module: string | null;
   reversal_of_movement_id: string | null;
   created_by: string;
+}
+
+const COMMERCIAL_JOURNAL_MODULES = new Set(['SALES', 'PURCHASES', 'MANUFACTURING']);
+const COMMERCIAL_IDEMPOTENCY_PREFIXES = ['SALES:', 'CREDIT:', 'PURCHASE:', 'DEBIT-NOTE:'];
+
+function isCommercialOrManufacturingMovement(row: OriginalMovementRow): boolean {
+  if (row.source_type === 'MANUFACTURING') return true;
+  if (row.journal_source_module && COMMERCIAL_JOURNAL_MODULES.has(row.journal_source_module)) {
+    return true;
+  }
+  if (row.source_doc_id !== null && row.source_doc_id === row.command_id && row.source_doc_id !== row.id) {
+    if (row.source_type === 'SALES' || row.source_type === 'GRN') return true;
+    if (COMMERCIAL_IDEMPOTENCY_PREFIXES.some((prefix) => row.idempotency_key === `${prefix}${row.source_doc_id}`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export async function reverseStockCommand(pool: Pool, input: ReverseStockCommandInput): Promise<StockCommandResult> {
@@ -1349,19 +1370,23 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
     if (replay) return loadCommandResult(client, input.companyId, replay, true);
 
     const original = await client.query<OriginalMovementRow>(
-      `SELECT id, movement_type, item_id, warehouse_id, quantity::text AS quantity,
-              unit_cost_poisha::text AS unit_cost_poisha, value_poisha::text AS value_poisha,
-              source_type, source_ref, journal_id, reversal_of_movement_id, created_by
-         FROM stock_movements
-        WHERE company_id = $1 AND command_id = $2
-        ORDER BY movement_no ASC`,
+      `SELECT sm.id, sm.command_id, sm.idempotency_key, sm.movement_type, sm.item_id, sm.warehouse_id,
+              sm.quantity::text AS quantity, sm.unit_cost_poisha::text AS unit_cost_poisha,
+              sm.value_poisha::text AS value_poisha, sm.source_type, sm.source_ref, sm.source_doc_id,
+              sm.journal_id, j.source_module AS journal_source_module,
+              sm.reversal_of_movement_id, sm.created_by
+         FROM stock_movements sm
+         LEFT JOIN journals j
+           ON j.company_id = sm.company_id
+          AND j.id = sm.journal_id
+        WHERE sm.company_id = $1 AND sm.command_id = $2
+        ORDER BY sm.movement_no ASC`,
       [input.companyId, input.commandId],
     );
     if (original.rows.length === 0) {
       throw new AppError(404, 'STOCK_COMMAND_NOT_FOUND', 'Stock command not found.');
     }
-    const COMMERCIAL_SOURCE_TYPES = new Set(['SALES', 'GRN', 'MANUFACTURING']);
-    if (original.rows.some((row) => COMMERCIAL_SOURCE_TYPES.has(row.source_type))) {
+    if (original.rows.some((row) => isCommercialOrManufacturingMovement(row))) {
       throw new AppError(
         409,
         'STOCK_COMMERCIAL_REVERSAL_FORBIDDEN',

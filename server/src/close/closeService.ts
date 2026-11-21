@@ -1402,7 +1402,7 @@ export async function closeFiscalYear(
           AND a.account_type IN ('REVENUE', 'EXPENSE')
           AND j.status IN ('POSTED', 'REVERSED')
           AND j.posting_date BETWEEN $2::date AND $3::date
-          AND j.source_module <> 'CLOSING'
+          AND j.source_module NOT IN ('CLOSING', 'CLOSE')
         GROUP BY a.id, a.code, a.name_en, a.account_type, a.is_active
         ORDER BY a.code ASC`,
       [input.companyId, startDate, endDate],
@@ -1475,9 +1475,6 @@ export async function closeFiscalYear(
         });
       }
 
-      // The final period must be OPEN to accept the system closing journal. No period trigger
-      // (0003/0009/0011) blocks CLOSED/LOCKED -> OPEN, so reopen it temporarily inside this
-      // transaction and restore its original lock state right after posting.
       if (!finalPeriod) {
         throw new AppError(
           409,
@@ -1485,12 +1482,13 @@ export async function closeFiscalYear(
           `No accounting period covers the fiscal year end date ${endDate}; the closing journal cannot be posted.`,
         );
       }
-      const finalPeriodOriginalStatus = finalPeriod.status;
-      if (finalPeriodOriginalStatus !== 'OPEN') {
-        await client.query(`UPDATE periods SET status = 'OPEN', updated_at = now() WHERE company_id = $1 AND id = $2`, [
-          input.companyId,
-          finalPeriod.id,
-        ]);
+      if (finalPeriod.status !== 'OPEN') {
+        throw new AppError(
+          409,
+          finalPeriod.status === 'LOCKED' ? 'PERIOD_ALREADY_LOCKED' : 'PERIOD_NOT_OPEN',
+          `The final period ${finalPeriod.code} is ${finalPeriod.status}. Explicitly reopen it through the controlled period-reopen workflow before posting the year-end closing journal.`,
+          { periodId: finalPeriod.id, periodCode: finalPeriod.code, status: finalPeriod.status },
+        );
       }
 
       const journal = await postSystemJournalWithinTransaction(client, {
@@ -1511,14 +1509,6 @@ export async function closeFiscalYear(
       });
       closingJournalId = journal.id;
       closingJournalNumber = journal.journalNumber;
-
-      if (finalPeriodOriginalStatus !== 'OPEN') {
-        await client.query(`UPDATE periods SET status = $3, updated_at = now() WHERE company_id = $1 AND id = $2`, [
-          input.companyId,
-          finalPeriod.id,
-          finalPeriodOriginalStatus === 'LOCKED' ? 'LOCKED' : 'CLOSED',
-        ]);
-      }
     }
 
     await client.query(

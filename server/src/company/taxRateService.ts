@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
@@ -89,7 +91,10 @@ export function parsePercentToBps(raw: string | number): number {
   const text = String(raw)
     .replace(/[%\s,]/g, '')
     .trim();
-  if (!/^-?\d+(?:\.\d{1,4})?$/.test(text)) {
+  if (/^-?\d+\.\d{3,}$/.test(text)) {
+    throw new AppError(400, 'TAX_RATE_INVALID', `Tax rate percentage cannot exceed 2 decimal places: "${raw}".`);
+  }
+  if (!/^-?\d+(?:\.\d{1,2})?$/.test(text)) {
     throw new AppError(400, 'TAX_RATE_INVALID', `Invalid tax rate percentage: "${raw}".`);
   }
   const negative = text.startsWith('-');
@@ -624,6 +629,144 @@ export function validateTaxRateSchedule(schedule: unknown): StoredTaxRateOverrid
   };
 }
 
+function parseIpv4Octets(ip: string): [number, number, number, number] | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!match) return null;
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return octets as [number, number, number, number];
+}
+
+function isBlockedIpv4Octets(a: number, b: number, c: number, _d: number): boolean {
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF protocol assignments
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
+  if (a >= 224) return true; // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved & broadcast
+  return false;
+}
+
+function parseIpv6Words(rawIp: string): number[] | null {
+  let normalized = rawIp.trim().toLowerCase();
+  if (normalized.includes('.')) {
+    const lastColon = normalized.lastIndexOf(':');
+    if (lastColon === -1) return null;
+    const prefix = normalized.slice(0, lastColon);
+    const v4 = parseIpv4Octets(normalized.slice(lastColon + 1));
+    if (!v4) return null;
+    const w6 = ((v4[0] << 8) | v4[1]).toString(16);
+    const w7 = ((v4[2] << 8) | v4[3]).toString(16);
+    normalized = prefix.endsWith(':') ? `${prefix}${w6}:${w7}` : `${prefix}:${w6}:${w7}`;
+  }
+  const halves = normalized.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (part === '') return [];
+    const groups = part.split(':');
+    const out: number[] = [];
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  const head = parsePart(halves[0] ?? '');
+  if (!head) return null;
+  if (halves.length === 1) {
+    return head.length === 8 ? head : null;
+  }
+  const tail = parsePart(halves[1] ?? '');
+  if (!tail) return null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+export function isBlockedIpAddress(rawIp: string): boolean {
+  const ip = rawIp
+    .split('%')[0]!
+    .replace(/^\[|\]$/g, '')
+    .trim()
+    .toLowerCase();
+  const v4 = parseIpv4Octets(ip);
+  if (v4) {
+    return isBlockedIpv4Octets(v4[0], v4[1], v4[2], v4[3]);
+  }
+  const w = parseIpv6Words(ip);
+  if (!w) return true;
+
+  if (w.every((word) => word === 0)) return true; // :: unspecified
+  if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && w[6] === 0 && w[7] === 1) {
+    return true; // ::1 loopback
+  }
+  // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96)
+  if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && (w[5] === 0xffff || w[5] === 0)) {
+    return isBlockedIpv4Octets(w[6]! >> 8, w[6]! & 0xff, w[7]! >> 8, w[7]! & 0xff);
+  }
+  // IPv4-translated (::ffff:0:0:0/96)
+  if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0xffff && w[5] === 0) {
+    return isBlockedIpv4Octets(w[6]! >> 8, w[6]! & 0xff, w[7]! >> 8, w[7]! & 0xff);
+  }
+  // NAT64 (64:ff9b::/96 and 64:ff9b:1::/48)
+  if (w[0] === 0x0064 && w[1] === 0xff9b && ((w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) || w[2] === 1)) {
+    return true;
+  }
+  // 6to4 (2002::/16)
+  if (w[0] === 0x2002) {
+    return isBlockedIpv4Octets(w[1]! >> 8, w[1]! & 0xff, w[2]! >> 8, w[2]! & 0xff);
+  }
+  if ((w[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA / private IPv6
+  if ((w[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((w[0]! & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
+  if ((w[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true; // 100::/64 discard
+  if (w[0] === 0x2001 && w[1] === 0) return true; // 2001::/32 Teredo
+  return false;
+}
+
+export function validateRemoteNbrFeedUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new AppError(400, 'TAX_FEED_URL_UNSAFE', 'NBR_TAX_FEED_URL must be a valid URL.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new AppError(400, 'TAX_FEED_URL_UNSAFE', 'NBR_TAX_FEED_URL must use https://.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new AppError(400, 'TAX_FEED_URL_UNSAFE', 'NBR_TAX_FEED_URL must not embed credentials.');
+  }
+  const host = parsed.hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
+    .toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'ip6-localhost' ||
+    host === 'ip6-loopback'
+  ) {
+    throw new AppError(400, 'TAX_FEED_URL_UNSAFE', 'NBR_TAX_FEED_URL cannot target localhost or internal hostnames.');
+  }
+  if (isIP(host) !== 0 && isBlockedIpAddress(host)) {
+    throw new AppError(
+      400,
+      'TAX_FEED_URL_UNSAFE',
+      'NBR_TAX_FEED_URL cannot target loopback, link-local, or private IP addresses.',
+    );
+  }
+  return parsed;
+}
+
 async function fetchOptionalRemoteNbrFeed(): Promise<{
   feedStatus: 'LIVE_FEED' | 'VERIFIED_STATUTORY_BUNDLE';
   sourceReference: string;
@@ -632,25 +775,40 @@ async function fetchOptionalRemoteNbrFeed(): Promise<{
   tdsRates?: RateEntryMap;
 }> {
   const feedUrl = process.env.NBR_TAX_FEED_URL?.trim();
-  if (feedUrl && /^https?:\/\//i.test(feedUrl)) {
+  if (feedUrl) {
     try {
+      const validatedUrl = validateRemoteNbrFeedUrl(feedUrl);
+      const host = validatedUrl.hostname
+        .replace(/^\[|\]$/g, '')
+        .replace(/\.+$/, '')
+        .toLowerCase();
+      if (isIP(host) === 0) {
+        const resolved = await dnsLookup(host, { all: true, verbatim: true });
+        if (resolved.length === 0 || resolved.some((entry) => isBlockedIpAddress(entry.address))) {
+          throw new AppError(400, 'TAX_FEED_URL_UNSAFE', 'NBR_TAX_FEED_URL resolved to a disallowed IP address.');
+        }
+      }
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3500);
-      const response = await fetch(feedUrl, {
-        headers: { accept: 'application/json' },
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-      if (response.ok) {
-        const json: unknown = await response.json();
-        const validated = validateRemoteTaxRateFeed(json, feedUrl);
-        return {
-          feedStatus: 'LIVE_FEED',
-          ...validated,
-        };
+      try {
+        const response = await fetch(validatedUrl.toString(), {
+          headers: { accept: 'application/json' },
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const json: unknown = await response.json();
+          const validated = validateRemoteTaxRateFeed(json, validatedUrl.toString());
+          return {
+            feedStatus: 'LIVE_FEED',
+            ...validated,
+          };
+        }
+      } finally {
+        clearTimeout(timeout);
       }
     } catch {
-      // Safe deterministic fallback to verified bundled statutory pack when offline or feed invalid/unreachable.
+      // Safe deterministic fallback to verified bundled statutory pack when offline or feed invalid/unsafe/unreachable.
     }
   }
   return {

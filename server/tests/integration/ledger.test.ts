@@ -147,11 +147,15 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
 
   async function createFixture(label: string): Promise<Fixture> {
     const suffix = unique(label);
+    const emailSlug = suffix
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
     const organisationId = await seedOrganisation(database.pool, `Organisation ${suffix}`);
-    const ownerEmail = `owner-${suffix}@example.test`;
-    const controllerEmail = `controller-${suffix}@example.test`;
-    const accountantEmail = `accountant-${suffix}@example.test`;
-    const auditorEmail = `auditor-${suffix}@example.test`;
+    const ownerEmail = `owner-${emailSlug}@example.test`;
+    const controllerEmail = `controller-${emailSlug}@example.test`;
+    const accountantEmail = `accountant-${emailSlug}@example.test`;
+    const auditorEmail = `auditor-${emailSlug}@example.test`;
 
     const ownerId = await seedUser(database.pool, { email: ownerEmail, name: `Owner ${suffix}` });
     const controllerId = await seedUser(database.pool, { email: controllerEmail, name: `Controller ${suffix}` });
