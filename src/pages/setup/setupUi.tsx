@@ -162,10 +162,59 @@ export function Notice({ message, tone = 'info' }: { message: string; tone?: 'in
   );
 }
 
+const DOMAIN_ERROR_MESSAGES: Record<string, { en: string; bn: string }> = {
+  GRN_ALREADY_BILLED: {
+    en: 'This Goods Received Note has already been billed and cannot be billed again.',
+    bn: 'এই মালামাল গ্রহণ নোট (জিআরএন)-এর বিপরীতে ইতিমধ্যেই বিল পোস্ট করা হয়েছে; পুনরায় বিল করা যাবে না।',
+  },
+  GRN_EXCEEDS_PO_QUANTITY: {
+    en: 'GRN accepted quantity exceeds the remaining Purchase Order ordered quantity.',
+    bn: 'জিআরএন-এ গৃহীত পরিমাণ ক্রয় আদেশের (পিও) অবশিষ্ট পরিমাণের চেয়ে বেশি হতে পারবে না।',
+  },
+  GRN_CANCELLED: {
+    en: 'Cannot post a bill against a cancelled Goods Received Note.',
+    bn: 'বাতিলকৃত মালামাল গ্রহণ নোট (জিআরএন)-এর বিপরীতে বিল পোস্ট করা যাবে না।',
+  },
+  PURCHASE_THREE_WAY_MATCH_FAILED: {
+    en: 'Three-way match failed: bill quantities or unit prices do not match the linked PO and GRN.',
+    bn: '৩-পথ মিল (পিও ↔ জিআরএন ↔ বিল) ব্যর্থ হয়েছে: বিলের পরিমাণ বা একক মূল্য সংযুক্ত পিও ও জিআরএন-এর সাথে মেলেনি।',
+  },
+  STOCK_COMMERCIAL_REVERSAL_FORBIDDEN: {
+    en: 'Commercial and manufacturing stock movements must be reversed through their originating Sales, Purchase, or Manufacturing document.',
+    bn: 'বাণিজ্যিক বা উৎপাদন স্টক মুভমেন্ট সরাসরি এখান থেকে নয়, বরং মূল বিক্রয়, ক্রয় বা উৎপাদন ডকুমেন্টের মাধ্যমে রিভার্স করতে হবে।',
+  },
+  BANK_GL_CHANGE_RESTRICTED: {
+    en: 'The GL mapping cannot change after the bank account is referenced by posted transactions.',
+    bn: 'ব্যাংক হিসাবটি পোস্টকৃত লেনদেনে ব্যবহৃত হওয়ার পর এর জিএল খাতা (GL mapping) পরিবর্তন করা যাবে না।',
+  },
+  INVALID_WEBHOOK_SIGNATURE: {
+    en: 'Webhook HMAC-SHA256 signature verification failed. Check the signing secret and payload signature.',
+    bn: 'ওয়েবহুক HMAC-SHA256 স্বাক্ষর যাচাই ব্যর্থ হয়েছে। সিক্রেট কী ও পেলোড স্বাক্ষর পরীক্ষা করুন।',
+  },
+  WEBHOOK_SECRET_NOT_CONFIGURED: {
+    en: 'Webhook signing secret is not configured for this payment provider.',
+    bn: 'এই পেমেন্ট প্রোভাইডারের জন্য ওয়েবহুক সিক্রেট কী কনফিগার করা হয়নি।',
+  },
+  MFS_WEBHOOK_SECRET_NOT_CONFIGURED: {
+    en: 'Webhook signing secret is not configured for this payment provider.',
+    bn: 'এই পেমেন্ট প্রোভাইডারের জন্য ওয়েবহুক সিক্রেট কী কনফিগার করা হয়নি।',
+  },
+  IDEMPOTENCY_KEY_REUSED: {
+    en: 'This Idempotency-Key was already used for another operation. Retry with a fresh submission.',
+    bn: 'এই আইডেম্পোটেন্সি কী (Idempotency-Key) ইতিমধ্যে অন্য একটি অপারেশনে ব্যবহৃত হয়েছে। নতুন করে চেষ্টা করুন।',
+  },
+};
+
 export function apiErrorMessage(error: unknown, locale?: Locale): string {
-  if (error instanceof ApiError) return error.message;
+  const resolvedLocale = activeLocale(locale);
+  if (error instanceof ApiError) {
+    const mapped = DOMAIN_ERROR_MESSAGES[error.code];
+    if (resolvedLocale === 'bn-BD' && mapped) return mapped.bn;
+    if (error.message && error.message.trim()) return error.message;
+    if (mapped) return mapped.en;
+  }
   if (error instanceof Error) return error.message;
-  return localized(activeLocale(locale), 'The request could not be completed.', 'অনুরোধটি সম্পন্ন করা যায়নি।');
+  return localized(resolvedLocale, 'The request could not be completed.', 'অনুরোধটি সম্পন্ন করা যায়নি।');
 }
 
 export function apiErrorDetails(error: unknown): unknown {

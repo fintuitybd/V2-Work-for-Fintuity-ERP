@@ -742,6 +742,9 @@ export function LineWorkbenchPanel({
                         >
                           {isDebit ? '+' : '−'}
                           {money(BigInt(isDebit ? line.debitPoisha : line.creditPoisha), { symbol: false })}
+                          <span className="block text-[11px] font-normal text-ql-ink-muted">
+                            {isDebit ? L('Received', 'জমা') : L('Spent', 'খরচ')}
+                          </span>
                         </td>
                         <td>{statusChip(line.status, locale)}</td>
                         <td className="text-xs text-ql-ink-muted">

@@ -10,14 +10,50 @@ import {
   Smartphone,
   Wallet,
 } from 'lucide-react';
+import { ApiError } from '../../auth/api';
 import { bankingApi, type MfsWebhookEvent, type PgwBatchReconciliationResult } from '../../banking/api';
-import { applyRateBps, bdtToPoisha, formatPoisha } from '../../core/money';
+import type { Locale } from '../../core/i18n';
+import { applyRateBps, bdtToPoisha, formatPoisha, toBanglaDigits } from '../../core/money';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { Dialog } from '../../components/ui/Dialog';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, todayIso } from './bankingUi';
+
+export function walletAccountCodeForProvider(provider: string): string {
+  switch (provider.toUpperCase().trim()) {
+    case 'BKASH':
+      return '1112';
+    case 'NAGAD':
+      return '1113';
+    case 'SSLCOMMERZ':
+    case 'AAMARPAY':
+      return '1111';
+    default:
+      return '1112 / 1113';
+  }
+}
+
+export function formatMfsWebhookError(caught: unknown, provider: string, locale: Locale): string {
+  const upperProvider = provider.toUpperCase().trim() || 'MFS';
+  const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
+  if (caught instanceof ApiError) {
+    if (caught.code === 'INVALID_WEBHOOK_SIGNATURE') {
+      return L(
+        `Webhook rejected (INVALID_WEBHOOK_SIGNATURE): Wave 7A enforces fail-closed HMAC-SHA256 verification. Provide a valid hex or base64 HMAC-SHA256 signature computed from the exact JSON payload using ${upperProvider}_WEBHOOK_SECRET.`,
+        `ওয়েবহুক প্রত্যাখ্যাত হয়েছে (INVALID_WEBHOOK_SIGNATURE): Wave 7A স্বাক্ষরবিহীন বা অমিল পেলোড গ্রহণ করে না। ${upperProvider}_WEBHOOK_SECRET দিয়ে সঠিক JSON পেলোডের hex বা base64 HMAC-SHA256 স্বাক্ষর দিন।`,
+      );
+    }
+    if (caught.code === 'MFS_WEBHOOK_SECRET_NOT_CONFIGURED' || caught.code === 'WEBHOOK_SECRET_NOT_CONFIGURED') {
+      return L(
+        `Webhook secret not configured (${caught.code}): Configure ${upperProvider}_WEBHOOK_SECRET (or ${upperProvider}_WEBHOOK_SECRET_<COMPANY_ID>) in the server environment before verifying ${upperProvider} webhooks.`,
+        `ওয়েবহুক সিক্রেট কনফিগার করা হয়নি (${caught.code}): ${upperProvider} ওয়েবহুক যাচাইয়ের আগে সার্ভার এনভায়রনমেন্টে ${upperProvider}_WEBHOOK_SECRET (বা ${upperProvider}_WEBHOOK_SECRET_<COMPANY_ID>) সেট করুন।`,
+      );
+    }
+  }
+  return apiErrorMessage(caught, locale);
+}
 
 function safeParsePositivePoisha(raw: string): bigint | null {
   const trimmed = raw.trim();
@@ -49,6 +85,7 @@ export function MfsSettlementStudioPanel({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Modal states
@@ -62,11 +99,13 @@ export function MfsSettlementStudioPanel({
   const [simInvoiceId, setSimInvoiceId] = useState('');
   const [simAmount, setSimAmount] = useState('1000.00');
   const [simMdrBps, setSimMdrBps] = useState('150');
+  const [simSignature, setSimSignature] = useState('');
 
   // PGW Batch form
   const [batchProvider, setBatchProvider] = useState<'SSLCOMMERZ' | 'AAMARPAY'>('SSLCOMMERZ');
   const [batchRef, setBatchRef] = useState(`BATCH-${Date.now().toString().slice(-6)}`);
   const [batchDate, setBatchDate] = useState(todayIso());
+  const [batchSignature, setBatchSignature] = useState('');
   const [batchTransactionsText, setBatchTransactionsText] = useState(
     JSON.stringify(
       [
@@ -137,12 +176,18 @@ export function MfsSettlementStudioPanel({
     e.preventDefault();
     const parsedAmount = safeParsePositivePoisha(simAmount);
     if (!simTrxId.trim() || parsedAmount === null || parsedAmount <= 0n) {
-      setError(L('Please provide a valid transaction ID and positive BDT amount.', 'অনুগ্রহ করে বৈধ ট্রানজেকশন আইডি এবং ধনাত্মক টাকার পরিমাণ প্রদান করুন।'));
+      setModalError(
+        L(
+          'Please provide a valid transaction ID and positive BDT amount.',
+          'অনুগ্রহ করে বৈধ ট্রানজেকশন আইডি এবং ধনাত্মক টাকার পরিমাণ প্রদান করুন।',
+        ),
+      );
       return;
     }
     const parsedBps = Number.parseInt(simMdrBps, 10);
     setBusy(true);
     setError(null);
+    setModalError(null);
     setNotice(null);
     try {
       const payload: Record<string, unknown> = {
@@ -154,20 +199,28 @@ export function MfsSettlementStudioPanel({
       if (simInvoiceId.trim()) {
         payload.invoiceId = simInvoiceId.trim();
       }
+      const headers: Record<string, string> = simSignature.trim()
+        ? { 'x-signature': simSignature.trim() }
+        : {};
 
-      const res = await bankingApi.simulateMfsWebhook(companyId, simProvider.toLowerCase(), payload);
+      const res = await bankingApi.simulateMfsWebhook(companyId, simProvider.toLowerCase(), payload, headers);
+      const walletCode = walletAccountCodeForProvider(res.event.provider || simProvider);
+      const walletCodeBn = toBanglaDigits(walletCode);
       setNotice(
         L(
-          `Webhook processed! ${simProvider} ${res.event.externalTrxId} settled. Net BDT ${res.event.netSettledBdt} into Account 1120, MDR BDT ${res.event.mdrFeeBdt} into Account 5190.`,
-          `ওয়েবহুক সম্পন্ন হয়েছে! ${simProvider} ${res.event.externalTrxId} সমন্বয় হয়েছে। নিট ${res.event.netSettledBdt} টাকা অ্যাকাউন্ট ১১২০-তে এবং এমডিআর ${res.event.mdrFeeBdt} টাকা অ্যাকাউন্ট ৫১৯০-তে পোস্ট হয়েছে।`,
+          `Webhook processed! ${simProvider} ${res.event.externalTrxId} settled. Net BDT ${res.event.netSettledBdt} into Account ${walletCode}, MDR BDT ${res.event.mdrFeeBdt} into Account 5190, Gross AR BDT ${res.event.grossAmountBdt} cleared from Account 1120.`,
+          `ওয়েবহুক সম্পন্ন হয়েছে! ${simProvider} ${res.event.externalTrxId} সমন্বয় হয়েছে। নিট ${res.event.netSettledBdt} টাকা অ্যাকাউন্ট ${walletCodeBn}-এ, এমডিআর ${res.event.mdrFeeBdt} টাকা অ্যাকাউন্ট ৫১৯০-তে এবং মোট প্রাপ্য ${res.event.grossAmountBdt} টাকা অ্যাকাউন্ট ১১২০ থেকে সমন্বয় হয়েছে।`,
         ),
       );
       setShowSimulateModal(false);
+      setSimSignature('');
       setSimTrxId(`TRX${Date.now().toString().slice(-8)}`);
       await loadEvents();
       onChanged();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      const message = formatMfsWebhookError(caught, simProvider, locale);
+      setModalError(message);
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -177,10 +230,17 @@ export function MfsSettlementStudioPanel({
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setModalError(null);
     setNotice(null);
     setBatchResult(null);
     try {
-      let parsedTransactions: Array<{ externalTrxId: string; amount?: string; mdrFeeBps?: number; invoiceId?: string }>;
+      let parsedTransactions: Array<{
+        externalTrxId: string;
+        amount?: string;
+        mdrFeeBps?: number;
+        invoiceId?: string;
+        signature?: string;
+      }>;
       try {
         parsedTransactions = JSON.parse(batchTransactionsText);
         if (!Array.isArray(parsedTransactions) || parsedTransactions.length === 0) {
@@ -200,6 +260,7 @@ export function MfsSettlementStudioPanel({
         provider: batchProvider,
         batchReference: batchRef.trim(),
         settlementDate: batchDate,
+        ...(batchSignature.trim() ? { signature: batchSignature.trim() } : {}),
         transactions: parsedTransactions,
       });
 
@@ -213,7 +274,9 @@ export function MfsSettlementStudioPanel({
       await loadEvents();
       onChanged();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      const message = formatMfsWebhookError(caught, batchProvider, locale);
+      setModalError(message);
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -245,7 +308,7 @@ export function MfsSettlementStudioPanel({
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-ql-ink-muted">
-                {L('Gross Collections', 'মোট সংগ্রহ')}
+                {L('Gross Collections (1120 AR)', 'মোট সংগ্রহ (১১২০ প্রাপ্য)')}
               </p>
               <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-ink">{totals.grossBdt}</p>
             </div>
@@ -254,7 +317,7 @@ export function MfsSettlementStudioPanel({
             </span>
           </div>
           <p className="mt-2 text-xs text-ql-ink-muted">
-            {L('Total customer collections processed', 'প্রক্রিয়াকৃত মোট গ্রাহক সংগ্রহ')}
+            {L('Trade AR (1120) cleared on settlement', 'নিষ্পত্তিতে বাণিজ্যিক প্রাপ্য (১১২০) সমন্বিত')}
           </p>
         </div>
         <div className="ql-apple-card ql-card-pad">
@@ -277,7 +340,7 @@ export function MfsSettlementStudioPanel({
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-ql-success">
-                {L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}
+                {L('Net Settled (1112 / 1113 / 1111)', 'নিট নিষ্পত্তি (১১১২ / ১১১৩ / ১১১১)')}
               </p>
               <p className="ql-num mt-1.5 text-[22px] font-semibold tracking-tight text-ql-success">{totals.netBdt}</p>
             </div>
@@ -286,7 +349,7 @@ export function MfsSettlementStudioPanel({
             </span>
           </div>
           <p className="mt-2 text-xs text-ql-ink-muted">
-            {L('Deposited to merchant wallets', 'মার্চেন্ট ওয়ালেটে জমা')}
+            {L('Deposited to bKash (1112), Nagad (1113), or PGW Bank (1111)', 'বিকাশ (১১১২), নগদ (১১১৩) বা পিজিডব্লিউ ব্যাংকে (১১১১) জমা')}
           </p>
         </div>
         <div className="ql-apple-card ql-card-pad">
@@ -342,14 +405,20 @@ export function MfsSettlementStudioPanel({
               <button
                 type="button"
                 className="ql-btn ql-btn-secondary min-h-9 text-[13px]"
-                onClick={() => setShowBatchModal(true)}
+                onClick={() => {
+                  setModalError(null);
+                  setShowBatchModal(true);
+                }}
               >
                 <Layers size={14} /> {L('PGW Batch Settlement', 'পিজিডব্লিউ ব্যাচ নিষ্পত্তি')}
               </button>
               <button
                 type="button"
                 className="ql-btn ql-btn-primary min-h-9 text-[13px]"
-                onClick={() => setShowSimulateModal(true)}
+                onClick={() => {
+                  setModalError(null);
+                  setShowSimulateModal(true);
+                }}
               >
                 <Plus size={14} /> {L('Ingest / Test Webhook', 'ওয়েবহুক ইনজেস্ট / পরীক্ষা')}
               </button>
@@ -397,9 +466,9 @@ export function MfsSettlementStudioPanel({
                   <th scope="col">{L('Provider', 'প্রোভাইডার')}</th>
                   <th scope="col">{L('External Trx ID', 'বাহ্যিক ট্রানজেকশন আইডি')}</th>
                   <th scope="col">{L('Invoice / Reference', 'ইনভয়েস / রেফারেন্স')}</th>
-                  <th scope="col" className="text-right">{L('Gross (BDT)', 'মোট (টাকা)')}</th>
+                  <th scope="col" className="text-right">{L('Gross AR (1120)', 'মোট প্রাপ্য (১১২০)')}</th>
                   <th scope="col" className="text-right">{L('MDR Fee (5190)', 'এমডিআর ফি (৫১৯০)')}</th>
-                  <th scope="col" className="text-right">{L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}</th>
+                  <th scope="col" className="text-right">{L('Net Settled (1112/1113/1111)', 'নিট নিষ্পত্তি (১১১২/১১১৩/১১১১)')}</th>
                   <th scope="col">{L('HMAC Auth', 'HMAC যাচাই')}</th>
                   <th scope="col">{L('GL Posting', 'জিএল পোস্টিং')}</th>
                   <th scope="col">{L('Processed At', 'প্রক্রিয়াকরণের সময়')}</th>
@@ -468,11 +537,14 @@ export function MfsSettlementStudioPanel({
       {/* Modal: Simulate / Test Ingest MFS Webhook */}
       <Dialog
         open={showSimulateModal}
-        onClose={() => setShowSimulateModal(false)}
+        onClose={() => {
+          setShowSimulateModal(false);
+          setModalError(null);
+        }}
         title={L('Test / Ingest MFS Webhook', 'এমএফএস ওয়েবহুক পরীক্ষা / ইনজেস্ট')}
         description={L(
-          'Simulate incoming webhook with HMAC-SHA256 signature',
-          'HMAC-SHA256 স্বাক্ষরসহ আগত ওয়েবহুক সিমুলেট করুন',
+          'Fail-closed HMAC-SHA256 verification enforced — unsigned or mismatched payloads are rejected.',
+          'ফেইল-ক্লোজড HMAC-SHA256 যাচাই বাধ্যতামূলক — স্বাক্ষরবিহীন বা অমিল পেলোড প্রত্যাখ্যাত হবে।',
         )}
         size="lg"
         closeLabel={L('Close dialog', 'ডায়ালগ বন্ধ করুন')}
@@ -481,7 +553,10 @@ export function MfsSettlementStudioPanel({
             <button
               type="button"
               className="ql-btn ql-btn-secondary min-h-9"
-              onClick={() => setShowSimulateModal(false)}
+              onClick={() => {
+                setShowSimulateModal(false);
+                setModalError(null);
+              }}
             >
               {L('Cancel', 'বাতিল')}
             </button>
@@ -497,6 +572,7 @@ export function MfsSettlementStudioPanel({
         }
       >
         <form id="mfs-simulate-form" onSubmit={handleSimulateWebhook} className="space-y-4">
+          {modalError ? <ErrorBanner message={modalError} /> : null}
           <Field label={L('MFS Provider', 'এমএফএস প্রোভাইডার')}>
             <select
               className={INPUT_CLASS}
@@ -554,6 +630,21 @@ export function MfsSettlementStudioPanel({
             </Field>
           </div>
 
+          <Field
+            label={L(
+              `HMAC-SHA256 Signature (X-Signature, required by server ${simProvider}_WEBHOOK_SECRET)`,
+              `HMAC-SHA256 স্বাক্ষর (X-Signature, সার্ভারের ${simProvider}_WEBHOOK_SECRET অনুযায়ী)`,
+            )}
+          >
+            <input
+              type="text"
+              className={`${INPUT_CLASS} ql-num text-xs`}
+              value={simSignature}
+              onChange={(e) => setSimSignature(e.target.value)}
+              placeholder={L('sha256=<hex> or base64 HMAC of raw JSON payload', 'মূল JSON পেলোডের sha256=<hex> বা base64 HMAC')}
+            />
+          </Field>
+
           <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-3 text-xs">
             <p className="font-semibold text-ql-ink">
               {L('Live Settlement Split:', 'তাৎক্ষণিক নিষ্পত্তি বিভাজন:')}
@@ -561,7 +652,7 @@ export function MfsSettlementStudioPanel({
             <div className="mt-2 space-y-1">
               <div className="flex justify-between gap-2">
                 <span className="text-ql-ink-muted">
-                  {L('Gross AR Settled (1210):', 'মোট প্রাপ্য সমন্বয় (১২১০):')}
+                  {L('Gross AR Settled (1120):', 'মোট প্রাপ্য সমন্বয় (১১২০):')}
                 </span>
                 <span className="ql-num font-semibold text-ql-ink">BDT {simPreview.gross}</span>
               </div>
@@ -573,7 +664,10 @@ export function MfsSettlementStudioPanel({
               </div>
               <div className="flex justify-between gap-2 border-t border-ql-border pt-1 text-ql-success">
                 <span className="font-bold">
-                  {L('= Net Wallet Settled (1120):', '= নিট ওয়ালেট জমা (১১২০):')}
+                  {L(
+                    `= Net Wallet Settled (${walletAccountCodeForProvider(simProvider)}):`,
+                    `= নিট ওয়ালেট জমা (${toBanglaDigits(walletAccountCodeForProvider(simProvider))}):`,
+                  )}
                 </span>
                 <span className="ql-num font-bold">BDT {simPreview.net}</span>
               </div>
@@ -588,11 +682,12 @@ export function MfsSettlementStudioPanel({
         onClose={() => {
           setShowBatchModal(false);
           setBatchResult(null);
+          setModalError(null);
         }}
         title={L('SSLCommerz / AamarPay Batch Reconciliation', 'SSLCommerz / AamarPay ব্যাচ সমন্বয়')}
         description={L(
-          'Reconcile gateway settlement batch with automatic MDR fee split',
-          'স্বয়ংক্রিয় এমডিআর ফি বিভাজনসহ গেটওয়ে সেটেলমেন্ট ব্যাচ সমন্বয় করুন',
+          'Reconcile gateway settlement batch with automatic MDR fee split and fail-closed HMAC verification',
+          'স্বয়ংক্রিয় এমডিআর ফি বিভাজন ও ফেইল-ক্লোজড HMAC যাচাইসহ গেটওয়ে ব্যাচ সমন্বয় করুন',
         )}
         size="2xl"
         closeLabel={L('Close dialog', 'ডায়ালগ বন্ধ করুন')}
@@ -604,6 +699,7 @@ export function MfsSettlementStudioPanel({
               onClick={() => {
                 setShowBatchModal(false);
                 setBatchResult(null);
+                setModalError(null);
               }}
             >
               {L('Done', 'সম্পন্ন')}
@@ -616,6 +712,7 @@ export function MfsSettlementStudioPanel({
                 onClick={() => {
                   setShowBatchModal(false);
                   setBatchResult(null);
+                  setModalError(null);
                 }}
               >
                 {L('Cancel', 'বাতিল')}
@@ -646,7 +743,7 @@ export function MfsSettlementStudioPanel({
                 <p className="ql-num font-bold text-ql-ink">{batchResult.batchReference}</p>
               </div>
               <div>
-                <p className="text-ql-ink-muted">{L('Gross Total', 'সর্বমোট')}</p>
+                <p className="text-ql-ink-muted">{L('Gross AR (1120)', 'মোট প্রাপ্য (১১২০)')}</p>
                 <p className="ql-num font-bold text-ql-ink">BDT {batchResult.totalGrossBdt}</p>
               </div>
               <div>
@@ -654,13 +751,19 @@ export function MfsSettlementStudioPanel({
                 <p className="ql-num font-bold text-ql-warning">BDT {batchResult.totalMdrFeeBdt}</p>
               </div>
               <div>
-                <p className="text-ql-ink-muted">{L('Net Settled (1120)', 'নিট নিষ্পত্তি (১১২০)')}</p>
+                <p className="text-ql-ink-muted">
+                  {L(
+                    `Net Settled (${walletAccountCodeForProvider(batchResult.provider)})`,
+                    `নিট নিষ্পত্তি (${toBanglaDigits(walletAccountCodeForProvider(batchResult.provider))})`,
+                  )}
+                </p>
                 <p className="ql-num font-bold text-ql-success">BDT {batchResult.totalNetSettledBdt}</p>
               </div>
             </div>
           </div>
         ) : (
           <form id="mfs-batch-form" onSubmit={handleRunBatchReconcile} className="space-y-4">
+            {modalError ? <ErrorBanner message={modalError} /> : null}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label={L('Gateway Provider', 'গেটওয়ে প্রোভাইডার')}>
                 <select
@@ -694,8 +797,23 @@ export function MfsSettlementStudioPanel({
 
             <Field
               label={L(
-                'Transactions JSON Array (externalTrxId, amount, mdrFeeBps, invoiceId)',
-                'লেনদেন JSON অ্যারে (externalTrxId, amount, mdrFeeBps, invoiceId)',
+                `Batch HMAC-SHA256 Signature (Optional if per-transaction signature is included; verified via ${batchProvider}_WEBHOOK_SECRET)`,
+                `ব্যাচ HMAC-SHA256 স্বাক্ষর (প্রতিটি লেনদেনে স্বাক্ষর থাকলে ঐচ্ছিক; ${batchProvider}_WEBHOOK_SECRET দিয়ে যাচাইকৃত)`,
+              )}
+            >
+              <input
+                type="text"
+                className={`${INPUT_CLASS} ql-num text-xs`}
+                value={batchSignature}
+                onChange={(e) => setBatchSignature(e.target.value)}
+                placeholder={L('sha256=<hex> or base64 HMAC signature for the batch payload', 'ব্যাচ পেলোডের sha256=<hex> বা base64 HMAC স্বাক্ষর')}
+              />
+            </Field>
+
+            <Field
+              label={L(
+                'Transactions JSON Array (externalTrxId, amount, mdrFeeBps, invoiceId, signature)',
+                'লেনদেন JSON অ্যারে (externalTrxId, amount, mdrFeeBps, invoiceId, signature)',
               )}
             >
               <textarea

@@ -10,6 +10,7 @@ import {
   type InstitutionalVoucherData,
 } from '../../components/print/InstitutionalVoucherModal';
 import { localized } from '../../core/i18n';
+import { normalizeDigits } from '../../core/money';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import {
   ConnectedDocumentHeader,
@@ -34,23 +35,295 @@ import {
 
 type MatchBadge = { label: string; className: string };
 
-/** 3-way match (PO ↔ GRN ↔ Bill) via integer poisha comparison only. */
-function threeWayMatchBadge(
+function parseQtyScaled4(raw: string): bigint {
+  const cleaned = normalizeDigits(raw).replace(/[,\s]/g, '').trim();
+  if (!cleaned || !/^\d*(\.\d*)?$/.test(cleaned) || cleaned === '.') return 0n;
+  const [wholeRaw = '0', fracRaw = ''] = cleaned.split('.');
+  const whole = wholeRaw === '' ? 0n : BigInt(wholeRaw);
+  const frac = BigInt((fracRaw + '0000').slice(0, 4));
+  return whole * 10_000n + frac;
+}
+
+function findMatchingPoLine(
+  docLine: PurchaseDocument['lines'][number],
+  poLines: PurchaseOrder['lines'],
+): PurchaseOrder['lines'][number] | undefined {
+  if (docLine.itemId) {
+    return (
+      poLines.find((pl) => pl.itemId === docLine.itemId && pl.descriptionEn === docLine.descriptionEn) ??
+      poLines.find((pl) => pl.itemId === docLine.itemId) ??
+      poLines.find((pl) => pl.itemId === null && pl.descriptionEn === docLine.descriptionEn)
+    );
+  }
+  return poLines.find((pl) => pl.descriptionEn === docLine.descriptionEn);
+}
+
+/** 3-way match (PO ↔ GRN ↔ Bill) checking GRN status and line quantities/prices. */
+export function threeWayMatchBadge(
   po: PurchaseOrder | null,
+  grn: GoodsReceivedNote | null,
   document: PurchaseDocument,
   L: (en: string, bn: string) => string,
 ): MatchBadge {
-  if (!document.poId && !document.grnId) return { label: L('Direct Bill (No PO/GRN)', 'সরাসরি বিল (পিও/জিআরএন নেই)'), className: 'ql-badge ql-badge-neutral' };
+  if (!document.poId && !document.grnId) {
+    return {
+      label: L('Direct Bill (No PO/GRN)', 'সরাসরি বিল (পিও/জিআরএন নেই)'),
+      className: 'ql-badge ql-badge-neutral',
+    };
+  }
+  if (po?.status === 'CANCELLED') {
+    return {
+      label: L('3-Way Variance (PO Cancelled)', '৩-পথ পার্থক্য (পিও বাতিল)'),
+      className: 'ql-badge ql-badge-danger',
+    };
+  }
+  if (grn?.status === 'CANCELLED') {
+    return {
+      label: L('3-Way Variance (GRN Cancelled)', '৩-পথ পার্থক্য (জিআরএন বাতিল)'),
+      className: 'ql-badge ql-badge-danger',
+    };
+  }
+  if (grn?.status === 'BILLED' && document.status === 'DRAFT') {
+    return {
+      label: L('3-Way Variance (GRN Already Billed)', '৩-পথ পার্থক্য (জিআরএন ইতিমধ্যে বিলকৃত)'),
+      className: 'ql-badge ql-badge-warning',
+    };
+  }
+  if (
+    grn &&
+    (grn.partyId !== document.partyId ||
+      (po && grn.poId && grn.poId !== po.id) ||
+      (!document.poId && grn.poId))
+  ) {
+    return {
+      label: L('3-Way Variance (PO/GRN Mismatch)', '৩-পথ পার্থক্য (পিও/জিআরএন অমিল)'),
+      className: 'ql-badge ql-badge-warning',
+    };
+  }
   if (po && toBigIntSafe(document.grossPoisha) > toBigIntSafe(po.totalPoisha)) {
     return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
   }
-  if (po && document.grnId) return { label: L('3-Way Matched', '৩-পথ মিলেছে'), className: 'ql-badge ql-badge-success' };
+
+  if (po || grn) {
+    const grnAcceptedByKey = new Map<string, bigint>();
+    if (grn) {
+      for (const gl of grn.lines) {
+        let key: string;
+        if (po && gl.poLineId && po.lines.some((pl) => pl.id === gl.poLineId)) {
+          key = `po:${gl.poLineId}`;
+        } else if (po) {
+          const matchedPo = po.lines.find((pl) => pl.itemId === gl.itemId);
+          key = matchedPo ? `po:${matchedPo.id}` : `item:${gl.itemId}`;
+        } else {
+          key = `item:${gl.itemId}`;
+        }
+        grnAcceptedByKey.set(key, (grnAcceptedByKey.get(key) ?? 0n) + parseQtyScaled4(gl.quantityAccepted));
+      }
+    }
+
+    const addedByPoLine = new Map<string, bigint>();
+    const addedByGrnKey = new Map<string, bigint>();
+
+    for (const docLine of document.lines) {
+      const qty = parseQtyScaled4(docLine.quantity);
+      if (qty <= 0n) {
+        return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
+      }
+
+      let matchedPoLine: PurchaseOrder['lines'][number] | undefined;
+      if (po) {
+        matchedPoLine = findMatchingPoLine(docLine, po.lines);
+        if (!matchedPoLine) {
+          return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
+        }
+        if (toBigIntSafe(docLine.unitPricePoisha) > toBigIntSafe(matchedPoLine.unitPricePoisha)) {
+          return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
+        }
+        const nextAdded = (addedByPoLine.get(matchedPoLine.id) ?? 0n) + qty;
+        addedByPoLine.set(matchedPoLine.id, nextAdded);
+        const ordered = parseQtyScaled4(matchedPoLine.quantityOrdered);
+        const received = parseQtyScaled4(matchedPoLine.quantityReceived);
+        const priorBilled = parseQtyScaled4(matchedPoLine.quantityBilled);
+        const cumulativeBilled = document.status === 'DRAFT' ? priorBilled + nextAdded : nextAdded;
+        if (
+          cumulativeBilled > ordered ||
+          cumulativeBilled > received ||
+          (document.status === 'POSTED' && (priorBilled > ordered || priorBilled > received))
+        ) {
+          return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
+        }
+      }
+
+      if (grn) {
+        const grnKey = matchedPoLine
+          ? `po:${matchedPoLine.id}`
+          : docLine.itemId
+            ? `item:${docLine.itemId}`
+            : `desc:${docLine.descriptionEn}`;
+        const nextGrnAdded = (addedByGrnKey.get(grnKey) ?? 0n) + qty;
+        addedByGrnKey.set(grnKey, nextGrnAdded);
+        const grnAccepted = grnAcceptedByKey.get(grnKey) ?? 0n;
+        if (grnAccepted <= 0n || nextGrnAdded > grnAccepted) {
+          return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
+        }
+      }
+    }
+  }
+
+  if (document.poId && document.grnId) {
+    if (po && grn) {
+      return { label: L('3-Way Matched', '৩-পথ মিলেছে'), className: 'ql-badge ql-badge-success' };
+    }
+    return { label: L('3-Way Linked', '৩-পথ সংযুক্ত'), className: 'ql-badge ql-badge-info' };
+  }
   return { label: L('2-Way Linked', '২-পথ সংযুক্ত'), className: 'ql-badge ql-badge-info' };
 }
 
 function taxWarnings(document: PurchaseDocument): string[] {
   const warnings = document.taxSnapshot?.warnings;
   return Array.isArray(warnings) ? warnings.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+export function buildPurchaseVoucherData(
+  document: PurchaseDocument,
+  company: { legalName?: string | null; bin?: string | null; tin?: string | null } | null | undefined,
+): InstitutionalVoucherData {
+  const effectiveType = document.documentType ?? document.docType;
+  const kind =
+    effectiveType === 'DEBIT_NOTE'
+      ? 'MUSHAK_6_8'
+      : effectiveType === 'IMPORT_BOE'
+        ? 'IMPORT_BOE'
+        : 'PURCHASE_BILL';
+
+  const glLines =
+    effectiveType === 'DEBIT_NOTE'
+      ? [
+          {
+            accountCode: '2110',
+            accountName: `Accounts Payable — ${document.partyNameEn}`,
+            memo: document.debitReason ?? document.narrationEn,
+            debitPoisha: document.grossPoisha,
+            creditPoisha: '0',
+          },
+          {
+            accountCode: '1310',
+            accountName: 'Purchase Returns & Allowances',
+            memo: document.narrationEn,
+            debitPoisha: '0',
+            creditPoisha: document.subtotalPoisha,
+          },
+          ...(toBigIntSafe(document.vatPoisha) > 0n
+            ? [
+                {
+                  accountCode: '1140',
+                  accountName: 'Input VAT Increasing Adjustment (Mushak 6.8)',
+                  memo: document.mushak68Number ?? 'Mushak 6.8',
+                  debitPoisha: '0',
+                  creditPoisha: document.vatPoisha,
+                },
+              ]
+            : []),
+        ]
+      : [
+          ...document.lines.map((line) => ({
+            accountCode: line.accountCode,
+            accountName: line.accountName,
+            memo: line.descriptionEn,
+            debitPoisha: line.costPoisha,
+            creditPoisha: '0',
+          })),
+          ...(toBigIntSafe(document.vatClaimablePoisha) > 0n
+            ? [
+                {
+                  accountCode: '1140',
+                  accountName: 'Input VAT Rebate Claimable (Mushak 6.1)',
+                  memo: document.supplierMushak63Serial ?? 'Mushak 6.3',
+                  debitPoisha: document.vatClaimablePoisha,
+                  creditPoisha: '0',
+                },
+              ]
+            : []),
+          {
+            accountCode: '2110',
+            accountName: `Accounts Payable — ${document.partyNameEn}`,
+            memo: `Supplier Inv ${document.supplierInvoiceNo}`,
+            debitPoisha: '0',
+            creditPoisha: document.grossPoisha,
+          },
+        ];
+
+  return {
+    kind,
+    companyName: company?.legalName ?? 'Bangladesh Statutory Entity',
+    companyBin: company?.bin ?? null,
+    companyTin: company?.tin ?? null,
+    voucherNo: document.documentNo ?? 'DRAFT',
+    statutorySerial:
+      document.mushak68Number ??
+      document.boeNumber ??
+      document.supplierMushak63Serial ??
+      document.supplierInvoiceNo,
+    date: document.docDate,
+    status: document.status,
+    counterpartyName: document.partyNameEn,
+    counterpartyBin: document.supplierBin,
+    counterpartyTin: document.supplierTin,
+    paymentMethod: document.paymentMethod,
+    narration: document.narrationEn,
+    metadata: [
+      {
+        labelEn: 'Supplier Invoice',
+        labelBn: 'সরবরাহকারীর চালান',
+        value: document.supplierInvoiceNo,
+      },
+      {
+        labelEn: 'Supplier Mushak 6.3',
+        labelBn: 'সরবরাহকারীর মূসক ৬.৩',
+        value: document.supplierMushak63Serial ?? '—',
+      },
+      ...(document.boeNumber
+        ? [
+            {
+              labelEn: 'Customs BoE No',
+              labelBn: 'কাস্টমস বিওই নম্বর',
+              value: `${document.customHouseCode ?? ''} ${document.boeNumber}`.trim(),
+            },
+          ]
+        : []),
+      {
+        labelEn: 'Journal Voucher',
+        labelBn: 'জার্নাল ভাউচার',
+        value: document.journalNumber ?? '—',
+      },
+    ],
+    lines: document.lines.map((line) => ({
+      lineNo: line.lineNo,
+      code: line.itemSku,
+      description: line.descriptionEn,
+      unit: line.unit,
+      quantity: line.quantity,
+      unitPricePoisha: line.unitPricePoisha,
+      basePoisha: line.lineBasePoisha,
+      vatRateBps: line.taxRateBps,
+      vatPoisha: line.vatPoisha,
+      totalPoisha: line.supplierPayablePoisha,
+    })),
+    glLines,
+    totals: {
+      subtotalPoisha: document.subtotalPoisha,
+      sdPoisha: document.sdPoisha ?? '0',
+      vatPoisha: document.vatPoisha,
+      withholdingPoisha:
+        toBigIntSafe(document.vdsPoisha) + toBigIntSafe(document.tdsPoisha),
+      netPayablePoisha: document.netPayablePoisha,
+      totalPoisha: document.grossPoisha,
+    },
+    totalPoisha: document.grossPoisha,
+    preparedBy: document.createdByName,
+    checkedBy: document.approvedByName ?? undefined,
+    approvedBy: document.postedByName ?? document.approvedByName ?? undefined,
+  };
 }
 
 export function PurchaseDetailPanel({
@@ -64,6 +337,9 @@ export function PurchaseDetailPanel({
   onChanged,
   onBack,
   bankAccounts = [],
+  initialDocument,
+  initialPo = null,
+  initialGrn = null,
 }: {
   companyId: string;
   documentId: string;
@@ -75,13 +351,16 @@ export function PurchaseDetailPanel({
   onChanged: (document: PurchaseDocument) => void;
   onBack: () => void;
   bankAccounts?: BankAccount[];
+  initialDocument?: PurchaseDocument;
+  initialPo?: PurchaseOrder | null;
+  initialGrn?: GoodsReceivedNote | null;
 }) {
   const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const auth = useAuth();
   const company = auth.activeCompany;
-  const [document, setDocument] = useState<PurchaseDocument | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [document, setDocument] = useState<PurchaseDocument | null>(initialDocument ?? null);
+  const [loading, setLoading] = useState(!initialDocument);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmPost, setConfirmPost] = useState(false);
@@ -93,147 +372,12 @@ export function PurchaseDetailPanel({
   const [busy, setBusy] = useState(false);
   const [voucherOpen, setVoucherOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
-  const [linkedPo, setLinkedPo] = useState<PurchaseOrder | null>(null);
-  const [linkedGrn, setLinkedGrn] = useState<GoodsReceivedNote | null>(null);
+  const [linkedPo, setLinkedPo] = useState<PurchaseOrder | null>(initialPo);
+  const [linkedGrn, setLinkedGrn] = useState<GoodsReceivedNote | null>(initialGrn);
 
   const voucherData = useMemo<InstitutionalVoucherData | null>(() => {
     if (!document) return null;
-    const effectiveType = document.documentType ?? document.docType;
-    const kind =
-      effectiveType === 'DEBIT_NOTE'
-        ? 'MUSHAK_6_8'
-        : effectiveType === 'IMPORT_BOE'
-          ? 'IMPORT_BOE'
-          : 'PURCHASE_BILL';
-
-    const glLines =
-      effectiveType === 'DEBIT_NOTE'
-        ? [
-            {
-              accountCode: '2110',
-              accountName: `Accounts Payable — ${document.partyNameEn}`,
-              memo: document.debitReason ?? document.narrationEn,
-              debitPoisha: document.grossPoisha,
-              creditPoisha: '0',
-            },
-            {
-              accountCode: '1310',
-              accountName: 'Purchase Returns & Allowances',
-              memo: document.narrationEn,
-              debitPoisha: '0',
-              creditPoisha: document.subtotalPoisha,
-            },
-            ...(toBigIntSafe(document.vatPoisha) > 0n
-              ? [
-                  {
-                    accountCode: '1140',
-                    accountName: 'Input VAT Decreasing Adjustment (Mushak 6.8)',
-                    memo: document.mushak68Number ?? 'Mushak 6.8',
-                    debitPoisha: '0',
-                    creditPoisha: document.vatPoisha,
-                  },
-                ]
-              : []),
-          ]
-        : [
-            ...document.lines.map((line) => ({
-              accountCode: line.accountCode,
-              accountName: line.accountName,
-              memo: line.descriptionEn,
-              debitPoisha: line.costPoisha,
-              creditPoisha: '0',
-            })),
-            ...(toBigIntSafe(document.vatClaimablePoisha) > 0n
-              ? [
-                  {
-                    accountCode: '1140',
-                    accountName: 'Input VAT Rebate Claimable (Mushak 6.1)',
-                    memo: document.supplierMushak63Serial ?? 'Mushak 6.3',
-                    debitPoisha: document.vatClaimablePoisha,
-                    creditPoisha: '0',
-                  },
-                ]
-              : []),
-            {
-              accountCode: '2110',
-              accountName: `Accounts Payable — ${document.partyNameEn}`,
-              memo: `Supplier Inv ${document.supplierInvoiceNo}`,
-              debitPoisha: '0',
-              creditPoisha: document.grossPoisha,
-            },
-          ];
-
-    return {
-      kind,
-      companyName: company?.legalName ?? 'Bangladesh Statutory Entity',
-      companyBin: company?.bin ?? null,
-      companyTin: company?.tin ?? null,
-      voucherNo: document.documentNo ?? 'DRAFT',
-      statutorySerial:
-        document.mushak68Number ??
-        document.boeNumber ??
-        document.supplierMushak63Serial ??
-        document.supplierInvoiceNo,
-      date: document.docDate,
-      status: document.status,
-      counterpartyName: document.partyNameEn,
-      counterpartyBin: document.supplierBin,
-      counterpartyTin: document.supplierTin,
-      paymentMethod: document.paymentMethod,
-      narration: document.narrationEn,
-      metadata: [
-        {
-          labelEn: 'Supplier Invoice',
-          labelBn: 'সরবরাহকারীর চালান',
-          value: document.supplierInvoiceNo,
-        },
-        {
-          labelEn: 'Supplier Mushak 6.3',
-          labelBn: 'সরবরাহকারীর মূসক ৬.৩',
-          value: document.supplierMushak63Serial ?? '—',
-        },
-        ...(document.boeNumber
-          ? [
-              {
-                labelEn: 'Customs BoE No',
-                labelBn: 'কাস্টমস বিওই নম্বর',
-                value: `${document.customHouseCode ?? ''} ${document.boeNumber}`.trim(),
-              },
-            ]
-          : []),
-        {
-          labelEn: 'Journal Voucher',
-          labelBn: 'জার্নাল ভাউচার',
-          value: document.journalNumber ?? '—',
-        },
-      ],
-      lines: document.lines.map((line) => ({
-        lineNo: line.lineNo,
-        code: line.itemSku,
-        description: line.descriptionEn,
-        unit: line.unit,
-        quantity: line.quantity,
-        unitPricePoisha: line.unitPricePoisha,
-        basePoisha: line.lineBasePoisha,
-        vatRateBps: line.taxRateBps,
-        vatPoisha: line.vatPoisha,
-        totalPoisha: line.supplierPayablePoisha,
-      })),
-      glLines,
-      totals: {
-        subtotalPoisha: document.subtotalPoisha,
-        sdPoisha: document.sdPoisha ?? '0',
-        vatPoisha: document.vatPoisha,
-        withholdingPoisha:
-          toBigIntSafe(document.vdsPoisha) + toBigIntSafe(document.tdsPoisha),
-        netPayablePoisha: document.netPayablePoisha,
-        totalPoisha: document.grossPoisha,
-      },
-      totalPoisha: document.grossPoisha,
-      preparedBy: document.createdByName,
-      checkedBy: document.approvedByName ?? undefined,
-      approvedBy: document.postedByName ?? document.approvedByName ?? undefined,
-    };
+    return buildPurchaseVoucherData(document, company);
   }, [company, document]);
 
   const load = useCallback(async () => {
@@ -243,11 +387,11 @@ export function PurchaseDetailPanel({
       const response = await purchaseApi.document(companyId, documentId);
       setDocument(response.document);
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setLoading(false);
     }
-  }, [companyId, documentId]);
+  }, [companyId, documentId, locale]);
 
   useEffect(() => {
     void load();
@@ -287,7 +431,7 @@ export function PurchaseDetailPanel({
       onChanged(result.document);
       setNotice('Document posted. The journal, stock receipt, tax evidence and AP item are committed together.');
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setBusy(false);
     }
@@ -306,7 +450,7 @@ export function PurchaseDetailPanel({
       onChanged(result.document);
       setNotice('Purchase document approved by a different controller. Posting is now permitted.');
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setBusy(false);
     }
@@ -331,7 +475,7 @@ export function PurchaseDetailPanel({
         ),
       );
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setBusy(false);
     }
@@ -444,7 +588,7 @@ export function PurchaseDetailPanel({
     },
   ];
 
-  const match = threeWayMatchBadge(linkedPo, document, L);
+  const match = threeWayMatchBadge(linkedPo, linkedGrn, document, L);
 
   return (
     <div className="space-y-4">
@@ -486,7 +630,9 @@ export function PurchaseDetailPanel({
           <span>
             {L('GRN', 'জিআরএন')}:{' '}
             {linkedGrn ? (
-              <span className="ql-num font-semibold text-ql-ink">{linkedGrn.grnNumber} · {linkedGrn.lines.length} {L('lines', 'সারি')}</span>
+              <span className="ql-num font-semibold text-ql-ink">
+                {linkedGrn.grnNumber} · {linkedGrn.lines.length} {L('lines', 'সারি')} · {humanizeEnumLabel(linkedGrn.status, locale)}
+              </span>
             ) : (
               <span className="text-ql-ink">{document.grnId ? L('Linked', 'সংযুক্ত') : L('None', 'নেই')}</span>
             )}
@@ -501,7 +647,7 @@ export function PurchaseDetailPanel({
 
       <div>
 
-        {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
+        {error ? <div className="mt-4"><ErrorBanner message={error} locale={locale} /></div> : null}
         {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
         {warnings.length > 0 ? (
           <div className="mt-4 space-y-2">

@@ -411,6 +411,7 @@ export function StatutoryPrintModal({
               cashLimit={tenant.accounting_policies.cash_disallowance_limit_poisha}
               journals={vault.journals}
               certificates={vault.vdsCertificates}
+              challans={challans}
             />
           ) : null}
 
@@ -420,7 +421,7 @@ export function StatutoryPrintModal({
     </div>
   );
 
-  return createPortal(content, document.body);
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1262,25 +1263,52 @@ function Mushak43Sheet({
 // (c) Mushak 9.1 — Monthly VAT Return
 // ---------------------------------------------------------------------------------------------
 
-function Mushak91Sheets({
-  ctx,
+export interface Mushak91PrintSummary {
+  sales: CommercialDoc[];
+  purchases: CommercialDoc[];
+  salesBase: bigint;
+  salesSd: bigint;
+  outputVat: bigint;
+  zeroBase: bigint;
+  exemptBase: bigint;
+  purchaseVat: bigint;
+  purchaseBase: bigint;
+  claimable: bigint;
+  disallowed: bigint;
+  vdsTotal: bigint;
+  tdsTotal: bigint;
+  creditNoteVat: bigint;
+  reverseChargeVat: bigint;
+  debitNoteVatClawback: bigint;
+  abnormalWastageClawback: bigint;
+  note26And27Total: bigint;
+  increasingTotal: bigint;
+  receivedCertificates: VdsCertificate[];
+  decreasing: bigint;
+  periodVatChallans: Challan[];
+  totalTreasuryDeposited: bigint;
+  netPayable: bigint;
+  closingBalance: bigint;
+}
+
+/**
+ * Computes Mushak 9.1 print totals matching server `computeVatReturnBalances`:
+ * - Negates purchase `DEBIT_NOTE` (Mushak 6.8) in `claimable` while surfacing Note 26-27 clawback in Part 5 without double-counting.
+ * - Preserves treasury challan deposits when computing Part 10 closing carry-forward (including when `netPayable < 0n`).
+ */
+export function computeMushak91PrintSummary({
   docs,
   period,
-  statements: _statements,
-  cashLimit: _cashLimit,
-  journals,
   certificates,
+  challans = [],
+  abnormalWastageClawback = 0n,
 }: {
-  ctx: SheetContext;
   docs: CommercialDoc[];
   period: string;
-  statements: FinancialStatements;
-  cashLimit: bigint;
-  journals: ReturnType<typeof useVault>['journals'];
-  certificates: ReturnType<typeof useVault>['vdsCertificates'];
-}) {
-  const { money, label, isBn, tenant, binUnit } = ctx;
-
+  certificates: VdsCertificate[];
+  challans?: Challan[];
+  abnormalWastageClawback?: bigint;
+}): Mushak91PrintSummary {
   const inPeriod = docs.filter((entry) => entry.doc_date.startsWith(period) && entry.status === 'POSTED');
   const sales = inPeriod.filter(
     (entry) => entry.doc_type === 'SALES_INVOICE' || entry.doc_type === 'CREDIT_NOTE',
@@ -1289,7 +1317,9 @@ function Mushak91Sheets({
     (entry) =>
       entry.doc_type === 'PURCHASE_BILL' ||
       entry.doc_type === 'EXPENSE_VOUCHER' ||
-      entry.doc_type === 'IMPORTED_SERVICE',
+      entry.doc_type === 'IMPORTED_SERVICE' ||
+      (entry.doc_type as string) === 'IMPORT_BOE' ||
+      (entry.doc_type as string) === 'DEBIT_NOTE',
   );
 
   const standardSales = sales.filter((entry) => entry.tax_category !== 'EXPORT_ZERO' && entry.tax_category !== 'EXEMPT');
@@ -1297,6 +1327,8 @@ function Mushak91Sheets({
   const exempt = sales.filter((entry) => entry.tax_category === 'EXEMPT');
   const signed = (entry: CommercialDoc, amount: bigint): bigint =>
     entry.doc_type === 'CREDIT_NOTE' ? -amount : amount;
+  const purchaseSigned = (entry: CommercialDoc, amount: bigint): bigint =>
+    (entry.doc_type as string) === 'DEBIT_NOTE' ? -amount : amount;
 
   const salesBase = sumPoisha(standardSales, (entry) => signed(entry, entry.base_poisha));
   const salesSd = sumPoisha(sales, (entry) => signed(entry, entry.sd_poisha));
@@ -1304,35 +1336,137 @@ function Mushak91Sheets({
   const zeroBase = sumPoisha(zeroRated, (entry) => signed(entry, entry.base_poisha));
   const exemptBase = sumPoisha(exempt, (entry) => signed(entry, entry.base_poisha));
 
-  const purchaseVat = sumPoisha(purchases, (entry) => entry.vat_poisha);
-  const purchaseBase = sumPoisha(purchases, (entry) => entry.base_poisha);
+  const purchaseVat = sumPoisha(purchases, (entry) => purchaseSigned(entry, entry.vat_poisha));
+  const purchaseBase = sumPoisha(purchases, (entry) => purchaseSigned(entry, entry.base_poisha));
   const annotatedPurchases = purchases as Array<
     CommercialDoc & { tax_claimable_poisha?: bigint; tax_disallowed_poisha?: bigint }
   >;
   const claimable = annotatedPurchases.reduce(
-    (total, entry) => total + (entry.tax_claimable_poisha ?? entry.vat_poisha),
+    (total, entry) => total + purchaseSigned(entry, entry.tax_claimable_poisha ?? entry.vat_poisha),
     0n,
   );
   const disallowed = annotatedPurchases.reduce(
-    (total, entry) => total + (entry.tax_disallowed_poisha ?? 0n),
+    (total, entry) => total + purchaseSigned(entry, entry.tax_disallowed_poisha ?? 0n),
     0n,
   );
-  const vdsTotal = sumPoisha(purchases, (entry) => entry.vds_poisha);
-  const tdsTotal = sumPoisha(purchases, (entry) => entry.tds_poisha);
+  const debitNoteVatClawback = annotatedPurchases
+    .filter((entry) => (entry.doc_type as string) === 'DEBIT_NOTE')
+    .reduce((total, entry) => total + (entry.tax_claimable_poisha ?? entry.vat_poisha), 0n);
+
+  const nonDebitNotePurchases = purchases.filter((entry) => (entry.doc_type as string) !== 'DEBIT_NOTE');
+  const vdsTotal = sumPoisha(nonDebitNotePurchases, (entry) => entry.vds_poisha);
+  const tdsTotal = sumPoisha(nonDebitNotePurchases, (entry) => entry.tds_poisha);
   const creditNoteVat = sales
     .filter((entry) => entry.doc_type === 'CREDIT_NOTE')
-    .reduce((total, entry) => total - entry.vat_poisha, 0n);
+    .reduce((total, entry) => total + entry.vat_poisha, 0n);
   const reverseChargeVat = sumPoisha(
-    purchases.filter((entry) => entry.reverse_charge),
+    nonDebitNotePurchases.filter((entry) => entry.reverse_charge),
     (entry) => entry.vat_poisha,
   );
 
   const receivedCertificates = certificates.filter(
-    (certificate) => certificate.direction === 'RECEIVED' && (certificate.status === 'RECEIVED' || certificate.status === 'VERIFIED'),
+    (certificate) =>
+      certificate.direction === 'RECEIVED' &&
+      (certificate.status === 'RECEIVED' || certificate.status === 'VERIFIED') &&
+      (!certificate.certificate_date || certificate.certificate_date.startsWith(period)),
   );
   const decreasing = receivedCertificates.reduce((total, certificate) => total + certificate.vds_poisha, 0n);
-  const netPayable = outputVat - claimable - decreasing;
-  const closingBalance = netPayable < 0n ? -netPayable : 0n;
+
+  const periodVatChallans = challans.filter(
+    (challan) =>
+      (challan.status === 'DEPOSITED' || challan.status === 'CERTIFIED') &&
+      (challan.type === 'VAT' || challan.type === 'VDS') &&
+      (challan.period_code ? challan.period_code === period : (challan.deposit_date ?? '').startsWith(period)),
+  );
+  const totalTreasuryDeposited = sumPoisha(periodVatChallans, (challan) => challan.amount_poisha);
+
+  const note26And27Total = abnormalWastageClawback + debitNoteVatClawback;
+  const increasingTotal = vdsTotal + reverseChargeVat + note26And27Total;
+  const netPayable =
+    outputVat - claimable + vdsTotal + reverseChargeVat + abnormalWastageClawback - decreasing;
+  const closingBalance =
+    netPayable < 0n
+      ? -netPayable + totalTreasuryDeposited
+      : totalTreasuryDeposited > netPayable
+        ? totalTreasuryDeposited - netPayable
+        : 0n;
+
+  return {
+    sales,
+    purchases,
+    salesBase,
+    salesSd,
+    outputVat,
+    zeroBase,
+    exemptBase,
+    purchaseVat,
+    purchaseBase,
+    claimable,
+    disallowed,
+    vdsTotal,
+    tdsTotal,
+    creditNoteVat,
+    reverseChargeVat,
+    debitNoteVatClawback,
+    abnormalWastageClawback,
+    note26And27Total,
+    increasingTotal,
+    receivedCertificates,
+    decreasing,
+    periodVatChallans,
+    totalTreasuryDeposited,
+    netPayable,
+    closingBalance,
+  };
+}
+
+function Mushak91Sheets({
+  ctx,
+  docs,
+  period,
+  statements: _statements,
+  cashLimit: _cashLimit,
+  journals,
+  certificates,
+  challans = [],
+}: {
+  ctx: SheetContext;
+  docs: CommercialDoc[];
+  period: string;
+  statements: FinancialStatements;
+  cashLimit: bigint;
+  journals: ReturnType<typeof useVault>['journals'];
+  certificates: ReturnType<typeof useVault>['vdsCertificates'];
+  challans?: Challan[];
+}) {
+  const { money, label, isBn, tenant, binUnit } = ctx;
+  const {
+    sales,
+    purchases,
+    salesBase,
+    salesSd,
+    outputVat,
+    zeroBase,
+    exemptBase,
+    purchaseVat,
+    purchaseBase,
+    claimable,
+    disallowed,
+    vdsTotal,
+    tdsTotal,
+    creditNoteVat,
+    reverseChargeVat,
+    debitNoteVatClawback,
+    abnormalWastageClawback,
+    note26And27Total,
+    increasingTotal,
+    receivedCertificates,
+    decreasing,
+    periodVatChallans,
+    totalTreasuryDeposited,
+    netPayable,
+    closingBalance,
+  } = computeMushak91PrintSummary({ docs, period, certificates, challans });
 
   // GL proof comes from the immutable journals for this period, not from a display KPI. The
   // decreasing adjustment is supported by customer Mushak 6.6 certificates and sits outside the
@@ -1402,15 +1536,31 @@ function Mushak91Sheets({
     },
     {
       part: 5,
-      title_en: 'VAT withheld at source',
-      title_bn: 'উৎসে কর্তিত মূসক',
-      total_poisha: vdsTotal,
+      title_en: 'Increasing adjustments (Notes 24–28)',
+      title_bn: 'বৃদ্ধিকারী সমন্বয় (নোট ২৪–২৮)',
+      total_poisha: increasingTotal,
       rows: [
         {
-          label_en: 'VDS withheld from suppliers (deposit evidence is in the treasury challan register)',
-          label_bn: 'সরবরাহকারীদের নিকট হতে কর্তিত ভিডিএস (জমার প্রমাণ কোষাগার চালান রেজিস্টারে)',
+          label_en: 'Note 24: VDS withheld from suppliers (deposit evidence is in the treasury challan register)',
+          label_bn: 'নোট ২৪: সরবরাহকারীদের নিকট হতে কর্তিত ভিডিএস (জমার প্রমাণ কোষাগার চালান রেজিস্টারে)',
           amount_poisha: vdsTotal,
-          note: label('Not a deposit acknowledgement', 'জমার স্বীকৃতি নয়'),
+        },
+        {
+          label_en: 'Note 25: Reverse-charge VAT on imported services',
+          label_bn: 'নোট ২৫: আমদানিকৃত সেবার বিপরীতে রিভার্স চার্জ ভ্যাট',
+          amount_poisha: reverseChargeVat,
+        },
+        {
+          label_en: 'Note 26–27: Debit Note (6.8) & Abnormal Wastage VAT clawback',
+          label_bn: 'নোট ২৬–২৭: ডেবিট নোট (৬.৮) ও অস্বাভাবিক অপচয় ভ্যাট সমন্বয়',
+          amount_poisha: note26And27Total,
+          note:
+            debitNoteVatClawback > 0n
+              ? label(
+                  `Includes ${money(debitNoteVatClawback, { symbol: false })} BDT M6.8 debit note clawback`,
+                  `মূসক ৬.৮ ডেবিট নোট সমন্বয় ${money(debitNoteVatClawback, { symbol: false })} টাকা অন্তর্ভুক্ত`,
+                )
+              : undefined,
         },
       ],
     },
@@ -1427,8 +1577,8 @@ function Mushak91Sheets({
           note: receivedCertificates.length ? undefined : label('No certificates received yet', 'এখনো কোনো সনদ প্রাপ্ত হয়নি'),
         },
         {
-          label_en: 'Credit notes included as negative output lines',
-          label_bn: 'ঋণাত্মক আউটপুট লাইন হিসেবে অন্তর্ভুক্ত ক্রেডিট নোট',
+          label_en: 'Credit notes issued (Mushak 6.7 VAT reduction)',
+          label_bn: 'ইস্যুকৃত ক্রেডিট নোট (মূসক ৬.৭ ভ্যাট হ্রাস)',
           amount_poisha: creditNoteVat,
           note: label('No separate bad-debt relief is claimed', 'আলাদা কু-ঋণ রিলিফ দাবি করা হয় না'),
         },
@@ -1436,8 +1586,8 @@ function Mushak91Sheets({
     },
     {
       part: 7,
-      title_en: 'Increasing adjustment — disallowed input',
-      title_bn: 'বৃদ্ধি সমন্বয় — অগ্রহণযোগ্য ইনপুট',
+      title_en: 'Disallowed input VAT (s.46 — excluded from Part 8)',
+      title_bn: 'অগ্রহণযোগ্য ইনপুট মূসক (ধারা ৪৬ — অংশ ৮ থেকে বাদ)',
       total_poisha: disallowed,
       rows: [
         {
@@ -1464,7 +1614,12 @@ function Mushak91Sheets({
       total_poisha: netPayable,
       rows: [
         { label_en: 'Output VAT', label_bn: 'আউটপুট মূসক', amount_poisha: outputVat },
-        { label_en: 'Less: input rebate', label_bn: 'বিয়োগ: ইনপুট রিবেট', amount_poisha: -claimable },
+        { label_en: 'Less: input rebate (net of M6.8 debit notes)', label_bn: 'বিয়োগ: ইনপুট রিবেট (মূসক ৬.৮ ডেবিট নোটসহ সমন্বিত)', amount_poisha: -claimable },
+        {
+          label_en: 'Plus: VDS, reverse-charge & wastage adjustments',
+          label_bn: 'যোগ: ভিডিএস, রিভার্স চার্জ ও অপচয় সমন্বয়',
+          amount_poisha: vdsTotal + reverseChargeVat + abnormalWastageClawback,
+        },
         { label_en: 'Less: customer 6.6 decreasing adjustment', label_bn: 'বিয়োগ: গ্রাহক ৬.৬ হ্রাস সমন্বয়', amount_poisha: -decreasing },
       ],
     },
@@ -1474,7 +1629,16 @@ function Mushak91Sheets({
       title_bn: 'পরবর্তী সময়ে বহনযোগ্য উদ্বৃত্ত',
       total_poisha: closingBalance,
       rows: [
-        { label_en: 'Excess input rebate c/f', label_bn: 'অতিরিক্ত ইনপুট রিবেট বহন', amount_poisha: closingBalance },
+        {
+          label_en: `Treasury deposits in period (${periodVatChallans.length} challan(s))`,
+          label_bn: `মেয়াদে কোষাগারে জমা (${periodVatChallans.length}টি চালান)`,
+          amount_poisha: totalTreasuryDeposited,
+        },
+        {
+          label_en: 'Note 65: Closing VAT balance c/f (excess input + treasury)',
+          label_bn: 'নোট ৬৫: সমাপনী ভ্যাট জের বহন (অতিরিক্ত ইনপুট + কোষাগার জমা)',
+          amount_poisha: closingBalance,
+        },
       ],
     },
     {
@@ -1569,6 +1733,9 @@ function Mushak91Sheets({
                       <span className="block font-bangla text-[6.5pt] leading-tight text-black/55">
                         {row.label_bn}
                       </span>
+                      {row.amount_poisha !== 0n && row.note ? (
+                        <span className="block text-[5.8pt] leading-tight text-black/60">{row.note}</span>
+                      ) : null}
                     </td>
                     <td className="whitespace-nowrap px-1.5 py-[3px] text-right align-top font-mono">
                       {row.amount_poisha !== 0n
@@ -1591,7 +1758,7 @@ function Mushak91Sheets({
         ))}
       </div>
 
-      <div className="mt-2 grid grid-cols-3 gap-0 border-2 border-black">
+      <div className="mt-2 grid grid-cols-4 gap-0 border-2 border-black">
         <div className="border-r border-black p-2">
           <p className="text-[6.5pt] uppercase tracking-[0.1em] text-black/60">{label('Output tax', 'আউটপুট কর')}</p>
           <p className="font-mono text-[10pt] font-bold">{money(outputVat, { symbol: false })}</p>
@@ -1600,9 +1767,13 @@ function Mushak91Sheets({
           <p className="text-[6.5pt] uppercase tracking-[0.1em] text-black/60">{label('Input rebate', 'ইনপুট রিবেট')}</p>
           <p className="font-mono text-[10pt] font-bold">{money(claimable, { symbol: false })}</p>
         </div>
-        <div className="p-2">
+        <div className="border-r border-black p-2">
           <p className="text-[6.5pt] uppercase tracking-[0.1em] text-black/60">{label('Net payable', 'নিট প্রদেয়')}</p>
           <p className="font-mono text-[10pt] font-bold">{money(netPayable, { symbol: false })}</p>
+        </div>
+        <div className="p-2">
+          <p className="text-[6.5pt] uppercase tracking-[0.1em] text-black/60">{label('Closing balance c/f', 'সমাপনী জের বহন')}</p>
+          <p className="font-mono text-[10pt] font-bold">{money(closingBalance, { symbol: false })}</p>
         </div>
       </div>
 

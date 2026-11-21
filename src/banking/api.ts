@@ -95,10 +95,34 @@ export interface BankStatementPreviewRow {
   errors: Array<{ rowNumber: number; code: string; field: string; message: string }>;
 }
 
+export type BankStatementPerspective = 'BANK' | 'ACCOUNTING';
+
+export interface BankStatementMappingInput {
+  date?: string | null;
+  description?: string | null;
+  reference?: string | null;
+  debit?: string | null;
+  credit?: string | null;
+  amount?: string | null;
+  inflow?: string | null;
+  outflow?: string | null;
+  perspective?: BankStatementPerspective;
+  balance?: string | null;
+}
+
 export interface BankStatementPreview {
   headers: string[];
-  detectedMapping: Partial<Record<'date' | 'description' | 'reference' | 'debit' | 'credit' | 'balance', string>>;
-  mapping: Record<'date' | 'description' | 'reference' | 'debit' | 'credit' | 'balance', string>;
+  detectedMapping: Partial<
+    Record<'date' | 'description' | 'reference' | 'debit' | 'credit' | 'amount' | 'balance', string>
+  > & {
+    perspective?: BankStatementPerspective;
+  };
+  mapping: Record<'date' | 'description' | 'reference' | 'debit' | 'credit' | 'balance', string> & {
+    amount?: string | null;
+    inflow?: string | null;
+    outflow?: string | null;
+    perspective?: BankStatementPerspective;
+  };
   rows: BankStatementPreviewRow[];
   truncated: boolean;
   limits: { maxRows: number; maxBytes: number; previewRows: number };
@@ -343,7 +367,10 @@ export const bankingApi = {
   preview: (
     companyId: string,
     bankAccountId: string,
-    input: { content: string; mapping?: Record<string, string | null | undefined> },
+    input: {
+      content: string;
+      mapping?: BankStatementMappingInput | Record<string, string | null | undefined>;
+    },
   ) =>
     apiRequest<{ preview: BankStatementPreview }>(
       `/companies/${companyId}/bank-accounts/${bankAccountId}/statements/preview`,
@@ -356,7 +383,7 @@ export const bankingApi = {
       content: string;
       sourceFileName: string;
       sourceMimeType: string;
-      mapping?: Record<string, string | null | undefined>;
+      mapping?: BankStatementMappingInput | Record<string, string | null | undefined>;
     },
     idempotencyKey: string,
   ) =>
@@ -598,6 +625,7 @@ export const bankingApi = {
       provider: 'SSLCOMMERZ' | 'AAMARPAY';
       batchReference: string;
       settlementDate: string;
+      signature?: string;
       transactions: Array<{
         externalTrxId: string;
         invoiceId?: string | null;
@@ -605,12 +633,14 @@ export const bankingApi = {
         amount?: string | number;
         mdrFeeBps?: number;
         valueDate?: string;
+        signature?: string;
       }>;
     },
+    headers: Record<string, string> = {},
   ) =>
     apiRequest<{ success: boolean; result: PgwBatchReconciliationResult }>(
       `/companies/${companyId}/mfs/settlements/reconcile`,
-      { method: 'POST', body: input },
+      { method: 'POST', body: input, headers },
     ),
   simulateMfsWebhook: (
     companyId: string,
@@ -826,6 +856,7 @@ export interface PgwBatchReconciliationResult {
   batchReference: string;
   provider: 'BKASH' | 'NAGAD' | 'SSLCOMMERZ' | 'AAMARPAY';
   settlementDate: string;
+  verificationStatus?: 'VERIFIED' | 'PENDING_VERIFICATION';
   totalTransactions: number;
   reconciledCount: number;
   replayedCount: number;

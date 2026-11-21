@@ -159,6 +159,94 @@ function blankGrnLine(): GrnFormLine {
   return { key: newKey('grn-line'), poLineId: '', itemId: '', quantityReceived: '1', quantityAccepted: '1', unitCost: '' };
 }
 
+export function buildGrnLinesFromPo(po: PurchaseOrder, fallbackItemId = ''): {
+  lines: GrnFormLine[];
+  hasRemainingQuantity: boolean;
+} {
+  const mapped = po.lines.map((line) => {
+    const ord = parseQtyScaled4(line.quantityOrdered);
+    const rec = parseQtyScaled4(line.quantityReceived);
+    const rem = ord > rec ? ord - rec : 0n;
+    const qtyText = formatQtyScaled4(rem);
+    return {
+      rem,
+      line: {
+        key: newKey('grn-line'),
+        poLineId: line.id,
+        itemId: line.itemId ?? fallbackItemId,
+        quantityReceived: qtyText,
+        quantityAccepted: qtyText,
+        unitCost: line.unitPriceBdt,
+      },
+    };
+  });
+  const pending = mapped.filter((entry) => entry.rem > 0n).map((entry) => entry.line);
+  if (pending.length > 0) {
+    return { lines: pending, hasRemainingQuantity: true };
+  }
+  return {
+    lines: mapped.length > 0 ? mapped.map((entry) => entry.line) : [blankGrnLine()],
+    hasRemainingQuantity: false,
+  };
+}
+
+export function GrnCreateBillAction({
+  grn,
+  L,
+  onCreateBill,
+}: {
+  grn: GoodsReceivedNote;
+  L: (en: string, bn: string) => string;
+  onCreateBill: (grn: GoodsReceivedNote) => void;
+}) {
+  return (
+    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+      {grn.status === 'BILLED' ? (
+        <span
+          className="ql-badge ql-badge-neutral"
+          title={L(
+            'This GRN has already been billed and cannot be billed again.',
+            'এই জিআরএন-এর বিপরীতে ইতিমধ্যেই বিল তৈরি হয়েছে; পুনরায় বিল করা যাবে না।',
+          )}
+        >
+          {L('Already billed', 'ইতিমধ্যে বিলকৃত')}
+        </span>
+      ) : grn.status === 'CANCELLED' ? (
+        <span
+          className="ql-badge ql-badge-danger"
+          title={L(
+            'Cancelled GRNs cannot be billed.',
+            'বাতিলকৃত জিআরএন থেকে বিল তৈরি করা যাবে না।',
+          )}
+        >
+          {L('Cancelled', 'বাতিল')}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        disabled={grn.status === 'BILLED' || grn.status === 'CANCELLED'}
+        title={
+          grn.status === 'BILLED'
+            ? L(
+                'This GRN has already been billed and cannot be billed again.',
+                'এই জিআরএন-এর বিপরীতে ইতিমধ্যেই বিল তৈরি হয়েছে; পুনরায় বিল করা যাবে না।',
+              )
+            : grn.status === 'CANCELLED'
+              ? L(
+                  'Cancelled GRNs cannot be billed.',
+                  'বাতিলকৃত জিআরএন থেকে বিল তৈরি করা যাবে না।',
+                )
+              : undefined
+        }
+        className="ql-btn ql-btn-primary min-h-8 px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-45"
+        onClick={() => onCreateBill(grn)}
+      >
+        {L('Create Bill', 'বিল তৈরি')}
+      </button>
+    </div>
+  );
+}
+
 function poStatusTone(status: string): string {
   if (status === 'BILLED' || status === 'RECEIVED' || status === 'APPROVED') return 'ql-badge ql-badge-success';
   if (status === 'PARTIALLY_RECEIVED' || status === 'OPEN') return 'ql-badge ql-badge-info';
@@ -416,11 +504,11 @@ export default function PurchasesPage() {
         bankAccounts: bankAccounts.bankAccounts,
       });
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setLoading(false);
     }
-  }, [companyId]);
+  }, [companyId, locale]);
 
   useEffect(() => {
     void loadRefs();
@@ -491,21 +579,18 @@ export default function PurchasesPage() {
   const populateGrnFromPo = (po: PurchaseOrder | undefined) => {
     if (!po) return;
     setGrnPartyId(po.partyId);
-    const mapped: GrnFormLine[] = po.lines.map((line) => {
-      const ord = parseQtyScaled4(line.quantityOrdered);
-      const rec = parseQtyScaled4(line.quantityReceived);
-      const rem = ord > rec ? ord - rec : ord;
-      const qtyText = formatQtyScaled4(rem > 0n ? rem : 10_000n);
-      return {
-        key: newKey('grn-line'),
-        poLineId: line.id,
-        itemId: line.itemId ?? activeItems[0]?.id ?? '',
-        quantityReceived: qtyText,
-        quantityAccepted: qtyText,
-        unitCost: line.unitPriceBdt,
-      };
-    });
-    setGrnLines(mapped.length > 0 ? mapped : [blankGrnLine()]);
+    const { lines, hasRemainingQuantity } = buildGrnLinesFromPo(po, activeItems[0]?.id ?? '');
+    setGrnLines(lines);
+    if (po.lines.length > 0 && !hasRemainingQuantity) {
+      setPoGrnError(
+        L(
+          'All ordered quantities on this Purchase Order have already been received (remaining unreceived quantity is 0).',
+          'এই ক্রয় আদেশের (পিও) অর্ডারকৃত সব পরিমাণ ইতিমধ্যেই গৃহীত হয়েছে (অবশিষ্ট পরিমাণ ০)।',
+        ),
+      );
+    } else {
+      setPoGrnError(null);
+    }
   };
 
   const openGrnForm = (po?: PurchaseOrder) => {
@@ -568,6 +653,35 @@ export default function PurchasesPage() {
     if (!grnWarehouseId) return setPoGrnError(L('Select a receiving warehouse.', 'গ্রহণকারী গুদাম নির্বাচন করুন।'));
     if (grnLines.some((l) => !l.itemId || parseQtyScaled4(l.quantityReceived) <= 0n)) {
       return setPoGrnError(L('Each GRN line requires an item and positive received quantity.', 'প্রতিটি জিআরএন সারিতে পণ্য ও ধনাত্মক প্রাপ্ত পরিমাণ আবশ্যক।'));
+    }
+    if (grnLines.some((l) => parseQtyScaled4(l.quantityAccepted.trim() || l.quantityReceived.trim()) > parseQtyScaled4(l.quantityReceived))) {
+      return setPoGrnError(L('Accepted quantity cannot exceed received quantity.', 'গৃহীত পরিমাণ প্রাপ্ত পরিমাণের চেয়ে বেশি হতে পারবে না।'));
+    }
+    if (grnPoId) {
+      const linkedPo = poById.get(grnPoId);
+      if (linkedPo) {
+        const pendingByPoLine = new Map<string, bigint>();
+        for (const line of grnLines) {
+          const poLine = line.poLineId
+            ? linkedPo.lines.find((pl) => pl.id === line.poLineId)
+            : linkedPo.lines.find((pl) => pl.itemId && pl.itemId === line.itemId);
+          if (!poLine) continue;
+          const ord = parseQtyScaled4(poLine.quantityOrdered);
+          const alreadyRec = parseQtyScaled4(poLine.quantityReceived);
+          const accepted = parseQtyScaled4(line.quantityAccepted.trim() || line.quantityReceived.trim());
+          const priorPending = pendingByPoLine.get(poLine.id) ?? 0n;
+          if (alreadyRec + priorPending + accepted > ord) {
+            const remaining = ord > alreadyRec ? ord - alreadyRec : 0n;
+            return setPoGrnError(
+              L(
+                `GRN accepted quantity exceeds remaining PO quantity (${formatQtyScaled4(remaining)}) for ${poLine.descriptionEn}.`,
+                `${poLine.descriptionEn}-এর জন্য জিআরএন গৃহীত পরিমাণ অবশিষ্ট পিও পরিমাণ (${formatQtyScaled4(remaining)}) অতিক্রম করেছে।`,
+              ),
+            );
+          }
+          pendingByPoLine.set(poLine.id, priorPending + accepted);
+        }
+      }
     }
     setGrnSaving(true);
     setPoGrnError(null);
@@ -660,7 +774,7 @@ export default function PurchasesPage() {
         }
       />
 
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ErrorBanner message={error} locale={locale} /> : null}
 
       <section
         aria-label={L('Purchases & payables snapshot', 'ক্রয় ও প্রদেয় সংক্ষেপ')}
@@ -1068,10 +1182,34 @@ export default function PurchasesPage() {
                             <div className="inline-flex flex-wrap justify-end gap-1.5">
                               {canCreateDraft ? (
                                 <>
-                                  <button type="button" className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[12px]" onClick={() => openGrnForm(po)}>
+                                  <button
+                                    type="button"
+                                    disabled={po.status === 'CANCELLED' || po.status === 'BILLED' || (ord > 0n && rec >= ord)}
+                                    title={
+                                      po.status === 'CANCELLED'
+                                        ? L('Cancelled POs cannot receive goods.', 'বাতিলকৃত পিও-তে মালামাল গ্রহণ করা যাবে না।')
+                                        : po.status === 'BILLED' || (ord > 0n && rec >= ord)
+                                          ? L('All ordered quantities on this PO have already been received.', 'এই পিও-এর অর্ডারকৃত সব পরিমাণ ইতিমধ্যেই গৃহীত হয়েছে।')
+                                          : undefined
+                                    }
+                                    className="ql-btn ql-btn-secondary min-h-8 px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-45"
+                                    onClick={() => openGrnForm(po)}
+                                  >
                                     {L('Record GRN', 'জিআরএন রেকর্ড')}
                                   </button>
-                                  <button type="button" className="ql-btn ql-btn-primary min-h-8 px-2.5 text-[12px]" onClick={() => openNewForm('PURCHASE_BILL', { poId: po.id, partyId: po.partyId })}>
+                                  <button
+                                    type="button"
+                                    disabled={po.status === 'CANCELLED' || po.status === 'BILLED'}
+                                    title={
+                                      po.status === 'CANCELLED'
+                                        ? L('Cancelled POs cannot be billed.', 'বাতিলকৃত পিও থেকে বিল তৈরি করা যাবে না।')
+                                        : po.status === 'BILLED'
+                                          ? L('This PO is already fully billed.', 'এই পিও-এর সম্পূর্ণ বিল ইতিমধ্যেই তৈরি হয়েছে।')
+                                          : undefined
+                                    }
+                                    className="ql-btn ql-btn-primary min-h-8 px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-45"
+                                    onClick={() => openNewForm('PURCHASE_BILL', { poId: po.id, partyId: po.partyId })}
+                                  >
                                     {L('Create Bill', 'বিল তৈরি')}
                                   </button>
                                 </>
@@ -1252,13 +1390,17 @@ export default function PurchasesPage() {
                           <td className="ql-num text-right text-ql-ink">{grn.lines.length}</td>
                           <td className="text-right">
                             {canCreateDraft ? (
-                              <button
-                                type="button"
-                                className="ql-btn ql-btn-primary min-h-8 px-2.5 text-[12px]"
-                                onClick={() => openNewForm('PURCHASE_BILL', { poId: grn.poId ?? null, grnId: grn.id, partyId: grn.partyId })}
-                              >
-                                {L('Create Bill', 'বিল তৈরি')}
-                              </button>
+                              <GrnCreateBillAction
+                                grn={grn}
+                                L={L}
+                                onCreateBill={(entry) =>
+                                  openNewForm('PURCHASE_BILL', {
+                                    poId: entry.poId ?? null,
+                                    grnId: entry.id,
+                                    partyId: entry.partyId,
+                                  })
+                                }
+                              />
                             ) : null}
                           </td>
                         </tr>

@@ -157,6 +157,7 @@ export function PurchaseFormPanel({
   initialPoId,
   initialGrnId,
   initialPartyId,
+  defaultGlDrawerOpen = false,
   onSaved,
   onCancel,
 }: {
@@ -167,6 +168,7 @@ export function PurchaseFormPanel({
   initialPoId?: string | null;
   initialGrnId?: string | null;
   initialPartyId?: string | null;
+  defaultGlDrawerOpen?: boolean;
   onSaved: (document: PurchaseDocument) => void;
   onCancel: () => void;
 }) {
@@ -699,7 +701,7 @@ export function PurchaseFormPanel({
       setSaveState('SAVED');
     } catch (caught) {
       setSaveState('ERROR');
-      const msg = apiErrorMessage(caught);
+      const msg = apiErrorMessage(caught, locale);
       setSaveError(msg);
       if (caught instanceof ApiError && caught.code === 'PURCHASE_TAX_POLICY_NOT_APPROVED') {
         setErrorCode(caught.code);
@@ -708,7 +710,7 @@ export function PurchaseFormPanel({
     } finally {
       savingRef.current = false;
     }
-  }, [canAutosave, companyId, fingerprint, payload, savedDocumentId]);
+  }, [canAutosave, companyId, fingerprint, locale, payload, savedDocumentId]);
   autosaveRef.current = autosave;
 
   useEffect(() => {
@@ -776,7 +778,7 @@ export function PurchaseFormPanel({
       );
       onSaved(result.document);
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
       if (caught instanceof ApiError) {
         setErrorCode(caught.code);
       } else if (caught && typeof (caught as { code?: unknown }).code === 'string') {
@@ -808,7 +810,7 @@ export function PurchaseFormPanel({
       );
       await save();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
       if (caught instanceof ApiError) {
         setErrorCode(caught.code);
       }
@@ -947,7 +949,7 @@ export function PurchaseFormPanel({
           </div>
         </div>
       ) : error ? (
-        <div className="mt-4"><ErrorBanner message={error} /></div>
+        <div className="mt-4"><ErrorBanner message={error} locale={locale} /></div>
       ) : null}
       {notice ? <div className="mt-4"><Notice message={notice} tone="success" /></div> : null}
       <div className="mt-4">
@@ -1159,7 +1161,16 @@ export function PurchaseFormPanel({
                     id="purchase-linked-po"
                     value={poId}
                     disabled={!partyId}
-                    onChange={(event) => setPoId(event.target.value)}
+                    onChange={(event) => {
+                      const nextPoId = event.target.value;
+                      setPoId(nextPoId);
+                      if (grnId) {
+                        const matchedGrn = partyGrns.find((entry) => entry.id === grnId);
+                        if (matchedGrn?.poId && nextPoId && matchedGrn.poId !== nextPoId) {
+                          setGrnId('');
+                        }
+                      }
+                    }}
                   >
                     <option value="">{L('None (direct bill)', 'নেই (সরাসরি বিল)')}</option>
                     {partyPos.map((po) => (
@@ -1187,11 +1198,21 @@ export function PurchaseFormPanel({
                     <option value="">{L('None', 'নেই')}</option>
                     {partyGrns
                       .filter((entry) => !poId || !entry.poId || entry.poId === poId)
-                      .map((grn) => (
-                        <option key={grn.id} value={grn.id}>
-                          {grn.grnNumber} · {formatDate(grn.receivedDate)}
-                        </option>
-                      ))}
+                      .map((grn) => {
+                        const unavailable =
+                          (grn.status === 'BILLED' || grn.status === 'CANCELLED') && grn.id !== grnId;
+                        const statusSuffix =
+                          grn.status === 'BILLED'
+                            ? ` · ${L('Already billed', 'ইতিমধ্যে বিলকৃত')}`
+                            : grn.status === 'CANCELLED'
+                              ? ` · ${L('Cancelled', 'বাতিল')}`
+                              : '';
+                        return (
+                          <option key={grn.id} value={grn.id} disabled={unavailable}>
+                            {grn.grnNumber} · {formatDate(grn.receivedDate)}{statusSuffix}
+                          </option>
+                        );
+                      })}
                   </select>
                 </div>
               </>
@@ -1599,7 +1620,7 @@ export function PurchaseFormPanel({
 
           <CollapsibleStatutoryGlDrawer
             title={L('Statutory Tax Split, Section 46 Rebate & GL Preview', 'বিধিবদ্ধ কর বিভাজন, ধারা ৪৬ রেয়াত ও জিএল প্রিভিউ')}
-            defaultOpen={false}
+            defaultOpen={defaultGlDrawerOpen}
             badge={
               statutorySplit.sec46.status === 'CLAIMABLE' ? (
                 <span className="ql-badge ql-badge-success text-[12px]">
@@ -1811,7 +1832,7 @@ export function PurchaseFormPanel({
                         </div>
                         {statutorySplit.effectiveVatPoisha > 0n ? (
                           <div className="flex items-center justify-between pl-3 text-ql-ink-muted">
-                            <span><span className="ql-num">Cr 1140</span> Input VAT Decreasing Adj.</span>
+                            <span><span className="ql-num">Cr 1140</span> {L('Input VAT Increasing Adj. (Mushak 6.8)', 'ইনপুট ভ্যাট বৃদ্ধিকারী সমন্বয় (মূসক ৬.৮)')}</span>
                             <span className="ql-num font-semibold text-ql-ink">
                               {formatPoishaBdt(statutorySplit.effectiveVatPoisha, locale)}
                             </span>

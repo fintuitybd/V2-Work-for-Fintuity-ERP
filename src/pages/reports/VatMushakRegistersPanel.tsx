@@ -102,9 +102,11 @@ export default function VatMushakRegistersPanel({
   const amount = (value: string | number | null | undefined) => (
     <span className="ql-num">{value == null ? '—' : money(BigInt(value))}</span>
   );
-  const rate = (value: string | number | null) => {
+  const rate = (value: string | number | null | undefined) => {
     if (value == null) return '—';
-    const digits = String(value).padStart(3, '0');
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return '—';
+    const digits = String(Math.trunc(numeric)).padStart(3, '0');
     return `${digits.slice(0, -2)}.${digits.slice(-2)}%`;
   };
   const totals = (entries: Array<[string, ReactNode]>) => (
@@ -184,11 +186,13 @@ export default function VatMushakRegistersPanel({
     case 'VAT_RETURN_DRAFT': {
       const vat = report as VatReturnDraft;
       const proof = vat.glProof;
+      const part10ClosingPoisha = vat.parts.find((part) => part.part === 10)?.totalPoisha;
+      const excessCarriedForwardPoisha = part10ClosingPoisha ?? vat.totals.excessInputCarriedForwardPoisha;
       const returnTotals: Array<[string, ReactNode]> = [
         [L('Output VAT', 'আউটপুট মূসক'), amount(vat.totals.outputVatPoisha)],
         [L('Input VAT claimable', 'দাবিযোগ্য ইনপুট মূসক'), amount(vat.totals.inputVatClaimablePoisha)],
         [L('Net payable', 'নিট প্রদেয়'), amount(vat.totals.netPayablePoisha)],
-        [L('Excess input carried forward', 'অতিরিক্ত ইনপুট বহন'), amount(vat.totals.excessInputCarriedForwardPoisha)],
+        [L('Excess input carried forward', 'অতিরিক্ত ইনপুট বহন'), amount(excessCarriedForwardPoisha)],
       ];
       const proofRows = [
         { key: 'output', cells: [L('Output VAT', 'আউটপুট মূসক'),
@@ -207,7 +211,18 @@ export default function VatMushakRegistersPanel({
                 {part.rows.map((row) => (
                   <div key={row.labelEn} className="flex justify-between gap-3 py-2">
                     <dt className="text-ql-ink-muted">{L(row.labelEn, row.labelBn)}</dt>
-                    <dd className="text-right">{row.amountPoisha === '0' && row.note ? row.note : amount(row.amountPoisha)}</dd>
+                    <dd className="text-right">
+                      {row.amountPoisha === '0' && row.note ? (
+                        row.note
+                      ) : (
+                        <>
+                          {amount(row.amountPoisha)}
+                          {row.note ? (
+                            <small className="mt-0.5 block text-[11px] font-normal text-ql-ink-muted">{row.note}</small>
+                          ) : null}
+                        </>
+                      )}
+                    </dd>
                   </div>
                 ))}
                 <div className="flex justify-between gap-2 pt-2 font-semibold">

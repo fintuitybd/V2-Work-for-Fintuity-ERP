@@ -9,6 +9,31 @@ import { dateToday, newIdempotencyKey, PoishaText } from '../ledger/ledgerUi';
 import { inventoryApi, type StockMovement } from '../../inventory/api';
 import { MOVEMENT_TYPE_LABELS, movementTone, movementTypeLabel, type InventoryRefs } from './inventoryUi';
 
+export type CommercialReversalOrigin = 'MANUFACTURING' | 'SALES' | 'PURCHASES';
+
+type ExtendedStockMovement = StockMovement & {
+  sourceDocId?: string | null;
+  journalSourceModule?: string | null;
+};
+
+/**
+ * Mirrors server/src/inventory/inventoryService.ts#isCommercialOrManufacturingMovement so
+ * movements linked to commercial or manufacturing documents direct users to their source document.
+ */
+export function commercialReversalOrigin(movement: StockMovement): CommercialReversalOrigin | null {
+  const ext = movement as ExtendedStockMovement;
+  if (movement.sourceType === 'MANUFACTURING' || ext.journalSourceModule === 'MANUFACTURING') {
+    return 'MANUFACTURING';
+  }
+  if (ext.journalSourceModule === 'SALES') return 'SALES';
+  if (ext.journalSourceModule === 'PURCHASES') return 'PURCHASES';
+  if (ext.sourceDocId && ext.sourceDocId === movement.commandId && ext.sourceDocId !== movement.id) {
+    if (movement.sourceType === 'SALES' || movement.sourceType === 'RETURN') return 'SALES';
+    if (movement.sourceType === 'GRN' || movement.sourceType === 'ADJUSTMENT') return 'PURCHASES';
+  }
+  return null;
+}
+
 export function StockLedgerPanel({
   companyId,
   refs,
@@ -16,6 +41,7 @@ export function StockLedgerPanel({
   canOverride,
   refreshKey,
   onChanged,
+  initialEntries,
 }: {
   companyId: string;
   refs: InventoryRefs;
@@ -23,6 +49,7 @@ export function StockLedgerPanel({
   canOverride: boolean;
   refreshKey: number;
   onChanged: () => void;
+  initialEntries?: StockMovement[];
 }) {
   const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
@@ -32,8 +59,8 @@ export function StockLedgerPanel({
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
-  const [entries, setEntries] = useState<StockMovement[]>([]);
-  const [total, setTotal] = useState(0);
+  const [entries, setEntries] = useState<StockMovement[]>(initialEntries ?? []);
+  const [total, setTotal] = useState(initialEntries?.length ?? 0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,11 +91,11 @@ export function StockLedgerPanel({
       setEntries(result.movements);
       setTotal(result.total);
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setLoading(false);
     }
-  }, [companyId, itemId, warehouseId, movementType, from, to, page]);
+  }, [companyId, itemId, warehouseId, movementType, from, to, page, locale]);
 
   useEffect(() => {
     void load();
@@ -126,7 +153,7 @@ export function StockLedgerPanel({
       onChanged();
       await load();
     } catch (caught) {
-      const message = apiErrorMessage(caught);
+      const message = apiErrorMessage(caught, locale);
       const code = (caught as { code?: string }).code;
       if (code === 'STOCK_INSUFFICIENT' && canOverride && !needsOverride) {
         setNeedsOverride(true);
@@ -158,7 +185,7 @@ export function StockLedgerPanel({
         </button>
       </div>
 
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ErrorBanner message={error} locale={locale} /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <DataTableContainer
@@ -228,7 +255,9 @@ export function StockLedgerPanel({
               </tr>
             ) : entries.length === 0 ? (
               <tr><td colSpan={10} className="py-8 text-center text-[13px] text-ql-ink-muted">{L('No stock movements match the filters.', 'ফিল্টারে কোনো স্টক মুভমেন্ট নেই।')}</td></tr>
-            ) : entries.map((movement) => (
+            ) : entries.map((movement) => {
+              const origin = commercialReversalOrigin(movement);
+              return (
               <tr key={movement.id} className="align-top">
                 <td className="ql-num text-[12px] text-ql-ink-muted">{movement.movementDate}</td>
                 <td>
@@ -255,16 +284,43 @@ export function StockLedgerPanel({
                   {movement.createdByName} · {new Date(movement.createdAt).toLocaleDateString()}
                 </td>
                 <td className="text-right">
-                  {canDispatch && movement.movementNo === 1 && !movement.reversalOfMovementId && !movement.isReversed ? (
+                  {movement.isReversed ? (
+                    <span className="text-[12px] text-ql-ink-muted">{L('Reversed', 'রিভার্সড')}</span>
+                  ) : origin && !movement.reversalOfMovementId ? (
+                    <span
+                      className="ql-badge ql-badge-neutral inline-flex cursor-default items-center gap-1 text-[12px]"
+                      title={
+                        origin === 'MANUFACTURING'
+                          ? L(
+                              'Manufacturing movements must be reversed via the originating Manufacturing batch.',
+                              'উৎপাদন স্টক মুভমেন্ট অবশ্যই মূল উৎপাদন ব্যাচ থেকে রিভার্স করতে হবে।',
+                            )
+                          : origin === 'SALES'
+                            ? L(
+                                'Commercial sales movements must be reversed via the originating Sales Invoice or Credit Note.',
+                                'বাণিজ্যিক বিক্রয় স্টক মুভমেন্ট অবশ্যই মূল বিক্রয় চালান বা ক্রেডিট নোট থেকে রিভার্স করতে হবে।',
+                              )
+                            : L(
+                                'Commercial purchase movements must be reversed via the originating Purchase Bill or Debit Note.',
+                                'বাণিজ্যিক ক্রয় স্টক মুভমেন্ট অবশ্যই মূল ক্রয় বিল বা ডেবিট নোট থেকে রিভার্স করতে হবে।',
+                              )
+                      }
+                    >
+                      {origin === 'MANUFACTURING'
+                        ? L('Reverse in Manufacturing', 'উৎপাদন থেকে রিভার্স')
+                        : origin === 'SALES'
+                          ? L('Reverse in Sales', 'বিক্রয় থেকে রিভার্স')
+                          : L('Reverse in Purchases', 'ক্রয় থেকে রিভার্স')}
+                    </span>
+                  ) : canDispatch && movement.movementNo === 1 && !movement.reversalOfMovementId ? (
                     <button type="button" onClick={() => openReverseDialog(movement)} className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-[12px]">
                       <RotateCcw size={12} aria-hidden="true" /> {L('Reverse', 'রিভার্স')}
                     </button>
-                  ) : movement.isReversed ? (
-                    <span className="text-[12px] text-ql-ink-muted">{L('Reversed', 'রিভার্সড')}</span>
                   ) : null}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </DataTableContainer>
@@ -304,7 +360,7 @@ export function StockLedgerPanel({
         }
       >
         <div className="space-y-3 text-[13px]">
-          {reverseError ? <ErrorBanner message={reverseError} /> : null}
+          {reverseError ? <ErrorBanner message={reverseError} locale={locale} /> : null}
           <label className="block">
             <span className="mb-1 block font-semibold text-ql-ink-muted">{L('Reversal date', 'রিভার্সালের তারিখ')}</span>
             <input

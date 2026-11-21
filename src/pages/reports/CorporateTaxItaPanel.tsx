@@ -13,6 +13,21 @@ function rateLabel(basisPoints: number) {
   return `${digits.slice(0, -2)}.${digits.slice(-2)}%`;
 }
 
+function safeBigInt(value: string | number | bigint | null | undefined): bigint {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? BigInt(Math.trunc(value)) : 0n;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return 0n;
+    try {
+      return BigInt(trimmed);
+    } catch {
+      return 0n;
+    }
+  }
+  return 0n;
+}
+
 export default function CorporateTaxItaPanel({
   schedule,
   audit,
@@ -20,9 +35,12 @@ export default function CorporateTaxItaPanel({
   money,
 }: CorporateTaxItaPanelProps) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
-  const amount = (poisha: string) => money(BigInt(poisha));
+  const amount = (poisha: string) => money(safeBigInt(poisha));
   const count = new Intl.NumberFormat(locale);
   const { section55AddBacks, depreciationTiming, section163MinimumTax, taxCredits } = schedule;
+  const netPayablePoisha = safeBigInt(schedule.netTaxPayablePoisha);
+  const isRefundable = netPayablePoisha < 0n;
+  const refundableExcessS154Poisha = isRefundable ? -netPayablePoisha : 0n;
   const taxBasis = {
     REGULAR_TAX: L('Regular corporate tax', 'নিয়মিত কর্পোরেট কর'),
     SECTION_163_AIT_FLOOR: L('Section 163 settled AIT floor', 'ধারা ১৬৩ পরিশোধিত অগ্রিম করের ন্যূনতম সীমা'),
@@ -33,9 +51,11 @@ export default function CorporateTaxItaPanel({
     [L('Taxable income', 'করযোগ্য আয়'), amount(schedule.taxableIncomePoisha)],
     [L('Regular corporate tax', 'নিয়মিত কর্পোরেট কর'), amount(schedule.regularCorporateTaxPoisha)],
     [L('Applicable corporate tax', 'প্রযোজ্য কর্পোরেট কর'), amount(schedule.applicableCorporateTaxPoisha)],
-    [L('Net tax payable', 'নিট প্রদেয় কর'), amount(schedule.netTaxPayablePoisha)],
+    isRefundable
+      ? [L('Refundable excess s.154 AIT', 'ফেরতযোগ্য অতিরিক্ত ধারা ১৫৪ এআইটি'), money(refundableExcessS154Poisha)]
+      : [L('Net tax payable', 'নিট প্রদেয় কর'), money(netPayablePoisha)],
   ];
-  const auditRows = [
+  const auditRows: Array<[string, string]> = [
     [L('Cash payments over BDT 50,000', '৫০,০০০ টাকার বেশি নগদ পরিশোধ'), amount(audit.cashOver50kPoisha)],
     [L('Cash bills', 'নগদ বিল'), count.format(audit.violations.cashBillCount)],
     [L('Cash payments', 'নগদ পরিশোধ'), count.format(audit.violations.cashPaymentCount)],
@@ -48,7 +68,7 @@ export default function CorporateTaxItaPanel({
     [L('Third Schedule tax depreciation', 'তৃতীয় তফসিল অনুযায়ী কর অবচয়'), amount(audit.taxDepreciation3rdSchedulePoisha)],
     [L('Settled advance income tax (AIT)', 'পরিশোধিত অগ্রিম আয়কর (এআইটি)'), amount(audit.aitSettledPoisha)],
   ];
-  const addBacks = [
+  const addBacks: Array<[string, string]> = [
     [L('Accounting profit before tax', 'করপূর্ব হিসাবগত মুনাফা'), amount(schedule.accountingProfitBeforeTaxPoisha)],
     [L('Cash payments over BDT 50,000', '৫০,০০০ টাকার বেশি নগদ পরিশোধ'), amount(section55AddBacks.cashPaymentsOver50kPoisha)],
     [L('Excess perquisites', 'সীমাতিরিক্ত আনুষঙ্গিক সুবিধা'), amount(section55AddBacks.excessPerquisitesPoisha)],
@@ -59,7 +79,7 @@ export default function CorporateTaxItaPanel({
     [L('Third Schedule tax depreciation', 'তৃতীয় তফসিল অনুযায়ী কর অবচয়'), amount(depreciationTiming.thirdScheduleTaxDepreciationPoisha)],
     [L('Net depreciation adjustment', 'নিট অবচয় সমন্বয়'), amount(depreciationTiming.netDepreciationAdjustmentPoisha)],
   ];
-  const minimumTax = [
+  const minimumTax: Array<[string, string]> = [
     [L('Gross receipts', 'মোট প্রাপ্তি'), amount(schedule.grossReceiptsPoisha)],
     [L('Turnover tax rate', 'টার্নওভার করহার'), rateLabel(section163MinimumTax.turnoverTaxRateBps)],
     [L('Turnover tax', 'টার্নওভার কর'), amount(section163MinimumTax.turnoverTaxPoisha)],
@@ -70,8 +90,15 @@ export default function CorporateTaxItaPanel({
     [L('Tax deducted by customers', 'গ্রাহকের কর্তনকৃত উৎসে কর'), amount(taxCredits.tdsDeductedByCustomersPoisha)],
     [L('Import AIT', 'আমদানি পর্যায়ের অগ্রিম আয়কর'), amount(taxCredits.importAitPoisha)],
     [L('Total AIT and TDS credits', 'মোট অগ্রিম আয়কর ও উৎসে কর ক্রেডিট'), amount(taxCredits.totalAitAndTdsCreditPoisha)],
+    [L('Net tax payable', 'নিট প্রদেয় কর'), money(netPayablePoisha > 0n ? netPayablePoisha : 0n)],
+    [L('Refundable excess s.154 AIT', 'ফেরতযোগ্য অতিরিক্ত ধারা ১৫৪ এআইটি'), money(refundableExcessS154Poisha)],
   ];
-  const sections = [
+  const sections: Array<{
+    title: string;
+    rows: Array<[string, string]>;
+    badge?: { label: string; warn: boolean };
+    notes?: string[];
+  }> = [
     {
       title: L('Section 30 audit', 'ধারা ৩০ নিরীক্ষা'),
       rows: auditRows,
@@ -83,10 +110,22 @@ export default function CorporateTaxItaPanel({
     {
       title: L('Section 163 minimum tax and credits', 'ধারা ১৬৩ ন্যূনতম কর ও কর ক্রেডিট'),
       rows: minimumTax,
-      note: L(
-        'This ERP calculation applies a BDT 3 crore gross-receipts threshold to its turnover-tax calculation.',
-        'এই ইআরপির টার্নওভার কর গণনায় মোট প্রাপ্তির সীমা ৩ কোটি টাকা ধরা হয়।',
-      ),
+      badge: {
+        label: section163MinimumTax.minimumTaxBinding
+          ? L('Section 163 minimum tax binding', 'ধারা ১৬৩ ন্যূনতম কর প্রযোজ্য')
+          : L('Regular corporate tax binding', 'নিয়মিত কর্পোরেট কর প্রযোজ্য'),
+        warn: section163MinimumTax.minimumTaxBinding,
+      },
+      notes: [
+        L(
+          'Under ITA 2023 s.163, customer TDS and import AIT form non-refundable minimum tax; only excess s.154 advance income tax above applicable corporate tax is refundable.',
+          'আয়কর আইন ২০২৩-এর ধারা ১৬৩ অনুযায়ী গ্রাহকের টিডিএস ও আমদানি এআইটি অফেরতযোগ্য ন্যূনতম কর; কেবল প্রযোজ্য করের অতিরিক্ত ধারা ১৫৪ অগ্রিম আয়কর ফেরতযোগ্য।',
+        ),
+        L(
+          'This ERP calculation applies a BDT 3 crore gross-receipts threshold to its turnover-tax calculation.',
+          'এই ইআরপির টার্নওভার কর গণনায় মোট প্রাপ্তির সীমা ৩ কোটি টাকা ধরা হয়।',
+        ),
+      ],
     },
   ];
   return (
@@ -104,9 +143,16 @@ export default function CorporateTaxItaPanel({
         ))}
       </dl>
       <div className="grid items-start gap-3 xl:grid-cols-3">
-        {sections.map(({ title, rows, note }) => (
+        {sections.map(({ title, rows, badge, notes }) => (
           <section key={title} className="ql-card p-4">
-            <h3 className="border-b border-ql-border pb-2 text-[14px] font-semibold text-ql-ink">{title}</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border pb-2">
+              <h3 className="text-[14px] font-semibold text-ql-ink">{title}</h3>
+              {badge ? (
+                <span className={`ql-badge ${badge.warn ? 'ql-badge-warn' : 'ql-badge-neutral'}`}>
+                  {badge.label}
+                </span>
+              ) : null}
+            </div>
             <dl className="divide-y divide-ql-border">
               {rows.map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-2 py-2 text-[12px]">
@@ -115,7 +161,9 @@ export default function CorporateTaxItaPanel({
                 </div>
               ))}
             </dl>
-            {note ? <p className="mt-2 text-[12px] text-ql-ink-muted">{note}</p> : null}
+            {notes?.map((note) => (
+              <p key={note} className="mt-2 text-[12px] text-ql-ink-muted">{note}</p>
+            ))}
           </section>
         ))}
       </div>

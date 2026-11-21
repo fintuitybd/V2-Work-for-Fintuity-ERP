@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Banknote,
@@ -40,7 +40,7 @@ import {
 } from '../../components/ui/ConnectedDocumentHeader';
 import { useSpreadsheetNavigation } from '../../components/ui/SpreadsheetGrid';
 import { PageHeader } from '../../shell/PageHeader';
-import { ErrorBanner } from '../setup/setupUi';
+import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import {
   InstitutionalVoucherModal,
   type InstitutionalVoucherData,
@@ -114,6 +114,7 @@ export default function PayrollPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const actionInFlightRef = useRef(false);
 
   // Data
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
@@ -130,6 +131,7 @@ export default function PayrollPage() {
   const [includeFestivalBonus, setIncludeFestivalBonus] = useState(false);
   const [otHoursMap, setOtHoursMap] = useState<Record<string, number>>({}); // employeeId -> scaled hundredths (150 = 1.50)
   const [tdsAdjMap, setTdsAdjMap] = useState<Record<string, string>>({}); // employeeId -> poisha string
+  const [manualTdsOverrides, setManualTdsOverrides] = useState<Record<string, boolean>>({});
   const [activeVoucher, setActiveVoucher] = useState<InstitutionalVoucherData | null>(null);
 
   // WPPF (Section 234 of Bangladesh Labour Act 2006: 5% Profit Participation — 80:10:10 Split) & Gratuity state
@@ -221,9 +223,20 @@ export default function PayrollPage() {
         const latest = runRes.runs[0]!;
         const detailed = await payrollApi.getRun(companyId, latest.id);
         setSelectedRun(detailed.run);
+        if (detailed.run.lines) {
+          const otMap: Record<string, number> = {};
+          const tdsMap: Record<string, string> = {};
+          for (const line of detailed.run.lines) {
+            otMap[line.employeeId] = line.otHoursScaled;
+            tdsMap[line.employeeId] = line.tdsPoisha;
+          }
+          setOtHoursMap(otMap);
+          setTdsAdjMap(tdsMap);
+          setManualTdsOverrides({});
+        }
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : L('Unable to load payroll records.', 'পে-রোল তথ্য লোড করা যায়নি।');
+      const msg = apiErrorMessage(err, locale);
       setLoadError(msg);
       publishToast({
         tone: 'error',
@@ -233,7 +246,7 @@ export default function PayrollPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, canViewReports, publishToast, L]);
+  }, [companyId, canViewReports, publishToast, L, locale]);
 
   useEffect(() => {
     void loadData();
@@ -260,11 +273,13 @@ export default function PayrollPage() {
           }
           setOtHoursMap(otMap);
           setTdsAdjMap(tdsMap);
+          setManualTdsOverrides({});
         }
       } else {
         setSelectedRun(null);
         setOtHoursMap({});
         setTdsAdjMap({});
+        setManualTdsOverrides({});
       }
     },
     [periods, runs, companyId],
@@ -362,13 +377,20 @@ export default function PayrollPage() {
 
   // Handlers
   const handleSaveDraft = async () => {
-    if (!companyId || !selectedPeriodId) return;
+    if (!companyId || !selectedPeriodId || actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     setSubmitting(true);
     try {
-      const adjustments = Object.keys(otHoursMap).map((empId) => ({
+      const adjustedEmpIds = new Set([
+        ...Object.keys(otHoursMap),
+        ...Object.keys(manualTdsOverrides).filter((id) => manualTdsOverrides[id]),
+      ]);
+      const adjustments = Array.from(adjustedEmpIds).map((empId) => ({
         employeeId: empId,
-        otHoursScaled: otHoursMap[empId],
-        tdsPoisha: tdsAdjMap[empId] ?? '0',
+        ...(otHoursMap[empId] !== undefined ? { otHoursScaled: otHoursMap[empId] } : {}),
+        ...(manualTdsOverrides[empId] && tdsAdjMap[empId] !== undefined
+          ? { tdsPoisha: tdsAdjMap[empId] }
+          : {}),
       }));
 
       const res = await payrollApi.computeOrSaveDraft(companyId, {
@@ -379,6 +401,17 @@ export default function PayrollPage() {
       });
 
       setSelectedRun(res.run);
+      if (res.run.lines) {
+        const otMap: Record<string, number> = {};
+        const tdsMap: Record<string, string> = {};
+        for (const line of res.run.lines) {
+          otMap[line.employeeId] = line.otHoursScaled;
+          tdsMap[line.employeeId] = line.tdsPoisha;
+        }
+        setOtHoursMap(otMap);
+        setTdsAdjMap(tdsMap);
+        setManualTdsOverrides({});
+      }
       publishToast({
         tone: 'success',
         title: L('Payroll draft saved', 'পে-রোল খসড়া সংরক্ষিত'),
@@ -389,15 +422,17 @@ export default function PayrollPage() {
       publishToast({
         tone: 'error',
         title: L('Failed to save draft', 'খসড়া সংরক্ষণ ব্যর্থ'),
-        message: err instanceof Error ? err.message : undefined,
+        message: apiErrorMessage(err, locale),
       });
     } finally {
+      actionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleApprove = async () => {
-    if (!companyId || !selectedRun) return;
+    if (!companyId || !selectedRun || selectedRun.status !== 'DRAFT' || actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     setSubmitting(true);
     try {
       const res = await payrollApi.approveRun(companyId, selectedRun.id);
@@ -412,15 +447,17 @@ export default function PayrollPage() {
       publishToast({
         tone: 'error',
         title: L('Approval failed', 'অনুমোদন ব্যর্থ'),
-        message: err instanceof Error ? err.message : undefined,
+        message: apiErrorMessage(err, locale),
       });
     } finally {
+      actionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handlePostGL = async () => {
-    if (!companyId || !selectedRun) return;
+    if (!companyId || !selectedRun || selectedRun.status !== 'APPROVED' || actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     setSubmitting(true);
     try {
       const res = await payrollApi.postRun(companyId, selectedRun.id);
@@ -435,15 +472,17 @@ export default function PayrollPage() {
       publishToast({
         tone: 'error',
         title: L('Posting failed', 'পোস্টিং ব্যর্থ'),
-        message: err instanceof Error ? err.message : undefined,
+        message: apiErrorMessage(err, locale),
       });
     } finally {
+      actionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleDisburse = async () => {
-    if (!companyId || !selectedRun) return;
+    if (!companyId || !selectedRun || selectedRun.status !== 'POSTED' || actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     setSubmitting(true);
     try {
       const payload = selectedBankAccountId ? { bankAccountId: selectedBankAccountId } : undefined;
@@ -460,9 +499,10 @@ export default function PayrollPage() {
       publishToast({
         tone: 'error',
         title: L('Disbursement update failed', 'বিতরণ হালনাগাদ ব্যর্থ'),
-        message: err instanceof Error ? err.message : undefined,
+        message: apiErrorMessage(err, locale),
       });
     } finally {
+      actionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -783,7 +823,8 @@ export default function PayrollPage() {
 
   const handleSaveEmployee = async (e: FormEvent) => {
     e.preventDefault();
-    if (!companyId) return;
+    if (!companyId || actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     setSubmitting(true);
     try {
       const basicPoisha = bdtToPoisha(empFormBasic || '0');
@@ -849,9 +890,10 @@ export default function PayrollPage() {
       publishToast({
         tone: 'error',
         title: L('Error saving employee', 'কর্মী তথ্য সংরক্ষণ ব্যর্থ'),
-        message: err instanceof Error ? err.message : undefined,
+        message: apiErrorMessage(err, locale),
       });
     } finally {
+      actionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -952,7 +994,7 @@ export default function PayrollPage() {
         }
       />
 
-      {loadError ? <ErrorBanner message={loadError} /> : null}
+      {loadError ? <ErrorBanner message={loadError} locale={locale} /> : null}
 
       {loading && employees.length === 0 && runs.length === 0 ? (
         <div className="space-y-4" role="status" aria-live="polite" aria-label={L('Loading payroll data', 'পে-রোল তথ্য লোড হচ্ছে')}>
@@ -1074,9 +1116,14 @@ export default function PayrollPage() {
                 {(selectedRun?.status === 'APPROVED' || selectedRun?.status === 'DRAFT') && (
                   <button
                     type="button"
-                    disabled={submitting || !composerTotals.isBalanced}
+                    disabled={submitting || selectedRun?.status !== 'APPROVED' || !composerTotals.isBalanced}
+                    title={
+                      selectedRun?.status !== 'APPROVED'
+                        ? L('Approve the payroll run before posting to the General Ledger.', 'সাধারণ খতিয়ানে পোস্ট করার আগে পে-রোল রান অনুমোদন করুন।')
+                        : undefined
+                    }
                     onClick={handlePostGL}
-                    className="ql-btn ql-btn-accent ql-btn-sm"
+                    className="ql-btn ql-btn-accent ql-btn-sm disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Scale size={13} aria-hidden /> {L('Post Balanced GL Journal', 'সুষম খতিয়ান জার্নাল পোস্ট')}
                   </button>
@@ -1260,6 +1307,7 @@ export default function PayrollPage() {
                             onChange={(e) => {
                               const poisha = safeBdtToPoisha(e.target.value || '0').toString();
                               setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
+                              setManualTdsOverrides((prev) => ({ ...prev, [emp.id]: true }));
                             }}
                             data-sheet-row={empIdx}
                             data-sheet-col="tds"
@@ -1345,8 +1393,8 @@ export default function PayrollPage() {
               </h3>
               <p className="mt-1 text-[13px] leading-relaxed text-ql-ink-muted">
                 {L(
-                  'Salary tax withheld posts to Salary TDS Payable (2141 · Challan 1/1141/0010/0112) alongside 10%+10% Provident Fund matching in 2150—ready for treasury remittance.',
-                  'বেতন থেকে কর্তিত কর সরাসরি টিডিএস প্রদেয় (২১৪১ · চালান ১/১১৪১/০০১০/০১১২) ও ১০%+১০% প্রভিডেন্ট ফান্ড হিসেবে ২১৫০-এ পোস্ট হয়।',
+                  'Section 86 TDS annualises recurring monthly pay (Basic + allowances) by 12x and adds marginal incremental tax on one-off overtime and festival bonus—never 12x annualising overtime. Withheld TDS posts to Salary TDS Payable (2141 · Challan 1/1141/0010/0112) alongside PF matching.',
+                  'ধারা ৮৬ টিডিএস নিয়মিত মাসিক বেতন-ভাতা ১২ গুণ বার্ষিকীকরণ করে এবং এককালীন ওভারটাইম ও উৎসব বোনাসের উপর কেবল প্রান্তিক অতিরিক্ত কর যোগ করে (ওভারটাইম কখনোই ১২ গুণ করা হয় না)। কর্তিত কর টিডিএস প্রদেয় (২১৪১ · চালান ১/১১৪১/০০১০/০১১২)-এ পোস্ট হয়।',
                 )}
               </p>
             </div>

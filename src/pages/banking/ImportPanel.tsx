@@ -3,7 +3,13 @@ import { Download, FileSpreadsheet, Loader2, UploadCloud } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { buildCsv, parseBufferToRows } from '../../core/import-export/xlsxEngine';
-import type { BankStatement, BankStatementPreview, BankStatementPreviewRow } from '../../banking/api';
+import type {
+  BankStatement,
+  BankStatementMappingInput,
+  BankStatementPerspective,
+  BankStatementPreview,
+  BankStatementPreviewRow,
+} from '../../banking/api';
 import { bankingApi } from '../../banking/api';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -14,25 +20,35 @@ import { formatDate, newKey } from './bankingUi';
 const MAX_IMPORT_BYTES = 1_000_000;
 const MAX_IMPORT_ROWS = 5_000;
 
-function templateCsv(): string {
+export function templateCsv(): string {
   const today = new Date();
   const previous = new Date(today.getTime() - 86_400_000);
   const iso = (value: Date): string => value.toISOString().slice(0, 10);
   return [
     'date,description,reference,debit,credit,balance',
-    `${iso(previous)},Customer receipt via bank,RCPT-001,1250.00,,11250.00`,
-    `${iso(today)},Bank charge,CHG-001,,50.00,11200.00`,
+    `${iso(previous)},Customer receipt via bank,RCPT-001,,1250.00,11250.00`,
+    `${iso(today)},Bank charge,CHG-001,50.00,,11200.00`,
   ].join('\n');
 }
 
 const TEMPLATE = templateCsv();
 
-const MAPPING_FIELDS = [
+export const MAPPING_FIELDS = [
   { key: 'date', en: 'Date', bn: 'তারিখ', required: true },
   { key: 'description', en: 'Description', bn: 'বিবরণ', required: true },
   { key: 'reference', en: 'Reference', bn: 'রেফারেন্স', required: false },
-  { key: 'debit', en: 'Debit / deposit (money in)', bn: 'ডেবিট / জমা (আয়)', required: true },
-  { key: 'credit', en: 'Credit / withdrawal (money out)', bn: 'ক্রেডিট / উত্তোলন (ব্যয়)', required: true },
+  {
+    key: 'debit',
+    en: 'Inflow / Deposit (Bank Credit → GL Debit)',
+    bn: 'আয় / জমা (ব্যাংক ক্রেডিট → জিএল ডেবিট)',
+    required: true,
+  },
+  {
+    key: 'credit',
+    en: 'Outflow / Withdrawal (Bank Debit → GL Credit)',
+    bn: 'ব্যয় / উত্তোলন (ব্যাংক ডেবিট → জিএল ক্রেডিট)',
+    required: true,
+  },
   { key: 'balance', en: 'Running balance', bn: 'চলতি ব্যালেন্স', required: false },
 ] as const;
 
@@ -74,7 +90,8 @@ export function ImportPanel({
   const [fileName, setFileName] = useState('');
   const [mimeType, setMimeType] = useState('text/csv');
   const [preview, setPreview] = useState<BankStatementPreview | null>(null);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [mapping, setMapping] = useState<BankStatementMappingInput>({});
+  const [perspective, setPerspective] = useState<BankStatementPerspective>('BANK');
   const [statements, setStatements] = useState<BankStatement[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -89,14 +106,16 @@ export function ImportPanel({
       const response = await bankingApi.statements(companyId, bankAccountId, { limit: 25 });
       setStatements(response.entries);
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setLoadingHistory(false);
     }
-  }, [companyId, bankAccountId]);
+  }, [companyId, bankAccountId, locale]);
 
   useEffect(() => {
     setPreview(null);
+    setMapping({});
+    setPerspective('BANK');
     setContent('');
     setFileName('');
     setNotice(null);
@@ -133,9 +152,14 @@ export function ImportPanel({
       setContent(text);
       setFileName(file.name);
       setMimeType(mime);
-      const response = await bankingApi.preview(companyId, bankAccountId, { content: text });
+      const response = await bankingApi.preview(companyId, bankAccountId, {
+        content: text,
+        mapping: { perspective },
+      });
       setPreview(response.preview);
-      setMapping(response.preview.mapping);
+      const resolvedPerspective = response.preview.mapping.perspective ?? perspective;
+      setPerspective(resolvedPerspective);
+      setMapping({ ...response.preview.mapping, perspective: resolvedPerspective });
       setNotice(
         L(
           `Parsed ${response.preview.summary.rowCount} row(s): ${response.preview.summary.validCount} valid, ${response.preview.summary.errorCount} error row(s), ${response.preview.summary.duplicateCount} duplicate(s).`,
@@ -143,7 +167,7 @@ export function ImportPanel({
         ),
       );
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
       setContent('');
       setFileName('');
     } finally {
@@ -152,18 +176,21 @@ export function ImportPanel({
     }
   };
 
-  const rerunPreview = async (): Promise<void> => {
+  const rerunPreview = async (overrideMapping?: BankStatementMappingInput): Promise<void> => {
     if (!content) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      const nextMapping: BankStatementMappingInput = overrideMapping ?? { ...mapping, perspective };
       const response = await bankingApi.preview(companyId, bankAccountId, {
         content,
-        mapping,
+        mapping: nextMapping,
       });
       setPreview(response.preview);
-      setMapping(response.preview.mapping);
+      const resolvedPerspective = response.preview.mapping.perspective ?? nextMapping.perspective ?? perspective;
+      setPerspective(resolvedPerspective);
+      setMapping({ ...response.preview.mapping, perspective: resolvedPerspective });
       setNotice(
         L(
           `Preview refreshed: ${response.preview.summary.validCount} valid row(s), ${response.preview.summary.errorCount} error row(s).`,
@@ -171,10 +198,22 @@ export function ImportPanel({
         ),
       );
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handlePerspectiveChange = (nextPerspective: BankStatementPerspective): void => {
+    setPerspective(nextPerspective);
+    if (!content) return;
+    void rerunPreview({
+      date: mapping.date,
+      description: mapping.description,
+      reference: mapping.reference,
+      balance: mapping.balance,
+      perspective: nextPerspective,
+    });
   };
 
   const commit = async (): Promise<void> => {
@@ -190,7 +229,7 @@ export function ImportPanel({
           content,
           sourceFileName: fileName || 'statement.csv',
           sourceMimeType: mimeType,
-          mapping,
+          mapping: { ...mapping, perspective },
         },
         newKey('bank-statement-import'),
       );
@@ -207,7 +246,7 @@ export function ImportPanel({
       await loadHistory();
       onImported();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setBusy(false);
     }
@@ -244,8 +283,8 @@ export function ImportPanel({
             </h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ql-ink-muted">
               {L(
-                'Use the CSV/XLSX template to map columns: money in goes to debit/deposit, money out goes to credit/withdrawal. Your original file stays untouched for reference, and nothing posts to your ledger until you review and match lines.',
-                'CSV/XLSX টেমপ্লেট ব্যবহার করে কলাম ম্যাপ করুন: প্রাপ্ত টাকা ডেবিট/জমা ঘরে এবং পরিশোধিত টাকা ক্রেডিট/উত্তোলন ঘরে যাবে। মূল ফাইলটি প্রমাণ হিসেবে অপরিবর্তিত থাকে এবং সারি পর্যালোচনা ও মিলকরণ ছাড়া লেজারে কিছু পোস্ট হয় না।',
+                'Use the CSV/XLSX template (bank-statement perspective by default): money in / deposits belong in the Bank Credit column (stored as GL Debit to your bank asset), and money out / withdrawals belong in the Bank Debit column (stored as GL Credit). Your original file stays untouched for reference, and nothing posts to your ledger until you review and match lines.',
+                'CSV/XLSX টেমপ্লেট ব্যবহার করুন (ডিফল্ট ব্যাংক-স্টেটমেন্ট পদ্ধতি): জমা বা প্রাপ্ত টাকা ব্যাংক ক্রেডিট (Credit) কলামে (যা ব্যাংক সম্পদে জিএল ডেবিট হিসেবে সংরক্ষিত হয়) এবং উত্তোলন বা খরচ ব্যাংক ডেবিট (Debit) কলামে (যা ব্যাংক সম্পদে জিএল ক্রেডিট হিসেবে সংরক্ষিত হয়) যাবে। মূল ফাইলটি প্রমাণ হিসেবে অপরিবর্তিত থাকে এবং সারি পর্যালোচনা ও মিলকরণ ছাড়া লেজারে কিছু পোস্ট হয় না।',
               )}
             </p>
           </div>
@@ -283,30 +322,62 @@ export function ImportPanel({
         {preview ? (
           <div className="mt-4 space-y-4">
             <div>
-              <h3 className="text-xs font-semibold text-ql-ink-muted">
-                {L('Column mapping', 'কলাম ম্যাপিং')}
-              </h3>
-              <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {MAPPING_FIELDS.map((entry) => (
-                  <Field key={entry.key} label={L(entry.en, entry.bn)} required={entry.required}>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <h3 className="text-xs font-semibold text-ql-ink-muted">
+                  {L('Column mapping', 'কলাম ম্যাপিং')}
+                </h3>
+                <div className="w-full sm:w-80">
+                  <Field label={L('Statement column convention', 'স্টেটমেন্ট কলাম পদ্ধতি')}>
                     <select
                       className={INPUT_CLASS}
-                      value={mapping[entry.key] ?? ''}
-                      onChange={(event) =>
-                        setMapping((current) => ({ ...current, [entry.key]: event.target.value }))
-                      }
+                      value={perspective}
+                      onChange={(event) => handlePerspectiveChange(event.target.value as BankStatementPerspective)}
+                      disabled={busy}
                     >
-                      <option value="">
-                        {entry.required ? L('Choose a column', 'কলাম নির্বাচন করুন') : L('Not supplied', 'সরবরাহ করা হয়নি')}
+                      <option value="BANK">
+                        {L('Bank statement (Credit = Inflow, Debit = Outflow)', 'ব্যাংক স্টেটমেন্ট (ক্রেডিট = জমা, ডেবিট = খরচ)')}
                       </option>
-                      {preview.headers.map((header) => (
-                        <option key={header} value={header}>
-                          {header}
-                        </option>
-                      ))}
+                      <option value="ACCOUNTING">
+                        {L('Accounting book (Debit = Inflow, Credit = Outflow)', 'হিসাব বই (ডেবিট = জমা, ক্রেডিট = খরচ)')}
+                      </option>
                     </select>
                   </Field>
-                ))}
+                </div>
+              </div>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {MAPPING_FIELDS.map((entry) => {
+                  const label =
+                    perspective === 'ACCOUNTING' && entry.key === 'debit'
+                      ? L('Inflow / Deposit (Book Debit → GL Debit)', 'আয় / জমা (বই ডেবিট → জিএল ডেবিট)')
+                      : perspective === 'ACCOUNTING' && entry.key === 'credit'
+                        ? L('Outflow / Withdrawal (Book Credit → GL Credit)', 'ব্যয় / উত্তোলন (বই ক্রেডিট → জিএল ক্রেডিট)')
+                        : L(entry.en, entry.bn);
+                  return (
+                    <Field key={entry.key} label={label} required={entry.required}>
+                      <select
+                        className={INPUT_CLASS}
+                        value={mapping[entry.key] ?? ''}
+                        onChange={(event) => {
+                          const nextValue = event.target.value;
+                          setMapping((current) => ({
+                            ...current,
+                            [entry.key]: nextValue,
+                            ...(entry.key === 'debit' || entry.key === 'credit' ? { amount: null } : {}),
+                          }));
+                        }}
+                      >
+                        <option value="">
+                          {entry.required ? L('Choose a column', 'কলাম নির্বাচন করুন') : L('Not supplied', 'সরবরাহ করা হয়নি')}
+                        </option>
+                        {preview.headers.map((header) => (
+                          <option key={header} value={header}>
+                            {header}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  );
+                })}
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" onClick={() => void rerunPreview()} disabled={busy} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
@@ -388,8 +459,8 @@ export function ImportPanel({
                       <th scope="col">{L('Date', 'তারিখ')}</th>
                       <th scope="col">{L('Description', 'বিবরণ')}</th>
                       <th scope="col">{L('Reference', 'রেফারেন্স')}</th>
-                      <th scope="col" className="text-right">{L('Debit', 'ডেবিট')}</th>
-                      <th scope="col" className="text-right">{L('Credit', 'ক্রেডিট')}</th>
+                      <th scope="col" className="text-right">{L('Inflow / Deposit (GL Debit)', 'জমা / আয় (জিএল ডেবিট)')}</th>
+                      <th scope="col" className="text-right">{L('Outflow / Withdrawal (GL Credit)', 'উত্তোলন / ব্যয় (জিএল ক্রেডিট)')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -399,8 +470,12 @@ export function ImportPanel({
                         <td className="ql-num">{row.date ?? '—'}</td>
                         <td className="max-w-[260px] truncate">{row.description ?? '—'}</td>
                         <td className="ql-num">{row.reference ?? '—'}</td>
-                        <td className="ql-num text-right text-ql-success">{row.debitPoisha && row.debitPoisha !== '0' ? poishaToBdtString(row.debitPoisha) : '—'}</td>
-                        <td className="ql-num text-right text-ql-danger">{row.creditPoisha && row.creditPoisha !== '0' ? poishaToBdtString(row.creditPoisha) : '—'}</td>
+                        <td className="ql-num text-right text-ql-success">
+                          {row.debitPoisha && row.debitPoisha !== '0' ? `+${poishaToBdtString(row.debitPoisha)}` : '—'}
+                        </td>
+                        <td className="ql-num text-right text-ql-danger">
+                          {row.creditPoisha && row.creditPoisha !== '0' ? `−${poishaToBdtString(row.creditPoisha)}` : '—'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

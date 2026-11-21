@@ -16,12 +16,16 @@ import { ApiError } from '../../auth/api';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { localized } from '../../core/i18n';
 import { DataTableContainer } from '../../components/ui/DataTable';
-import { humanizeEnumLabel, formatPoishaBdt } from '../../components/ui/WorkstationVisuals';
+import { humanizeEnumLabel, formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { reportsApi, type WithholdingAnomaly, type WithholdingReturn, type WithholdingSchedule } from '../../reports/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { PageHeader } from '../../shell/PageHeader';
 
-export function WithholdingReturnPage() {
+export interface WithholdingReturnPageProps {
+  initialReturn?: WithholdingReturn | null;
+}
+
+export function WithholdingReturnPage({ initialReturn = null }: WithholdingReturnPageProps) {
   const auth = useAuth();
   const { locale } = usePreferences();
   const companyId = auth.activeCompany?.id ?? '';
@@ -29,7 +33,7 @@ export function WithholdingReturnPage() {
 
   const [taxYear, setTaxYear] = useState('2026-2027');
   const [taxPeriod, setTaxPeriod] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
-  const [returnData, setReturnData] = useState<WithholdingReturn | null>(null);
+  const [returnData, setReturnData] = useState<WithholdingReturn | null>(initialReturn);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -52,12 +56,12 @@ export function WithholdingReturnPage() {
     } catch (caught) {
       setReturnData(null);
       if (!(caught instanceof ApiError && caught.code === 'WITHHOLDING_RETURN_NOT_FOUND')) {
-        setError(apiErrorMessage(caught));
+        setError(apiErrorMessage(caught, locale));
       }
     } finally {
       setLoading(false);
     }
-  }, [companyId, taxPeriod]);
+  }, [companyId, locale, taxPeriod]);
 
   useEffect(() => {
     void loadReturn();
@@ -73,7 +77,7 @@ export function WithholdingReturnPage() {
       setReturnData(response.return);
       setNotice(L('Section 177 Withholding Tax Return generated successfully.', 'সেকশন ১৭৭ উইথহোল্ডিং ট্যাক্স রিটার্ন সফলভাবে তৈরি হয়েছে।'));
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setGenerating(false);
     }
@@ -88,7 +92,7 @@ export function WithholdingReturnPage() {
       setReturnData(response.return);
       setNotice(L('Return verified and ready for filing.', 'রিটার্ন যাচাই করা হয়েছে এবং দাখিলের জন্য প্রস্তুত।'));
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setSubmitting(false);
     }
@@ -103,7 +107,7 @@ export function WithholdingReturnPage() {
       setReturnData(response.return);
       setNotice(L('Return marked as submitted.', 'রিটার্ন দাখিলকৃত হিসাবে সংরক্ষিত হয়েছে।'));
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     } finally {
       setSubmitting(false);
     }
@@ -117,12 +121,12 @@ export function WithholdingReturnPage() {
 
   const filteredLines = useMemo(() => {
     if (!returnData) return [];
-    let list = returnData.lines;
+    let list = returnData.lines ?? [];
     if (activeTab !== 'ALL') {
       list = list.filter((line) => line.schedule === activeTab);
     }
     if (selectedAnomaly !== 'ALL') {
-      list = list.filter((line) => line.anomalies.includes(selectedAnomaly));
+      list = list.filter((line) => (Array.isArray(line.anomalies) ? line.anomalies : []).includes(selectedAnomaly));
     }
     return list;
   }, [returnData, activeTab, selectedAnomaly]);
@@ -132,13 +136,67 @@ export function WithholdingReturnPage() {
     let missingTin = 0;
     let undeposited = 0;
     let late = 0;
-    for (const l of returnData.lines) {
-      if (l.anomalies.includes('MISSING_ETIN')) missingTin += 1;
-      if (l.anomalies.includes('UNDEPOSITED_TDS')) undeposited += 1;
-      if (l.anomalies.includes('LATE_CHALLAN_DEPOSIT')) late += 1;
+    for (const l of returnData.lines ?? []) {
+      const flags = Array.isArray(l.anomalies) ? l.anomalies : [];
+      if (flags.includes('MISSING_ETIN')) missingTin += 1;
+      if (flags.includes('UNDEPOSITED_TDS')) undeposited += 1;
+      if (flags.includes('LATE_CHALLAN_DEPOSIT')) late += 1;
     }
     return { missingTin, undeposited, late };
   }, [returnData]);
+
+  const formatMoneyCell = (bdt: string | null | undefined, poisha: string | null | undefined): string => {
+    if (poisha != null && String(poisha).trim() !== '') {
+      return formatPoishaBdt(toBigIntSafe(poisha), locale);
+    }
+    if (bdt != null && String(bdt).trim() !== '') {
+      return `৳ ${bdt}`;
+    }
+    return '—';
+  };
+
+  const formatRate = (rateBps: number | null | undefined): string => {
+    const numeric = Number(rateBps);
+    return Number.isFinite(numeric) ? `${(numeric / 100).toFixed(2)}%` : '0.00%';
+  };
+
+  const scheduleShortLabel = (schedule: WithholdingSchedule | string | undefined): string => {
+    switch (schedule) {
+      case 'SCHEDULE_A':
+        return L('Schedule A', 'তফসিল ক');
+      case 'SCHEDULE_B':
+        return L('Schedule B', 'তফসিল খ');
+      case 'SCHEDULE_C':
+        return L('Schedule C', 'তফসিল গ');
+      case 'SCHEDULE_D':
+        return L('Schedule D', 'তফসিল ঘ');
+      default:
+        return schedule ? String(schedule) : '—';
+    }
+  };
+
+  const scheduleCount = (schedule: WithholdingSchedule): number =>
+    returnData?.schedulesSummary?.[schedule]?.count ??
+    (returnData?.lines ?? []).filter((line) => line.schedule === schedule).length;
+
+  const keyedLines = useMemo(() => {
+    const seen = new Map<string, number>();
+    return filteredLines.map((line) => {
+      const baseKey = [
+        line.id || 'line',
+        line.schedule || 'SCHED',
+        line.liabilityId || line.partyId || line.partyName || 'party',
+        line.challanNumber ?? 'UNDEPOSITED',
+        line.tdsAmountPoisha ?? '0',
+      ].join('::');
+      const count = seen.get(baseKey) ?? 0;
+      seen.set(baseKey, count + 1);
+      return {
+        line,
+        rowKey: count === 0 ? baseKey : `${baseKey}::${count}`,
+      };
+    });
+  }, [filteredLines]);
 
   return (
     <div className="space-y-6">
@@ -251,7 +309,7 @@ export function WithholdingReturnPage() {
                 {L('Total TDS Deducted', 'মোট কর্তিত কর')}
               </dt>
               <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-ink">
-                ৳{returnData.totalDeductedBdt}
+                {formatMoneyCell(returnData.totalDeductedBdt, returnData.totalDeductedPoisha)}
               </dd>
               <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {returnData.lines.length} {L('transactions', 'লেনদেন')}
@@ -263,7 +321,7 @@ export function WithholdingReturnPage() {
                 {L('Treasury Deposited', 'ট্রেজারিতে জমাকৃত')}
               </dt>
               <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-success">
-                ৳{returnData.totalDepositedBdt}
+                {formatMoneyCell(returnData.totalDepositedBdt, returnData.totalDepositedPoisha)}
               </dd>
               <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {L('A-Challan matched', 'এ-চালান সমন্বিত')}
@@ -275,7 +333,7 @@ export function WithholdingReturnPage() {
                 {L('Undeposited Obligation', 'বকেয়া ট্রেজারি দায়')}
               </dt>
               <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-warning">
-                ৳{formatPoishaBdt(BigInt(returnData.totalDeductedPoisha) - BigInt(returnData.totalDepositedPoisha))}
+                {formatPoishaBdt(toBigIntSafe(returnData.totalDeductedPoisha) - toBigIntSafe(returnData.totalDepositedPoisha), locale)}
               </dd>
               <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {anomalyCounts.undeposited} {L('unremitted items', 'অজমা আইটেম')}
@@ -287,7 +345,9 @@ export function WithholdingReturnPage() {
                 {L('Compliance Anomalies', 'সংবিধিবদ্ধ অসংগতি')}
               </dt>
               <dd className="ql-num mt-1.5 text-[22px] font-semibold tracking-[-0.025em] text-ql-danger">
-                {returnData.anomalyCount}
+                {Number.isFinite(Number(returnData.anomalyCount))
+                  ? returnData.anomalyCount
+                  : anomalyCounts.missingTin + anomalyCounts.undeposited + anomalyCounts.late}
               </dd>
               <dd className="mt-1 text-[12px] text-ql-ink-muted">
                 {L('Audit disallowance risk', 'অডিট প্রত্যাখ্যান ঝুঁকি')}
@@ -360,29 +420,29 @@ export function WithholdingReturnPage() {
               {
                 key: 'SCHEDULE_A',
                 label: L(
-                  `Schedule A — Sec 86 Salaries (${returnData.schedulesSummary.SCHEDULE_A.count})`,
-                  `তফসিল ক — ধারা ৮৬ বেতন (${returnData.schedulesSummary.SCHEDULE_A.count})`,
+                  `Schedule A — Sec 86 Salaries (${scheduleCount('SCHEDULE_A')})`,
+                  `তফসিল ক — ধারা ৮৬ বেতন (${scheduleCount('SCHEDULE_A')})`,
                 ),
               },
               {
                 key: 'SCHEDULE_B',
                 label: L(
-                  `Schedule B — Sec 88/89 Goods & Contracts (${returnData.schedulesSummary.SCHEDULE_B.count})`,
-                  `তফসিল খ — ধারা ৮৮/৮৯ পণ্য ও চুক্তি (${returnData.schedulesSummary.SCHEDULE_B.count})`,
+                  `Schedule B — Sec 88/89 Goods & Contracts (${scheduleCount('SCHEDULE_B')})`,
+                  `তফসিল খ — ধারা ৮৮/৮৯ পণ্য ও চুক্তি (${scheduleCount('SCHEDULE_B')})`,
                 ),
               },
               {
                 key: 'SCHEDULE_C',
                 label: L(
-                  `Schedule C — Sec 109 Rent (${returnData.schedulesSummary.SCHEDULE_C.count})`,
-                  `তফসিল গ — ধারা ১০৯ ভাড়া (${returnData.schedulesSummary.SCHEDULE_C.count})`,
+                  `Schedule C — Sec 109 Rent (${scheduleCount('SCHEDULE_C')})`,
+                  `তফসিল গ — ধারা ১০৯ ভাড়া (${scheduleCount('SCHEDULE_C')})`,
                 ),
               },
               {
                 key: 'SCHEDULE_D',
                 label: L(
-                  `Schedule D — Sec 90/92 Professional & Media (${returnData.schedulesSummary.SCHEDULE_D.count})`,
-                  `তফসিল ঘ — ধারা ৯০/৯২ পেশাদার ও মিডিয়া (${returnData.schedulesSummary.SCHEDULE_D.count})`,
+                  `Schedule D — Sec 90/92 Professional & Media (${scheduleCount('SCHEDULE_D')})`,
+                  `তফসিল ঘ — ধারা ৯০/৯২ পেশাদার ও মিডিয়া (${scheduleCount('SCHEDULE_D')})`,
                 ),
               },
             ].map((tab) => (
@@ -412,8 +472,9 @@ export function WithholdingReturnPage() {
               <thead>
                 <tr>
                   <th scope="col">{L('Schedule / Sec', 'তফসিল / ধারা')}</th>
-                  <th scope="col">{L('Party / Vendor', 'পক্ষ / সরবরাহকারী')}</th>
+                  <th scope="col">{L('Party / Deductee', 'পক্ষ / প্রাপক')}</th>
                   <th scope="col">{L('12-Digit e-TIN', '১২-অঙ্কের ই-টিন')}</th>
+                  <th scope="col" className="text-right">{L('Gross Payment', 'মোট পরিশোধ')}</th>
                   <th scope="col" className="text-right">{L('Taxable Base', 'করযোগ্য ভিত্তি')}</th>
                   <th scope="col" className="text-right">{L('Rate', 'হার')}</th>
                   <th scope="col" className="text-right">{L('TDS Deducted', 'কর্তিত টিডিএস')}</th>
@@ -423,82 +484,88 @@ export function WithholdingReturnPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredLines.length === 0 ? (
+                {keyedLines.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-ql-ink-muted">
+                    <td colSpan={10} className="py-8 text-center text-ql-ink-muted">
                       {L('No return lines found matching the active filter.', 'সক্রিয় ফিল্টারের সাথে মিলে এমন কোনো রিটার্ন লাইন পাওয়া যায়নি।')}
                     </td>
                   </tr>
                 ) : (
-                  filteredLines.map((line) => (
-                    <tr key={line.id}>
-                      <td className="font-medium text-ql-ink-muted">
-                        <span className="ql-num text-[12px] text-ql-ink-muted">{line.schedule}</span>
-                        <div className="font-semibold text-ql-ink">{line.sectionCode}</div>
-                      </td>
-                      <td className="font-medium text-ql-ink">
-                        {line.partyName}
-                      </td>
-                      <td className="ql-num text-[12px]">
-                        {line.partyTin ? (
-                          line.partyTin
-                        ) : (
-                          <span className="ql-badge ql-badge-danger text-[12px]">{L('e-TIN Missing', 'ই-টিন নেই')}</span>
-                        )}
-                      </td>
-                      <td className="ql-num text-right font-medium text-ql-ink">
-                        ৳{line.taxableBaseBdt}
-                      </td>
-                      <td className="ql-num text-right text-ql-ink-muted">
-                        {(line.rateBps / 100).toFixed(2)}%
-                      </td>
-                      <td className="ql-num text-right font-bold text-ql-ink">
-                        ৳{line.tdsAmountBdt}
-                      </td>
-                      <td className="text-[12px]">
-                        {line.challanNumber ? (
-                          <div>
-                            <span className="ql-num font-semibold text-ql-success">{line.challanNumber}</span>
-                            <div className="ql-num text-[12px] text-ql-ink-muted">{line.challanDate}</div>
+                  keyedLines.map(({ line, rowKey }) => {
+                    const lineAnomalies = Array.isArray(line.anomalies) ? line.anomalies : [];
+                    return (
+                      <tr key={rowKey}>
+                        <td className="font-medium text-ql-ink-muted">
+                          <span className="ql-num text-[12px] text-ql-ink-muted">{scheduleShortLabel(line.schedule)}</span>
+                          <div className="font-semibold text-ql-ink">{line.sectionCode || '—'}</div>
+                        </td>
+                        <td className="font-medium text-ql-ink">
+                          {line.partyName || '—'}
+                        </td>
+                        <td className="ql-num text-[12px]">
+                          {line.partyTin ? (
+                            line.partyTin
+                          ) : (
+                            <span className="ql-badge ql-badge-danger text-[12px]">{L('e-TIN Missing', 'ই-টিন নেই')}</span>
+                          )}
+                        </td>
+                        <td className="ql-num text-right text-ql-ink">
+                          {formatMoneyCell(line.grossPaymentBdt, line.grossPaymentPoisha)}
+                        </td>
+                        <td className="ql-num text-right font-medium text-ql-ink">
+                          {formatMoneyCell(line.taxableBaseBdt, line.taxableBasePoisha)}
+                        </td>
+                        <td className="ql-num text-right text-ql-ink-muted">
+                          {formatRate(line.rateBps)}
+                        </td>
+                        <td className="ql-num text-right font-bold text-ql-ink">
+                          {formatMoneyCell(line.tdsAmountBdt, line.tdsAmountPoisha)}
+                        </td>
+                        <td className="text-[12px]">
+                          {line.challanNumber ? (
+                            <div>
+                              <span className="ql-num font-semibold text-ql-success">{line.challanNumber}</span>
+                              <div className="ql-num text-[12px] text-ql-ink-muted">{line.challanDate ?? '—'}</div>
+                            </div>
+                          ) : (
+                            <span className="ql-badge ql-badge-warn text-[12px]">{L('Pending Deposit', 'জমার অপেক্ষায়')}</span>
+                          )}
+                        </td>
+                        <td className="ql-num text-[12px] text-ql-ink-muted">
+                          {line.economicCode || (line.schedule === 'SCHEDULE_A' ? '1/1141/0010/0112' : '1/1141/0010/0111')}
+                        </td>
+                        <td>
+                          <div className="flex flex-wrap gap-1">
+                            {line.penaltyApplied ? (
+                              <span className="ql-badge ql-badge-danger text-[12px]">
+                                {L('+50% Sec 134 Penalty', '+৫০% ধারা ১৩৪ জরিমানা')}
+                              </span>
+                            ) : null}
+                            {lineAnomalies.includes('MISSING_ETIN') ? (
+                              <span className="ql-badge ql-badge-danger text-[12px]">
+                                {L('No e-TIN', 'ই-টিন নেই')}
+                              </span>
+                            ) : null}
+                            {lineAnomalies.includes('UNDEPOSITED_TDS') ? (
+                              <span className="ql-badge ql-badge-warn text-[12px]">
+                                {L('Undeposited', 'অজমা')}
+                              </span>
+                            ) : null}
+                            {lineAnomalies.includes('LATE_CHALLAN_DEPOSIT') ? (
+                              <span className="ql-badge ql-badge-warn text-[12px]">
+                                {L('Late Challan (>15th)', 'বিলম্বিত চালান (>১৫ তারিখ)')}
+                              </span>
+                            ) : null}
+                            {lineAnomalies.length === 0 ? (
+                              <span className="ql-badge ql-badge-success text-[12px]">
+                                {L('Compliant', 'সম্মত')}
+                              </span>
+                            ) : null}
                           </div>
-                        ) : (
-                          <span className="ql-badge ql-badge-warn text-[12px]">{L('Pending Deposit', 'জমার অপেক্ষায়')}</span>
-                        )}
-                      </td>
-                      <td className="ql-num text-[12px] text-ql-ink-muted">
-                        {line.economicCode || '1/1141/0010/0311'}
-                      </td>
-                      <td>
-                        <div className="flex flex-wrap gap-1">
-                          {line.penaltyApplied ? (
-                            <span className="ql-badge ql-badge-danger text-[12px]">
-                              {L('+50% Sec 134 Penalty', '+৫০% ধারা ১৩৪ জরিমানা')}
-                            </span>
-                          ) : null}
-                          {line.anomalies.includes('MISSING_ETIN') ? (
-                            <span className="ql-badge ql-badge-danger text-[12px]">
-                              {L('No e-TIN', 'ই-টিন নেই')}
-                            </span>
-                          ) : null}
-                          {line.anomalies.includes('UNDEPOSITED_TDS') ? (
-                            <span className="ql-badge ql-badge-warn text-[12px]">
-                              {L('Undeposited', 'অজমা')}
-                            </span>
-                          ) : null}
-                          {line.anomalies.includes('LATE_CHALLAN_DEPOSIT') ? (
-                            <span className="ql-badge ql-badge-warn text-[12px]">
-                              {L('Late Challan (>15th)', 'বিলম্বিত চালান (>১৫ তারিখ)')}
-                            </span>
-                          ) : null}
-                          {line.anomalies.length === 0 ? (
-                            <span className="ql-badge ql-badge-success text-[12px]">
-                              {L('Compliant', 'সম্মত')}
-                            </span>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

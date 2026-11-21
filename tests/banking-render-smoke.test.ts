@@ -2,14 +2,20 @@ import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../src/auth/api';
 import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
 import { VaultProvider } from '../src/context/VaultContext';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import type { BankAccount, FiscalPeriod, SetupAccount } from '../src/setup/api';
 import type { Party } from '../src/masters/api';
 import BankingPage from '../src/pages/banking/BankingPage';
-import { ImportPanel } from '../src/pages/banking/ImportPanel';
+import { ImportPanel, MAPPING_FIELDS, templateCsv } from '../src/pages/banking/ImportPanel';
 import { LineWorkbenchPanel } from '../src/pages/banking/LineWorkbenchPanel';
+import {
+  MfsSettlementStudioPanel,
+  formatMfsWebhookError,
+  walletAccountCodeForProvider,
+} from '../src/pages/banking/MfsSettlementStudioPanel';
 import { ReconciliationPanel } from '../src/pages/banking/ReconciliationPanel';
 import { FeeRulesPanel } from '../src/pages/banking/FeeRulesPanel';
 import { TransfersPanel } from '../src/pages/banking/TransfersPanel';
@@ -196,11 +202,118 @@ describe('banking screen render smoke', () => {
         refreshKey: 0,
         onChanged: () => undefined,
       }),
+      createElement(MfsSettlementStudioPanel, {
+        companyId: BANK.companyId,
+        canPost: true,
+        refreshKey: 0,
+        onChanged: () => undefined,
+      }),
     ];
     for (const panel of panels) {
       const html = renderToString(createElement(Providers, null, panel));
       expect(html.length).toBeGreaterThan(500);
       expect(html).not.toContain('undefined');
     }
+  });
+
+  it('aligns ImportPanel template CSV and helper/mapping copy with canonical bank-perspective polarity', () => {
+    const html = renderToString(
+      createElement(
+        Providers,
+        null,
+        createElement(ImportPanel, {
+          companyId: BANK.companyId,
+          bankAccountId: BANK.id,
+          bankName: BANK.name,
+          canPost: true,
+          onImported: () => undefined,
+        }),
+      ),
+    );
+
+    expect(html.toLowerCase()).not.toContain('money in goes to debit');
+    expect(html.toLowerCase()).not.toContain('money out goes to credit');
+    expect(html).toContain('Bank Credit');
+    expect(html).toContain('Bank Debit');
+    expect(html).toContain('GL Debit');
+    expect(html).toContain('GL Credit');
+
+    const debitField = MAPPING_FIELDS.find((field) => field.key === 'debit');
+    const creditField = MAPPING_FIELDS.find((field) => field.key === 'credit');
+    expect(debitField?.en).toContain('Bank Credit');
+    expect(debitField?.en).toContain('GL Debit');
+    expect(debitField?.bn).toContain('ব্যাংক ক্রেডিট');
+    expect(creditField?.en).toContain('Bank Debit');
+    expect(creditField?.en).toContain('GL Credit');
+    expect(creditField?.bn).toContain('ব্যাংক ডেবিট');
+
+    const lines = templateCsv().split('\n');
+    expect(lines[0]).toBe('date,description,reference,debit,credit,balance');
+    const receiptCols = lines[1]!.split(',');
+    const chargeCols = lines[2]!.split(',');
+    expect(receiptCols[1]).toBe('Customer receipt via bank');
+    expect(receiptCols[3]).toBe('');
+    expect(receiptCols[4]).toBe('1250.00');
+    expect(chargeCols[1]).toBe('Bank charge');
+    expect(chargeCols[3]).toBe('50.00');
+    expect(chargeCols[4]).toBe('');
+  });
+
+  it('renders MfsSettlementStudioPanel with canonical COA codes (1112/1113 wallets & 1120 AR, never 1210) and fail-closed webhook guidance', () => {
+    const html = renderToString(
+      createElement(
+        Providers,
+        null,
+        createElement(MfsSettlementStudioPanel, {
+          companyId: BANK.companyId,
+          canPost: true,
+          refreshKey: 0,
+          onChanged: () => undefined,
+        }),
+      ),
+    );
+
+    expect(html).not.toContain('undefined');
+    expect(html).toContain('1112');
+    expect(html).toContain('1113');
+    expect(html).toContain('1111');
+    expect(html).toContain('1120');
+    expect(html).toContain('5190');
+    expect(html).not.toContain('1210');
+    expect(html).not.toContain('Net Settled (1120)');
+    expect(html).not.toContain('Net Wallet Settled (1120)');
+
+    expect(walletAccountCodeForProvider('BKASH')).toBe('1112');
+    expect(walletAccountCodeForProvider('NAGAD')).toBe('1113');
+    expect(walletAccountCodeForProvider('SSLCOMMERZ')).toBe('1111');
+    expect(walletAccountCodeForProvider('AAMARPAY')).toBe('1111');
+
+    const sigErrEn = formatMfsWebhookError(
+      new ApiError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature verification failed'),
+      'BKASH',
+      'en-BD',
+    );
+    const sigErrBn = formatMfsWebhookError(
+      new ApiError(401, 'INVALID_WEBHOOK_SIGNATURE', 'Webhook signature verification failed'),
+      'BKASH',
+      'bn-BD',
+    );
+    expect(sigErrEn).toContain('INVALID_WEBHOOK_SIGNATURE');
+    expect(sigErrEn).toContain('BKASH_WEBHOOK_SECRET');
+    expect(sigErrBn).toContain('INVALID_WEBHOOK_SIGNATURE');
+    expect(sigErrBn).toContain('BKASH_WEBHOOK_SECRET');
+
+    const secretErrEn = formatMfsWebhookError(
+      new ApiError(500, 'WEBHOOK_SECRET_NOT_CONFIGURED', 'Missing secret'),
+      'NAGAD',
+      'en-BD',
+    );
+    const secretErrBn = formatMfsWebhookError(
+      new ApiError(500, 'MFS_WEBHOOK_SECRET_NOT_CONFIGURED', 'Missing secret'),
+      'NAGAD',
+      'bn-BD',
+    );
+    expect(secretErrEn).toContain('NAGAD_WEBHOOK_SECRET');
+    expect(secretErrBn).toContain('NAGAD_WEBHOOK_SECRET');
   });
 });
