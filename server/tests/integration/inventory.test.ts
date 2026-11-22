@@ -1702,7 +1702,7 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
         countDate: '2025-11-18',
         warehouseId: fixture.warehouseAId,
         varianceAccountId: fixture.accounts.adjustment!.id,
-        lines: [{ itemId: fixture.itemId, countedQty: '10' }],
+        lines: [{ itemId: fixture.itemId, countedQty: '7' }],
       },
       { 'idempotency-key': 'blocked-by-locked-dec' },
     );

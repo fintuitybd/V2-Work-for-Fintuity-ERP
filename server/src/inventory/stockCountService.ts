@@ -674,7 +674,7 @@ export async function createStockCountSession(
           match.cutoffAt === normalizedCutoffAt &&
           match.warehouseId === input.warehouseId &&
           (!input.varianceAccountId || match.varianceAccountId === input.varianceAccountId) &&
-          (match.notes ?? '') === (input.notes?.trim() ?? '') &&
+          (!input.notes?.trim() || (match.notes ?? '') === input.notes.trim()) &&
           linesMatch;
         if (!samePayload) {
           throw new AppError(
