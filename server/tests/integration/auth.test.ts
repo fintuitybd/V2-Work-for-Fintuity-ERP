@@ -1276,5 +1276,218 @@ describe.skipIf(!databaseAvailable)('identity, sessions, invitations and authori
       expect(summary?.explicitScope).toBe(true);
       expect(summary?.companyScope).toEqual([]);
     }
+
+    const shadowTen004 = await compareAccessAndAuditShadow(database.pool, {
+      organisationId: orgId,
+      companyIds: [alphaId, betaId],
+    });
+    for (const uid of [scopedAdminId, scopedOwnerId]) {
+      const delta = shadowTen004.grantDeltas.find((d) => d.userId === uid);
+      expect(delta?.hasRevokedGrant).toBe(true);
+      expect(delta?.oldAccessibleCount).toBe(2);
+      expect(delta?.newAccessibleCount).toBe(0);
+      expect(delta?.escalationPrevented).toBe(true);
+    }
+  });
+
+  it('clears stale role_override, revoked_at, revoked_by and updates granted_by when re-inviting a removed member', async () => {
+    const orgId = await seedOrganisation(database.pool, 'Reinvite Safety Org');
+    const alphaId = await seedCompany(database.pool, orgId, 'Reinvite Client Alpha');
+
+    const ownerEmail = email('reinv-owner');
+    const ownerId = await seedUser(database.pool, { email: ownerEmail, name: 'Primary Owner' });
+    await seedMembership(database.pool, orgId, ownerId, 'OWNER');
+
+    const secondAdminEmail = email('reinv-admin2');
+    const secondAdminId = await seedUser(database.pool, { email: secondAdminEmail, name: 'Second Admin' });
+    await seedMembership(database.pool, orgId, secondAdminId, 'ADMIN');
+
+    const staffEmail = email('reinv-staff');
+    const staffId = await seedUser(database.pool, { email: staffEmail, name: 'Former Controller' });
+    const staffMembership = await seedMembership(database.pool, orgId, staffId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, orgId, alphaId, staffMembership, 'CONTROLLER');
+
+    const ownerSession = await login(app, ownerEmail, TEST_PASSWORD, '127.0.7.1');
+    const secondAdminSession = await login(app, secondAdminEmail, TEST_PASSWORD, '127.0.7.2');
+
+    // Remove the staff member from the organisation (marks company_memberships REVOKED with revoked_at/revoked_by).
+    const removeRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/organisations/${orgId}/members/${staffId}`,
+      headers: authHeaders(ownerSession.cookies),
+      payload: { status: 'REMOVED' },
+    });
+    expect(removeRes.statusCode).toBe(200);
+
+    // Second admin re-invites the removed member strictly as AUDITOR on Alpha.
+    const reinviteRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${orgId}/invitations`,
+      headers: authHeaders(secondAdminSession.cookies),
+      payload: { email: staffEmail, role: 'AUDITOR', companyIds: [alphaId] },
+    });
+    expect(reinviteRes.statusCode).toBe(201);
+    const reinviteToken = tokenFromEmail(sender.messages.at(-1)!.text, 'accept-invitation');
+
+    const staffSession = await login(app, staffEmail, TEST_PASSWORD, '127.0.7.3');
+    const acceptRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/invitations/accept',
+      headers: authHeaders(staffSession.cookies),
+      payload: { token: reinviteToken },
+      remoteAddress: '127.0.7.3',
+    });
+    expect(acceptRes.statusCode, acceptRes.body).toBe(200);
+    expect(acceptRes.json().companies.map((c: { id: string; role: string }) => ({ id: c.id, role: c.role }))).toEqual([
+      { id: alphaId, role: 'AUDITOR' },
+    ]);
+
+    // Stale CONTROLLER privilege escalation must be cleared in both runtime access & database metadata.
+    const branchAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${alphaId}/branches`,
+      headers: authHeaders(staffSession.cookies),
+      payload: { code: 'ESC', nameEn: 'Escalation Branch', isPrincipal: false },
+    });
+    expect(branchAttempt.statusCode).toBe(403);
+
+    const cmRow = await database.pool.query<{
+      status: string;
+      role_override: string | null;
+      granted_by: string | null;
+      revoked_at: Date | null;
+      revoked_by: string | null;
+    }>(
+      `SELECT status, role_override, granted_by, revoked_at, revoked_by
+         FROM company_memberships
+        WHERE organisation_id = $1 AND company_id = $2 AND membership_id = $3`,
+      [orgId, alphaId, staffMembership],
+    );
+    expect(cmRow.rows[0]?.status).toBe('ACTIVE');
+    expect(cmRow.rows[0]?.role_override).toBeNull();
+    expect(cmRow.rows[0]?.granted_by).toBe(secondAdminId);
+    expect(cmRow.rows[0]?.revoked_at).toBeNull();
+    expect(cmRow.rows[0]?.revoked_by).toBeNull();
+  });
+
+  it('revokes active Firm 1 sessions on final-grant revocation while preserving independent Firm 2 sessions', async () => {
+    const firm1 = await seedOrganisation(database.pool, 'MultiFirm One');
+    const alphaId = await seedCompany(database.pool, firm1, 'Firm1 Alpha');
+    const firm2 = await seedOrganisation(database.pool, 'MultiFirm Two');
+    const gammaId = await seedCompany(database.pool, firm2, 'Firm2 Gamma');
+
+    const firm1OwnerEmail = email('mf-owner');
+    const firm1OwnerId = await seedUser(database.pool, { email: firm1OwnerEmail, name: 'Firm1 Owner' });
+    await seedMembership(database.pool, firm1, firm1OwnerId, 'OWNER');
+    const firm1OwnerSession = await login(app, firm1OwnerEmail, TEST_PASSWORD, '127.0.8.1');
+
+    const dualEmail = email('mf-dual');
+    const dualId = await seedUser(database.pool, { email: dualEmail, name: 'Dual Firm Staff' });
+    const f1Mem = await seedMembership(database.pool, firm1, dualId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, firm1, alphaId, f1Mem);
+    const f2Mem = await seedMembership(database.pool, firm2, dualId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, firm2, gammaId, f2Mem);
+
+    // Session 1 active on Firm 1 Alpha; Session 2 active on Firm 2 Gamma.
+    const f1Session = await login(app, dualEmail, TEST_PASSWORD, '127.0.8.2');
+    const f1Switch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/active-company',
+      headers: authHeaders(f1Session.cookies),
+      payload: { companyId: alphaId },
+    });
+    expect(f1Switch.statusCode).toBe(200);
+
+    const f2Session = await login(app, dualEmail, TEST_PASSWORD, '127.0.8.3');
+    const f2Switch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/active-company',
+      headers: authHeaders(f2Session.cookies),
+      payload: { companyId: gammaId },
+    });
+    expect(f2Switch.statusCode).toBe(200);
+
+    // Firm 1 revokes user's final grant on Alpha.
+    const revokeRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${firm1}/members/${dualId}/companies/${alphaId}`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(revokeRes.statusCode).toBe(200);
+    expect(revokeRes.json().remainingActiveGrants).toBe(0);
+    expect(revokeRes.json().sessionsRevoked).toBeGreaterThanOrEqual(1);
+
+    // Firm 1 session must be revoked immediately (401), while Firm 2 session continues working (200).
+    const f1Me = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: authHeaders(f1Session.cookies),
+    });
+    expect(f1Me.statusCode).toBe(401);
+
+    const f2CompanyRead = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${gammaId}`,
+      headers: authHeaders(f2Session.cookies),
+    });
+    expect(f2CompanyRead.statusCode).toBe(200);
+  });
+
+  it('materializes sibling client grants instead of dropping them when assigning a role override to an implicit ADMIN/OWNER', async () => {
+    const orgId = await seedOrganisation(database.pool, 'Implicit Admin Org');
+    const alphaId = await seedCompany(database.pool, orgId, 'Client Alpha');
+    const betaId = await seedCompany(database.pool, orgId, 'Client Beta');
+
+    const ownerEmail = email('imp-owner');
+    const ownerId = await seedUser(database.pool, { email: ownerEmail, name: 'Primary Owner' });
+    await seedMembership(database.pool, orgId, ownerId, 'OWNER');
+    const ownerSession = await login(app, ownerEmail, TEST_PASSWORD, '127.0.8.10');
+
+    // Implicit ADMIN: zero rows in company_memberships initially -> org-wide access to Alpha and Beta.
+    const implicitAdminEmail = email('imp-admin');
+    const implicitAdminId = await seedUser(database.pool, { email: implicitAdminEmail, name: 'Implicit Admin' });
+    const implicitAdminMembership = await seedMembership(database.pool, orgId, implicitAdminId, 'ADMIN');
+
+    // Granting a roleOverride on Alpha MUST preserve Beta access by materializing sibling grants.
+    const grantAlphaRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/organisations/${orgId}/members/${implicitAdminId}/companies/${alphaId}`,
+      headers: authHeaders(ownerSession.cookies),
+      payload: { roleOverride: 'CONTROLLER' },
+    });
+    expect(grantAlphaRes.statusCode).toBe(200);
+    expect(grantAlphaRes.json().grant.effectiveRole).toBe('CONTROLLER');
+
+    const adminSession = await login(app, implicitAdminEmail, TEST_PASSWORD, '127.0.8.11');
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: authHeaders(adminSession.cookies),
+    });
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().companies.map((c: { id: string; role: string }) => ({ id: c.id, role: c.role }))).toEqual([
+      { id: alphaId, role: 'CONTROLLER' },
+      { id: betaId, role: 'ADMIN' },
+    ]);
+
+    const betaRead = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${betaId}`,
+      headers: authHeaders(adminSession.cookies),
+    });
+    expect(betaRead.statusCode).toBe(200);
+
+    const materializedRows = await database.pool.query<{
+      company_id: string;
+      status: string;
+      granted_by: string | null;
+    }>(
+      `SELECT company_id, status, granted_by
+         FROM company_memberships
+        WHERE membership_id = $1`,
+      [implicitAdminMembership],
+    );
+    expect(materializedRows.rows).toHaveLength(2);
+    expect(materializedRows.rows.every((r) => r.status === 'ACTIVE' && r.granted_by === ownerId)).toBe(true);
   });
 });

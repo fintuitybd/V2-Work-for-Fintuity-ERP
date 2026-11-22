@@ -37,6 +37,7 @@ import {
 } from '../reports/statements.ts';
 import {
   exportSection177Excel,
+  redactSection177SalaryPii,
   generateSection177Return,
   getSection177Return,
   getStatementDrillDown,
@@ -577,7 +578,10 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
       ]);
       assertExportable(tbReport);
       assertExportable(bsReport);
-      const buffer = await generateNineTabAuditPackBuffer(companyId, fiscalYearId, app.db);
+      const auth = getAuth(request);
+      const buffer = await generateNineTabAuditPackBuffer(companyId, fiscalYearId, app.db, {
+        includePayrollPii: auth.permissions.includes('VIEW_PAYROLL_PII'),
+      });
       await writeAuditEvent(app.db, {
         ...auditBase(request),
         action: 'report.audit_pack_exported',
@@ -675,8 +679,9 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         },
         reason: 'Generated monthly Section 177 withholding tax return.',
       });
+      const canViewPayrollPii = auth.permissions.includes('VIEW_PAYROLL_PII');
       reply.status(201);
-      return { return: result };
+      return { return: canViewPayrollPii ? result : redactSection177SalaryPii(result) };
     },
   );
 
@@ -684,13 +689,15 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/reports/withholding/section177',
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
+      const auth = getAuth(request);
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(section177GetQuery, request.query);
       const identifier = query.returnId ?? query.period;
       if (!identifier) {
         throw new AppError(400, 'PARAM_REQUIRED', 'Provide either period or returnId to fetch Section 177 return.');
       }
-      return { return: await getSection177Return(app.db, companyId, identifier) };
+      const dto = await getSection177Return(app.db, companyId, identifier);
+      return { return: auth.permissions.includes('VIEW_PAYROLL_PII') ? dto : redactSection177SalaryPii(dto) };
     },
   );
 
@@ -753,8 +760,12 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/reports/withholding/section177/:returnId/export',
     { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
+      const auth = getAuth(request);
       const params = parseInput(section177ReturnParams, request.params);
-      const returnData = await getSection177Return(app.db, params.companyId, params.returnId);
+      const rawReturn = await getSection177Return(app.db, params.companyId, params.returnId);
+      const returnData = auth.permissions.includes('VIEW_PAYROLL_PII')
+        ? rawReturn
+        : redactSection177SalaryPii(rawReturn);
       const buffer = await exportSection177Excel(returnData);
       reply
         .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

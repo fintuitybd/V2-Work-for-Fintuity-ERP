@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { listAccessibleCompanies } from './access.ts';
@@ -140,8 +140,36 @@ export async function updateMembership(pool: Pool, input: UpdateMembershipInput,
 }
 
 /**
+ * Materializes explicit ACTIVE grants for active sibling companies when an implicit OWNER/ADMIN
+ * (zero rows in company_memberships) first receives an explicit company grant or revocation.
+ */
+async function materializeSiblingImplicitGrants(
+  client: PoolClient,
+  organisationId: string,
+  membershipId: string,
+  excludedCompanyId: string,
+  actorUserId: string,
+): Promise<string[]> {
+  const orgCompanies = await client.query<{ id: string }>(
+    `SELECT id
+       FROM companies
+      WHERE organisation_id = $1 AND status = 'ACTIVE' AND id <> $2`,
+    [organisationId, excludedCompanyId],
+  );
+  for (const sibling of orgCompanies.rows) {
+    await client.query(
+      `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status, granted_by)
+       VALUES ($1, $2, $3, 'ACTIVE', $4)
+       ON CONFLICT (membership_id, company_id) DO NOTHING`,
+      [organisationId, sibling.id, membershipId, actorUserId],
+    );
+  }
+  return orgCompanies.rows.map((row) => row.id);
+}
+
+/**
  * Atomically grants or updates a per-company membership scope and optional role override.
- * Never alters unrelated company grants for the same member.
+ * Preserves sibling company grants (materializing implicit OWNER/ADMIN siblings before scoping).
  */
 export async function upsertCompanyGrant(
   pool: Pool,
@@ -186,17 +214,33 @@ export async function upsertCompanyGrant(
       throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
     }
 
-    const existingRes = await client.query<{ id: string; role_override: string | null; status: string }>(
-      `SELECT id, role_override, status
+    const existingScopes = await client.query<{
+      id: string;
+      company_id: string;
+      role_override: string | null;
+      status: string;
+    }>(
+      `SELECT id, company_id, role_override, status
          FROM company_memberships
-        WHERE organisation_id = $1 AND membership_id = $2 AND company_id = $3
+        WHERE organisation_id = $1 AND membership_id = $2
         FOR UPDATE`,
-      [input.actor.organisationId, target.id, input.companyId],
+      [input.actor.organisationId, target.id],
     );
-    const existing = existingRes.rows[0];
+    const existing = existingScopes.rows.find((row) => row.company_id === input.companyId);
 
     if (input.requireExistingActive && (!existing || existing.status !== 'ACTIVE')) {
       throw new AppError(404, 'COMPANY_GRANT_NOT_FOUND', 'Active company grant not found for this member.');
+    }
+
+    let materializedSiblingIds: string[] = [];
+    if (existingScopes.rows.length === 0 && (target.role === 'OWNER' || target.role === 'ADMIN')) {
+      materializedSiblingIds = await materializeSiblingImplicitGrants(
+        client,
+        input.actor.organisationId,
+        target.id,
+        input.companyId,
+        input.actorUserId,
+      );
     }
 
     const nextRoleOverride: Role | null =
@@ -214,7 +258,7 @@ export async function upsertCompanyGrant(
        DO UPDATE SET
          role_override = EXCLUDED.role_override,
          status = 'ACTIVE',
-         granted_by = COALESCE(company_memberships.granted_by, EXCLUDED.granted_by),
+         granted_by = EXCLUDED.granted_by,
          revoked_at = NULL,
          revoked_by = NULL,
          updated_at = now()
@@ -240,6 +284,7 @@ export async function upsertCompanyGrant(
         status: 'ACTIVE',
         roleOverride: nextRoleOverride,
         effectiveRole: computedEffectiveRole,
+        ...(materializedSiblingIds.length > 0 ? { materializedSiblingCompanyIds: materializedSiblingIds } : {}),
       },
       ip: context.ip ?? null,
       userAgent: context.userAgent ?? null,
@@ -316,20 +361,13 @@ export async function revokeCompanyGrant(
       // Materialize explicit ACTIVE grants for sibling companies before recording REVOKED on this
       // company, so revoking one client from an implicit admin never strips unrelated clients and
       // never leaves zero rows in company_memberships.
-      const orgCompanies = await client.query<{ id: string }>(
-        `SELECT id
-           FROM companies
-          WHERE organisation_id = $1 AND status = 'ACTIVE' AND id <> $2`,
-        [input.actor.organisationId, input.companyId],
+      await materializeSiblingImplicitGrants(
+        client,
+        input.actor.organisationId,
+        target.id,
+        input.companyId,
+        input.actorUserId,
       );
-      for (const sibling of orgCompanies.rows) {
-        await client.query(
-          `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status, granted_by)
-           VALUES ($1, $2, $3, 'ACTIVE', $4)
-           ON CONFLICT (membership_id, company_id) DO NOTHING`,
-          [input.actor.organisationId, sibling.id, target.id, input.actorUserId],
-        );
-      }
       const insertedRevoked = await client.query<{ id: string }>(
         `INSERT INTO company_memberships (
            organisation_id, company_id, membership_id, status, revoked_at, revoked_by
@@ -371,18 +409,6 @@ export async function revokeCompanyGrant(
     );
     const remainingActiveGrants = Number(remainingRes.rows[0]?.count ?? '0');
 
-    // Clear activeCompanyId on any live sessions pointing at the revoked company so the session
-    // never holds a revoked company context (keeping the pair CHECK constraint satisfied).
-    await client.query(
-      `UPDATE sessions
-          SET active_organisation_id = NULL,
-              active_company_id = NULL
-        WHERE user_id = $1
-          AND revoked_at IS NULL
-          AND active_company_id = $2`,
-      [input.targetUserId, input.companyId],
-    );
-
     let sessionsRevoked = 0;
     if (remainingActiveGrants === 0) {
       const accessibleElsewhere = await listAccessibleCompanies(client, input.targetUserId);
@@ -407,12 +433,24 @@ export async function revokeCompanyGrant(
                   active_company_id = NULL
             WHERE user_id = $1
               AND revoked_at IS NULL
-              AND active_organisation_id = $2`,
-          [input.targetUserId, input.actor.organisationId],
+              AND (active_organisation_id = $2 OR active_company_id = $3)`,
+          [input.targetUserId, input.actor.organisationId, input.companyId],
         );
         sessionsRevoked = revokedOrgSessions.rowCount ?? 0;
       }
     }
+
+    // Clear activeCompanyId on remaining live sessions pointing at the revoked company while
+    // preserving active sessions on sibling/other firms (keeping the pair CHECK constraint valid).
+    await client.query(
+      `UPDATE sessions
+          SET active_organisation_id = NULL,
+              active_company_id = NULL
+        WHERE user_id = $1
+          AND revoked_at IS NULL
+          AND active_company_id = $2`,
+      [input.targetUserId, input.companyId],
+    );
 
     await writeAuditEvent(client, {
       organisationId: input.actor.organisationId,

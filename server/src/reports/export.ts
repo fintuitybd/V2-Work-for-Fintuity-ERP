@@ -877,7 +877,9 @@ export async function generateNineTabAuditPackBuffer(
   companyId: string,
   fiscalYearId: string,
   db?: Queryable,
+  options: { includePayrollPii?: boolean } = {},
 ): Promise<Buffer> {
+  const includePayrollPii = options.includePayrollPii ?? true;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Fintuity Accounting Suite v2.1.0';
   wb.lastModifiedBy = 'Statutory Audit Engine';
@@ -1761,50 +1763,101 @@ export async function generateNineTabAuditPackBuffer(
       if (isVds) totVdsPoisha += amtPoisha;
     }
 
-    const payrollWhtRes = await db.query<{
-      batch_date: Date;
-      gross_pay_poisha: string;
-      tds_poisha: string;
-      name_en: string;
-      etin: string | null;
-    }>(
-      `SELECT r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
-              l.tds_poisha::text AS tds_poisha, e.name_en, e.etin
-         FROM payroll_runs r
-         JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
-         JOIN payroll_employees e ON e.company_id = r.company_id AND e.id = l.employee_id
-        WHERE r.company_id = $1
-          AND r.status IN ('POSTED', 'DISBURSED')
-          AND r.batch_date BETWEEN $2::date AND $3::date
-          AND l.tds_poisha > 0
-        ORDER BY r.batch_date ASC, e.employee_code ASC`,
-      [companyId, fromDate, toDate],
-    );
-    for (const pRow of payrollWhtRes.rows) {
-      whtSerial += 1;
-      const grossB = BigInt(pRow.gross_pay_poisha);
-      const tdsB = BigInt(pRow.tds_poisha);
-      const grossBdt = poishaToNumeric(grossB);
-      const tdsBdt = poishaToNumeric(tdsB);
-      const ratePct = grossB > 0n ? `${((Number(tdsB) * 100) / Number(grossB)).toFixed(2)}%` : '0.00%';
-      ws7.addRow([
-        whtSerial,
-        sanitizeCellValue(pRow.name_en),
-        sanitizeCellValue(pRow.etin ?? ''),
-        '',
-        's.86',
-        'Employee Salaries & Wages',
-        grossBdt,
-        ratePct,
-        tdsBdt,
-        0,
-        '',
-        '1/1141/0010/0112',
-        formatDatabaseDate(pRow.batch_date),
-        'PAYROLL_POSTED',
-      ]);
-      totGrossPoisha += grossB;
-      totTdsPoisha += tdsB;
+    if (includePayrollPii) {
+      const payrollWhtRes = await db.query<{
+        batch_date: Date;
+        gross_pay_poisha: string;
+        tds_poisha: string;
+        name_en: string;
+        etin: string | null;
+      }>(
+        `SELECT r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
+                l.tds_poisha::text AS tds_poisha, e.name_en, e.etin
+           FROM payroll_runs r
+           JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
+           JOIN payroll_employees e ON e.company_id = r.company_id AND e.id = l.employee_id
+          WHERE r.company_id = $1
+            AND r.status IN ('POSTED', 'DISBURSED')
+            AND r.batch_date BETWEEN $2::date AND $3::date
+            AND l.tds_poisha > 0
+          ORDER BY r.batch_date ASC, e.employee_code ASC`,
+        [companyId, fromDate, toDate],
+      );
+      for (const pRow of payrollWhtRes.rows) {
+        whtSerial += 1;
+        const grossB = BigInt(pRow.gross_pay_poisha);
+        const tdsB = BigInt(pRow.tds_poisha);
+        const grossBdt = poishaToNumeric(grossB);
+        const tdsBdt = poishaToNumeric(tdsB);
+        const ratePct = grossB > 0n ? `${((Number(tdsB) * 100) / Number(grossB)).toFixed(2)}%` : '0.00%';
+        ws7.addRow([
+          whtSerial,
+          sanitizeCellValue(pRow.name_en),
+          sanitizeCellValue(pRow.etin ?? ''),
+          '',
+          's.86',
+          'Employee Salaries & Wages',
+          grossBdt,
+          ratePct,
+          tdsBdt,
+          0,
+          '',
+          '1/1141/0010/0112',
+          formatDatabaseDate(pRow.batch_date),
+          'PAYROLL_POSTED',
+        ]);
+        totGrossPoisha += grossB;
+        totTdsPoisha += tdsB;
+      }
+    } else {
+      // Aggregate posted salary TDS by payroll run when caller lacks VIEW_PAYROLL_PII so
+      // individual employee names, e-TINs and compensation never leak via Audit Pack Tab 7.
+      const payrollAggRes = await db.query<{
+        batch_date: Date;
+        gross_pay_poisha: string;
+        tds_poisha: string;
+        employee_count: number;
+      }>(
+        `SELECT r.batch_date,
+                COALESCE(SUM(l.gross_pay_poisha), 0)::text AS gross_pay_poisha,
+                COALESCE(SUM(l.tds_poisha), 0)::text AS tds_poisha,
+                COUNT(*)::int AS employee_count
+           FROM payroll_runs r
+           JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
+          WHERE r.company_id = $1
+            AND r.status IN ('POSTED', 'DISBURSED')
+            AND r.batch_date BETWEEN $2::date AND $3::date
+            AND l.tds_poisha > 0
+          GROUP BY r.id, r.batch_date
+          ORDER BY r.batch_date ASC`,
+        [companyId, fromDate, toDate],
+      );
+      for (const agg of payrollAggRes.rows) {
+        whtSerial += 1;
+        const grossB = BigInt(agg.gross_pay_poisha);
+        const tdsB = BigInt(agg.tds_poisha);
+        const grossBdt = poishaToNumeric(grossB);
+        const tdsBdt = poishaToNumeric(tdsB);
+        const ratePct = grossB > 0n ? `${((Number(tdsB) * 100) / Number(grossB)).toFixed(2)}%` : '0.00%';
+        ws7.addRow([
+          whtSerial,
+          `Employee Salaries & Wages (Aggregate · ${agg.employee_count} employees, PII Redacted)`,
+          'REDACTED',
+          '',
+          's.86',
+          'Employee Salaries & Wages',
+          grossBdt,
+          ratePct,
+          tdsBdt,
+          0,
+          '',
+          '1/1141/0010/0112',
+          formatDatabaseDate(agg.batch_date),
+          'PAYROLL_POSTED',
+        ]);
+        totGrossPoisha += grossB;
+        totTdsPoisha += tdsB;
+      }
     }
   } else {
     ws7.addRow([

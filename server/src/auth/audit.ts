@@ -54,12 +54,19 @@ export async function writeAuditEvent(database: Queryable, event: AuditEventInpu
     return;
   }
 
-  const inserted = await database.query<{ id: string }>(
-    `INSERT INTO audit_events (
-       organisation_id, company_id, actor_user_id, session_id, action, entity_type, entity_id,
-       before_json, after_json, reason, ip, user_agent, request_id
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-     RETURNING id`,
+  await database.query(
+    `WITH ins AS (
+       INSERT INTO audit_events (
+         organisation_id, company_id, actor_user_id, session_id, action, entity_type, entity_id,
+         before_json, after_json, reason, ip, user_agent, request_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING id
+     )
+     INSERT INTO audit_event_scopes (audit_event_id, organisation_id, company_id, scope_kind)
+     SELECT ins.id, $1::uuid, cid, 'COMPANY'
+       FROM ins
+       CROSS JOIN unnest($14::uuid[]) AS cid
+     ON CONFLICT (audit_event_id, company_id) WHERE company_id IS NOT NULL DO NOTHING`,
     [
       event.organisationId ?? null,
       event.companyId ?? null,
@@ -74,19 +81,9 @@ export async function writeAuditEvent(database: Queryable, event: AuditEventInpu
       event.ip ?? null,
       event.userAgent ?? null,
       event.requestId ?? null,
+      uniqueScopeCompanies,
     ],
   );
-  const auditEventId = inserted.rows[0]?.id;
-  if (!auditEventId || !event.organisationId) return;
-
-  for (const scopedCompanyId of uniqueScopeCompanies) {
-    await database.query(
-      `INSERT INTO audit_event_scopes (audit_event_id, organisation_id, company_id, scope_kind)
-       VALUES ($1, $2, $3, 'COMPANY')
-       ON CONFLICT (audit_event_id, company_id) WHERE company_id IS NOT NULL DO NOTHING`,
-      [auditEventId, event.organisationId, scopedCompanyId],
-    );
-  }
 }
 
 /** Audit helper for denied requests. It must never make a denial succeed if audit storage fails. */

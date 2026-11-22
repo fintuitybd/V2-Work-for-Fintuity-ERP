@@ -246,7 +246,7 @@ export const authApi = {
       { method: 'PATCH', body: input },
     ),
   revokeCompanyAccess: (organisationId: string, userId: string, companyId: string) =>
-    apiRequest<{ companyId: string; status: 'REVOKED'; remainingActiveGrants: number; sessionsRevoked: number }>(
+    apiRequest<{ revoked: true; companyId: string; remainingActiveGrants: number; sessionsRevoked: number }>(
       `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,
       { method: 'DELETE' },
     ),

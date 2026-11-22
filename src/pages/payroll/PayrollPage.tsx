@@ -1039,8 +1039,8 @@ export default function PayrollPage() {
           <ShieldCheck size={16} aria-hidden className="mt-0.5 shrink-0 text-ql-info" />
           <p className="leading-[1.6]">
             {L(
-              'Individual salary breakdowns, NID, e-TIN, and bank/MFS account numbers are redacted for your role. Only Payroll Operators, Controllers, and Owners with VIEW_PAYROLL_PII can view or export employee payout details.',
-              'আপনার ভূমিকার জন্য কর্মীদের ব্যক্তিগত বেতন বিভাজন, এনআইডি, ই-টিআইএন এবং ব্যাংক/এমএফএস হিসাব নম্বর গোপন রাখা হয়েছে। শুধুমাত্র পে-রোল অধিকারপ্রাপ্ত ভূমিকাগুলো এই তথ্য দেখতে ও রপ্তানি করতে পারবেন।',
+              'Individual salary breakdowns, NID, e-TIN, and bank/MFS account numbers are redacted for your role. Only Owners, Admins, Controllers, and Payroll Operators with statutory payroll access can view or export employee payout details.',
+              'আপনার ভূমিকার জন্য কর্মীদের ব্যক্তিগত বেতন বিভাজন, এনআইডি, ই-টিআইএন এবং ব্যাংক/এমএফএস হিসাব নম্বর গোপন রাখা হয়েছে। শুধুমাত্র মালিক, প্রশাসক, নিয়ন্ত্রক এবং পে-রোল অপারেটররা কর্মীদের পে-আউট বিস্তারিত দেখতে ও রপ্তানি করতে পারবেন।',
             )}
           </p>
         </div>
@@ -1421,7 +1421,7 @@ export default function PayrollPage() {
                               <Printer size={13} aria-hidden /> {L('Print Payslip', 'বেতন স্লিপ প্রিন্ট')}
                             </button>
                           ) : (
-                            <span className="text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                            <span className="text-[12px] text-ql-ink-muted">—</span>
                           )}
                         </td>
                       </tr>
@@ -1445,7 +1445,9 @@ export default function PayrollPage() {
                     )}
                   </td>
                   <td className="ql-num px-3.5 py-3 text-right">
-                    {(composerLines.reduce((acc, l) => acc + l.otHoursScaled, 0) / 100).toFixed(1)} {L('hrs', 'ঘণ্টা')}
+                    {isPiiRedacted
+                      ? L('Redacted', 'গোপনীয়')
+                      : `${(composerLines.reduce((acc, l) => acc + l.otHoursScaled, 0) / 100).toFixed(1)} ${L('hrs', 'ঘণ্টা')}`}
                   </td>
                   <td className="ql-num px-3.5 py-3 text-right text-ql-warning">{fmtMoney(composerTotals.ot)}</td>
                   {includeFestivalBonus && (
@@ -1613,8 +1615,8 @@ export default function PayrollPage() {
                 {!canExportBankFiles && (
                   <p className="text-[12px] font-medium text-ql-ink-muted">
                     {L(
-                      'Bank clearing and MFS payout exports require EXPORT_PAYROLL_BANK_FILES permission.',
-                      'ব্যাংক ও এমএফএস পে-আউট ফাইল রপ্তানির জন্য EXPORT_PAYROLL_BANK_FILES অনুমতি প্রয়োজন।',
+                      'Bank clearing and MFS payout exports are restricted to Payroll Operators, Controllers, Admins, and Owners.',
+                      'ব্যাংক ক্লিয়ারিং ও এমএফএস পে-আউট ফাইল রপ্তানি শুধুমাত্র পে-রোল অপারেটর, নিয়ন্ত্রক, প্রশাসক ও মালিকদের জন্য অনুমোদিত।',
                     )}
                   </p>
                 )}
@@ -1846,13 +1848,15 @@ export default function PayrollPage() {
                   )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openAddEmployeeModal}
-                className="ql-btn ql-btn-primary ql-btn-sm"
-              >
-                <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
-              </button>
+              {canManagePayroll && (
+                <button
+                  type="button"
+                  onClick={openAddEmployeeModal}
+                  className="ql-btn ql-btn-primary ql-btn-sm"
+                >
+                  <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
+                </button>
+              )}
             </div>
           }
         >
@@ -1967,7 +1971,7 @@ export default function PayrollPage() {
                             {L('Edit', 'সম্পাদনা')}
                           </button>
                         ) : (
-                          <span className="text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                          <span className="text-[12px] text-ql-ink-muted">—</span>
                         )}
                       </td>
                     </tr>

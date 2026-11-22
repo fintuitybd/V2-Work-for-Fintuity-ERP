@@ -990,6 +990,84 @@ export async function submitSection177Return(
   return getSection177Return(database, companyId, returnId);
 }
 
+export function redactSection177SalaryPii(dto: WithholdingReturnDto): WithholdingReturnDto {
+  const nonSalaryLines = dto.lines.filter((line) => line.schedule !== 'SCHEDULE_A');
+  const salaryLines = dto.lines.filter((line) => line.schedule === 'SCHEDULE_A');
+  if (salaryLines.length === 0) return dto;
+
+  const groups = new Map<
+    string,
+    {
+      sectionCode: string;
+      economicCode: string | null;
+      challanNumber: string | null;
+      challanDate: string | null;
+      penaltyApplied: boolean;
+      grossPoisha: bigint;
+      basePoisha: bigint;
+      tdsPoisha: bigint;
+      anomalies: Set<WithholdingAnomaly>;
+      count: number;
+    }
+  >();
+
+  for (const line of salaryLines) {
+    const key = [line.sectionCode, line.economicCode ?? '', line.challanNumber ?? '', line.challanDate ?? ''].join('|');
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        sectionCode: line.sectionCode,
+        economicCode: line.economicCode,
+        challanNumber: line.challanNumber,
+        challanDate: line.challanDate,
+        penaltyApplied: false,
+        grossPoisha: 0n,
+        basePoisha: 0n,
+        tdsPoisha: 0n,
+        anomalies: new Set(),
+        count: 0,
+      };
+      groups.set(key, group);
+    }
+    const target = group;
+    target.count += 1;
+    target.penaltyApplied = target.penaltyApplied || line.penaltyApplied;
+    target.grossPoisha += BigInt(line.grossPaymentPoisha);
+    target.basePoisha += BigInt(line.taxableBasePoisha);
+    target.tdsPoisha += BigInt(line.tdsAmountPoisha);
+    for (const anomaly of line.anomalies) {
+      target.anomalies.add(anomaly);
+    }
+  }
+
+  const redactedSalaryLines: WithholdingReturnLineDto[] = Array.from(groups.entries()).map(([key, g]) => ({
+    id: `redacted-sched-a-${key}`,
+    schedule: 'SCHEDULE_A',
+    sectionCode: g.sectionCode,
+    partyId: null,
+    partyName: `Aggregated Employee Salaries (${g.count} ${g.count === 1 ? 'employee' : 'employees'} · PII Redacted)`,
+    partyTin: 'REDACTED',
+    grossPaymentPoisha: g.grossPoisha.toString(),
+    grossPaymentBdt: formatPoishaAsBdt(g.grossPoisha),
+    taxableBasePoisha: g.basePoisha.toString(),
+    taxableBaseBdt: formatPoishaAsBdt(g.basePoisha),
+    rateBps: g.grossPoisha > 0n ? Number((g.tdsPoisha * 10000n) / g.grossPoisha) : 0,
+    tdsAmountPoisha: g.tdsPoisha.toString(),
+    tdsAmountBdt: formatPoishaAsBdt(g.tdsPoisha),
+    penaltyApplied: g.penaltyApplied,
+    challanNumber: g.challanNumber,
+    challanDate: g.challanDate,
+    economicCode: g.economicCode,
+    anomalies: Array.from(g.anomalies).sort(),
+    liabilityId: null,
+  }));
+
+  return {
+    ...dto,
+    lines: [...redactedSalaryLines, ...nonSalaryLines],
+  };
+}
+
 export async function exportSection177Excel(returnData: WithholdingReturnDto): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Fintuity Accounting Suite v2.1.0';

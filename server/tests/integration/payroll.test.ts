@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { createLogger } from '../../src/logger.ts';
@@ -840,6 +841,88 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(shadow.byRole.PAYROLL_OPERATOR.canManagePayroll).toBe(true);
       expect(shadow.byRole.PAYROLL_OPERATOR.canExportBankFiles).toBe(true);
       expect(shadow.byRole.PAYROLL_OPERATOR.canPostToGl).toBe(false);
+
+      // 6. Statutory exports (Section 177 Schedule A + 9-tab Audit Pack Tab 7) redact employee PII
+      //    when called without VIEW_PAYROLL_PII, while preserving aggregate TDS totals and vendor lines.
+      const acctSection177Get = await authed(
+        app,
+        accountantCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/reports/withholding/section177?period=${targetPeriod.code}`,
+      );
+      expect(acctSection177Get.statusCode, acctSection177Get.body).toBe(200);
+      const acctReturn = acctSection177Get.json().return;
+      expect(acctReturn.schedulesSummary.SCHEDULE_A.tdsPoisha).toBe('350000');
+      const acctSchedA = acctReturn.lines.filter((l: { schedule: string }) => l.schedule === 'SCHEDULE_A');
+      expect(acctSchedA.length).toBeGreaterThan(0);
+      const acctSchedASerialized = JSON.stringify(acctSchedA);
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098', '250000', '100000']) {
+        expect(acctSchedASerialized, `ACCOUNTANT Section177 leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      const audSection177Export = await authed(
+        app,
+        auditorCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/reports/withholding/section177/${acctReturn.id}/export`,
+      );
+      expect(audSection177Export.statusCode).toBe(200);
+      const sec177Wb = new ExcelJS.Workbook();
+      await sec177Wb.xlsx.load(audSection177Export.rawPayload as unknown as ArrayBuffer);
+      const schedASheet = sec177Wb.getWorksheet('Schedule A - Salaries');
+      expect(schedASheet).toBeDefined();
+      const schedASheetRows: string[] = [];
+      schedASheet?.eachRow((row) => schedASheetRows.push(JSON.stringify(row.values)));
+      const schedASheetText = schedASheetRows.join('\n');
+      expect(schedASheetText).toContain('PII Redacted');
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098']) {
+        expect(schedASheetText, `AUDITOR Section177 xlsx leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      const anomSheet = sec177Wb.getWorksheet('Compliance & Anomalies');
+      const anomSheetRows: string[] = [];
+      anomSheet?.eachRow((row) => anomSheetRows.push(JSON.stringify(row.values)));
+      const anomSheetText = anomSheetRows.join('\n');
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098']) {
+        expect(anomSheetText, `AUDITOR Section177 anomalies leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      const audAuditPackRes = await authed(
+        app,
+        auditorCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/reports/audit-pack/${_fiscalYearId}`,
+      );
+      expect(audAuditPackRes.statusCode, audAuditPackRes.body).toBe(200);
+      const auditPackWb = new ExcelJS.Workbook();
+      await auditPackWb.xlsx.load(audAuditPackRes.rawPayload as unknown as ArrayBuffer);
+      const whtSheet = auditPackWb.getWorksheet('Section 177 WHT Schedule');
+      expect(whtSheet).toBeDefined();
+      const whtSheetRows: string[] = [];
+      whtSheet?.eachRow((row) => whtSheetRows.push(JSON.stringify(row.values)));
+      const whtSheetText = whtSheetRows.join('\n');
+      expect(whtSheetText).toContain('PAYROLL_POSTED');
+      expect(whtSheetText).toContain('PII Redacted');
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098']) {
+        expect(whtSheetText, `AUDITOR audit-pack Tab 7 leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      // Authorised OWNER with VIEW_PAYROLL_PII still gets full employee-level Section 177 lines.
+      const ownerSection177Get = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/reports/withholding/section177?period=${targetPeriod.code}`,
+      );
+      expect(ownerSection177Get.statusCode).toBe(200);
+      expect(
+        ownerSection177Get
+          .json()
+          .return.lines.some(
+            (l: { partyName: string; partyTin: string | null }) =>
+              l.partyName === 'Karim Rahman' && l.partyTin === '123456789012',
+          ),
+      ).toBe(true);
     });
   });
 });

@@ -597,11 +597,17 @@ export async function acceptInvitation(
 
     for (const company of companies.rows) {
       await client.query(
-        `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status)
-         VALUES ($1, $2, $3, 'ACTIVE')
+        `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status, granted_by)
+         VALUES ($1, $2, $3, 'ACTIVE', $4)
          ON CONFLICT (membership_id, company_id)
-         DO UPDATE SET status = 'ACTIVE', role_override = company_memberships.role_override`,
-        [invitation.organisation_id, company.id, membershipId],
+         DO UPDATE SET
+           status = 'ACTIVE',
+           role_override = NULL,
+           revoked_at = NULL,
+           revoked_by = NULL,
+           granted_by = EXCLUDED.granted_by,
+           updated_at = now()`,
+        [invitation.organisation_id, company.id, membershipId, invitation.invited_by],
       );
     }
 
