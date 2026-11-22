@@ -879,6 +879,85 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         expect(schedASheetText, `AUDITOR Section177 xlsx leaked ${secretPii}`).not.toContain(secretPii);
       }
 
+      const summarySheet = sec177Wb.getWorksheet('Summary');
+      expect(summarySheet).toBeDefined();
+      const totalRowValues = summarySheet?.getRow(10).values as unknown[];
+      const expectedTotalCount =
+        (acctReturn.schedulesSummary.SCHEDULE_A.count as number) +
+        (acctReturn.schedulesSummary.SCHEDULE_B.count as number) +
+        (acctReturn.schedulesSummary.SCHEDULE_C.count as number) +
+        (acctReturn.schedulesSummary.SCHEDULE_D.count as number);
+      expect(totalRowValues?.[3]).toBe(expectedTotalCount);
+
+      // ACCOUNTANT calling verify & submit on Section 177 (prepared by ownerId) must also receive redacted SCHEDULE_A lines.
+      const acctVerifyRes = await authed(
+        app,
+        accountantCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/reports/withholding/section177/${acctReturn.id}/verify`,
+      );
+      expect(acctVerifyRes.statusCode, acctVerifyRes.body).toBe(200);
+      const acctVerifiedSchedA = acctVerifyRes
+        .json()
+        .return.lines.filter((l: { schedule: string }) => l.schedule === 'SCHEDULE_A');
+      expect(acctVerifiedSchedA.length).toBeGreaterThan(0);
+      expect(acctVerifiedSchedA.every((l: { partyTin: string }) => l.partyTin === 'REDACTED')).toBe(true);
+      const acctVerifySerialized = JSON.stringify(acctVerifiedSchedA);
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098', '250000', '100000']) {
+        expect(acctVerifySerialized, `ACCOUNTANT Section177 verify leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      const acctSubmitRes = await authed(
+        app,
+        accountantCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/reports/withholding/section177/${acctReturn.id}/submit`,
+        { submissionAckNumber: 'NBR-ACK-177-TEN002' },
+      );
+      expect(acctSubmitRes.statusCode, acctSubmitRes.body).toBe(200);
+      const acctSubmittedSchedA = acctSubmitRes
+        .json()
+        .return.lines.filter((l: { schedule: string }) => l.schedule === 'SCHEDULE_A');
+      expect(acctSubmittedSchedA.length).toBeGreaterThan(0);
+      expect(acctSubmittedSchedA.every((l: { partyTin: string }) => l.partyTin === 'REDACTED')).toBe(true);
+      const acctSubmitSerialized = JSON.stringify(acctSubmittedSchedA);
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098', '250000', '100000']) {
+        expect(acctSubmitSerialized, `ACCOUNTANT Section177 submit leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      // Authorised CONTROLLER (with VIEW_PAYROLL_PII) generating/verifying a return gets unredacted SCHEDULE_A rows.
+      const novGenByAcct = await authed(
+        app,
+        accountantCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/reports/withholding/section177/generate`,
+        { taxYear: '2026-2027', taxPeriod: novPeriod.code.slice(0, 7) },
+      );
+      expect(novGenByAcct.statusCode, novGenByAcct.body).toBe(201);
+      const novRetId = novGenByAcct.json().return.id as string;
+      const novAcctSchedA = JSON.stringify(
+        novGenByAcct.json().return.lines.filter((l: { schedule: string }) => l.schedule === 'SCHEDULE_A'),
+      );
+      for (const secretPii of ['Karim Rahman', 'Sadia Akhter', '123456789012', '987654321098']) {
+        expect(novAcctSchedA, `ACCOUNTANT Section177 generate leaked ${secretPii}`).not.toContain(secretPii);
+      }
+
+      const ctrlVerifyNov = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/reports/withholding/section177/${novRetId}/verify`,
+      );
+      expect(ctrlVerifyNov.statusCode, ctrlVerifyNov.body).toBe(200);
+      expect(
+        ctrlVerifyNov
+          .json()
+          .return.lines.some(
+            (l: { partyName: string; partyTin: string | null }) =>
+              l.partyName === 'Karim Rahman' && l.partyTin === '123456789012',
+          ),
+      ).toBe(true);
+
       const anomSheet = sec177Wb.getWorksheet('Compliance & Anomalies');
       const anomSheetRows: string[] = [];
       anomSheet?.eachRow((row) => anomSheetRows.push(JSON.stringify(row.values)));

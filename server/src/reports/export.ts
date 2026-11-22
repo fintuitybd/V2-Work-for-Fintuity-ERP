@@ -1841,7 +1841,7 @@ export async function generateNineTabAuditPackBuffer(
         const ratePct = grossB > 0n ? `${((Number(tdsB) * 100) / Number(grossB)).toFixed(2)}%` : '0.00%';
         ws7.addRow([
           whtSerial,
-          `Employee Salaries & Wages (Aggregate · ${agg.employee_count} employees, PII Redacted)`,
+          `Employee Salaries & Wages (Aggregate · ${agg.employee_count} ${agg.employee_count === 1 ? 'employee' : 'employees'}, PII Redacted)`,
           'REDACTED',
           '',
           's.86',

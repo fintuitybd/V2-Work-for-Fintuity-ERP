@@ -653,6 +653,11 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
+  const projectSection177Return = (
+    auth: ReturnType<typeof getAuth>,
+    dto: Awaited<ReturnType<typeof getSection177Return>>,
+  ) => (auth.permissions.includes('VIEW_PAYROLL_PII') ? dto : redactSection177SalaryPii(dto));
+
   app.post(
     '/companies/:companyId/reports/withholding/section177/generate',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
@@ -679,9 +684,8 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         },
         reason: 'Generated monthly Section 177 withholding tax return.',
       });
-      const canViewPayrollPii = auth.permissions.includes('VIEW_PAYROLL_PII');
       reply.status(201);
-      return { return: canViewPayrollPii ? result : redactSection177SalaryPii(result) };
+      return { return: projectSection177Return(auth, result) };
     },
   );
 
@@ -697,7 +701,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         throw new AppError(400, 'PARAM_REQUIRED', 'Provide either period or returnId to fetch Section 177 return.');
       }
       const dto = await getSection177Return(app.db, companyId, identifier);
-      return { return: auth.permissions.includes('VIEW_PAYROLL_PII') ? dto : redactSection177SalaryPii(dto) };
+      return { return: projectSection177Return(auth, dto) };
     },
   );
 
@@ -720,7 +724,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         },
         reason: 'Checker verified Section 177 withholding tax return.',
       });
-      return { return: verified };
+      return { return: projectSection177Return(auth, verified) };
     },
   );
 
@@ -752,7 +756,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         },
         reason: 'Submitted Section 177 withholding tax return.',
       });
-      return { return: submitted };
+      return { return: projectSection177Return(auth, submitted) };
     },
   );
 
@@ -763,9 +767,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
       const auth = getAuth(request);
       const params = parseInput(section177ReturnParams, request.params);
       const rawReturn = await getSection177Return(app.db, params.companyId, params.returnId);
-      const returnData = auth.permissions.includes('VIEW_PAYROLL_PII')
-        ? rawReturn
-        : redactSection177SalaryPii(rawReturn);
+      const returnData = projectSection177Return(auth, rawReturn);
       const buffer = await exportSection177Excel(returnData);
       reply
         .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

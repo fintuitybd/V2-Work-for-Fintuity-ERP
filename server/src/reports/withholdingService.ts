@@ -1122,8 +1122,9 @@ export async function exportSection177Excel(returnData: WithholdingReturnDto): P
     returnData.schedulesSummary.SCHEDULE_D.tdsBdt,
     returnData.schedulesSummary.SCHEDULE_D.anomalyCount,
   ]);
+  const totalCount = Object.values(returnData.schedulesSummary).reduce((sum, s) => sum + s.count, 0);
   wsSum.addRow([]);
-  wsSum.addRow(['Total', '', returnData.lines.length, '', returnData.totalDeductedBdt, returnData.anomalyCount]);
+  wsSum.addRow(['Total', '', totalCount, '', returnData.totalDeductedBdt, returnData.anomalyCount]);
   wsSum.getRow(10).font = { bold: true };
 
   const populateScheduleSheet = (ws: ExcelJS.Worksheet, schedKey: WithholdingSchedule, title: string) => {
