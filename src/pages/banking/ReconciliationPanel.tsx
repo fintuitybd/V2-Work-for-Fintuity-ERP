@@ -13,6 +13,32 @@ import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { formatDate, statusChip, TerraProgressBar } from './bankingUi';
 
+function assuranceLabel(
+  level: BankReconciliation['assuranceLevel'],
+  L: (en: string, bn: string) => string,
+): string {
+  if (level === 'CLOSING_BALANCE_PROVED') {
+    return L('Closing balance proved', 'সমাপনী জের প্রমাণিত');
+  }
+  if (level === 'MOVEMENT_ONLY_QUALIFIED') {
+    return L('Movement-only (no close gate)', 'শুধু লেনদেন (ক্লোজের জন্য অপর্যাপ্ত)');
+  }
+  return L('Unproved', 'অপ্রমাণিত');
+}
+
+function closingSourceLabel(
+  source: BankReconciliation['closingBalanceSource'],
+  L: (en: string, bn: string) => string,
+): string {
+  if (source === 'STATEMENT_LINES') {
+    return L('Imported statement lines', 'আমদানিকৃত বিবরণীর সারি');
+  }
+  if (source === 'EXPLICIT_CONFIRMATION') {
+    return L('Explicit statement confirmation', 'স্বতন্ত্র বিবরণী নিশ্চিতকরণ');
+  }
+  return L('Not supplied', 'সরবরাহ করা হয়নি');
+}
+
 export function ReconciliationPanel({
   companyId,
   bankAccountId,
@@ -101,14 +127,16 @@ export function ReconciliationPanel({
       const trimmedBal = statementClosingBalance.trim();
       const trimmedEv = statementEvidenceReference.trim();
       const response = await bankingApi.prepareReconciliation(companyId, bankAccountId, periodId, {
-        ...(trimmedBal ? { statementClosingBalance: trimmedBal } : {}),
-        ...(trimmedEv ? { statementEvidenceReference: trimmedEv } : {}),
-        ...(!trimmedBal && reconciliation?.closingBalanceSource === 'EXPLICIT_CONFIRMATION'
-          ? { clearConfirmedClosingBalance: true }
-          : {}),
+        ...(trimmedBal
+          ? {
+              statementClosingBalance: trimmedBal,
+              statementEvidenceReference: trimmedEv || null,
+            }
+          : reconciliation?.closingBalanceSource === 'EXPLICIT_CONFIRMATION'
+            ? { clearConfirmedClosingBalance: true }
+            : {}),
       });
       setReconciliation(response.reconciliation);
-      setConfirmAction(null);
       setNotice(
         response.reconciliation.status === 'PREPARED'
           ? response.reconciliation.satisfiesCloseBalanceGate
@@ -130,6 +158,7 @@ export function ReconciliationPanel({
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
+      setConfirmAction(null);
       setBusy(false);
     }
   };
@@ -145,7 +174,6 @@ export function ReconciliationPanel({
         evidenceReference: evidenceReference.trim() || null,
       });
       setReconciliation(response.reconciliation);
-      setConfirmAction(null);
       setNotice(
         response.reconciliation.status === 'LOCKED'
           ? L(
@@ -162,6 +190,7 @@ export function ReconciliationPanel({
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
+      setConfirmAction(null);
       setBusy(false);
     }
   };
@@ -245,11 +274,7 @@ export function ReconciliationPanel({
                           : 'ql-badge-danger'
                     }`}
                   >
-                    {reconciliation.assuranceLevel === 'CLOSING_BALANCE_PROVED'
-                      ? L('Closing balance proved', 'সমাপনী জের প্রমাণিত')
-                      : reconciliation.assuranceLevel === 'MOVEMENT_ONLY_QUALIFIED'
-                        ? L('Movement-only (no close gate)', 'শুধু লেনদেন (ক্লোজের জন্য অপর্যাপ্ত)')
-                        : L('Unproved', 'অপ্রমাণিত')}
+                    {assuranceLabel(reconciliation.assuranceLevel, L)}
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-ql-ink-muted">
@@ -360,6 +385,7 @@ export function ReconciliationPanel({
                         onChange={(event) => setStatementClosingBalance(event.target.value)}
                         placeholder={L('e.g. 10000.00 (for nil-activity or balance-less CSV)', 'যেমন: 10000.00')}
                         maxLength={40}
+                        disabled={!canPrepare || busy}
                       />
                     </Field>
                     <Field label={L('Statement evidence reference (required if balance supplied)', 'বিবরণী প্রমাণ রেফারেন্স (জের দিলে আবশ্যক)')}>
@@ -369,6 +395,7 @@ export function ReconciliationPanel({
                         onChange={(event) => setStatementEvidenceReference(event.target.value)}
                         placeholder={L('e.g. BRAC-STMT-2026-02.pdf', 'যেমন: BRAC-STMT-2026-02.pdf')}
                         maxLength={500}
+                        disabled={!canPrepare || busy}
                       />
                     </Field>
                   </div>
@@ -395,11 +422,17 @@ export function ReconciliationPanel({
                 </p>
                 {reconciliation.status === 'PREPARED' ? (
                   <div className="mt-3 space-y-2">
-                    <Field label={L('Review note', 'পর্যালোচনা নোট')}>
-                      <input className={INPUT_CLASS} value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} />
+                    <Field
+                      label={
+                        reconciliation.assuranceLevel === 'MOVEMENT_ONLY_QUALIFIED'
+                          ? L('Review note (required, min 3 chars for qualified movement-only)', 'পর্যালোচনা নোট (সীমিত মিলকরণের জন্য কমপক্ষে ৩ অক্ষর আবশ্যক)')
+                          : L('Review note', 'পর্যালোচনা নোট')
+                      }
+                    >
+                      <input className={INPUT_CLASS} value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} disabled={busy || !canSelfReview} />
                     </Field>
                     <Field label={L('Evidence reference', 'প্রমাণ রেফারেন্স')}>
-                      <input className={INPUT_CLASS} value={evidenceReference} onChange={(event) => setEvidenceReference(event.target.value)} maxLength={500} />
+                      <input className={INPUT_CLASS} value={evidenceReference} onChange={(event) => setEvidenceReference(event.target.value)} maxLength={500} disabled={busy || !canSelfReview} />
                     </Field>
                     <button type="button" onClick={() => setConfirmAction('REVIEW')} disabled={busy || !canSelfReview} className="ql-btn ql-btn-primary min-h-11 w-full text-[13px]">
                       {busy ? <Loader2 size={15} aria-hidden="true" className="animate-spin" /> : <ShieldCheck size={15} aria-hidden="true" />} {L('Review and sign off', 'পর্যালোচনা ও স্বাক্ষর করুন')}
@@ -489,6 +522,20 @@ export function ReconciliationPanel({
               value: `${reconciliation?.periodCode ?? selectedPeriod?.code ?? '—'} (${humanizeEnumLabel(reconciliation?.periodStatus ?? selectedPeriod?.status ?? 'OPEN', locale)})`,
             },
             {
+              labelEn: 'Assurance Level',
+              labelBn: 'প্রমাণের স্তর',
+              value: reconciliation
+                ? assuranceLabel(reconciliation.assuranceLevel, L)
+                : L('Unproved', 'অপ্রমাণিত'),
+            },
+            {
+              labelEn: 'Closing Balance Source',
+              labelBn: 'সমাপনী জেরের উৎস',
+              value: reconciliation
+                ? closingSourceLabel(reconciliation.closingBalanceSource, L)
+                : L('Not supplied', 'সরবরাহ করা হয়নি'),
+            },
+            {
               labelEn: 'Statement Matching',
               labelBn: 'বিবরণী সমন্বয়',
               value: `${reconciliation?.proof.statement.matchedCount ?? 0} matched · ${reconciliation?.proof.statement.unmatchedCount ?? 0} unmatched`,
@@ -513,10 +560,16 @@ export function ReconciliationPanel({
               description:
                 'Documented Timing Differences & Open Items (সময়গত পার্থক্য ও অনিষ্পন্ন সমন্বয়)',
               unit: 'ADJ',
-              quantity: String(
-                (reconciliation?.proof.statement.unmatchedCount ?? 0) +
-                  (reconciliation?.proof.statement.partialCount ?? 0),
-              ),
+              quantity: (() => {
+                const openCount =
+                  (reconciliation?.proof.statement.unmatchedCount ?? 0) +
+                  (reconciliation?.proof.statement.partialCount ?? 0);
+                if (openCount > 0) return String(openCount);
+                return reconciliation?.proof.timingDifferencePoisha &&
+                  reconciliation.proof.timingDifferencePoisha !== '0'
+                  ? '1'
+                  : '0';
+              })(),
               basePoisha: reconciliation?.proof.timingDifferencePoisha ?? '0',
               vatPoisha: '0',
               totalPoisha: reconciliation?.proof.timingDifferencePoisha ?? '0',

@@ -1253,7 +1253,7 @@ export async function importBankStatement(
       invalidatedPeriodIds.add(period.id);
       const invalidated = await client.query<{ id: string }>(
         `UPDATE bank_reconciliations
-            SET status = 'DRAFT', prepared_by = NULL, prepared_at = NULL,
+            SET status = 'DRAFT', assurance_level = 'UNPROVED', prepared_by = NULL, prepared_at = NULL,
                 snapshot_json = '{}'::jsonb, difference_poisha = 0
           WHERE company_id = $1 AND bank_account_id = $2 AND period_id = $3
             AND status = 'PREPARED'

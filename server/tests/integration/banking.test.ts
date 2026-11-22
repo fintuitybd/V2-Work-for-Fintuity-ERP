@@ -1429,6 +1429,47 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     expect(movReview.json().reconciliation.assuranceLevel).toBe('MOVEMENT_ONLY_QUALIFIED');
     expect(movReview.json().reconciliation.satisfiesCloseBalanceGate).toBe(false);
 
+    // Qualified movement-only review without an explicit >= 3 char note must fail loudly
+    const aprJournal = await postForCo({
+      date: '2026-04-08',
+      narration: 'April inflow requiring qualified note',
+      lines: [
+        { accountId: f.accounts.bankMain!.id, debit: '750.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '750.00' },
+      ],
+    });
+    const aprGlLine = aprJournal.lines.find((l) => l.accountCode === '1010')!;
+    const aprLines = await importForCo(
+      f.bankAccounts.main!.id,
+      ['date,description,reference,debit,credit', '2026-04-08,April deposit no bal,APR-001,,750.00'].join('\n'),
+      'apr-movement-only.csv',
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${aprLines.find((l) => l.reference === 'APR-001')!.id}/match`,
+      {
+        allocations: [{ journalId: aprJournal.id, journalLineId: aprGlLine.id, amount: '750.00' }],
+        reason: 'Matched April movement.',
+      },
+    );
+    const aprMovPrep = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId: f.bankAccounts.main!.id, periodId: pByCode['2026-04']! },
+    );
+    expect(aprMovPrep.statusCode, aprMovPrep.body).toBe(200);
+    expect(aprMovPrep.json().reconciliation.assuranceLevel).toBe('MOVEMENT_ONLY_QUALIFIED');
+    const aprMissingNote = await authedWithHeaders(
+      f.controllerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${aprMovPrep.json().reconciliation.id}/review`,
+      { note: 'ok' },
+    );
+    expect(aprMissingNote.statusCode).toBe(400);
+    expect(aprMissingNote.json().code).toBe('BANK_RECONCILIATION_QUALIFIED_NOTE_REQUIRED');
+
     // 3. Evidenced zero activity on clean account (`recon`) carrying BDT 10,000.00
     const janClean = await postForCo({
       date: '2026-01-20',
@@ -1485,6 +1526,21 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     expect(zeroEvidenced.json().reconciliation.assuranceLevel).toBe('CLOSING_BALANCE_PROVED');
     expect(zeroEvidenced.json().reconciliation.closingBalanceSource).toBe('EXPLICIT_CONFIRMATION');
     expect(zeroEvidenced.json().reconciliation.satisfiesCloseBalanceGate).toBe(true);
+
+    // Clearing the evidence input while sending a closing balance must fail rather than reusing prior DB evidence
+    const zeroClearedEv = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-02']!,
+        statementClosingBalance: '10000.00',
+        statementEvidenceReference: null,
+      },
+    );
+    expect(zeroClearedEv.statusCode).toBe(400);
+    expect(zeroClearedEv.json().code).toBe('BANK_RECONCILIATION_EVIDENCE_REQUIRED');
 
     const zeroReview = await authedWithHeaders(
       f.controllerCookies,
@@ -1573,6 +1629,24 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
         reason: 'Match offsetting withdrawal.',
       },
     );
+    const offConflict = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-03']!,
+        statementClosingBalance: '12500.00',
+        statementEvidenceReference: 'CONFLICTING-BANK-PDF',
+      },
+    );
+    expect(offConflict.statusCode, offConflict.body).toBe(200);
+    expect(offConflict.json().reconciliation.status).toBe('DRAFT');
+    expect(offConflict.json().reconciliation.assuranceLevel).toBe('UNPROVED');
+    expect(offConflict.json().reconciliation.proof.blockers.map((b: any) => b.code)).toContain(
+      'BANK_RECONCILIATION_CLOSING_BALANCE_CONFLICT',
+    );
+
     const offPrep = await authedWithHeaders(
       f.ownerCookies,
       'POST',

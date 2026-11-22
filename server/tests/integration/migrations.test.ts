@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
+import { buildCloseChecks } from '../../src/close/closeService.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateDown, migrateUp, migrationStatus } from '../../src/migrations/runner.ts';
 import { captureControlSnapshot, seedBaselineFixture } from '../helpers/baselineFixture.ts';
@@ -859,6 +860,61 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         [alphaId, alphaSetup.periodByKey.jan, userIds.controller],
       );
 
+      // Seed legacy 0028 bank accounts + bank_reconciliations across all three pre-0032 evidence patterns
+      const legacyBankAcc1 = await pool.query<{ id: string }>(
+        `INSERT INTO accounts (company_id, code, name_en, account_type, sub_category, control_subledger, created_by, updated_by)
+         VALUES ($1, '1051', 'Alpha Legacy Operating Bank', 'ASSET', 'CURRENT_ASSET', 'BANK_MFS', $2, $2) RETURNING id`,
+        [alphaId, userIds.alphaAccountant],
+      );
+      const legacyBankAcc2 = await pool.query<{ id: string }>(
+        `INSERT INTO accounts (company_id, code, name_en, account_type, sub_category, control_subledger, created_by, updated_by)
+         VALUES ($1, '1052', 'Alpha Legacy Secondary Bank', 'ASSET', 'CURRENT_ASSET', 'BANK_MFS', $2, $2) RETURNING id`,
+        [alphaId, userIds.alphaAccountant],
+      );
+      const legacyBank1 = await pool.query<{ id: string }>(
+        `INSERT INTO bank_accounts (company_id, name, kind, gl_account_id, created_by, updated_by)
+         VALUES ($1, 'Legacy Operating Bank', 'BANK', $2, $3, $3) RETURNING id`,
+        [alphaId, legacyBankAcc1.rows[0]!.id, userIds.alphaAccountant],
+      );
+      const legacyBank2 = await pool.query<{ id: string }>(
+        `INSERT INTO bank_accounts (company_id, name, kind, gl_account_id, created_by, updated_by)
+         VALUES ($1, 'Legacy Secondary Bank', 'BANK', $2, $3, $3) RETURNING id`,
+        [alphaId, legacyBankAcc2.rows[0]!.id, userIds.alphaAccountant],
+      );
+      await pool.query(
+        `INSERT INTO bank_reconciliations (
+           company_id, bank_account_id, period_id, status, snapshot_json, difference_poisha,
+           prepared_by, prepared_at, reviewed_by, reviewed_at, locked_at, review_note, created_by
+         ) VALUES
+           (
+             $1, $2, $4, 'LOCKED',
+             '{"differenceBasis":"STATEMENT_CLOSING_BALANCE","statement":{"lineCount":2,"excludedCount":0,"closingBalancePoisha":"500000"},"blockers":[]}'::jsonb,
+             0, $6, '2026-02-01T08:00:00Z', $7, '2026-02-01T10:00:00Z', '2026-02-01T11:00:00Z',
+             'Pre-0032 closing-balance proved lock.', $6
+           ),
+           (
+             $1, $2, $5, 'REVIEWED',
+             '{"differenceBasis":"PERIOD_MOVEMENT","statement":{"lineCount":2,"excludedCount":2,"closingBalancePoisha":null},"blockers":[]}'::jsonb,
+             0, $6, '2026-02-15T08:00:00Z', $7, '2026-02-15T10:00:00Z', NULL,
+             'Pre-0032 excluded-only legacy review.', $6
+           ),
+           (
+             $1, $3, $5, 'REVIEWED',
+             '{"differenceBasis":"PERIOD_MOVEMENT","statement":{"lineCount":3,"excludedCount":0,"closingBalancePoisha":null},"blockers":[]}'::jsonb,
+             0, $6, '2026-02-16T08:00:00Z', $7, '2026-02-16T10:00:00Z', NULL,
+             'Pre-0032 movement-only legacy review.', $6
+           )`,
+        [
+          alphaId,
+          legacyBank1.rows[0]!.id,
+          legacyBank2.rows[0]!.id,
+          alphaSetup.periodByKey.jan,
+          alphaSetup.periodByKey.feb,
+          userIds.alphaAccountant,
+          userIds.controller,
+        ],
+      );
+
       const preUpgrade = await captureControlSnapshot(pool);
       expect(preUpgrade.migrations).toHaveLength(28);
       expect(preUpgrade.companyTotals.every((total) => total.signedNetPoisha === '0')).toBe(true);
@@ -888,6 +944,56 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       expect(postUpgrade.periods).toEqual(preUpgrade.periods);
       expect(postUpgrade.closeRuns).toEqual(preUpgrade.closeRuns);
       expect(postUpgrade.grants).toEqual(preUpgrade.grants);
+
+      const backfilledRecons = await pool.query<{
+        bank_account_id: string;
+        period_id: string;
+        status: string;
+        assurance_level: string;
+        closing_balance_source: string;
+      }>(
+        `SELECT bank_account_id, period_id, status, assurance_level, closing_balance_source
+           FROM bank_reconciliations
+          WHERE company_id = $1
+          ORDER BY prepared_at ASC`,
+        [alphaId],
+      );
+      expect(backfilledRecons.rows).toEqual([
+        {
+          bank_account_id: legacyBank1.rows[0]!.id,
+          period_id: alphaSetup.periodByKey.jan,
+          status: 'LOCKED',
+          assurance_level: 'CLOSING_BALANCE_PROVED',
+          closing_balance_source: 'STATEMENT_LINES',
+        },
+        {
+          bank_account_id: legacyBank1.rows[0]!.id,
+          period_id: alphaSetup.periodByKey.feb,
+          status: 'REVIEWED',
+          assurance_level: 'UNPROVED',
+          closing_balance_source: 'NONE',
+        },
+        {
+          bank_account_id: legacyBank2.rows[0]!.id,
+          period_id: alphaSetup.periodByKey.feb,
+          status: 'REVIEWED',
+          assurance_level: 'MOVEMENT_ONLY_QUALIFIED',
+          closing_balance_source: 'NONE',
+        },
+      ]);
+
+      const febPeriodRow = await pool.query<{ id: string; code: string; start_date: Date; end_date: Date }>(
+        `SELECT id, code, start_date, end_date FROM periods WHERE company_id = $1 AND id = $2`,
+        [alphaId, alphaSetup.periodByKey.feb],
+      );
+      const febCloseCheck = await buildCloseChecks(pool, alphaId, febPeriodRow.rows[0]!);
+      const bankCheck = febCloseCheck.checks.find((check) => check.key === 'BANK_RECONCILIATION');
+      expect(bankCheck).toMatchObject({
+        key: 'BANK_RECONCILIATION',
+        applicable: true,
+        blocking: true,
+        passed: false,
+      });
 
       const postedSeqs = await pool.query<{ company_id: string; hash_seq: string | null; hash_version: number }>(
         `SELECT company_id, hash_seq::text, hash_version

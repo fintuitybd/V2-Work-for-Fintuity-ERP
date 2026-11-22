@@ -17,7 +17,11 @@ UPDATE bank_reconciliations
        END,
        assurance_level = CASE
          WHEN status IN ('PREPARED', 'REVIEWED', 'LOCKED')
-          AND COALESCE(jsonb_array_length(COALESCE(snapshot_json -> 'blockers', '[]'::jsonb)), 0) = 0
+          AND CASE
+                WHEN jsonb_typeof(snapshot_json -> 'blockers') = 'array'
+                THEN jsonb_array_length(snapshot_json -> 'blockers')
+                ELSE 0
+              END = 0
           AND difference_poisha = 0
           AND COALESCE((snapshot_json -> 'statement' ->> 'lineCount')::int, 0)
                 > COALESCE((snapshot_json -> 'statement' ->> 'excludedCount')::int, 0)
@@ -25,7 +29,11 @@ UPDATE bank_reconciliations
           AND (snapshot_json -> 'statement' ->> 'closingBalancePoisha') IS NOT NULL
          THEN 'CLOSING_BALANCE_PROVED'
          WHEN status IN ('PREPARED', 'REVIEWED', 'LOCKED')
-          AND COALESCE(jsonb_array_length(COALESCE(snapshot_json -> 'blockers', '[]'::jsonb)), 0) = 0
+          AND CASE
+                WHEN jsonb_typeof(snapshot_json -> 'blockers') = 'array'
+                THEN jsonb_array_length(snapshot_json -> 'blockers')
+                ELSE 0
+              END = 0
           AND difference_poisha = 0
           AND COALESCE((snapshot_json -> 'statement' ->> 'lineCount')::int, 0)
                 > COALESCE((snapshot_json -> 'statement' ->> 'excludedCount')::int, 0)
