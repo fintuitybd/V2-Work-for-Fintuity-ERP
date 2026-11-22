@@ -2059,6 +2059,7 @@ export const payrollEmployees = pgTable(
     nidNumber: text('nid_number'),
     etin: text('etin'),
     joiningDate: date('joining_date').notNull(),
+    separationDate: date('separation_date'),
     basicSalaryPoisha: bigint('basic_salary_poisha', { mode: 'bigint' }).notNull(),
     hraPoisha: bigint('hra_poisha', { mode: 'bigint' }).notNull(),
     medicalPoisha: bigint('medical_poisha', { mode: 'bigint' }).notNull(),
@@ -2079,6 +2080,32 @@ export const payrollEmployees = pgTable(
     unique('payroll_emp_company_code_uniq').on(t.companyId, t.employeeCode),
     index('payroll_emp_company_status_idx').on(t.companyId, t.status),
     index('payroll_emp_company_branch_idx').on(t.companyId, t.branchId),
+    index('payroll_emp_company_dates_idx').on(t.companyId, t.joiningDate, t.separationDate),
+  ],
+);
+
+export const payrollTaxRuleVersions = pgTable(
+  'payroll_tax_rule_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
+    versionCode: text('version_code').notNull(),
+    effectiveFrom: date('effective_from').notNull(),
+    effectiveTo: date('effective_to'),
+    exemptionCapPoisha: bigint('exemption_cap_poisha', { mode: 'bigint' }).notNull(),
+    categoryThresholdsJson: jsonb('category_thresholds_json').notNull(),
+    slabsJson: jsonb('slabs_json').notNull(),
+    statutoryReference: text('statutory_reference').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('payroll_tax_rules_global_code_uniq')
+      .on(t.versionCode, t.effectiveFrom)
+      .where(sql`${t.companyId} IS NULL`),
+    uniqueIndex('payroll_tax_rules_company_code_uniq')
+      .on(t.companyId, t.versionCode, t.effectiveFrom)
+      .where(sql`${t.companyId} IS NOT NULL`),
+    index('payroll_tax_rules_effective_idx').on(t.companyId, t.effectiveFrom, t.effectiveTo),
   ],
 );
 
@@ -2093,6 +2120,9 @@ export const payrollRuns = pgTable(
       .notNull()
       .references(() => periods.id, { onDelete: 'restrict' }),
     batchDate: date('batch_date').notNull(),
+    taxRuleVersion: text('tax_rule_version').notNull().default('bd-ita-2023-fa-2024'),
+    taxRuleSnapshotJson: jsonb('tax_rule_snapshot_json'),
+    prorationPolicy: text('proration_policy').notNull().default('CALENDAR_DAYS'),
     totalBasicPoisha: bigint('total_basic_poisha', { mode: 'bigint' }).notNull().default(0n),
     totalGrossPoisha: bigint('total_gross_poisha', { mode: 'bigint' }).notNull().default(0n),
     totalOtPoisha: bigint('total_ot_poisha', { mode: 'bigint' }).notNull().default(0n),
@@ -2104,6 +2134,17 @@ export const payrollRuns = pgTable(
     netPayablePoisha: bigint('net_payable_poisha', { mode: 'bigint' }).notNull().default(0n),
     journalId: uuid('journal_id').references(() => journals.id, { onDelete: 'restrict' }),
     status: text('status').notNull().default('DRAFT'), // 'DRAFT' | 'APPROVED' | 'POSTED' | 'DISBURSED'
+    payoutSnapshotStatus: text('payout_snapshot_status').notNull().default('UNFROZEN'), // 'UNFROZEN' | 'FROZEN' | 'HISTORIC_UNKNOWN' | 'HISTORIC_ACKNOWLEDGED'
+    payoutSnapshotFrozenAt: timestamp('payout_snapshot_frozen_at', { withTimezone: true, mode: 'date' }),
+    payoutSnapshotHash: text('payout_snapshot_hash'),
+    historicExportAcknowledgedBy: uuid('historic_export_acknowledged_by').references(() => users.id, {
+      onDelete: 'restrict',
+    }),
+    historicExportAcknowledgedAt: timestamp('historic_export_acknowledged_at', { withTimezone: true, mode: 'date' }),
+    historicExportAcknowledgedNote: text('historic_export_acknowledged_note'),
+    disbursementJournalId: uuid('disbursement_journal_id').references(() => journals.id, { onDelete: 'restrict' }),
+    disbursedAt: timestamp('disbursed_at', { withTimezone: true, mode: 'date' }),
+    disbursedBy: uuid('disbursed_by').references(() => users.id, { onDelete: 'restrict' }),
     approvedBy: uuid('approved_by').references(() => users.id, { onDelete: 'restrict' }),
     approvedAt: timestamp('approved_at', { withTimezone: true, mode: 'date' }),
     postedBy: uuid('posted_by').references(() => users.id, { onDelete: 'restrict' }),
@@ -2132,6 +2173,11 @@ export const payrollRunLines = pgTable(
     employeeId: uuid('employee_id')
       .notNull()
       .references(() => payrollEmployees.id, { onDelete: 'restrict' }),
+    periodDays: integer('period_days').notNull().default(30),
+    eligibleDays: integer('eligible_days').notNull().default(30),
+    prorationBasis: text('proration_basis').notNull().default('CALENDAR_DAYS'),
+    effectiveStartDate: date('effective_start_date'),
+    effectiveEndDate: date('effective_end_date'),
     basicPoisha: bigint('basic_poisha', { mode: 'bigint' }).notNull(),
     hraPoisha: bigint('hra_poisha', { mode: 'bigint' }).notNull(),
     medicalPoisha: bigint('medical_poisha', { mode: 'bigint' }).notNull(),
@@ -2145,11 +2191,64 @@ export const payrollRunLines = pgTable(
     gratuityAccruedPoisha: bigint('gratuity_accrued_poisha', { mode: 'bigint' }).notNull().default(0n),
     tdsPoisha: bigint('tds_poisha', { mode: 'bigint' }).notNull().default(0n),
     netPayPoisha: bigint('net_pay_poisha', { mode: 'bigint' }).notNull(),
+    snapshotEmployeeCode: text('snapshot_employee_code'),
+    snapshotNameEn: text('snapshot_name_en'),
+    snapshotNameBn: text('snapshot_name_bn'),
+    snapshotWorkerClassification: text('snapshot_worker_classification'),
+    snapshotBranchNameEn: text('snapshot_branch_name_en'),
+    snapshotEtin: text('snapshot_etin'),
+    snapshotPaymentChannel: text('snapshot_payment_channel'),
+    snapshotBankName: text('snapshot_bank_name'),
+    snapshotBankAccountNumber: text('snapshot_bank_account_number'),
+    snapshotBankRoutingNumber: text('snapshot_bank_routing_number'),
+    snapshotMfsNumber: text('snapshot_mfs_number'),
+    snapshotStatus: text('snapshot_status').notNull().default('DRAFT_LIVE'), // 'DRAFT_LIVE' | 'FROZEN_AT_APPROVAL' | 'HISTORIC_UNKNOWN'
+    snapshotFrozenAt: timestamp('snapshot_frozen_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [
     unique('payroll_run_lines_company_unique').on(t.companyId, t.id),
     index('payroll_lines_run_idx').on(t.companyId, t.runId),
     index('payroll_lines_employee_idx').on(t.companyId, t.employeeId),
+  ],
+);
+
+export const payrollDisbursements = pgTable(
+  'payroll_disbursements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => payrollRuns.id, { onDelete: 'restrict' }),
+    paymentChannel: text('payment_channel').notNull(), // 'BANK' | 'BKASH' | 'NAGAD' | 'CASH'
+    bankAccountId: uuid('bank_account_id')
+      .notNull()
+      .references(() => bankAccounts.id, { onDelete: 'restrict' }),
+    glAccountId: uuid('gl_account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'restrict' }),
+    journalId: uuid('journal_id')
+      .notNull()
+      .references(() => journals.id, { onDelete: 'restrict' }),
+    settlementDate: date('settlement_date').notNull(),
+    amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
+    lineCount: integer('line_count').notNull(),
+    evidenceReference: text('evidence_reference'),
+    idempotencyKey: text('idempotency_key'),
+    requestFingerprint: text('request_fingerprint'),
+    disbursedBy: uuid('disbursed_by').references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('payroll_disb_company_unique').on(t.companyId, t.id),
+    unique('payroll_disb_run_channel_uniq').on(t.companyId, t.runId, t.paymentChannel),
+    index('payroll_disb_company_run_idx').on(t.companyId, t.runId),
+    index('payroll_disb_company_date_idx').on(t.companyId, t.settlementDate),
+    uniqueIndex('payroll_disb_company_run_idem_uniq')
+      .on(t.companyId, t.runId, t.idempotencyKey, t.paymentChannel)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
   ],
 );
 

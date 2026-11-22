@@ -13,10 +13,12 @@ import {
   getEmployee,
   computeOrSavePayrollDraft,
   approvePayrollRun,
+  acknowledgeHistoricPayrollPayout,
   postPayrollRun,
   disbursePayrollRun,
   listPayrollRuns,
   getPayrollRun,
+  listPayrollTaxRuleVersions,
   exportBeftn128,
   exportBeftnCsv,
   exportMfsCsv,
@@ -52,6 +54,11 @@ const createEmployeeSchema = z.object({
   nidNumber: z.string().trim().max(50).optional().nullable(),
   etin: z.string().trim().max(50).optional().nullable(),
   joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  separationDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
   basicSalaryPoisha: z.string().regex(/^\d+$/).transform(BigInt),
   hraPoisha: z.string().regex(/^\d+$/).transform(BigInt),
   medicalPoisha: z.string().regex(/^\d+$/).transform(BigInt),
@@ -86,11 +93,29 @@ const computePayrollSchema = z.object({
     .optional(),
 });
 
-const disbursePayrollSchema = z
-  .object({
-    bankAccountId: z.string().uuid().optional(),
-  })
-  .optional();
+const disbursePayrollSchema = z.object({
+  bankAccountId: z.string().uuid().optional().nullable(),
+  settlementDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  evidenceReference: z.string().trim().max(120).optional().nullable(),
+  settlements: z
+    .array(
+      z.object({
+        paymentChannel: z.enum(PAYMENT_CHANNELS),
+        bankAccountId: z.string().uuid(),
+        settlementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        evidenceReference: z.string().trim().max(120).optional().nullable(),
+      }),
+    )
+    .min(1)
+    .optional(),
+});
+
+const acknowledgeHistoricPayoutSchema = z.object({
+  note: z.string().trim().min(5).max(500),
+});
 
 function requireVerifiedEmail(request: FastifyRequest): void {
   const auth = getAuth(request);
@@ -308,14 +333,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // 10. Mark Payroll Run Disbursed (Atomic DR 2170 / CR Bank GL)
+  // 10. Mark Payroll Run Disbursed (Atomic DR 2170 / CR Explicit Channel Funding GL)
   app.post(
     '/companies/:companyId/payroll/runs/:runId/disburse',
     { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
     async (request) => {
       requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
-      const body = parseInput(disbursePayrollSchema, request.body ?? undefined);
+      const body = parseInput(disbursePayrollSchema, request.body ?? {});
       const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
       const { audit } = context(request);
 
@@ -323,7 +348,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         companyId,
         runId,
         userId: audit.userId,
-        ...(body?.bankAccountId !== undefined ? { bankAccountId: body.bankAccountId } : {}),
+        ...(body.bankAccountId !== undefined ? { bankAccountId: body.bankAccountId } : {}),
+        ...(body.settlementDate !== undefined ? { settlementDate: body.settlementDate } : {}),
+        ...(body.evidenceReference !== undefined ? { evidenceReference: body.evidenceReference } : {}),
+        ...(body.settlements !== undefined ? { settlements: body.settlements } : {}),
         idempotencyKey,
         sessionId: audit.sessionId,
         ip: audit.clientIp,
@@ -332,6 +360,38 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       });
 
       return { run };
+    },
+  );
+
+  // 10a. Acknowledge Historic Payout Snapshot (for pre-0034 approved/posted runs)
+  app.post(
+    '/companies/:companyId/payroll/runs/:runId/acknowledge-historic-payout',
+    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    async (request) => {
+      requireVerifiedEmail(request);
+      const { companyId, runId } = parseInput(runParams, request.params);
+      const body = parseInput(acknowledgeHistoricPayoutSchema, request.body);
+      const { audit } = context(request);
+
+      const run = await acknowledgeHistoricPayrollPayout(app.db, {
+        companyId,
+        runId,
+        userId: audit.userId,
+        note: body.note,
+      });
+
+      return { run };
+    },
+  );
+
+  // 10b. List Effective-Dated Tax Rule Versions
+  app.get(
+    '/companies/:companyId/payroll/tax-rules',
+    { config: { auth: { mode: 'company', anyPermissions: ['VIEW_PAYROLL_PII', 'VIEW_REPORTS'] } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const taxRules = await listPayrollTaxRuleVersions(app.db, companyId);
+      return { taxRules };
     },
   );
 

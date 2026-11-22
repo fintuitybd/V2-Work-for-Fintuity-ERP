@@ -7,6 +7,7 @@ import { migrateUp } from '../../src/migrations/runner.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 import {
   authed,
+  authHeaders,
   login,
   seedCompany,
   seedCompanyMembership,
@@ -399,7 +400,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(repostRes.statusCode).toBe(409);
     });
 
-    it('marks the payroll run as DISBURSED and credits the bank GL for the exact net pay', async () => {
+    it('marks the payroll run as DISBURSED and credits explicit channel GLs for the exact net pay', async () => {
       const bankGl = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/accounts`, {
         code: '1187',
         nameEn: 'Payroll settlement bank GL',
@@ -420,20 +421,87 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         openingBalance: '0.00',
       });
       expect(bank.statusCode, bank.body).toBe(201);
+
+      const bkashGl = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/accounts`, {
+        code: '1188',
+        nameEn: 'Payroll settlement bKash GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(bkashGl.statusCode, bkashGl.body).toBe(201);
+      const bkashWallet = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/bank-accounts`, {
+        name: 'Payroll bKash wallet',
+        kind: 'MFS',
+        provider: 'bKash',
+        maskedNumber: '****1188',
+        glAccountId: bkashGl.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(bkashWallet.statusCode, bkashWallet.body).toBe(201);
+
+      const nagadGl = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/accounts`, {
+        code: '1189',
+        nameEn: 'Payroll settlement Nagad GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(nagadGl.statusCode, nagadGl.body).toBe(201);
+      const nagadWallet = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/bank-accounts`, {
+        name: 'Payroll Nagad wallet',
+        kind: 'MFS',
+        provider: 'Nagad',
+        maskedNumber: '****1189',
+        glAccountId: nagadGl.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(nagadWallet.statusCode, nagadWallet.body).toBe(201);
+
       const disburseRes = await authed(
         app,
         ownerCookies,
         'POST',
         `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/disburse`,
-        { bankAccountId: bank.json().bankAccount.id },
+        {
+          settlements: [
+            {
+              paymentChannel: 'BANK',
+              bankAccountId: bank.json().bankAccount.id,
+              settlementDate: targetPeriod.endDate,
+              evidenceReference: 'BEFTN-OCT-001',
+            },
+            {
+              paymentChannel: 'BKASH',
+              bankAccountId: bkashWallet.json().bankAccount.id,
+              settlementDate: targetPeriod.endDate,
+              evidenceReference: 'BKASH-OCT-001',
+            },
+            {
+              paymentChannel: 'NAGAD',
+              bankAccountId: nagadWallet.json().bankAccount.id,
+              settlementDate: targetPeriod.endDate,
+              evidenceReference: 'NAGAD-OCT-001',
+            },
+          ],
+        },
       );
       expect(disburseRes.statusCode, disburseRes.body).toBe(200);
       const { run } = disburseRes.json();
       expect(run.status).toBe('DISBURSED');
+      expect(run.disbursements).toHaveLength(3);
       expect(run.disbursementJournalId).toEqual(expect.any(String));
       expect(run.disbursementJournalId).not.toBe(postedJournalId);
       expect(await postedLines(run.disbursementJournalId)).toEqual([
-        { code: '1187', debit: '0', credit: '17450000' },
+        { code: '1187', debit: '0', credit: '9050000' },
+        { code: '1188', debit: '0', credit: '4900000' },
+        { code: '1189', debit: '0', credit: '3500000' },
         { code: '2170', debit: '17450000', credit: '0' },
       ]);
     });
@@ -1002,6 +1070,748 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
               l.partyName === 'Karim Rahman' && l.partyTin === '123456789012',
           ),
       ).toBe(true);
+    });
+
+    async function setupIsolatedCompany(label: string, includeNextFy = false) {
+      const coRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
+        legalName: `Card06 ${label} ${randomUUID().slice(0, 6)}`,
+        tradeName: label,
+        ...COMPANY_PROFILE,
+      });
+      expect(coRes.statusCode, coRes.body).toBe(201);
+      const coId = coRes.json().company.id as string;
+
+      const memRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM memberships WHERE organisation_id = $1 AND user_id = $2`,
+        [organisationId, controllerId],
+      );
+      await seedCompanyMembership(database.pool, organisationId, coId, memRes.rows[0]!.id);
+
+      const fy1 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2026-07-01',
+        endDate: '2027-06-30',
+      });
+      expect(fy1.statusCode, fy1.body).toBe(201);
+      const fyPeriods: Array<{ id: string; code: string; startDate: string; endDate: string }> = [
+        ...(fy1.json().fiscalYear.periods as Array<{ id: string; code: string; startDate: string; endDate: string }>),
+      ];
+
+      if (includeNextFy) {
+        const fy2 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+          startDate: '2027-07-01',
+          endDate: '2028-06-30',
+        });
+        expect(fy2.statusCode, fy2.body).toBe(201);
+        fyPeriods.push(
+          ...(fy2.json().fiscalYear.periods as Array<{ id: string; code: string; startDate: string; endDate: string }>),
+        );
+      }
+
+      return { coId, fyPeriods };
+    }
+
+    it('FIN-02/FLOW-006: excludes future joiners and separated staff, enforces batchDate in period, prorates mid-period employees, and applies effective-dated tax rules', async () => {
+      const { coId, fyPeriods } = await setupIsolatedCompany('EligibilityProration', true);
+      const novPeriod = fyPeriods.find((p) => p.code.startsWith('2026-11'))!;
+      const decPeriod = fyPeriods.find((p) => p.code.startsWith('2026-12'))!;
+      const jul2027Period = fyPeriods.find((p) => p.code.startsWith('2027-07'))!;
+
+      // separationDate < joiningDate rejected cleanly
+      const badSep = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'EMP-BAD-SEP',
+        nameEn: 'Invalid Exit',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-11-15',
+        separationDate: '2026-11-10',
+        basicSalaryPoisha: '1000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+      });
+      expect(badSep.statusCode).toBe(400);
+
+      // Employee A: 10,000 BDT, joined 2026-10-01
+      const empARes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'EMP-ELIG-A',
+        nameEn: 'Active Employee',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-10-01',
+        basicSalaryPoisha: '1000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+        paymentChannel: 'CASH',
+      });
+      expect(empARes.statusCode, empARes.body).toBe(201);
+
+      // Employee B: 40,000 BDT, joins 2026-12-01 (future relative to Nov!)
+      const empBRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'EMP-ELIG-B',
+        nameEn: 'Future Joiner',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-12-01',
+        basicSalaryPoisha: '4000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+        paymentChannel: 'CASH',
+      });
+      expect(empBRes.statusCode, empBRes.body).toBe(201);
+
+      // Batch date outside November period rejected
+      const badBatchRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: novPeriod.id,
+        batchDate: '2026-12-05',
+      });
+      expect(badBatchRes.statusCode).toBe(400);
+      expect(badBatchRes.json().code).toBe('PAYROLL_BATCH_DATE_OUTSIDE_PERIOD');
+
+      // November run includes ONLY Emp A (10,000.00 BDT), NOT Emp B (40,000.00 BDT)
+      const novDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: novPeriod.id,
+        batchDate: novPeriod.endDate,
+      });
+      expect(novDraft.statusCode, novDraft.body).toBe(201);
+      expect(novDraft.json().run.linesCount).toBe(1);
+      expect(novDraft.json().run.totalGrossPoisha).toBe('1000000');
+      expect(novDraft.json().run.taxRuleVersion).toBe('bd-ita-2023-fa-2024');
+      expect(novDraft.json().run.lines[0].employeeCode).toBe('EMP-ELIG-A');
+
+      // December run includes both Emp A and Emp B (50,000.00 BDT)
+      const decDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: decPeriod.id,
+        batchDate: decPeriod.endDate,
+      });
+      expect(decDraft.statusCode, decDraft.body).toBe(201);
+      expect(decDraft.json().run.linesCount).toBe(2);
+      expect(decDraft.json().run.totalGrossPoisha).toBe('5000000');
+
+      // Company 2: Mid-period joiner (15/30), mid-period leaver (15/30), prior-period leaver (excluded), and effective-dated tax rule change
+      const { coId: co2Id, fyPeriods: fy2Periods } = await setupIsolatedCompany('ProrationTaxRules', true);
+      const co2Nov = fy2Periods.find((p) => p.code.startsWith('2026-11'))!;
+      const co2Jul27 = fy2Periods.find((p) => p.code.startsWith('2027-07'))!;
+
+      // Prior leaver (separated 2026-10-31) -> excluded from Nov
+      await authed(app, ownerCookies, 'POST', `/api/v1/companies/${co2Id}/payroll/employees`, {
+        employeeCode: 'EMP-EX-OCT',
+        nameEn: 'Left In Oct',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-01-01',
+        separationDate: '2026-10-31',
+        basicSalaryPoisha: '6000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+      });
+
+      // Mid-period joiner: joined 2026-11-16 (15 of 30 days), monthly gross 60,000 BDT (6,000,000 poisha) -> 3,000,000 poisha
+      await authed(app, ownerCookies, 'POST', `/api/v1/companies/${co2Id}/payroll/employees`, {
+        employeeCode: 'EMP-JOIN-16',
+        nameEn: 'Mid Nov Joiner',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-11-16',
+        basicSalaryPoisha: '6000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+      });
+
+      // Mid-period leaver (marked TERMINATED with separationDate 2026-11-15 -> 15 of 30 days)
+      const leaverRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${co2Id}/payroll/employees`, {
+        employeeCode: 'EMP-EXIT-15',
+        nameEn: 'Mid Nov Exit',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-01-01',
+        separationDate: '2026-11-15',
+        basicSalaryPoisha: '8000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+      });
+      await authed(
+        app,
+        ownerCookies,
+        'PATCH',
+        `/api/v1/companies/${co2Id}/payroll/employees/${leaverRes.json().employee.id}`,
+        {
+          status: 'TERMINATED',
+        },
+      );
+
+      const co2NovDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${co2Id}/payroll/runs`, {
+        periodId: co2Nov.id,
+        batchDate: co2Nov.endDate,
+      });
+      expect(co2NovDraft.statusCode, co2NovDraft.body).toBe(201);
+      const co2Lines = co2NovDraft.json().run.lines;
+      expect(co2Lines).toHaveLength(2);
+      const joinLine = co2Lines.find((l: any) => l.employeeCode === 'EMP-JOIN-16');
+      const exitLine = co2Lines.find((l: any) => l.employeeCode === 'EMP-EXIT-15');
+      expect(joinLine.periodDays).toBe(30);
+      expect(joinLine.eligibleDays).toBe(15);
+      expect(joinLine.grossPayPoisha).toBe('3000000');
+      expect(exitLine.periodDays).toBe(30);
+      expect(exitLine.eligibleDays).toBe(15);
+      expect(exitLine.grossPayPoisha).toBe('4000000');
+
+      // Insert future FY 2027-28 company-scoped tax rule effective 2027-07-01 with higher 0% slab (600,000 BDT) -> lower TDS
+      await database.pool.query(
+        `INSERT INTO payroll_tax_rule_versions (
+           company_id, version_code, effective_from, effective_to, exemption_cap_poisha,
+           category_thresholds_json, slabs_json, statutory_reference
+         ) VALUES (
+           $1, 'bd-fy2027-custom', '2027-07-01', NULL, 60000000,
+           '{"GENERAL":"60000000","FEMALE_OR_SENIOR":"60000000","DISABLED":"60000000","THIRD_GENDER":"60000000","FREEDOM_FIGHTER":"60000000"}'::jsonb,
+           '[{"slabOrder":1,"minAnnualPoisha":"0","maxAnnualPoisha":"60000000","rateBps":0},{"slabOrder":2,"minAnnualPoisha":"60000000","maxAnnualPoisha":null,"rateBps":1000}]'::jsonb,
+           'Finance Act 2027 Override'
+         )`,
+        [co2Id],
+      );
+      const rulesListRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${co2Id}/payroll/tax-rules`);
+      expect(rulesListRes.statusCode).toBe(200);
+      expect(rulesListRes.json().taxRules.some((r: any) => r.versionCode === 'bd-fy2027-custom')).toBe(true);
+
+      // Re-run Nov 2026 still resolves 'bd-ita-2023-fa-2024', whereas Jul 2027 resolves 'bd-fy2027-custom' (zero TDS on 60,000/mo since annualised 720k - 1/3 exemption 240k = 480k <= 600k 0% band)
+      const julDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${co2Id}/payroll/runs`, {
+        periodId: co2Jul27.id,
+        batchDate: co2Jul27.endDate,
+      });
+      expect(julDraft.statusCode, julDraft.body).toBe(201);
+      expect(julDraft.json().run.taxRuleVersion).toBe('bd-fy2027-custom');
+      expect(julDraft.json().run.lines).toHaveLength(1);
+      expect(julDraft.json().run.lines[0].employeeCode).toBe('EMP-JOIN-16');
+      expect(julDraft.json().run.lines[0].tdsPoisha).toBe('0');
+      expect(jul2027Period.id).toBeDefined();
+    });
+
+    it('FLOW-003: freezes beneficiary payout snapshots at approval, keeps exports byte-identical after master edits, and gates historic runs', async () => {
+      const { coId, fyPeriods } = await setupIsolatedCompany('SnapshotFlow003');
+      const octPeriod = fyPeriods.find((p) => p.code.startsWith('2026-10'))!;
+      const novPeriod = fyPeriods.find((p) => p.code.startsWith('2026-11'))!;
+
+      const e1 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'SNAP-001',
+        nameEn: 'Original Bank Name',
+        etin: '111122223333',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-01-01',
+        basicSalaryPoisha: '5000000',
+        hraPoisha: '2500000',
+        medicalPoisha: '500000',
+        conveyancePoisha: '500000',
+        pfEnrolled: true,
+        paymentChannel: 'BANK',
+        bankName: 'Original Bank Ltd',
+        bankAccountNumber: '1000200030004001',
+        bankRoutingNumber: '060261726',
+      });
+      const e2 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'SNAP-002',
+        nameEn: 'Original bKash Name',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-01-01',
+        basicSalaryPoisha: '2000000',
+        hraPoisha: '1000000',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+        paymentChannel: 'BKASH',
+        mfsNumber: '01711000111',
+      });
+      expect(e1.statusCode).toBe(201);
+      expect(e2.statusCode).toBe(201);
+      const emp1 = e1.json().employee.id as string;
+      const emp2 = e2.json().employee.id as string;
+
+      // 1. Draft & Approve October run
+      const octDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: octPeriod.id,
+        batchDate: octPeriod.endDate,
+      });
+      expect(octDraft.statusCode).toBe(201);
+      const runId = octDraft.json().run.id as string;
+
+      const appRes = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${runId}/approve`,
+      );
+      expect(appRes.statusCode, appRes.body).toBe(200);
+      expect(appRes.json().run.payoutSnapshotStatus).toBe('FROZEN');
+      expect(appRes.json().run.payoutSnapshotHash).toEqual(expect.any(String));
+
+      const pre128 = (
+        await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/runs/${runId}/export/beftn-128`)
+      ).body;
+      const preCsv = (
+        await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/runs/${runId}/export/beftn-csv`)
+      ).body;
+      const preMfs = (
+        await authed(
+          app,
+          ownerCookies,
+          'GET',
+          `/api/v1/companies/${coId}/payroll/runs/${runId}/export/mfs-csv?provider=BKASH`,
+        )
+      ).body;
+
+      // Mutate employee master AFTER approval (bank account, routing, e-TIN, name, MFS number, and even channel!)
+      await authed(app, ownerCookies, 'PATCH', `/api/v1/companies/${coId}/payroll/employees/${emp1}`, {
+        nameEn: 'Tampered Bank Name',
+        etin: '999988887777',
+        bankName: 'Tampered Bank',
+        bankAccountNumber: '9999000099990000',
+        bankRoutingNumber: '099999999',
+        paymentChannel: 'CASH',
+      });
+      await authed(app, ownerCookies, 'PATCH', `/api/v1/companies/${coId}/payroll/employees/${emp2}`, {
+        nameEn: 'Tampered MFS Name',
+        mfsNumber: '01899999999',
+      });
+
+      const post128 = (
+        await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/runs/${runId}/export/beftn-128`)
+      ).body;
+      const postCsv = (
+        await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/runs/${runId}/export/beftn-csv`)
+      ).body;
+      const postMfs = (
+        await authed(
+          app,
+          ownerCookies,
+          'GET',
+          `/api/v1/companies/${coId}/payroll/runs/${runId}/export/mfs-csv?provider=BKASH`,
+        )
+      ).body;
+
+      expect(post128).toBe(pre128);
+      expect(postCsv).toBe(preCsv);
+      expect(postMfs).toBe(preMfs);
+      expect(postCsv).toContain('Original Bank Name');
+      expect(postCsv).toContain('1000200030004001');
+      expect(postMfs).toContain('01711000111');
+      expect(postCsv).not.toContain('Tampered');
+
+      // Post Oct and verify Section 177 SCHED_A_SALARY also shows frozen employee details
+      const postOctRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${runId}/post`,
+      );
+      expect(postOctRes.statusCode, postOctRes.body).toBe(200);
+      const sec177Res = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/reports/withholding/section177/generate`,
+        { taxYear: '2026-2027', taxPeriod: octPeriod.code.slice(0, 7) },
+      );
+      expect(sec177Res.statusCode, sec177Res.body).toBe(201);
+      expect(
+        sec177Res
+          .json()
+          .return.lines.some((l: any) => l.partyName === 'Original Bank Name' && l.partyTin === '111122223333'),
+      ).toBe(true);
+
+      // 2. Overwriting an unposted APPROVED draft resets approval & snapshot and blocks posting until re-approved
+      const novDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: novPeriod.id,
+        batchDate: novPeriod.endDate,
+      });
+      const novRunId = novDraft.json().run.id as string;
+      const novApp = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${novRunId}/approve`,
+      );
+      expect(novApp.json().run.payoutSnapshotStatus).toBe('FROZEN');
+
+      const novRedraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: novPeriod.id,
+        batchDate: novPeriod.endDate,
+      });
+      expect(novRedraft.statusCode).toBe(201);
+      expect(novRedraft.json().run.status).toBe('DRAFT');
+      expect(novRedraft.json().run.payoutSnapshotStatus).toBe('UNFROZEN');
+      expect(novRedraft.json().run.approvedBy).toBeNull();
+      const premPost = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${novRunId}/post`,
+      );
+      expect(premPost.statusCode).toBe(409);
+
+      // 3. Historic unknown guard blocks exports until independent checker acknowledges
+      await authed(app, controllerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${novRunId}/approve`);
+      await database.pool.query(
+        `UPDATE payroll_runs
+            SET payout_snapshot_status = 'HISTORIC_UNKNOWN',
+                payout_snapshot_frozen_at = NULL,
+                payout_snapshot_hash = NULL
+          WHERE company_id = $1 AND id = $2`,
+        [coId, novRunId],
+      );
+      const blockedCsv = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/payroll/runs/${novRunId}/export/mfs-csv?provider=BKASH`,
+      );
+      expect(blockedCsv.statusCode).toBe(409);
+      expect(blockedCsv.json().code).toBe('PAYROLL_HISTORIC_SNAPSHOT_UNVERIFIED');
+
+      // Creator cannot self-acknowledge
+      const makerAck = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${novRunId}/acknowledge-historic-payout`,
+        { note: 'Maker tried self-acknowledgement' },
+      );
+      expect(makerAck.statusCode).toBe(403);
+
+      // Checker acknowledges -> unlocks exports
+      const checkerAck = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${novRunId}/acknowledge-historic-payout`,
+        { note: 'Verified legacy BEFTN/MFS sheets against signed register' },
+      );
+      expect(checkerAck.statusCode, checkerAck.body).toBe(200);
+      expect(checkerAck.json().run.payoutSnapshotStatus).toBe('HISTORIC_ACKNOWLEDGED');
+
+      const unlockedMfs = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/payroll/runs/${novRunId}/export/mfs-csv?provider=BKASH`,
+      );
+      expect(unlockedMfs.statusCode).toBe(200);
+    });
+
+    it('FIN-03/FLOW-007: requires explicit channel funding and settlementDate, enforces closed-period and idempotency guards, and supports staggered dates', async () => {
+      const { coId, fyPeriods } = await setupIsolatedCompany('ExplicitSettlement');
+      const febPeriod = fyPeriods.find((p) => p.code.startsWith('2027-02'))!;
+      const aprPeriod = fyPeriods.find((p) => p.code.startsWith('2027-04'))!;
+
+      const createGlAndAccount = async (code: string, name: string, kind: 'BANK' | 'MFS', provider: string) => {
+        const gl = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+          code,
+          nameEn: `${name} GL`,
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          ifrsCategory: 'NA_BALANCE_SHEET',
+          controlSubledger: 'BANK_MFS',
+          taxMapping: {},
+          isActive: true,
+        });
+        expect(gl.statusCode, gl.body).toBe(201);
+        const ba = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/bank-accounts`, {
+          name,
+          kind,
+          provider,
+          maskedNumber: `****${code}`,
+          glAccountId: gl.json().account.id,
+          openingBalance: '0.00',
+        });
+        expect(ba.statusCode, ba.body).toBe(201);
+        return ba.json().bankAccount.id as string;
+      };
+
+      const bankAId = await createGlAndAccount('1181', 'Bank A Unused', 'BANK', 'City Bank');
+      const bankBId = await createGlAndAccount('1182', 'Bank B Payroll', 'BANK', 'BRAC Bank');
+      const bkashId = await createGlAndAccount('1183', 'bKash Payroll Wallet', 'MFS', 'bKash');
+
+      // 70,000 BDT BANK + 30,000 BDT BKASH
+      await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'SET-001',
+        nameEn: 'Bank Earner',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-01-01',
+        basicSalaryPoisha: '7000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+        paymentChannel: 'BANK',
+        bankName: 'BRAC Bank',
+        bankAccountNumber: '777700001111',
+        bankRoutingNumber: '060261726',
+      });
+      await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'SET-002',
+        nameEn: 'bKash Earner',
+        workerClassification: 'PERMANENT',
+        joiningDate: '2026-01-01',
+        basicSalaryPoisha: '3000000',
+        hraPoisha: '0',
+        medicalPoisha: '0',
+        conveyancePoisha: '0',
+        pfEnrolled: false,
+        paymentChannel: 'BKASH',
+        mfsNumber: '01755000555',
+      });
+
+      // Accrue & post February on 2027-02-28, then close February
+      const febDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: febPeriod.id,
+        batchDate: febPeriod.endDate,
+        adjustments: [],
+      });
+      // Override TDS to 0 via draft with manual 0 TDS so net is exact 70k + 30k
+      const empList = (await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/employees`)).json()
+        .employees;
+      const febZeroTds = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: febPeriod.id,
+        batchDate: febPeriod.endDate,
+        adjustments: empList.map((e: any) => ({ employeeId: e.id, tdsPoisha: '0' })),
+      });
+      const febRunId = febZeroTds.json().run.id as string;
+      expect(febDraft.statusCode).toBe(201);
+      await authed(app, controllerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${febRunId}/approve`);
+      const febPost = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${febRunId}/post`,
+      );
+      expect(febPost.statusCode).toBe(200);
+
+      await database.pool.query(`UPDATE periods SET status = 'CLOSED' WHERE company_id = $1 AND id = $2`, [
+        coId,
+        febPeriod.id,
+      ]);
+
+      // Reject missing payload, multi-channel shorthand, channel mismatch, pre-accrual date, closed period
+      const noBody = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        {},
+      );
+      expect(noBody.statusCode).toBe(400);
+
+      const shorthandMulti = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        { bankAccountId: bankBId, settlementDate: '2027-03-05' },
+      );
+      expect(shorthandMulti.statusCode).toBe(422);
+      expect(shorthandMulti.json().code).toBe('PAYROLL_CHANNEL_SETTLEMENTS_REQUIRED');
+
+      const mismatchRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        {
+          settlements: [
+            { paymentChannel: 'BANK', bankAccountId: bkashId, settlementDate: '2027-03-05' },
+            { paymentChannel: 'BKASH', bankAccountId: bankBId, settlementDate: '2027-03-05' },
+          ],
+        },
+      );
+      expect(mismatchRes.statusCode).toBe(422);
+      expect(mismatchRes.json().code).toBe('PAYROLL_FUNDING_CHANNEL_MISMATCH');
+
+      const preAccrualRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        {
+          settlements: [
+            { paymentChannel: 'BANK', bankAccountId: bankBId, settlementDate: '2027-02-27' },
+            { paymentChannel: 'BKASH', bankAccountId: bkashId, settlementDate: '2027-02-27' },
+          ],
+        },
+      );
+      expect(preAccrualRes.statusCode).toBe(400);
+      expect(preAccrualRes.json().code).toBe('PAYROLL_SETTLEMENT_BEFORE_ACCRUAL');
+
+      const closedPeriodRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        {
+          settlements: [
+            { paymentChannel: 'BANK', bankAccountId: bankBId, settlementDate: '2027-02-28' },
+            { paymentChannel: 'BKASH', bankAccountId: bkashId, settlementDate: '2027-02-28' },
+          ],
+        },
+      );
+      expect(closedPeriodRes.statusCode).toBe(409);
+
+      // Settle cleanly in open March (2027-03-05): Bank B 70k + bKash 30k; Bank A untouched!
+      const settleHeaders = { ...authHeaders(ownerCookies), 'Idempotency-Key': 'card06-feb-settle-1' };
+      const marSettle = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        headers: settleHeaders,
+        payload: {
+          settlements: [
+            {
+              paymentChannel: 'BANK',
+              bankAccountId: bankBId,
+              settlementDate: '2027-03-05',
+              evidenceReference: 'BEFTN-MAR-05',
+            },
+            {
+              paymentChannel: 'BKASH',
+              bankAccountId: bkashId,
+              settlementDate: '2027-03-05',
+              evidenceReference: 'BKASH-MAR-05',
+            },
+          ],
+        },
+      });
+      expect(marSettle.statusCode, marSettle.body).toBe(200);
+      expect(marSettle.json().run.status).toBe('DISBURSED');
+      expect(marSettle.json().run.remainingPayablePoisha).toBe('0');
+
+      // Trial balance through 2027-02-28 shows unpaid 2170 credit (100k) and zero on Bank B/bKash
+      const tbFebRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/trial-balance?from=2026-07-01&to=2027-02-28`,
+      );
+      expect(tbFebRes.statusCode, tbFebRes.body).toBe(200);
+      const febRows = tbFebRes.json().report.trialBalance.rows as Array<{
+        accountCode: string;
+        closingDebitPoisha: string;
+        closingCreditPoisha: string;
+      }>;
+      expect(febRows.find((r) => r.accountCode === '2170')?.closingCreditPoisha).toBe('10000000');
+      expect(febRows.find((r) => r.accountCode === '1182')).toBeUndefined();
+      expect(febRows.find((r) => r.accountCode === '1183')).toBeUndefined();
+
+      // Trial balance through 2027-03-05 shows 2170 cleared and Bank B + bKash credited; Bank A still untouched
+      const tbMarRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/trial-balance?from=2026-07-01&to=2027-03-05`,
+      );
+      expect(tbMarRes.statusCode, tbMarRes.body).toBe(200);
+      const marRows = tbMarRes.json().report.trialBalance.rows as Array<{
+        accountCode: string;
+        closingDebitPoisha: string;
+        closingCreditPoisha: string;
+        closingNetPoisha: string;
+      }>;
+      expect(marRows.find((r) => r.accountCode === '2170')?.closingNetPoisha).toBe('0');
+      expect(marRows.find((r) => r.accountCode === '1181')).toBeUndefined();
+      expect(marRows.find((r) => r.accountCode === '1182')?.closingCreditPoisha).toBe('7000000');
+      expect(marRows.find((r) => r.accountCode === '1183')?.closingCreditPoisha).toBe('3000000');
+
+      // Idempotent replay with same key & payload succeeds without extra journals
+      const replayOk = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        headers: settleHeaders,
+        payload: {
+          settlements: [
+            {
+              paymentChannel: 'BANK',
+              bankAccountId: bankBId,
+              settlementDate: '2027-03-05',
+              evidenceReference: 'BEFTN-MAR-05',
+            },
+            {
+              paymentChannel: 'BKASH',
+              bankAccountId: bkashId,
+              settlementDate: '2027-03-05',
+              evidenceReference: 'BKASH-MAR-05',
+            },
+          ],
+        },
+      });
+      expect(replayOk.statusCode, replayOk.body).toBe(200);
+      expect(replayOk.json().run.disbursementJournalId).toBe(marSettle.json().run.disbursementJournalId);
+
+      // Same idempotency key with conflicting payload rejected 409 IDEMPOTENCY_KEY_CONFLICT
+      const conflictRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${febRunId}/disburse`,
+        headers: settleHeaders,
+        payload: {
+          settlements: [
+            { paymentChannel: 'BANK', bankAccountId: bankAId, settlementDate: '2027-03-06' },
+            { paymentChannel: 'BKASH', bankAccountId: bkashId, settlementDate: '2027-03-06' },
+          ],
+        },
+      });
+      expect(conflictRes.statusCode).toBe(409);
+      expect(conflictRes.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+      // Staggered 2-date partial settlement on April period (accrue 2027-04-30, BANK on 2027-05-02, BKASH on 2027-05-04)
+      const aprDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: aprPeriod.id,
+        batchDate: aprPeriod.endDate,
+        adjustments: empList.map((e: any) => ({ employeeId: e.id, tdsPoisha: '0' })),
+      });
+      const aprRunId = aprDraft.json().run.id as string;
+      await authed(app, controllerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${aprRunId}/approve`);
+      await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${aprRunId}/post`);
+
+      const part1 = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${aprRunId}/disburse`,
+        {
+          settlements: [
+            {
+              paymentChannel: 'BANK',
+              bankAccountId: bankBId,
+              settlementDate: '2027-05-02',
+              evidenceReference: 'PART-BANK',
+            },
+          ],
+        },
+      );
+      expect(part1.statusCode, part1.body).toBe(200);
+      expect(part1.json().run.status).toBe('POSTED');
+      expect(part1.json().run.remainingPayablePoisha).toBe('3000000');
+
+      const part2 = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${aprRunId}/disburse`,
+        {
+          settlements: [
+            {
+              paymentChannel: 'BKASH',
+              bankAccountId: bkashId,
+              settlementDate: '2027-05-04',
+              evidenceReference: 'PART-BKASH',
+            },
+          ],
+        },
+      );
+      expect(part2.statusCode, part2.body).toBe(200);
+      expect(part2.json().run.status).toBe('DISBURSED');
+      expect(part2.json().run.remainingPayablePoisha).toBe('0');
+      expect(part2.json().run.disbursements).toHaveLength(2);
+      const jIds = new Set(part2.json().run.disbursements.map((d: any) => d.journalId));
+      expect(jIds.size).toBe(2);
     });
   });
 });

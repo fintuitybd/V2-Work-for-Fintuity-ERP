@@ -61,6 +61,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0031_p03_posting_identity_close_and_digest_v2',
       '0032_p04_bank_reconciliation_evidence',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
+      '0034_p06_payroll_eligibility_snapshots_and_settlement',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -168,6 +169,8 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         'goods_received_notes',
         'goods_received_note_lines',
         'wppf_allocations',
+        'payroll_tax_rule_versions',
+        'payroll_disbursements',
       ]),
     );
 
@@ -185,7 +188,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(33);
+    expect(second.alreadyApplied).toBe(34);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -518,8 +521,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 33 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 34 });
     expect(down.rolledBack).toEqual([
+      '0034_p06_payroll_eligibility_snapshots_and_settlement',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0032_p04_bank_reconciliation_evidence',
       '0031_p03_posting_identity_close_and_digest_v2',
@@ -557,7 +561,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const remaining = await database.pool.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'audit_event_scopes', 'accounts', 'periods', 'journals', 'journal_lines', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations')`,
+        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'audit_event_scopes', 'accounts', 'periods', 'journals', 'journal_lines', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'payroll_tax_rule_versions', 'payroll_disbursements', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations')`,
     );
     expect(remaining.rows).toEqual([]);
 
@@ -596,6 +600,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0031_p03_posting_identity_close_and_digest_v2',
       '0032_p04_bank_reconciliation_evidence',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
+      '0034_p06_payroll_eligibility_snapshots_and_settlement',
     ]);
   }, 90_000);
 
@@ -605,16 +610,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(33);
+      expect(cleanFirst.applied).toHaveLength(34);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(33);
+      expect(cleanStatus).toHaveLength(34);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(33);
+      expect(cleanRerun.alreadyApplied).toBe(34);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -989,16 +994,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0031_p03_posting_identity_close_and_digest_v2',
         '0032_p04_bank_reconciliation_evidence',
         '0033_p05_mfs_suspense_po_grn_and_dated_ar',
+        '0034_p06_payroll_eligibility_snapshots_and_settlement',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(33);
+      expect(upgradeStatus).toHaveLength(34);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(33);
+      expect(upgradeRerun.alreadyApplied).toBe(34);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
@@ -1302,6 +1308,136 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       await db.cleanup();
     }
   }, 120_000);
+
+  it('upgrades 0033 payroll runs to HISTORIC_UNKNOWN and enforces 0034 frozen snapshot immutability', async () => {
+    const isolated = await createTestDatabase();
+    try {
+      await migrateUp({
+        pool: isolated.pool,
+        nodeEnv: 'test',
+        to: '0033_p05_mfs_suspense_po_grn_and_dated_ar',
+      });
+      const pool = isolated.pool;
+
+      const orgRes = await pool.query<{ id: string }>(
+        `INSERT INTO organisations (name) VALUES ('Card06 Upgrade Org') RETURNING id`,
+      );
+      const organisationId = orgRes.rows[0]!.id;
+      const userRes = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, status, email_verified_at)
+         VALUES ('payroll.upgrade@example.test', 'Payroll Upgrade User', 'ACTIVE', now()) RETURNING id`,
+      );
+      const userId = userRes.rows[0]!.id;
+      const companyRes = await pool.query<{ id: string }>(
+        `INSERT INTO companies (organisation_id, legal_name, status)
+         VALUES ($1, 'Card06 Payroll Upgrade Co', 'ACTIVE') RETURNING id`,
+        [organisationId],
+      );
+      const companyId = companyRes.rows[0]!.id;
+
+      const fyRes = await pool.query<{ id: string }>(
+        `INSERT INTO fiscal_years (company_id, label, start_date, end_date, status)
+         VALUES ($1, 'FY 2026-27', '2026-07-01', '2027-06-30', 'OPEN') RETURNING id`,
+        [companyId],
+      );
+      const fyId = fyRes.rows[0]!.id;
+      const periodRes = await pool.query<{ id: string }>(
+        `INSERT INTO periods (company_id, fiscal_year_id, code, label, start_date, end_date, status)
+         VALUES ($1, $2, '2026-10', 'October 2026', '2026-10-01', '2026-10-31', 'OPEN') RETURNING id`,
+        [companyId, fyId],
+      );
+      const periodId = periodRes.rows[0]!.id;
+      const period2Res = await pool.query<{ id: string }>(
+        `INSERT INTO periods (company_id, fiscal_year_id, code, label, start_date, end_date, status)
+         VALUES ($1, $2, '2026-11', 'November 2026', '2026-11-01', '2026-11-30', 'OPEN') RETURNING id`,
+        [companyId, fyId],
+      );
+      const period2Id = period2Res.rows[0]!.id;
+
+      const empRes = await pool.query<{ id: string }>(
+        `INSERT INTO payroll_employees (
+           company_id, employee_code, name_en, worker_classification, joining_date,
+           basic_salary_poisha, hra_poisha, medical_poisha, conveyance_poisha,
+           pf_enrolled, pf_rate_bps, payment_channel, bank_name, bank_account_number, bank_routing_number, status
+         ) VALUES (
+           $1, 'EMP-HIST-1', 'Historic Employee', 'PERMANENT', '2026-01-01',
+           5000000, 2500000, 500000, 500000, true, 1000, 'BANK', 'BRAC Bank', '1234567890', '060261726', 'ACTIVE'
+         ) RETURNING id`,
+        [companyId],
+      );
+      const employeeId = empRes.rows[0]!.id;
+
+      const historicRunRes = await pool.query<{ id: string }>(
+        `INSERT INTO payroll_runs (
+           company_id, period_id, batch_date, total_basic_poisha, total_gross_poisha,
+           net_payable_poisha, status, approved_by, approved_at, created_by
+         ) VALUES ($1, $2, '2026-10-31', 5000000, 8500000, 8000000, 'APPROVED', $3, now(), $3) RETURNING id`,
+        [companyId, periodId, userId],
+      );
+      const historicRunId = historicRunRes.rows[0]!.id;
+
+      const historicLineRes = await pool.query<{ id: string }>(
+        `INSERT INTO payroll_run_lines (
+           company_id, run_id, employee_id, basic_poisha, hra_poisha, medical_poisha,
+           conveyance_poisha, gross_pay_poisha, pf_employee_poisha, pf_employer_poisha, net_pay_poisha
+         ) VALUES ($1, $2, $3, 5000000, 2500000, 500000, 500000, 8500000, 500000, 500000, 8000000) RETURNING id`,
+        [companyId, historicRunId, employeeId],
+      );
+      const historicLineId = historicLineRes.rows[0]!.id;
+
+      const upgrade0034 = await migrateUp({ pool, nodeEnv: 'test' });
+      expect(upgrade0034.applied).toEqual(['0034_p06_payroll_eligibility_snapshots_and_settlement']);
+
+      const taxRuleCheck = await pool.query<{ version_code: string; effective_from: Date }>(
+        `SELECT version_code, effective_from FROM payroll_tax_rule_versions WHERE company_id IS NULL AND version_code = 'bd-ita-2023-fa-2024'`,
+      );
+      expect(taxRuleCheck.rows).toHaveLength(1);
+
+      const histRunAfter = await pool.query<{ payout_snapshot_status: string }>(
+        `SELECT payout_snapshot_status FROM payroll_runs WHERE id = $1`,
+        [historicRunId],
+      );
+      expect(histRunAfter.rows[0]?.payout_snapshot_status).toBe('HISTORIC_UNKNOWN');
+
+      const histLineAfter = await pool.query<{ snapshot_status: string; period_days: number; eligible_days: number }>(
+        `SELECT snapshot_status, period_days, eligible_days FROM payroll_run_lines WHERE id = $1`,
+        [historicLineId],
+      );
+      expect(histLineAfter.rows[0]).toEqual({
+        snapshot_status: 'HISTORIC_UNKNOWN',
+        period_days: 31,
+        eligible_days: 31,
+      });
+
+      const frozenRunRes = await pool.query<{ id: string }>(
+        `INSERT INTO payroll_runs (
+           company_id, period_id, batch_date, status, payout_snapshot_status, payout_snapshot_frozen_at,
+           payout_snapshot_hash, approved_by, approved_at, created_by
+         ) VALUES ($1, $2, '2026-11-30', 'APPROVED', 'FROZEN', now(), 'hash-0034-check', $3, now(), $3) RETURNING id`,
+        [companyId, period2Id, userId],
+      );
+      const frozenLineRes = await pool.query<{ id: string }>(
+        `INSERT INTO payroll_run_lines (
+           company_id, run_id, employee_id, period_days, eligible_days, effective_start_date, effective_end_date,
+           basic_poisha, hra_poisha, medical_poisha, conveyance_poisha, gross_pay_poisha, net_pay_poisha,
+           snapshot_employee_code, snapshot_name_en, snapshot_payment_channel, snapshot_bank_account_number,
+           snapshot_status, snapshot_frozen_at
+         ) VALUES (
+           $1, $2, $3, 30, 30, '2026-11-01', '2026-11-30',
+           5000000, 2500000, 500000, 500000, 8500000, 8000000,
+           'EMP-HIST-1', 'Historic Employee', 'BANK', '1234567890', 'FROZEN_AT_APPROVAL', now()
+         ) RETURNING id`,
+        [companyId, frozenRunRes.rows[0]!.id, employeeId],
+      );
+      await expect(
+        pool.query(`UPDATE payroll_run_lines SET snapshot_bank_account_number = 'TAMPERED' WHERE id = $1`, [
+          frozenLineRes.rows[0]!.id,
+        ]),
+      ).rejects.toMatchObject({ code: '55000' });
+    } finally {
+      await isolated.cleanup();
+    }
+  }, 90_000);
 
   it('preserves migrations, checksums, signed balances, period/close states, and grants across pg_dump and pg_restore', async () => {
     const sourceDb = await createTestDatabase();

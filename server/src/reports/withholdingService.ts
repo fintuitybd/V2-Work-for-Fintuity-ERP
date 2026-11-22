@@ -538,14 +538,16 @@ export async function generateSection177Return(
       }>(
         `SELECT r.id AS run_id, r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
                 l.net_pay_poisha::text AS net_pay_poisha, l.tds_poisha::text AS tds_poisha,
-                e.employee_code, e.name_en, e.etin
+                CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_employee_code ELSE e.employee_code END AS employee_code,
+                CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_name_en ELSE e.name_en END AS name_en,
+                CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_etin ELSE e.etin END AS etin
            FROM payroll_runs r
            JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
            JOIN payroll_employees e ON e.company_id = r.company_id AND e.id = l.employee_id
            JOIN periods p ON p.company_id = r.company_id AND p.id = r.period_id
           WHERE r.company_id = $1 AND r.status IN ('POSTED', 'DISBURSED')
             AND p.code = $2 AND l.tds_poisha > 0
-          ORDER BY e.employee_code ASC`,
+          ORDER BY CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_employee_code ELSE e.employee_code END ASC`,
         [companyId, input.taxPeriod],
       ),
       client.query<{
