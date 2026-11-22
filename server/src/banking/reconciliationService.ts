@@ -3,7 +3,7 @@ import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
-import { formatPoishaAsBdt } from '../company/money.ts';
+import { formatPoishaAsBdt, parseSignedBdtToPoisha } from '../company/money.ts';
 import { escapeCsvCell } from '../company/csv.ts';
 import {
   loadBankAccount,
@@ -13,6 +13,9 @@ import {
   type PeriodRow,
   type Queryable,
 } from './common.ts';
+
+export type BankClosingBalanceSource = 'STATEMENT_LINES' | 'EXPLICIT_CONFIRMATION' | 'NONE';
+export type BankReconciliationAssuranceLevel = 'CLOSING_BALANCE_PROVED' | 'MOVEMENT_ONLY_QUALIFIED' | 'UNPROVED';
 
 export interface BankReconciliationBlocker {
   code: string;
@@ -33,6 +36,7 @@ export interface BankReconciliationProof {
   statement: {
     statementCount: number;
     lineCount: number;
+    usableLineCount: number;
     matchedCount: number;
     partialCount: number;
     unmatchedCount: number;
@@ -44,6 +48,8 @@ export interface BankReconciliationProof {
     movementBdt: string;
     closingBalancePoisha: string | null;
     closingBalanceBdt: string | null;
+    closingBalanceSource: BankClosingBalanceSource;
+    evidenceReference: string | null;
     firstDate: string | null;
     lastDate: string | null;
   };
@@ -56,8 +62,12 @@ export interface BankReconciliationProof {
     closingBalanceBdt: string;
   };
   differenceBasis: 'STATEMENT_CLOSING_BALANCE' | 'PERIOD_MOVEMENT';
+  timingDifferencePoisha: string;
+  timingDifferenceBdt: string;
   differencePoisha: string;
   differenceBdt: string;
+  assuranceLevel: BankReconciliationAssuranceLevel;
+  satisfiesCloseBalanceGate: boolean;
   blockers: BankReconciliationBlocker[];
   warnings: string[];
 }
@@ -73,6 +83,10 @@ export interface BankReconciliationDto {
   periodLabel: string;
   periodStatus: string;
   status: 'DRAFT' | 'PREPARED' | 'REVIEWED' | 'LOCKED';
+  assuranceLevel: BankReconciliationAssuranceLevel;
+  closingBalanceSource: BankClosingBalanceSource;
+  statementEvidenceReference: string | null;
+  satisfiesCloseBalanceGate: boolean;
   differencePoisha: string;
   differenceBdt: string;
   preparedBy: string | null;
@@ -94,6 +108,10 @@ interface ReconciliationRow {
   bank_account_id: string;
   period_id: string;
   status: string;
+  assurance_level: string;
+  closing_balance_source: string;
+  confirmed_closing_balance_poisha: string | null;
+  statement_evidence_reference: string | null;
   snapshot_json: Record<string, unknown>;
   difference_poisha: string;
   prepared_by: string | null;
@@ -109,7 +127,10 @@ interface ReconciliationRow {
 }
 
 const RECONCILIATION_SELECT = `
-  SELECT r.id, r.company_id, r.bank_account_id, r.period_id, r.status, r.snapshot_json,
+  SELECT r.id, r.company_id, r.bank_account_id, r.period_id, r.status, r.assurance_level,
+         r.closing_balance_source,
+         r.confirmed_closing_balance_poisha::text AS confirmed_closing_balance_poisha,
+         r.statement_evidence_reference, r.snapshot_json,
          r.difference_poisha::text AS difference_poisha,
          r.prepared_by, pu.name AS prepared_by_name, r.prepared_at,
          r.reviewed_by, ru.name AS reviewed_by_name, r.reviewed_at,
@@ -192,7 +213,10 @@ export async function computeReconciliationProof(
   database: Queryable,
   bank: BankAccountRow,
   period: PeriodRow,
-  options: { explicitClosingBalancePoisha?: bigint | null } = {},
+  options: {
+    explicitClosingBalancePoisha?: bigint | null;
+    statementEvidenceReference?: string | null;
+  } = {},
 ): Promise<BankReconciliationProof> {
   const start = formatDatabaseDate(period.start_date);
   const end = formatDatabaseDate(period.end_date);
@@ -226,6 +250,9 @@ export async function computeReconciliationProof(
     [bank.company_id, bank.id, start, end],
   );
   const statementRows = statement.rows[0]!;
+  const lineCount = Number(statementRows.line_count);
+  const excludedCount = Number(statementRows.excluded_count);
+  const usableLineCount = lineCount - excludedCount;
   const statementDebit = sumBigInt(statementRows.debit_poisha);
   const statementCredit = sumBigInt(statementRows.credit_poisha);
   const statementMovement = statementDebit - statementCredit;
@@ -249,10 +276,17 @@ export async function computeReconciliationProof(
       ORDER BY value_date ASC, created_at ASC, line_no ASC`,
     [bank.company_id, bank.id, start, end],
   );
-  const statementClosing =
-    options.explicitClosingBalancePoisha !== undefined
-      ? options.explicitClosingBalancePoisha
-      : determineChronologicalClosingBalance(closing.rows);
+  const statementLineClosing = determineChronologicalClosingBalance(closing.rows);
+  const hasExplicitConfirmation =
+    options.explicitClosingBalancePoisha !== null && options.explicitClosingBalancePoisha !== undefined;
+  const explicitClosing = hasExplicitConfirmation ? options.explicitClosingBalancePoisha! : null;
+  const closingBalanceSource: BankClosingBalanceSource = hasExplicitConfirmation
+    ? 'EXPLICIT_CONFIRMATION'
+    : statementLineClosing !== null
+      ? 'STATEMENT_LINES'
+      : 'NONE';
+  const statementClosing = hasExplicitConfirmation ? explicitClosing : statementLineClosing;
+  const evidenceReference = hasExplicitConfirmation ? options.statementEvidenceReference?.trim() || null : null;
 
   const gl = await database.query<{
     period_debit: string;
@@ -320,10 +354,36 @@ export async function computeReconciliationProof(
       `Documented cross-period timing differences of ${formatPoishaAsBdt(documentedTiming)} BDT are included in the reconciliation proof.`,
     );
   }
-  if (Number(statementRows.line_count) === 0) {
+  if (lineCount === 0 && closingBalanceSource !== 'EXPLICIT_CONFIRMATION') {
     blockers.push({
       code: 'BANK_RECONCILIATION_NO_STATEMENT',
-      message: 'No imported statement line exists for this account and period.',
+      message:
+        'No imported statement line or evidenced closing balance confirmation exists for this account and period.',
+    });
+  }
+  if (lineCount > 0 && usableLineCount === 0 && closingBalanceSource !== 'EXPLICIT_CONFIRMATION') {
+    blockers.push({
+      code: 'BANK_RECONCILIATION_NO_USABLE_STATEMENT',
+      message:
+        'All imported statement lines for this period are excluded and no independent closing balance confirmation was provided.',
+    });
+  }
+  if (usableLineCount === 0 && (glDebit > 0n || glCredit > 0n)) {
+    blockers.push({
+      code: 'BANK_RECONCILIATION_UNEXPLAINED_GL_ACTIVITY',
+      message:
+        'Posted GL activity occurred in this period with no usable imported statement lines; import and match the statement transactions.',
+    });
+  }
+  if (
+    hasExplicitConfirmation &&
+    statementLineClosing !== null &&
+    explicitClosing !== null &&
+    statementLineClosing !== explicitClosing
+  ) {
+    blockers.push({
+      code: 'BANK_RECONCILIATION_CLOSING_BALANCE_CONFLICT',
+      message: `Confirmed closing balance (${formatPoishaAsBdt(explicitClosing)} BDT) conflicts with the imported statement closing balance (${formatPoishaAsBdt(statementLineClosing)} BDT).`,
     });
   }
   const openLines =
@@ -345,15 +405,26 @@ export async function computeReconciliationProof(
           : `GL period movement and statement period movement differ by ${formatPoishaAsBdt(difference)} BDT.`,
     });
   }
+
+  let assuranceLevel: BankReconciliationAssuranceLevel = 'UNPROVED';
+  let satisfiesCloseBalanceGate = false;
+  if (blockers.length === 0) {
+    if (differenceBasis === 'STATEMENT_CLOSING_BALANCE') {
+      assuranceLevel = 'CLOSING_BALANCE_PROVED';
+      satisfiesCloseBalanceGate = true;
+    } else {
+      assuranceLevel = 'MOVEMENT_ONLY_QUALIFIED';
+      satisfiesCloseBalanceGate = false;
+    }
+  }
+
   if (statementClosing === null) {
     warnings.push(
-      'No statement closing balance was supplied, so the proof compares period movement rather than closing balances.',
+      'No independent statement closing balance was supplied; qualified movement-only review cannot clear the period close balance gate.',
     );
   }
-  if (Number(statementRows.excluded_count) > 0) {
-    warnings.push(
-      `${statementRows.excluded_count} line(s) are excluded with a reason. Review the exclusions before sign-off.`,
-    );
+  if (excludedCount > 0) {
+    warnings.push(`${excludedCount} line(s) are excluded with a reason. Review the exclusions before sign-off.`);
   }
 
   return {
@@ -369,18 +440,21 @@ export async function computeReconciliationProof(
     periodEnd: end,
     statement: {
       statementCount: Number(statementRows.statement_count),
-      lineCount: Number(statementRows.line_count),
+      lineCount,
+      usableLineCount,
       matchedCount: Number(statementRows.matched_count),
       partialCount: Number(statementRows.partial_count),
       unmatchedCount: Number(statementRows.unmatched_count),
       categorizedCount: Number(statementRows.categorized_count),
-      excludedCount: Number(statementRows.excluded_count),
+      excludedCount,
       debitPoisha: statementDebit.toString(),
       creditPoisha: statementCredit.toString(),
       movementPoisha: statementMovement.toString(),
       movementBdt: formatPoishaAsBdt(statementMovement),
       closingBalancePoisha: statementClosing?.toString() ?? null,
       closingBalanceBdt: statementClosing === null ? null : formatPoishaAsBdt(statementClosing),
+      closingBalanceSource,
+      evidenceReference,
       firstDate: statementRows.first_date ? formatDatabaseDate(statementRows.first_date) : null,
       lastDate: statementRows.last_date ? formatDatabaseDate(statementRows.last_date) : null,
     },
@@ -393,8 +467,12 @@ export async function computeReconciliationProof(
       closingBalanceBdt: formatPoishaAsBdt(glClosing),
     },
     differenceBasis,
+    timingDifferencePoisha: documentedTiming.toString(),
+    timingDifferenceBdt: formatPoishaAsBdt(documentedTiming),
     differencePoisha: difference.toString(),
     differenceBdt: formatPoishaAsBdt(difference),
+    assuranceLevel,
+    satisfiesCloseBalanceGate,
     blockers,
     warnings,
   };
@@ -404,7 +482,11 @@ function snapshotIsStale(stored: Record<string, unknown>, current: BankReconcili
   const snapshot = stored as Partial<BankReconciliationProof>;
   return (
     snapshot.differencePoisha !== current.differencePoisha ||
+    snapshot.differenceBasis !== current.differenceBasis ||
+    snapshot.assuranceLevel !== current.assuranceLevel ||
+    snapshot.timingDifferencePoisha !== current.timingDifferencePoisha ||
     snapshot.statement?.lineCount !== current.statement.lineCount ||
+    snapshot.statement?.usableLineCount !== current.statement.usableLineCount ||
     snapshot.statement?.matchedCount !== current.statement.matchedCount ||
     snapshot.statement?.partialCount !== current.statement.partialCount ||
     snapshot.statement?.unmatchedCount !== current.statement.unmatchedCount ||
@@ -413,6 +495,8 @@ function snapshotIsStale(stored: Record<string, unknown>, current: BankReconcili
     snapshot.statement?.debitPoisha !== current.statement.debitPoisha ||
     snapshot.statement?.creditPoisha !== current.statement.creditPoisha ||
     snapshot.statement?.closingBalancePoisha !== current.statement.closingBalancePoisha ||
+    snapshot.statement?.closingBalanceSource !== current.statement.closingBalanceSource ||
+    snapshot.statement?.evidenceReference !== current.statement.evidenceReference ||
     snapshot.gl?.closingBalancePoisha !== current.gl.closingBalancePoisha ||
     snapshot.gl?.movementPoisha !== current.gl.movementPoisha
   );
@@ -430,6 +514,10 @@ function mapReconciliation(row: ReconciliationRow | undefined, proof: BankReconc
     periodLabel: proof.periodLabel,
     periodStatus: proof.periodStatus,
     status: (row?.status as BankReconciliationDto['status']) ?? 'DRAFT',
+    assuranceLevel: proof.assuranceLevel,
+    closingBalanceSource: proof.statement.closingBalanceSource,
+    statementEvidenceReference: proof.statement.evidenceReference,
+    satisfiesCloseBalanceGate: proof.satisfiesCloseBalanceGate,
     differencePoisha: proof.differencePoisha,
     differenceBdt: proof.differenceBdt,
     preparedBy: row?.prepared_by ?? null,
@@ -454,18 +542,32 @@ export async function getCurrentReconciliation(
 ): Promise<BankReconciliationDto> {
   const bank = await loadBankAccount(database, companyId, bankAccountId);
   const period = await loadPeriodById(database, companyId, periodId);
-  const proof = await computeReconciliationProof(database, bank, period);
   const existing = await database.query<ReconciliationRow>(
     `${RECONCILIATION_SELECT}
       WHERE r.company_id = $1 AND r.bank_account_id = $2 AND r.period_id = $3`,
     [companyId, bankAccountId, periodId],
   );
-  return mapReconciliation(existing.rows[0], proof);
+  const row = existing.rows[0];
+  const explicitClosingBalancePoisha =
+    row?.confirmed_closing_balance_poisha !== null && row?.confirmed_closing_balance_poisha !== undefined
+      ? BigInt(row.confirmed_closing_balance_poisha)
+      : null;
+  const proof = await computeReconciliationProof(database, bank, period, {
+    explicitClosingBalancePoisha,
+    statementEvidenceReference: row?.statement_evidence_reference ?? null,
+  });
+  return mapReconciliation(row, proof);
 }
 
 export async function prepareReconciliation(
   pool: Pool,
-  input: BankingAuditContext & { bankAccountId: string; periodId: string },
+  input: BankingAuditContext & {
+    bankAccountId: string;
+    periodId: string;
+    statementClosingBalance?: string | null;
+    statementEvidenceReference?: string | null;
+    clearConfirmedClosingBalance?: boolean;
+  },
 ): Promise<BankReconciliationDto> {
   return withTransaction(pool, async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
@@ -491,32 +593,128 @@ export async function prepareReconciliation(
         'This reconciliation is already reviewed and cannot be re-prepared.',
       );
     }
-    const proof = await computeReconciliationProof(client, bank, period);
+
+    let explicitClosingBalancePoisha: bigint | null =
+      row?.confirmed_closing_balance_poisha !== null && row?.confirmed_closing_balance_poisha !== undefined
+        ? BigInt(row.confirmed_closing_balance_poisha)
+        : null;
+    let statementEvidenceReference: string | null = row?.statement_evidence_reference ?? null;
+
+    if (input.clearConfirmedClosingBalance === true) {
+      explicitClosingBalancePoisha = null;
+      statementEvidenceReference = null;
+    } else if (input.statementClosingBalance !== undefined) {
+      const trimmedBalance = input.statementClosingBalance?.trim() ?? '';
+      if (!trimmedBalance) {
+        explicitClosingBalancePoisha = null;
+        statementEvidenceReference = null;
+      } else {
+        const parsedBalance = parseSignedBdtToPoisha(trimmedBalance);
+        if (parsedBalance === null) {
+          throw new AppError(
+            400,
+            'INVALID_AMOUNT',
+            'Statement closing balance must be a valid BDT amount with up to 2 decimals.',
+          );
+        }
+        const trimmedEvidence =
+          input.statementEvidenceReference !== undefined
+            ? (input.statementEvidenceReference?.trim() ?? '')
+            : (row?.statement_evidence_reference?.trim() ?? '');
+        if (trimmedEvidence.length < 3) {
+          throw new AppError(
+            400,
+            'BANK_RECONCILIATION_EVIDENCE_REQUIRED',
+            'An independent statement evidence reference (at least 3 characters) is required when confirming a closing balance.',
+          );
+        }
+        if (trimmedEvidence.length > 500) {
+          throw new AppError(
+            400,
+            'BANK_RECONCILIATION_EVIDENCE_TOO_LONG',
+            'Statement evidence reference must be at most 500 characters.',
+          );
+        }
+        explicitClosingBalancePoisha = parsedBalance;
+        statementEvidenceReference = trimmedEvidence;
+      }
+    } else if (input.statementEvidenceReference !== undefined) {
+      const trimmedEvidence = input.statementEvidenceReference?.trim() ?? '';
+      if (trimmedEvidence.length > 500) {
+        throw new AppError(
+          400,
+          'BANK_RECONCILIATION_EVIDENCE_TOO_LONG',
+          'Statement evidence reference must be at most 500 characters.',
+        );
+      }
+      if (explicitClosingBalancePoisha !== null && trimmedEvidence.length < 3) {
+        throw new AppError(
+          400,
+          'BANK_RECONCILIATION_EVIDENCE_REQUIRED',
+          'An independent statement evidence reference (at least 3 characters) is required when confirming a closing balance.',
+        );
+      }
+      statementEvidenceReference = trimmedEvidence || null;
+    }
+
+    const proof = await computeReconciliationProof(client, bank, period, {
+      explicitClosingBalancePoisha,
+      statementEvidenceReference,
+    });
     const ready = proof.blockers.length === 0;
     const snapshot = JSON.stringify(proof);
     const status = ready ? 'PREPARED' : 'DRAFT';
+    const persistedClosingSource = proof.statement.closingBalanceSource;
+    const persistedConfirmedPoisha =
+      persistedClosingSource === 'EXPLICIT_CONFIRMATION' && explicitClosingBalancePoisha !== null
+        ? explicitClosingBalancePoisha.toString()
+        : null;
+    const persistedEvidenceRef = persistedClosingSource === 'EXPLICIT_CONFIRMATION' ? statementEvidenceReference : null;
     let reconciliationId = row?.id;
     if (row) {
       await client.query(
         `UPDATE bank_reconciliations
-            SET status = $3, snapshot_json = $4::jsonb, difference_poisha = $5,
-                prepared_by = CASE WHEN $6 THEN $7 ELSE NULL END,
-                prepared_at = CASE WHEN $6 THEN now() ELSE NULL END
+            SET status = $3,
+                assurance_level = $4,
+                closing_balance_source = $5,
+                confirmed_closing_balance_poisha = $6,
+                statement_evidence_reference = $7,
+                snapshot_json = $8::jsonb,
+                difference_poisha = $9,
+                prepared_by = CASE WHEN $10::boolean THEN $11::uuid ELSE NULL END,
+                prepared_at = CASE WHEN $10::boolean THEN now() ELSE NULL END
           WHERE company_id = $1 AND id = $2`,
-        [input.companyId, row.id, status, snapshot, proof.differencePoisha, ready, input.actorUserId],
+        [
+          input.companyId,
+          row.id,
+          status,
+          proof.assuranceLevel,
+          persistedClosingSource,
+          persistedConfirmedPoisha,
+          persistedEvidenceRef,
+          snapshot,
+          proof.differencePoisha,
+          ready,
+          input.actorUserId,
+        ],
       );
     } else {
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO bank_reconciliations (
-           company_id, bank_account_id, period_id, status, snapshot_json, difference_poisha,
-           prepared_by, prepared_at, created_by
-         ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
+           company_id, bank_account_id, period_id, status, assurance_level, closing_balance_source,
+           confirmed_closing_balance_poisha, statement_evidence_reference,
+           snapshot_json, difference_poisha, prepared_by, prepared_at, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
          RETURNING id`,
         [
           input.companyId,
           input.bankAccountId,
           input.periodId,
           status,
+          proof.assuranceLevel,
+          persistedClosingSource,
+          persistedConfirmedPoisha,
+          persistedEvidenceRef,
           snapshot,
           proof.differencePoisha,
           ready ? input.actorUserId : null,
@@ -534,14 +732,18 @@ export async function prepareReconciliation(
       action: ready ? 'bank_reconciliation.prepared' : 'bank_reconciliation.draft_updated',
       entityType: 'bank_reconciliation',
       entityId: reconciliationId,
-      before: row ? { status: row.status } : null,
+      before: row ? { status: row.status, assuranceLevel: row.assurance_level } : null,
       after: {
         status,
+        assuranceLevel: proof.assuranceLevel,
+        closingBalanceSource: persistedClosingSource,
+        satisfiesCloseBalanceGate: proof.satisfiesCloseBalanceGate,
         bankAccountId: input.bankAccountId,
         periodId: input.periodId,
         differencePoisha: proof.differencePoisha,
         blockers: proof.blockers.map((blocker) => blocker.code),
         matchedCount: proof.statement.matchedCount,
+        usableLineCount: proof.statement.usableLineCount,
         unmatchedCount: proof.statement.unmatchedCount,
         partialCount: proof.statement.partialCount,
       },
@@ -606,7 +808,14 @@ export async function reviewReconciliation(
     const bank = await loadBankAccount(client, input.companyId, row.bank_account_id);
     const period = await loadPeriodById(client, input.companyId, row.period_id);
     assertReconciliationPeriodNotLocked(period, 'reviewing');
-    const proof = await computeReconciliationProof(client, bank, period);
+    const explicitClosingBalancePoisha =
+      row.confirmed_closing_balance_poisha !== null && row.confirmed_closing_balance_poisha !== undefined
+        ? BigInt(row.confirmed_closing_balance_poisha)
+        : null;
+    const proof = await computeReconciliationProof(client, bank, period, {
+      explicitClosingBalancePoisha,
+      statementEvidenceReference: row.statement_evidence_reference,
+    });
     if (snapshotIsStale(row.snapshot_json, proof)) {
       throw new AppError(
         409,
@@ -622,11 +831,25 @@ export async function reviewReconciliation(
         { blockers: proof.blockers },
       );
     }
+    if (proof.assuranceLevel === 'MOVEMENT_ONLY_QUALIFIED' && (!note || note.length < 3)) {
+      throw new AppError(
+        400,
+        'BANK_RECONCILIATION_QUALIFIED_NOTE_REQUIRED',
+        'A review note explaining why movement-only evidence is accepted (without independent closing balance) is required.',
+      );
+    }
     const finalStatus = period.status === 'CLOSED' || period.status === 'LOCKED' ? 'LOCKED' : 'REVIEWED';
     await client.query(
       `UPDATE bank_reconciliations
-          SET status = $3, reviewed_by = $4, reviewed_at = now(), review_note = $5,
-              evidence_reference = $6, snapshot_json = $7::jsonb, difference_poisha = $8,
+          SET status = $3,
+              reviewed_by = $4,
+              reviewed_at = now(),
+              review_note = $5,
+              evidence_reference = $6,
+              assurance_level = $7,
+              closing_balance_source = $8,
+              snapshot_json = $9::jsonb,
+              difference_poisha = $10,
               locked_at = CASE WHEN $3 = 'LOCKED' THEN now() ELSE locked_at END
         WHERE company_id = $1 AND id = $2`,
       [
@@ -636,6 +859,8 @@ export async function reviewReconciliation(
         input.actorUserId,
         note,
         evidenceReference,
+        proof.assuranceLevel,
+        proof.statement.closingBalanceSource,
         JSON.stringify(proof),
         proof.differencePoisha,
       ],
@@ -648,10 +873,13 @@ export async function reviewReconciliation(
       action: 'bank_reconciliation.reviewed',
       entityType: 'bank_reconciliation',
       entityId: row.id,
-      before: { status: row.status, preparedBy: row.prepared_by },
+      before: { status: row.status, preparedBy: row.prepared_by, assuranceLevel: row.assurance_level },
       after: {
         status: finalStatus,
         reviewedBy: input.actorUserId,
+        assuranceLevel: proof.assuranceLevel,
+        closingBalanceSource: proof.statement.closingBalanceSource,
+        satisfiesCloseBalanceGate: proof.satisfiesCloseBalanceGate,
         differencePoisha: proof.differencePoisha,
         periodStatus: period.status,
         note,
@@ -694,7 +922,14 @@ export async function listReconciliations(
   const result: BankReconciliationDto[] = [];
   for (const row of rows.rows) {
     const period = periodById.get(row.period_id) ?? (await loadPeriodById(database, companyId, row.period_id));
-    const proof = await computeReconciliationProof(database, bank, period);
+    const explicitClosingBalancePoisha =
+      row.confirmed_closing_balance_poisha !== null && row.confirmed_closing_balance_poisha !== undefined
+        ? BigInt(row.confirmed_closing_balance_poisha)
+        : null;
+    const proof = await computeReconciliationProof(database, bank, period, {
+      explicitClosingBalancePoisha,
+      statementEvidenceReference: row.statement_evidence_reference,
+    });
     result.push(mapReconciliation(row, proof));
   }
   return result;
@@ -724,7 +959,14 @@ export async function exportReconciliationReport(
   if (!row) throw new AppError(404, 'BANK_RECONCILIATION_NOT_FOUND', 'Reconciliation not found.');
   const bank = await loadBankAccount(database, input.companyId, row.bank_account_id);
   const period = await loadPeriodById(database, input.companyId, row.period_id);
-  const proof = await computeReconciliationProof(database, bank, period);
+  const explicitClosingBalancePoisha =
+    row.confirmed_closing_balance_poisha !== null && row.confirmed_closing_balance_poisha !== undefined
+      ? BigInt(row.confirmed_closing_balance_poisha)
+      : null;
+  const proof = await computeReconciliationProof(database, bank, period, {
+    explicitClosingBalancePoisha,
+    statementEvidenceReference: row.statement_evidence_reference,
+  });
   const lines = await database.query<ReconciliationReportRow>(
     `SELECT l.value_date, l.reference, l.description,
             l.debit_poisha::text AS debit_poisha, l.credit_poisha::text AS credit_poisha,
@@ -767,6 +1009,10 @@ export async function exportReconciliationReport(
     `Period,${escapeCsvCell(period.code)} (${proof.periodStart} to ${proof.periodEnd})`,
     `Period status,${period.status}`,
     `Reconciliation status,${row.status}`,
+    `Assurance level,${proof.assuranceLevel}`,
+    `Closing balance source,${proof.statement.closingBalanceSource}`,
+    `Statement evidence reference,${escapeCsvCell(proof.statement.evidenceReference ?? '')}`,
+    `Satisfies close balance gate,${proof.satisfiesCloseBalanceGate ? 'YES' : 'NO'}`,
     `Prepared by,${escapeCsvCell(row.prepared_by_name ?? '')}`,
     `Prepared at,${row.prepared_at?.toISOString() ?? ''}`,
     `Reviewed by,${escapeCsvCell(row.reviewed_by_name ?? '')}`,
@@ -774,6 +1020,7 @@ export async function exportReconciliationReport(
     `Review note,${escapeCsvCell(row.review_note ?? '')}`,
     `Statement closing balance,${proof.statement.closingBalanceBdt ?? 'not supplied'}`,
     `GL closing balance,${proof.gl.closingBalanceBdt}`,
+    `Documented timing difference,${proof.timingDifferenceBdt}`,
     `Difference,${proof.differenceBdt}`,
     `Difference basis,${proof.differenceBasis}`,
     `Blockers,${escapeCsvCell(proof.blockers.map((blocker) => blocker.code).join(' | '))}`,

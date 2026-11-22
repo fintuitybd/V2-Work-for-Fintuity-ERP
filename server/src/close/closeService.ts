@@ -345,65 +345,90 @@ export async function buildCloseChecks(
     const detailsBn: string[] = [];
     for (const account of bankAccounts) {
       const reconciliation = await getCurrentReconciliation(database, companyId, account.id, period.id);
-      if (reconciliation.proof.statement.lineCount === 0) {
-        // No statement imported: only N/A when the bank GL account also had no movement in the period.
-        const movement = await database.query<{ debit_sum: string; credit_sum: string; line_count: string }>(
-          `SELECT COALESCE(SUM(jl.debit_poisha), 0)::text AS debit_sum,
-                  COALESCE(SUM(jl.credit_poisha), 0)::text AS credit_sum,
-                  count(*)::text AS line_count
-             FROM journal_lines jl
-             JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
-            WHERE jl.company_id = $1
-              AND jl.account_id = $2
-              AND j.status IN ('POSTED', 'REVERSED')
-              AND j.posting_date BETWEEN $3::date AND $4::date`,
-          [companyId, account.glAccountId, formatDatabaseDate(period.start_date), end],
-        );
-        const movementDebit = BigInt(movement.rows[0]?.debit_sum ?? '0');
-        const movementCredit = BigInt(movement.rows[0]?.credit_sum ?? '0');
-        if (movementDebit === 0n && movementCredit === 0n) {
-          evidence.push({ bankAccount: account.name, status: 'NOT_APPLICABLE', reason: 'No imported statement lines' });
+      const glClosing = BigInt(reconciliation.proof.gl.closingBalancePoisha);
+      if (reconciliation.proof.statement.lineCount === 0 && reconciliation.id === null) {
+        // No statement imported and no prepared/confirmed zero-activity reconciliation:
+        // only N/A when the bank GL account had zero movement in the period AND zero carried closing balance.
+        const glDebit = BigInt(reconciliation.proof.gl.debitPoisha);
+        const glCredit = BigInt(reconciliation.proof.gl.creditPoisha);
+        if (glDebit === 0n && glCredit === 0n && glClosing === 0n) {
+          evidence.push({
+            bankAccount: account.name,
+            status: 'NOT_APPLICABLE',
+            reason: 'No activity and zero GL balance',
+          });
           continue;
         }
         applicable = true;
         passed = false;
-        const netMovement = movementDebit - movementCredit;
-        const grossMovement = movementDebit + movementCredit;
-        differences.push(grossMovement.toString());
+        const grossMovement = glDebit + glCredit;
+        const unexplainedMagnitude = grossMovement > 0n ? grossMovement : glClosing < 0n ? -glClosing : glClosing;
+        differences.push(unexplainedMagnitude.toString());
+        const blockerCode = grossMovement > 0n ? 'STATEMENT_NOT_IMPORTED' : 'UNPROVED_CARRIED_BALANCE';
         evidence.push({
           bankAccount: account.name,
-          status: 'STATEMENT_NOT_IMPORTED',
-          glDebitPoisha: movementDebit.toString(),
-          glCreditPoisha: movementCredit.toString(),
-          glNetMovementPoisha: netMovement.toString(),
-          glLineCount: Number(movement.rows[0]?.line_count ?? 0),
-          blockers: ['STATEMENT_NOT_IMPORTED'],
+          status: blockerCode,
+          glDebitPoisha: glDebit.toString(),
+          glCreditPoisha: glCredit.toString(),
+          glClosingBalancePoisha: glClosing.toString(),
+          glNetMovementPoisha: reconciliation.proof.gl.movementPoisha,
+          assuranceLevel: reconciliation.proof.assuranceLevel,
+          closingBalanceSource: reconciliation.proof.statement.closingBalanceSource,
+          satisfiesCloseBalanceGate: false,
+          blockers: [blockerCode],
         });
-        detailsEn.push(
-          `${account.name}: no bank/MFS statement imported, but the GL account moved by ${formatPoishaAsBdt(movementDebit)} BDT debit / ${formatPoishaAsBdt(movementCredit)} BDT credit in the period. Import and reconcile the statement.`,
-        );
-        detailsBn.push(
-          `${account.name}: কোনো ব্যাংক/এমএফএস বিবরণী আমদানি করা হয়নি, কিন্তু এই সময়কালে খতিয়ান হিসাবে ${formatPoishaAsBdt(movementDebit)} টাকা ডেবিট / ${formatPoishaAsBdt(movementCredit)} টাকা ক্রেডিট লেনদেন হয়েছে। বিবরণী আমদানি করে মিলকরণ করুন।`,
-        );
+        if (grossMovement > 0n) {
+          detailsEn.push(
+            `${account.name}: no bank/MFS statement imported, but the GL account moved by ${formatPoishaAsBdt(glDebit)} BDT debit / ${formatPoishaAsBdt(glCredit)} BDT credit in the period. Import and reconcile the statement.`,
+          );
+          detailsBn.push(
+            `${account.name}: কোনো ব্যাংক/এমএফএস বিবরণী আমদানি করা হয়নি, কিন্তু এই সময়কালে খতিয়ান হিসাবে ${formatPoishaAsBdt(glDebit)} টাকা ডেবিট / ${formatPoishaAsBdt(glCredit)} টাকা ক্রেডিট লেনদেন হয়েছে। বিবরণী আমদানি করে মিলকরণ করুন।`,
+          );
+        } else {
+          detailsEn.push(
+            `${account.name}: GL carries an unproved closing balance of ${formatPoishaAsBdt(glClosing)} BDT with no statement or evidenced closing confirmation.`,
+          );
+          detailsBn.push(
+            `${account.name}: কোনো বিবরণী বা প্রমাণিত সমাপনী জের নিশ্চিতকরণ ছাড়াই জিএল হিসাবে ${formatPoishaAsBdt(glClosing)} টাকা সমাপনী জের রয়েছে।`,
+          );
+        }
         continue;
       }
       applicable = true;
       const reviewed = reconciliation.status === 'REVIEWED' || reconciliation.status === 'LOCKED';
+      const provedClosing =
+        reconciliation.proof.assuranceLevel === 'CLOSING_BALANCE_PROVED' &&
+        reconciliation.proof.satisfiesCloseBalanceGate === true;
       const clean = reconciliation.proof.blockers.length === 0 && BigInt(reconciliation.differencePoisha) === 0n;
-      if (!reviewed || !clean) passed = false;
-      differences.push(reconciliation.differencePoisha);
+      if (!reviewed || !provedClosing || !clean) passed = false;
+      const blockerCodes = reconciliation.proof.blockers.map((blocker) => blocker.code);
+      if (reviewed && clean && !provedClosing) {
+        blockerCodes.push('MOVEMENT_ONLY_INSUFFICIENT_FOR_CLOSE');
+      }
+      const gapForEvidence =
+        BigInt(reconciliation.differencePoisha) !== 0n
+          ? reconciliation.differencePoisha
+          : !provedClosing || !reviewed || !clean
+            ? glClosing.toString()
+            : '0';
+      differences.push(gapForEvidence);
       evidence.push({
         bankAccount: account.name,
         reconciliationId: reconciliation.id,
         status: reconciliation.status,
+        assuranceLevel: reconciliation.proof.assuranceLevel,
+        closingBalanceSource: reconciliation.proof.statement.closingBalanceSource,
+        satisfiesCloseBalanceGate: reconciliation.proof.satisfiesCloseBalanceGate,
+        differenceBasis: reconciliation.proof.differenceBasis,
         differencePoisha: reconciliation.differencePoisha,
-        blockers: reconciliation.proof.blockers.map((blocker) => blocker.code),
+        glClosingBalancePoisha: glClosing.toString(),
+        blockers: blockerCodes,
       });
       detailsEn.push(
-        `${account.name}: ${reconciliation.status}, difference ${reconciliation.differencePoisha} poisha, ${reconciliation.proof.statement.lineCount} statement line(s).`,
+        `${account.name}: ${reconciliation.status} (${reconciliation.proof.assuranceLevel}), difference ${reconciliation.differencePoisha} poisha, ${reconciliation.proof.statement.usableLineCount}/${reconciliation.proof.statement.lineCount} usable statement line(s).`,
       );
       detailsBn.push(
-        `${account.name}: ${reconciliation.status}, পার্থক্য ${reconciliation.differencePoisha} পয়সা, ${reconciliation.proof.statement.lineCount}টি বিবরণী লাইন।`,
+        `${account.name}: ${reconciliation.status} (${reconciliation.proof.assuranceLevel}), পার্থক্য ${reconciliation.differencePoisha} পয়সা, ${reconciliation.proof.statement.usableLineCount}/${reconciliation.proof.statement.lineCount}টি কার্যকর বিবরণী লাইন।`,
       );
     }
     if (!applicable) {

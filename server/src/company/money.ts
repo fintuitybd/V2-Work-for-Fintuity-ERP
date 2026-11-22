@@ -19,6 +19,22 @@ export function parseBdtToPoisha(value: unknown): bigint | null {
   return BigInt(whole) * POISHA_PER_TAKA + BigInt(fraction);
 }
 
+/**
+ * Signed BDT string parser (supports optional leading minus sign for overdrawn bank statements)
+ * that returns exact integer poisha using BigInt arithmetic and normalizes -0.00 to 0n.
+ */
+export function parseSignedBdtToPoisha(value: unknown): bigint | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text) return null;
+  const negative = text.startsWith('-');
+  const unsigned = negative ? text.slice(1).trimStart() : text;
+  const parsed = parseBdtToPoisha(unsigned);
+  if (parsed === null) return null;
+  if (parsed === 0n) return 0n;
+  return negative ? -parsed : parsed;
+}
+
 export function formatPoishaAsBdt(value: bigint | string): string {
   const poisha = typeof value === 'bigint' ? value : BigInt(value);
   const negative = poisha < 0n;

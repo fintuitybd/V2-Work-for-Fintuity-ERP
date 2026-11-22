@@ -243,6 +243,9 @@ const reconciliationQuery = z.object({ periodId: z.string().uuid() });
 const prepareReconciliationSchema = z.object({
   bankAccountId: z.string().uuid(),
   periodId: z.string().uuid(),
+  statementClosingBalance: z.string().trim().max(40).optional().nullable(),
+  statementEvidenceReference: z.string().trim().max(500).optional().nullable(),
+  clearConfirmedClosingBalance: z.boolean().optional(),
 });
 const reviewReconciliationSchema = z.object({
   note: z.string().trim().max(500).optional().nullable(),
@@ -871,6 +874,15 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
         companyId,
         bankAccountId: body.bankAccountId,
         periodId: body.periodId,
+        ...(body.statementClosingBalance !== undefined
+          ? { statementClosingBalance: body.statementClosingBalance }
+          : {}),
+        ...(body.statementEvidenceReference !== undefined
+          ? { statementEvidenceReference: body.statementEvidenceReference }
+          : {}),
+        ...(body.clearConfirmedClosingBalance !== undefined
+          ? { clearConfirmedClosingBalance: body.clearConfirmedClosingBalance }
+          : {}),
       });
       reply.code(reconciliation.id ? 200 : 201);
       return { reconciliation };
