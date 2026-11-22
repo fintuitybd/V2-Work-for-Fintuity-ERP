@@ -1552,5 +1552,138 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
       ['2026-09-05', 'RECEIPT'],
       ['2026-09-06', 'RECEIPT_REVERSAL'],
     ]);
+
+    // Pre-invoice allocation date guards in both postSalesReceipt and allocateSalesReceipt
+    const preInvoiceDirect = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+      {
+        receiptDate: '2026-08-09',
+        partyId: flowPartyId,
+        branchId: fixture.branchId,
+        bankAccountId: fixture.bankAccountId,
+        amount: '500.00',
+        reference: 'REC-PREINV',
+        narrationEn: 'Attempt allocation before invoice date',
+        allocations: [{ documentId: inv2.id, amount: '500.00' }],
+      },
+      { 'idempotency-key': randomUUID() },
+    );
+    expect(preInvoiceDirect.statusCode, preInvoiceDirect.body).toBe(400);
+    expect(preInvoiceDirect.json().code).toBe('SALES_ALLOCATION_DATE_BEFORE_INVOICE');
+
+    const unappliedAugRes = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+      {
+        receiptDate: '2026-08-09',
+        partyId: flowPartyId,
+        branchId: fixture.branchId,
+        bankAccountId: fixture.bankAccountId,
+        amount: '500.00',
+        reference: 'REC-0809-UNAPPLIED',
+        narrationEn: 'Pre-invoice unapplied customer deposit',
+        allocations: [],
+      },
+      { 'idempotency-key': randomUUID() },
+    );
+    expect(unappliedAugRes.statusCode, unappliedAugRes.body).toBe(201);
+    const unappliedAugId = unappliedAugRes.json().receipt.id as string;
+
+    const allocBeforeInvoice = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts/${unappliedAugId}/allocations`,
+      {
+        allocationDate: '2026-08-11',
+        allocations: [{ documentId: inv2.id, amount: '500.00' }],
+      },
+    );
+    expect(allocBeforeInvoice.statusCode, allocBeforeInvoice.body).toBe(400);
+    expect(allocBeforeInvoice.json().code).toBe('SALES_ALLOCATION_DATE_BEFORE_INVOICE');
+
+    const allocAfterInvoice = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts/${unappliedAugId}/allocations`,
+      {
+        allocationDate: '2026-09-12',
+        allocations: [{ documentId: inv2.id, amount: '500.00' }],
+      },
+    );
+    expect(allocAfterInvoice.statusCode, allocAfterInvoice.body).toBe(200);
+
+    // Remaining open balance on inv2 is 3500.00 (350000 poisha); settle via cash + writeOff then reverse in Oct
+    const writeOffReceiptRes = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+      {
+        receiptDate: '2026-09-20',
+        partyId: flowPartyId,
+        branchId: fixture.branchId,
+        bankAccountId: fixture.bankAccountId,
+        amount: '2500.00',
+        writeOffAccountId: fixture.accounts.writeOff!.id,
+        reference: 'REC-0920-WO',
+        narrationEn: 'Settlement receipt with discount write-off',
+        allocations: [{ documentId: inv2.id, amount: '2500.00', writeOff: '1000.00' }],
+      },
+      { 'idempotency-key': randomUUID() },
+    );
+    expect(writeOffReceiptRes.statusCode, writeOffReceiptRes.body).toBe(201);
+    const writeOffReceiptId = writeOffReceiptRes.json().receipt.id as string;
+
+    const reverseWriteOffRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts/${writeOffReceiptId}/reverse`,
+      {
+        date: '2026-10-05',
+        reason: 'Write-off settlement reversed in October',
+      },
+    );
+    expect(reverseWriteOffRes.statusCode, reverseWriteOffRes.body).toBe(200);
+
+    const sepAgeingWithWo = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/ar-ageing?partyId=${flowPartyId}&asOf=2026-09-30`,
+    );
+    expect(sepAgeingWithWo.statusCode, sepAgeingWithWo.body).toBe(200);
+    expect(sepAgeingWithWo.json().ageing.totals.NET).toBe('0');
+    expect(sepAgeingWithWo.json().ageing.proof.agrees).toBe(true);
+    expect(sepAgeingWithWo.json().ageing.proof.differencePoisha).toBe('0');
+
+    const octAgeingAfterWoRev = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/ar-ageing?partyId=${flowPartyId}&asOf=2026-10-31`,
+    );
+    expect(octAgeingAfterWoRev.statusCode, octAgeingAfterWoRev.body).toBe(200);
+    expect(octAgeingAfterWoRev.json().ageing.totals.NET).toBe('350000');
+    expect(octAgeingAfterWoRev.json().ageing.proof.agrees).toBe(true);
+    expect(octAgeingAfterWoRev.json().ageing.proof.differencePoisha).toBe('0');
+
+    const octStatement = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/customer-statement?partyId=${flowPartyId}&from=2026-10-01&to=2026-10-31`,
+    );
+    expect(octStatement.statusCode, octStatement.body).toBe(200);
+    expect(octStatement.json().statement.openingPoisha).toBe('0');
+    expect(octStatement.json().statement.closingPoisha).toBe('350000');
+    expect(octStatement.json().statement.lines.map((l: { date: string; kind: string }) => [l.date, l.kind])).toEqual([
+      ['2026-10-05', 'RECEIPT_REVERSAL'],
+      ['2026-10-05', 'WRITE_OFF_REVERSAL'],
+    ]);
   });
 });

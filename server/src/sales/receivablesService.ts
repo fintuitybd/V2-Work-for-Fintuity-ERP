@@ -724,7 +724,20 @@ export async function postSalesReceipt(
       seenDocumentIds.add(entry.documentId);
     }
     const documentIds = [...seenDocumentIds];
-    await lockInvoices(client, input.companyId, party.id, documentIds);
+    const lockedInvoices = await lockInvoices(client, input.companyId, party.id, documentIds);
+    for (const allocation of allocationInputs) {
+      const inv = lockedInvoices.get(allocation.documentId);
+      if (inv) {
+        const invDocIso = formatDatabaseDate(inv.doc_date);
+        if (receiptDate < invDocIso) {
+          throw new AppError(
+            400,
+            'SALES_ALLOCATION_DATE_BEFORE_INVOICE',
+            `Receipt date (${receiptDate}) cannot precede invoice date (${invDocIso}) when allocating on receipt. Post an unapplied receipt and allocate on or after ${invDocIso}.`,
+          );
+        }
+      }
+    }
     const openAmounts = await loadOpenAmounts(client, input.companyId, documentIds);
     const cashAllocated = allocationInputs.reduce((sum, entry) => sum + entry.amount, 0n);
     const writeOff = allocationInputs.reduce((sum, entry) => sum + entry.writeOff, 0n);
@@ -1132,6 +1145,20 @@ export async function reverseSalesReceipt(
     if (!receipt) throw new AppError(404, 'SALES_RECEIPT_NOT_FOUND', 'Customer receipt not found.');
     if (receipt.status === 'REVERSED') {
       throw new AppError(409, 'SALES_RECEIPT_ALREADY_REVERSED', 'This receipt has already been reversed.');
+    }
+    const mfsManaged = await client.query<{ id: string; provider: string; external_trx_id: string }>(
+      `SELECT id, provider, external_trx_id
+         FROM mfs_webhook_events
+        WHERE company_id = $1 AND sales_receipt_id = $2
+        LIMIT 1`,
+      [input.companyId, input.receiptId],
+    );
+    if (mfsManaged.rows[0]) {
+      throw new AppError(
+        409,
+        'SALES_RECEIPT_MFS_MANAGED',
+        `Receipt ${input.receiptId} was created from ${mfsManaged.rows[0].provider} webhook ${mfsManaged.rows[0].external_trx_id} and cannot be reversed directly through sales receipts.`,
+      );
     }
     if (!receipt.journal_id) {
       throw new AppError(

@@ -885,12 +885,14 @@ async function processMfsWebhookWithinTransaction(
   const existing = await client.query<MfsWebhookEventRow>(
     `SELECT e.*,
             sd.document_no AS invoice_number,
-            COALESCE(p.name_en, pp.name_en) AS customer_name,
+            COALESCE(p.name_en, srp.name_en, pp.name_en) AS customer_name,
             pp.name_en AS pending_party_name,
             psd.document_no AS pending_invoice_number
        FROM mfs_webhook_events e
        LEFT JOIN sales_documents sd ON sd.company_id = e.company_id AND sd.id = e.invoice_id
        LEFT JOIN parties p ON p.company_id = sd.company_id AND p.id = sd.party_id
+       LEFT JOIN sales_receipts sr ON sr.company_id = e.company_id AND sr.id = e.sales_receipt_id
+       LEFT JOIN parties srp ON srp.company_id = sr.company_id AND srp.id = sr.party_id
        LEFT JOIN parties pp ON pp.company_id = e.company_id AND pp.id = e.pending_party_id
        LEFT JOIN sales_documents psd ON psd.company_id = e.company_id AND psd.id = e.pending_invoice_id
       WHERE e.company_id = $1 AND e.provider = $2 AND e.external_trx_id = $3
@@ -928,6 +930,7 @@ async function processMfsWebhookWithinTransaction(
       company_id: string;
       branch_id: string | null;
       doc_type: string;
+      doc_date: Date;
       party_id: string | null;
       party_code: string | null;
       party_name: string | null;
@@ -938,7 +941,7 @@ async function processMfsWebhookWithinTransaction(
       created_by: string;
       posted_by: string | null;
     }>(
-      `SELECT sd.id, sd.company_id, sd.branch_id, sd.doc_type, sd.party_id, sd.status, sd.gross_poisha::text,
+      `SELECT sd.id, sd.company_id, sd.branch_id, sd.doc_type, sd.doc_date, sd.party_id, sd.status, sd.gross_poisha::text,
                 sd.document_no, sd.created_by, sd.posted_by,
                 p.code AS party_code, p.name_en AS party_name, p.status AS party_status
            FROM sales_documents sd
@@ -974,6 +977,14 @@ async function processMfsWebhookWithinTransaction(
         409,
         'SALES_DOCUMENT_NOT_POSTED',
         `Only posted invoices can be settled. Current status is ${foundInvoice.status}.`,
+      );
+    }
+    const invDocIso = formatDatabaseDate(foundInvoice.doc_date);
+    if (valueDate < invDocIso) {
+      throw new AppError(
+        400,
+        'SALES_ALLOCATION_DATE_BEFORE_INVOICE',
+        `MFS settlement value date (${valueDate}) cannot precede invoice date (${invDocIso}).`,
       );
     }
 

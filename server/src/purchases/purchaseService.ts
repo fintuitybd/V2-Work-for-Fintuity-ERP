@@ -3968,6 +3968,9 @@ export async function createPurchaseOrder(
       if (line.itemId) {
         item = await loadItemForPurchase(client, input.companyId, line.itemId);
       }
+      if (typeof line.unit === 'string' && line.unit.trim() === '') {
+        throw new AppError(400, 'INVALID_LINE_UNIT', `PO line ${idx + 1}: unit cannot be blank.`);
+      }
       const requestedUnit = optionalText(line.unit, 20, `PO line ${idx + 1} unit`);
       if (item && requestedUnit && normalizeMatchUnit(requestedUnit) !== normalizeMatchUnit(item.unit)) {
         throw new AppError(
@@ -4263,6 +4266,9 @@ export async function createGoodsReceivedNote(
 
     for (const [idx, line] of input.grn.lines.entries()) {
       const item = await loadItemForPurchase(client, input.companyId, line.itemId);
+      if (typeof line.unit === 'string' && line.unit.trim() === '') {
+        throw new AppError(400, 'INVALID_LINE_UNIT', `GRN line ${idx + 1}: unit cannot be blank.`);
+      }
       const requestedUnit = optionalText(line.unit, 20, `GRN line ${idx + 1} unit`);
       if (requestedUnit && normalizeMatchUnit(requestedUnit) !== normalizeMatchUnit(item.unit)) {
         throw new AppError(
@@ -4317,10 +4323,14 @@ export async function createGoodsReceivedNote(
         }
         effectivePoLineId = matchedPoLine.id;
       } else if (input.grn.poId) {
-        const autoMatched = findStrictMatchingLine(
-          { itemId: line.itemId, descriptionEn: item.name_en, unit: grnUnit },
-          poLines,
-        );
+        const openPoLines = poLines.filter((pl) => {
+          const orderedQty = parseStoredQuantity(pl.quantity);
+          const currentReceived = pendingReceivedByPoLine.get(pl.id) ?? parseStoredQuantity(pl.received_quantity);
+          return orderedQty > currentReceived;
+        });
+        const autoMatched =
+          findStrictMatchingLine({ itemId: line.itemId, descriptionEn: item.name_en, unit: grnUnit }, openPoLines) ??
+          findStrictMatchingLine({ itemId: line.itemId, descriptionEn: item.name_en, unit: grnUnit }, poLines);
         if (!autoMatched) {
           const itemMatchOnly = poLines.find((pl) =>
             itemIdentityMatches({ itemId: line.itemId, descriptionEn: item.name_en }, pl),
