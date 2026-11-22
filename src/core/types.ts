@@ -1046,7 +1046,7 @@ export interface ToastMessage {
 // RBAC & onboarding contracts (WORKFLOW_BLUEPRINT.md §3)
 // ---------------------------------------------------------------------------------------------
 
-export type UserRole = 'OWNER' | 'ADMIN' | 'CONTROLLER' | 'ACCOUNTANT' | 'OPERATOR' | 'AUDITOR';
+export type UserRole = 'OWNER' | 'ADMIN' | 'CONTROLLER' | 'ACCOUNTANT' | 'PAYROLL_OPERATOR' | 'OPERATOR' | 'AUDITOR';
 
 export type PermissionAction =
   | 'MANAGE_COMPANY_SETTINGS'
@@ -1063,7 +1063,10 @@ export type PermissionAction =
   | 'VIEW_REPORTS'
   | 'VIEW_LIMITED_REPORTS'
   | 'EXPORT_DATA'
-  | 'OVERRIDE_NEGATIVE_STOCK';
+  | 'OVERRIDE_NEGATIVE_STOCK'
+  | 'VIEW_PAYROLL_PII'
+  | 'MANAGE_PAYROLL'
+  | 'EXPORT_PAYROLL_BANK_FILES';
 
 export interface UserAccount {
   id: string;

@@ -42,6 +42,15 @@ describe('role-aware navigation', () => {
     expect(keys).not.toContain('SETUP');
   });
 
+  it('scopes a payroll operator strictly to home, payroll and account', () => {
+    const keys = visibleNavigationSections(accessFor('PAYROLL_OPERATOR' as Role)).map((section) => section.key);
+    expect(keys).toEqual(['HOME', 'PAYROLL', 'ACCOUNT']);
+    expect(keys).not.toContain('REPORTS');
+    expect(keys).not.toContain('LEDGER');
+    expect(keys).not.toContain('AUDIT');
+    expect(keys).not.toContain('TEAM');
+  });
+
   it('gives an auditor read-only evidence screens but no configuration', () => {
     const keys = visibleNavigationSections(accessFor('AUDITOR')).map((section) => section.key);
     expect(keys).toContain('REPORTS');

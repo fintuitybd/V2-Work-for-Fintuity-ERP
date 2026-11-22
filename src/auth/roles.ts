@@ -5,6 +5,7 @@ export const SERVER_ROLES: readonly ServerRole[] = [
   'ADMIN',
   'CONTROLLER',
   'ACCOUNTANT',
+  'PAYROLL_OPERATOR',
   'OPERATOR',
   'AUDITOR',
 ];
@@ -37,6 +38,12 @@ export const ROLE_LABELS: Record<
     note_en: 'Posts to the GL, maintains masters and submits periods for close.',
     note_bn: 'জিএল-এ পোস্ট করেন, মাস্টার রক্ষণাবেক্ষণ ও সময়কাল সমাপনীর জন্য জমা দেন।',
   },
+  PAYROLL_OPERATOR: {
+    label_en: 'Payroll Operator',
+    label_bn: 'পে-রোল অপারেটর',
+    note_en: 'Manages employee payroll, views statutory PII and exports BEFTN/MFS payout files — cannot post to GL.',
+    note_bn: 'কর্মী পে-রোল পরিচালনা, সংবেদনশীল তথ্য দেখা ও বিইএফটিএন/এমএফএস ফাইল রপ্তানি করেন — জিএল-এ পোস্ট করতে পারেন না।',
+  },
   OPERATOR: {
     label_en: 'Operator',
     label_bn: 'অপারেটর',
@@ -56,6 +63,7 @@ export const ROLE_TONE: Record<ServerRole, string> = {
   ADMIN: 'bg-ql-brand-soft text-ql-brand',
   CONTROLLER: 'bg-ql-info-soft text-ql-info',
   ACCOUNTANT: 'bg-ql-accent-soft text-ql-accent',
+  PAYROLL_OPERATOR: 'bg-ql-info-soft text-ql-info',
   OPERATOR: 'bg-ql-warning-soft text-ql-warning',
   AUDITOR: 'bg-ql-danger-soft text-ql-danger',
 };
@@ -77,6 +85,9 @@ export const PERMISSION_LABELS: Record<ServerPermission, { en: string; bn: strin
   VIEW_LIMITED_REPORTS: { en: 'View limited reports', bn: 'সীমিত রিপোর্ট দেখুন' },
   EXPORT_DATA: { en: 'Export data', bn: 'ডেটা রপ্তানি' },
   OVERRIDE_NEGATIVE_STOCK: { en: 'Override negative stock', bn: 'নেতিবাচক স্টক ওভাররাইড' },
+  VIEW_PAYROLL_PII: { en: 'View payroll PII & salary', bn: 'পে-রোল ব্যক্তিগত ও বেতন তথ্য দেখুন' },
+  MANAGE_PAYROLL: { en: 'Manage payroll & runs', bn: 'পে-রোল ও রান পরিচালনা' },
+  EXPORT_PAYROLL_BANK_FILES: { en: 'Export BEFTN / MFS files', bn: 'বিইএফটিএন / এমএফএস ফাইল রপ্তানি' },
 };
 
 export function isServerRole(value: unknown): value is ServerRole {

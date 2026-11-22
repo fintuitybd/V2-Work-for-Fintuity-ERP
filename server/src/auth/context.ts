@@ -89,6 +89,13 @@ export function validateAuthRouteOptions(route: RouteWithAuthConfig): void {
     if (config.permission !== undefined && !isPermission(config.permission)) {
       throw new Error(`Route ${route.method} ${route.url} declares an unknown permission.`);
     }
+    if (config.anyPermissions !== undefined) {
+      for (const perm of config.anyPermissions) {
+        if (!isPermission(perm)) {
+          throw new Error(`Route ${route.method} ${route.url} declares an unknown permission.`);
+        }
+      }
+    }
   }
 }
 
@@ -163,6 +170,14 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
         await auditDenied(database, request, auth, `permission:${routeConfig.permission}`);
         throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
       }
+      if (
+        routeConfig.anyPermissions &&
+        routeConfig.anyPermissions.length > 0 &&
+        !routeConfig.anyPermissions.some((permission) => auth.permissions.includes(permission))
+      ) {
+        await auditDenied(database, request, auth, `permission:${routeConfig.anyPermissions.join('|')}`);
+        throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
+      }
       return;
     }
 
@@ -177,6 +192,14 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
     auth.permissions = company.permissions;
     if (routeConfig.permission && !company.permissions.includes(routeConfig.permission)) {
       await auditDenied(database, request, auth, `permission:${routeConfig.permission}`);
+      throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
+    }
+    if (
+      routeConfig.anyPermissions &&
+      routeConfig.anyPermissions.length > 0 &&
+      !routeConfig.anyPermissions.some((permission) => company.permissions.includes(permission))
+    ) {
+      await auditDenied(database, request, auth, `permission:${routeConfig.anyPermissions.join('|')}`);
       throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
     }
   };

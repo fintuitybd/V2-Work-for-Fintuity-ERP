@@ -63,10 +63,9 @@ const AUDIT_SELECT = `
 `;
 
 /**
- * Company audit view includes company-scoped events and organisation-level identity events for
- * users who have active access to this company. It never returns another company's events.
+ * Pre-Card-02 dynamic company scope retained only for shadow comparison against frozen audit scopes.
  */
-const COMPANY_SCOPE = `
+export const LEGACY_COMPANY_SCOPE = `
   (
     ae.company_id = $1
     OR (
@@ -88,6 +87,26 @@ const COMPANY_SCOPE = `
     )
   )
 `;
+
+/**
+ * Immutable client scope: events appear under company $1 iff they directly belong to company $1
+ * or were frozen with a matching COMPANY entry in audit_event_scopes at write time.
+ * Ambiguous legacy rows with company_id IS NULL remain excluded from client queries/exports.
+ */
+export const COMPANY_SCOPE = `
+  (
+    ae.company_id = $1
+    OR EXISTS (
+      SELECT 1
+        FROM audit_event_scopes aes
+       WHERE aes.audit_event_id = ae.id
+         AND aes.scope_kind = 'COMPANY'
+         AND aes.company_id = $1
+    )
+  )
+`;
+
+const ORGANISATION_SCOPE = `(ae.organisation_id = $1 AND ae.company_id IS NULL)`;
 
 function escapeIlikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -127,7 +146,19 @@ function buildFilter(input: AuditQueryInput): { where: string[]; values: unknown
   return { where, values };
 }
 
-function mapRow(row: AuditRow): AuditEventDto {
+function sanitizeCompanyPayload(
+  payload: Record<string, unknown> | null,
+  companyId: string | null,
+): Record<string, unknown> | null {
+  if (!payload || !companyId) return payload;
+  if (!Array.isArray(payload.companyIds)) return payload;
+  return {
+    ...payload,
+    companyIds: payload.companyIds.filter((value) => value === companyId),
+  };
+}
+
+function mapRow(row: AuditRow, scopedCompanyId: string | null): AuditEventDto {
   return {
     id: row.id,
     action: row.action,
@@ -141,22 +172,24 @@ function mapRow(row: AuditRow): AuditEventDto {
     ip: row.ip,
     userAgent: row.user_agent,
     requestId: row.request_id,
-    before: row.before_json,
-    after: row.after_json,
+    before: sanitizeCompanyPayload(row.before_json, scopedCompanyId),
+    after: sanitizeCompanyPayload(row.after_json, scopedCompanyId),
     createdAt: row.created_at.toISOString(),
   };
 }
 
-export async function listAuditEvents(
+async function listScopedAuditEvents(
   database: Queryable,
-  companyId: string,
+  scopePredicate: string,
+  scopeId: string,
+  scopedCompanyId: string | null,
   input: AuditQueryInput,
 ): Promise<{ entries: AuditEventDto[]; total: number; limit: number; offset: number }> {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
   const offset = Math.max(input.offset ?? 0, 0);
   const filter = buildFilter(input);
-  const scopeValues = [companyId, ...filter.values];
-  const where = [COMPANY_SCOPE, ...filter.where];
+  const scopeValues = [scopeId, ...filter.values];
+  const where = [scopePredicate, ...filter.where];
   const count = await database.query<{ total: string }>(
     `SELECT count(*)::text AS total FROM audit_events ae WHERE ${where.join(' AND ')}`,
     scopeValues,
@@ -169,25 +202,37 @@ export async function listAuditEvents(
       LIMIT $${values.length - 1} OFFSET $${values.length}`,
     values,
   );
-  return { entries: rows.rows.map(mapRow), total: Number(count.rows[0]?.total ?? 0), limit, offset };
+  return {
+    entries: rows.rows.map((row) => mapRow(row, scopedCompanyId)),
+    total: Number(count.rows[0]?.total ?? 0),
+    limit,
+    offset,
+  };
 }
 
-export async function exportAuditEventsCsv(
+async function exportScopedAuditEventsCsv(
   database: Queryable,
-  companyId: string,
+  scopePredicate: string,
+  scopeId: string,
+  scopedCompanyId: string | null,
   input: AuditQueryInput,
   audit: {
     organisationId: string;
+    companyId: string | null;
     actorUserId: string;
     sessionId: string;
+    action: string;
+    entityType: string;
+    entityId: string;
     ip: string;
     userAgent: string | null;
     requestId: string;
   },
+  filenamePrefix: string,
 ): Promise<{ csv: string; filename: string; rowCount: number }> {
   const filter = buildFilter(input);
-  const scopeValues = [companyId, ...filter.values];
-  const where = [COMPANY_SCOPE, ...filter.where];
+  const scopeValues = [scopeId, ...filter.values];
+  const where = [scopePredicate, ...filter.where];
   const count = await database.query<{ total: string }>(
     `SELECT count(*)::text AS total FROM audit_events ae WHERE ${where.join(' AND ')}`,
     scopeValues,
@@ -227,6 +272,8 @@ export async function exportAuditEventsCsv(
   ];
   const lines = [header.join(',')];
   for (const row of rows.rows) {
+    const before = sanitizeCompanyPayload(row.before_json, scopedCompanyId);
+    const after = sanitizeCompanyPayload(row.after_json, scopedCompanyId);
     lines.push(
       [
         row.created_at.toISOString(),
@@ -241,8 +288,8 @@ export async function exportAuditEventsCsv(
         row.ip,
         row.user_agent,
         row.request_id,
-        row.before_json ? JSON.stringify(row.before_json) : '',
-        row.after_json ? JSON.stringify(row.after_json) : '',
+        before ? JSON.stringify(before) : '',
+        after ? JSON.stringify(after) : '',
       ]
         .map((value) => escapeCsvCell(value ?? ''))
         .join(','),
@@ -250,12 +297,12 @@ export async function exportAuditEventsCsv(
   }
   await writeAuditEvent(database, {
     organisationId: audit.organisationId,
-    companyId,
+    companyId: audit.companyId,
     actorUserId: audit.actorUserId,
     sessionId: audit.sessionId,
-    action: 'audit.exported',
-    entityType: 'audit_log',
-    entityId: companyId,
+    action: audit.action,
+    entityType: audit.entityType,
+    entityId: audit.entityId,
     after: {
       rowCount: rows.rows.length,
       filters: {
@@ -280,7 +327,83 @@ export async function exportAuditEventsCsv(
   }).format(new Date());
   return {
     csv: `\uFEFF${lines.join('\r\n')}\r\n`,
-    filename: `audit-log-${companyId}-${dhakaTodayIso}.csv`,
+    filename: `${filenamePrefix}-${dhakaTodayIso}.csv`,
     rowCount: rows.rows.length,
   };
+}
+
+export async function listAuditEvents(
+  database: Queryable,
+  companyId: string,
+  input: AuditQueryInput,
+): Promise<{ entries: AuditEventDto[]; total: number; limit: number; offset: number }> {
+  return listScopedAuditEvents(database, COMPANY_SCOPE, companyId, companyId, input);
+}
+
+export async function listOrganisationAuditEvents(
+  database: Queryable,
+  organisationId: string,
+  input: AuditQueryInput,
+): Promise<{ entries: AuditEventDto[]; total: number; limit: number; offset: number }> {
+  return listScopedAuditEvents(database, ORGANISATION_SCOPE, organisationId, null, input);
+}
+
+export async function exportAuditEventsCsv(
+  database: Queryable,
+  companyId: string,
+  input: AuditQueryInput,
+  audit: {
+    organisationId: string;
+    actorUserId: string;
+    sessionId: string;
+    ip: string;
+    userAgent: string | null;
+    requestId: string;
+  },
+): Promise<{ csv: string; filename: string; rowCount: number }> {
+  return exportScopedAuditEventsCsv(
+    database,
+    COMPANY_SCOPE,
+    companyId,
+    companyId,
+    input,
+    {
+      ...audit,
+      companyId,
+      action: 'audit.exported',
+      entityType: 'audit_log',
+      entityId: companyId,
+    },
+    `audit-log-${companyId}`,
+  );
+}
+
+export async function exportOrganisationAuditEventsCsv(
+  database: Queryable,
+  organisationId: string,
+  input: AuditQueryInput,
+  audit: {
+    actorUserId: string;
+    sessionId: string;
+    ip: string;
+    userAgent: string | null;
+    requestId: string;
+  },
+): Promise<{ csv: string; filename: string; rowCount: number }> {
+  return exportScopedAuditEventsCsv(
+    database,
+    ORGANISATION_SCOPE,
+    organisationId,
+    null,
+    input,
+    {
+      ...audit,
+      organisationId,
+      companyId: null,
+      action: 'audit.organisation_exported',
+      entityType: 'organisation',
+      entityId: organisationId,
+    },
+    `audit-log-org-${organisationId}`,
+  );
 }

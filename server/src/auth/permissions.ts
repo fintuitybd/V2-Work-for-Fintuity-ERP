@@ -7,7 +7,7 @@
  * and OWNER invitations are restricted to an existing OWNER (last-owner protection is separate).
  */
 
-export const ROLES = ['OWNER', 'ADMIN', 'CONTROLLER', 'ACCOUNTANT', 'OPERATOR', 'AUDITOR'] as const;
+export const ROLES = ['OWNER', 'ADMIN', 'CONTROLLER', 'ACCOUNTANT', 'PAYROLL_OPERATOR', 'OPERATOR', 'AUDITOR'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const PERMISSIONS = [
@@ -27,6 +27,9 @@ export const PERMISSIONS = [
   'VIEW_LIMITED_REPORTS',
   'EXPORT_DATA',
   'OVERRIDE_NEGATIVE_STOCK',
+  'VIEW_PAYROLL_PII',
+  'MANAGE_PAYROLL',
+  'EXPORT_PAYROLL_BANK_FILES',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -50,6 +53,9 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'VIEW_REPORTS',
     'EXPORT_DATA',
     'OVERRIDE_NEGATIVE_STOCK',
+    'VIEW_PAYROLL_PII',
+    'MANAGE_PAYROLL',
+    'EXPORT_PAYROLL_BANK_FILES',
   ],
   ACCOUNTANT: [
     'MANAGE_MASTERS_AND_COA',
@@ -60,6 +66,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'VIEW_REPORTS',
     'EXPORT_DATA',
   ],
+  PAYROLL_OPERATOR: ['MANAGE_PAYROLL', 'VIEW_PAYROLL_PII', 'EXPORT_PAYROLL_BANK_FILES'],
   OPERATOR: ['CREATE_COMMERCIAL_DRAFT', 'DISPATCH_OR_RECEIVE_STOCK', 'VIEW_LIMITED_REPORTS'],
   AUDITOR: ['VIEW_REPORTS', 'EXPORT_DATA'],
 };

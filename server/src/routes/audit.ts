@@ -5,9 +5,15 @@ import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { isValidIsoDate } from '../company/dates.ts';
-import { exportAuditEventsCsv, listAuditEvents } from '../audit/auditQueryService.ts';
+import {
+  exportAuditEventsCsv,
+  exportOrganisationAuditEventsCsv,
+  listAuditEvents,
+  listOrganisationAuditEvents,
+} from '../audit/auditQueryService.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
+const organisationParams = z.object({ organisationId: z.string().uuid() });
 
 const isoDateQueryParam = z
   .string()
@@ -88,6 +94,59 @@ export const auditRoutes: FastifyPluginAsync = async (app) => {
           ...(query.q ? { q: query.q } : {}),
         },
         context.audit,
+      );
+      reply.header('content-type', 'text/csv; charset=utf-8');
+      reply.header('content-disposition', `attachment; filename="${exported.filename}"`);
+      return exported.csv;
+    },
+  );
+
+  app.get(
+    '/organisations/:organisationId/audit-events',
+    { config: { auth: { mode: 'organisation', permission: 'MANAGE_USERS_AND_ORG' } } },
+    async (request) => {
+      const { organisationId } = parseInput(organisationParams, request.params);
+      const query = parseInput(auditQuerySchema, request.query);
+      return listOrganisationAuditEvents(app.db, organisationId, {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+        ...(query.action ? { action: query.action } : {}),
+        ...(query.entityType ? { entityType: query.entityType } : {}),
+        ...(query.entityId ? { entityId: query.entityId } : {}),
+        ...(query.actorUserId ? { actorUserId: query.actorUserId } : {}),
+        ...(query.q ? { q: query.q } : {}),
+        ...(query.limit ? { limit: query.limit } : {}),
+        ...(query.offset ? { offset: query.offset } : {}),
+      });
+    },
+  );
+
+  app.get(
+    '/organisations/:organisationId/audit-events/export.csv',
+    { config: { auth: { mode: 'organisation', permission: 'MANAGE_USERS_AND_ORG' } } },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const { organisationId } = parseInput(organisationParams, request.params);
+      const query = parseInput(auditQuerySchema, request.query);
+      const exported = await exportOrganisationAuditEventsCsv(
+        app.db,
+        organisationId,
+        {
+          ...(query.from ? { from: query.from } : {}),
+          ...(query.to ? { to: query.to } : {}),
+          ...(query.action ? { action: query.action } : {}),
+          ...(query.entityType ? { entityType: query.entityType } : {}),
+          ...(query.entityId ? { entityId: query.entityId } : {}),
+          ...(query.actorUserId ? { actorUserId: query.actorUserId } : {}),
+          ...(query.q ? { q: query.q } : {}),
+        },
+        {
+          actorUserId: auth.user.id,
+          sessionId: auth.session.id,
+          ip: request.ip,
+          userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
+          requestId: request.id,
+        },
       );
       reply.header('content-type', 'text/csv; charset=utf-8');
       reply.header('content-disposition', `attachment; filename="${exported.filename}"`);

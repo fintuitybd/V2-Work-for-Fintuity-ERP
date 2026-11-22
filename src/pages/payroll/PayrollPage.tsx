@@ -109,6 +109,12 @@ export default function PayrollPage() {
 
   const companyId = auth.activeCompany?.id;
   const canViewReports = auth.hasCompanyPermission('VIEW_REPORTS');
+  const canViewPayrollPii = auth.hasCompanyPermission('VIEW_PAYROLL_PII');
+  const canManagePayroll = auth.hasCompanyPermission('MANAGE_PAYROLL');
+  const canApprovePayroll = auth.hasCompanyPermission('APPROVE_HIGH_VALUE');
+  const canPostPayroll = auth.hasCompanyPermission('POST_TO_GL');
+  const canExportBankFiles = auth.hasCompanyPermission('EXPORT_PAYROLL_BANK_FILES');
+  const isPiiRedacted = !canViewPayrollPii;
 
   const [activeTab, setActiveTab] = useState<'RUNS' | 'EMPLOYEES'>('RUNS');
   const [loading, setLoading] = useState(true);
@@ -227,8 +233,8 @@ export default function PayrollPage() {
           const otMap: Record<string, number> = {};
           const tdsMap: Record<string, string> = {};
           for (const line of detailed.run.lines) {
-            otMap[line.employeeId] = line.otHoursScaled;
-            tdsMap[line.employeeId] = line.tdsPoisha;
+            otMap[line.employeeId] = line.otHoursScaled ?? 0;
+            tdsMap[line.employeeId] = line.tdsPoisha ?? '0';
           }
           setOtHoursMap(otMap);
           setTdsAdjMap(tdsMap);
@@ -268,8 +274,8 @@ export default function PayrollPage() {
           const otMap: Record<string, number> = {};
           const tdsMap: Record<string, string> = {};
           for (const line of full.run.lines) {
-            otMap[line.employeeId] = line.otHoursScaled;
-            tdsMap[line.employeeId] = line.tdsPoisha;
+            otMap[line.employeeId] = line.otHoursScaled ?? 0;
+            tdsMap[line.employeeId] = line.tdsPoisha ?? '0';
           }
           setOtHoursMap(otMap);
           setTdsAdjMap(tdsMap);
@@ -290,10 +296,10 @@ export default function PayrollPage() {
     return employees
       .filter((e) => e.status === 'ACTIVE')
       .map((emp) => {
-        const basic = BigInt(emp.basicSalaryPoisha);
-        const hra = BigInt(emp.hraPoisha);
-        const med = BigInt(emp.medicalPoisha);
-        const conv = BigInt(emp.conveyancePoisha);
+        const basic = safeParseBigInt(emp.basicSalaryPoisha);
+        const hra = safeParseBigInt(emp.hraPoisha);
+        const med = safeParseBigInt(emp.medicalPoisha);
+        const conv = safeParseBigInt(emp.conveyancePoisha);
 
         const otHoursScaled = otHoursMap[emp.id] ?? 0;
         // Section 108 Overtime formula: (basic * otHoursScaled) / 10400n
@@ -307,7 +313,7 @@ export default function PayrollPage() {
         const grossPoisha = basic + hra + med + conv + otPoisha + bonusPoisha;
 
         const customTds = tdsAdjMap[emp.id];
-        const tdsPoisha = customTds ? BigInt(customTds) : 0n;
+        const tdsPoisha = customTds ? safeParseBigInt(customTds) : 0n;
         const netPoisha = grossPoisha - pfPoisha - tdsPoisha > 0n ? grossPoisha - pfPoisha - tdsPoisha : 0n;
 
         return {
@@ -328,8 +334,37 @@ export default function PayrollPage() {
       });
   }, [employees, otHoursMap, tdsAdjMap, includeFestivalBonus]);
 
-  // Aggregate totals
+  // Aggregate totals (uses run-level totals when individual employee PII is redacted)
   const composerTotals = useMemo(() => {
+    if (isPiiRedacted && selectedRun) {
+      const basic = safeParseBigInt(selectedRun.totalBasicPoisha);
+      const ot = safeParseBigInt(selectedRun.totalOtPoisha);
+      const bonus = safeParseBigInt(selectedRun.totalBonusPoisha);
+      const gross = safeParseBigInt(selectedRun.totalGrossPoisha);
+      const pfEmp = safeParseBigInt(selectedRun.totalPfEmployeePoisha);
+      const pfEmpr = safeParseBigInt(selectedRun.totalPfEmployerPoisha);
+      const tds = safeParseBigInt(selectedRun.totalTdsPoisha);
+      const net = safeParseBigInt(selectedRun.netPayablePoisha);
+      const standardSalary = gross - ot - bonus;
+      const totalDebits = standardSalary + ot + bonus + pfEmpr;
+      const totalCredits = tds + pfEmp + pfEmpr + net;
+      const isBalanced = totalDebits === totalCredits && totalDebits > 0n;
+      return {
+        basic,
+        ot,
+        bonus,
+        gross,
+        pfEmp,
+        pfEmpr,
+        tds,
+        net,
+        standardSalary,
+        totalDebits,
+        totalCredits,
+        isBalanced,
+      };
+    }
+
     let basic = 0n;
     let ot = 0n;
     let bonus = 0n;
@@ -369,7 +404,7 @@ export default function PayrollPage() {
       totalCredits,
       isBalanced,
     };
-  }, [composerLines]);
+  }, [composerLines, isPiiRedacted, selectedRun]);
 
   const salarySheetNav = useSpreadsheetNavigation({
     rowCount: composerLines.length,
@@ -405,8 +440,8 @@ export default function PayrollPage() {
         const otMap: Record<string, number> = {};
         const tdsMap: Record<string, string> = {};
         for (const line of res.run.lines) {
-          otMap[line.employeeId] = line.otHoursScaled;
-          tdsMap[line.employeeId] = line.tdsPoisha;
+          otMap[line.employeeId] = line.otHoursScaled ?? 0;
+          tdsMap[line.employeeId] = line.tdsPoisha ?? '0';
         }
         setOtHoursMap(otMap);
         setTdsAdjMap(tdsMap);
@@ -983,16 +1018,33 @@ export default function PayrollPage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={openAddEmployeeModal}
-              className="ql-btn ql-btn-primary ql-btn-sm"
-            >
-              <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
-            </button>
+            {canManagePayroll && (
+              <button
+                type="button"
+                onClick={openAddEmployeeModal}
+                className="ql-btn ql-btn-primary ql-btn-sm"
+              >
+                <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
+              </button>
+            )}
           </div>
         }
       />
+
+      {isPiiRedacted && (
+        <div
+          className="flex items-start gap-2.5 rounded-ql-control border border-ql-border bg-ql-surface-muted px-4 py-3 text-[13px] text-ql-ink-muted"
+          role="note"
+        >
+          <ShieldCheck size={16} aria-hidden className="mt-0.5 shrink-0 text-ql-info" />
+          <p className="leading-[1.6]">
+            {L(
+              'Individual salary breakdowns, NID, e-TIN, and bank/MFS account numbers are redacted for your role. Only Payroll Operators, Controllers, and Owners with VIEW_PAYROLL_PII can view or export employee payout details.',
+              'আপনার ভূমিকার জন্য কর্মীদের ব্যক্তিগত বেতন বিভাজন, এনআইডি, ই-টিআইএন এবং ব্যাংক/এমএফএস হিসাব নম্বর গোপন রাখা হয়েছে। শুধুমাত্র পে-রোল অধিকারপ্রাপ্ত ভূমিকাগুলো এই তথ্য দেখতে ও রপ্তানি করতে পারবেন।',
+            )}
+          </p>
+        </div>
+      )}
 
       {loadError ? <ErrorBanner message={loadError} locale={locale} /> : null}
 
@@ -1092,17 +1144,19 @@ export default function PayrollPage() {
                 )}
 
                 {/* Maker-Checker Workflow Buttons */}
-                <button
-                  type="button"
-                  disabled={submitting || (selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED')}
-                  onClick={handleSaveDraft}
-                  className="ql-btn ql-btn-secondary ql-btn-sm"
-                >
-                  <RefreshCw size={13} aria-hidden className={submitting ? 'animate-spin' : ''} />
-                  {L('Save / Recalculate Draft', 'খসড়া সংরক্ষণ / পুনঃগণনা')}
-                </button>
+                {canManagePayroll && (
+                  <button
+                    type="button"
+                    disabled={submitting || (selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED')}
+                    onClick={handleSaveDraft}
+                    className="ql-btn ql-btn-secondary ql-btn-sm"
+                  >
+                    <RefreshCw size={13} aria-hidden className={submitting ? 'animate-spin' : ''} />
+                    {L('Save / Recalculate Draft', 'খসড়া সংরক্ষণ / পুনঃগণনা')}
+                  </button>
+                )}
 
-                {selectedRun?.status === 'DRAFT' && (
+                {canApprovePayroll && selectedRun?.status === 'DRAFT' && (
                   <button
                     type="button"
                     disabled={submitting}
@@ -1113,7 +1167,7 @@ export default function PayrollPage() {
                   </button>
                 )}
 
-                {(selectedRun?.status === 'APPROVED' || selectedRun?.status === 'DRAFT') && (
+                {canPostPayroll && (selectedRun?.status === 'APPROVED' || selectedRun?.status === 'DRAFT') && (
                   <button
                     type="button"
                     disabled={submitting || selectedRun?.status !== 'APPROVED' || !composerTotals.isBalanced}
@@ -1129,7 +1183,7 @@ export default function PayrollPage() {
                   </button>
                 )}
 
-                {selectedRun?.status === 'POSTED' && (
+                {canPostPayroll && selectedRun?.status === 'POSTED' && (
                   <button
                     type="button"
                     disabled={submitting}
@@ -1234,15 +1288,18 @@ export default function PayrollPage() {
                 ) : (
                   composerLines.map((line, empIdx) => {
                     const emp = line.employee;
+                    const rowRedacted = isPiiRedacted || Boolean(emp.piiRedacted);
                     const classInfo = WORKER_CLASS_LABELS[emp.workerClassification];
                     const ChannelIcon = CHANNEL_ICONS[emp.paymentChannel];
+                    const redactedLabel = L('Redacted', 'গোপনীয়');
 
                     return (
                       <tr key={emp.id}>
                         <td>
                           <div className="font-semibold text-ql-ink">{emp.nameEn}</div>
                           <div className="ql-num text-[12px] text-ql-ink-muted">
-                            {emp.employeeCode} {emp.etin ? `· TIN: ${emp.etin}` : ''}
+                            {emp.employeeCode}{' '}
+                            {rowRedacted ? `· ${redactedLabel}` : emp.etin ? `· TIN: ${emp.etin}` : ''}
                           </div>
                         </td>
                         <td>
@@ -1251,79 +1308,101 @@ export default function PayrollPage() {
                           </span>
                         </td>
                         <td className="ql-num font-medium text-ql-ink">
-                          {fmtMoney(line.basic)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.basic)}
                         </td>
                         <td className="ql-num text-ql-ink-muted">
-                          {fmtMoney(line.hra + line.med + line.conv)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.hra + line.med + line.conv)}
                         </td>
 
                         {/* Inline Overtime Hours Input */}
                         <td className="text-right">
-                          <input
-                            type="number"
-                            step="0.5"
-                            min="0"
-                            aria-label={`${L('Overtime hours for', 'ওভারটাইম ঘণ্টা')} ${emp.nameEn}`}
-                            disabled={selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}
-                            value={poishaToBdtInput(BigInt(line.otHoursScaled))}
-                            onChange={(e) => {
-                              const scaled = Number(safeBdtToPoisha(e.target.value || '0'));
-                              setOtHoursMap((prev) => ({ ...prev, [emp.id]: scaled }));
-                            }}
-                            data-sheet-row={empIdx}
-                            data-sheet-col="ot"
-                            onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'ot', e)}
-                            className="ql-input ql-num w-20 py-1 px-2 text-right text-[13px]"
-                          />
+                          {rowRedacted ? (
+                            <span className="ql-num text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                          ) : (
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              aria-label={`${L('Overtime hours for', 'ওভারটাইম ঘণ্টা')} ${emp.nameEn}`}
+                              disabled={
+                                !canManagePayroll ||
+                                selectedRun?.status === 'POSTED' ||
+                                selectedRun?.status === 'DISBURSED'
+                              }
+                              value={poishaToBdtInput(BigInt(line.otHoursScaled))}
+                              onChange={(e) => {
+                                const scaled = Number(safeBdtToPoisha(e.target.value || '0'));
+                                setOtHoursMap((prev) => ({ ...prev, [emp.id]: scaled }));
+                              }}
+                              data-sheet-row={empIdx}
+                              data-sheet-col="ot"
+                              onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'ot', e)}
+                              className="ql-input ql-num w-20 py-1 px-2 text-right text-[13px]"
+                            />
+                          )}
                         </td>
 
                         <td className="ql-num text-ql-warning">
-                          {fmtMoney(line.otPoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.otPoisha)}
                         </td>
 
                         {includeFestivalBonus && (
                           <td className="ql-num text-ql-brand">
-                            {fmtMoney(line.bonusPoisha)}
+                            {rowRedacted ? redactedLabel : fmtMoney(line.bonusPoisha)}
                           </td>
                         )}
 
                         <td className="ql-num font-medium text-ql-ink">
-                          {fmtMoney(line.grossPoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.grossPoisha)}
                         </td>
 
                         <td className="ql-num text-ql-info">
-                          {fmtMoney(line.pfEmployeePoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.pfEmployeePoisha)}
                         </td>
 
                         {/* Inline TDS Adjustment */}
                         <td className="text-right">
-                          <input
-                            type="number"
-                            step="100"
-                            min="0"
-                            aria-label={`${L('Salary TDS for', 'বেতন টিডিএস')} ${emp.nameEn}`}
-                            disabled={selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}
-                            value={poishaToBdtInput(line.tdsPoisha)}
-                            onChange={(e) => {
-                              const poisha = safeBdtToPoisha(e.target.value || '0').toString();
-                              setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
-                              setManualTdsOverrides((prev) => ({ ...prev, [emp.id]: true }));
-                            }}
-                            data-sheet-row={empIdx}
-                            data-sheet-col="tds"
-                            onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'tds', e)}
-                            className="ql-input ql-num w-24 py-1 px-2 text-right text-[13px] text-ql-danger"
-                          />
+                          {rowRedacted ? (
+                            <span className="ql-num text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                          ) : (
+                            <input
+                              type="number"
+                              step="100"
+                              min="0"
+                              aria-label={`${L('Salary TDS for', 'বেতন টিডিএস')} ${emp.nameEn}`}
+                              disabled={
+                                !canManagePayroll ||
+                                selectedRun?.status === 'POSTED' ||
+                                selectedRun?.status === 'DISBURSED'
+                              }
+                              value={poishaToBdtInput(line.tdsPoisha)}
+                              onChange={(e) => {
+                                const poisha = safeBdtToPoisha(e.target.value || '0').toString();
+                                setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
+                                setManualTdsOverrides((prev) => ({ ...prev, [emp.id]: true }));
+                              }}
+                              data-sheet-row={empIdx}
+                              data-sheet-col="tds"
+                              onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'tds', e)}
+                              className="ql-input ql-num w-24 py-1 px-2 text-right text-[13px] text-ql-danger"
+                            />
+                          )}
                         </td>
 
                         <td className="ql-num font-bold text-ql-success">
-                          {fmtMoney(line.netPoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.netPoisha)}
                         </td>
 
                         <td className="text-center">
                           <span
                             className="ql-badge ql-badge-neutral"
-                            title={emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber ?? ''}
+                            title={
+                              rowRedacted
+                                ? redactedLabel
+                                : emp.paymentChannel === 'BANK'
+                                  ? `${emp.bankName ?? '—'} · ${emp.bankAccountNumber ?? '—'}`
+                                  : emp.mfsNumber ?? ''
+                            }
                           >
                             <ChannelIcon size={12} aria-hidden />{' '}
                             {CHANNEL_LABELS[emp.paymentChannel]
@@ -1332,14 +1411,18 @@ export default function PayrollPage() {
                           </span>
                         </td>
                         <td className="text-right">
-                          <button
-                            type="button"
-                            onClick={() => openPayslipVoucher(line)}
-                            className="ql-btn ql-btn-secondary ql-btn-sm"
-                            data-testid={`print-payslip-btn-${emp.employeeCode}`}
-                          >
-                            <Printer size={13} aria-hidden /> {L('Print Payslip', 'বেতন স্লিপ প্রিন্ট')}
-                          </button>
+                          {!rowRedacted ? (
+                            <button
+                              type="button"
+                              onClick={() => openPayslipVoucher(line)}
+                              className="ql-btn ql-btn-secondary ql-btn-sm"
+                              data-testid={`print-payslip-btn-${emp.employeeCode}`}
+                            >
+                              <Printer size={13} aria-hidden /> {L('Print Payslip', 'বেতন স্লিপ প্রিন্ট')}
+                            </button>
+                          ) : (
+                            <span className="text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1354,7 +1437,11 @@ export default function PayrollPage() {
                   <td className="ql-num px-3.5 py-3 text-right">{fmtMoney(composerTotals.basic)}</td>
                   <td className="ql-num px-3.5 py-3 text-right">
                     {fmtMoney(
-                      composerLines.reduce((acc, l) => acc + l.hra + l.med + l.conv, 0n),
+                      isPiiRedacted
+                        ? composerTotals.standardSalary > composerTotals.basic
+                          ? composerTotals.standardSalary - composerTotals.basic
+                          : 0n
+                        : composerLines.reduce((acc, l) => acc + l.hra + l.med + l.conv, 0n),
                     )}
                   </td>
                   <td className="ql-num px-3.5 py-3 text-right">
@@ -1523,6 +1610,14 @@ export default function PayrollPage() {
               </p>
 
               <div className="mt-4 space-y-3">
+                {!canExportBankFiles && (
+                  <p className="text-[12px] font-medium text-ql-ink-muted">
+                    {L(
+                      'Bank clearing and MFS payout exports require EXPORT_PAYROLL_BANK_FILES permission.',
+                      'ব্যাংক ও এমএফএস পে-আউট ফাইল রপ্তানির জন্য EXPORT_PAYROLL_BANK_FILES অনুমতি প্রয়োজন।',
+                    )}
+                  </p>
+                )}
                 {/* BEFTN 128-column */}
                 <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
                   <div>
@@ -1539,9 +1634,9 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={!selectedRun || !canExportBankFiles}
                     onClick={handleDownloadBeftn128}
-                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> .txt
                   </button>
@@ -1563,9 +1658,9 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={!selectedRun || !canExportBankFiles}
                     onClick={handleDownloadBeftnCsv}
-                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> .csv
                   </button>
@@ -1587,9 +1682,9 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={!selectedRun || !canExportBankFiles}
                     onClick={() => handleDownloadMfsCsv('BKASH')}
-                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> {L('bKash', 'বিকাশ')}
                   </button>
@@ -1611,9 +1706,9 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={!selectedRun || !canExportBankFiles}
                     onClick={() => handleDownloadMfsCsv('NAGAD')}
-                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> {L('Nagad', 'নগদ')}
                   </button>
@@ -1789,8 +1884,10 @@ export default function PayrollPage() {
                 </tr>
               ) : (
                 employees.map((emp) => {
+                  const rowRedacted = isPiiRedacted || Boolean(emp.piiRedacted);
                   const classInfo = WORKER_CLASS_LABELS[emp.workerClassification];
                   const ChannelIcon = CHANNEL_ICONS[emp.paymentChannel];
+                  const redactedLabel = L('Redacted', 'গোপনীয়');
 
                   return (
                     <tr key={emp.id}>
@@ -1799,7 +1896,13 @@ export default function PayrollPage() {
                         <div className="font-medium text-ql-ink">{emp.nameEn}</div>
                         <div className="text-[12px] text-ql-ink-muted">
                           {emp.nameBn ? `${emp.nameBn} · ` : ''}
-                          <span className="ql-num">{emp.etin ? `TIN: ${emp.etin}` : L('No e-TIN', 'ই-টিআইএন নেই')}</span>
+                          <span className="ql-num">
+                            {rowRedacted
+                              ? redactedLabel
+                              : emp.etin
+                                ? `TIN: ${emp.etin}`
+                                : L('No e-TIN', 'ই-টিআইএন নেই')}
+                          </span>
                         </div>
                       </td>
                       <td>
@@ -1808,11 +1911,17 @@ export default function PayrollPage() {
                         </span>
                       </td>
                       <td className="ql-num font-medium text-ql-ink">
-                        {emp.basicSalaryBdt}
+                        {rowRedacted ? redactedLabel : emp.basicSalaryBdt ?? redactedLabel}
                       </td>
-                      <td className="ql-num text-ql-ink-muted">{emp.hraBdt}</td>
-                      <td className="ql-num text-ql-ink-muted">{emp.medicalBdt}</td>
-                      <td className="ql-num text-ql-ink-muted">{emp.conveyanceBdt}</td>
+                      <td className="ql-num text-ql-ink-muted">
+                        {rowRedacted ? redactedLabel : emp.hraBdt ?? redactedLabel}
+                      </td>
+                      <td className="ql-num text-ql-ink-muted">
+                        {rowRedacted ? redactedLabel : emp.medicalBdt ?? redactedLabel}
+                      </td>
+                      <td className="ql-num text-ql-ink-muted">
+                        {rowRedacted ? redactedLabel : emp.conveyanceBdt ?? redactedLabel}
+                      </td>
                       <td className="text-center">
                         {emp.pfEnrolled ? (
                           <span className="ql-num inline-flex items-center gap-1 text-[12px] font-medium text-ql-info">
@@ -1832,7 +1941,11 @@ export default function PayrollPage() {
                           </span>
                         </div>
                         <div className="ql-num text-[12px] text-ql-ink-muted">
-                          {emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber}
+                          {rowRedacted
+                            ? redactedLabel
+                            : emp.paymentChannel === 'BANK'
+                              ? `${emp.bankName ?? '—'} · ${emp.bankAccountNumber ?? '—'}`
+                              : emp.mfsNumber ?? '—'}
                         </div>
                       </td>
                       <td className="text-center">
@@ -1845,13 +1958,17 @@ export default function PayrollPage() {
                         </span>
                       </td>
                       <td className="text-right">
-                        <button
-                          type="button"
-                          onClick={() => openEditEmployeeModal(emp)}
-                          className="ql-btn ql-btn-secondary ql-btn-sm"
-                        >
-                          {L('Edit', 'সম্পাদনা')}
-                        </button>
+                        {canManagePayroll && !rowRedacted ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditEmployeeModal(emp)}
+                            className="ql-btn ql-btn-secondary ql-btn-sm"
+                          >
+                            {L('Edit', 'সম্পাদনা')}
+                          </button>
+                        ) : (
+                          <span className="text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                        )}
                       </td>
                     </tr>
                   );

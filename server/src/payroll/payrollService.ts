@@ -81,6 +81,25 @@ function safeCsvCell(raw: string | null | undefined): string {
   return escapeCsvCell(sanitized);
 }
 
+export interface RedactedPayrollEmployeeDto {
+  id: string;
+  companyId: string;
+  branchId: string | null;
+  employeeCode: string;
+  nameEn: string;
+  nameBn: string | null;
+  workerClassification: WorkerClassification;
+  joiningDate: string;
+  pfEnrolled: boolean;
+  pfRateBps: number;
+  paymentChannel: PaymentChannel;
+  branchNameEn?: string | null;
+  piiRedacted: true;
+  status: 'ACTIVE' | 'INACTIVE' | 'TERMINATED';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PayrollEmployeeDto {
   id: string;
   companyId: string;
@@ -108,9 +127,25 @@ export interface PayrollEmployeeDto {
   bankAccountNumber: string | null;
   bankRoutingNumber: string | null;
   mfsNumber: string | null;
+  piiRedacted?: false;
   status: 'ACTIVE' | 'INACTIVE' | 'TERMINATED';
   createdAt: string;
   updatedAt: string;
+}
+
+export type PayrollEmployeeViewDto = PayrollEmployeeDto | RedactedPayrollEmployeeDto;
+
+export interface RedactedPayrollRunLineDto {
+  id: string;
+  runId: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeNameEn: string;
+  employeeNameBn: string | null;
+  workerClassification: WorkerClassification;
+  paymentChannel: PaymentChannel;
+  branchNameEn?: string | null;
+  piiRedacted: true;
 }
 
 export interface PayrollRunLineDto {
@@ -152,9 +187,12 @@ export interface PayrollRunLineDto {
   tdsBdt: string;
   netPayPoisha: string;
   netPayBdt: string;
+  piiRedacted?: false;
 }
 
-export interface PayrollRunDto {
+export type PayrollRunLineViewDto = PayrollRunLineDto | RedactedPayrollRunLineDto;
+
+export interface PayrollRunDto<TLine = PayrollRunLineDto> {
   id: string;
   companyId: string;
   periodId: string;
@@ -188,7 +226,7 @@ export interface PayrollRunDto {
   postedByName?: string | null;
   postedAt: string | null;
   linesCount: number;
-  lines?: PayrollRunLineDto[];
+  lines?: TLine[];
   createdAt: string;
   updatedAt: string;
 }
@@ -419,8 +457,10 @@ export function formatBeftn128Record(line: {
 // Database Mapping Helpers
 // -----------------------------------------------------------------------------
 
-function mapEmployee(row: any): PayrollEmployeeDto {
-  return {
+function mapEmployee(row: any): PayrollEmployeeDto;
+function mapEmployee(row: any, includeSensitivePii: boolean): PayrollEmployeeViewDto;
+function mapEmployee(row: any, includeSensitivePii = true): PayrollEmployeeViewDto {
+  const base: Omit<RedactedPayrollEmployeeDto, 'piiRedacted'> = {
     id: row.id,
     companyId: row.company_id,
     branchId: row.branch_id,
@@ -428,9 +468,23 @@ function mapEmployee(row: any): PayrollEmployeeDto {
     nameEn: row.name_en,
     nameBn: row.name_bn,
     workerClassification: row.worker_classification as WorkerClassification,
+    joiningDate: formatDatabaseDate(row.joining_date),
+    pfEnrolled: Boolean(row.pf_enrolled),
+    pfRateBps: row.pf_rate_bps,
+    paymentChannel: row.payment_channel as PaymentChannel,
+    status: row.status,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  };
+
+  if (!includeSensitivePii) {
+    return { ...base, piiRedacted: true };
+  }
+
+  return {
+    ...base,
     nidNumber: row.nid_number,
     etin: row.etin,
-    joiningDate: formatDatabaseDate(row.joining_date),
     basicSalaryPoisha: row.basic_salary_poisha.toString(),
     basicSalaryBdt: formatPoishaAsBdt(row.basic_salary_poisha),
     hraPoisha: row.hra_poisha.toString(),
@@ -439,22 +493,18 @@ function mapEmployee(row: any): PayrollEmployeeDto {
     medicalBdt: formatPoishaAsBdt(row.medical_poisha),
     conveyancePoisha: row.conveyance_poisha.toString(),
     conveyanceBdt: formatPoishaAsBdt(row.conveyance_poisha),
-    pfEnrolled: Boolean(row.pf_enrolled),
-    pfRateBps: row.pf_rate_bps,
-    paymentChannel: row.payment_channel as PaymentChannel,
     bankName: row.bank_name,
     bankAccountNumber: row.bank_account_number,
     bankRoutingNumber: row.bank_routing_number,
     mfsNumber: row.mfs_number,
-    status: row.status,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
+    piiRedacted: false,
   };
 }
 
-function mapRunLine(row: any): PayrollRunLineDto {
-  const otScaled = row.ot_hours_scaled ?? 0;
-  return {
+function mapRunLine(row: any): PayrollRunLineDto;
+function mapRunLine(row: any, includeSensitivePii: boolean): PayrollRunLineViewDto;
+function mapRunLine(row: any, includeSensitivePii = true): PayrollRunLineViewDto {
+  const base: Omit<RedactedPayrollRunLineDto, 'piiRedacted'> = {
     id: row.id,
     runId: row.run_id,
     employeeId: row.employee_id,
@@ -464,6 +514,15 @@ function mapRunLine(row: any): PayrollRunLineDto {
     workerClassification: (row.worker_classification ?? 'PERMANENT') as WorkerClassification,
     paymentChannel: (row.payment_channel ?? 'BANK') as PaymentChannel,
     branchNameEn: row.branch_name_en ?? null,
+  };
+
+  if (!includeSensitivePii) {
+    return { ...base, piiRedacted: true };
+  }
+
+  const otScaled = row.ot_hours_scaled ?? 0;
+  return {
+    ...base,
     bankName: row.bank_name,
     bankAccountNumber: row.bank_account_number,
     bankRoutingNumber: row.bank_routing_number,
@@ -493,10 +552,11 @@ function mapRunLine(row: any): PayrollRunLineDto {
     tdsBdt: formatPoishaAsBdt(row.tds_poisha),
     netPayPoisha: row.net_pay_poisha.toString(),
     netPayBdt: formatPoishaAsBdt(row.net_pay_poisha),
+    piiRedacted: false,
   };
 }
 
-function mapRun(row: any, lines?: PayrollRunLineDto[]): PayrollRunDto {
+function mapRun<TLine = PayrollRunLineDto>(row: any, lines?: TLine[]): PayrollRunDto<TLine> {
   return {
     id: row.id,
     companyId: row.company_id,
@@ -720,10 +780,21 @@ async function resolvePayrollDisbursementBankGlAccount(
 export async function listEmployees(
   database: Queryable,
   companyId: string,
-  options: { status?: string; branchId?: string } = {},
-): Promise<PayrollEmployeeDto[]> {
+  options?: { status?: string; branchId?: string },
+): Promise<PayrollEmployeeDto[]>;
+export async function listEmployees(
+  database: Queryable,
+  companyId: string,
+  options: { status?: string; branchId?: string; includeSensitivePii: boolean },
+): Promise<PayrollEmployeeViewDto[]>;
+export async function listEmployees(
+  database: Queryable,
+  companyId: string,
+  options: { status?: string; branchId?: string; includeSensitivePii?: boolean } = {},
+): Promise<PayrollEmployeeViewDto[]> {
   const conditions = ['company_id = $1'];
   const values: any[] = [companyId];
+  const includeSensitivePii = options.includeSensitivePii ?? true;
 
   if (options.status) {
     values.push(options.status);
@@ -747,19 +818,32 @@ export async function listEmployees(
   `;
 
   const result = await database.query(query, values);
-  return result.rows.map(mapEmployee);
+  return result.rows.map((row) => mapEmployee(row, includeSensitivePii));
 }
 
 export async function getEmployee(
   database: Queryable,
   companyId: string,
   employeeId: string,
-): Promise<PayrollEmployeeDto | null> {
+): Promise<PayrollEmployeeDto | null>;
+export async function getEmployee(
+  database: Queryable,
+  companyId: string,
+  employeeId: string,
+  options: { includeSensitivePii: boolean },
+): Promise<PayrollEmployeeViewDto | null>;
+export async function getEmployee(
+  database: Queryable,
+  companyId: string,
+  employeeId: string,
+  options: { includeSensitivePii?: boolean } = {},
+): Promise<PayrollEmployeeViewDto | null> {
   const result = await database.query(`SELECT * FROM payroll_employees WHERE company_id = $1 AND id = $2`, [
     companyId,
     employeeId,
   ]);
-  return result.rows[0] ? mapEmployee(result.rows[0]) : null;
+  const includeSensitivePii = options.includeSensitivePii ?? true;
+  return result.rows[0] ? mapEmployee(result.rows[0], includeSensitivePii) : null;
 }
 
 export async function createEmployee(pool: Pool, input: CreateEmployeeInput): Promise<PayrollEmployeeDto> {
@@ -944,7 +1028,19 @@ export async function getPayrollRun(
   database: Queryable,
   companyId: string,
   runId: string,
-): Promise<PayrollRunDto | null> {
+): Promise<PayrollRunDto<PayrollRunLineDto> | null>;
+export async function getPayrollRun(
+  database: Queryable,
+  companyId: string,
+  runId: string,
+  options: { includeSensitivePii: boolean },
+): Promise<PayrollRunDto<PayrollRunLineViewDto> | null>;
+export async function getPayrollRun(
+  database: Queryable,
+  companyId: string,
+  runId: string,
+  options: { includeSensitivePii?: boolean } = {},
+): Promise<PayrollRunDto<PayrollRunLineViewDto> | null> {
   const runRes = await database.query(
     `SELECT r.*, p.code AS period_code, j.journal_number,
             u_app.name AS approved_by_name, u_pos.name AS posted_by_name
@@ -971,7 +1067,8 @@ export async function getPayrollRun(
     [companyId, runId],
   );
 
-  const lines = linesRes.rows.map(mapRunLine);
+  const includeSensitivePii = options.includeSensitivePii ?? true;
+  const lines = linesRes.rows.map((row) => mapRunLine(row, includeSensitivePii));
   return mapRun(runRes.rows[0], lines);
 }
 

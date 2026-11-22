@@ -119,6 +119,9 @@ export const companyMemberships = pgTable(
       .references(() => memberships.id, { onDelete: 'restrict' }),
     roleOverride: text('role_override'),
     status: text('status').notNull().default('ACTIVE'),
+    grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'restrict' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+    revokedBy: uuid('revoked_by').references(() => users.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -126,6 +129,9 @@ export const companyMemberships = pgTable(
     unique('company_memberships_membership_company_unique').on(table.membershipId, table.companyId),
     index('company_memberships_company_idx').on(table.companyId),
     index('company_memberships_organisation_idx').on(table.organisationId),
+    index('company_memberships_active_lookup_idx')
+      .on(table.membershipId, table.companyId)
+      .where(sql`status = 'ACTIVE'`),
   ],
 );
 
@@ -269,6 +275,37 @@ export const auditEvents = pgTable(
     index('audit_events_company_created_idx').on(table.companyId, table.createdAt),
     index('audit_events_entity_idx').on(table.entityType, table.entityId),
     index('audit_events_actor_idx').on(table.actorUserId, table.createdAt),
+  ],
+);
+
+export const auditEventScopes = pgTable(
+  'audit_event_scopes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    auditEventId: uuid('audit_event_id')
+      .notNull()
+      .references(() => auditEvents.id, { onDelete: 'restrict' }),
+    organisationId: uuid('organisation_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'restrict' }),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
+    scopeKind: text('scope_kind').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('audit_event_scopes_event_company_uidx')
+      .on(table.auditEventId, table.companyId)
+      .where(sql`company_id IS NOT NULL`),
+    uniqueIndex('audit_event_scopes_event_org_uidx')
+      .on(table.auditEventId)
+      .where(sql`company_id IS NULL`),
+    index('audit_event_scopes_company_event_idx')
+      .on(table.companyId, table.auditEventId)
+      .where(sql`company_id IS NOT NULL`),
+    index('audit_event_scopes_org_event_idx')
+      .on(table.organisationId, table.auditEventId)
+      .where(sql`scope_kind = 'ORGANISATION'`),
+    index('audit_event_scopes_event_idx').on(table.auditEventId),
   ],
 );
 

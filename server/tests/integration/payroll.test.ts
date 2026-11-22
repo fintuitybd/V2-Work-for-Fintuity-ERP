@@ -7,6 +7,7 @@ import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpe
 import {
   authed,
   login,
+  seedCompany,
   seedCompanyMembership,
   seedMembership,
   seedOrganisation,
@@ -16,6 +17,7 @@ import {
   type AuthCookies,
 } from '../helpers/identity.ts';
 import { calculateOvertimePoisha, calculatePfPoisha, formatBeftn128Record } from '../../src/payroll/payrollService.ts';
+import { comparePayrollShadow } from '../../src/auth/shadowComparison.ts';
 import { generateWithholdingReturn } from '../../src/reports/withholdingService.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
@@ -522,6 +524,322 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(emp1Line?.economicCode).toBe('1/1141/0010/0112');
       expect(emp1Line?.tdsAmountPoisha).toBe('250000'); // 2,500.00 BDT
       expect(emp1Line?.partyTin).toBe('123456789012');
+    });
+
+    it('enforces explicit payroll PII, bank-export, and cross-firm/sibling isolation across PAYROLL_OPERATOR, ACCOUNTANT, AUDITOR and OPERATOR (TEN-002)', async () => {
+      const suffix = randomUUID().slice(0, 8);
+      const payrollOpEmail = `payroll-op-${suffix}@example.test`;
+      const payrollOpId = await seedUser(database.pool, { email: payrollOpEmail, name: 'Alpha Payroll Operator' });
+      const payrollOpMem = await seedMembership(database.pool, organisationId, payrollOpId, 'PAYROLL_OPERATOR');
+      await seedCompanyMembership(database.pool, organisationId, companyId, payrollOpMem);
+      const payrollOpCookies = (await login(app, payrollOpEmail, undefined, '127.0.9.1')).cookies;
+
+      const accountantEmail = `payroll-acct-${suffix}@example.test`;
+      const accountantId = await seedUser(database.pool, { email: accountantEmail, name: 'Alpha General Accountant' });
+      const accountantMem = await seedMembership(database.pool, organisationId, accountantId, 'ACCOUNTANT');
+      await seedCompanyMembership(database.pool, organisationId, companyId, accountantMem);
+      const accountantCookies = (await login(app, accountantEmail, undefined, '127.0.9.2')).cookies;
+
+      const operatorEmail = `payroll-std-op-${suffix}@example.test`;
+      const operatorId = await seedUser(database.pool, { email: operatorEmail, name: 'Alpha Stock Operator' });
+      const operatorMem = await seedMembership(database.pool, organisationId, operatorId, 'OPERATOR');
+      await seedCompanyMembership(database.pool, organisationId, companyId, operatorMem);
+      const operatorCookies = (await login(app, operatorEmail, undefined, '127.0.9.3')).cookies;
+
+      // Sibling company in same org + independent firm 2 company.
+      const siblingBetaId = await seedCompany(database.pool, organisationId, `Beta Sibling ${suffix}`);
+      const betaOpEmail = `beta-payroll-op-${suffix}@example.test`;
+      const betaOpId = await seedUser(database.pool, { email: betaOpEmail, name: 'Beta Payroll Operator' });
+      const betaOpMem = await seedMembership(database.pool, organisationId, betaOpId, 'PAYROLL_OPERATOR');
+      await seedCompanyMembership(database.pool, organisationId, siblingBetaId, betaOpMem);
+      const betaOpCookies = (await login(app, betaOpEmail, undefined, '127.0.9.4')).cookies;
+
+      const firm2Org = await seedOrganisation(database.pool, `Firm Two ${suffix}`);
+      const firm2CompanyId = await seedCompany(database.pool, firm2Org, `Gamma Independent ${suffix}`);
+      const firm2OpEmail = `firm2-payroll-op-${suffix}@example.test`;
+      const firm2OpId = await seedUser(database.pool, { email: firm2OpEmail, name: 'Gamma Payroll Operator' });
+      const firm2OpMem = await seedMembership(database.pool, firm2Org, firm2OpId, 'PAYROLL_OPERATOR');
+      await seedCompanyMembership(database.pool, firm2Org, firm2CompanyId, firm2OpMem);
+      const firm2OpCookies = (await login(app, firm2OpEmail, undefined, '127.0.9.5')).cookies;
+
+      // 1. PAYROLL_OPERATOR gets unredacted list, detail, run lines, employee CRUD, draft save, and BEFTN/MFS exports.
+      const opEmpList = await authed(app, payrollOpCookies, 'GET', `/api/v1/companies/${companyId}/payroll/employees`);
+      expect(opEmpList.statusCode, opEmpList.body).toBe(200);
+      const opEmp1 = opEmpList.json().employees.find((e: { id: string }) => e.id === emp1Id);
+      expect(opEmp1.piiRedacted).toBeFalsy();
+      expect(opEmp1.nidNumber).toBe('1990269251000001');
+      expect(opEmp1.etin).toBe('123456789012');
+      expect(opEmp1.basicSalaryPoisha).toBe('5200000');
+      expect(opEmp1.bankAccountNumber).toBe('1501203948501001');
+      expect(opEmp1.bankRoutingNumber).toBe('060261726');
+
+      const opEmpDetail = await authed(
+        app,
+        payrollOpCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/payroll/employees/${emp2Id}`,
+      );
+      expect(opEmpDetail.statusCode).toBe(200);
+      expect(opEmpDetail.json().employee.mfsNumber).toBe('01711223344');
+      expect(opEmpDetail.json().employee.nidNumber).toBe('1995269251000002');
+
+      const opRunDetail = await authed(
+        app,
+        payrollOpCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}`,
+      );
+      expect(opRunDetail.statusCode).toBe(200);
+      const opLine1 = opRunDetail.json().run.lines.find((l: { employeeId: string }) => l.employeeId === emp1Id);
+      expect(opLine1.basicPoisha).toBe('5200000');
+      expect(opLine1.bankAccountNumber).toBe('1501203948501001');
+      expect(opLine1.bankRoutingNumber).toBe('060261726');
+      expect(opLine1.etin).toBe('123456789012');
+
+      // PAYROLL_OPERATOR can create/update employees and export payout files, but CANNOT approve/post/disburse or view GL reports/audit.
+      const opCreateEmp = await authed(
+        app,
+        payrollOpCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/payroll/employees`,
+        {
+          employeeCode: 'EMP-099',
+          nameEn: 'Payroll Managed Worker',
+          workerClassification: 'PERMANENT',
+          joiningDate: '2026-10-01',
+          basicSalaryPoisha: '2500000',
+          hraPoisha: '1250000',
+          medicalPoisha: '250000',
+          conveyancePoisha: '200000',
+          paymentChannel: 'BANK',
+          bankName: 'City Bank',
+          bankAccountNumber: '9988776655',
+          bankRoutingNumber: '225260430',
+        },
+      );
+      expect(opCreateEmp.statusCode, opCreateEmp.body).toBe(201);
+
+      const opBeftn128 = await authed(
+        app,
+        payrollOpCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/export/beftn-128`,
+      );
+      expect(opBeftn128.statusCode).toBe(200);
+      expect(opBeftn128.body).toContain('1501203948501001');
+
+      const opBeftnCsv = await authed(
+        app,
+        payrollOpCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/export/beftn-csv`,
+      );
+      expect(opBeftnCsv.statusCode).toBe(200);
+
+      const opMfsCsv = await authed(
+        app,
+        payrollOpCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/export/mfs-csv?provider=BKASH`,
+      );
+      expect(opMfsCsv.statusCode).toBe(200);
+
+      for (const forbiddenUrl of [
+        { method: 'POST' as const, url: `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/approve` },
+        { method: 'POST' as const, url: `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/post` },
+        { method: 'POST' as const, url: `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/disburse` },
+        { method: 'GET' as const, url: `/api/v1/companies/${companyId}/audit-events` },
+        { method: 'GET' as const, url: `/api/v1/companies/${companyId}/reports/trial-balance` },
+      ]) {
+        const res = await authed(app, payrollOpCookies, forbiddenUrl.method, forbiddenUrl.url);
+        expect(res.statusCode, `${forbiddenUrl.method} ${forbiddenUrl.url}`).toBe(403);
+      }
+
+      // Cross-sibling and cross-firm denial for PAYROLL_OPERATOR.
+      for (const outsiderCookies of [betaOpCookies, firm2OpCookies]) {
+        const listRes = await authed(app, outsiderCookies, 'GET', `/api/v1/companies/${companyId}/payroll/employees`);
+        expect(listRes.statusCode).toBe(404);
+        const exportRes = await authed(
+          app,
+          outsiderCookies,
+          'GET',
+          `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/export/beftn-csv`,
+        );
+        expect(exportRes.statusCode).toBe(404);
+      }
+
+      // 2. General ACCOUNTANT and external AUDITOR receive minimized/redacted fields and are denied bank exports + employee/draft edits.
+      const sensitiveTokens = [
+        '1990269251000001',
+        '1995269251000002',
+        '123456789012',
+        '987654321098',
+        '1501203948501001',
+        '060261726',
+        '01711223344',
+        '01811223344',
+      ];
+      for (const [roleName, cookies] of [
+        ['ACCOUNTANT', accountantCookies],
+        ['AUDITOR', auditorCookies],
+      ] as const) {
+        const listRes = await authed(app, cookies, 'GET', `/api/v1/companies/${companyId}/payroll/employees`);
+        expect(listRes.statusCode, `${roleName} list`).toBe(200);
+        const emp1 = listRes.json().employees.find((e: { id: string }) => e.id === emp1Id);
+        expect(emp1.piiRedacted).toBe(true);
+        for (const omittedKey of [
+          'nidNumber',
+          'etin',
+          'basicSalaryPoisha',
+          'basicSalaryBdt',
+          'hraPoisha',
+          'hraBdt',
+          'medicalPoisha',
+          'medicalBdt',
+          'conveyancePoisha',
+          'conveyanceBdt',
+          'bankName',
+          'bankAccountNumber',
+          'bankRoutingNumber',
+          'mfsNumber',
+        ]) {
+          expect(emp1, `${roleName} employee list leaked ${omittedKey}`).not.toHaveProperty(omittedKey);
+        }
+        const listSerialized = JSON.stringify(listRes.json());
+        for (const secret of sensitiveTokens) {
+          expect(listSerialized, `${roleName} list leaked ${secret}`).not.toContain(secret);
+        }
+
+        const detailRes = await authed(
+          app,
+          cookies,
+          'GET',
+          `/api/v1/companies/${companyId}/payroll/employees/${emp1Id}`,
+        );
+        expect(detailRes.statusCode).toBe(200);
+        expect(detailRes.json().employee.piiRedacted).toBe(true);
+        expect(detailRes.json().employee).not.toHaveProperty('basicSalaryPoisha');
+        expect(detailRes.json().employee).not.toHaveProperty('bankAccountNumber');
+        expect(detailRes.json().employee).not.toHaveProperty('etin');
+        expect(detailRes.json().employee).not.toHaveProperty('nidNumber');
+
+        const runsRes = await authed(app, cookies, 'GET', `/api/v1/companies/${companyId}/payroll/runs`);
+        expect(runsRes.statusCode).toBe(200);
+        expect(runsRes.json().runs[0].netPayablePoisha).toBe('17450000');
+
+        const runDetailRes = await authed(
+          app,
+          cookies,
+          'GET',
+          `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}`,
+        );
+        expect(runDetailRes.statusCode).toBe(200);
+        expect(runDetailRes.json().run.netPayablePoisha).toBe('17450000');
+        const line1 = runDetailRes.json().run.lines.find((l: { employeeId: string }) => l.employeeId === emp1Id);
+        expect(line1.piiRedacted).toBe(true);
+        for (const omittedLineKey of [
+          'bankName',
+          'bankAccountNumber',
+          'bankRoutingNumber',
+          'mfsNumber',
+          'etin',
+          'basicPoisha',
+          'hraPoisha',
+          'medicalPoisha',
+          'conveyancePoisha',
+          'otAmountPoisha',
+          'festivalBonusPoisha',
+          'grossPayPoisha',
+          'pfEmployeePoisha',
+          'pfEmployerPoisha',
+          'tdsPoisha',
+          'netPayPoisha',
+        ]) {
+          expect(line1, `${roleName} run line leaked ${omittedLineKey}`).not.toHaveProperty(omittedLineKey);
+        }
+        const runSerialized = JSON.stringify(runDetailRes.json());
+        for (const secret of sensitiveTokens) {
+          expect(runSerialized, `${roleName} run detail leaked ${secret}`).not.toContain(secret);
+        }
+
+        // Denied all sensitive bank/MFS exports (403).
+        for (const exportSuffix of ['beftn-128', 'beftn-csv', 'mfs-csv?provider=BKASH', 'mfs-csv?provider=NAGAD']) {
+          const expRes = await authed(
+            app,
+            cookies,
+            'GET',
+            `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/export/${exportSuffix}`,
+          );
+          expect(expRes.statusCode, `${roleName} ${exportSuffix}`).toBe(403);
+        }
+
+        // Denied employee create/edit and payroll draft calculation (403).
+        const createRes = await authed(app, cookies, 'POST', `/api/v1/companies/${companyId}/payroll/employees`, {
+          employeeCode: 'EMP-FORBID',
+          nameEn: 'Forbidden Worker',
+          workerClassification: 'PERMANENT',
+          joiningDate: '2026-10-01',
+          basicSalaryPoisha: '1000000',
+          hraPoisha: '500000',
+          medicalPoisha: '100000',
+          conveyancePoisha: '100000',
+        });
+        expect(createRes.statusCode, `${roleName} create employee`).toBe(403);
+
+        const draftRes = await authed(app, cookies, 'POST', `/api/v1/companies/${companyId}/payroll/runs`, {
+          periodId: targetPeriod.id,
+          batchDate: targetPeriod.endDate,
+        });
+        expect(draftRes.statusCode, `${roleName} compute payroll draft`).toBe(403);
+      }
+
+      // 3. OPERATOR is denied all payroll reads and exports (403).
+      for (const opUrl of [
+        `/api/v1/companies/${companyId}/payroll/employees`,
+        `/api/v1/companies/${companyId}/payroll/employees/${emp1Id}`,
+        `/api/v1/companies/${companyId}/payroll/runs`,
+        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}`,
+        `/api/v1/companies/${companyId}/payroll/runs/${payrollRunId}/export/beftn-128`,
+      ]) {
+        const res = await authed(app, operatorCookies, 'GET', opUrl);
+        expect(res.statusCode, `OPERATOR ${opUrl}`).toBe(403);
+      }
+
+      // 4. General ACCOUNTANT can still post an APPROVED payroll run to GL for a fresh period!
+      const novPeriod =
+        periods.find((p) => p.code.includes('2026-11') || p.startDate.includes('2026-11')) ?? periods[4]!;
+      const novDraftRes = await authed(app, payrollOpCookies, 'POST', `/api/v1/companies/${companyId}/payroll/runs`, {
+        periodId: novPeriod.id,
+        batchDate: novPeriod.endDate,
+      });
+      expect(novDraftRes.statusCode, novDraftRes.body).toBe(201);
+      const novRunId = novDraftRes.json().run.id as string;
+
+      const novApproveRes = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/payroll/runs/${novRunId}/approve`,
+      );
+      expect(novApproveRes.statusCode, novApproveRes.body).toBe(200);
+
+      const novPostByAccountant = await authed(
+        app,
+        accountantCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/payroll/runs/${novRunId}/post`,
+      );
+      expect(novPostByAccountant.statusCode, novPostByAccountant.body).toBe(200);
+
+      // 5. Shadow comparison verification on payroll permissions & field redaction.
+      const shadow = comparePayrollShadow();
+      expect(shadow.byRole.ACCOUNTANT.bankExportChangedFromAllowToDeny).toBe(true);
+      expect(shadow.byRole.AUDITOR.bankExportChangedFromAllowToDeny).toBe(true);
+      expect(shadow.byRole.ACCOUNTANT.redactedFields.length).toBeGreaterThanOrEqual(10);
+      expect(shadow.byRole.AUDITOR.redactedFields.length).toBeGreaterThanOrEqual(10);
+      expect(shadow.byRole.PAYROLL_OPERATOR.canManagePayroll).toBe(true);
+      expect(shadow.byRole.PAYROLL_OPERATOR.canExportBankFiles).toBe(true);
+      expect(shadow.byRole.PAYROLL_OPERATOR.canPostToGl).toBe(false);
     });
   });
 });

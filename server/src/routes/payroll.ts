@@ -4,6 +4,7 @@ import { AppError } from '../errors.ts';
 import { readIdempotencyKey } from '../idempotency.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
+import { writeAuditEvent } from '../auth/audit.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import {
   createEmployee,
@@ -129,11 +130,15 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 1. List Employees
   app.get(
     '/companies/:companyId/payroll/employees',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', anyPermissions: ['VIEW_PAYROLL_PII', 'VIEW_REPORTS'] } } },
     async (request) => {
+      const auth = getAuth(request);
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(listEmployeesQuery, request.query);
-      const employees = await listEmployees(app.db, companyId, query);
+      const employees = await listEmployees(app.db, companyId, {
+        ...query,
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
+      });
       return { employees };
     },
   );
@@ -141,10 +146,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 2. Get Employee
   app.get(
     '/companies/:companyId/payroll/employees/:employeeId',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', anyPermissions: ['VIEW_PAYROLL_PII', 'VIEW_REPORTS'] } } },
     async (request) => {
+      const auth = getAuth(request);
       const { companyId, employeeId } = parseInput(employeeParams, request.params);
-      const employee = await getEmployee(app.db, companyId, employeeId);
+      const employee = await getEmployee(app.db, companyId, employeeId, {
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
+      });
       if (!employee) throw new AppError(404, 'EMPLOYEE_NOT_FOUND', 'Employee was not found.');
       return { employee };
     },
@@ -153,7 +161,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 3. Create Employee
   app.post(
     '/companies/:companyId/payroll/employees',
-    { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_PAYROLL' } } },
     async (request, reply) => {
       requireVerifiedEmail(request);
       const { companyId } = parseInput(companyParams, request.params);
@@ -192,19 +200,19 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
   app.put(
     '/companies/:companyId/payroll/employees/:employeeId',
-    { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_PAYROLL' } } },
     handleUpdateEmployee,
   );
   app.patch(
     '/companies/:companyId/payroll/employees/:employeeId',
-    { config: { auth: { mode: 'company', permission: 'MANAGE_MASTERS_AND_COA' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_PAYROLL' } } },
     handleUpdateEmployee,
   );
 
   // 5. List Payroll Runs
   app.get(
     '/companies/:companyId/payroll/runs',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', anyPermissions: ['VIEW_PAYROLL_PII', 'VIEW_REPORTS'] } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const runs = await listPayrollRuns(app.db, companyId);
@@ -215,10 +223,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 6. Get Payroll Run
   app.get(
     '/companies/:companyId/payroll/runs/:runId',
-    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    { config: { auth: { mode: 'company', anyPermissions: ['VIEW_PAYROLL_PII', 'VIEW_REPORTS'] } } },
     async (request) => {
+      const auth = getAuth(request);
       const { companyId, runId } = parseInput(runParams, request.params);
-      const run = await getPayrollRun(app.db, companyId, runId);
+      const run = await getPayrollRun(app.db, companyId, runId, {
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
+      });
       if (!run) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
       return { run };
     },
@@ -227,7 +238,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 7. Compute or Save Payroll Draft
   app.post(
     '/companies/:companyId/payroll/runs',
-    { config: { auth: { mode: 'company', permission: 'CREATE_COMMERCIAL_DRAFT' } } },
+    { config: { auth: { mode: 'company', permission: 'MANAGE_PAYROLL' } } },
     async (request, reply) => {
       requireVerifiedEmail(request);
       const { companyId } = parseInput(companyParams, request.params);
@@ -327,10 +338,24 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 11. Export BEFTN 128-column format
   app.get(
     '/companies/:companyId/payroll/runs/:runId/export/beftn-128',
-    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
+    { config: { auth: { mode: 'company', permission: 'EXPORT_PAYROLL_BANK_FILES' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
+      const { audit } = context(request);
       const { filename, content } = await exportBeftn128(app.db, companyId, runId);
+      await writeAuditEvent(app.db, {
+        organisationId: audit.organisationId,
+        companyId,
+        actorUserId: audit.actorUserId,
+        sessionId: audit.sessionId,
+        action: 'payroll.bank_file_exported',
+        entityType: 'payroll_run',
+        entityId: runId,
+        after: { format: 'beftn-128', filename },
+        ip: audit.clientIp,
+        userAgent: audit.userAgent ?? null,
+        requestId: request.id,
+      });
 
       reply
         .header('Content-Type', 'text/plain; charset=utf-8')
@@ -342,10 +367,24 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 12. Export BEFTN CSV
   app.get(
     '/companies/:companyId/payroll/runs/:runId/export/beftn-csv',
-    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
+    { config: { auth: { mode: 'company', permission: 'EXPORT_PAYROLL_BANK_FILES' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
+      const { audit } = context(request);
       const { filename, content } = await exportBeftnCsv(app.db, companyId, runId);
+      await writeAuditEvent(app.db, {
+        organisationId: audit.organisationId,
+        companyId,
+        actorUserId: audit.actorUserId,
+        sessionId: audit.sessionId,
+        action: 'payroll.bank_file_exported',
+        entityType: 'payroll_run',
+        entityId: runId,
+        after: { format: 'beftn-csv', filename },
+        ip: audit.clientIp,
+        userAgent: audit.userAgent ?? null,
+        requestId: request.id,
+      });
 
       reply
         .header('Content-Type', 'text/csv; charset=utf-8')
@@ -357,11 +396,25 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // 13. Export MFS CSV (bKash / Nagad)
   app.get(
     '/companies/:companyId/payroll/runs/:runId/export/mfs-csv',
-    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
+    { config: { auth: { mode: 'company', permission: 'EXPORT_PAYROLL_BANK_FILES' } } },
     async (request, reply) => {
       const { companyId, runId } = parseInput(runParams, request.params);
+      const { audit } = context(request);
       const query = parseInput(z.object({ provider: z.enum(['BKASH', 'NAGAD']).default('BKASH') }), request.query);
       const { filename, content } = await exportMfsCsv(app.db, companyId, runId, query.provider);
+      await writeAuditEvent(app.db, {
+        organisationId: audit.organisationId,
+        companyId,
+        actorUserId: audit.actorUserId,
+        sessionId: audit.sessionId,
+        action: 'payroll.bank_file_exported',
+        entityType: 'payroll_run',
+        entityId: runId,
+        after: { format: 'mfs-csv', provider: query.provider, filename },
+        ip: audit.clientIp,
+        userAgent: audit.userAgent ?? null,
+        requestId: request.id,
+      });
 
       reply
         .header('Content-Type', 'text/csv; charset=utf-8')

@@ -10,12 +10,14 @@ export type AuthRouteConfig =
       mode: 'organisation';
       organisationParam?: string;
       permission?: Permission;
+      anyPermissions?: readonly Permission[];
       csrf?: boolean;
     }
   | {
       mode: 'company';
       companyParam?: string;
       permission?: Permission;
+      anyPermissions?: readonly Permission[];
       csrf?: boolean;
     };
 

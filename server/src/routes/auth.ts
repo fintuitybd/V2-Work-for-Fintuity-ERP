@@ -247,6 +247,8 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
     const active = companies.find((company) => company.id === response.activeCompanyId);
     if (active && active.id !== auth.session.activeCompanyId) {
       await setSessionActiveCompany(app.db, auth.session.id, active.organisationId, active.id);
+    } else if (!active && auth.session.activeCompanyId) {
+      await setSessionActiveCompany(app.db, auth.session.id, null, null);
     }
     return response;
   });
