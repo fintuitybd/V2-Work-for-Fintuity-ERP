@@ -187,23 +187,73 @@ export default function ComplianceCalendarPage() {
       const periodLock = res.periodLock;
       const lockAttempted = Boolean(periodLock?.requested ?? (filingLockPeriod && filingModalEvent.periodId));
       const periodLocked = Boolean(periodLock ? periodLock.locked : filingLockPeriod && filingModalEvent.periodId);
+      const alreadyLocked = periodLock?.reasonCode === 'PERIOD_ALREADY_LOCKED';
+
+      const localizedPeriodLockNotice = (() => {
+        switch (periodLock?.reasonCode) {
+          case 'CLOSE_WORKFLOW_REQUIRED':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because a submitted close run is required before locking.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; লক করার আগে একটি জমাকৃত ক্লোজ রান প্রয়োজন হওয়ায় হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'CLOSE_CHECKER_REQUIRED':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because locking requires close-checker authorization.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; হিসাবকাল লক করতে ক্লোজ-চেকার অনুমোদন প্রয়োজন হওয়ায় এটি খোলা রয়েছে।`,
+            );
+          case 'CLOSE_SELF_APPROVAL':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because the close maker cannot approve the same close run.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; ক্লোজ প্রস্তুতকারী নিজে অনুমোদন করতে পারেন না বলে হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'CLOSE_CHECKS_FAILED':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because blocking close control checks failed.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; বাধ্যতামূলক ক্লোজ নিয়ন্ত্রণ যাচাই ব্যর্থ হওয়ায় হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'CLOSE_RUN_PERIOD_MISMATCH':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because the specified close run belongs to another period.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; নির্ধারিত ক্লোজ রান অন্য হিসাবকালের হওয়ায় হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'NO_LINKED_PERIOD':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; no accounting period is linked to this obligation.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; এই দায়বদ্ধতার সাথে কোনো হিসাবকাল সংযুক্ত নয়।`,
+            );
+          default:
+            return L(
+              `Filing ACK #${filingAckRef} recorded, but the accounting period remained open pending close approval.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে, তবে ক্লোজ অনুমোদন বাকি থাকায় হিসাবকাল খোলা রয়েছে।`,
+            );
+        }
+      })();
 
       publishToast({
-        tone: periodLocked ? 'success' : lockAttempted ? 'warning' : 'success',
+        tone: periodLocked || alreadyLocked ? 'success' : lockAttempted ? 'warning' : 'success',
         title: periodLocked
           ? L('Filing confirmed & period locked', 'দাখিল নিশ্চিত ও হিসাবকাল লক হয়েছে')
-          : lockAttempted
-            ? L('Filing recorded; period kept open', 'দাখিল নথিভুক্ত; হিসাবকাল খোলা রাখা হয়েছে')
-            : L('Filing confirmed & recorded', 'দাখিল নিশ্চিত ও নথিভুক্ত হয়েছে'),
+          : alreadyLocked
+            ? L('Filing recorded; period already locked', 'দাখিল নথিভুক্ত; হিসাবকাল আগে থেকেই লক রয়েছে')
+            : lockAttempted
+              ? L('Filing recorded; period kept open', 'দাখিল নথিভুক্ত; হিসাবকাল খোলা রাখা হয়েছে')
+              : L('Filing confirmed & recorded', 'দাখিল নিশ্চিত ও নথিভুক্ত হয়েছে'),
         message: periodLocked
-          ? L(`Filing ACK #${filingAckRef} recorded and accounting period locked.`, `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত এবং হিসাবকাল লক করা হয়েছে।`)
-          : lockAttempted
-            ? periodLock?.message ??
-              L(
-                `Filing ACK #${filingAckRef} recorded, but the accounting period remained open pending close approval.`,
-                `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে, তবে ক্লোজ অনুমোদন বাকি থাকায় হিসাবকাল খোলা রয়েছে।`,
+          ? L(
+              `Filing ACK #${filingAckRef} recorded and accounting period locked.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত এবং হিসাবকাল লক করা হয়েছে।`,
+            )
+          : alreadyLocked
+            ? L(
+                `Filing ACK #${filingAckRef} recorded; the linked accounting period was already locked.`,
+                `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; সংযুক্ত হিসাবকাল ইতিমধ্যেই লক করা ছিল।`,
               )
-            : L(`Filing ACK #${filingAckRef} recorded successfully.`, `প্রাপ্তি নম্বর #${filingAckRef} সফলভাবে নথিভুক্ত হয়েছে।`),
+            : lockAttempted
+              ? localizedPeriodLockNotice
+              : L(
+                  `Filing ACK #${filingAckRef} recorded successfully.`,
+                  `প্রাপ্তি নম্বর #${filingAckRef} সফলভাবে নথিভুক্ত হয়েছে।`,
+                ),
       });
       setFilingModalEvent(null);
     } catch (error) {
@@ -1093,8 +1143,8 @@ export default function ComplianceCalendarPage() {
                   </span>
                   <p className="text-[12px] text-ql-ink-muted">
                     {L(
-                      'Locks this accounting period once filing is confirmed.',
-                      'দাখিল নিশ্চিত হলে হিসাবকাল লক করবে।',
+                      'Attempts to lock this period through the close approval workflow after filing is recorded.',
+                      'দাখিল নথিভুক্ত হওয়ার পর ক্লোজ অনুমোদন প্রক্রিয়ার মাধ্যমে হিসাবকাল লক করার চেষ্টা করবে।',
                     )}
                   </p>
                 </div>

@@ -1523,7 +1523,7 @@ export async function getStatementDrillDown(
       journals: level2Journals,
       count: level2Journals.length,
       tamperEvidentChainVerified: chainVerification.valid,
-      digestCoverage: chainVerification.digestCoverage ?? 'FULL_LINE_IDENTITY_V2',
+      digestCoverage: chainVerification.digestCoverage ?? 'UNSPECIFIED',
       assuranceNote: chainVerification.assuranceNote ?? 'SHA-256 ledger chain verification completed.',
     },
     level3: {

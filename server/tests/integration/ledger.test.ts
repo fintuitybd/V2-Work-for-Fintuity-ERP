@@ -1416,6 +1416,31 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     );
     expect(assetBRow.rows[0]).toEqual({ status: 'ACTIVE', disposal_journal_id: null });
 
+    // 3b. AST-008 depreciation-run collision: reusing faCollisionKey for POST /fixed-assets/depreciation-run rejects 409 without mutating Asset B or inserting a run
+    const deprCollision = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/fixed-assets/depreciation-run`,
+      { periodId: fixture.periods[0]!.id, runDate: '2025-01-31' },
+      { 'idempotency-key': faCollisionKey },
+    );
+    expect(deprCollision.statusCode, deprCollision.body).toBe(409);
+    expect(deprCollision.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+    const assetBAfterDepr = await database.pool.query<{
+      months_depreciated: number;
+      accumulated_depreciation_poisha: string;
+    }>(
+      `SELECT months_depreciated, accumulated_depreciation_poisha::text AS accumulated_depreciation_poisha
+         FROM fixed_assets WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, assetBId],
+    );
+    expect(assetBAfterDepr.rows[0]).toEqual({ months_depreciated: 0, accumulated_depreciation_poisha: '0' });
+    const deprRunCount = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM fixed_asset_depreciation_runs WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+    expect(deprRunCount.rows[0]!.count).toBe('0');
+
     // 4. Manual journal post collision across two different drafts rejects 409 without mutating second draft
     const draft1 = await createDraft(fixture, journalBody(fixture, { narration: 'Manual A' }));
     const draft2 = await createDraft(fixture, journalBody(fixture, { narration: 'Manual B' }));
@@ -1431,6 +1456,71 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
       draft2.id,
     ]);
     expect(draft2Row.rows[0]!.status).toBe('SUBMITTED');
+
+    // 5. Legacy pre-0031 row (idempotency_operation = NULL, idempotency_request_hash = NULL):
+    //    identical retry reconstructs canonical fingerprint cleanly while conflicting payloads reject 409 without new journals
+    const legacyClient = await database.pool.connect();
+    try {
+      await legacyClient.query('ALTER TABLE journals DISABLE TRIGGER journals_protect_posted');
+      await legacyClient.query(
+        `UPDATE journals SET idempotency_operation = NULL, idempotency_request_hash = NULL WHERE company_id = $1 AND id = $2`,
+        [fixture.companyId, r1.id],
+      );
+    } finally {
+      await legacyClient.query('ALTER TABLE journals ENABLE TRIGGER journals_protect_posted').catch(() => undefined);
+      legacyClient.release();
+    }
+
+    const countBeforeLegacy = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM journals WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+
+    const legacyReplay = await withTransaction(database.pool, (client) =>
+      postSystemJournalWithinTransaction(client, {
+        ...audit,
+        operation: 'MFS_SETTLEMENT',
+        date: '2025-01-18',
+        sourceModule: 'BANK_MFS',
+        sourceDocId,
+        sourceDocRef: 'SETTLE-001',
+        idempotencyKey: sharedKey,
+        narration: 'Concurrent MFS settlement',
+        lines: [
+          { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+          { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+        ],
+      }),
+    );
+    expect(legacyReplay.id).toBe(r1.id);
+
+    for (const variant of conflictingVariants) {
+      await expect(
+        withTransaction(database.pool, (client) =>
+          postSystemJournalWithinTransaction(client, {
+            ...audit,
+            operation: 'MFS_SETTLEMENT',
+            date: '2025-01-18',
+            sourceModule: 'BANK_MFS',
+            sourceDocId,
+            sourceDocRef: 'SETTLE-001',
+            idempotencyKey: sharedKey,
+            narration: 'Concurrent MFS settlement',
+            lines: [
+              { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+              { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+            ],
+            ...variant.patch,
+          } as any),
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_CONFLICT' });
+    }
+
+    const countAfterLegacy = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM journals WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+    expect(countAfterLegacy.rows[0]!.count).toBe(countBeforeLegacy.rows[0]!.count);
   });
 
   it('enforces reversal date >= original posting date and idempotent reversal replay', async () => {

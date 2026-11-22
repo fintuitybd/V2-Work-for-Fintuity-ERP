@@ -1065,7 +1065,7 @@ export async function generateNineTabAuditPackBuffer(
 
   const hashProofStatus = chainCheck
     ? chainCheck.valid
-      ? `VALID (${chainCheck.checkedCount} Journals, 0 Gaps, ${chainCheck.digestCoverage ?? 'FULL_LINE_IDENTITY_V2'})`
+      ? `VALID (${chainCheck.checkedCount} Journals, 0 Gaps, ${chainCheck.digestCoverage ?? 'UNSPECIFIED'})`
       : `BROKEN AT ${chainCheck.brokenAtJournalNumber ?? chainCheck.brokenAtJournalId ?? 'UNKNOWN'}`
     : 'TEMPLATE MODE (NO DATABASE)';
 

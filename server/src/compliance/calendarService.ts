@@ -814,9 +814,13 @@ export async function recordFilingAndAck(
           message: 'Filing recorded; no accounting period is linked to this compliance obligation.',
         };
       } else {
+        const useSavepoint = 'connect' in database && typeof (database as Pool).connect === 'function';
+        if (useSavepoint) {
+          await client.query('SAVEPOINT compliance_period_lock');
+        }
         try {
           const locked = await lockPeriodThroughClosePolicy(client as PoolClient, {
-            organisationId: input.organisationId ?? '',
+            organisationId: input.organisationId ?? null,
             companyId,
             periodId: event.period_id,
             ...(input.closeRunId ? { runId: input.closeRunId } : {}),
@@ -829,6 +833,9 @@ export async function recordFilingAndAck(
             canApproveClose: input.canApproveClose ?? false,
             source: 'COMPLIANCE_FILING',
           });
+          if (useSavepoint) {
+            await client.query('RELEASE SAVEPOINT compliance_period_lock');
+          }
           periodLock = {
             requested: true,
             locked: true,
@@ -838,6 +845,10 @@ export async function recordFilingAndAck(
             message: null,
           };
         } catch (error) {
+          if (useSavepoint) {
+            await client.query('ROLLBACK TO SAVEPOINT compliance_period_lock');
+            await client.query('RELEASE SAVEPOINT compliance_period_lock');
+          }
           if (error instanceof AppError) {
             periodLock = {
               requested: true,

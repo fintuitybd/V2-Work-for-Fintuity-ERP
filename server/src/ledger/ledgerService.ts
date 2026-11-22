@@ -1070,11 +1070,19 @@ export interface LegacyPostingCollisionAuditDto {
   legacyV1JournalCount: number;
   v2JournalCount: number;
   missingFingerprintCount: number;
+  /**
+   * Posted/reversed (source_module, source_doc_id) pairs having more than one journal.
+   * Note: multi-lifecycle modules (e.g. Payroll accrual/disbursement, Recurring installments,
+   * Petty Cash replenishments) legitimately share source_doc_id across distinct operations/refs,
+   * shown in `idempotencyOperations` and `distinctSourceDocRefs`.
+   */
   duplicateSourceDocs: Array<{
     sourceModule: string;
     sourceDocId: string;
     journalCount: number;
     journalIds: string[];
+    distinctSourceDocRefs: string[];
+    idempotencyOperations: string[];
   }>;
 }
 
@@ -1184,10 +1192,21 @@ export async function auditLegacyPostingCollisions(
     source_doc_id: string;
     journal_count: number;
     journal_ids: string[];
+    distinct_source_doc_refs: string[];
+    idempotency_operations: string[];
   }>(
     `SELECT source_module, source_doc_id::text AS source_doc_id,
             count(*)::int AS journal_count,
-            array_agg(id::text ORDER BY posted_at ASC NULLS LAST, id ASC) AS journal_ids
+            array_agg(id::text ORDER BY posted_at ASC NULLS LAST, id ASC) AS journal_ids,
+            COALESCE(
+              array_agg(DISTINCT source_doc_ref ORDER BY source_doc_ref) FILTER (WHERE source_doc_ref IS NOT NULL),
+              ARRAY[]::text[]
+            ) AS distinct_source_doc_refs,
+            COALESCE(
+              array_agg(DISTINCT idempotency_operation ORDER BY idempotency_operation)
+                FILTER (WHERE idempotency_operation IS NOT NULL),
+              ARRAY[]::text[]
+            ) AS idempotency_operations
        FROM journals
       WHERE company_id = $1
         AND status IN ('POSTED', 'REVERSED')
@@ -1208,6 +1227,8 @@ export async function auditLegacyPostingCollisions(
       sourceDocId: row.source_doc_id,
       journalCount: row.journal_count,
       journalIds: row.journal_ids,
+      distinctSourceDocRefs: row.distinct_source_doc_refs,
+      idempotencyOperations: row.idempotency_operations,
     })),
   };
 }

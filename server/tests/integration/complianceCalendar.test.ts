@@ -342,6 +342,9 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       const tdsEvtNoRun = listRes
         .json()
         .events.find((e: any) => e.category === 'TDS_MONTHLY' && e.periodId === noRunPeriod.id);
+      const vdsEvtNoRun = listRes
+        .json()
+        .events.find((e: any) => e.category === 'VDS_DEPOSIT' && e.periodId === noRunPeriod.id);
       const vatEvtPolicy = listRes
         .json()
         .events.find((e: any) => e.category === 'VAT_91' && e.periodId === policyPeriod.id);
@@ -350,6 +353,7 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
         .events.find((e: any) => e.category === 'TDS_MONTHLY' && e.periodId === policyPeriod.id);
       expect(vatEvtNoRun).toBeDefined();
       expect(tdsEvtNoRun).toBeDefined();
+      expect(vdsEvtNoRun).toBeDefined();
       expect(vatEvtPolicy).toBeDefined();
       expect(tdsEvtPolicy).toBeDefined();
 
@@ -441,6 +445,39 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
         [companyId, policyPeriod.id],
       );
       expect(periodCheck3.rows[0]!.status).toBe('OPEN');
+
+      // 3b. Cross-period closeRunId mismatch: filing noRunPeriod with policyPeriod's SUBMITTED closeRunId
+      //     must save FILED without approving policyPeriod's close run or locking either period
+      const mismatchFile = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${vdsEvtNoRun.id}/file`,
+        {
+          filingReference: 'NBR-VDS-MISMATCH-001',
+          lockPeriod: true,
+          closeRunId: runId,
+        },
+      );
+      expect(mismatchFile.statusCode, mismatchFile.body).toBe(200);
+      expect(mismatchFile.json().event.status).toBe('FILED');
+      expect(mismatchFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_RUN_PERIOD_MISMATCH',
+      });
+      const mismatchPeriodCheck = await database.pool.query<{ id: string; status: string }>(
+        `SELECT id, status FROM periods WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+        [companyId, [noRunPeriod.id, policyPeriod.id]],
+      );
+      for (const row of mismatchPeriodCheck.rows) {
+        expect(row.status).toBe('OPEN');
+      }
+      const runBeforeValidCheckerLock = await database.pool.query<{ status: string }>(
+        `SELECT status FROM close_runs WHERE company_id = $1 AND id = $2`,
+        [companyId, runId],
+      );
+      expect(runBeforeValidCheckerLock.rows[0]!.status).toBe('SUBMITTED');
 
       // 4. Independent checker (controller) files another obligation on policyPeriod with lockPeriod=true:
       //    approves the SUBMITTED close run and locks the period via the shared close policy.

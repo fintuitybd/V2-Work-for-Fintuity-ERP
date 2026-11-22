@@ -977,7 +977,8 @@ export async function submitCloseRun(
 
 export async function lockPeriodThroughClosePolicy(
   client: PoolClient,
-  input: Omit<CloseAuditContext, 'sessionId' | 'ip' | 'requestId'> & {
+  input: Omit<CloseAuditContext, 'organisationId' | 'sessionId' | 'ip' | 'requestId'> & {
+    organisationId?: string | null;
     sessionId?: string | null;
     ip?: string | null;
     requestId?: string | null;
@@ -1045,6 +1046,14 @@ export async function lockPeriodThroughClosePolicy(
       'Locking an accounting period requires a submitted close run passing all close controls and checker approval.',
     );
   }
+  if (input.periodId && row.period_id !== input.periodId) {
+    throw new AppError(
+      409,
+      'CLOSE_RUN_PERIOD_MISMATCH',
+      'The specified close run does not belong to this accounting period.',
+      { expectedPeriodId: input.periodId, actualPeriodId: row.period_id, closeRunId: row.id },
+    );
+  }
   if (row.status !== 'SUBMITTED') {
     throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be approved to lock a period.');
   }
@@ -1107,7 +1116,7 @@ export async function lockPeriodThroughClosePolicy(
     metadata: { periodStatusAfter: 'LOCKED', source: input.source ?? 'CLOSE_DECIDE' },
   });
   await writeAuditEvent(client, {
-    organisationId: input.organisationId,
+    organisationId: input.organisationId ?? null,
     companyId: input.companyId,
     actorUserId: input.actorUserId,
     sessionId: input.sessionId,
@@ -1128,7 +1137,7 @@ export async function lockPeriodThroughClosePolicy(
     requestId: input.requestId,
   });
   await writeAuditEvent(client, {
-    organisationId: input.organisationId,
+    organisationId: input.organisationId ?? null,
     companyId: input.companyId,
     actorUserId: input.actorUserId,
     sessionId: input.sessionId,
