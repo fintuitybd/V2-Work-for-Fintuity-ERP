@@ -1,5 +1,14 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { migrateDown, migrateUp } from '../../src/migrations/runner.ts';
+import { buildApp } from '../../src/app.ts';
+import { createLogger } from '../../src/logger.ts';
+import { migrateDown, migrateUp, migrationStatus } from '../../src/migrations/runner.ts';
+import { captureControlSnapshot, seedBaselineFixture } from '../helpers/baselineFixture.ts';
+import { authHeaders, testConfig } from '../helpers/identity.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
@@ -553,4 +562,504 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0029_p0_hash_chain_immutability_and_cleanup',
     ]);
   }, 90_000);
+
+  it('matches clean install schema/checksums after upgrading a populated 0028 database and preserves balances and grants', async () => {
+    const cleanDb = await createTestDatabase();
+    const upgradeDb = await createTestDatabase();
+
+    try {
+      const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
+      expect(cleanFirst.applied).toHaveLength(29);
+      expect(cleanFirst.alreadyApplied).toBe(0);
+
+      const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
+      expect(cleanStatus).toHaveLength(29);
+      expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
+
+      const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
+      expect(cleanRerun.applied).toEqual([]);
+      expect(cleanRerun.alreadyApplied).toBe(29);
+
+      const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
+
+      const priorApply = await migrateUp({
+        pool: upgradeDb.pool,
+        nodeEnv: 'test',
+        to: '0028_fix_schema_triggers_constraints_and_views',
+      });
+      expect(priorApply.applied).toHaveLength(28);
+      expect(priorApply.alreadyApplied).toBe(0);
+
+      const pool = upgradeDb.pool;
+      const org = await pool.query<{ id: string }>(
+        `INSERT INTO organisations (name) VALUES ('Upgrade Baseline Org') RETURNING id`,
+      );
+      const organisationId = org.rows[0]!.id;
+
+      const roleUsers: Array<{ key: string; email: string; name: string; role: string }> = [
+        { key: 'owner', email: 'upgrade.owner@example.test', name: 'Upgrade Owner', role: 'OWNER' },
+        { key: 'controller', email: 'upgrade.controller@example.test', name: 'Upgrade Controller', role: 'CONTROLLER' },
+        {
+          key: 'alphaAccountant',
+          email: 'upgrade.alpha.accountant@example.test',
+          name: 'Alpha Accountant',
+          role: 'ACCOUNTANT',
+        },
+        {
+          key: 'alphaOperator',
+          email: 'upgrade.alpha.operator@example.test',
+          name: 'Alpha Operator',
+          role: 'OPERATOR',
+        },
+        { key: 'alphaAuditor', email: 'upgrade.alpha.auditor@example.test', name: 'Alpha Auditor', role: 'AUDITOR' },
+        {
+          key: 'betaAccountant',
+          email: 'upgrade.beta.accountant@example.test',
+          name: 'Beta Accountant',
+          role: 'ACCOUNTANT',
+        },
+      ];
+      const userIds: Record<string, string> = {};
+      const membershipIds: Record<string, string> = {};
+      for (const spec of roleUsers) {
+        const u = await pool.query<{ id: string }>(
+          `INSERT INTO users (email, name, status, email_verified_at)
+           VALUES ($1, $2, 'ACTIVE', now()) RETURNING id`,
+          [spec.email, spec.name],
+        );
+        userIds[spec.key] = u.rows[0]!.id;
+        const m = await pool.query<{ id: string }>(
+          `INSERT INTO memberships (organisation_id, user_id, role, status)
+           VALUES ($1, $2, $3, 'ACTIVE') RETURNING id`,
+          [organisationId, userIds[spec.key], spec.role],
+        );
+        membershipIds[spec.key] = m.rows[0]!.id;
+      }
+
+      const alphaRow = await pool.query<{ id: string }>(
+        `INSERT INTO companies (organisation_id, legal_name, status)
+         VALUES ($1, 'Company Alpha Ltd', 'ACTIVE') RETURNING id`,
+        [organisationId],
+      );
+      const betaRow = await pool.query<{ id: string }>(
+        `INSERT INTO companies (organisation_id, legal_name, status)
+         VALUES ($1, 'Company Beta Ltd', 'ACTIVE') RETURNING id`,
+        [organisationId],
+      );
+      const alphaId = alphaRow.rows[0]!.id;
+      const betaId = betaRow.rows[0]!.id;
+
+      for (const [membershipKey, companyIds] of [
+        ['controller', [alphaId, betaId]],
+        ['alphaAccountant', [alphaId]],
+        ['alphaOperator', [alphaId]],
+        ['alphaAuditor', [alphaId]],
+        ['betaAccountant', [betaId]],
+      ] as const) {
+        for (const companyId of companyIds) {
+          await pool.query(
+            `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status)
+             VALUES ($1, $2, $3, 'ACTIVE')`,
+            [organisationId, companyId, membershipIds[membershipKey]],
+          );
+        }
+      }
+
+      const setupCompany = async (
+        companyId: string,
+        actorId: string,
+        journalSpecs: Array<{
+          branchKey: 'hq' | 'ctg';
+          periodKey: 'jan' | 'feb';
+          date: string;
+          number: string;
+          postedAt: string;
+          debitCode: '1010' | '5000';
+          creditCode: '1010' | '3000' | '4000';
+          amountPoisha: string;
+          narration: string;
+        }>,
+      ) => {
+        const hq = await pool.query<{ id: string }>(
+          `INSERT INTO branches (company_id, code, name_en, is_principal, created_by, updated_by)
+           VALUES ($1, 'HQ', 'Head Office', true, $2, $2) RETURNING id`,
+          [companyId, actorId],
+        );
+        const ctg = await pool.query<{ id: string }>(
+          `INSERT INTO branches (company_id, code, name_en, is_principal, created_by, updated_by)
+           VALUES ($1, 'CTG', 'Chattogram Branch', false, $2, $2) RETURNING id`,
+          [companyId, actorId],
+        );
+        const branchByKey = { hq: hq.rows[0]!.id, ctg: ctg.rows[0]!.id };
+
+        const fy = await pool.query<{ id: string }>(
+          `INSERT INTO fiscal_years (company_id, label, start_date, end_date, status, created_by)
+           VALUES ($1, 'FY 2026', '2026-01-01', '2026-12-31', 'OPEN', $2) RETURNING id`,
+          [companyId, actorId],
+        );
+        const jan = await pool.query<{ id: string }>(
+          `INSERT INTO periods (company_id, fiscal_year_id, code, label, start_date, end_date, status)
+           VALUES ($1, $2, '2026-01', 'Jan 2026', '2026-01-01', '2026-01-31', 'OPEN') RETURNING id`,
+          [companyId, fy.rows[0]!.id],
+        );
+        const feb = await pool.query<{ id: string }>(
+          `INSERT INTO periods (company_id, fiscal_year_id, code, label, start_date, end_date, status)
+           VALUES ($1, $2, '2026-02', 'Feb 2026', '2026-02-01', '2026-02-28', 'OPEN') RETURNING id`,
+          [companyId, fy.rows[0]!.id],
+        );
+        const periodByKey = { jan: jan.rows[0]!.id, feb: feb.rows[0]!.id };
+
+        const accounts: Record<string, string> = {};
+        for (const [code, name, type, sub] of [
+          ['1010', 'Cash', 'ASSET', 'CURRENT_ASSET'],
+          ['3000', 'Share Capital', 'EQUITY', 'EQUITY_CAPITAL'],
+          ['4000', 'Service Revenue', 'REVENUE', 'OPERATING_REVENUE'],
+          ['5000', 'Office Expense', 'EXPENSE', 'OPERATING_EXPENSE'],
+        ] as const) {
+          const acc = await pool.query<{ id: string }>(
+            `INSERT INTO accounts (company_id, code, name_en, account_type, sub_category, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id`,
+            [companyId, code, name, type, sub, actorId],
+          );
+          accounts[code] = acc.rows[0]!.id;
+        }
+
+        for (const j of journalSpecs) {
+          const draft = await pool.query<{ id: string }>(
+            `INSERT INTO journals (company_id, branch_id, period_id, document_date, posting_date, source_module, narration_en, status, created_by)
+             VALUES ($1, $2, $3, $4::date, $4::date, 'MANUAL_JOURNAL', $5, 'DRAFT', $6) RETURNING id`,
+            [companyId, branchByKey[j.branchKey], periodByKey[j.periodKey], j.date, j.narration, actorId],
+          );
+          const journalId = draft.rows[0]!.id;
+          await pool.query(
+            `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+             VALUES ($1, $2, 1, $3, $5::bigint, 0), ($1, $2, 2, $4, 0, $5::bigint)`,
+            [companyId, journalId, accounts[j.debitCode], accounts[j.creditCode], j.amountPoisha],
+          );
+          await pool.query(
+            `UPDATE journals
+                SET status = 'POSTED', journal_number = $3, posted_at = $4::timestamptz, posted_by = $5
+              WHERE company_id = $1 AND id = $2`,
+            [companyId, journalId, j.number, j.postedAt, actorId],
+          );
+        }
+
+        return { periodByKey };
+      };
+
+      const alphaSetup = await setupCompany(alphaId, userIds.alphaAccountant!, [
+        {
+          branchKey: 'hq',
+          periodKey: 'jan',
+          date: '2026-01-10',
+          number: 'JE-0001',
+          postedAt: '2026-01-10T10:00:00Z',
+          debitCode: '1010',
+          creditCode: '3000',
+          amountPoisha: '5000000',
+          narration: 'Alpha opening capital HQ',
+        },
+        {
+          branchKey: 'ctg',
+          periodKey: 'jan',
+          date: '2026-01-15',
+          number: 'JE-0002',
+          postedAt: '2026-01-15T10:00:00Z',
+          debitCode: '1010',
+          creditCode: '4000',
+          amountPoisha: '1250050',
+          narration: 'Alpha Jan service revenue CTG',
+        },
+        {
+          branchKey: 'hq',
+          periodKey: 'feb',
+          date: '2026-02-05',
+          number: 'JE-0003',
+          postedAt: '2026-02-05T10:00:00Z',
+          debitCode: '5000',
+          creditCode: '1010',
+          amountPoisha: '320025',
+          narration: 'Alpha Feb office expense HQ',
+        },
+      ]);
+
+      await setupCompany(betaId, userIds.betaAccountant!, [
+        {
+          branchKey: 'hq',
+          periodKey: 'jan',
+          date: '2026-01-12',
+          number: 'JE-0001',
+          postedAt: '2026-01-12T10:00:00Z',
+          debitCode: '1010',
+          creditCode: '3000',
+          amountPoisha: '2500000',
+          narration: 'Beta capital injection HQ',
+        },
+        {
+          branchKey: 'ctg',
+          periodKey: 'feb',
+          date: '2026-02-14',
+          number: 'JE-0002',
+          postedAt: '2026-02-14T10:00:00Z',
+          debitCode: '1010',
+          creditCode: '4000',
+          amountPoisha: '800075',
+          narration: 'Beta Feb revenue CTG',
+        },
+      ]);
+
+      await pool.query(
+        `INSERT INTO close_runs (
+           company_id, period_id, status, prepared_by, submitted_by, submitted_at,
+           decided_by, decided_at, decision_reason, evidence_reference, snapshot_hash
+         ) VALUES (
+           $1, $2, 'APPROVED', $3, $3, '2026-02-01T09:00:00Z',
+           $4, '2026-02-01T11:00:00Z', 'Pre-upgrade close approved by controller.',
+           'CLOSE-PRE-0029', $5
+         )`,
+        [alphaId, alphaSetup.periodByKey.jan, userIds.alphaAccountant, userIds.controller, 'a'.repeat(64)],
+      );
+      await pool.query(
+        `UPDATE periods
+            SET status = 'LOCKED', closed_at = '2026-02-01T11:00:00Z', closed_by = $3,
+                locked_at = '2026-02-01T11:00:00Z', locked_by = $3
+          WHERE company_id = $1 AND id = $2`,
+        [alphaId, alphaSetup.periodByKey.jan, userIds.controller],
+      );
+
+      const preUpgrade = await captureControlSnapshot(pool);
+      expect(preUpgrade.migrations).toHaveLength(28);
+      expect(preUpgrade.companyTotals.every((total) => total.signedNetPoisha === '0')).toBe(true);
+
+      const upgrade = await migrateUp({ pool, nodeEnv: 'test' });
+      expect(upgrade.applied).toEqual(['0029_p0_hash_chain_immutability_and_cleanup']);
+      expect(upgrade.alreadyApplied).toBe(28);
+
+      const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
+      expect(upgradeStatus).toHaveLength(29);
+      expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
+
+      const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
+      expect(upgradeRerun.applied).toEqual([]);
+      expect(upgradeRerun.alreadyApplied).toBe(29);
+
+      const postUpgrade = await captureControlSnapshot(pool);
+      expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
+      expect(postUpgrade.tables).toEqual(cleanSnapshot.tables);
+      expect(postUpgrade.signedBalances).toEqual(preUpgrade.signedBalances);
+      expect(postUpgrade.companyTotals).toEqual(preUpgrade.companyTotals);
+      expect(postUpgrade.periods).toEqual(preUpgrade.periods);
+      expect(postUpgrade.closeRuns).toEqual(preUpgrade.closeRuns);
+      expect(postUpgrade.grants).toEqual(preUpgrade.grants);
+
+      const postedSeqs = await pool.query<{ company_id: string; hash_seq: string | null }>(
+        `SELECT company_id, hash_seq::text
+           FROM journals
+          WHERE status IN ('POSTED', 'REVERSED')
+          ORDER BY posted_at ASC NULLS LAST, journal_number ASC NULLS LAST, id ASC`,
+      );
+      expect(postedSeqs.rows).toHaveLength(5);
+      let prevSeq = 0n;
+      for (const row of postedSeqs.rows) {
+        expect(row.hash_seq).not.toBeNull();
+        const seq = BigInt(row.hash_seq!);
+        expect(seq > prevSeq).toBe(true);
+        prevSeq = seq;
+      }
+    } finally {
+      await upgradeDb.cleanup();
+      await cleanDb.cleanup();
+    }
+  }, 120_000);
+
+  it('seeds a reusable two-company, two-branch, two-period baseline fixture with role visibility and approved close', async () => {
+    const db = await createTestDatabase();
+    let app: Awaited<ReturnType<typeof buildApp>> | undefined;
+
+    try {
+      await migrateUp({ pool: db.pool, nodeEnv: 'test' });
+      const config = testConfig(db.url, { AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000' });
+      app = await buildApp({ config, pool: db.pool, logger: createLogger(config) });
+
+      const fixture = await seedBaselineFixture(db.pool, app);
+      expect(fixture.companies.alpha.legalName).toBe('Company Alpha Ltd');
+      expect(fixture.companies.beta.legalName).toBe('Company Beta Ltd');
+      expect(fixture.companies.alpha.branches.hq.isPrincipal).toBe(true);
+      expect(fixture.companies.alpha.branches.ctg.isPrincipal).toBe(false);
+      expect(fixture.companies.beta.branches.hq.isPrincipal).toBe(true);
+      expect(fixture.companies.beta.branches.ctg.isPrincipal).toBe(false);
+      expect(fixture.companies.alpha.periods.all.length).toBeGreaterThanOrEqual(2);
+      expect(fixture.companies.beta.periods.all.length).toBeGreaterThanOrEqual(2);
+
+      const snapshot = await captureControlSnapshot(db.pool);
+      expect(snapshot.companies.map((company) => company.legalName)).toEqual(['Company Alpha Ltd', 'Company Beta Ltd']);
+      expect(snapshot.branches).toHaveLength(4);
+      expect(snapshot.companyTotals).toHaveLength(2);
+      for (const total of snapshot.companyTotals) {
+        expect(BigInt(total.debitPoisha) > 0n).toBe(true);
+        expect(total.debitPoisha).toBe(total.creditPoisha);
+        expect(total.signedNetPoisha).toBe('0');
+      }
+
+      const alphaJanPeriod = snapshot.periods.find(
+        (period) => period.companyId === fixture.companies.alpha.id && period.code === '2026-01',
+      );
+      const alphaFebPeriod = snapshot.periods.find(
+        (period) => period.companyId === fixture.companies.alpha.id && period.code === '2026-02',
+      );
+      const betaJanPeriod = snapshot.periods.find(
+        (period) => period.companyId === fixture.companies.beta.id && period.code === '2026-01',
+      );
+      const betaFebPeriod = snapshot.periods.find(
+        (period) => period.companyId === fixture.companies.beta.id && period.code === '2026-02',
+      );
+      expect(alphaJanPeriod?.status).toBe('LOCKED');
+      expect(alphaFebPeriod?.status).toBe('OPEN');
+      expect(betaJanPeriod?.status).toBe('OPEN');
+      expect(betaFebPeriod?.status).toBe('OPEN');
+
+      expect(snapshot.closeRuns).toHaveLength(1);
+      const closeRun = snapshot.closeRuns[0]!;
+      expect(closeRun.companyId).toBe(fixture.companies.alpha.id);
+      expect(closeRun.periodCode).toBe('2026-01');
+      expect(closeRun.status).toBe('APPROVED');
+      expect(closeRun.decidedBy).toBeTruthy();
+      expect(closeRun.decidedBy).not.toBe(closeRun.preparedBy);
+      expect(closeRun.decidedBy).not.toBe(closeRun.submittedBy);
+
+      const expectedVisibility: Array<{
+        user: (typeof fixture.users)[keyof typeof fixture.users];
+        expectedCompanies: Array<{ id: string; role: string }>;
+      }> = [
+        {
+          user: fixture.users.owner,
+          expectedCompanies: [
+            { id: fixture.companies.alpha.id, role: 'OWNER' },
+            { id: fixture.companies.beta.id, role: 'OWNER' },
+          ],
+        },
+        {
+          user: fixture.users.controller,
+          expectedCompanies: [
+            { id: fixture.companies.alpha.id, role: 'CONTROLLER' },
+            { id: fixture.companies.beta.id, role: 'CONTROLLER' },
+          ],
+        },
+        {
+          user: fixture.users.alphaAccountant,
+          expectedCompanies: [{ id: fixture.companies.alpha.id, role: 'ACCOUNTANT' }],
+        },
+        {
+          user: fixture.users.alphaOperator,
+          expectedCompanies: [{ id: fixture.companies.alpha.id, role: 'OPERATOR' }],
+        },
+        {
+          user: fixture.users.alphaAuditor,
+          expectedCompanies: [{ id: fixture.companies.alpha.id, role: 'AUDITOR' }],
+        },
+        {
+          user: fixture.users.betaAccountant,
+          expectedCompanies: [{ id: fixture.companies.beta.id, role: 'ACCOUNTANT' }],
+        },
+      ];
+
+      for (const check of expectedVisibility) {
+        const me = await app.inject({
+          method: 'GET',
+          url: '/api/v1/auth/me',
+          headers: authHeaders(check.user.cookies),
+        });
+        expect(me.statusCode).toBe(200);
+        const body = me.json();
+        expect(
+          body.companies.map((company: { id: string; role: string }) => ({ id: company.id, role: company.role })),
+        ).toEqual(check.expectedCompanies);
+      }
+    } finally {
+      await app?.close();
+      await db.cleanup();
+    }
+  }, 120_000);
+
+  it('preserves migrations, checksums, signed balances, period/close states, and grants across pg_dump and pg_restore', async () => {
+    const sourceDb = await createTestDatabase();
+    const restoredDb = await createTestDatabase();
+    const dumpPath = path.join(tmpdir(), `ledgervault-baseline-${randomUUID()}.dump`);
+    let app: Awaited<ReturnType<typeof buildApp>> | undefined;
+
+    const binaryMajor = (candidate: string): number => {
+      try {
+        const out = execFileSync(candidate, ['--version'], { encoding: 'utf8' });
+        const match = /(\d+)(?:\.\d+)?/.exec(out);
+        return match ? Number(match[1]) : 0;
+      } catch {
+        return 0;
+      }
+    };
+
+    const findPostgresBinary = (name: 'pg_dump' | 'pg_restore', preferredMajor: number): string => {
+      const override = process.env[name.toUpperCase()]?.trim();
+      if (override) {
+        if (!existsSync(override)) throw new Error(`${name} override does not exist: ${override}`);
+        return override;
+      }
+      const candidates: string[] = [];
+      try {
+        const locator = execFileSync(process.platform === 'win32' ? 'where' : 'which', [name], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        for (const line of locator.split(/\r?\n/)) {
+          if (line.trim()) candidates.push(line.trim());
+        }
+      } catch {
+        // Ignore missing PATH entry; check standard Windows PostgreSQL locations below.
+      }
+      if (process.platform === 'win32') {
+        for (const rootPath of ['C:\\Program Files\\PostgreSQL', 'C:\\Program Files (x86)\\PostgreSQL']) {
+          if (!existsSync(rootPath)) continue;
+          for (const version of readdirSync(rootPath).filter((entry) => /^\d+$/.test(entry))) {
+            candidates.push(path.join(rootPath, version, 'bin', `${name}.exe`));
+          }
+        }
+      }
+      const existing = Array.from(new Set(candidates)).filter((candidate) => existsSync(candidate));
+      const exact = existing.find((candidate) => binaryMajor(candidate) === preferredMajor);
+      if (exact) return exact;
+      throw new Error(`No ${name} binary matching PostgreSQL server major ${preferredMajor} was found.`);
+    };
+
+    try {
+      await migrateUp({ pool: sourceDb.pool, nodeEnv: 'test' });
+      const config = testConfig(sourceDb.url, { AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000' });
+      app = await buildApp({ config, pool: sourceDb.pool, logger: createLogger(config) });
+
+      await seedBaselineFixture(sourceDb.pool, app);
+      await app.close();
+      app = undefined;
+
+      const sourceSnapshot = await captureControlSnapshot(sourceDb.pool);
+      const versionResult = await sourceDb.pool.query<{ server_version_num: string }>('SHOW server_version_num');
+      const serverMajor = Math.floor(Number(versionResult.rows[0]?.server_version_num ?? 0) / 10_000);
+      const pgDump = findPostgresBinary('pg_dump', serverMajor);
+      const pgRestore = findPostgresBinary('pg_restore', serverMajor);
+
+      execFileSync(pgDump, ['--format=custom', '--no-owner', '--no-privileges', `--file=${dumpPath}`, sourceDb.url], {
+        encoding: 'utf8',
+      });
+      execFileSync(
+        pgRestore,
+        ['--no-owner', '--no-privileges', '--exit-on-error', `--dbname=${restoredDb.url}`, dumpPath],
+        { encoding: 'utf8' },
+      );
+
+      const restoredSnapshot = await captureControlSnapshot(restoredDb.pool);
+      expect(restoredSnapshot).toEqual(sourceSnapshot);
+    } finally {
+      if (existsSync(dumpPath)) rmSync(dumpPath, { force: true });
+      await app?.close();
+      await restoredDb.cleanup();
+      await sourceDb.cleanup();
+    }
+  }, 120_000);
 });
