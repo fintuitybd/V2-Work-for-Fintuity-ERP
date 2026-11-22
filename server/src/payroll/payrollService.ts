@@ -482,6 +482,10 @@ function isoDateToUtcDayNumber(isoDate: string): number {
   const month = Number(match[2]);
   const day = Number(match[3]);
   const ms = Date.UTC(year, month - 1, day);
+  const check = new Date(ms);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) {
+    throw new AppError(400, 'INVALID_DATE_FORMAT', `Invalid calendar date "${isoDate}".`);
+  }
   return Math.floor(ms / 86_400_000);
 }
 
@@ -1548,6 +1552,7 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
     }
     const periodStart = dbDateToIso(period.start_date);
     const periodEnd = dbDateToIso(period.end_date);
+    isoDateToUtcDayNumber(input.batchDate);
     if (input.batchDate < periodStart || input.batchDate > periodEnd) {
       throw new AppError(
         400,

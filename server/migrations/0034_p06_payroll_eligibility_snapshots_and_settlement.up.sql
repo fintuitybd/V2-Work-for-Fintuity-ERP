@@ -212,6 +212,23 @@ BEGIN
     IF NEW.snapshot_status IS DISTINCT FROM OLD.snapshot_status
        OR NEW.snapshot_frozen_at IS DISTINCT FROM OLD.snapshot_frozen_at
        OR NEW.employee_id IS DISTINCT FROM OLD.employee_id
+       OR NEW.period_days IS DISTINCT FROM OLD.period_days
+       OR NEW.eligible_days IS DISTINCT FROM OLD.eligible_days
+       OR NEW.proration_basis IS DISTINCT FROM OLD.proration_basis
+       OR NEW.effective_start_date IS DISTINCT FROM OLD.effective_start_date
+       OR NEW.effective_end_date IS DISTINCT FROM OLD.effective_end_date
+       OR NEW.basic_poisha IS DISTINCT FROM OLD.basic_poisha
+       OR NEW.hra_poisha IS DISTINCT FROM OLD.hra_poisha
+       OR NEW.medical_poisha IS DISTINCT FROM OLD.medical_poisha
+       OR NEW.conveyance_poisha IS DISTINCT FROM OLD.conveyance_poisha
+       OR NEW.ot_hours_scaled IS DISTINCT FROM OLD.ot_hours_scaled
+       OR NEW.ot_amount_poisha IS DISTINCT FROM OLD.ot_amount_poisha
+       OR NEW.festival_bonus_poisha IS DISTINCT FROM OLD.festival_bonus_poisha
+       OR NEW.gross_pay_poisha IS DISTINCT FROM OLD.gross_pay_poisha
+       OR NEW.pf_employee_poisha IS DISTINCT FROM OLD.pf_employee_poisha
+       OR NEW.pf_employer_poisha IS DISTINCT FROM OLD.pf_employer_poisha
+       OR NEW.gratuity_accrued_poisha IS DISTINCT FROM OLD.gratuity_accrued_poisha
+       OR NEW.tds_poisha IS DISTINCT FROM OLD.tds_poisha
        OR NEW.net_pay_poisha IS DISTINCT FROM OLD.net_pay_poisha
        OR NEW.snapshot_employee_code IS DISTINCT FROM OLD.snapshot_employee_code
        OR NEW.snapshot_name_en IS DISTINCT FROM OLD.snapshot_name_en
@@ -224,7 +241,7 @@ BEGIN
        OR NEW.snapshot_bank_account_number IS DISTINCT FROM OLD.snapshot_bank_account_number
        OR NEW.snapshot_bank_routing_number IS DISTINCT FROM OLD.snapshot_bank_routing_number
        OR NEW.snapshot_mfs_number IS DISTINCT FROM OLD.snapshot_mfs_number THEN
-      RAISE EXCEPTION 'Cannot modify frozen payroll run line payout snapshot or net payout (line %)', OLD.id
+      RAISE EXCEPTION 'Cannot modify frozen payroll run line payout snapshot or pay amounts (line %)', OLD.id
         USING ERRCODE = '55000';
     END IF;
   END IF;
@@ -236,6 +253,32 @@ DROP TRIGGER IF EXISTS payroll_run_lines_snapshot_immutability ON payroll_run_li
 CREATE TRIGGER payroll_run_lines_snapshot_immutability
   BEFORE UPDATE ON payroll_run_lines
   FOR EACH ROW EXECUTE FUNCTION guard_payroll_run_line_snapshot_immutability();
+
+CREATE OR REPLACE FUNCTION guard_payroll_run_line_posted_delete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_run_status text;
+BEGIN
+  SELECT status
+    INTO v_run_status
+    FROM payroll_runs
+   WHERE company_id = OLD.company_id
+     AND id = OLD.run_id;
+
+  IF v_run_status IN ('POSTED', 'DISBURSED') THEN
+    RAISE EXCEPTION 'Cannot delete payroll run lines from a % payroll run (line %)', v_run_status, OLD.id
+      USING ERRCODE = '55000';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS payroll_run_lines_posted_delete_guard ON payroll_run_lines;
+CREATE TRIGGER payroll_run_lines_posted_delete_guard
+  BEFORE DELETE ON payroll_run_lines
+  FOR EACH ROW EXECUTE FUNCTION guard_payroll_run_line_posted_delete();
 
 -- 5. Per-channel payroll settlement tracking
 CREATE TABLE IF NOT EXISTS payroll_disbursements (

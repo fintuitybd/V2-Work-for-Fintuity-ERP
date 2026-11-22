@@ -1107,7 +1107,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         );
       }
 
-      return { coId, fyPeriods };
+      return { coId, fiscalYearId: fy1.json().fiscalYear.id as string, fyPeriods };
     }
 
     it('FIN-02/FLOW-006: excludes future joiners and separated staff, enforces batchDate in period, prorates mid-period employees, and applies effective-dated tax rules', async () => {
@@ -1168,6 +1168,15 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       });
       expect(badBatchRes.statusCode).toBe(400);
       expect(badBatchRes.json().code).toBe('PAYROLL_BATCH_DATE_OUTSIDE_PERIOD');
+
+      // Invalid calendar rollover date (Feb 31) rejected with 400 instead of silent JS date rollover / PG 500
+      const febPeriodCal = fyPeriods.find((p) => p.code.startsWith('2027-02'))!;
+      const invalidCalDate = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: febPeriodCal.id,
+        batchDate: '2027-02-31',
+      });
+      expect(invalidCalDate.statusCode).toBe(400);
+      expect(invalidCalDate.json().code).toBe('INVALID_DATE_FORMAT');
 
       // November run includes ONLY Emp A (10,000.00 BDT), NOT Emp B (40,000.00 BDT)
       const novDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
@@ -1291,7 +1300,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
     });
 
     it('FLOW-003: freezes beneficiary payout snapshots at approval, keeps exports byte-identical after master edits, and gates historic runs', async () => {
-      const { coId, fyPeriods } = await setupIsolatedCompany('SnapshotFlow003');
+      const { coId, fiscalYearId, fyPeriods } = await setupIsolatedCompany('SnapshotFlow003');
       const octPeriod = fyPeriods.find((p) => p.code.startsWith('2026-10'))!;
       const novPeriod = fyPeriods.find((p) => p.code.startsWith('2026-11'))!;
 
@@ -1420,6 +1429,128 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
           .json()
           .return.lines.some((l: any) => l.partyName === 'Original Bank Name' && l.partyTin === '111122223333'),
       ).toBe(true);
+
+      // Verify GET /payroll/runs/:runId AND Audit Pack Tab 7 ('Section 177 WHT Schedule') also read frozen snapshot
+      const fetchedRun = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/runs/${runId}`);
+      expect(fetchedRun.statusCode).toBe(200);
+      const frozenSnap1 = fetchedRun.json().run.lines.find((l: any) => l.employeeId === emp1);
+      expect(frozenSnap1.employeeNameEn).toBe('Original Bank Name');
+      expect(frozenSnap1.paymentChannel).toBe('BANK');
+      expect(frozenSnap1.bankAccountNumber).toBe('1000200030004001');
+
+      const auditPackRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fiscalYearId}`,
+      );
+      expect(auditPackRes.statusCode, auditPackRes.body).toBe(200);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(auditPackRes.rawPayload as unknown as ArrayBuffer);
+      const tab7 = wb.getWorksheet('Section 177 WHT Schedule');
+      expect(tab7).toBeDefined();
+      const tab7Rows: string[] = [];
+      tab7?.eachRow((r) => tab7Rows.push(JSON.stringify(r.values)));
+      const tab7Text = tab7Rows.join('\n');
+      expect(tab7Text).toContain('Original Bank Name');
+      expect(tab7Text).toContain('111122223333');
+      expect(tab7Text).not.toContain('Tampered Bank Name');
+      expect(tab7Text).not.toContain('999988887777');
+
+      // Verify disbursement still routes emp1 using frozen BANK channel even though master is now CASH
+      const cashGl = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '1191',
+        nameEn: 'Cash Test GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      const cashBa = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/bank-accounts`, {
+        name: 'Cash Account',
+        kind: 'CASH',
+        glAccountId: cashGl.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(cashBa.statusCode, cashBa.body).toBe(201);
+      const bankGl2 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '1192',
+        nameEn: 'Bank Test GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      const bankBa2 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/bank-accounts`, {
+        name: 'Bank Account',
+        kind: 'BANK',
+        provider: 'BRAC Bank',
+        maskedNumber: '****1192',
+        glAccountId: bankGl2.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(bankBa2.statusCode, bankBa2.body).toBe(201);
+      const bkashGl2 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '1193',
+        nameEn: 'bKash Test GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      const bkashBa2 = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/bank-accounts`, {
+        name: 'bKash Account',
+        kind: 'MFS',
+        provider: 'bKash',
+        maskedNumber: '****1193',
+        glAccountId: bkashGl2.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(bkashBa2.statusCode, bkashBa2.body).toBe(201);
+
+      const cashReject = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${runId}/disburse`,
+        {
+          settlements: [
+            { paymentChannel: 'CASH', bankAccountId: cashBa.json().bankAccount.id, settlementDate: octPeriod.endDate },
+            {
+              paymentChannel: 'BKASH',
+              bankAccountId: bkashBa2.json().bankAccount.id,
+              settlementDate: octPeriod.endDate,
+            },
+          ],
+        },
+      );
+      expect(cashReject.statusCode).toBe(400);
+      expect(cashReject.json().code).toBe('PAYROLL_CHANNEL_NOT_IN_RUN');
+
+      const frozenDisb = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${runId}/disburse`,
+        {
+          settlements: [
+            { paymentChannel: 'BANK', bankAccountId: bankBa2.json().bankAccount.id, settlementDate: octPeriod.endDate },
+            {
+              paymentChannel: 'BKASH',
+              bankAccountId: bkashBa2.json().bankAccount.id,
+              settlementDate: octPeriod.endDate,
+            },
+          ],
+        },
+      );
+      expect(frozenDisb.statusCode, frozenDisb.body).toBe(200);
+      expect(frozenDisb.json().run.status).toBe('DISBURSED');
 
       // 2. Overwriting an unposted APPROVED draft resets approval & snapshot and blocks posting until re-approved
       const novDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
@@ -1563,13 +1694,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         mfsNumber: '01755000555',
       });
 
-      // Accrue & post February on 2027-02-28, then close February
-      const febDraft = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
-        periodId: febPeriod.id,
-        batchDate: febPeriod.endDate,
-        adjustments: [],
-      });
-      // Override TDS to 0 via draft with manual 0 TDS so net is exact 70k + 30k
+      // Accrue & post February on 2027-02-28 with manual 0 TDS so net is exact 70k + 30k, then close February
       const empList = (await authed(app, ownerCookies, 'GET', `/api/v1/companies/${coId}/payroll/employees`)).json()
         .employees;
       const febZeroTds = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
@@ -1577,8 +1702,8 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         batchDate: febPeriod.endDate,
         adjustments: empList.map((e: any) => ({ employeeId: e.id, tdsPoisha: '0' })),
       });
+      expect(febZeroTds.statusCode).toBe(201);
       const febRunId = febZeroTds.json().run.id as string;
-      expect(febDraft.statusCode).toBe(201);
       await authed(app, controllerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${febRunId}/approve`);
       const febPost = await authed(
         app,

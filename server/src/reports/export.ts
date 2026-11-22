@@ -1776,15 +1776,18 @@ export async function generateNineTabAuditPackBuffer(
         etin: string | null;
       }>(
         `SELECT r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
-                l.tds_poisha::text AS tds_poisha, e.name_en, e.etin
+                l.tds_poisha::text AS tds_poisha,
+                CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_name_en ELSE e.name_en END AS name_en,
+                CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_etin ELSE e.etin END AS etin
            FROM payroll_runs r
            JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
-           JOIN payroll_employees e ON e.company_id = r.company_id AND e.id = l.employee_id
+           JOIN payroll_employees e ON e.company_id = l.company_id AND e.id = l.employee_id
           WHERE r.company_id = $1
             AND r.status IN ('POSTED', 'DISBURSED')
             AND r.batch_date BETWEEN $2::date AND $3::date
             AND l.tds_poisha > 0
-          ORDER BY r.batch_date ASC, e.employee_code ASC`,
+          ORDER BY r.batch_date ASC,
+            CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_employee_code ELSE e.employee_code END ASC`,
         [companyId, fromDate, toDate],
       );
       for (const pRow of payrollWhtRes.rows) {

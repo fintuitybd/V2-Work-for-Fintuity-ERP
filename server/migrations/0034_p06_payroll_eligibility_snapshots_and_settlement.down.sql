@@ -2,6 +2,8 @@
 
 DROP TABLE IF EXISTS payroll_disbursements;
 
+DROP TRIGGER IF EXISTS payroll_run_lines_posted_delete_guard ON payroll_run_lines;
+DROP FUNCTION IF EXISTS guard_payroll_run_line_posted_delete();
 DROP TRIGGER IF EXISTS payroll_run_lines_snapshot_immutability ON payroll_run_lines;
 DROP FUNCTION IF EXISTS guard_payroll_run_line_snapshot_immutability();
 

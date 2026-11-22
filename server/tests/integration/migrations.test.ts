@@ -1434,6 +1434,14 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
           frozenLineRes.rows[0]!.id,
         ]),
       ).rejects.toMatchObject({ code: '55000' });
+      await expect(
+        pool.query(`UPDATE payroll_run_lines SET basic_poisha = 100 WHERE id = $1`, [frozenLineRes.rows[0]!.id]),
+      ).rejects.toMatchObject({ code: '55000' });
+
+      await pool.query(`UPDATE payroll_runs SET status = 'POSTED' WHERE id = $1`, [frozenRunRes.rows[0]!.id]);
+      await expect(
+        pool.query(`DELETE FROM payroll_run_lines WHERE id = $1`, [frozenLineRes.rows[0]!.id]),
+      ).rejects.toMatchObject({ code: '55000' });
     } finally {
       await isolated.cleanup();
     }
