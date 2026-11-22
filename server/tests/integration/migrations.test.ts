@@ -62,6 +62,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0032_p04_bank_reconciliation_evidence',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0034_p06_payroll_eligibility_snapshots_and_settlement',
+      '0035_p07_dated_stock_count_and_production_variance',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -148,6 +149,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         'mushak_43_declarations',
         'mushak_43_ingredients',
         'production_batches',
+        'production_batch_ingredients',
         'mfs_webhook_events',
         'fixed_assets',
         'fixed_asset_depreciation_runs',
@@ -188,7 +190,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(34);
+    expect(second.alreadyApplied).toBe(35);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -521,8 +523,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 34 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 35 });
     expect(down.rolledBack).toEqual([
+      '0035_p07_dated_stock_count_and_production_variance',
       '0034_p06_payroll_eligibility_snapshots_and_settlement',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0032_p04_bank_reconciliation_evidence',
@@ -561,7 +564,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const remaining = await database.pool.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'audit_event_scopes', 'accounts', 'periods', 'journals', 'journal_lines', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'payroll_tax_rule_versions', 'payroll_disbursements', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations')`,
+        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'audit_event_scopes', 'accounts', 'periods', 'journals', 'journal_lines', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'payroll_tax_rule_versions', 'payroll_disbursements', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'production_batch_ingredients', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations')`,
     );
     expect(remaining.rows).toEqual([]);
 
@@ -601,6 +604,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0032_p04_bank_reconciliation_evidence',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0034_p06_payroll_eligibility_snapshots_and_settlement',
+      '0035_p07_dated_stock_count_and_production_variance',
     ]);
   }, 90_000);
 
@@ -610,16 +614,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(34);
+      expect(cleanFirst.applied).toHaveLength(35);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(34);
+      expect(cleanStatus).toHaveLength(35);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(34);
+      expect(cleanRerun.alreadyApplied).toBe(35);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -995,16 +999,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0032_p04_bank_reconciliation_evidence',
         '0033_p05_mfs_suspense_po_grn_and_dated_ar',
         '0034_p06_payroll_eligibility_snapshots_and_settlement',
+        '0035_p07_dated_stock_count_and_production_variance',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(34);
+      expect(upgradeStatus).toHaveLength(35);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(34);
+      expect(upgradeRerun.alreadyApplied).toBe(35);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
@@ -1385,7 +1390,11 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       );
       const historicLineId = historicLineRes.rows[0]!.id;
 
-      const upgrade0034 = await migrateUp({ pool, nodeEnv: 'test' });
+      const upgrade0034 = await migrateUp({
+        pool,
+        nodeEnv: 'test',
+        to: '0034_p06_payroll_eligibility_snapshots_and_settlement',
+      });
       expect(upgrade0034.applied).toEqual(['0034_p06_payroll_eligibility_snapshots_and_settlement']);
 
       const taxRuleCheck = await pool.query<{ version_code: string; effective_from: Date }>(
@@ -1441,6 +1450,198 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       await pool.query(`UPDATE payroll_runs SET status = 'POSTED' WHERE id = $1`, [frozenRunRes.rows[0]!.id]);
       await expect(
         pool.query(`DELETE FROM payroll_run_lines WHERE id = $1`, [frozenLineRes.rows[0]!.id]),
+      ).rejects.toMatchObject({ code: '55000' });
+    } finally {
+      await isolated.cleanup();
+    }
+  }, 90_000);
+
+  it('upgrades 0034 stock counts and production batches and enforces 0035 ingredient snapshot immutability', async () => {
+    const isolated = await createTestDatabase();
+    try {
+      await migrateUp({
+        pool: isolated.pool,
+        nodeEnv: 'test',
+        to: '0034_p06_payroll_eligibility_snapshots_and_settlement',
+      });
+      const pool = isolated.pool;
+
+      const orgRes = await pool.query<{ id: string }>(
+        `INSERT INTO organisations (name) VALUES ('Card07 Upgrade Org') RETURNING id`,
+      );
+      const organisationId = orgRes.rows[0]!.id;
+      const userRes = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, status, email_verified_at)
+         VALUES ('inv.upgrade@example.test', 'Inventory Upgrade User', 'ACTIVE', now()) RETURNING id`,
+      );
+      const userId = userRes.rows[0]!.id;
+      const companyRes = await pool.query<{ id: string }>(
+        `INSERT INTO companies (organisation_id, legal_name, status)
+         VALUES ($1, 'Card07 Upgrade Co', 'ACTIVE') RETURNING id`,
+        [organisationId],
+      );
+      const companyId = companyRes.rows[0]!.id;
+
+      const invAccRes = await pool.query<{ id: string }>(
+        `INSERT INTO accounts (
+           company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger, currency, is_active
+         ) VALUES ($1, '1310', 'Inventory Control', 'ASSET', 'CURRENT_ASSET', 'NA_BALANCE_SHEET', 'INVENTORY', 'BDT', true)
+         RETURNING id`,
+        [companyId],
+      );
+      const cogsAccRes = await pool.query<{ id: string }>(
+        `INSERT INTO accounts (
+           company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger, currency, is_active
+         ) VALUES ($1, '5100', 'Cost of Goods Sold', 'EXPENSE', 'COST_OF_SALES', 'OPERATING', 'NONE', 'BDT', true)
+         RETURNING id`,
+        [companyId],
+      );
+      const varAccRes = await pool.query<{ id: string }>(
+        `INSERT INTO accounts (
+           company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger, currency, is_active
+         ) VALUES ($1, '5200', 'Inventory Variance', 'EXPENSE', 'OPERATING_EXPENSE', 'OPERATING', 'NONE', 'BDT', true)
+         RETURNING id`,
+        [companyId],
+      );
+      const whRes = await pool.query<{ id: string }>(
+        `INSERT INTO warehouses (company_id, code, name_en, status)
+         VALUES ($1, 'MAIN', 'Main Warehouse', 'ACTIVE') RETURNING id`,
+        [companyId],
+      );
+      const rawARes = await pool.query<{ id: string }>(
+        `INSERT INTO items (
+           company_id, sku, name_en, unit, is_stock_item, default_tax_category, inventory_account_id, expense_account_id, status
+         ) VALUES ($1, 'RM-0034-A', 'Raw Material A', 'kg', true, 'STANDARD_15', $2, $3, 'ACTIVE') RETURNING id`,
+        [companyId, invAccRes.rows[0]!.id, cogsAccRes.rows[0]!.id],
+      );
+      const rawBRes = await pool.query<{ id: string }>(
+        `INSERT INTO items (
+           company_id, sku, name_en, unit, is_stock_item, default_tax_category, inventory_account_id, expense_account_id, status
+         ) VALUES ($1, 'RM-0034-B', 'Raw Material B', 'kg', true, 'STANDARD_15', $2, $3, 'ACTIVE') RETURNING id`,
+        [companyId, invAccRes.rows[0]!.id, cogsAccRes.rows[0]!.id],
+      );
+      const fgRes = await pool.query<{ id: string }>(
+        `INSERT INTO items (
+           company_id, sku, name_en, unit, is_stock_item, default_tax_category, inventory_account_id, expense_account_id, status
+         ) VALUES ($1, 'FG-0034-1', 'Finished Good 1', 'Pcs', true, 'STANDARD_15', $2, $3, 'ACTIVE') RETURNING id`,
+        [companyId, invAccRes.rows[0]!.id, cogsAccRes.rows[0]!.id],
+      );
+
+      const fyRes = await pool.query<{ id: string }>(
+        `INSERT INTO fiscal_years (company_id, label, start_date, end_date, status)
+         VALUES ($1, 'FY 2026-27', '2026-07-01', '2027-06-30', 'OPEN') RETURNING id`,
+        [companyId],
+      );
+      const periodRes = await pool.query<{ id: string }>(
+        `INSERT INTO periods (company_id, fiscal_year_id, code, label, start_date, end_date, status)
+         VALUES ($1, $2, '2026-11', 'November 2026', '2026-11-01', '2026-11-30', 'OPEN') RETURNING id`,
+        [companyId, fyRes.rows[0]!.id],
+      );
+      const journalRes = await pool.query<{ id: string }>(
+        `INSERT INTO journals (
+           company_id, period_id, document_date, posting_date, narration_en, source_module, status, created_by
+         ) VALUES ($1, $2, '2026-11-05', '2026-11-05', 'Legacy count journal', 'INVENTORY', 'DRAFT', $3) RETURNING id`,
+        [companyId, periodRes.rows[0]!.id, userId],
+      );
+      const countSessRes = await pool.query<{ id: string }>(
+        `INSERT INTO stock_count_sessions (
+           company_id, count_number, count_date, warehouse_id, variance_account_id,
+           status, total_shortage_poisha, net_variance_poisha, idempotency_key, created_by
+         ) VALUES ($1, 'CNT-2026-0001', '2026-11-05', $2, $3, 'POSTED', 10000, -10000, 'legacy-cnt-1', $4)
+         RETURNING id`,
+        [companyId, whRes.rows[0]!.id, varAccRes.rows[0]!.id, userId],
+      );
+      await pool.query(
+        `INSERT INTO stock_count_lines (
+           company_id, session_id, line_no, item_id, system_qty, counted_qty, variance_qty,
+           unit_cost_poisha, variance_value_poisha, journal_id
+         ) VALUES ($1, $2, 1, $3, 10, 9, -1, 10000, -10000, $4)`,
+        [companyId, countSessRes.rows[0]!.id, rawARes.rows[0]!.id, journalRes.rows[0]!.id],
+      );
+
+      const declRes = await pool.query<{ id: string }>(
+        `INSERT INTO mushak_43_declarations (
+           company_id, declaration_number, finished_item_id, output_quantity, output_unit,
+           effective_from, status, total_rm_cost_poisha, declared_price_poisha
+         ) VALUES ($1, 'M43-2026-0001', $2, 1.0000, 'Pcs', '2026-07-01', 'APPROVED', 20000, 23000) RETURNING id`,
+        [companyId, fgRes.rows[0]!.id],
+      );
+      await pool.query(
+        `INSERT INTO mushak_43_ingredients (
+           company_id, declaration_id, raw_item_id, net_quantity, wastage_bps, gross_quantity, unit,
+           rate_per_unit_poisha, total_cost_poisha
+         ) VALUES
+           ($1, $2, $3, 1.0000, 0, 1.0000, 'kg', 10000, 10000),
+           ($1, $2, $4, 1.0000, 0, 1.0000, 'kg', 10000, 10000)`,
+        [companyId, declRes.rows[0]!.id, rawARes.rows[0]!.id, rawBRes.rows[0]!.id],
+      );
+      const batchRes = await pool.query<{ id: string }>(
+        `INSERT INTO production_batches (
+           company_id, batch_number, declaration_id, finished_item_id, warehouse_id,
+           batch_date, batch_quantity, status, total_rm_cost_poisha, total_cost_poisha, unit_cost_poisha, executed_by
+         ) VALUES ($1, 'PB-2026-0001', $2, $3, $4, '2026-11-05', 1.0000, 'COMPLETED', 20000, 20000, 20000, $5)
+         RETURNING id`,
+        [companyId, declRes.rows[0]!.id, fgRes.rows[0]!.id, whRes.rows[0]!.id, userId],
+      );
+      const batchId = batchRes.rows[0]!.id;
+      const batchMovRes = await pool.query<{ id: string }>(
+        `INSERT INTO stock_movements (
+           company_id, command_id, movement_no, idempotency_key, movement_type, movement_date,
+           item_id, warehouse_id, quantity, unit_cost_poisha, value_poisha, balance_after_quantity,
+           balance_after_value_poisha, source_type, source_ref, source_doc_id, created_by
+         ) VALUES
+           ($1, $2, 1, 'legacy-mfg-key-1', 'ISSUE', '2026-11-05', $3, $5, 1.0000, 12000, 12000, 0, 0, 'MANUFACTURING', 'PB-2026-0001', $2, $6),
+           ($1, $2, 2, 'legacy-mfg-key-1', 'ISSUE', '2026-11-05', $4, $5, 1.0000, 8000, 8000, 0, 0, 'MANUFACTURING', 'PB-2026-0001', $2, $6)
+         RETURNING id`,
+        [companyId, batchId, rawARes.rows[0]!.id, rawBRes.rows[0]!.id, whRes.rows[0]!.id, userId],
+      );
+
+      const upgrade0035 = await migrateUp({ pool, nodeEnv: 'test' });
+      expect(upgrade0035.applied).toEqual(['0035_p07_dated_stock_count_and_production_variance']);
+
+      const upgradedSession = await pool.query<{ journal_id: string | null }>(
+        `SELECT journal_id FROM stock_count_sessions WHERE id = $1`,
+        [countSessRes.rows[0]!.id],
+      );
+      expect(upgradedSession.rows[0]?.journal_id).toBe(journalRes.rows[0]!.id);
+
+      const upgradedBatch = await pool.query<{
+        idempotency_key: string | null;
+        declared_rm_cost_poisha: string;
+        overall_price_drift_bps: number;
+        max_price_drift_bps: number;
+        price_drift_exceeded: boolean;
+        variance_snapshot_status: string;
+      }>(
+        `SELECT idempotency_key, declared_rm_cost_poisha::text, overall_price_drift_bps,
+                max_price_drift_bps, price_drift_exceeded, variance_snapshot_status
+           FROM production_batches WHERE id = $1`,
+        [batchId],
+      );
+      expect(upgradedBatch.rows[0]).toEqual({
+        idempotency_key: 'legacy-mfg-key-1',
+        declared_rm_cost_poisha: '20000',
+        overall_price_drift_bps: 0,
+        max_price_drift_bps: 2000,
+        price_drift_exceeded: true,
+        variance_snapshot_status: 'LEGACY_ESTIMATED',
+      });
+
+      const snapRes = await pool.query<{ id: string }>(
+        `INSERT INTO production_batch_ingredients (
+           company_id, batch_id, line_no, raw_item_id, required_net_quantity, required_gross_quantity,
+           declared_unit_rate_poisha, declared_cost_poisha, actual_unit_cost_poisha, actual_cost_poisha,
+           cost_variance_poisha, price_drift_bps, price_drift_exceeded, stock_movement_id
+         ) VALUES (
+           $1, $2, 1, $3, 1.0000, 1.0000, 10000, 10000, 12000, 12000, 2000, 2000, true, $4
+         ) RETURNING id`,
+        [companyId, batchId, rawARes.rows[0]!.id, batchMovRes.rows[0]!.id],
+      );
+      await expect(
+        pool.query(`UPDATE production_batch_ingredients SET price_drift_bps = 0 WHERE id = $1`, [snapRes.rows[0]!.id]),
+      ).rejects.toMatchObject({ code: '55000' });
+      await expect(
+        pool.query(`DELETE FROM production_batch_ingredients WHERE id = $1`, [snapRes.rows[0]!.id]),
       ).rejects.toMatchObject({ code: '55000' });
     } finally {
       await isolated.cleanup();

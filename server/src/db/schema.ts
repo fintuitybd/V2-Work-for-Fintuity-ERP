@@ -800,38 +800,50 @@ export const items = pgTable('items', {
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
 
-export const stockMovements = pgTable('stock_movements', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'restrict' }),
-  commandId: uuid('command_id').notNull(),
-  movementNo: integer('movement_no').notNull(),
-  idempotencyKey: text('idempotency_key').notNull(),
-  movementType: text('movement_type').notNull(),
-  movementDate: date('movement_date').notNull(),
-  itemId: uuid('item_id').notNull(),
-  warehouseId: uuid('warehouse_id').notNull(),
-  quantity: numeric('quantity', { precision: 18, scale: 4 }).notNull(),
-  unitCostPoisha: bigint('unit_cost_poisha', { mode: 'bigint' }).notNull(),
-  valuePoisha: bigint('value_poisha', { mode: 'bigint' }).notNull(),
-  balanceAfterQuantity: numeric('balance_after_quantity', { precision: 18, scale: 4 }).notNull(),
-  balanceAfterValuePoisha: bigint('balance_after_value_poisha', { mode: 'bigint' }).notNull(),
-  sourceType: text('source_type').notNull(),
-  sourceRef: text('source_ref'),
-  sourceDocId: uuid('source_doc_id'),
-  journalId: uuid('journal_id').references(() => journals.id, { onDelete: 'restrict' }),
-  reversalOfMovementId: uuid('reversal_of_movement_id'),
-  reversalReason: text('reversal_reason'),
-  negativeStockOverride: boolean('negative_stock_override').notNull().default(false),
-  overrideReason: text('override_reason'),
-  batchNo: text('batch_no'),
-  expiryDate: date('expiry_date'),
-  createdBy: uuid('created_by')
-    .notNull()
-    .references(() => users.id, { onDelete: 'restrict' }),
-  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
-});
+export const stockMovements = pgTable(
+  'stock_movements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    commandId: uuid('command_id').notNull(),
+    movementNo: integer('movement_no').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    movementType: text('movement_type').notNull(),
+    movementDate: date('movement_date').notNull(),
+    itemId: uuid('item_id').notNull(),
+    warehouseId: uuid('warehouse_id').notNull(),
+    quantity: numeric('quantity', { precision: 18, scale: 4 }).notNull(),
+    unitCostPoisha: bigint('unit_cost_poisha', { mode: 'bigint' }).notNull(),
+    valuePoisha: bigint('value_poisha', { mode: 'bigint' }).notNull(),
+    balanceAfterQuantity: numeric('balance_after_quantity', { precision: 18, scale: 4 }).notNull(),
+    balanceAfterValuePoisha: bigint('balance_after_value_poisha', { mode: 'bigint' }).notNull(),
+    sourceType: text('source_type').notNull(),
+    sourceRef: text('source_ref'),
+    sourceDocId: uuid('source_doc_id'),
+    journalId: uuid('journal_id').references(() => journals.id, { onDelete: 'restrict' }),
+    reversalOfMovementId: uuid('reversal_of_movement_id'),
+    reversalReason: text('reversal_reason'),
+    negativeStockOverride: boolean('negative_stock_override').notNull().default(false),
+    overrideReason: text('override_reason'),
+    batchNo: text('batch_no'),
+    expiryDate: date('expiry_date'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('stock_movements_company_item_wh_date_idx').on(
+      t.companyId,
+      t.itemId,
+      t.warehouseId,
+      t.movementDate,
+      t.createdAt,
+    ),
+  ],
+);
 
 export const stockBalances = pgTable(
   'stock_balances',
@@ -2378,6 +2390,13 @@ export const productionBatches = pgTable(
     vatRebateClawbackPoisha: bigint('vat_rebate_clawback_poisha', { mode: 'bigint' }).notNull().default(0n),
     clawbackNote: text('clawback_note'),
     journalId: uuid('journal_id').references(() => journals.id, { onDelete: 'restrict' }),
+    idempotencyKey: text('idempotency_key'),
+    declaredRawMaterialCostPoisha: bigint('declared_rm_cost_poisha', { mode: 'bigint' }).notNull().default(0n),
+    maxPriceDriftBps: integer('max_price_drift_bps').notNull().default(0),
+    overallPriceDriftBps: integer('overall_price_drift_bps').notNull().default(0),
+    priceDriftExceeded: boolean('price_drift_exceeded').notNull().default(false),
+    priceDriftThresholdBps: integer('price_drift_threshold_bps').notNull().default(750),
+    varianceSnapshotStatus: text('variance_snapshot_status').notNull().default('PERSISTED'),
     executedBy: uuid('executed_by').references(() => users.id, { onDelete: 'restrict' }),
     executedAt: timestamp('executed_at', { withTimezone: true, mode: 'date' }).defaultNow(),
     notes: text('notes'),
@@ -2390,6 +2409,39 @@ export const productionBatches = pgTable(
     index('production_batches_company_status_idx').on(t.companyId, t.status),
     index('production_batches_company_item_idx').on(t.companyId, t.finishedItemId),
     index('production_batches_company_date_idx').on(t.companyId, t.batchDate),
+  ],
+);
+
+export const productionBatchIngredients = pgTable(
+  'production_batch_ingredients',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    batchId: uuid('batch_id').notNull(),
+    lineNo: integer('line_no').notNull(),
+    rawItemId: uuid('raw_item_id').notNull(),
+    requiredNetQuantity: numeric('required_net_quantity', { precision: 16, scale: 4 }).notNull(),
+    requiredGrossQuantity: numeric('required_gross_quantity', { precision: 16, scale: 4 }).notNull(),
+    declaredUnitRatePoisha: bigint('declared_unit_rate_poisha', { mode: 'bigint' }).notNull(),
+    declaredCostPoisha: bigint('declared_cost_poisha', { mode: 'bigint' }).notNull(),
+    actualUnitCostPoisha: bigint('actual_unit_cost_poisha', { mode: 'bigint' }).notNull(),
+    actualCostPoisha: bigint('actual_cost_poisha', { mode: 'bigint' }).notNull(),
+    costVariancePoisha: bigint('cost_variance_poisha', { mode: 'bigint' }).notNull(),
+    priceDriftBps: integer('price_drift_bps').notNull().default(0),
+    priceDriftExceeded: boolean('price_drift_exceeded').notNull().default(false),
+    hasAbnormalWastage: boolean('has_abnormal_wastage').notNull().default(false),
+    abnormalCostPoisha: bigint('abnormal_cost_poisha', { mode: 'bigint' }).notNull().default(0n),
+    vatClawbackPoisha: bigint('vat_clawback_poisha', { mode: 'bigint' }).notNull().default(0n),
+    stockMovementId: uuid('stock_movement_id'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('production_batch_ing_company_id_unique').on(t.companyId, t.id),
+    unique('production_batch_ing_line_unique').on(t.companyId, t.batchId, t.lineNo),
+    unique('production_batch_ing_item_unique').on(t.companyId, t.batchId, t.rawItemId),
+    index('production_batch_ing_batch_idx').on(t.companyId, t.batchId, t.lineNo),
   ],
 );
 
@@ -2912,6 +2964,7 @@ export const stockCountSessions = pgTable(
       .references(() => companies.id, { onDelete: 'restrict' }),
     countNumber: text('count_number').notNull(),
     countDate: date('count_date').notNull(),
+    cutoffAt: timestamp('cutoff_at', { withTimezone: true, mode: 'date' }),
     warehouseId: uuid('warehouse_id').notNull(),
     varianceAccountId: uuid('variance_account_id').notNull(),
     status: text('status').notNull().default('POSTED'),
@@ -2920,6 +2973,14 @@ export const stockCountSessions = pgTable(
     totalShortagePoisha: bigint('total_shortage_poisha', { mode: 'bigint' }).notNull().default(0n),
     netVariancePoisha: bigint('net_variance_poisha', { mode: 'bigint' }).notNull().default(0n),
     commandId: uuid('command_id'),
+    journalId: uuid('journal_id'),
+    reversalCommandId: uuid('reversal_command_id'),
+    reversalJournalId: uuid('reversal_journal_id'),
+    reversalIdempotencyKey: text('reversal_idempotency_key'),
+    reversedBy: uuid('reversed_by').references(() => users.id, { onDelete: 'restrict' }),
+    reversedAt: timestamp('reversed_at', { withTimezone: true, mode: 'date' }),
+    reversalDate: date('reversal_date'),
+    reversalReason: text('reversal_reason'),
     idempotencyKey: text('idempotency_key').notNull(),
     createdBy: uuid('created_by')
       .notNull()
@@ -2948,9 +3009,12 @@ export const stockCountLines = pgTable(
     countedQty: numeric('counted_qty', { precision: 18, scale: 4 }).notNull(),
     varianceQty: numeric('variance_qty', { precision: 18, scale: 4 }).notNull(),
     unitCostPoisha: bigint('unit_cost_poisha', { mode: 'bigint' }).notNull(),
+    cutoffValuePoisha: bigint('cutoff_value_poisha', { mode: 'bigint' }).notNull().default(0n),
     varianceValuePoisha: bigint('variance_value_poisha', { mode: 'bigint' }).notNull(),
     movementId: uuid('movement_id'),
     journalId: uuid('journal_id'),
+    reversalMovementId: uuid('reversal_movement_id'),
+    reversalJournalId: uuid('reversal_journal_id'),
   },
   (t) => [
     unique('stock_count_lines_company_id_unique').on(t.companyId, t.id),

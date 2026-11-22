@@ -12,6 +12,7 @@ import { getApAgeing } from '../purchases/payablesService.ts';
 import { getCurrentReconciliation } from '../banking/reconciliationService.ts';
 import { getBalanceSheetReport, getTrialBalanceReport } from '../reports/statements.ts';
 import { getVatReturnDraft } from '../reports/registers.ts';
+import { getInventoryControlProof } from '../inventory/inventoryService.ts';
 import { listOpenSuspenseItems, type SuspenseItemDto } from '../suspense/suspenseService.ts';
 import { postSystemJournalWithinTransaction, type JournalLineInput } from '../ledger/ledgerService.ts';
 
@@ -560,6 +561,68 @@ export async function buildCloseChecks(
           })),
         },
       }),
+    );
+  }
+
+  if (await hasControlAccount(database, companyId, 'INVENTORY')) {
+    const invProof = await getInventoryControlProof(database, companyId, end);
+    const hasActivityOrDrift =
+      invProof.accounts.some(
+        (account) => BigInt(account.stockValuePoisha) !== 0n || BigInt(account.glBalancePoisha) !== 0n,
+      ) || !invProof.subledgerBalancesMatch;
+    if (!hasActivityOrDrift) {
+      checks.push(
+        notApplicable(
+          'INVENTORY_CONTROL',
+          'Inventory subledger agrees to the inventory control accounts',
+          'মজুদ সাবলেজার ইনভেন্টরি নিয়ন্ত্রণ হিসাবের সাথে মেলে',
+          'No inventory balance or GL activity exists as of period end; inventory control is not applicable.',
+          'সময়কাল শেষে কোনো মজুদ জের বা জিএল কার্যক্রম নেই; মজুদ নিয়ন্ত্রণ প্রযোজ্য নয়।',
+        ),
+      );
+    } else {
+      const accountDiff = sumDifference(invProof.differences.map((d) => d.differencePoisha));
+      const subledgerDiff = invProof.subledgerDiscrepancies.reduce((sum, item) => {
+        const delta = BigInt(item.balanceValuePoisha) - BigInt(item.movementValuePoisha);
+        return sum + (delta < 0n ? -delta : delta);
+      }, 0n);
+      const totalDiff = accountDiff > 0n ? accountDiff : subledgerDiff;
+      const passed = invProof.differences.length === 0 && invProof.subledgerBalancesMatch;
+      const totalStock = invProof.accounts.reduce((s, a) => s + BigInt(a.stockValuePoisha), 0n);
+      const totalGl = invProof.accounts.reduce((s, a) => s + BigInt(a.glBalancePoisha), 0n);
+      const driftSuffixEn = invProof.subledgerBalancesMatch
+        ? ''
+        : ` Subledger balance drift on ${invProof.subledgerDriftCount} SKU/warehouse pair(s).`;
+      const driftSuffixBn = invProof.subledgerBalancesMatch
+        ? ''
+        : ` ${invProof.subledgerDriftCount}টি আইটেম/গুদামে সাবলেজার জেরের পার্থক্য রয়েছে।`;
+      checks.push(
+        mapCheck({
+          key: 'INVENTORY_CONTROL',
+          labelEn: 'Inventory subledger agrees to the inventory control accounts',
+          labelBn: 'মজুদ সাবলেজার ইনভেন্টরি নিয়ন্ত্রণ হিসাবের সাথে মেলে',
+          passed,
+          difference: totalDiff,
+          detailEn: `GL ${formatPoishaAsBdt(totalGl)} BDT; stock subledger ${formatPoishaAsBdt(totalStock)} BDT.${driftSuffixEn}`,
+          detailBn: `জিএল ${formatPoishaAsBdt(totalGl)} টাকা; মজুদ সাবলেজার ${formatPoishaAsBdt(totalStock)} টাকা।${driftSuffixBn}`,
+          evidence: {
+            accountCount: invProof.accounts.length,
+            mismatchedAccountCount: invProof.differences.length,
+            subledgerBalancesMatch: invProof.subledgerBalancesMatch,
+            subledgerDriftCount: invProof.subledgerDriftCount,
+          },
+        }),
+      );
+    }
+  } else {
+    checks.push(
+      notApplicable(
+        'INVENTORY_CONTROL',
+        'Inventory subledger agrees to the inventory control accounts',
+        'মজুদ সাবলেজার ইনভেন্টরি নিয়ন্ত্রণ হিসাবের সাথে মেলে',
+        'No active inventory control account is configured; inventory control is not applicable for this company.',
+        'কোনো সক্রিয় ইনভেন্টরি নিয়ন্ত্রণ হিসাব কনফিগার করা নেই; এই কোম্পানির জন্য মজুদ নিয়ন্ত্রণ প্রযোজ্য নয়।',
+      ),
     );
   }
 

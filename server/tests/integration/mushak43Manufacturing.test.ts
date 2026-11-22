@@ -8,6 +8,7 @@ import {
   authHeaders,
   authed,
   login,
+  seedCompanyMembership,
   seedMembership,
   seedOrganisation,
   seedUser,
@@ -538,6 +539,308 @@ describe('Phase 20: Manufacturing BOM, Mushak 4.3 Engine & IAS 2 WIP/FG Costing'
       });
       expect(resWithoutOverride.statusCode).toBe(409);
       expect(resWithoutOverride.json().code).toBe('INSUFFICIENT_STOCK');
+    });
+
+    it('FLOW-008: persists per-ingredient Rule 21 drift across same-key retries after subsequent stock cost changes and blocks locked periods', async () => {
+      const accsRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/accounts`);
+      expect(accsRes.statusCode).toBe(200);
+      const rmAccount = accsRes.json().accounts.find((a: any) => a.code === '1310');
+      const fgAccount = accsRes.json().accounts.find((a: any) => a.code === '1320');
+      const cogsAccount = accsRes.json().accounts.find((a: any) => a.code === '5100');
+      const bankAcc = accsRes.json().accounts.find((a: any) => a.code === '1010');
+
+      const suffix = randomUUID().slice(0, 8);
+      const rawARes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/items`, {
+        sku: `FLOW8-RMA-${suffix}`,
+        nameEn: 'Flow8 Raw Material A',
+        unit: 'kg',
+        isStockItem: true,
+        defaultTaxCategory: 'STANDARD_15',
+        inventoryAccountId: rmAccount.id,
+        expenseAccountId: cogsAccount.id,
+      });
+      expect(rawARes.statusCode, rawARes.body).toBe(201);
+      const flow8RawAId = rawARes.json().item.id as string;
+
+      const rawBRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/items`, {
+        sku: `FLOW8-RMB-${suffix}`,
+        nameEn: 'Flow8 Raw Material B',
+        unit: 'kg',
+        isStockItem: true,
+        defaultTaxCategory: 'STANDARD_15',
+        inventoryAccountId: rmAccount.id,
+        expenseAccountId: cogsAccount.id,
+      });
+      expect(rawBRes.statusCode, rawBRes.body).toBe(201);
+      const flow8RawBId = rawBRes.json().item.id as string;
+
+      const fgRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/items`, {
+        sku: `FLOW8-FG-${suffix}`,
+        nameEn: 'Flow8 Finished Product',
+        unit: 'Pcs',
+        isStockItem: true,
+        defaultTaxCategory: 'STANDARD_15',
+        inventoryAccountId: fgAccount.id,
+        expenseAccountId: cogsAccount.id,
+      });
+      expect(fgRes.statusCode, fgRes.body).toBe(201);
+      const flow8FgId = fgRes.json().item.id as string;
+
+      // Seed actual costs 120.00 BDT (A) and 80.00 BDT (B) vs declared 100.00 BDT each -> aggregate 200 vs 200 (0% overall, 20% = 2000 bps max ingredient drift)
+      const openARes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/inventory/movements`,
+        headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': `flow8-open-a-${suffix}` },
+        payload: {
+          type: 'OPENING',
+          itemId: flow8RawAId,
+          warehouseId,
+          date: '2026-07-01',
+          quantity: '10.0000',
+          unitCost: '120.00',
+          offsetAccountId: bankAcc.id,
+        },
+      });
+      expect(openARes.statusCode, openARes.body).toBe(201);
+
+      const openBRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/inventory/movements`,
+        headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': `flow8-open-b-${suffix}` },
+        payload: {
+          type: 'OPENING',
+          itemId: flow8RawBId,
+          warehouseId,
+          date: '2026-07-01',
+          quantity: '10.0000',
+          unitCost: '80.00',
+          offsetAccountId: bankAcc.id,
+        },
+      });
+      expect(openBRes.statusCode, openBRes.body).toBe(201);
+
+      const declRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/inventory/mushak-43`, {
+        finishedItemId: flow8FgId,
+        outputQuantity: '1.0000',
+        outputUnit: 'Pcs',
+        effectiveFrom: '2026-07-01',
+        ingredients: [
+          {
+            rawItemId: flow8RawAId,
+            netQuantity: '1.0000',
+            wastageBps: 0,
+            unit: 'kg',
+            ratePerUnitPoisha: '10000',
+          },
+          {
+            rawItemId: flow8RawBId,
+            netQuantity: '1.0000',
+            wastageBps: 0,
+            unit: 'kg',
+            ratePerUnitPoisha: '10000',
+          },
+        ],
+      });
+      expect(declRes.statusCode, declRes.body).toBe(201);
+      const flow8DeclId = declRes.json().declaration.id as string;
+
+      const nbrRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/inventory/mushak-43/${flow8DeclId}/submit-nbr`,
+        { approveImmediately: true, nbrSubmissionDate: '2026-07-01' },
+      );
+      expect(nbrRes.statusCode, nbrRes.body).toBe(200);
+
+      const idempotencyKey = `flow8-exec-${suffix}`;
+      const exec1 = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/inventory/production-batches`,
+        headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': idempotencyKey },
+        payload: {
+          declarationId: flow8DeclId,
+          warehouseId,
+          batchQuantity: '1.0000',
+          batchDate: '2026-11-08',
+        },
+      });
+      expect(exec1.statusCode, exec1.body).toBe(201);
+      const exec1Body = exec1.json();
+      expect(exec1Body.replayed).toBe(false);
+      expect(exec1Body.priceDriftBps).toBe(2000);
+      expect(exec1Body.priceDriftExceeded).toBe(true);
+      expect(exec1Body.batch.declaredRawMaterialCostPoisha).toBe('20000');
+      expect(exec1Body.batch.totalRawMaterialCostPoisha).toBe('20000');
+      expect(exec1Body.batch.overallPriceDriftBps).toBe(0);
+      expect(exec1Body.batch.maxPriceDriftBps).toBe(2000);
+      expect(exec1Body.batch.priceDriftExceeded).toBe(true);
+      expect(exec1Body.batch.varianceSnapshotStatus).toBe('PERSISTED');
+      expect(exec1Body.batch.ingredientVariances).toHaveLength(2);
+      const varA = exec1Body.batch.ingredientVariances.find((v: any) => v.rawItemId === flow8RawAId);
+      const varB = exec1Body.batch.ingredientVariances.find((v: any) => v.rawItemId === flow8RawBId);
+      expect(varA.actualUnitCostPoisha).toBe('12000');
+      expect(varA.costVariancePoisha).toBe('2000');
+      expect(varA.priceDriftBps).toBe(2000);
+      expect(varA.priceDriftExceeded).toBe(true);
+      expect(varB.actualUnitCostPoisha).toBe('8000');
+      expect(varB.costVariancePoisha).toBe('-2000');
+      expect(varB.priceDriftBps).toBe(2000);
+      expect(varB.priceDriftExceeded).toBe(true);
+
+      // Mutate weighted-average costs via subsequent GRN receipts so re-computing would yield different numbers
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: `/api/v1/companies/${companyId}/inventory/movements`,
+            headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': `flow8-grn-a-${suffix}` },
+            payload: {
+              type: 'GRN',
+              itemId: flow8RawAId,
+              warehouseId,
+              date: '2026-11-09',
+              quantity: '10.0000',
+              unitCost: '100.00',
+              offsetAccountId: bankAcc.id,
+            },
+          })
+        ).statusCode,
+      ).toBe(201);
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: `/api/v1/companies/${companyId}/inventory/movements`,
+            headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': `flow8-grn-b-${suffix}` },
+            payload: {
+              type: 'GRN',
+              itemId: flow8RawBId,
+              warehouseId,
+              date: '2026-11-09',
+              quantity: '10.0000',
+              unitCost: '100.00',
+              offsetAccountId: bankAcc.id,
+            },
+          })
+        ).statusCode,
+      ).toBe(201);
+
+      // Same-key retry must preserve exact 20% (2000 bps) ingredient drift and variances
+      const retry = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/inventory/production-batches`,
+        headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': idempotencyKey },
+        payload: {
+          declarationId: flow8DeclId,
+          warehouseId,
+          batchQuantity: '1.0000',
+          batchDate: '2026-11-08',
+        },
+      });
+      expect(retry.statusCode, retry.body).toBe(200);
+      const retryBody = retry.json();
+      expect(retryBody.replayed).toBe(true);
+      expect(retryBody.batch.id).toBe(exec1Body.batch.id);
+      expect(retryBody.priceDriftBps).toBe(2000);
+      expect(retryBody.priceDriftExceeded).toBe(true);
+      expect(retryBody.batch.maxPriceDriftBps).toBe(2000);
+      expect(retryBody.batch.ingredientVariances).toEqual(exec1Body.batch.ingredientVariances);
+
+      // Conflicting payload on same Idempotency-Key rejects 409 IDEMPOTENCY_KEY_CONFLICT
+      const keyConflict = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/inventory/production-batches`,
+        headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': idempotencyKey },
+        payload: {
+          declarationId: flow8DeclId,
+          warehouseId,
+          batchQuantity: '2.0000',
+          batchDate: '2026-11-08',
+        },
+      });
+      expect(keyConflict.statusCode).toBe(409);
+      expect(keyConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+      // Readback endpoints expose persisted drift snapshot & ingredient variances
+      const getBatchRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/inventory/production-batches/${exec1Body.batch.id}`,
+      );
+      expect(getBatchRes.statusCode).toBe(200);
+      expect(getBatchRes.json().batch.maxPriceDriftBps).toBe(2000);
+      expect(getBatchRes.json().batch.ingredientVariances).toEqual(exec1Body.batch.ingredientVariances);
+
+      const listBatchesRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/inventory/production-batches?finishedItemId=${flow8FgId}`,
+      );
+      expect(listBatchesRes.statusCode).toBe(200);
+      expect(listBatchesRes.json().batches[0].maxPriceDriftBps).toBe(2000);
+      expect(listBatchesRes.json().batches[0].ingredientVariances).toHaveLength(2);
+
+      // Control proof ties out after production batch execution
+      const proofRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${companyId}/inventory/control-proof?asOf=2026-12-31`,
+      );
+      expect(proofRes.statusCode, proofRes.body).toBe(200);
+      expect(proofRes.json().proof.differences).toEqual([]);
+      expect(proofRes.json().proof.subledgerBalancesMatch).toBe(true);
+
+      // Close & lock period 2026-07 with an independent checker, then prove locked-period batch fails cleanly
+      const controllerEmail = `mfg-controller-${suffix}@example.test`;
+      const controllerId = await seedUser(database.pool, { email: controllerEmail, name: `Mfg Controller ${suffix}` });
+      const controllerMem = await seedMembership(database.pool, organisationId, controllerId, 'CONTROLLER');
+      await seedCompanyMembership(database.pool, organisationId, companyId, controllerMem);
+      const controllerCookies = (await login(app, controllerEmail)).cookies;
+
+      const fyRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/fiscal-years`);
+      const julPeriod = (fyRes.json().fiscalYears[0].periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2026-07',
+      )!;
+      const closeCreate = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/close-runs`, {
+        periodId: julPeriod.id,
+      });
+      expect(closeCreate.statusCode, closeCreate.body).toBe(201);
+      const runId = closeCreate.json().closeRun.id as string;
+      const closeSubmit = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/close-runs/${runId}/submit`,
+        { evidenceReference: `MFG-CLOSE-${suffix}`, evidenceNote: 'July period lock for production test' },
+      );
+      expect(closeSubmit.statusCode, closeSubmit.body).toBe(200);
+      const closeApprove = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/close-runs/${runId}/decide`,
+        { decision: 'APPROVE', reason: 'Verified July inventory control before lock' },
+      );
+      expect(closeApprove.statusCode, closeApprove.body).toBe(200);
+      expect(closeApprove.json().closeRun.periodStatus).toBe('LOCKED');
+
+      const lockedBatchRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/inventory/production-batches`,
+        headers: { ...authHeaders(ownerCookies), 'Idempotency-Key': `flow8-locked-${suffix}` },
+        payload: {
+          declarationId: flow8DeclId,
+          warehouseId,
+          batchQuantity: '1.0000',
+          batchDate: '2026-07-15',
+        },
+      });
+      expect(lockedBatchRes.statusCode).toBe(409);
+      expect(lockedBatchRes.json().code).toBe('PERIOD_NOT_OPEN');
     });
   });
 });

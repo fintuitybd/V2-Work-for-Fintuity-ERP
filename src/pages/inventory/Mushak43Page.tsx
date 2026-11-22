@@ -128,6 +128,7 @@ export function Mushak43Page({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [driftWarning, setDriftWarning] = useState<string | null>(null);
 
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -326,6 +327,7 @@ export function Mushak43Page({
 
     setSubmittingBatch(true);
     setError(null);
+    setDriftWarning(null);
     try {
       const idempotencyKey = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const result = await inventoryApi.executeBatch(
@@ -345,10 +347,20 @@ export function Mushak43Page({
       setShowBatchModal(false);
       setSuccessMsg(
         L(
-          `Production batch ${result.batch.batchNumber} executed. Balanced GL Journal #${result.journalNumber} posted (DR 1320, CR 1310, CR 5210).`,
-          `উৎপাদন ব্যাচ ${result.batch.batchNumber} সম্পন্ন হয়েছে। ব্যালেন্সড জিএল জার্নাল #${result.journalNumber} পোস্ট করা হয়েছে (DR ১৩২০, CR ১৩১০, CR ৫২১০)।`,
+          `Production batch ${result.batch.batchNumber} executed. Balanced GL Journal #${result.journalNumber} posted.`,
+          `উৎপাদন ব্যাচ ${result.batch.batchNumber} সম্পন্ন হয়েছে। ব্যালেন্সড জিএল জার্নাল #${result.journalNumber} পোস্ট করা হয়েছে।`,
         ),
       );
+      if (result.priceDriftExceeded) {
+        const driftPct = (result.priceDriftBps / 100).toFixed(2);
+        const thresholdPct = ((result.batch.priceDriftThresholdBps ?? 750) / 100).toFixed(2);
+        setDriftWarning(
+          L(
+            `NBR Rule 21 price drift alert: batch ${result.batch.batchNumber} recorded ${driftPct}% maximum ingredient cost drift (exceeds ${thresholdPct}% statutory threshold; revised Mushak 4.3 filing required).`,
+            `এনবিআর বিধি ২১ মূল্য বিচ্যুতি সতর্কতা: ব্যাচ ${result.batch.batchNumber}-এ সর্বোচ্চ উপকরণ ব্যয় বিচ্যুতি ${driftPct}% (বিধিবদ্ধ সীমা ${thresholdPct}% অতিক্রম করেছে; সংশোধিত মূসক ৪.৩ দাখিল প্রয়োজন)।`,
+          ),
+        );
+      }
       void loadData();
       if (onChanged) onChanged();
     } catch (caught) {
@@ -369,6 +381,22 @@ export function Mushak43Page({
     <div className="space-y-6">
       {/* Notifications */}
       {error ? <ErrorBanner message={error} /> : null}
+      {driftWarning ? (
+        <div role="status" className="ql-alert ql-alert-warning flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={16} aria-hidden="true" className="shrink-0" />
+            <span>{driftWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDriftWarning(null)}
+            aria-label={L('Dismiss warning', 'সতর্কতা বন্ধ করুন')}
+            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg hover:bg-black/5"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       {successMsg ? (
         <div role="status" className="ql-alert ql-alert-success flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -815,13 +843,16 @@ export function Mushak43Page({
                       <th scope="col" className="text-right">{L('Quantity', 'পরিমাণ')}</th>
                       <th scope="col" className="text-right">{L('Total Cost (BDT)', 'মোট খরচ')}</th>
                       <th scope="col" className="text-right">{L('Unit Cost (BDT)', 'একক খরচ')}</th>
+                      <th scope="col">{L('Rule 21 drift', 'বিধি ২১ বিচ্যুতি')}</th>
                       <th scope="col">{L('Wastage Clawback', 'অপচয় সমন্বয়')}</th>
                       <th scope="col">{L('GL Journal', 'জিএল জার্নাল')}</th>
                       <th scope="col">{L('Status', 'অবস্থা')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {batches.map((batch) => (
+                    {batches.map((batch) => {
+                      const driftPct = `${((batch.maxPriceDriftBps ?? 0) / 100).toFixed(2)}%`;
+                      return (
                       <tr key={batch.id}>
                         <td className="ql-num font-bold text-ql-brand">{batch.batchNumber}</td>
                         <td className="ql-num text-xs">{batch.batchDate}</td>
@@ -835,6 +866,23 @@ export function Mushak43Page({
                         <td className="text-right ql-num font-bold">{batch.batchQuantity}</td>
                         <td className="text-right ql-num font-bold text-ql-ink">{batch.totalCostBdt}</td>
                         <td className="text-right ql-num text-ql-ink-muted">{batch.unitCostBdt}</td>
+                        <td>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={
+                                batch.priceDriftExceeded
+                                  ? 'ql-badge ql-badge-warning ql-num'
+                                  : 'ql-badge ql-badge-neutral ql-num'
+                              }
+                            >
+                              {batch.priceDriftExceeded ? <AlertTriangle size={12} aria-hidden="true" /> : null}
+                              {driftPct}
+                            </span>
+                            {batch.varianceSnapshotStatus === 'LEGACY_ESTIMATED' ? (
+                              <span className="text-xs text-ql-ink-muted">{L('Legacy estimate', 'পূর্ববর্তী অনুমান')}</span>
+                            ) : null}
+                          </div>
+                        </td>
                         <td>
                           {batch.hasAbnormalWastage ? (
                             <span className="ql-badge ql-badge-warning ql-num">
@@ -858,13 +906,16 @@ export function Mushak43Page({
                           <span className="ql-badge ql-badge-success">{formatMushakStatus(batch.status, locale)}</span>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </DataTableContainer>
 
               <div className="md:hidden space-y-3">
-                {batches.map((batch) => (
+                {batches.map((batch) => {
+                  const driftPct = `${((batch.maxPriceDriftBps ?? 0) / 100).toFixed(2)}%`;
+                  return (
                   <div key={batch.id} className="ql-apple-card ql-card-pad space-y-2">
                     <div className="flex items-center justify-between border-b border-ql-border pb-2">
                       <div>
@@ -891,9 +942,21 @@ export function Mushak43Page({
                         <span className="text-ql-ink-muted">{L('Unit Cost:', 'একক খরচ:')} </span>
                         <span className="ql-num text-ql-ink-muted">{batch.unitCostBdt} BDT</span>
                       </div>
-                      <div className="col-span-2">
+                      <div>
                         <span className="text-ql-ink-muted">{L('Total Cost:', 'মোট খরচ:')} </span>
                         <span className="ql-num font-bold text-ql-ink">{batch.totalCostBdt} BDT</span>
+                      </div>
+                      <div>
+                        <span className="text-ql-ink-muted">{L('Rule 21 drift:', 'বিধি ২১ বিচ্যুতি:')} </span>
+                        <span
+                          className={
+                            batch.priceDriftExceeded
+                              ? 'ql-badge ql-badge-warning ql-num'
+                              : 'ql-badge ql-badge-neutral ql-num'
+                          }
+                        >
+                          {driftPct}
+                        </span>
                       </div>
                     </div>
 
@@ -911,7 +974,8 @@ export function Mushak43Page({
                       </div>
                     ) : null}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}

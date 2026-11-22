@@ -1,9 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ClipboardList, RefreshCw, Scale } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, RefreshCw, RotateCcw, Scale } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { inventoryApi, type ReorderAlert, type StockBalance, type StockCountSession } from '../../inventory/api';
 import { DataTableContainer } from '../../components/ui/DataTable';
+import { Dialog } from '../../components/ui/Dialog';
 import {
   SheetRemoveButton,
   SpreadsheetGrid,
@@ -28,12 +29,16 @@ export function StockCountPanel({
   companyId,
   refs,
   canDispatch,
+  canPostGl = false,
+  canReverse = false,
   refreshKey,
   onChanged,
 }: {
   companyId: string;
   refs: InventoryRefs;
   canDispatch: boolean;
+  canPostGl?: boolean;
+  canReverse?: boolean;
   refreshKey: number;
   onChanged: () => void;
 }) {
@@ -62,7 +67,7 @@ export function StockCountPanel({
     [refs.items],
   );
   const postableAccounts = useMemo(
-    () => refs.accounts.filter((a) => a.isActive),
+    () => refs.accounts.filter((a) => a.isActive && a.controlSubledger !== 'INVENTORY'),
     [refs.accounts],
   );
 
@@ -73,6 +78,12 @@ export function StockCountPanel({
   const [lines, setLines] = useState<CountDraftLine[]>([{ itemId: '', countedQty: '0.0000', unitCostBdt: '' }]);
   const [varianceOnly, setVarianceOnly] = useState(false);
   const [submittingCount, setSubmittingCount] = useState(false);
+
+  // Stock count reversal modal state
+  const [reversingSession, setReversingSession] = useState<StockCountSession | null>(null);
+  const [reversalDate, setReversalDate] = useState(todayIso);
+  const [reversalReason, setReversalReason] = useState('');
+  const [reversing, setReversing] = useState(false);
 
   const countNav = useSpreadsheetNavigation({
     rowCount: lines.length,
@@ -88,7 +99,8 @@ export function StockCountPanel({
   useEffect(() => {
     if (!varianceAccountId && postableAccounts.length > 0) {
       const def =
-        postableAccounts.find((a) => a.code === '5100' || a.code === '5110') ?? postableAccounts[0];
+        postableAccounts.find((a) => a.code === '5215' || a.code === '5100' || a.code === '5110') ??
+        postableAccounts[0];
       if (def) setVarianceAccountId(def.id);
     }
   }, [varianceAccountId, postableAccounts]);
@@ -101,7 +113,11 @@ export function StockCountPanel({
       const [alertsRes, sessionsRes, balancesRes] = await Promise.all([
         inventoryApi.reorderAlerts(companyId),
         inventoryApi.stockCounts(companyId),
-        inventoryApi.balances(companyId, { includeZero: true, pageSize: 200 }),
+        inventoryApi.balances(companyId, {
+          ...(countDate ? { asOf: countDate } : {}),
+          includeZero: true,
+          pageSize: 200,
+        }),
       ]);
       setAlerts(alertsRes.alerts);
       setSessions(sessionsRes.sessions);
@@ -111,7 +127,7 @@ export function StockCountPanel({
     } finally {
       setLoading(false);
     }
-  }, [companyId]);
+  }, [companyId, countDate]);
 
   useEffect(() => {
     void loadData();
@@ -161,7 +177,7 @@ export function StockCountPanel({
 
   const handleSubmitCount = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canDispatch) return;
+    if (!canPostGl) return;
     const validLines = lines.filter((l) => l.itemId && l.countedQty.trim() !== '');
     if (validLines.length === 0) {
       setError(L('Select at least one stock item to reconcile.', 'সমন্বয়ের জন্য অন্তত একটি স্টক আইটেম নির্বাচন করুন।'));
@@ -189,8 +205,8 @@ export function StockCountPanel({
       );
       setNotice(
         L(
-          `Physical stock count ${res.session.countNumber} reconciled and posted to GL.`,
-          `ভৌত স্টক গণনা ${res.session.countNumber} সমন্বয় ও জিএল-এ পোস্ট হয়েছে।`,
+          `Physical stock count ${res.session.countNumber} reconciled and posted as of ${res.session.countDate}.`,
+          `ভৌত স্টক গণনা ${res.session.countNumber} (${res.session.countDate} অনুযায়ী) সমন্বয় ও পোস্ট হয়েছে।`,
         ),
       );
       setNotes('');
@@ -200,6 +216,48 @@ export function StockCountPanel({
       setError(apiErrorMessage(caught));
     } finally {
       setSubmittingCount(false);
+    }
+  };
+
+  const openReversalDialog = (session: StockCountSession) => {
+    setReversingSession(session);
+    setReversalDate(session.countDate);
+    setReversalReason('');
+    setError(null);
+  };
+
+  const handleConfirmReversal = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!reversingSession || !canReverse) return;
+    const trimmedReason = reversalReason.trim();
+    if (trimmedReason.length < 3) {
+      setError(L('Provide a reversal reason of at least 3 characters.', 'কমপক্ষে ৩ অক্ষরের একটি রিভার্সাল কারণ লিখুন।'));
+      return;
+    }
+    setReversing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const idempotencyKey = `cnt-rev:${companyId}:${reversingSession.id}:${Date.now()}`;
+      const res = await inventoryApi.reverseStockCount(
+        companyId,
+        reversingSession.id,
+        { date: reversalDate, reason: trimmedReason },
+        idempotencyKey,
+      );
+      setNotice(
+        L(
+          `Stock count ${res.session.countNumber} reversed on ${res.session.reversalDate ?? reversalDate}.`,
+          `স্টক গণনা ${res.session.countNumber} (${res.session.reversalDate ?? reversalDate}) রিভার্স হয়েছে।`,
+        ),
+      );
+      setReversingSession(null);
+      await loadData();
+      onChanged();
+    } catch (caught) {
+      setError(apiErrorMessage(caught));
+    } finally {
+      setReversing(false);
     }
   };
 
@@ -491,7 +549,9 @@ export function StockCountPanel({
                 <tr>
                   <th scope="col" className="w-9 text-center">#</th>
                   <th scope="col">{L('Item', 'আইটেম')}</th>
-                  <th scope="col" className="w-32 text-right">{L('System book qty', 'সিস্টেম পরিমাণ')}</th>
+                  <th scope="col" className="w-36 text-right">
+                    {L(`Book qty as of ${countDate}`, `বই পরিমাণ (${countDate})`)}
+                  </th>
                   <th scope="col" className="w-36 text-right">{L('Physical counted qty', 'ভৌত গণনাকৃত পরিমাণ')}</th>
                   <th scope="col" className="w-32 text-right">{L('Variance qty', 'পার্থক্য')}</th>
                   <th scope="col" className="w-36 text-right">{L('Fallback unit cost (BDT)', 'একক মূল্য')}</th>
@@ -600,12 +660,21 @@ export function StockCountPanel({
             </table>
           </SpreadsheetGrid>
 
-          <div className="flex flex-wrap items-center justify-end gap-3">
-
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {!canPostGl ? (
+              <p className="text-xs text-ql-ink-muted">
+                {L(
+                  'Requires GL posting permission (POST_TO_GL) to post physical stock counts.',
+                  'ভৌত স্টক গণনা পোস্ট করতে জিএল পোস্টিং অনুমতি (POST_TO_GL) প্রয়োজন।',
+                )}
+              </p>
+            ) : (
+              <span />
+            )}
             <button
               type="submit"
-              disabled={!canDispatch || submittingCount}
-              className="ql-btn ql-btn-primary inline-flex min-h-10 items-center gap-2 px-4 text-xs font-semibold"
+              disabled={!canPostGl || submittingCount}
+              className="ql-btn ql-btn-primary inline-flex min-h-10 items-center gap-2 px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Scale size={14} aria-hidden="true" />
               {submittingCount
@@ -635,6 +704,8 @@ export function StockCountPanel({
                 <th scope="col" className="text-right">{L('Surplus (BDT)', 'উদ্বৃত্ত (টাকা)')}</th>
                 <th scope="col" className="text-right">{L('Shortage (BDT)', 'ঘাটতি (টাকা)')}</th>
                 <th scope="col" className="text-right">{L('Net variance (BDT)', 'নিট পার্থক্য (টাকা)')}</th>
+                <th scope="col">{L('Status', 'অবস্থা')}</th>
+                <th scope="col" className="text-right">{L('Action', 'পদক্ষেপ')}</th>
               </tr>
             </thead>
             <tbody>
@@ -655,11 +726,32 @@ export function StockCountPanel({
                   <td className="text-right ql-num font-semibold text-ql-ink">
                     ৳{s.netVarianceBdt}
                   </td>
+                  <td>
+                    <span className={s.status === 'REVERSED' ? 'ql-badge ql-badge-neutral' : 'ql-badge ql-badge-success'}>
+                      {s.status === 'REVERSED' ? L('Reversed', 'রিভার্সকৃত') : L('Posted', 'পোস্টকৃত')}
+                    </span>
+                  </td>
+                  <td className="text-right">
+                    {canReverse && s.status === 'POSTED' ? (
+                      <button
+                        type="button"
+                        onClick={() => openReversalDialog(s)}
+                        className="ql-btn ql-btn-secondary inline-flex min-h-9 items-center gap-1.5 px-2.5 text-xs"
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                        {L('Reverse', 'রিভার্স')}
+                      </button>
+                    ) : s.reversalDate ? (
+                      <span className="ql-num text-xs text-ql-ink-muted">{s.reversalDate}</span>
+                    ) : (
+                      <span className="text-xs text-ql-ink-muted">—</span>
+                    )}
+                  </td>
                 </tr>
               ))}
               {sessions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-ql-ink-muted">
+                  <td colSpan={9} className="py-6 text-center text-ql-ink-muted">
                     {L('No physical stock count sessions recorded yet.', 'এখনও কোনো ভৌত স্টক গণনা রেকর্ড করা হয়নি।')}
                   </td>
                 </tr>
@@ -668,6 +760,75 @@ export function StockCountPanel({
           </table>
         </DataTableContainer>
       </section>
+
+      <Dialog
+        open={reversingSession !== null}
+        onClose={() => {
+          if (!reversing) setReversingSession(null);
+        }}
+        title={
+          reversingSession
+            ? L(`Reverse count ${reversingSession.countNumber}`, `গণনা ${reversingSession.countNumber} রিভার্স করুন`)
+            : L('Reverse stock count', 'স্টক গণনা রিভার্স করুন')
+        }
+        description={
+          reversingSession
+            ? L(
+                `Posts offsetting stock movements and reverses the GL adjustment journal for ${reversingSession.warehouseCode} (${reversingSession.lines.length} item(s)).`,
+                `${reversingSession.warehouseCode}-এর জন্য বিপরীত স্টক মুভমেন্ট এবং জিএল সমন্বয় জার্নাল রিভার্স করবে (${reversingSession.lines.length}টি আইটেম)।`,
+              )
+            : undefined
+        }
+        closeLabel={L('Close', 'বন্ধ করুন')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={reversing}
+              onClick={() => setReversingSession(null)}
+              className="ql-btn ql-btn-secondary min-h-9 px-3 text-xs"
+            >
+              {L('Cancel', 'বাতিল')}
+            </button>
+            <button
+              type="submit"
+              form="stock-count-reversal-form"
+              disabled={reversing || !canReverse || reversalReason.trim().length < 3}
+              className="ql-btn ql-btn-primary inline-flex min-h-9 items-center gap-1.5 px-3.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              {reversing ? L('Reversing…', 'রিভার্স হচ্ছে…') : L('Confirm reversal', 'রিভার্সাল নিশ্চিত করুন')}
+            </button>
+          </div>
+        }
+      >
+        <form id="stock-count-reversal-form" onSubmit={(e) => void handleConfirmReversal(e)} className="space-y-4">
+          <label className="block text-xs font-semibold text-ql-ink">
+            {L('Reversal date', 'রিভার্সালের তারিখ')}
+            <input
+              type="date"
+              required
+              min={reversingSession?.countDate}
+              value={reversalDate}
+              onChange={(e) => setReversalDate(e.target.value)}
+              className="ql-input mt-1 w-full"
+            />
+          </label>
+          <label className="block text-xs font-semibold text-ql-ink">
+            {L('Reason for reversal (3–500 chars)', 'রিভার্সালের কারণ (৩–৫০০ অক্ষর)')}
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={500}
+              value={reversalReason}
+              onChange={(e) => setReversalReason(e.target.value)}
+              placeholder={L('e.g. Incorrect physical count sheet imported', 'যেমন: ভুল ভৌত গণনা শিট এন্ট্রি')}
+              className="ql-input mt-1 w-full"
+            />
+          </label>
+        </form>
+      </Dialog>
     </div>
   );
 }

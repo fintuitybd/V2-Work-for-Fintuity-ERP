@@ -204,6 +204,33 @@ export interface Mushak43DeclarationDto {
   ingredients: Mushak43IngredientDto[];
 }
 
+export interface ProductionBatchIngredientDto {
+  id: string;
+  lineNo: number;
+  rawItemId: string;
+  rawItemSku: string;
+  rawItemName: string;
+  unit: string;
+  requiredNetQuantity: string;
+  requiredGrossQuantity: string;
+  declaredUnitRatePoisha: string;
+  declaredUnitRateBdt: string;
+  declaredCostPoisha: string;
+  declaredCostBdt: string;
+  actualUnitCostPoisha: string;
+  actualUnitCostBdt: string;
+  actualCostPoisha: string;
+  actualCostBdt: string;
+  costVariancePoisha: string;
+  costVarianceBdt: string;
+  priceDriftBps: number;
+  priceDriftExceeded: boolean;
+  hasAbnormalWastage: boolean;
+  abnormalCostPoisha: string;
+  vatClawbackPoisha: string;
+  stockMovementId: string | null;
+}
+
 export interface ProductionBatchDto {
   id: string;
   companyId: string;
@@ -219,6 +246,8 @@ export interface ProductionBatchDto {
   batchDate: string;
   batchQuantity: string;
   status: 'DRAFT' | 'COMPLETED' | 'CANCELLED';
+  declaredRawMaterialCostPoisha: string;
+  declaredRawMaterialCostBdt: string;
   totalRawMaterialCostPoisha: string;
   totalRawMaterialCostBdt: string;
   directLaborCostPoisha: string;
@@ -231,6 +260,11 @@ export interface ProductionBatchDto {
   totalCostBdt: string;
   unitCostPoisha: string;
   unitCostBdt: string;
+  maxPriceDriftBps: number;
+  overallPriceDriftBps: number;
+  priceDriftExceeded: boolean;
+  priceDriftThresholdBps: number;
+  varianceSnapshotStatus: 'PERSISTED' | 'LEGACY_ESTIMATED';
   hasAbnormalWastage: boolean;
   abnormalWastageCostPoisha: string;
   abnormalWastageCostBdt: string;
@@ -245,6 +279,7 @@ export interface ProductionBatchDto {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
+  ingredientVariances: ProductionBatchIngredientDto[];
 }
 
 export interface ExecuteProductionBatchInput {
@@ -1012,46 +1047,55 @@ export async function executeProductionBatch(
 
   return withTransaction(pool, async (client) => {
     // 0. Idempotency Check & Advisory Lock
+    const normalizedKey = input.idempotencyKey.trim();
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-      `mfg:${input.companyId}:${input.idempotencyKey}`,
+      `mfg:${input.companyId}:${normalizedKey}`,
     ]);
 
-    const replayCheck = await client.query<{ source_doc_id: string }>(
-      `SELECT source_doc_id
-         FROM stock_movements
-        WHERE company_id = $1 AND idempotency_key = $2 AND source_type = 'MANUFACTURING'
-        LIMIT 1`,
-      [input.companyId, input.idempotencyKey],
+    const batchReplayCheck = await client.query<{ id: string }>(
+      `SELECT id FROM production_batches WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [input.companyId, normalizedKey],
     );
-    if (replayCheck.rows[0]) {
-      const existingBatch = await getProductionBatch(client, input.companyId, replayCheck.rows[0].source_doc_id);
+    let replayBatchId = batchReplayCheck.rows[0]?.id ?? null;
+    if (!replayBatchId) {
+      const replayCheck = await client.query<{ source_doc_id: string }>(
+        `SELECT source_doc_id
+           FROM stock_movements
+          WHERE company_id = $1 AND idempotency_key = $2 AND source_type = 'MANUFACTURING'
+          LIMIT 1`,
+        [input.companyId, normalizedKey],
+      );
+      replayBatchId = replayCheck.rows[0]?.source_doc_id ?? null;
+    }
+    if (replayBatchId) {
+      const existingBatch = await getProductionBatch(client, input.companyId, replayBatchId);
       if (existingBatch) {
-        let replayDriftBps = 0;
-        const declReplayRes = await client.query<{ total_rm_cost_poisha: string; output_quantity: string }>(
-          `SELECT total_rm_cost_poisha::text AS total_rm_cost_poisha, output_quantity::text AS output_quantity
-             FROM mushak_43_declarations WHERE company_id = $1 AND id = $2`,
-          [input.companyId, existingBatch.declarationId],
-        );
-        if (declReplayRes.rows[0]) {
-          const declOut = parseStoredQuantity(declReplayRes.rows[0].output_quantity);
-          if (declOut > 0n) {
-            const declaredBatchRm = divideRoundHalfUp(
-              BigInt(declReplayRes.rows[0].total_rm_cost_poisha) * parseStoredQuantity(existingBatch.batchQuantity),
-              declOut,
-            );
-            replayDriftBps = calculatePriceDriftBps(declaredBatchRm, BigInt(existingBatch.totalRawMaterialCostPoisha));
-          }
+        const samePayload =
+          existingBatch.declarationId === input.declarationId &&
+          existingBatch.warehouseId === input.warehouseId &&
+          existingBatch.batchDate === input.batchDate &&
+          parseStoredQuantity(existingBatch.batchQuantity) === batchQtyScaled &&
+          (!input.batchNumber?.trim() || existingBatch.batchNumber === input.batchNumber.trim());
+        if (!samePayload) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_KEY_CONFLICT',
+            'This Idempotency-Key was already used for a different production batch payload.',
+            { existingBatchId: existingBatch.id },
+          );
         }
         return {
           batch: existingBatch,
           journalId: existingBatch.journalId ?? '',
           journalNumber: existingBatch.journalNumber ?? '',
           replayed: true,
-          priceDriftExceeded: replayDriftBps > MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS,
-          priceDriftBps: replayDriftBps,
+          priceDriftExceeded: existingBatch.priceDriftExceeded,
+          priceDriftBps: existingBatch.maxPriceDriftBps,
         };
       }
     }
+
+    await assertOpenManufacturingPeriod(client, input.companyId, input.batchDate);
 
     // 1. Lock and load Mushak 4.3 Declaration
     const declRes = await client.query(
@@ -1211,12 +1255,22 @@ export async function executeProductionBatch(
     let maxPriceDriftBps = 0;
 
     interface RmPlan {
+      movementId: string;
       rawItemId: string;
       rawItemSku: string;
       rawInventoryAccountId: string | null;
+      requiredNetScaled: bigint;
       requiredGrossScaled: bigint;
+      declaredUnitRatePoisha: bigint;
+      declaredCostPoisha: bigint;
       unitCostPoisha: bigint;
       actualCostPoisha: bigint;
+      costVariancePoisha: bigint;
+      priceDriftBps: number;
+      priceDriftExceeded: boolean;
+      hasAbnormalWastage: boolean;
+      abnormalCostPoisha: bigint;
+      vatClawbackPoisha: bigint;
       balanceAfterQuantity: bigint;
       balanceAfterValuePoisha: bigint;
       negativeOverride: boolean;
@@ -1273,33 +1327,45 @@ export async function executeProductionBatch(
       }
 
       // Section 46(3) abnormal wastage (>10%) cost & Input VAT rebate clawback
+      let itemAbnormalCost = 0n;
+      let itemVatClawback = 0n;
       if (agg.hasAbnormalWastage) {
         hasAbnormalWastage = true;
         if (agg.abnormalQtyScaled > 0n && actualCostPoisha > 0n) {
-          const abnormalCost =
+          itemAbnormalCost =
             agg.abnormalQtyScaled >= agg.requiredGrossScaled
               ? actualCostPoisha
               : divideRoundHalfUp(actualCostPoisha * agg.abnormalQtyScaled, agg.requiredGrossScaled);
-          totalAbnormalCostPoisha += abnormalCost;
+          totalAbnormalCostPoisha += itemAbnormalCost;
 
           if (agg.rebatableAbnormalQtyScaled > 0n) {
             const rebatableAbnormalCost =
               agg.rebatableAbnormalQtyScaled >= agg.requiredGrossScaled
                 ? actualCostPoisha
                 : divideRoundHalfUp(actualCostPoisha * agg.rebatableAbnormalQtyScaled, agg.requiredGrossScaled);
-            const vatClawback = (rebatableAbnormalCost * BigInt(STANDARD_VAT_RATE_BPS)) / 10000n;
-            totalVatClawbackPoisha += vatClawback;
+            itemVatClawback = (rebatableAbnormalCost * BigInt(STANDARD_VAT_RATE_BPS)) / 10000n;
+            totalVatClawbackPoisha += itemVatClawback;
           }
         }
       }
 
       rmPlans.push({
+        movementId: randomUUID(),
         rawItemId,
         rawItemSku: agg.rawItemSku,
         rawInventoryAccountId: agg.rawInventoryAccountId,
+        requiredNetScaled: agg.requiredNetScaled,
         requiredGrossScaled: agg.requiredGrossScaled,
+        declaredUnitRatePoisha,
+        declaredCostPoisha: agg.declaredCostPoisha,
         unitCostPoisha: actualUnitCostPoisha,
         actualCostPoisha,
+        costVariancePoisha: actualCostPoisha - agg.declaredCostPoisha,
+        priceDriftBps: itemDriftBps,
+        priceDriftExceeded: itemDriftBps > MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS,
+        hasAbnormalWastage: agg.hasAbnormalWastage,
+        abnormalCostPoisha: itemAbnormalCost,
+        vatClawbackPoisha: itemVatClawback,
         balanceAfterQuantity,
         balanceAfterValuePoisha,
         negativeOverride: willGoNegative,
@@ -1436,6 +1502,7 @@ export async function executeProductionBatch(
         date: input.batchDate,
         narration: `Production Batch ${batchNumber} — Finished Item ${decl.finished_item_sku} (BOM ${decl.declaration_number})`,
         sourceModule: 'MANUFACTURING',
+        operation: 'MANUFACTURING_PRODUCTION_BATCH',
         sourceDocId: batchId,
         sourceDocRef: batchNumber,
         idempotencyKey: `MFG:${batchId}`,
@@ -1465,11 +1532,11 @@ export async function executeProductionBatch(
            $1,$2,$3,$4,$5,'ISSUE',$6,$7,$8,$9::numeric,$10,$11,$12::numeric,$13,'MANUFACTURING',$14,$15,$16,$17,$18,$19
          )`,
         [
-          randomUUID(),
+          plan.movementId,
           input.companyId,
           batchId,
           movementNo++,
-          input.idempotencyKey,
+          normalizedKey,
           input.batchDate,
           plan.rawItemId,
           warehouse.id,
@@ -1508,7 +1575,7 @@ export async function executeProductionBatch(
         input.companyId,
         batchId,
         movementNo,
-        input.idempotencyKey,
+        normalizedKey,
         input.batchDate,
         decl.finished_item_id,
         warehouse.id,
@@ -1524,18 +1591,20 @@ export async function executeProductionBatch(
       ],
     );
 
-    // 12. Persist production batch record
+    // 12. Persist production batch record & immutable per-ingredient variance snapshot (FLOW-008)
     const clawbackNote = hasAbnormalWastage ? MUSHAK_9_1_NOTE_27_CITATION : null;
 
     await client.query(
       `INSERT INTO production_batches (
          id, company_id, batch_number, declaration_id, finished_item_id, warehouse_id,
-         batch_date, batch_quantity, status, total_rm_cost_poisha, direct_labor_cost_poisha,
-         overhead_cost_poisha, packaging_cost_poisha, total_cost_poisha, unit_cost_poisha,
-         has_abnormal_wastage, abnormal_wastage_cost_poisha, vat_rebate_clawback_poisha,
-         clawback_note, journal_id, executed_by, executed_at, notes
+         batch_date, batch_quantity, status, declared_rm_cost_poisha, total_rm_cost_poisha,
+         direct_labor_cost_poisha, overhead_cost_poisha, packaging_cost_poisha, total_cost_poisha,
+         unit_cost_poisha, max_price_drift_bps, overall_price_drift_bps, price_drift_exceeded,
+         price_drift_threshold_bps, variance_snapshot_status, has_abnormal_wastage,
+         abnormal_wastage_cost_poisha, vat_rebate_clawback_poisha, clawback_note,
+         journal_id, idempotency_key, executed_by, executed_at, notes
        ) VALUES (
-         $1,$2,$3,$4,$5,$6,$7::date,$8::numeric,'COMPLETED',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now(),$21
+         $1,$2,$3,$4,$5,$6,$7::date,$8::numeric,'COMPLETED',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'PERSISTED',$20,$21,$22,$23,$24,$25,$26,now(),$27
        )`,
       [
         batchId,
@@ -1546,21 +1615,61 @@ export async function executeProductionBatch(
         warehouse.id,
         input.batchDate,
         formatQuantity(batchQtyScaled),
+        totalDeclaredRmCostPoisha.toString(),
         totalBatchRmCostPoisha.toString(),
         batchLaborPoisha.toString(),
         batchOverheadPoisha.toString(),
         batchPackagingPoisha.toString(),
         capitalizedBatchCostPoisha.toString(),
         unitCostPoisha.toString(),
+        maxPriceDriftBps,
+        overallDriftBps,
+        priceDriftExceeded,
+        MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS,
         hasAbnormalWastage,
         totalAbnormalCostPoisha.toString(),
         totalVatClawbackPoisha.toString(),
         clawbackNote,
         journalId,
+        normalizedKey,
         input.userId,
         input.notes ?? null,
       ],
     );
+
+    for (const [idx, plan] of rmPlans.entries()) {
+      await client.query(
+        `INSERT INTO production_batch_ingredients (
+           id, company_id, batch_id, line_no, raw_item_id,
+           required_net_quantity, required_gross_quantity,
+           declared_unit_rate_poisha, declared_cost_poisha,
+           actual_unit_cost_poisha, actual_cost_poisha, cost_variance_poisha,
+           price_drift_bps, price_drift_exceeded,
+           has_abnormal_wastage, abnormal_cost_poisha, vat_clawback_poisha,
+           stock_movement_id
+         ) VALUES ($1,$2,$3,$4,$5,$6::numeric,$7::numeric,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        [
+          randomUUID(),
+          input.companyId,
+          batchId,
+          idx + 1,
+          plan.rawItemId,
+          formatQuantity(plan.requiredNetScaled),
+          formatQuantity(plan.requiredGrossScaled),
+          plan.declaredUnitRatePoisha.toString(),
+          plan.declaredCostPoisha.toString(),
+          plan.unitCostPoisha.toString(),
+          plan.actualCostPoisha.toString(),
+          plan.costVariancePoisha.toString(),
+          plan.priceDriftBps,
+          plan.priceDriftExceeded,
+          plan.hasAbnormalWastage,
+          plan.abnormalCostPoisha.toString(),
+          plan.vatClawbackPoisha.toString(),
+          plan.movementId,
+        ],
+      );
+    }
 
     await writeAuditEvent(client, {
       organisationId: orgId,
@@ -1573,12 +1682,14 @@ export async function executeProductionBatch(
         batchNumber,
         finishedItemSku: decl.finished_item_sku,
         batchQuantity: formatQuantity(batchQtyScaled),
+        declaredRmCostPoisha: totalDeclaredRmCostPoisha.toString(),
         totalCostPoisha: capitalizedBatchCostPoisha.toString(),
         journalId,
         journalNumber,
         hasAbnormalWastage,
         abnormalWastageCostPoisha: totalAbnormalCostPoisha.toString(),
         vatRebateClawbackPoisha: totalVatClawbackPoisha.toString(),
+        overallPriceDriftBps: overallDriftBps,
         priceDriftBps: maxPriceDriftBps,
         priceDriftExceeded,
       },
@@ -1594,6 +1705,159 @@ export async function executeProductionBatch(
       priceDriftBps: maxPriceDriftBps,
     };
   });
+}
+
+async function loadBatchIngredientVariances(
+  database: Queryable,
+  companyId: string,
+  batchIds: string[],
+): Promise<Map<string, ProductionBatchIngredientDto[]>> {
+  const byBatch = new Map<string, ProductionBatchIngredientDto[]>();
+  if (batchIds.length === 0) return byBatch;
+
+  const rows = await database.query<{
+    id: string;
+    batch_id: string;
+    line_no: number;
+    raw_item_id: string;
+    raw_item_sku: string;
+    raw_item_name: string;
+    unit: string;
+    required_net_quantity: string;
+    required_gross_quantity: string;
+    declared_unit_rate_poisha: string;
+    declared_cost_poisha: string;
+    actual_unit_cost_poisha: string;
+    actual_cost_poisha: string;
+    cost_variance_poisha: string;
+    price_drift_bps: number;
+    price_drift_exceeded: boolean;
+    has_abnormal_wastage: boolean;
+    abnormal_cost_poisha: string;
+    vat_clawback_poisha: string;
+    stock_movement_id: string | null;
+  }>(
+    `SELECT pbi.id,
+            pbi.batch_id,
+            pbi.line_no,
+            pbi.raw_item_id,
+            i.sku AS raw_item_sku,
+            i.name_en AS raw_item_name,
+            i.unit,
+            pbi.required_net_quantity::text AS required_net_quantity,
+            pbi.required_gross_quantity::text AS required_gross_quantity,
+            pbi.declared_unit_rate_poisha::text AS declared_unit_rate_poisha,
+            pbi.declared_cost_poisha::text AS declared_cost_poisha,
+            pbi.actual_unit_cost_poisha::text AS actual_unit_cost_poisha,
+            pbi.actual_cost_poisha::text AS actual_cost_poisha,
+            pbi.cost_variance_poisha::text AS cost_variance_poisha,
+            pbi.price_drift_bps,
+            pbi.price_drift_exceeded,
+            pbi.has_abnormal_wastage,
+            pbi.abnormal_cost_poisha::text AS abnormal_cost_poisha,
+            pbi.vat_clawback_poisha::text AS vat_clawback_poisha,
+            pbi.stock_movement_id
+       FROM production_batch_ingredients pbi
+       JOIN items i ON i.company_id = pbi.company_id AND i.id = pbi.raw_item_id
+      WHERE pbi.company_id = $1 AND pbi.batch_id = ANY($2::uuid[])
+      ORDER BY pbi.batch_id ASC, pbi.line_no ASC`,
+    [companyId, batchIds],
+  );
+
+  for (const row of rows.rows) {
+    const list = byBatch.get(row.batch_id) ?? [];
+    list.push({
+      id: row.id,
+      lineNo: row.line_no,
+      rawItemId: row.raw_item_id,
+      rawItemSku: row.raw_item_sku,
+      rawItemName: row.raw_item_name,
+      unit: row.unit,
+      requiredNetQuantity: row.required_net_quantity,
+      requiredGrossQuantity: row.required_gross_quantity,
+      declaredUnitRatePoisha: row.declared_unit_rate_poisha,
+      declaredUnitRateBdt: poishaToBdtString(BigInt(row.declared_unit_rate_poisha)),
+      declaredCostPoisha: row.declared_cost_poisha,
+      declaredCostBdt: poishaToBdtString(BigInt(row.declared_cost_poisha)),
+      actualUnitCostPoisha: row.actual_unit_cost_poisha,
+      actualUnitCostBdt: poishaToBdtString(BigInt(row.actual_unit_cost_poisha)),
+      actualCostPoisha: row.actual_cost_poisha,
+      actualCostBdt: poishaToBdtString(BigInt(row.actual_cost_poisha)),
+      costVariancePoisha: row.cost_variance_poisha,
+      costVarianceBdt: poishaToBdtString(BigInt(row.cost_variance_poisha)),
+      priceDriftBps: Number(row.price_drift_bps),
+      priceDriftExceeded: Boolean(row.price_drift_exceeded),
+      hasAbnormalWastage: Boolean(row.has_abnormal_wastage),
+      abnormalCostPoisha: row.abnormal_cost_poisha,
+      vatClawbackPoisha: row.vat_clawback_poisha,
+      stockMovementId: row.stock_movement_id,
+    });
+    byBatch.set(row.batch_id, list);
+  }
+  return byBatch;
+}
+
+function mapProductionBatchRow(r: any, ingredientVariances: ProductionBatchIngredientDto[]): ProductionBatchDto {
+  const declaredRm = BigInt(r.declared_rm_cost_poisha ?? '0');
+  const rm = BigInt(r.total_rm_cost_poisha);
+  const labor = BigInt(r.direct_labor_cost_poisha);
+  const overhead = BigInt(r.overhead_cost_poisha);
+  const pack = BigInt(r.packaging_cost_poisha);
+  const totalCost = BigInt(r.total_cost_poisha);
+  const unitCost = BigInt(r.unit_cost_poisha);
+  const abnormalCost = BigInt(r.abnormal_wastage_cost_poisha);
+  const clawback = BigInt(r.vat_rebate_clawback_poisha);
+
+  return {
+    id: r.id,
+    companyId: r.company_id,
+    batchNumber: r.batch_number,
+    declarationId: r.declaration_id,
+    declarationNumber: r.declaration_number,
+    finishedItemId: r.finished_item_id,
+    finishedItemSku: r.finished_item_sku,
+    finishedItemName: r.finished_item_name,
+    warehouseId: r.warehouse_id,
+    warehouseCode: r.warehouse_code,
+    warehouseName: r.warehouse_name,
+    batchDate: formatDatabaseDate(r.batch_date),
+    batchQuantity: r.batch_quantity,
+    status: r.status,
+    declaredRawMaterialCostPoisha: declaredRm.toString(),
+    declaredRawMaterialCostBdt: poishaToBdtString(declaredRm),
+    totalRawMaterialCostPoisha: r.total_rm_cost_poisha,
+    totalRawMaterialCostBdt: poishaToBdtString(rm),
+    directLaborCostPoisha: r.direct_labor_cost_poisha,
+    directLaborCostBdt: poishaToBdtString(labor),
+    manufacturingOverheadPoisha: r.overhead_cost_poisha,
+    manufacturingOverheadBdt: poishaToBdtString(overhead),
+    packagingCostPoisha: r.packaging_cost_poisha,
+    packagingCostBdt: poishaToBdtString(pack),
+    totalCostPoisha: r.total_cost_poisha,
+    totalCostBdt: poishaToBdtString(totalCost),
+    unitCostPoisha: r.unit_cost_poisha,
+    unitCostBdt: poishaToBdtString(unitCost),
+    maxPriceDriftBps: Number(r.max_price_drift_bps ?? 0),
+    overallPriceDriftBps: Number(r.overall_price_drift_bps ?? 0),
+    priceDriftExceeded: Boolean(r.price_drift_exceeded),
+    priceDriftThresholdBps: Number(r.price_drift_threshold_bps ?? MUSHAK_43_PRICE_DRIFT_THRESHOLD_BPS),
+    varianceSnapshotStatus: r.variance_snapshot_status === 'LEGACY_ESTIMATED' ? 'LEGACY_ESTIMATED' : 'PERSISTED',
+    hasAbnormalWastage: r.has_abnormal_wastage,
+    abnormalWastageCostPoisha: r.abnormal_wastage_cost_poisha,
+    abnormalWastageCostBdt: poishaToBdtString(abnormalCost),
+    vatRebateClawbackPoisha: r.vat_rebate_clawback_poisha,
+    vatRebateClawbackBdt: poishaToBdtString(clawback),
+    clawbackNote: r.clawback_note,
+    journalId: r.journal_id,
+    journalNumber: r.journal_number,
+    executedBy: r.executed_by,
+    executedByName: r.executed_by_name,
+    executedAt: r.executed_at ? r.executed_at.toISOString() : null,
+    notes: r.notes,
+    createdAt: r.created_at.toISOString(),
+    updatedAt: r.updated_at.toISOString(),
+    ingredientVariances,
+  };
 }
 
 export async function listProductionBatches(
@@ -1646,59 +1910,11 @@ export async function listProductionBatches(
     [...values, pageSize, offset],
   );
 
-  const batches: ProductionBatchDto[] = rows.rows.map((r: any) => {
-    const rm = BigInt(r.total_rm_cost_poisha);
-    const labor = BigInt(r.direct_labor_cost_poisha);
-    const overhead = BigInt(r.overhead_cost_poisha);
-    const pack = BigInt(r.packaging_cost_poisha);
-    const totalCost = BigInt(r.total_cost_poisha);
-    const unitCost = BigInt(r.unit_cost_poisha);
-    const abnormalCost = BigInt(r.abnormal_wastage_cost_poisha);
-    const clawback = BigInt(r.vat_rebate_clawback_poisha);
-
-    return {
-      id: r.id,
-      companyId: r.company_id,
-      batchNumber: r.batch_number,
-      declarationId: r.declaration_id,
-      declarationNumber: r.declaration_number,
-      finishedItemId: r.finished_item_id,
-      finishedItemSku: r.finished_item_sku,
-      finishedItemName: r.finished_item_name,
-      warehouseId: r.warehouse_id,
-      warehouseCode: r.warehouse_code,
-      warehouseName: r.warehouse_name,
-      batchDate: formatDatabaseDate(r.batch_date),
-      batchQuantity: r.batch_quantity,
-      status: r.status,
-      totalRawMaterialCostPoisha: r.total_rm_cost_poisha,
-      totalRawMaterialCostBdt: poishaToBdtString(rm),
-      directLaborCostPoisha: r.direct_labor_cost_poisha,
-      directLaborCostBdt: poishaToBdtString(labor),
-      manufacturingOverheadPoisha: r.overhead_cost_poisha,
-      manufacturingOverheadBdt: poishaToBdtString(overhead),
-      packagingCostPoisha: r.packaging_cost_poisha,
-      packagingCostBdt: poishaToBdtString(pack),
-      totalCostPoisha: r.total_cost_poisha,
-      totalCostBdt: poishaToBdtString(totalCost),
-      unitCostPoisha: r.unit_cost_poisha,
-      unitCostBdt: poishaToBdtString(unitCost),
-      hasAbnormalWastage: r.has_abnormal_wastage,
-      abnormalWastageCostPoisha: r.abnormal_wastage_cost_poisha,
-      abnormalWastageCostBdt: poishaToBdtString(abnormalCost),
-      vatRebateClawbackPoisha: r.vat_rebate_clawback_poisha,
-      vatRebateClawbackBdt: poishaToBdtString(clawback),
-      clawbackNote: r.clawback_note,
-      journalId: r.journal_id,
-      journalNumber: r.journal_number,
-      executedBy: r.executed_by,
-      executedByName: r.executed_by_name,
-      executedAt: r.executed_at ? r.executed_at.toISOString() : null,
-      notes: r.notes,
-      createdAt: r.created_at.toISOString(),
-      updatedAt: r.updated_at.toISOString(),
-    };
-  });
+  const batchIds = rows.rows.map((r: any) => r.id as string);
+  const variancesByBatch = await loadBatchIngredientVariances(database, companyId, batchIds);
+  const batches: ProductionBatchDto[] = rows.rows.map((r: any) =>
+    mapProductionBatchRow(r, variancesByBatch.get(r.id) ?? []),
+  );
 
   return { batches, total, page, pageSize };
 }
@@ -1729,55 +1945,6 @@ export async function getProductionBatch(
   const r = rowRes.rows[0];
   if (!r) return null;
 
-  const rm = BigInt(r.total_rm_cost_poisha);
-  const labor = BigInt(r.direct_labor_cost_poisha);
-  const overhead = BigInt(r.overhead_cost_poisha);
-  const pack = BigInt(r.packaging_cost_poisha);
-  const totalCost = BigInt(r.total_cost_poisha);
-  const unitCost = BigInt(r.unit_cost_poisha);
-  const abnormalCost = BigInt(r.abnormal_wastage_cost_poisha);
-  const clawback = BigInt(r.vat_rebate_clawback_poisha);
-
-  return {
-    id: r.id,
-    companyId: r.company_id,
-    batchNumber: r.batch_number,
-    declarationId: r.declaration_id,
-    declarationNumber: r.declaration_number,
-    finishedItemId: r.finished_item_id,
-    finishedItemSku: r.finished_item_sku,
-    finishedItemName: r.finished_item_name,
-    warehouseId: r.warehouse_id,
-    warehouseCode: r.warehouse_code,
-    warehouseName: r.warehouse_name,
-    batchDate: formatDatabaseDate(r.batch_date),
-    batchQuantity: r.batch_quantity,
-    status: r.status,
-    totalRawMaterialCostPoisha: r.total_rm_cost_poisha,
-    totalRawMaterialCostBdt: poishaToBdtString(rm),
-    directLaborCostPoisha: r.direct_labor_cost_poisha,
-    directLaborCostBdt: poishaToBdtString(labor),
-    manufacturingOverheadPoisha: r.overhead_cost_poisha,
-    manufacturingOverheadBdt: poishaToBdtString(overhead),
-    packagingCostPoisha: r.packaging_cost_poisha,
-    packagingCostBdt: poishaToBdtString(pack),
-    totalCostPoisha: r.total_cost_poisha,
-    totalCostBdt: poishaToBdtString(totalCost),
-    unitCostPoisha: r.unit_cost_poisha,
-    unitCostBdt: poishaToBdtString(unitCost),
-    hasAbnormalWastage: r.has_abnormal_wastage,
-    abnormalWastageCostPoisha: r.abnormal_wastage_cost_poisha,
-    abnormalWastageCostBdt: poishaToBdtString(abnormalCost),
-    vatRebateClawbackPoisha: r.vat_rebate_clawback_poisha,
-    vatRebateClawbackBdt: poishaToBdtString(clawback),
-    clawbackNote: r.clawback_note,
-    journalId: r.journal_id,
-    journalNumber: r.journal_number,
-    executedBy: r.executed_by,
-    executedByName: r.executed_by_name,
-    executedAt: r.executed_at ? r.executed_at.toISOString() : null,
-    notes: r.notes,
-    createdAt: r.created_at.toISOString(),
-    updatedAt: r.updated_at.toISOString(),
-  };
+  const variancesByBatch = await loadBatchIngredientVariances(database, companyId, [batchId]);
+  return mapProductionBatchRow(r, variancesByBatch.get(batchId) ?? []);
 }

@@ -129,11 +129,25 @@ export interface InventoryControlItemDto {
   warehouses: Array<{ warehouseId: string; warehouseCode: string; quantity: string; valuePoisha: string }>;
 }
 
+export interface InventoryControlSubledgerDiscrepancyDto {
+  itemId: string;
+  sku: string;
+  warehouseId: string;
+  warehouseCode: string;
+  balanceQuantity: string;
+  movementQuantity: string;
+  balanceValuePoisha: string;
+  movementValuePoisha: string;
+}
+
 export interface InventoryControlProofDto {
   asOfDate: string;
   accounts: InventoryControlAccountDto[];
   items: InventoryControlItemDto[];
   differences: InventoryControlAccountDto[];
+  subledgerBalancesMatch: boolean;
+  subledgerDriftCount: number;
+  subledgerDiscrepancies: InventoryControlSubledgerDiscrepancyDto[];
 }
 
 interface StockMovementRow {
@@ -309,6 +323,7 @@ export interface BalanceListFilters {
   search?: string;
   warehouseId?: string;
   includeZero?: boolean;
+  asOf?: string;
   page?: number;
   pageSize?: number;
 }
@@ -334,8 +349,12 @@ export async function listStockBalances(
 ): Promise<{ entries: StockBalanceDto[]; total: number; page: number; pageSize: number }> {
   const page = filters.page ?? 1;
   const pageSize = Math.min(filters.pageSize ?? 50, 200);
+  const asOf = filters.asOf?.trim();
+  if (asOf && !isValidIsoDate(asOf)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real as-of date in YYYY-MM-DD format.');
+  }
   const conditions = ['sb.company_id = $1'];
-  const values: unknown[] = [companyId];
+  const values: unknown[] = asOf ? [companyId, asOf] : [companyId];
   if (!filters.includeZero) conditions.push('(sb.quantity <> 0 OR sb.value_poisha <> 0)');
   if (filters.warehouseId) {
     values.push(filters.warehouseId);
@@ -349,9 +368,43 @@ export async function listStockBalances(
     );
   }
   const where = conditions.join(' AND ');
+  const datedCte = asOf
+    ? `WITH dated_mov AS (
+         SELECT sm.item_id,
+                sm.warehouse_id,
+                sum(CASE WHEN sm.movement_type IN (
+                      'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
+                    ) THEN sm.quantity ELSE -sm.quantity END) AS quantity,
+                sum(CASE WHEN sm.movement_type IN (
+                      'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
+                    ) THEN sm.value_poisha ELSE -sm.value_poisha END) AS value_poisha,
+                max(sm.created_at) AS updated_at
+           FROM stock_movements sm
+          WHERE sm.company_id = $1 AND sm.movement_date <= $2::date
+          GROUP BY sm.item_id, sm.warehouse_id
+       ),
+       sb_company AS (
+         SELECT item_id, warehouse_id, updated_at
+           FROM stock_balances
+          WHERE company_id = $1
+       ),
+       effective_balances AS (
+         SELECT $1::uuid AS company_id,
+                coalesce(dm.item_id, sbc.item_id) AS item_id,
+                coalesce(dm.warehouse_id, sbc.warehouse_id) AS warehouse_id,
+                coalesce(dm.quantity, 0)::numeric(18,4) AS quantity,
+                coalesce(dm.value_poisha, 0)::bigint AS value_poisha,
+                coalesce(dm.updated_at, sbc.updated_at) AS updated_at
+           FROM sb_company sbc
+           FULL OUTER JOIN dated_mov dm
+             ON dm.item_id = sbc.item_id AND dm.warehouse_id = sbc.warehouse_id
+       )`
+    : '';
+  const balanceSource = asOf ? 'effective_balances sb' : 'stock_balances sb';
   const count = await database.query<{ total: string }>(
-    `SELECT count(*)::text AS total
-       FROM stock_balances sb
+    `${datedCte}
+      SELECT count(*)::text AS total
+       FROM ${balanceSource}
        JOIN items i ON i.company_id = sb.company_id AND i.id = sb.item_id
        JOIN warehouses w ON w.company_id = sb.company_id AND w.id = sb.warehouse_id
       WHERE ${where}`,
@@ -360,10 +413,11 @@ export async function listStockBalances(
   const limitIndex = values.length + 1;
   const offsetIndex = values.length + 2;
   const rows = await database.query<BalanceRow>(
-    `SELECT sb.company_id, sb.item_id, i.sku AS item_sku, i.name_en AS item_name, i.unit,
+    `${datedCte}
+      SELECT sb.company_id, sb.item_id, i.sku AS item_sku, i.name_en AS item_name, i.unit,
             sb.warehouse_id, w.code AS warehouse_code, w.name_en AS warehouse_name,
             sb.quantity::text AS quantity, sb.value_poisha::text AS value_poisha, sb.updated_at
-       FROM stock_balances sb
+       FROM ${balanceSource}
        JOIN items i ON i.company_id = sb.company_id AND i.id = sb.item_id
        JOIN warehouses w ON w.company_id = sb.company_id AND w.id = sb.warehouse_id
       WHERE ${where}
@@ -556,11 +610,72 @@ export async function getInventoryControlProof(
       warehouses: item.warehouses,
     }));
 
+  const subledgerDriftRes = await database.query<{
+    item_id: string;
+    sku: string;
+    warehouse_id: string;
+    warehouse_code: string;
+    balance_quantity: string;
+    movement_quantity: string;
+    balance_value_poisha: string;
+    movement_value_poisha: string;
+  }>(
+    `WITH mov AS (
+       SELECT sm.item_id,
+              sm.warehouse_id,
+              sum(CASE WHEN sm.movement_type IN (
+                    'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
+                  ) THEN sm.quantity ELSE -sm.quantity END) AS quantity,
+              sum(CASE WHEN sm.movement_type IN (
+                    'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
+                  ) THEN sm.value_poisha ELSE -sm.value_poisha END) AS value_poisha
+         FROM stock_movements sm
+        WHERE sm.company_id = $1
+        GROUP BY sm.item_id, sm.warehouse_id
+     ),
+     sb_company AS (
+       SELECT item_id, warehouse_id, quantity, value_poisha
+         FROM stock_balances
+        WHERE company_id = $1
+     )
+     SELECT coalesce(sb.item_id, m.item_id) AS item_id,
+            i.sku,
+            coalesce(sb.warehouse_id, m.warehouse_id) AS warehouse_id,
+            w.code AS warehouse_code,
+            coalesce(sb.quantity, 0)::numeric(18,4)::text AS balance_quantity,
+            coalesce(m.quantity, 0)::numeric(18,4)::text AS movement_quantity,
+            coalesce(sb.value_poisha, 0)::text AS balance_value_poisha,
+            coalesce(m.value_poisha, 0)::text AS movement_value_poisha
+       FROM sb_company sb
+       FULL OUTER JOIN mov m
+         ON m.item_id = sb.item_id AND m.warehouse_id = sb.warehouse_id
+       JOIN items i ON i.company_id = $1 AND i.id = coalesce(sb.item_id, m.item_id)
+       JOIN warehouses w ON w.company_id = $1 AND w.id = coalesce(sb.warehouse_id, m.warehouse_id)
+      WHERE coalesce(sb.quantity, 0) <> coalesce(m.quantity, 0)
+         OR coalesce(sb.value_poisha, 0) <> coalesce(m.value_poisha, 0)
+      ORDER BY i.sku ASC, w.code ASC`,
+    [companyId],
+  );
+
+  const subledgerDiscrepancies: InventoryControlSubledgerDiscrepancyDto[] = subledgerDriftRes.rows.map((row) => ({
+    itemId: row.item_id,
+    sku: row.sku,
+    warehouseId: row.warehouse_id,
+    warehouseCode: row.warehouse_code,
+    balanceQuantity: formatQuantity(parseStoredQuantity(row.balance_quantity)),
+    movementQuantity: formatQuantity(parseStoredQuantity(row.movement_quantity)),
+    balanceValuePoisha: row.balance_value_poisha,
+    movementValuePoisha: row.movement_value_poisha,
+  }));
+
   return {
     asOfDate,
     accounts: accountProof,
     items: itemProof,
     differences: accountProof.filter((account) => BigInt(account.differencePoisha) !== 0n),
+    subledgerBalancesMatch: subledgerDiscrepancies.length === 0,
+    subledgerDriftCount: subledgerDiscrepancies.length,
+    subledgerDiscrepancies,
   };
 }
 
@@ -872,7 +987,7 @@ function requireWarehouse(value: string | null | undefined): string {
   return value;
 }
 
-async function assertOpenInventoryPeriod(client: Queryable, companyId: string, date: string): Promise<void> {
+export async function assertOpenInventoryPeriod(client: Queryable, companyId: string, date: string): Promise<void> {
   const result = await client.query<{ id: string; code: string; status: string }>(
     `SELECT id, code, status
        FROM periods
@@ -1366,6 +1481,47 @@ export async function reverseStockCommand(pool: Pool, input: ReverseStockCommand
 
   return withTransaction(pool, async (client) => {
     await lockIdempotencyKey(client, input.companyId, input.idempotencyKey);
+
+    const stockCountMatch = await client.query<{ id: string }>(
+      `SELECT id FROM stock_count_sessions WHERE company_id = $1 AND command_id = $2 LIMIT 1`,
+      [input.companyId, input.commandId],
+    );
+    if (stockCountMatch.rows[0]) {
+      const { reverseStockCountSessionWithinTransaction } = await import('./stockCountService.ts');
+      const countReversal = await reverseStockCountSessionWithinTransaction(client, {
+        organisationId: input.organisationId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        requestId: input.requestId,
+        companyId: input.companyId,
+        countSessionId: stockCountMatch.rows[0].id,
+        date: input.date,
+        reason,
+        idempotencyKey: input.idempotencyKey,
+        canOverrideNegativeStock: input.canOverrideNegativeStock,
+        overrideReason,
+        alreadyReversedCode: 'STOCK_ALREADY_REVERSED',
+      });
+      if (countReversal.reversalCommandId) {
+        return loadCommandResult(client, input.companyId, countReversal.reversalCommandId, countReversal.replayed);
+      }
+      return { commandId: '', replayed: countReversal.replayed, movements: [] };
+    }
+
+    const crossUsedSession = await client.query<{ id: string }>(
+      `SELECT id FROM stock_count_sessions WHERE company_id = $1 AND reversal_idempotency_key = $2 LIMIT 1`,
+      [input.companyId, input.idempotencyKey],
+    );
+    if (crossUsedSession.rows[0]) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_KEY_CONFLICT',
+        'This idempotency key was already used to reverse a different stock count session.',
+      );
+    }
+
     const replay = await findReplay(client, input.companyId, input.idempotencyKey);
     if (replay) return loadCommandResult(client, input.companyId, replay, true);
 
