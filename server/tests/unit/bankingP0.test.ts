@@ -549,6 +549,7 @@ describe('P0 Banking & COA Fixes', () => {
                 company_id: companyId,
                 branch_id: null,
                 doc_type: 'SALES_INVOICE',
+                doc_date: new Date('2026-11-01T00:00:00Z'),
                 party_id: 'party-1',
                 status: 'POSTED',
                 gross_poisha: '100000',
