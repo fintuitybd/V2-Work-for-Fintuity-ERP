@@ -53,6 +53,7 @@ const fileEventSchema = z.object({
   filingReference: z.string().trim().min(2).max(255),
   notes: z.string().trim().max(1000).optional().nullable(),
   lockPeriod: z.boolean().optional(),
+  closeRunId: z.string().uuid().optional().nullable(),
 });
 
 function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
@@ -141,21 +142,15 @@ export const complianceRoutes: FastifyPluginAsync = async (app) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
 
-      if (body.lockPeriod) {
-        const perms = (ctx.company as { permissions?: readonly string[] }).permissions;
-        if (!Array.isArray(perms) || !perms.includes('APPROVE_CLOSE_CHECKER')) {
-          throw new AppError(
-            403,
-            'FORBIDDEN',
-            'Locking an accounting period requires the APPROVE_CLOSE_CHECKER permission.',
-          );
-        }
-      }
+      const perms = (ctx.company as { permissions?: readonly string[] }).permissions;
+      const canApproveClose = Array.isArray(perms) && perms.includes('APPROVE_CLOSE_CHECKER');
 
-      const event = await recordFilingAndAck(app.db, companyId, eventId, {
+      return recordFilingAndAck(app.db, companyId, eventId, {
         filingReference: body.filingReference,
         notes: body.notes ?? null,
         lockPeriod: body.lockPeriod ?? false,
+        closeRunId: body.closeRunId ?? null,
+        canApproveClose,
         actorUserId: ctx.auth.user.id,
         organisationId: ctx.company.organisationId,
         sessionId: ctx.auth.session.id,
@@ -163,8 +158,6 @@ export const complianceRoutes: FastifyPluginAsync = async (app) => {
         userAgent: ctx.audit.userAgent,
         requestId: ctx.audit.requestId,
       });
-
-      return { event };
     },
   );
 

@@ -57,6 +57,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0028_fix_schema_triggers_constraints_and_views',
       '0029_p0_hash_chain_immutability_and_cleanup',
       '0030_p02_client_scopes_and_payroll_roles',
+      '0031_p03_posting_identity_close_and_digest_v2',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -181,7 +182,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(30);
+    expect(second.alreadyApplied).toBe(31);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -514,8 +515,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 30 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 31 });
     expect(down.rolledBack).toEqual([
+      '0031_p03_posting_identity_close_and_digest_v2',
       '0030_p02_client_scopes_and_payroll_roles',
       '0029_p0_hash_chain_immutability_and_cleanup',
       '0028_fix_schema_triggers_constraints_and_views',
@@ -586,6 +588,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0028_fix_schema_triggers_constraints_and_views',
       '0029_p0_hash_chain_immutability_and_cleanup',
       '0030_p02_client_scopes_and_payroll_roles',
+      '0031_p03_posting_identity_close_and_digest_v2',
     ]);
   }, 90_000);
 
@@ -595,16 +598,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(30);
+      expect(cleanFirst.applied).toHaveLength(31);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(30);
+      expect(cleanStatus).toHaveLength(31);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(30);
+      expect(cleanRerun.alreadyApplied).toBe(31);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -861,16 +864,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       expect(upgrade.applied).toEqual([
         '0029_p0_hash_chain_immutability_and_cleanup',
         '0030_p02_client_scopes_and_payroll_roles',
+        '0031_p03_posting_identity_close_and_digest_v2',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(30);
+      expect(upgradeStatus).toHaveLength(31);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(30);
+      expect(upgradeRerun.alreadyApplied).toBe(31);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
@@ -881,8 +885,8 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       expect(postUpgrade.closeRuns).toEqual(preUpgrade.closeRuns);
       expect(postUpgrade.grants).toEqual(preUpgrade.grants);
 
-      const postedSeqs = await pool.query<{ company_id: string; hash_seq: string | null }>(
-        `SELECT company_id, hash_seq::text
+      const postedSeqs = await pool.query<{ company_id: string; hash_seq: string | null; hash_version: number }>(
+        `SELECT company_id, hash_seq::text, hash_version
            FROM journals
           WHERE status IN ('POSTED', 'REVERSED')
           ORDER BY posted_at ASC NULLS LAST, journal_number ASC NULLS LAST, id ASC`,
@@ -891,6 +895,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       let prevSeq = 0n;
       for (const row of postedSeqs.rows) {
         expect(row.hash_seq).not.toBeNull();
+        expect(row.hash_version).toBe(1);
         const seq = BigInt(row.hash_seq!);
         expect(seq > prevSeq).toBe(true);
         prevSeq = seq;
@@ -1004,6 +1009,11 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
           body.companies.map((company: { id: string; role: string }) => ({ id: company.id, role: company.role })),
         ).toEqual(check.expectedCompanies);
       }
+
+      const freshHashVersions = await db.pool.query<{ hash_version: number }>(
+        `SELECT DISTINCT hash_version FROM journals WHERE status IN ('POSTED', 'REVERSED')`,
+      );
+      expect(freshHashVersions.rows).toEqual([{ hash_version: 2 }]);
     } finally {
       await app?.close();
       await db.cleanup();

@@ -184,12 +184,26 @@ export default function ComplianceCalendarPage() {
       const sumRes = await complianceApi.getSummary(companyId).catch(() => null);
       if (sumRes?.summary) setSummary(sumRes.summary);
 
+      const periodLock = res.periodLock;
+      const lockAttempted = Boolean(periodLock?.requested ?? (filingLockPeriod && filingModalEvent.periodId));
+      const periodLocked = Boolean(periodLock ? periodLock.locked : filingLockPeriod && filingModalEvent.periodId);
+
       publishToast({
-        tone: 'success',
-        title: L('Filing confirmed & recorded', 'দাখিল নিশ্চিত ও নথিভুক্ত হয়েছে'),
-        message: filingLockPeriod && filingModalEvent.periodId
+        tone: periodLocked ? 'success' : lockAttempted ? 'warning' : 'success',
+        title: periodLocked
+          ? L('Filing confirmed & period locked', 'দাখিল নিশ্চিত ও হিসাবকাল লক হয়েছে')
+          : lockAttempted
+            ? L('Filing recorded; period kept open', 'দাখিল নথিভুক্ত; হিসাবকাল খোলা রাখা হয়েছে')
+            : L('Filing confirmed & recorded', 'দাখিল নিশ্চিত ও নথিভুক্ত হয়েছে'),
+        message: periodLocked
           ? L(`Filing ACK #${filingAckRef} recorded and accounting period locked.`, `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত এবং হিসাবকাল লক করা হয়েছে।`)
-          : L(`Filing ACK #${filingAckRef} recorded successfully.`, `প্রাপ্তি নম্বর #${filingAckRef} সফলভাবে নথিভুক্ত হয়েছে।`),
+          : lockAttempted
+            ? periodLock?.message ??
+              L(
+                `Filing ACK #${filingAckRef} recorded, but the accounting period remained open pending close approval.`,
+                `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে, তবে ক্লোজ অনুমোদন বাকি থাকায় হিসাবকাল খোলা রয়েছে।`,
+              )
+            : L(`Filing ACK #${filingAckRef} recorded successfully.`, `প্রাপ্তি নম্বর #${filingAckRef} সফলভাবে নথিভুক্ত হয়েছে।`),
       });
       setFilingModalEvent(null);
     } catch (error) {

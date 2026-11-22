@@ -486,6 +486,7 @@ export async function runFixedAssetDepreciation(
     const postedJournal = await postSystemJournalWithinTransaction(client, {
       organisationId: input.organisationId,
       companyId: input.companyId,
+      operation: 'FIXED_ASSET_DEPRECIATION',
       actorUserId: input.actorUserId,
       sessionId: input.sessionId,
       ip: input.ip,
@@ -615,12 +616,12 @@ export async function disposeFixedAsset(
       throw new AppError(409, 'FIXED_ASSET_NOT_ACTIVE', 'Only an ACTIVE or FULLY_DEPRECIATED asset can be disposed.');
     }
 
-    const bankAccRes = await client.query<{ gl_account_id: string | null; is_active: boolean }>(
-      `SELECT gl_account_id, is_active FROM bank_accounts WHERE company_id = $1 AND id = $2`,
+    const bankAccRes = await client.query<{ gl_account_id: string | null; status: string }>(
+      `SELECT gl_account_id, status FROM bank_accounts WHERE company_id = $1 AND id = $2`,
       [input.companyId, input.bankAccountId],
     );
     const bankAcc = bankAccRes.rows[0];
-    if (!bankAcc || !bankAcc.is_active || !bankAcc.gl_account_id) {
+    if (!bankAcc || bankAcc.status !== 'ACTIVE' || !bankAcc.gl_account_id) {
       throw new AppError(
         400,
         'INVALID_BANK_ACCOUNT',
@@ -776,6 +777,7 @@ export async function disposeFixedAsset(
     const journal = await postSystemJournalWithinTransaction(client, {
       organisationId: input.organisationId,
       companyId: input.companyId,
+      operation: 'FIXED_ASSET_DISPOSE',
       actorUserId: input.actorUserId,
       sessionId: input.sessionId,
       ip: input.ip,

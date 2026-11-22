@@ -138,6 +138,8 @@ export interface StatementDrillDownDto {
     journals: StatementDrillDownLevel2Journal[];
     count: number;
     tamperEvidentChainVerified: boolean;
+    digestCoverage: string;
+    assuranceNote: string;
   };
   level3: {
     sourceDocuments: StatementDrillDownLevel3SourceDoc[];
@@ -1521,6 +1523,8 @@ export async function getStatementDrillDown(
       journals: level2Journals,
       count: level2Journals.length,
       tamperEvidentChainVerified: chainVerification.valid,
+      digestCoverage: chainVerification.digestCoverage ?? 'FULL_LINE_IDENTITY_V2',
+      assuranceNote: chainVerification.assuranceNote ?? 'SHA-256 ledger chain verification completed.',
     },
     level3: {
       sourceDocuments: level3Docs,

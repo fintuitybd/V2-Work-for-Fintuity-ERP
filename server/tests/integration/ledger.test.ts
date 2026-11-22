@@ -4,6 +4,10 @@ import { buildApp } from '../../src/app.ts';
 import { withTransaction } from '../../src/db/transaction.ts';
 import { createLogger } from '../../src/logger.ts';
 import {
+  auditLegacyPostingCollisions,
+  computeCanonicalPostingFingerprint,
+  computeJournalDigestV1,
+  computeJournalDigestV2,
   postSystemJournalWithinTransaction,
   reverseJournalWithinTransaction,
   verifyCompanyJournalHashChain,
@@ -1201,5 +1205,509 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
       },
     );
     expect(auditorOpening.statusCode).toBe(403);
+  });
+
+  it('serializes concurrent identical system postings to one journal and rejects conflicting reuse without mutation (AST-008)', async () => {
+    const fixture = await createFixture('Card03Replay');
+    const sessionRow = await database.pool.query<{ id: string }>(
+      `SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      [fixture.ownerId],
+    );
+    const audit = {
+      organisationId: fixture.organisationId,
+      companyId: fixture.companyId,
+      actorUserId: fixture.ownerId,
+      sessionId: sessionRow.rows[0]!.id,
+      ip: '127.0.0.1',
+      userAgent: null,
+      requestId: randomUUID(),
+    };
+    const sharedKey = `sys-concurrent-${randomUUID()}`;
+    const sourceDocId = randomUUID();
+
+    // 1. Concurrent identical retries via postSystemJournalWithinTransaction return ONE journal without 23505 failure
+    const [r1, r2] = await Promise.all([
+      withTransaction(database.pool, (client) =>
+        postSystemJournalWithinTransaction(client, {
+          ...audit,
+          operation: 'MFS_SETTLEMENT',
+          date: '2025-01-18',
+          sourceModule: 'BANK_MFS',
+          sourceDocId,
+          sourceDocRef: 'SETTLE-001',
+          idempotencyKey: sharedKey,
+          narration: 'Concurrent MFS settlement',
+          lines: [
+            { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+          ],
+        }),
+      ),
+      withTransaction(database.pool, (client) =>
+        postSystemJournalWithinTransaction(client, {
+          ...audit,
+          operation: 'MFS_SETTLEMENT',
+          date: '2025-01-18',
+          sourceModule: 'BANK_MFS',
+          sourceDocId,
+          sourceDocRef: 'SETTLE-001',
+          idempotencyKey: sharedKey,
+          narration: 'Concurrent MFS settlement',
+          lines: [
+            { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+          ],
+        }),
+      ),
+    ]);
+    expect(r1.id).toBe(r2.id);
+    expect(r1.journalNumber).toBe(r2.journalNumber);
+
+    // 2. Same idempotencyKey with a different sourceDocId, date, account, or amount fails loudly without new rows
+    const conflictingVariants: Array<{ label: string; patch: Record<string, unknown> }> = [
+      { label: 'different sourceDocId', patch: { sourceDocId: randomUUID() } },
+      { label: 'different effective date', patch: { date: '2025-01-19' } },
+      {
+        label: 'different account',
+        patch: {
+          lines: [
+            { accountId: fixture.accounts.ar!.id, debit: '250.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+          ],
+        },
+      },
+      {
+        label: 'different amount',
+        patch: {
+          lines: [
+            { accountId: fixture.accounts.bank!.id, debit: '260.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '260.00' },
+          ],
+        },
+      },
+    ];
+    for (const variant of conflictingVariants) {
+      await expect(
+        withTransaction(database.pool, (client) =>
+          postSystemJournalWithinTransaction(client, {
+            ...audit,
+            operation: 'MFS_SETTLEMENT',
+            date: '2025-01-18',
+            sourceModule: 'BANK_MFS',
+            sourceDocId,
+            sourceDocRef: 'SETTLE-001',
+            idempotencyKey: sharedKey,
+            narration: 'Concurrent MFS settlement',
+            lines: [
+              { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+              { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+            ],
+            ...variant.patch,
+          } as any),
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_CONFLICT' });
+    }
+
+    const journalCountAfterConflicts = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM journals WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+    expect(journalCountAfterConflicts.rows[0]!.count).toBe('1');
+
+    // 3. AST-008 route-level fixed-asset disposal collision: reusing Asset A's custom Idempotency-Key for Asset B rejects without mutating Asset B
+    const createExtraAccount = async (code: string, nameEn: string, accountType: string, subCategory: string) => {
+      const res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${fixture.companyId}/accounts`, {
+        code,
+        nameEn,
+        accountType,
+        subCategory,
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().account.id as string;
+    };
+    const assetAccId = await createExtraAccount('1500', 'Equipment Cost', 'ASSET', 'NON_CURRENT_ASSET');
+    const accumAccId = await createExtraAccount('1590', 'Accumulated Depreciation', 'ASSET', 'NON_CURRENT_ASSET');
+    const deprAccId = await createExtraAccount('5200', 'Depreciation Expense', 'EXPENSE', 'OPERATING_EXPENSE');
+    const gainAccId = await createExtraAccount('4900', 'Gain on Disposal', 'REVENUE', 'INVESTING_INCOME');
+
+    const bankMasterRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-accounts`,
+      {
+        name: 'Asset Disposal Bank',
+        kind: 'BANK',
+        provider: 'BRAC Bank',
+        maskedNumber: '****4321',
+        branch: 'Dhaka',
+        glAccountId: fixture.accounts.bank!.id,
+        openingBalance: '0.00',
+      },
+    );
+    expect(bankMasterRes.statusCode, bankMasterRes.body).toBe(201);
+    const bankAccountId = bankMasterRes.json().bankAccount.id as string;
+
+    const createAsset = async (assetCode: string, costBdt: string) => {
+      const res = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${fixture.companyId}/fixed-assets`,
+        {
+          assetCode,
+          nameEn: `Asset ${assetCode}`,
+          assetCategory: 'OFFICE_EQUIPMENT',
+          acquisitionDate: '2025-01-02',
+          originalCostBdt: costBdt,
+          salvageValueBdt: '0',
+          usefulLifeMonths: 12,
+          depreciationMethod: 'STRAIGHT_LINE',
+          depreciationRateBps: 1000,
+          assetAccountId: assetAccId,
+          accumulatedDepreciationAccountId: accumAccId,
+          depreciationExpenseAccountId: deprAccId,
+        },
+      );
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().asset.id as string;
+    };
+    const assetAId = await createAsset('AST-A', '1000.00');
+    const assetBId = await createAsset('AST-B', '1500.00');
+
+    const faCollisionKey = `ast-008-key-${randomUUID()}`;
+    const disposeA = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/fixed-assets/${assetAId}/dispose`,
+      {
+        disposalDate: '2025-01-20',
+        proceedsBdt: '1100.00',
+        bankAccountId,
+        gainAccountId: gainAccId,
+      },
+      { 'idempotency-key': faCollisionKey },
+    );
+    expect(disposeA.statusCode, disposeA.body).toBe(200);
+    expect(disposeA.json().asset.status).toBe('DISPOSED');
+
+    const disposeB = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/fixed-assets/${assetBId}/dispose`,
+      {
+        disposalDate: '2025-01-20',
+        proceedsBdt: '1500.00',
+        bankAccountId,
+        gainAccountId: gainAccId,
+      },
+      { 'idempotency-key': faCollisionKey },
+    );
+    expect(disposeB.statusCode, disposeB.body).toBe(409);
+    expect(disposeB.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+    const assetBRow = await database.pool.query<{ status: string; disposal_journal_id: string | null }>(
+      `SELECT status, disposal_journal_id FROM fixed_assets WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, assetBId],
+    );
+    expect(assetBRow.rows[0]).toEqual({ status: 'ACTIVE', disposal_journal_id: null });
+
+    // 4. Manual journal post collision across two different drafts rejects 409 without mutating second draft
+    const draft1 = await createDraft(fixture, journalBody(fixture, { narration: 'Manual A' }));
+    const draft2 = await createDraft(fixture, journalBody(fixture, { narration: 'Manual B' }));
+    await submitJournal(fixture, draft1.id);
+    await submitJournal(fixture, draft2.id);
+    const manualKey = `manual-key-${randomUUID()}`;
+    const post1 = await postJournalRequest(fixture, draft1.id, manualKey);
+    expect(post1.statusCode, post1.body).toBe(200);
+    const post2 = await postJournalRequest(fixture, draft2.id, manualKey);
+    expect(post2.statusCode).toBe(409);
+    expect(post2.json().code).toBe('IDEMPOTENCY_KEY_REUSED');
+    const draft2Row = await database.pool.query<{ status: string }>(`SELECT status FROM journals WHERE id = $1`, [
+      draft2.id,
+    ]);
+    expect(draft2Row.rows[0]!.status).toBe('SUBMITTED');
+  });
+
+  it('enforces reversal date >= original posting date and idempotent reversal replay', async () => {
+    const fixture = await createFixture('ReversalDate');
+    const posted = await createSubmitAndPost(
+      fixture,
+      journalBody(fixture, { date: '2025-01-20', narration: 'Jan 20 posting' }),
+      'rev-date-orig',
+    );
+
+    const earlyRev = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-19', reason: 'Attempt earlier than posting date' },
+    );
+    expect(earlyRev.statusCode).toBe(400);
+    expect(earlyRev.json().code).toBe('REVERSAL_DATE_BEFORE_POSTING');
+
+    const validRev = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-20', reason: 'Same-day valid reversal' },
+      { 'idempotency-key': 'rev-replay-1' },
+    );
+    expect(validRev.statusCode, validRev.body).toBe(200);
+
+    const replayRev = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-20', reason: 'Same-day valid reversal' },
+      { 'idempotency-key': 'rev-replay-1' },
+    );
+    expect(replayRev.statusCode, replayRev.body).toBe(200);
+    expect(replayRev.json().reversal.id).toBe(validRev.json().reversal.id);
+
+    const conflictingReplay = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-21', reason: 'Conflicting date on same key' },
+      { 'idempotency-key': 'rev-replay-1' },
+    );
+    expect(conflictingReplay.statusCode).toBe(409);
+    expect(conflictingReplay.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+  });
+
+  it('enforces versioned v2 line-identity digest, distinguishes changed accounts with equal totals, preserves v1/v2 mixed verification, and audits legacy collisions (FIN-08)', async () => {
+    const fixture = await createFixture('DigestV2');
+
+    // Two journals with identical totals (BDT 500.00) and posting date, but different debit accounts (expense vs ar)
+    const jRent = await createSubmitAndPost(
+      fixture,
+      journalBody(fixture, {
+        date: '2025-01-15',
+        debitAccount: fixture.accounts.expense!.id,
+        creditAccount: fixture.accounts.bank!.id,
+        amount: '500.00',
+        narration: 'Rent expense version',
+      }),
+      'digest-j1',
+    );
+    const jMkt = await createSubmitAndPost(
+      fixture,
+      journalBody(fixture, {
+        date: '2025-01-15',
+        debitAccount: fixture.accounts.ar!.id,
+        creditAccount: fixture.accounts.bank!.id,
+        amount: '500.00',
+        narration: 'AR debit version',
+      }),
+      'digest-j2',
+    );
+
+    const v1HashA = computeJournalDigestV1({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+    });
+    const v1HashSameId = computeJournalDigestV1({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+    });
+    expect(v1HashA).toBe(v1HashSameId); // v1 header/totals-only cannot distinguish account changes
+
+    const v2HashExpense = computeJournalDigestV2({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      sourceModule: 'MANUAL_JOURNAL',
+      sourceDocId: null,
+      branchId: null,
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+      lines: [
+        {
+          lineNo: 1,
+          accountId: fixture.accounts.expense!.id,
+          debitPoisha: '50000',
+          creditPoisha: '0',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+        {
+          lineNo: 2,
+          accountId: fixture.accounts.bank!.id,
+          debitPoisha: '0',
+          creditPoisha: '50000',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+      ],
+    });
+    const v2HashSwappedAccount = computeJournalDigestV2({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      sourceModule: 'MANUAL_JOURNAL',
+      sourceDocId: null,
+      branchId: null,
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+      lines: [
+        {
+          lineNo: 1,
+          accountId: fixture.accounts.ar!.id,
+          debitPoisha: '50000',
+          creditPoisha: '0',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+        {
+          lineNo: 2,
+          accountId: fixture.accounts.bank!.id,
+          debitPoisha: '0',
+          creditPoisha: '50000',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+      ],
+    });
+    expect(v2HashExpense).not.toBe(v2HashSwappedAccount);
+
+    const pureV2Verify = await verifyCompanyJournalHashChain(database.pool, fixture.companyId);
+    expect(pureV2Verify).toMatchObject({
+      valid: true,
+      checkedCount: 2,
+      v1Count: 0,
+      v2Count: 2,
+      digestCoverage: 'FULL_LINE_IDENTITY_V2',
+    });
+    expect(computeCanonicalPostingFingerprint).toBeTypeOf('function');
+
+    // Tamper jRent's line account_id while keeping debit/credit totals identical -> v2 verifier MUST catch it
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('ALTER TABLE journal_lines DISABLE TRIGGER journal_lines_protect_posted');
+      await client.query(
+        `UPDATE journal_lines SET account_id = $3 WHERE company_id = $1 AND journal_id = $2 AND line_no = 1`,
+        [fixture.companyId, jRent.id, fixture.accounts.ar!.id],
+      );
+      const tampered = await verifyCompanyJournalHashChain(client, fixture.companyId);
+      expect(tampered).toMatchObject({
+        valid: false,
+        brokenAtJournalId: jRent.id,
+        brokenAtJournalNumber: jRent.journalNumber,
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+
+    // Legacy v1 row followed by v2 row verifies cleanly as MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY
+    const mixedClient = await database.pool.connect();
+    try {
+      await mixedClient.query('BEGIN');
+      await mixedClient.query('ALTER TABLE journals DISABLE TRIGGER journals_protect_posted');
+      const v1Entry = computeJournalDigestV1({
+        companyId: fixture.companyId,
+        journalId: jRent.id,
+        journalNumber: jRent.journalNumber,
+        postingDate: '2025-01-15',
+        totalDebitPoisha: '50000',
+        totalCreditPoisha: '50000',
+        prevHash: '0'.repeat(64),
+      });
+      await mixedClient.query(
+        `UPDATE journals SET hash_version = 1, entry_hash = $2, idempotency_request_hash = NULL WHERE id = $1`,
+        [jRent.id, v1Entry],
+      );
+      // Re-chain jMkt onto jRent's v1 entry_hash as a v2 entry
+      const jMktRow = await mixedClient.query<{ hash_version: number }>(
+        `SELECT hash_version FROM journals WHERE id = $1`,
+        [jMkt.id],
+      );
+      expect(jMktRow.rows[0]!.hash_version).toBe(2);
+      const v2Chained = computeJournalDigestV2({
+        companyId: fixture.companyId,
+        journalId: jMkt.id,
+        journalNumber: jMkt.journalNumber,
+        postingDate: '2025-01-15',
+        sourceModule: 'MANUAL_JOURNAL',
+        sourceDocId: null,
+        branchId: null,
+        totalDebitPoisha: '50000',
+        totalCreditPoisha: '50000',
+        prevHash: v1Entry,
+        lines: [
+          {
+            lineNo: 1,
+            accountId: fixture.accounts.ar!.id,
+            debitPoisha: '50000',
+            creditPoisha: '0',
+            partyReference: null,
+            costCenter: null,
+            costCenterId: null,
+            projectCode: null,
+          },
+          {
+            lineNo: 2,
+            accountId: fixture.accounts.bank!.id,
+            debitPoisha: '0',
+            creditPoisha: '50000',
+            partyReference: null,
+            costCenter: null,
+            costCenterId: null,
+            projectCode: null,
+          },
+        ],
+      });
+      await mixedClient.query(`UPDATE journals SET prev_hash = $2, entry_hash = $3 WHERE id = $1`, [
+        jMkt.id,
+        v1Entry,
+        v2Chained,
+      ]);
+
+      const mixedVerify = await verifyCompanyJournalHashChain(mixedClient, fixture.companyId);
+      expect(mixedVerify).toMatchObject({
+        valid: true,
+        checkedCount: 2,
+        v1Count: 1,
+        v2Count: 1,
+        digestCoverage: 'MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY',
+      });
+
+      const legacyReport = await auditLegacyPostingCollisions(mixedClient, fixture.companyId);
+      expect(legacyReport.legacyV1JournalCount).toBe(1);
+      expect(legacyReport.missingFingerprintCount).toBe(1);
+      expect(legacyReport.duplicateSourceDocs).toEqual([]);
+    } finally {
+      await mixedClient.query('ROLLBACK');
+      mixedClient.release();
+    }
   });
 });

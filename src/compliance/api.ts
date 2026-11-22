@@ -78,6 +78,16 @@ export interface FileComplianceEventPayload {
   filingReference: string;
   notes?: string | null;
   lockPeriod?: boolean;
+  closeRunId?: string | null;
+}
+
+export interface FilingPeriodLockResult {
+  requested: boolean;
+  locked: boolean;
+  periodId: string | null;
+  closeRunId?: string | null;
+  reasonCode?: string | null;
+  message?: string | null;
 }
 
 function queryString(query: Record<string, string | number | boolean | undefined | null>): string {
@@ -110,10 +120,13 @@ export const complianceApi = {
     ),
 
   fileEvent: (companyId: string, eventId: string, payload: FileComplianceEventPayload) =>
-    apiRequest<{ event: ComplianceCalendarEvent }>(`/companies/${companyId}/compliance/events/${eventId}/file`, {
-      method: 'POST',
-      body: payload,
-    }),
+    apiRequest<{ event: ComplianceCalendarEvent; periodLock?: FilingPeriodLockResult }>(
+      `/companies/${companyId}/compliance/events/${eventId}/file`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    ),
 
   listHolidays: (companyId: string) =>
     apiRequest<{ holidays: GazettedHoliday[] }>(`/companies/${companyId}/compliance/holidays`),

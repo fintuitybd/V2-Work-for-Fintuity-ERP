@@ -236,7 +236,14 @@ export const journalRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(journalParams, request.params);
       const body = parseInput(reverseSchema, request.body);
-      return reverseJournal(app.db, { ...ctx.audit, ...params, date: body.date, reason: body.reason });
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
+      return reverseJournal(app.db, {
+        ...ctx.audit,
+        ...params,
+        date: body.date,
+        reason: body.reason,
+        idempotencyKey,
+      });
     },
   );
 

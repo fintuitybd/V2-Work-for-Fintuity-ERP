@@ -975,6 +975,177 @@ export async function submitCloseRun(
   });
 }
 
+export async function lockPeriodThroughClosePolicy(
+  client: PoolClient,
+  input: Omit<CloseAuditContext, 'sessionId' | 'ip' | 'requestId'> & {
+    sessionId?: string | null;
+    ip?: string | null;
+    requestId?: string | null;
+    companyId: string;
+    periodId?: string;
+    runId?: string;
+    reason: string;
+    canApproveClose?: boolean;
+    source?: 'CLOSE_DECIDE' | 'COMPLIANCE_FILING';
+  },
+): Promise<{ closeRunId: string; periodId: string; periodCode: string }> {
+  if (input.canApproveClose === false || !input.actorUserId) {
+    throw new AppError(
+      403,
+      'CLOSE_CHECKER_REQUIRED',
+      'Locking an accounting period requires the APPROVE_CLOSE_CHECKER permission.',
+    );
+  }
+  const reason = input.reason.trim();
+  const runQuery = input.runId
+    ? await client.query<{
+        id: string;
+        status: string;
+        period_id: string;
+        prepared_by: string;
+        submitted_by: string | null;
+      }>(
+        `SELECT id, status, period_id, prepared_by, submitted_by FROM close_runs
+          WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [input.companyId, input.runId],
+      )
+    : input.periodId
+      ? await client.query<{
+          id: string;
+          status: string;
+          period_id: string;
+          prepared_by: string;
+          submitted_by: string | null;
+        }>(
+          `SELECT id, status, period_id, prepared_by, submitted_by FROM close_runs
+            WHERE company_id = $1 AND period_id = $2 AND status = 'SUBMITTED'
+            ORDER BY submitted_at DESC NULLS LAST, created_at DESC
+            LIMIT 1
+            FOR UPDATE`,
+          [input.companyId, input.periodId],
+        )
+      : (() => {
+          throw new AppError(400, 'CLOSE_RUN_OR_PERIOD_REQUIRED', 'Specify either a close run or accounting period.');
+        })();
+
+  const row = runQuery.rows[0];
+  if (!row) {
+    if (input.runId) {
+      throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
+    }
+    if (input.periodId) {
+      const period = await loadPeriodForUpdate(client, input.companyId, input.periodId);
+      if (period.status === 'LOCKED') {
+        throw new AppError(409, 'PERIOD_ALREADY_LOCKED', 'This period is already locked.');
+      }
+    }
+    throw new AppError(
+      409,
+      'CLOSE_WORKFLOW_REQUIRED',
+      'Locking an accounting period requires a submitted close run passing all close controls and checker approval.',
+    );
+  }
+  if (row.status !== 'SUBMITTED') {
+    throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be approved to lock a period.');
+  }
+  if (input.actorUserId === row.prepared_by || input.actorUserId === row.submitted_by) {
+    throw new AppError(
+      403,
+      'CLOSE_SELF_APPROVAL',
+      'The close maker cannot approve the same close run. A different authorised checker is required.',
+    );
+  }
+
+  const period = await loadPeriodForUpdate(client, input.companyId, row.period_id);
+  if (period.status === 'LOCKED') {
+    throw new AppError(409, 'PERIOD_ALREADY_LOCKED', 'This period is already locked.');
+  }
+
+  const { checks, exceptions } = await buildCloseChecks(client, input.companyId, period);
+  const failed = checks.filter((check) => check.blocking && check.applicable && !check.passed);
+  if (failed.length > 0) {
+    throw new AppError(409, 'CLOSE_CHECKS_FAILED', 'The close cannot be approved while a blocking control fails.', {
+      failedChecks: failed.map((check) => ({
+        key: check.key,
+        detailEn: check.detailEn,
+        differencePoisha: check.differencePoisha,
+      })),
+    });
+  }
+
+  await client.query(
+    `UPDATE close_runs
+        SET status = 'APPROVED', decided_by = $3, decided_at = now(), decision_reason = $4,
+            checklist_json = $5::jsonb, exceptions_json = $6::jsonb, snapshot_hash = $7, updated_at = now()
+      WHERE company_id = $1 AND id = $2`,
+    [
+      input.companyId,
+      row.id,
+      input.actorUserId,
+      reason,
+      JSON.stringify(checks),
+      JSON.stringify(exceptions),
+      snapshotHash(checks, exceptions),
+    ],
+  );
+  await client.query(
+    `UPDATE periods
+        SET status = 'LOCKED', closed_at = COALESCE(closed_at, now()),
+            closed_by = COALESCE(closed_by, $3), locked_at = now(), locked_by = $3,
+            reopened_reason = NULL, reopened_by = NULL, reopened_at = NULL, updated_at = now()
+      WHERE company_id = $1 AND id = $2`,
+    [input.companyId, row.period_id, input.actorUserId],
+  );
+  await writeCloseRunEvent(client, {
+    companyId: input.companyId,
+    runId: row.id,
+    action: 'close.approved',
+    fromStatus: 'SUBMITTED',
+    toStatus: 'APPROVED',
+    actorUserId: input.actorUserId,
+    reason,
+    metadata: { periodStatusAfter: 'LOCKED', source: input.source ?? 'CLOSE_DECIDE' },
+  });
+  await writeAuditEvent(client, {
+    organisationId: input.organisationId,
+    companyId: input.companyId,
+    actorUserId: input.actorUserId,
+    sessionId: input.sessionId,
+    action: 'close.run_approved',
+    entityType: 'close_run',
+    entityId: row.id,
+    before: { status: 'SUBMITTED', periodStatus: period.status },
+    after: {
+      status: 'APPROVED',
+      periodStatus: 'LOCKED',
+      periodId: period.id,
+      periodCode: period.code,
+      source: input.source ?? 'CLOSE_DECIDE',
+    },
+    reason,
+    ip: input.ip,
+    userAgent: input.userAgent,
+    requestId: input.requestId,
+  });
+  await writeAuditEvent(client, {
+    organisationId: input.organisationId,
+    companyId: input.companyId,
+    actorUserId: input.actorUserId,
+    sessionId: input.sessionId,
+    action: 'period.locked',
+    entityType: 'period',
+    entityId: period.id,
+    before: { status: period.status },
+    after: { status: 'LOCKED', closeRunId: row.id, source: input.source ?? 'CLOSE_DECIDE' },
+    reason,
+    ip: input.ip,
+    userAgent: input.userAgent,
+    requestId: input.requestId,
+  });
+
+  return { closeRunId: row.id, periodId: period.id, periodCode: period.code };
+}
+
 export async function decideCloseRun(
   pool: Pool,
   input: CloseAuditContext & {
@@ -993,30 +1164,30 @@ export async function decideCloseRun(
     );
   }
   return withTransaction(pool, async (client) => {
-    const run = await client.query<{
-      status: string;
-      period_id: string;
-      prepared_by: string;
-      submitted_by: string | null;
-    }>(
-      `SELECT status, period_id, prepared_by, submitted_by FROM close_runs
-        WHERE company_id = $1 AND id = $2 FOR UPDATE`,
-      [input.companyId, input.runId],
-    );
-    const row = run.rows[0];
-    if (!row) throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
-    if (row.status !== 'SUBMITTED') {
-      throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be decided.');
-    }
-    if (input.actorUserId === row.prepared_by || input.actorUserId === row.submitted_by) {
-      throw new AppError(
-        403,
-        'CLOSE_SELF_APPROVAL',
-        'The close maker cannot approve the same close run. A different authorised checker is required.',
-      );
-    }
-    const period = await loadPeriodForUpdate(client, input.companyId, row.period_id);
     if (input.decision === 'REJECT') {
+      const run = await client.query<{
+        status: string;
+        period_id: string;
+        prepared_by: string;
+        submitted_by: string | null;
+      }>(
+        `SELECT status, period_id, prepared_by, submitted_by FROM close_runs
+          WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [input.companyId, input.runId],
+      );
+      const row = run.rows[0];
+      if (!row) throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
+      if (row.status !== 'SUBMITTED') {
+        throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be decided.');
+      }
+      if (input.actorUserId === row.prepared_by || input.actorUserId === row.submitted_by) {
+        throw new AppError(
+          403,
+          'CLOSE_SELF_APPROVAL',
+          'The close maker cannot approve the same close run. A different authorised checker is required.',
+        );
+      }
+      const period = await loadPeriodForUpdate(client, input.companyId, row.period_id);
       await client.query(
         `UPDATE close_runs
             SET status = 'REJECTED', decided_by = $3, decided_at = now(), decision_reason = $4, updated_at = now()
@@ -1050,82 +1221,12 @@ export async function decideCloseRun(
       return loadCloseRun(client, input.companyId, input.runId);
     }
 
-    if (period.status === 'LOCKED') {
-      throw new AppError(409, 'PERIOD_ALREADY_LOCKED', 'This period is already locked.');
-    }
-    const { checks, exceptions } = await buildCloseChecks(client, input.companyId, period);
-    const failed = checks.filter((check) => check.blocking && check.applicable && !check.passed);
-    if (failed.length > 0) {
-      throw new AppError(409, 'CLOSE_CHECKS_FAILED', 'The close cannot be approved while a blocking control fails.', {
-        failedChecks: failed.map((check) => ({
-          key: check.key,
-          detailEn: check.detailEn,
-          differencePoisha: check.differencePoisha,
-        })),
-      });
-    }
-    await client.query(
-      `UPDATE close_runs
-          SET status = 'APPROVED', decided_by = $3, decided_at = now(), decision_reason = $4,
-              checklist_json = $5::jsonb, exceptions_json = $6::jsonb, snapshot_hash = $7, updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
-      [
-        input.companyId,
-        input.runId,
-        input.actorUserId,
-        reason,
-        JSON.stringify(checks),
-        JSON.stringify(exceptions),
-        snapshotHash(checks, exceptions),
-      ],
-    );
-    await client.query(
-      `UPDATE periods
-          SET status = 'LOCKED', closed_at = COALESCE(closed_at, now()),
-              closed_by = COALESCE(closed_by, $3), locked_at = now(), locked_by = $3,
-              reopened_reason = NULL, reopened_by = NULL, reopened_at = NULL, updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
-      [input.companyId, row.period_id, input.actorUserId],
-    );
-    await writeCloseRunEvent(client, {
-      companyId: input.companyId,
+    await lockPeriodThroughClosePolicy(client, {
+      ...input,
       runId: input.runId,
-      action: 'close.approved',
-      fromStatus: 'SUBMITTED',
-      toStatus: 'APPROVED',
-      actorUserId: input.actorUserId,
       reason,
-      metadata: { periodStatusAfter: 'LOCKED' },
-    });
-    await writeAuditEvent(client, {
-      organisationId: input.organisationId,
-      companyId: input.companyId,
-      actorUserId: input.actorUserId,
-      sessionId: input.sessionId,
-      action: 'close.run_approved',
-      entityType: 'close_run',
-      entityId: input.runId,
-      before: { status: 'SUBMITTED', periodStatus: period.status },
-      after: { status: 'APPROVED', periodStatus: 'LOCKED', periodId: period.id, periodCode: period.code },
-      reason,
-      ip: input.ip,
-      userAgent: input.userAgent,
-      requestId: input.requestId,
-    });
-    await writeAuditEvent(client, {
-      organisationId: input.organisationId,
-      companyId: input.companyId,
-      actorUserId: input.actorUserId,
-      sessionId: input.sessionId,
-      action: 'period.locked',
-      entityType: 'period',
-      entityId: period.id,
-      before: { status: period.status },
-      after: { status: 'LOCKED', closeRunId: input.runId },
-      reason,
-      ip: input.ip,
-      userAgent: input.userAgent,
-      requestId: input.requestId,
+      canApproveClose: true,
+      source: 'CLOSE_DECIDE',
     });
     return loadCloseRun(client, input.companyId, input.runId);
   });

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
+import { updatePeriodStatus } from '../../src/company/periodService.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 import {
   authHeaders,
@@ -652,5 +653,93 @@ describe.skipIf(!databaseAvailable)('Phase 12 close, approvals, controls and aud
       { decision: 'REJECT', reason: 'Auditor must remain read-only' },
     );
     expect(auditorWrite.statusCode).toBe(403);
+  });
+
+  it('blocks direct unverified period LOCKED transitions and preserves OPEN on close blockers across callers (CLOSE-001)', async () => {
+    const fixture = await createFixture('ClosePolicy');
+    const period = fixture.periods[6]!;
+    const controllerSession = await database.pool.query<{ id: string }>(
+      `SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      [fixture.controllerId],
+    );
+
+    // Direct periodService.updatePeriodStatus(..., status: 'LOCKED') bypass must be rejected
+    await expect(
+      updatePeriodStatus(database.pool, {
+        organisationId: fixture.organisationId,
+        companyId: fixture.companyId,
+        periodId: period.id,
+        actorUserId: fixture.controllerId,
+        sessionId: controllerSession.rows[0]!.id,
+        ip: '127.0.0.1',
+        userAgent: null,
+        requestId: randomUUID(),
+        status: 'LOCKED',
+        reason: 'Attempt direct lock bypassing close checks',
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'PERIOD_LOCK_REQUIRES_CLOSE_WORKFLOW' });
+
+    const periodAfterDirect = await database.pool.query<{ status: string }>(
+      `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, period.id],
+    );
+    expect(periodAfterDirect.rows[0]!.status).toBe('OPEN');
+
+    // Submit a valid close run, then introduce a blocking suspense balance before approval/filing lock
+    const created = await createCloseRun(fixture, period.id);
+    expect(created.statusCode, created.body).toBe(201);
+    const runId = created.json().closeRun.id as string;
+    const submitted = await submitCloseRun(fixture, runId);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+
+    await postManualJournal(fixture, {
+      date: '2026-07-10',
+      debitAccountId: fixture.accounts.suspense!.id,
+      creditAccountId: fixture.accounts.bank!.id,
+      amount: '500.00',
+      narration: 'Unresolved suspense introduced before approval',
+    });
+
+    const blockedApproval = await decideCloseRun(fixture, runId, 'APPROVE');
+    expect(blockedApproval.statusCode).toBe(409);
+    expect(blockedApproval.json().code).toBe('CLOSE_CHECKS_FAILED');
+
+    // Also verify compliance filing with lockPeriod=true keeps period OPEN when close blocker fails while saving FILED receipt
+    const genComp = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/compliance/generate`,
+      { fiscalYearId: fixture.fiscalYearId },
+    );
+    expect(genComp.statusCode, genComp.body).toBe(201);
+    const vatEvt = genComp
+      .json()
+      .events.find((e: { category: string; periodId: string }) => e.category === 'VAT_91' && e.periodId === period.id);
+    expect(vatEvt).toBeDefined();
+
+    const blockedFilingLock = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/compliance/events/${vatEvt.id}/file`,
+      {
+        filingReference: 'NBR-BLOCKED-SUSPENSE-001',
+        lockPeriod: true,
+      },
+    );
+    expect(blockedFilingLock.statusCode, blockedFilingLock.body).toBe(200);
+    expect(blockedFilingLock.json().event.status).toBe('FILED');
+    expect(blockedFilingLock.json().periodLock).toMatchObject({
+      requested: true,
+      locked: false,
+      reasonCode: 'CLOSE_CHECKS_FAILED',
+    });
+
+    const periodStillOpen = await database.pool.query<{ status: string }>(
+      `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, period.id],
+    );
+    expect(periodStillOpen.rows[0]!.status).toBe('OPEN');
   });
 });

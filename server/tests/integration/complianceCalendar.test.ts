@@ -7,6 +7,7 @@ import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpe
 import {
   authed,
   login,
+  seedCompanyMembership,
   seedMembership,
   seedOrganisation,
   seedUser,
@@ -312,41 +313,171 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       expect(summary.holidayShiftedCount).toBeGreaterThan(0);
     });
 
-    it('records NBR ACK reference and locks accounting period', async () => {
-      const listRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/events`);
-      // Select an upcoming event for a future period (e.g. June 2027) so filing it is on-time
-      const targetPeriod = periods[periods.length - 1]!;
-      const vatEvt = listRes.json().events.find((e: any) => e.category === 'VAT_91' && e.periodId === targetPeriod.id);
-      expect(vatEvt).toBeDefined();
+    it('decouples NBR filing receipt from GL period lock and applies single close policy across callers (CLOSE-001)', async () => {
+      const suffix = randomUUID().slice(0, 8);
+      const controllerEmail = `comp-controller-${suffix}@example.test`;
+      const accountantEmail = `comp-accountant-${suffix}@example.test`;
+      const controllerId = await seedUser(database.pool, {
+        email: controllerEmail,
+        name: `Comp Controller ${suffix}`,
+      });
+      const accountantId = await seedUser(database.pool, {
+        email: accountantEmail,
+        name: `Comp Accountant ${suffix}`,
+      });
+      const controllerMembershipId = await seedMembership(database.pool, organisationId, controllerId, 'CONTROLLER');
+      const accountantMembershipId = await seedMembership(database.pool, organisationId, accountantId, 'ACCOUNTANT');
+      await seedCompanyMembership(database.pool, organisationId, companyId, controllerMembershipId);
+      await seedCompanyMembership(database.pool, organisationId, companyId, accountantMembershipId);
+      const controllerCookies = (await login(app, controllerEmail)).cookies;
+      const accountantCookies = (await login(app, accountantEmail)).cookies;
 
-      const fileRes = await authed(
+      const listRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/events`);
+      // Future open periods in this FY
+      const noRunPeriod = periods[periods.length - 1]!;
+      const policyPeriod = periods[periods.length - 2]!;
+      const vatEvtNoRun = listRes
+        .json()
+        .events.find((e: any) => e.category === 'VAT_91' && e.periodId === noRunPeriod.id);
+      const tdsEvtNoRun = listRes
+        .json()
+        .events.find((e: any) => e.category === 'TDS_MONTHLY' && e.periodId === noRunPeriod.id);
+      const vatEvtPolicy = listRes
+        .json()
+        .events.find((e: any) => e.category === 'VAT_91' && e.periodId === policyPeriod.id);
+      const tdsEvtPolicy = listRes
+        .json()
+        .events.find((e: any) => e.category === 'TDS_MONTHLY' && e.periodId === policyPeriod.id);
+      expect(vatEvtNoRun).toBeDefined();
+      expect(tdsEvtNoRun).toBeDefined();
+      expect(vatEvtPolicy).toBeDefined();
+      expect(tdsEvtPolicy).toBeDefined();
+
+      // 1. Filing with lockPeriod=true when no close run exists: FILED persists, period stays OPEN
+      const fileNoClose = await authed(
         app,
-        ownerCookies,
+        controllerCookies,
         'POST',
-        `/api/v1/companies/${companyId}/compliance/events/${vatEvt.id}/file`,
+        `/api/v1/companies/${companyId}/compliance/events/${vatEvtNoRun.id}/file`,
         {
-          filingReference: 'NBR-MUSHAK-91-2027-06-00998',
-          notes: 'Mushak 9.1 filed with NBR e-VAT portal; ACK confirmed.',
+          filingReference: 'NBR-MUSHAK-91-NO-RUN',
+          notes: 'Filed before close run was submitted.',
           lockPeriod: true,
         },
       );
-      expect(fileRes.statusCode).toBe(200);
-      const filed = fileRes.json().event;
-      expect(filed.status).toBe('FILED');
-      expect(filed.filingReference).toBe('NBR-MUSHAK-91-2027-06-00998');
-      expect(filed.filedAt).not.toBeNull();
-
-      // Verify period is locked in database
-      const periodCheck = await database.pool.query<{ status: string }>(
+      expect(fileNoClose.statusCode, fileNoClose.body).toBe(200);
+      expect(fileNoClose.json().event.status).toBe('FILED');
+      expect(fileNoClose.json().event.filingReference).toBe('NBR-MUSHAK-91-NO-RUN');
+      expect(fileNoClose.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_WORKFLOW_REQUIRED',
+      });
+      const periodCheck1 = await database.pool.query<{ status: string }>(
         `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
-        [companyId, vatEvt.periodId],
+        [companyId, noRunPeriod.id],
       );
-      expect(periodCheck.rows[0]!.status).toBe('LOCKED');
+      expect(periodCheck1.rows[0]!.status).toBe('OPEN');
 
-      // Verify summary on-time rate
+      // 2. Accountant (lacks APPROVE_CLOSE_CHECKER) filing with lockPeriod=true: FILED persists, period stays OPEN
+      const acctFile = await authed(
+        app,
+        accountantCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${tdsEvtNoRun.id}/file`,
+        {
+          filingReference: 'NBR-TDS-ACCT-001',
+          lockPeriod: true,
+        },
+      );
+      expect(acctFile.statusCode, acctFile.body).toBe(200);
+      expect(acctFile.json().event.status).toBe('FILED');
+      expect(acctFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_CHECKER_REQUIRED',
+      });
+      const periodCheck2 = await database.pool.query<{ status: string }>(
+        `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+        [companyId, noRunPeriod.id],
+      );
+      expect(periodCheck2.rows[0]!.status).toBe('OPEN');
+
+      // 3. Prepare & submit a close run for policyPeriod by owner, then test self-review via filing AND close decide
+      const closeCreate = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/close-runs`, {
+        periodId: policyPeriod.id,
+      });
+      expect(closeCreate.statusCode, closeCreate.body).toBe(201);
+      const runId = closeCreate.json().closeRun.id as string;
+      const closeSubmit = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/close-runs/${runId}/submit`,
+        { evidenceReference: 'CLOSE-POLICY-001' },
+      );
+      expect(closeSubmit.statusCode, closeSubmit.body).toBe(200);
+
+      // Maker (owner) tries lockPeriod=true on filing: filing persists, period stays OPEN due to self-review
+      const selfReviewFile = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${vatEvtPolicy.id}/file`,
+        {
+          filingReference: 'NBR-MUSHAK-91-SELF',
+          lockPeriod: true,
+        },
+      );
+      expect(selfReviewFile.statusCode, selfReviewFile.body).toBe(200);
+      expect(selfReviewFile.json().event.status).toBe('FILED');
+      expect(selfReviewFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_SELF_APPROVAL',
+      });
+      const periodCheck3 = await database.pool.query<{ status: string }>(
+        `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+        [companyId, policyPeriod.id],
+      );
+      expect(periodCheck3.rows[0]!.status).toBe('OPEN');
+
+      // 4. Independent checker (controller) files another obligation on policyPeriod with lockPeriod=true:
+      //    approves the SUBMITTED close run and locks the period via the shared close policy.
+      const checkerFile = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${tdsEvtPolicy.id}/file`,
+        {
+          filingReference: 'NBR-TDS-CHECKER-LOCK',
+          lockPeriod: true,
+        },
+      );
+      expect(checkerFile.statusCode, checkerFile.body).toBe(200);
+      expect(checkerFile.json().event.status).toBe('FILED');
+      expect(checkerFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: true,
+        closeRunId: runId,
+      });
+
+      const periodCheck4 = await database.pool.query<{ status: string }>(
+        `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+        [companyId, policyPeriod.id],
+      );
+      expect(periodCheck4.rows[0]!.status).toBe('LOCKED');
+
+      const runAfterLock = await database.pool.query<{ status: string; decided_by: string | null }>(
+        `SELECT status, decided_by FROM close_runs WHERE company_id = $1 AND id = $2`,
+        [companyId, runId],
+      );
+      expect(runAfterLock.rows[0]).toEqual({ status: 'APPROVED', decided_by: controllerId });
+
+      // Verify summary reflects all filed events
       const sumRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/summary`);
       expect(sumRes.statusCode).toBe(200);
-      expect(sumRes.json().summary.counts.filed).toBeGreaterThanOrEqual(1);
+      expect(sumRes.json().summary.counts.filed).toBeGreaterThanOrEqual(4);
       expect(sumRes.json().summary.filedOnTimeRate).toBe(100);
     });
   });

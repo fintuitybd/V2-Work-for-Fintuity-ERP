@@ -13,6 +13,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { lockPeriodThroughClosePolicy } from '../close/closeService.ts';
 import { withTransaction } from '../db/transaction.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -82,10 +83,21 @@ export interface ComplianceSummaryDto {
   };
 }
 
+export interface FilingPeriodLockOutcome {
+  requested: boolean;
+  locked: boolean;
+  periodId: string | null;
+  closeRunId?: string | null;
+  reasonCode?: string | null;
+  message?: string | null;
+}
+
 export interface FilingRecordInput {
   filingReference: string;
   notes?: string | null;
   lockPeriod?: boolean;
+  closeRunId?: string | null;
+  canApproveClose?: boolean;
   actorUserId?: string | null;
   organisationId?: string | null;
   sessionId?: string | null;
@@ -717,14 +729,16 @@ export async function getComplianceSummary(database: Queryable, companyId: strin
 }
 
 /**
- * Record NBR filing acknowledgement, reference number, and optionally lock the accounting period.
+ * Record NBR filing acknowledgement, reference number, and optionally request accounting period lock
+ * through the canonical close approval policy. Filing acknowledgement always commits even when the
+ * close workflow prerequisites are not yet met; the returned `periodLock` states whether lock succeeded.
  */
 export async function recordFilingAndAck(
   database: Queryable,
   companyId: string,
   eventId: string,
   input: FilingRecordInput,
-): Promise<ComplianceCalendarEventDto> {
+): Promise<{ event: ComplianceCalendarEventDto; periodLock: FilingPeriodLockOutcome }> {
   return runWithTransaction(database, async (client) => {
     const eventResult = await client.query<{
       id: string;
@@ -780,19 +794,64 @@ export async function recordFilingAndAck(
       [companyId, eventId, now, input.filingReference, input.notes ?? null, frozenLiability.toString()],
     );
 
-    // Lock period if requested and linked
-    if (input.lockPeriod && event.period_id) {
-      await client.query(
-        `UPDATE periods
-            SET status = 'LOCKED',
-                locked_at = COALESCE(locked_at, now()),
-                locked_by = COALESCE(locked_by, $3),
-                closed_at = COALESCE(closed_at, now()),
-                closed_by = COALESCE(closed_by, $3),
-                updated_at = now()
-          WHERE company_id = $1 AND id = $2`,
-        [companyId, event.period_id, input.actorUserId ?? null],
-      );
+    let periodLock: FilingPeriodLockOutcome = {
+      requested: Boolean(input.lockPeriod),
+      locked: false,
+      periodId: event.period_id ?? null,
+      closeRunId: null,
+      reasonCode: null,
+      message: null,
+    };
+
+    if (input.lockPeriod) {
+      if (!event.period_id) {
+        periodLock = {
+          requested: true,
+          locked: false,
+          periodId: null,
+          closeRunId: null,
+          reasonCode: 'NO_LINKED_PERIOD',
+          message: 'Filing recorded; no accounting period is linked to this compliance obligation.',
+        };
+      } else {
+        try {
+          const locked = await lockPeriodThroughClosePolicy(client as PoolClient, {
+            organisationId: input.organisationId ?? '',
+            companyId,
+            periodId: event.period_id,
+            ...(input.closeRunId ? { runId: input.closeRunId } : {}),
+            actorUserId: input.actorUserId ?? '',
+            sessionId: input.sessionId ?? null,
+            ip: input.ip ?? null,
+            userAgent: input.userAgent ?? null,
+            requestId: input.requestId ?? null,
+            reason: `Period locked via statutory filing ${input.filingReference}`,
+            canApproveClose: input.canApproveClose ?? false,
+            source: 'COMPLIANCE_FILING',
+          });
+          periodLock = {
+            requested: true,
+            locked: true,
+            periodId: locked.periodId,
+            closeRunId: locked.closeRunId,
+            reasonCode: null,
+            message: null,
+          };
+        } catch (error) {
+          if (error instanceof AppError) {
+            periodLock = {
+              requested: true,
+              locked: false,
+              periodId: event.period_id,
+              closeRunId: null,
+              reasonCode: error.code,
+              message: error.message,
+            };
+          } else {
+            throw error;
+          }
+        }
+      }
     }
 
     // Record audit log
@@ -809,7 +868,10 @@ export async function recordFilingAndAck(
         status: 'FILED',
         filingReference: input.filingReference,
         estimatedLiabilityPoisha: frozenLiability.toString(),
-        lockPeriod: Boolean(input.lockPeriod && event.period_id),
+        lockPeriodRequested: periodLock.requested,
+        periodLocked: periodLock.locked,
+        periodLockReasonCode: periodLock.reasonCode ?? null,
+        closeRunId: periodLock.closeRunId ?? null,
       },
       reason: input.notes ?? 'Statutory return filed with NBR acknowledgement reference.',
       ip: input.ip ?? null,
@@ -822,7 +884,7 @@ export async function recordFilingAndAck(
     if (!updated) {
       throw new AppError(500, 'EVENT_LOAD_FAILED', 'Failed to retrieve updated event.');
     }
-    return updated;
+    return { event: updated, periodLock };
   });
 }
 
