@@ -776,6 +776,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
         z.object({
           itemId: z.string().uuid().optional().nullable(),
           descriptionEn: z.string().trim().min(1).max(500),
+          unit: z.string().trim().min(1).max(20).optional().nullable(),
           quantityOrdered: z.string().trim().min(1).max(30),
           unitPrice: z.string().trim().min(1).max(30),
           vatRateBps: z.coerce.number().int().min(0).max(10000).optional().nullable(),
@@ -826,6 +827,7 @@ export const purchaseRoutes: FastifyPluginAsync = async (app) => {
         z.object({
           poLineId: z.string().uuid().optional().nullable(),
           itemId: z.string().uuid(),
+          unit: z.string().trim().min(1).max(20).optional().nullable(),
           quantityReceived: z.string().trim().min(1).max(30),
           quantityAccepted: z.string().trim().max(30).optional().nullable(),
           quantityRejected: z.string().trim().max(30).optional().nullable(),

@@ -48,7 +48,14 @@ import {
   prepareReconciliation,
   reviewReconciliation,
 } from '../banking/reconciliationService.ts';
-import { listMfsWebhookEvents, processMfsWebhook, reconcilePgwBatch } from '../banking/mfsWebhookService.ts';
+import {
+  decideMfsSuspenseAllocation,
+  listMfsWebhookEvents,
+  processMfsWebhook,
+  reconcilePgwBatch,
+  requestMfsSuspenseAllocation,
+  type MfsSettlementStatus,
+} from '../banking/mfsWebhookService.ts';
 import {
   bouncePdcCheque,
   clearPdcCheque,
@@ -70,10 +77,40 @@ const mfsWebhookParams = z.object({
 
 const mfsWebhookQuery = z.object({
   provider: z.string().optional(),
+  settlementStatus: z
+    .enum(['ALLOCATED', 'SUSPENSE_OPEN', 'ALLOCATION_PENDING_REVIEW', 'ALLOCATED_FROM_SUSPENSE', 'LEGACY_UNLINKED'])
+    .optional(),
   from: z.string().optional(),
   to: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
+});
+
+const mfsEventParams = z.object({
+  companyId: z.string().uuid(),
+  eventId: z.string().uuid(),
+});
+
+const mfsAllocationRequestSchema = z.object({
+  partyId: z.string().uuid(),
+  invoiceId: z.string().uuid().optional().nullable(),
+  allocations: z
+    .array(
+      z.object({
+        documentId: z.string().uuid(),
+        amount: z.string().trim().min(1).max(30),
+      }),
+    )
+    .max(500)
+    .optional(),
+  allocationDate: z.string().min(10).max(10).optional().nullable(),
+  reason: z.string().trim().min(3).max(500),
+  evidenceReference: z.string().trim().min(3).max(500),
+});
+
+const mfsAllocationDecisionSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  note: z.string().trim().min(3).max(500),
 });
 
 const pgwBatchReconcileSchema = z.object({
@@ -980,7 +1017,10 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
   const listWebhooksHandler = async (request: any) => {
     const params = parseInput(companyParams, request.params);
     const query = parseInput(mfsWebhookQuery, request.query);
-    return listMfsWebhookEvents(app.db, params.companyId, query);
+    return listMfsWebhookEvents(app.db, params.companyId, {
+      ...query,
+      ...(query.settlementStatus ? { settlementStatus: query.settlementStatus as MfsSettlementStatus } : {}),
+    });
   };
 
   app.get(
@@ -992,6 +1032,61 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/mfs/webhooks',
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     listWebhooksHandler,
+  );
+
+  // Request & Decide Controlled MFS Suspense Allocations (Maker-Checker)
+  const requestMfsAllocationHandler = async (request: any) => {
+    const ctx = context(request);
+    requireVerifiedEmail(ctx.auth);
+    const params = parseInput(mfsEventParams, request.params);
+    const body = parseInput(mfsAllocationRequestSchema, request.body);
+    return requestMfsSuspenseAllocation(app.db, {
+      ...ctx.audit,
+      companyId: params.companyId,
+      eventId: params.eventId,
+      partyId: body.partyId,
+      invoiceId: body.invoiceId ?? null,
+      ...(body.allocations !== undefined ? { allocations: body.allocations } : {}),
+      allocationDate: body.allocationDate ?? null,
+      reason: body.reason,
+      evidenceReference: body.evidenceReference,
+    });
+  };
+
+  app.post(
+    '/companies/:companyId/banking/mfs/webhooks/:eventId/allocations/request',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    requestMfsAllocationHandler,
+  );
+  app.post(
+    '/companies/:companyId/mfs/webhooks/:eventId/allocations/request',
+    { config: { auth: { mode: 'company', permission: 'POST_TO_GL' } } },
+    requestMfsAllocationHandler,
+  );
+
+  const decideMfsAllocationHandler = async (request: any) => {
+    const ctx = context(request);
+    requireVerifiedEmail(ctx.auth);
+    const params = parseInput(mfsEventParams, request.params);
+    const body = parseInput(mfsAllocationDecisionSchema, request.body);
+    return decideMfsSuspenseAllocation(app.db, {
+      ...ctx.audit,
+      companyId: params.companyId,
+      eventId: params.eventId,
+      decision: body.decision,
+      note: body.note,
+    });
+  };
+
+  app.post(
+    '/companies/:companyId/banking/mfs/webhooks/:eventId/allocations/decide',
+    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    decideMfsAllocationHandler,
+  );
+  app.post(
+    '/companies/:companyId/mfs/webhooks/:eventId/allocations/decide',
+    { config: { auth: { mode: 'company', permission: 'APPROVE_HIGH_VALUE' } } },
+    decideMfsAllocationHandler,
   );
 
   // PGW Batch Settlement Reconciliation

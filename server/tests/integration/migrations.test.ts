@@ -60,6 +60,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0030_p02_client_scopes_and_payroll_roles',
       '0031_p03_posting_identity_close_and_digest_v2',
       '0032_p04_bank_reconciliation_evidence',
+      '0033_p05_mfs_suspense_po_grn_and_dated_ar',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -184,7 +185,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(32);
+    expect(second.alreadyApplied).toBe(33);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -517,8 +518,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 32 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 33 });
     expect(down.rolledBack).toEqual([
+      '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0032_p04_bank_reconciliation_evidence',
       '0031_p03_posting_identity_close_and_digest_v2',
       '0030_p02_client_scopes_and_payroll_roles',
@@ -593,6 +595,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0030_p02_client_scopes_and_payroll_roles',
       '0031_p03_posting_identity_close_and_digest_v2',
       '0032_p04_bank_reconciliation_evidence',
+      '0033_p05_mfs_suspense_po_grn_and_dated_ar',
     ]);
   }, 90_000);
 
@@ -602,16 +605,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(32);
+      expect(cleanFirst.applied).toHaveLength(33);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(32);
+      expect(cleanStatus).toHaveLength(33);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(32);
+      expect(cleanRerun.alreadyApplied).toBe(33);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -915,6 +918,66 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         ],
       );
 
+      const legacyParty = await pool.query<{ id: string }>(
+        `INSERT INTO parties (company_id, code, name_en, type, status, created_by, updated_by)
+         VALUES ($1, 'CUST-LEGACY', 'Legacy AR Customer', 'CUSTOMER', 'ACTIVE', $2, $2)
+         RETURNING id`,
+        [alphaId, userIds.alphaAccountant],
+      );
+      const alphaBranch = await pool.query<{ id: string }>(
+        `SELECT id FROM branches WHERE company_id = $1 ORDER BY code ASC LIMIT 1`,
+        [alphaId],
+      );
+      const alphaJournal = await pool.query<{ id: string }>(
+        `SELECT id FROM journals WHERE company_id = $1 ORDER BY posted_at ASC LIMIT 1`,
+        [alphaId],
+      );
+      const legacyInvoice = await pool.query<{ id: string }>(
+        `INSERT INTO sales_documents (
+           company_id, branch_id, doc_type, status, document_no, statutory_serial, statutory_series,
+           party_id, doc_date, due_date, narration_en, subtotal_poisha, gross_poisha,
+           tax_pack_version, tax_decision_state, posted_at, posted_by, created_by
+         ) VALUES (
+           $1, $2, 'SALES_INVOICE', 'POSTED', 'INV-LEGACY-1', 'M63-LEGACY-0001', 'M63',
+           $3, '2026-01-15', '2026-01-15', 'Pre-0033 legacy invoice', 100000, 100000,
+           'bd-2026-v1', 'SUPPORTED', '2026-01-15T10:00:00Z', $4, $4
+         ) RETURNING id`,
+        [alphaId, alphaBranch.rows[0]!.id, legacyParty.rows[0]!.id, userIds.alphaAccountant],
+      );
+      const legacyReceipt = await pool.query<{ id: string }>(
+        `INSERT INTO sales_receipts (
+           company_id, branch_id, status, receipt_number, receipt_date,
+           party_id, bank_account_id, amount_poisha, journal_id, idempotency_key, created_by
+         ) VALUES (
+           $1, $2, 'POSTED', 'REC-LEGACY-1', '2026-01-20',
+           $3, $4, 100000, $5, 'legacy-rec-0033-1', $6
+         ) RETURNING id`,
+        [
+          alphaId,
+          alphaBranch.rows[0]!.id,
+          legacyParty.rows[0]!.id,
+          legacyBank1.rows[0]!.id,
+          alphaJournal.rows[0]!.id,
+          userIds.alphaAccountant,
+        ],
+      );
+      const legacyAlloc = await pool.query<{ id: string }>(
+        `INSERT INTO sales_receipt_allocations (
+           company_id, receipt_id, document_id, amount_poisha, write_off_poisha, created_by
+         ) VALUES ($1, $2, $3, 100000, 0, $4)
+         RETURNING id`,
+        [alphaId, legacyReceipt.rows[0]!.id, legacyInvoice.rows[0]!.id, userIds.alphaAccountant],
+      );
+      await pool.query(
+        `INSERT INTO mfs_webhook_events (
+           company_id, provider, external_trx_id, invoice_id, gross_amount_poisha,
+           mdr_fee_bps, mdr_fee_poisha, net_settled_poisha, signature_verified, journal_id, raw_payload
+         ) VALUES
+           ($1, 'BKASH', 'LEGACY-LINKED-1', $2, 100000, 100, 1000, 99000, true, $3, '{"legacy":true}'),
+           ($1, 'NAGAD', 'LEGACY-UNLINKED-1', NULL, 50000, 100, 500, 49500, true, $3, '{"legacy":false}')`,
+        [alphaId, legacyInvoice.rows[0]!.id, alphaJournal.rows[0]!.id],
+      );
+
       const preUpgrade = await captureControlSnapshot(pool);
       expect(preUpgrade.migrations).toHaveLength(28);
       expect(preUpgrade.companyTotals.every((total) => total.signedNetPoisha === '0')).toBe(true);
@@ -925,16 +988,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0030_p02_client_scopes_and_payroll_roles',
         '0031_p03_posting_identity_close_and_digest_v2',
         '0032_p04_bank_reconciliation_evidence',
+        '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(32);
+      expect(upgradeStatus).toHaveLength(33);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(32);
+      expect(upgradeRerun.alreadyApplied).toBe(33);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
@@ -1010,6 +1074,115 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         expect(seq > prevSeq).toBe(true);
         prevSeq = seq;
       }
+
+      const backfilledAlloc = await pool.query<{ allocation_date: string }>(
+        `SELECT allocation_date::text AS allocation_date FROM sales_receipt_allocations WHERE id = $1`,
+        [legacyAlloc.rows[0]!.id],
+      );
+      expect(backfilledAlloc.rows[0]?.allocation_date).toBe('2026-01-20');
+
+      await expect(
+        pool.query(`UPDATE sales_receipt_allocations SET allocation_date = '2026-01-21' WHERE id = $1`, [
+          legacyAlloc.rows[0]!.id,
+        ]),
+      ).rejects.toMatchObject({ code: '55000' });
+
+      const backfilledMfs = await pool.query<{ external_trx_id: string; settlement_status: string }>(
+        `SELECT external_trx_id, settlement_status
+           FROM mfs_webhook_events
+          WHERE company_id = $1
+          ORDER BY external_trx_id ASC`,
+        [alphaId],
+      );
+      expect(backfilledMfs.rows).toEqual([
+        { external_trx_id: 'LEGACY-LINKED-1', settlement_status: 'ALLOCATED' },
+        { external_trx_id: 'LEGACY-UNLINKED-1', settlement_status: 'LEGACY_UNLINKED' },
+      ]);
+
+      const supplierParty = await pool.query<{ id: string }>(
+        `INSERT INTO parties (company_id, code, name_en, type, status, created_by, updated_by)
+         VALUES ($1, 'SUP-LEGACY', 'Legacy PO Supplier', 'SUPPLIER', 'ACTIVE', $2, $2)
+         RETURNING id`,
+        [alphaId, userIds.alphaAccountant],
+      );
+      const legacyWarehouse = await pool.query<{ id: string }>(
+        `INSERT INTO warehouses (company_id, branch_id, code, name_en, status, created_by, updated_by)
+         VALUES ($1, $2, 'WH-LEGACY', 'Legacy Warehouse', 'ACTIVE', $3, $3)
+         RETURNING id`,
+        [alphaId, alphaBranch.rows[0]!.id, userIds.alphaAccountant],
+      );
+      const alphaAccounts = await pool.query<{ id: string; code: string }>(
+        `SELECT id, code FROM accounts WHERE company_id = $1 AND code IN ('1010', '5000')`,
+        [alphaId],
+      );
+      const invAccId = alphaAccounts.rows.find((r) => r.code === '1010')!.id;
+      const expAccId = alphaAccounts.rows.find((r) => r.code === '5000')!.id;
+      const itemA = await pool.query<{ id: string }>(
+        `INSERT INTO items (company_id, sku, name_en, unit, is_stock_item, inventory_account_id, expense_account_id, created_by, updated_by)
+         VALUES ($1, 'ITM-0033-A', 'Cotton Roll 0033', 'KG', true, $2, $3, $4, $4)
+         RETURNING id`,
+        [alphaId, invAccId, expAccId, userIds.alphaAccountant],
+      );
+      const itemB = await pool.query<{ id: string }>(
+        `INSERT INTO items (company_id, sku, name_en, unit, is_stock_item, inventory_account_id, expense_account_id, created_by, updated_by)
+         VALUES ($1, 'ITM-0033-B', 'Polyester Roll 0033', 'KG', true, $2, $3, $4, $4)
+         RETURNING id`,
+        [alphaId, invAccId, expAccId, userIds.alphaAccountant],
+      );
+      const legacyPo = await pool.query<{ id: string }>(
+        `INSERT INTO purchase_orders (company_id, branch_id, po_number, po_date, party_id, status, created_by)
+         VALUES ($1, $2, 'PO-LEGACY-1', '2026-01-15', $3, 'OPEN', $4)
+         RETURNING id`,
+        [alphaId, alphaBranch.rows[0]!.id, supplierParty.rows[0]!.id, userIds.alphaAccountant],
+      );
+      const legacyPoLine = await pool.query<{ id: string }>(
+        `INSERT INTO purchase_order_lines (
+           company_id, po_id, line_no, item_id, description_en, quantity, unit, unit_price_poisha
+         ) VALUES ($1, $2, 1, $3, 'Cotton Roll 0033', 10, 'KG', 10000)
+         RETURNING id`,
+        [alphaId, legacyPo.rows[0]!.id, itemA.rows[0]!.id],
+      );
+      const legacyGrn = await pool.query<{ id: string }>(
+        `INSERT INTO goods_received_notes (
+           company_id, branch_id, grn_number, grn_date, po_id, party_id, warehouse_id, status, created_by
+         ) VALUES ($1, $2, 'GRN-LEGACY-1', '2026-01-16', $3, $4, $5, 'RECEIVED', $6)
+         RETURNING id`,
+        [
+          alphaId,
+          alphaBranch.rows[0]!.id,
+          legacyPo.rows[0]!.id,
+          supplierParty.rows[0]!.id,
+          legacyWarehouse.rows[0]!.id,
+          userIds.alphaAccountant,
+        ],
+      );
+      await expect(
+        pool.query(
+          `INSERT INTO goods_received_note_lines (
+             company_id, grn_id, po_line_id, line_no, item_id, description_en,
+             quantity_received, quantity_accepted, unit, unit_cost_poisha
+           ) VALUES ($1, $2, $3, 1, $4, 'Polyester Roll 0033', 5, 5, 'KG', 10000)`,
+          [alphaId, legacyGrn.rows[0]!.id, legacyPoLine.rows[0]!.id, itemB.rows[0]!.id],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+      await expect(
+        pool.query(
+          `INSERT INTO goods_received_note_lines (
+             company_id, grn_id, po_line_id, line_no, item_id, description_en,
+             quantity_received, quantity_accepted, unit, unit_cost_poisha
+           ) VALUES ($1, $2, $3, 1, $4, 'Cotton Roll 0033', 5, 5, 'PCS', 10000)`,
+          [alphaId, legacyGrn.rows[0]!.id, legacyPoLine.rows[0]!.id, itemA.rows[0]!.id],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+      await expect(
+        pool.query(
+          `INSERT INTO goods_received_note_lines (
+             company_id, grn_id, po_line_id, line_no, item_id, description_en,
+             quantity_received, quantity_accepted, unit, unit_cost_poisha
+           ) VALUES ($1, $2, $3, 1, $4, 'Cotton Roll 0033', 5, 5, 'kg', 10000)`,
+          [alphaId, legacyGrn.rows[0]!.id, legacyPoLine.rows[0]!.id, itemA.rows[0]!.id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 1 });
     } finally {
       await upgradeDb.cleanup();
       await cleanDb.cleanup();

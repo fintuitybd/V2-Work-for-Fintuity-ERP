@@ -204,7 +204,10 @@ const receiptSchema = z.object({
   allocations: z.array(receiptAllocationSchema).max(500).default([]),
 });
 
-const allocateSchema = z.object({ allocations: z.array(receiptAllocationSchema).min(1).max(500) });
+const allocateSchema = z.object({
+  allocationDate: z.string().min(10).max(10).optional().nullable(),
+  allocations: z.array(receiptAllocationSchema).min(1).max(500),
+});
 
 const receiptListQuery = z.object({
   partyId: z.string().uuid().optional(),
@@ -594,6 +597,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
           ...ctx.audit,
           companyId: params.companyId,
           receiptId: params.receiptId,
+          allocationDate: body.allocationDate ?? null,
           allocations: body.allocations.map((allocation) => ({
             documentId: allocation.documentId,
             amount: allocation.amount,

@@ -645,6 +645,7 @@ export const bankingApi = {
     companyId: string,
     query: {
       provider?: string;
+      settlementStatus?: MfsSettlementStatus;
       from?: string;
       to?: string;
       limit?: number;
@@ -654,6 +655,36 @@ export const bankingApi = {
     apiRequest<{ events: MfsWebhookEvent[]; total: number }>(
       `/companies/${companyId}/mfs/webhooks${queryString(query)}`,
     ),
+  requestMfsWebhookAllocation: (
+    companyId: string,
+    eventId: string,
+    input: {
+      partyId: string;
+      invoiceId?: string | null;
+      allocations?: Array<{ documentId: string; amount: string }>;
+      allocationDate?: string | null;
+      reason: string;
+      evidenceReference: string;
+    },
+  ) =>
+    apiRequest<{ event: MfsWebhookEvent; resolutionId: string }>(
+      `/companies/${companyId}/banking/mfs/webhooks/${eventId}/allocations/request`,
+      { method: 'POST', body: input },
+    ),
+  decideMfsWebhookAllocation: (
+    companyId: string,
+    eventId: string,
+    input: { decision: 'APPROVE' | 'REJECT'; note: string },
+  ) =>
+    apiRequest<{
+      event: MfsWebhookEvent;
+      resolutionId: string;
+      receiptId: string | null;
+      clearingJournalId: string | null;
+    }>(`/companies/${companyId}/banking/mfs/webhooks/${eventId}/allocations/decide`, {
+      method: 'POST',
+      body: input,
+    }),
   reconcilePgwBatch: (
     companyId: string,
     input: {
@@ -866,6 +897,19 @@ export interface PettyCashVoucher {
   createdAt: string;
 }
 
+export type MfsSettlementStatus =
+  | 'ALLOCATED'
+  | 'SUSPENSE_OPEN'
+  | 'ALLOCATION_PENDING_REVIEW'
+  | 'ALLOCATED_FROM_SUSPENSE'
+  | 'LEGACY_UNLINKED';
+
+export interface MfsPendingAllocation {
+  documentId: string;
+  amountPoisha: string;
+  amountBdt: string;
+}
+
 export interface MfsWebhookEvent {
   id: string;
   companyId: string;
@@ -883,6 +927,26 @@ export interface MfsWebhookEvent {
   netSettledBdt: string;
   signatureVerified: boolean;
   journalId: string | null;
+  settlementStatus: MfsSettlementStatus;
+  suspenseAccountId: string | null;
+  suspenseJournalLineId: string | null;
+  bankAccountId: string | null;
+  salesReceiptId: string | null;
+  clearingJournalId: string | null;
+  suspenseResolutionId: string | null;
+  pendingPartyId: string | null;
+  pendingPartyName?: string | null;
+  pendingInvoiceId: string | null;
+  pendingInvoiceNumber?: string | null;
+  pendingAllocations: MfsPendingAllocation[];
+  pendingAllocationDate: string | null;
+  allocationRequestedBy: string | null;
+  allocationRequestedAt: string | null;
+  allocationReason: string | null;
+  allocationEvidenceReference: string | null;
+  allocationReviewedBy: string | null;
+  allocationReviewedAt: string | null;
+  allocationReviewNote: string | null;
   rawPayload: string;
   processedAt: string;
 }

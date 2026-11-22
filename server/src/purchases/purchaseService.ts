@@ -162,24 +162,67 @@ export function validateThreeWayMatch(input: {
   };
 }
 
+function normalizeMatchText(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+function normalizeMatchUnit(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+function unitsMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = normalizeMatchUnit(a);
+  const right = normalizeMatchUnit(b);
+  if (left === '' || right === '') return false;
+  return left === right;
+}
+
+function itemIdentityMatches(
+  line: { itemId?: string | null; descriptionEn: string },
+  candidate: { item_id: string | null; description_en: string },
+): boolean {
+  if (candidate.item_id !== null) {
+    return line.itemId === candidate.item_id;
+  }
+  return normalizeMatchText(line.descriptionEn) === normalizeMatchText(candidate.description_en);
+}
+
 interface MatchableOrderOrGrnLine {
   id: string;
   item_id: string | null;
   description_en: string;
+  unit?: string | null;
 }
 
 function findStrictMatchingLine<T extends MatchableOrderOrGrnLine>(
-  line: { itemId?: string | null; descriptionEn: string },
+  line: { itemId?: string | null; descriptionEn: string; unit?: string | null },
   candidates: readonly T[],
 ): T | undefined {
+  const unitMatches = (c: T) =>
+    line.unit === undefined || c.unit === undefined ? true : unitsMatch(line.unit, c.unit);
   if (line.itemId) {
     return (
-      candidates.find((c) => c.item_id === line.itemId && c.description_en === line.descriptionEn) ??
-      candidates.find((c) => c.item_id === line.itemId) ??
-      candidates.find((c) => c.item_id === null && c.description_en === line.descriptionEn)
+      candidates.find(
+        (c) =>
+          c.item_id === line.itemId &&
+          normalizeMatchText(c.description_en) === normalizeMatchText(line.descriptionEn) &&
+          unitMatches(c),
+      ) ??
+      candidates.find((c) => c.item_id === line.itemId && unitMatches(c)) ??
+      candidates.find(
+        (c) =>
+          c.item_id === null &&
+          normalizeMatchText(c.description_en) === normalizeMatchText(line.descriptionEn) &&
+          unitMatches(c),
+      )
     );
   }
-  return candidates.find((c) => c.description_en === line.descriptionEn);
+  return candidates.find(
+    (c) =>
+      c.item_id === null &&
+      normalizeMatchText(c.description_en) === normalizeMatchText(line.descriptionEn) &&
+      unitMatches(c),
+  );
 }
 
 export const PURCHASE_TDS_NATURES = [
@@ -2846,6 +2889,7 @@ export async function postPurchaseDocument(
         line_no: number;
         item_id: string | null;
         description_en: string;
+        unit: string;
         quantity: string;
         received_quantity: string;
         billed_quantity: string;
@@ -2857,6 +2901,7 @@ export async function postPurchaseDocument(
         line_no: number;
         item_id: string | null;
         description_en: string;
+        unit: string;
         quantity_accepted: string;
       };
 
@@ -2912,7 +2957,7 @@ export async function postPurchaseDocument(
           );
         }
         const grnLinesRes = await client.query<LockedGrnLine>(
-          `SELECT id, po_line_id, line_no, item_id, description_en,
+          `SELECT id, po_line_id, line_no, item_id, description_en, unit,
                   quantity_accepted::text AS quantity_accepted
              FROM goods_received_note_lines
             WHERE company_id = $1 AND grn_id = $2
@@ -2924,7 +2969,7 @@ export async function postPurchaseDocument(
 
       if (row.po_id) {
         const poLinesRes = await client.query<LockedPoLine>(
-          `SELECT id, line_no, item_id, description_en,
+          `SELECT id, line_no, item_id, description_en, unit,
                   quantity::text AS quantity,
                   received_quantity::text AS received_quantity,
                   billed_quantity::text AS billed_quantity,
@@ -2938,25 +2983,67 @@ export async function postPurchaseDocument(
         poLines = poLinesRes.rows;
       }
 
+      if (row.po_id && row.grn_id) {
+        const poLinesById = new Map(poLines.map((pl) => [pl.id, pl]));
+        for (const gl of grnLines) {
+          if (gl.po_line_id) {
+            const linkedPoLine = poLinesById.get(gl.po_line_id);
+            if (
+              !linkedPoLine ||
+              !itemIdentityMatches({ itemId: gl.item_id, descriptionEn: gl.description_en }, linkedPoLine) ||
+              !unitsMatch(gl.unit, linkedPoLine.unit)
+            ) {
+              throw new AppError(
+                422,
+                'PURCHASE_THREE_WAY_MATCH_FAILED',
+                `GRN line ${gl.line_no} (${gl.description_en}) does not match its linked Purchase Order line on item and unit.`,
+              );
+            }
+          } else {
+            const matchedPo = findStrictMatchingLine(
+              { itemId: gl.item_id, descriptionEn: gl.description_en, unit: gl.unit },
+              poLines,
+            );
+            if (!matchedPo) {
+              throw new AppError(
+                422,
+                'PURCHASE_THREE_WAY_MATCH_FAILED',
+                `GRN line ${gl.line_no} (${gl.description_en}) does not match any Purchase Order line on item and unit.`,
+              );
+            }
+          }
+        }
+      }
+
       const grnKeyForLine = (line: {
         itemId?: string | null;
         descriptionEn: string;
+        unit?: string | null;
         poLineId?: string | null;
       }): string => {
         if (row.po_id) {
           const poLine = line.poLineId
             ? poLines.find((pl) => pl.id === line.poLineId)
-            : findStrictMatchingLine({ itemId: line.itemId ?? null, descriptionEn: line.descriptionEn }, poLines);
+            : findStrictMatchingLine(
+                { itemId: line.itemId ?? null, descriptionEn: line.descriptionEn, unit: line.unit ?? null },
+                poLines,
+              );
           if (poLine) return `po:${poLine.id}`;
         }
         const grnMatch = findStrictMatchingLine(
-          { itemId: line.itemId ?? null, descriptionEn: line.descriptionEn },
+          { itemId: line.itemId ?? null, descriptionEn: line.descriptionEn, unit: line.unit ?? null },
           grnLines,
         );
         if (grnMatch) {
-          return grnMatch.item_id ? `item:${grnMatch.item_id}` : `desc:${grnMatch.description_en}`;
+          const unitKey = normalizeMatchUnit(grnMatch.unit);
+          return grnMatch.item_id
+            ? `item:${grnMatch.item_id}:${unitKey}`
+            : `desc:${normalizeMatchText(grnMatch.description_en)}:${unitKey}`;
         }
-        return line.itemId ? `item:${line.itemId}` : `desc:${line.descriptionEn}`;
+        const unitKey = normalizeMatchUnit(line.unit);
+        return line.itemId
+          ? `item:${line.itemId}:${unitKey}`
+          : `desc:${normalizeMatchText(line.descriptionEn)}:${unitKey}`;
       };
 
       if (row.grn_id) {
@@ -2964,6 +3051,7 @@ export async function postPurchaseDocument(
           const key = grnKeyForLine({
             itemId: gl.item_id,
             descriptionEn: gl.description_en,
+            unit: gl.unit,
             poLineId: gl.po_line_id,
           });
           grnAcceptedByKey.set(key, (grnAcceptedByKey.get(key) ?? 0n) + parseStoredQuantity(gl.quantity_accepted));
@@ -2971,9 +3059,10 @@ export async function postPurchaseDocument(
         const priorGrnBilledRes = await client.query<{
           item_id: string | null;
           description_en: string;
+          unit: string | null;
           quantity: string;
         }>(
-          `SELECT pdl.item_id, pdl.description_en, pdl.quantity::text AS quantity
+          `SELECT pdl.item_id, pdl.description_en, pdl.unit, pdl.quantity::text AS quantity
              FROM purchase_document_lines pdl
              JOIN purchase_documents pd
                ON pd.company_id = pdl.company_id AND pd.id = pdl.document_id
@@ -2985,7 +3074,7 @@ export async function postPurchaseDocument(
           [input.companyId, row.grn_id, input.documentId],
         );
         for (const pl of priorGrnBilledRes.rows) {
-          const key = grnKeyForLine({ itemId: pl.item_id, descriptionEn: pl.description_en });
+          const key = grnKeyForLine({ itemId: pl.item_id, descriptionEn: pl.description_en, unit: pl.unit });
           grnPriorBilledByKey.set(key, (grnPriorBilledByKey.get(key) ?? 0n) + parseStoredQuantity(pl.quantity));
         }
       }
@@ -2995,12 +3084,15 @@ export async function postPurchaseDocument(
       for (const [idx, line] of lines.entries()) {
         let matchedPoLine: LockedPoLine | undefined;
         if (row.po_id) {
-          matchedPoLine = findStrictMatchingLine(line, poLines);
+          matchedPoLine = findStrictMatchingLine(
+            { itemId: line.itemId, descriptionEn: line.descriptionEn, unit: line.unit },
+            poLines,
+          );
           if (!matchedPoLine) {
             throw new AppError(
               422,
               'PURCHASE_THREE_WAY_MATCH_FAILED',
-              `Bill line ${idx + 1} (${line.descriptionEn}) has no matching Purchase Order line.`,
+              `Bill line ${idx + 1} (${line.descriptionEn}, ${line.unit}) has no matching Purchase Order line.`,
             );
           }
           const prevAdded = addedByPoLine.get(matchedPoLine.id) ?? 0n;
@@ -3031,9 +3123,23 @@ export async function postPurchaseDocument(
         }
 
         if (row.grn_id) {
+          const candidateGrnLines = matchedPoLine
+            ? grnLines.filter((gl) => !gl.po_line_id || gl.po_line_id === matchedPoLine.id)
+            : grnLines;
+          const matchedGrnLine = findStrictMatchingLine(
+            { itemId: line.itemId, descriptionEn: line.descriptionEn, unit: line.unit },
+            candidateGrnLines,
+          );
+          if (!matchedGrnLine) {
+            throw new AppError(
+              422,
+              'PURCHASE_THREE_WAY_MATCH_FAILED',
+              `Bill line ${idx + 1} (${line.descriptionEn}, ${line.unit}) does not match any Goods Received Note line on item and unit.`,
+            );
+          }
           const grnKey = matchedPoLine
             ? `po:${matchedPoLine.id}`
-            : grnKeyForLine({ itemId: line.itemId, descriptionEn: line.descriptionEn });
+            : grnKeyForLine({ itemId: line.itemId, descriptionEn: line.descriptionEn, unit: line.unit });
           const nextGrnAdded = (addedByGrnKey.get(grnKey) ?? 0n) + line.quantity;
           addedByGrnKey.set(grnKey, nextGrnAdded);
           const grnAccepted = grnAcceptedByKey.get(grnKey) ?? 0n;
@@ -3577,11 +3683,12 @@ export async function reversePurchaseDocument(
         line_no: number;
         item_id: string | null;
         description_en: string;
+        unit: string | null;
         quantity: string;
         received_quantity: string;
         billed_quantity: string;
       }>(
-        `SELECT id, line_no, item_id, description_en,
+        `SELECT id, line_no, item_id, description_en, unit,
                 quantity::text AS quantity,
                 received_quantity::text AS received_quantity,
                 billed_quantity::text AS billed_quantity
@@ -3594,9 +3701,10 @@ export async function reversePurchaseDocument(
       const docLinesRes = await client.query<{
         item_id: string | null;
         description_en: string;
+        unit: string | null;
         quantity: string;
       }>(
-        `SELECT item_id, description_en, quantity::text AS quantity
+        `SELECT item_id, description_en, unit, quantity::text AS quantity
            FROM purchase_document_lines
           WHERE company_id = $1 AND document_id = $2
           ORDER BY line_no ASC`,
@@ -3605,7 +3713,7 @@ export async function reversePurchaseDocument(
       const decrementsByPoLine = new Map<string, bigint>();
       for (const docLine of docLinesRes.rows) {
         const matchedPoLine = findStrictMatchingLine(
-          { itemId: docLine.item_id, descriptionEn: docLine.description_en },
+          { itemId: docLine.item_id, descriptionEn: docLine.description_en, unit: docLine.unit },
           poLinesRes.rows,
         );
         if (!matchedPoLine) continue;
@@ -3665,9 +3773,10 @@ export async function reversePurchaseDocument(
           id: string;
           item_id: string | null;
           description_en: string;
+          unit: string | null;
           quantity_accepted: string;
         }>(
-          `SELECT id, item_id, description_en, quantity_accepted::text AS quantity_accepted
+          `SELECT id, item_id, description_en, unit, quantity_accepted::text AS quantity_accepted
              FROM goods_received_note_lines
             WHERE company_id = $1 AND grn_id = $2
             ORDER BY line_no ASC`,
@@ -3677,9 +3786,10 @@ export async function reversePurchaseDocument(
           const remainingBillLinesRes = await client.query<{
             item_id: string | null;
             description_en: string;
+            unit: string | null;
             quantity: string;
           }>(
-            `SELECT pdl.item_id, pdl.description_en, pdl.quantity::text AS quantity
+            `SELECT pdl.item_id, pdl.description_en, pdl.unit, pdl.quantity::text AS quantity
                FROM purchase_document_lines pdl
                JOIN purchase_documents pd
                  ON pd.company_id = pdl.company_id AND pd.id = pdl.document_id
@@ -3692,15 +3802,15 @@ export async function reversePurchaseDocument(
           );
           const acceptedByKey = new Map<string, bigint>();
           const billedByKey = new Map<string, bigint>();
-          const keyOf = (l: { item_id: string | null; description_en: string }) =>
-            l.item_id ? `item:${l.item_id}` : `desc:${l.description_en}`;
+          const keyOf = (l: { item_id: string | null; description_en: string; unit?: string | null }) =>
+            `${l.item_id ? `item:${l.item_id}` : `desc:${normalizeMatchText(l.description_en)}`}:${normalizeMatchUnit(l.unit)}`;
           for (const gl of grnLinesRes.rows) {
             const key = keyOf(gl);
             acceptedByKey.set(key, (acceptedByKey.get(key) ?? 0n) + parseStoredQuantity(gl.quantity_accepted));
           }
           for (const bl of remainingBillLinesRes.rows) {
             const matched = findStrictMatchingLine(
-              { itemId: bl.item_id, descriptionEn: bl.description_en },
+              { itemId: bl.item_id, descriptionEn: bl.description_en, unit: bl.unit },
               grnLinesRes.rows,
             );
             const key = matched ? keyOf(matched) : keyOf(bl);
@@ -3757,6 +3867,7 @@ export async function reversePurchaseDocument(
 export interface PurchaseOrderLineInput {
   itemId?: string | null;
   descriptionEn: string;
+  unit?: string | null;
   quantityOrdered: string;
   unitPrice: string;
   vatRateBps?: number | null;
@@ -3795,6 +3906,7 @@ export interface PurchaseOrderDto {
     lineNo: number;
     itemId: string | null;
     descriptionEn: string;
+    unit: string;
     quantityOrdered: string;
     quantityReceived: string;
     quantityBilled: string;
@@ -3833,7 +3945,18 @@ export async function createPurchaseOrder(
     const poId = randomUUID();
     let subtotalPoisha = 0n;
     let vatPoisha = 0n;
-    const preparedLines = input.order.lines.map((line, idx) => {
+    const preparedLines: Array<{
+      id: string;
+      lineNo: number;
+      itemId: string | null;
+      descriptionEn: string;
+      unit: string;
+      qty: bigint;
+      unitPricePoisha: bigint;
+      rateBps: number;
+      lineTotalPoisha: bigint;
+    }> = [];
+    for (const [idx, line] of input.order.lines.entries()) {
       const qty = parseLineQuantity(line.quantityOrdered, `PO line ${idx + 1} quantity`);
       const unitPricePoisha = parseMoney(line.unitPrice, `PO line ${idx + 1} unit price`);
       const rateBps = Math.max(0, Math.trunc(line.vatRateBps ?? 1500));
@@ -3841,17 +3964,31 @@ export async function createPurchaseOrder(
       const lineVat = (basePoisha * BigInt(rateBps)) / 10_000n;
       subtotalPoisha += basePoisha;
       vatPoisha += lineVat;
-      return {
+      let item: ItemForPurchase | null = null;
+      if (line.itemId) {
+        item = await loadItemForPurchase(client, input.companyId, line.itemId);
+      }
+      const requestedUnit = optionalText(line.unit, 20, `PO line ${idx + 1} unit`);
+      if (item && requestedUnit && normalizeMatchUnit(requestedUnit) !== normalizeMatchUnit(item.unit)) {
+        throw new AppError(
+          422,
+          'PO_ITEM_UNIT_MISMATCH',
+          `PO line ${idx + 1}: unit '${requestedUnit}' does not match catalog item unit '${item.unit}'.`,
+        );
+      }
+      const unit = item ? item.unit : (requestedUnit ?? 'PCS');
+      preparedLines.push({
         id: randomUUID(),
         lineNo: idx + 1,
-        itemId: line.itemId ?? null,
-        descriptionEn: requiredText(line.descriptionEn, 500, `PO line ${idx + 1} description`),
+        itemId: item ? item.id : null,
+        descriptionEn: requiredText(line.descriptionEn?.trim() || item?.name_en, 500, `PO line ${idx + 1} description`),
+        unit,
         qty,
         unitPricePoisha,
         rateBps,
         lineTotalPoisha: basePoisha + lineVat,
-      };
-    });
+      });
+    }
     const grossPoisha = subtotalPoisha + vatPoisha;
     await client.query(
       `INSERT INTO purchase_orders (
@@ -3876,9 +4013,9 @@ export async function createPurchaseOrder(
     for (const line of preparedLines) {
       await client.query(
         `INSERT INTO purchase_order_lines (
-           id, company_id, po_id, line_no, item_id, description_en, quantity,
+           id, company_id, po_id, line_no, item_id, description_en, unit, quantity,
            unit_price_poisha, tax_rate_bps, line_total_poisha
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7::numeric,$8,$9,$10)`,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9,$10,$11)`,
         [
           line.id,
           input.companyId,
@@ -3886,6 +4023,7 @@ export async function createPurchaseOrder(
           line.lineNo,
           line.itemId,
           line.descriptionEn,
+          line.unit,
           formatQuantity(line.qty),
           line.unitPricePoisha.toString(),
           line.rateBps,
@@ -3954,6 +4092,7 @@ export async function listPurchaseOrders(
       line_no: number;
       item_id: string | null;
       description_en: string;
+      unit: string;
       quantity: string;
       received_quantity: string;
       billed_quantity: string;
@@ -3961,7 +4100,7 @@ export async function listPurchaseOrders(
       tax_rate_bps: number;
       line_total_poisha: string;
     }>(
-      `SELECT id, line_no, item_id, description_en,
+      `SELECT id, line_no, item_id, description_en, unit,
               quantity::text AS quantity,
               received_quantity::text AS received_quantity,
               billed_quantity::text AS billed_quantity,
@@ -3996,6 +4135,7 @@ export async function listPurchaseOrders(
         lineNo: l.line_no,
         itemId: l.item_id,
         descriptionEn: l.description_en,
+        unit: l.unit,
         quantityOrdered: l.quantity,
         quantityReceived: l.received_quantity,
         quantityBilled: l.billed_quantity,
@@ -4021,6 +4161,7 @@ export interface GoodsReceivedNoteInput {
   lines: Array<{
     poLineId?: string | null;
     itemId: string;
+    unit?: string | null;
     quantityReceived: string;
     quantityAccepted?: string | null;
     quantityRejected?: string | null;
@@ -4045,6 +4186,7 @@ export interface GoodsReceivedNoteDto {
     id: string;
     poLineId: string | null;
     itemId: string;
+    unit: string;
     quantityReceived: string;
     quantityAccepted: string;
     quantityRejected: string;
@@ -4071,6 +4213,7 @@ export async function createGoodsReceivedNote(
       id: string;
       item_id: string | null;
       description_en: string;
+      unit: string;
       quantity: string;
       received_quantity: string;
     };
@@ -4092,7 +4235,7 @@ export async function createGoodsReceivedNote(
         throw new AppError(409, 'PURCHASE_ORDER_CANCELLED', 'Cannot receive goods against a cancelled Purchase Order.');
       }
       const poLinesRes = await client.query<LockedGrnPoLine>(
-        `SELECT id, item_id, description_en,
+        `SELECT id, item_id, description_en, unit,
                 quantity::text AS quantity,
                 received_quantity::text AS received_quantity
            FROM purchase_order_lines
@@ -4120,6 +4263,15 @@ export async function createGoodsReceivedNote(
 
     for (const [idx, line] of input.grn.lines.entries()) {
       const item = await loadItemForPurchase(client, input.companyId, line.itemId);
+      const requestedUnit = optionalText(line.unit, 20, `GRN line ${idx + 1} unit`);
+      if (requestedUnit && normalizeMatchUnit(requestedUnit) !== normalizeMatchUnit(item.unit)) {
+        throw new AppError(
+          422,
+          'GRN_PO_UNIT_MISMATCH',
+          `GRN line ${idx + 1}: unit '${requestedUnit}' does not match item master unit '${item.unit}'.`,
+        );
+      }
+      const grnUnit = item.unit;
       const qtyReceived = parseLineQuantity(line.quantityReceived, `GRN line ${idx + 1} quantity received`);
       const qtyAccepted =
         line.quantityAccepted !== undefined && line.quantityAccepted !== null && line.quantityAccepted.trim() !== ''
@@ -4147,12 +4299,48 @@ export async function createGoodsReceivedNote(
             `GRN line ${idx + 1}: poLineId does not belong to the linked Purchase Order.`,
           );
         }
+        if (!itemIdentityMatches({ itemId: line.itemId, descriptionEn: item.name_en }, matchedPoLine)) {
+          throw new AppError(
+            422,
+            'GRN_PO_ITEM_MISMATCH',
+            `GRN line ${idx + 1}: item '${item.name_en}' does not match PO line '${matchedPoLine.description_en}'.`,
+            { poLineId: matchedPoLine.id, expectedItemId: matchedPoLine.item_id, actualItemId: line.itemId },
+          );
+        }
+        if (!unitsMatch(grnUnit, matchedPoLine.unit)) {
+          throw new AppError(
+            422,
+            'GRN_PO_UNIT_MISMATCH',
+            `GRN line ${idx + 1}: unit '${grnUnit}' does not match PO line unit '${matchedPoLine.unit}'.`,
+            { poLineId: matchedPoLine.id, expectedUnit: matchedPoLine.unit, actualUnit: grnUnit },
+          );
+        }
         effectivePoLineId = matchedPoLine.id;
       } else if (input.grn.poId) {
-        const autoMatched = findStrictMatchingLine({ itemId: line.itemId, descriptionEn: item.name_en }, poLines);
-        if (autoMatched) {
-          effectivePoLineId = autoMatched.id;
+        const autoMatched = findStrictMatchingLine(
+          { itemId: line.itemId, descriptionEn: item.name_en, unit: grnUnit },
+          poLines,
+        );
+        if (!autoMatched) {
+          const itemMatchOnly = poLines.find((pl) =>
+            itemIdentityMatches({ itemId: line.itemId, descriptionEn: item.name_en }, pl),
+          );
+          if (itemMatchOnly) {
+            throw new AppError(
+              422,
+              'GRN_PO_UNIT_MISMATCH',
+              `GRN line ${idx + 1}: unit '${grnUnit}' does not match PO line unit '${itemMatchOnly.unit}'.`,
+              { poLineId: itemMatchOnly.id, expectedUnit: itemMatchOnly.unit, actualUnit: grnUnit },
+            );
+          }
+          throw new AppError(
+            422,
+            'GRN_PO_ITEM_MISMATCH',
+            `GRN line ${idx + 1}: item '${item.name_en}' does not match any line on the linked Purchase Order.`,
+            { poId: input.grn.poId, itemId: line.itemId },
+          );
         }
+        effectivePoLineId = autoMatched.id;
       }
 
       if (effectivePoLineId) {
@@ -4182,7 +4370,7 @@ export async function createGoodsReceivedNote(
         poLineId: effectivePoLineId,
         itemId: line.itemId,
         descriptionEn: item.name_en,
-        unit: item.unit,
+        unit: grnUnit,
         qtyReceived,
         qtyAccepted,
         unitCostPoisha,
@@ -4332,11 +4520,12 @@ export async function listGoodsReceivedNotes(
       id: string;
       po_line_id: string | null;
       item_id: string;
+      unit: string;
       quantity_received: string;
       quantity_accepted: string;
       unit_cost_poisha: string;
     }>(
-      `SELECT id, po_line_id, item_id,
+      `SELECT id, po_line_id, item_id, unit,
               quantity_received::text AS quantity_received,
               quantity_accepted::text AS quantity_accepted,
               unit_cost_poisha::text AS unit_cost_poisha
@@ -4366,6 +4555,7 @@ export async function listGoodsReceivedNotes(
           id: l.id,
           poLineId: l.po_line_id,
           itemId: l.item_id,
+          unit: l.unit,
           quantityReceived: l.quantity_received,
           quantityAccepted: l.quantity_accepted,
           quantityRejected: formatQuantity(rej),

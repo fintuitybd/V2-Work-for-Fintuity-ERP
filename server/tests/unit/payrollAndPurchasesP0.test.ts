@@ -196,6 +196,7 @@ interface MockPoLine {
   line_no: number;
   item_id: string | null;
   description_en: string;
+  unit: string;
   quantity: string;
   received_quantity: string;
   billed_quantity: string;
@@ -744,12 +745,19 @@ function createPurchasesDbHarness() {
         return { rows: lines.map((l) => ({ id: l.id })), rowCount: lines.length };
       }
 
-      if (sql.startsWith('SELECT item_id, description_en, quantity::text AS quantity FROM purchase_document_lines')) {
+      if (
+        sql.startsWith('SELECT item_id, description_en, unit, quantity::text AS quantity FROM purchase_document_lines')
+      ) {
         const lines = docLines
           .filter((l) => l.company_id === params[0] && l.document_id === params[1])
           .sort((a, b) => a.line_no - b.line_no);
         return {
-          rows: lines.map((l) => ({ item_id: l.item_id, description_en: l.description_en, quantity: l.quantity })),
+          rows: lines.map((l) => ({
+            item_id: l.item_id,
+            description_en: l.description_en,
+            unit: l.unit,
+            quantity: l.quantity,
+          })),
           rowCount: lines.length,
         };
       }
@@ -838,7 +846,7 @@ function createPurchasesDbHarness() {
         );
         const rows = docLines
           .filter((l) => matchedDocs.some((d) => d.id === l.document_id))
-          .map((l) => ({ item_id: l.item_id, description_en: l.description_en, quantity: l.quantity }));
+          .map((l) => ({ item_id: l.item_id, description_en: l.description_en, unit: l.unit, quantity: l.quantity }));
         return { rows, rowCount: rows.length };
       }
       if (
@@ -1075,6 +1083,7 @@ function createPurchasesDbHarness() {
       id?: string;
       itemId?: string | null;
       descriptionEn: string;
+      unit?: string;
       quantity: string;
       receivedQuantity?: string;
       billedQuantity?: string;
@@ -1106,6 +1115,7 @@ function createPurchasesDbHarness() {
         line_no: idx + 1,
         item_id: line.itemId ?? null,
         description_en: line.descriptionEn,
+        unit: line.unit ?? 'KG',
         quantity: line.quantity,
         received_quantity: line.receivedQuantity ?? '0.0000',
         billed_quantity: line.billedQuantity ?? '0.0000',

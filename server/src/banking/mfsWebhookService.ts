@@ -2,13 +2,23 @@ import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
+import { writeAuditEvent } from '../auth/audit.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
-import { isValidIsoDate } from '../company/dates.ts';
+import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { allocateSalesNumber, resolvePeriodForNumbering } from '../sales/salesService.ts';
 import { postSystemJournalWithinTransaction } from '../ledger/ledgerService.ts';
 import { assertStatementImportAllowed } from './common.ts';
 
 export type MfsProvider = 'BKASH' | 'NAGAD' | 'SSLCOMMERZ' | 'AAMARPAY';
+
+export type MfsSettlementStatus =
+  'ALLOCATED' | 'SUSPENSE_OPEN' | 'ALLOCATION_PENDING_REVIEW' | 'ALLOCATED_FROM_SUSPENSE' | 'LEGACY_UNLINKED';
+
+export interface MfsPendingAllocationDto {
+  documentId: string;
+  amountPoisha: string;
+  amountBdt: string;
+}
 
 export interface MfsWebhookEventDto {
   id: string;
@@ -27,8 +37,60 @@ export interface MfsWebhookEventDto {
   netSettledBdt: string;
   signatureVerified: boolean;
   journalId: string | null;
+  settlementStatus: MfsSettlementStatus;
+  suspenseAccountId: string | null;
+  suspenseJournalLineId: string | null;
+  bankAccountId: string | null;
+  salesReceiptId: string | null;
+  clearingJournalId: string | null;
+  suspenseResolutionId: string | null;
+  pendingPartyId: string | null;
+  pendingPartyName?: string | null;
+  pendingInvoiceId: string | null;
+  pendingInvoiceNumber?: string | null;
+  pendingAllocations: MfsPendingAllocationDto[];
+  pendingAllocationDate: string | null;
+  allocationRequestedBy: string | null;
+  allocationRequestedAt: string | null;
+  allocationReason: string | null;
+  allocationEvidenceReference: string | null;
+  allocationReviewedBy: string | null;
+  allocationReviewedAt: string | null;
+  allocationReviewNote: string | null;
   rawPayload: string;
   processedAt: string;
+}
+
+export interface MfsSuspenseAllocationEntryInput {
+  documentId: string;
+  amount: string;
+}
+
+export interface MfsAuditContext {
+  organisationId: string;
+  actorUserId: string;
+  sessionId: string;
+  ip: string;
+  userAgent: string | null;
+  requestId: string;
+}
+
+export interface RequestMfsSuspenseAllocationInput extends MfsAuditContext {
+  companyId: string;
+  eventId: string;
+  partyId: string;
+  invoiceId?: string | null;
+  allocations?: MfsSuspenseAllocationEntryInput[] | null;
+  allocationDate?: string | null;
+  reason: string;
+  evidenceReference: string;
+}
+
+export interface DecideMfsSuspenseAllocationInput extends MfsAuditContext {
+  companyId: string;
+  eventId: string;
+  decision: 'APPROVE' | 'REJECT';
+  note: string;
 }
 
 export interface ProcessMfsWebhookInput {
@@ -182,7 +244,7 @@ export function calculateMdrFeeSplit(
   return { mdrFeePoisha, netSettledPoisha };
 }
 
-function mapMfsWebhookEvent(row: {
+interface MfsWebhookEventRow {
   id: string;
   company_id: string;
   provider: string;
@@ -196,12 +258,64 @@ function mapMfsWebhookEvent(row: {
   net_settled_poisha: string | bigint;
   signature_verified: boolean;
   journal_id: string | null;
+  settlement_status?: string | null;
+  suspense_account_id?: string | null;
+  suspense_journal_line_id?: string | null;
+  bank_account_id?: string | null;
+  sales_receipt_id?: string | null;
+  clearing_journal_id?: string | null;
+  suspense_resolution_id?: string | null;
+  pending_party_id?: string | null;
+  pending_party_name?: string | null;
+  pending_invoice_id?: string | null;
+  pending_invoice_number?: string | null;
+  pending_allocations_json?: unknown;
+  pending_allocation_date?: Date | string | null;
+  allocation_requested_by?: string | null;
+  allocation_requested_at?: Date | string | null;
+  allocation_reason?: string | null;
+  allocation_evidence_reference?: string | null;
+  allocation_reviewed_by?: string | null;
+  allocation_reviewed_at?: Date | string | null;
+  allocation_review_note?: string | null;
   raw_payload: string;
   processed_at: Date | string;
-}): MfsWebhookEventDto {
+}
+
+function parsePendingAllocations(raw: unknown): MfsPendingAllocationDto[] {
+  if (!raw) return [];
+  const parsed =
+    typeof raw === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(raw) as unknown;
+          } catch {
+            return [];
+          }
+        })()
+      : raw;
+  if (!Array.isArray(parsed)) return [];
+  const result: MfsPendingAllocationDto[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as { documentId?: unknown; amountPoisha?: unknown };
+    if (typeof obj.documentId !== 'string') continue;
+    const amountStr = typeof obj.amountPoisha === 'string' ? obj.amountPoisha : String(obj.amountPoisha ?? '');
+    if (!/^\d+$/.test(amountStr)) continue;
+    result.push({
+      documentId: obj.documentId,
+      amountPoisha: amountStr,
+      amountBdt: formatPoishaAsBdt(BigInt(amountStr)),
+    });
+  }
+  return result;
+}
+
+function mapMfsWebhookEvent(row: MfsWebhookEventRow): MfsWebhookEventDto {
   const gross = BigInt(row.gross_amount_poisha);
   const mdr = BigInt(row.mdr_fee_poisha);
   const net = BigInt(row.net_settled_poisha);
+  const fallbackStatus: MfsSettlementStatus = row.invoice_id ? 'ALLOCATED' : 'LEGACY_UNLINKED';
   return {
     id: row.id,
     companyId: row.company_id,
@@ -219,6 +333,38 @@ function mapMfsWebhookEvent(row: {
     netSettledBdt: formatPoishaAsBdt(net),
     signatureVerified: Boolean(row.signature_verified),
     journalId: row.journal_id,
+    settlementStatus: (row.settlement_status as MfsSettlementStatus | undefined) ?? fallbackStatus,
+    suspenseAccountId: row.suspense_account_id ?? null,
+    suspenseJournalLineId: row.suspense_journal_line_id ?? null,
+    bankAccountId: row.bank_account_id ?? null,
+    salesReceiptId: row.sales_receipt_id ?? null,
+    clearingJournalId: row.clearing_journal_id ?? null,
+    suspenseResolutionId: row.suspense_resolution_id ?? null,
+    pendingPartyId: row.pending_party_id ?? null,
+    pendingPartyName: row.pending_party_name ?? null,
+    pendingInvoiceId: row.pending_invoice_id ?? null,
+    pendingInvoiceNumber: row.pending_invoice_number ?? null,
+    pendingAllocations: parsePendingAllocations(row.pending_allocations_json),
+    pendingAllocationDate: row.pending_allocation_date
+      ? row.pending_allocation_date instanceof Date
+        ? formatDatabaseDate(row.pending_allocation_date)
+        : String(row.pending_allocation_date).slice(0, 10)
+      : null,
+    allocationRequestedBy: row.allocation_requested_by ?? null,
+    allocationRequestedAt: row.allocation_requested_at
+      ? row.allocation_requested_at instanceof Date
+        ? row.allocation_requested_at.toISOString()
+        : String(row.allocation_requested_at)
+      : null,
+    allocationReason: row.allocation_reason ?? null,
+    allocationEvidenceReference: row.allocation_evidence_reference ?? null,
+    allocationReviewedBy: row.allocation_reviewed_by ?? null,
+    allocationReviewedAt: row.allocation_reviewed_at
+      ? row.allocation_reviewed_at instanceof Date
+        ? row.allocation_reviewed_at.toISOString()
+        : String(row.allocation_reviewed_at)
+      : null,
+    allocationReviewNote: row.allocation_review_note ?? null,
     rawPayload: row.raw_payload,
     processedAt: row.processed_at instanceof Date ? row.processed_at.toISOString() : String(row.processed_at),
   };
@@ -447,6 +593,69 @@ export async function resolveMfsAccounts(
   return { mfsWalletAccount: mfsWallet, mdrFeeAccount: mdrFee, arAccount: ar };
 }
 
+export async function resolveMfsSuspenseAccount(
+  client: PoolClient,
+  companyId: string,
+): Promise<{ id: string; code: string }> {
+  const existing2195 = (
+    await client.query<{ id: string; code: string }>(
+      `SELECT id, code
+         FROM accounts
+        WHERE company_id = $1
+          AND code = '2195'
+          AND is_active = true
+          AND account_type = 'LIABILITY'
+          AND control_subledger = 'SUSPENSE'
+        LIMIT 1`,
+      [companyId],
+    )
+  ).rows[0];
+  if (existing2195) {
+    return existing2195;
+  }
+
+  const parentRes = await client.query<{ id: string }>(
+    `SELECT id FROM accounts WHERE company_id = $1 AND code = '2000' LIMIT 1`,
+    [companyId],
+  );
+  const parentId = parentRes.rows[0]?.id ?? null;
+  const inserted = await client.query<{ id: string; code: string }>(
+    `INSERT INTO accounts (
+       company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
+       parent_id, control_subledger, currency, tax_mapping_json, is_active
+     ) VALUES ($1, '2195', 'MFS Unidentified Receipts Suspense', 'এমএফএস অচিহ্নিত প্রাপ্তি সাসপেন্স', 'LIABILITY', 'CURRENT_LIABILITY', 'NA_BALANCE_SHEET', $2, 'SUSPENSE', 'BDT', '{}'::jsonb, true)
+     ON CONFLICT (company_id, code) DO NOTHING
+     RETURNING id, code`,
+    [companyId, parentId],
+  );
+  if (inserted.rows[0]) {
+    return inserted.rows[0];
+  }
+
+  const fallback = (
+    await client.query<{ id: string; code: string }>(
+      `SELECT id, code
+         FROM accounts
+        WHERE company_id = $1
+          AND is_active = true
+          AND account_type = 'LIABILITY'
+          AND control_subledger = 'SUSPENSE'
+        ORDER BY CASE WHEN code = '2195' THEN 0 ELSE 1 END, code ASC
+        LIMIT 1`,
+      [companyId],
+    )
+  ).rows[0];
+  if (fallback) {
+    return fallback;
+  }
+
+  throw new AppError(
+    409,
+    'MFS_SUSPENSE_ACCOUNT_MISSING',
+    'Configure an active LIABILITY suspense account (2195, control_subledger = SUSPENSE) before receiving unidentified MFS receipts.',
+  );
+}
+
 async function resolveBankAccountId(
   client: PoolClient,
   companyId: string,
@@ -673,24 +882,19 @@ async function processMfsWebhookWithinTransaction(
   ]);
 
   // Enforce idempotency on (company_id, provider, external_trx_id)
-  const existing = await client.query<{
-    id: string;
-    company_id: string;
-    provider: string;
-    external_trx_id: string;
-    invoice_id: string | null;
-    gross_amount_poisha: string;
-    mdr_fee_bps: number;
-    mdr_fee_poisha: string;
-    net_settled_poisha: string;
-    signature_verified: boolean;
-    journal_id: string | null;
-    raw_payload: string;
-    processed_at: Date;
-  }>(
-    `SELECT * FROM mfs_webhook_events
-        WHERE company_id = $1 AND provider = $2 AND external_trx_id = $3
-        LIMIT 1`,
+  const existing = await client.query<MfsWebhookEventRow>(
+    `SELECT e.*,
+            sd.document_no AS invoice_number,
+            COALESCE(p.name_en, pp.name_en) AS customer_name,
+            pp.name_en AS pending_party_name,
+            psd.document_no AS pending_invoice_number
+       FROM mfs_webhook_events e
+       LEFT JOIN sales_documents sd ON sd.company_id = e.company_id AND sd.id = e.invoice_id
+       LEFT JOIN parties p ON p.company_id = sd.company_id AND p.id = sd.party_id
+       LEFT JOIN parties pp ON pp.company_id = e.company_id AND pp.id = e.pending_party_id
+       LEFT JOIN sales_documents psd ON psd.company_id = e.company_id AND psd.id = e.pending_invoice_id
+      WHERE e.company_id = $1 AND e.provider = $2 AND e.external_trx_id = $3
+      LIMIT 1`,
     [input.companyId, provider, externalTrxId],
   );
 
@@ -807,6 +1011,7 @@ async function processMfsWebhookWithinTransaction(
 
   // Resolve accounts: 1112/1113/1111 (MFS/PGW Wallet), 5510 (MDR Fee Charges), 1120 (Accounts Receivable)
   const { mfsWalletAccount, mdrFeeAccount, arAccount } = await resolveMfsAccounts(client, input.companyId, provider);
+  const suspenseAccount = invoiceRow ? null : await resolveMfsSuspenseAccount(client, input.companyId);
 
   // Resolve bank account id for statement lines
   const bankAccountId = await resolveBankAccountId(client, input.companyId, provider, mfsWalletAccount.id);
@@ -814,45 +1019,9 @@ async function processMfsWebhookWithinTransaction(
   // Ensure statement line import is allowed for this period and reconciliation status
   await assertStatementImportAllowed(client, input.companyId, bankAccountId, valueDate);
 
-  // Resolve party linkage for AR control line even when no targetInvoiceId is supplied
-  let partyCode: string | null = invoiceRow?.party_code ?? null;
-  let partyName: string | null = invoiceRow?.party_name ?? null;
-  if (!partyCode || !partyName) {
-    const payloadPartyId =
-      typeof input.payload.partyId === 'string'
-        ? input.payload.partyId.trim()
-        : typeof input.payload.party_id === 'string'
-          ? input.payload.party_id.trim()
-          : null;
-    if (payloadPartyId) {
-      const partyRes = await client.query<{ code: string; name_en: string; status: string }>(
-        `SELECT code, name_en, status FROM parties WHERE company_id = $1 AND id = $2 LIMIT 1`,
-        [input.companyId, payloadPartyId],
-      );
-      const p = partyRes.rows[0];
-      if (!p || p.status !== 'ACTIVE') {
-        throw new AppError(409, 'SALES_DOCUMENT_PARTY_REQUIRED', 'A valid active customer party is required.');
-      }
-      partyCode = p.code;
-      partyName = p.name_en;
-    } else {
-      const defaultCustomer = await client.query<{ code: string; name_en: string }>(
-        `SELECT code, name_en FROM parties
-            WHERE company_id = $1 AND status = 'ACTIVE' AND type IN ('CUSTOMER', 'BOTH')
-            ORDER BY created_at ASC LIMIT 1`,
-        [input.companyId],
-      );
-      if (defaultCustomer.rows[0]) {
-        partyCode = defaultCustomer.rows[0].code;
-        partyName = defaultCustomer.rows[0].name_en;
-      }
-    }
-  }
-
   // 2. Post balanced 3-line GL journal:
-  // DR 1112/1113/1111 MFS/PGW Wallet: netSettledPoisha
-  // DR 5510 Bank & MFS Charges: mdrFeePoisha
-  // CR 1120 Trade Accounts Receivable: grossAmountPoisha
+  // Linked invoice: DR Wallet (net) / DR MDR Fee (fee) / CR 1120 AR (gross) with customer party
+  // Unlinked receipt: DR Wallet (net) / DR MDR Fee (fee) / CR 2195 MFS Suspense (gross) with no party
   const journalLines: Array<{
     accountId: string;
     debit: string;
@@ -865,6 +1034,8 @@ async function processMfsWebhookWithinTransaction(
       accountId: mfsWalletAccount.id,
       debit: formatPoishaAsBdt(netSettledPoisha),
       credit: '0',
+      partyReference: null,
+      partyName: null,
       memo: `${provider} merchant settlement (${externalTrxId})`,
     },
   ];
@@ -874,18 +1045,31 @@ async function processMfsWebhookWithinTransaction(
       accountId: mdrFeeAccount.id,
       debit: formatPoishaAsBdt(mdrFeePoisha),
       credit: '0',
+      partyReference: null,
+      partyName: null,
       memo: `${provider} MDR charge (${mdrFeeBps} bps)`,
     });
   }
 
-  journalLines.push({
-    accountId: arAccount.id,
-    debit: '0',
-    credit: formatPoishaAsBdt(grossAmountPoisha),
-    partyReference: partyCode,
-    partyName: partyName,
-    memo: `AR cleared via ${provider} ${externalTrxId}`,
-  });
+  if (invoiceRow) {
+    journalLines.push({
+      accountId: arAccount.id,
+      debit: '0',
+      credit: formatPoishaAsBdt(grossAmountPoisha),
+      partyReference: invoiceRow.party_code,
+      partyName: invoiceRow.party_name,
+      memo: `AR cleared via ${provider} ${externalTrxId}`,
+    });
+  } else {
+    journalLines.push({
+      accountId: suspenseAccount!.id,
+      debit: '0',
+      credit: formatPoishaAsBdt(grossAmountPoisha),
+      partyReference: null,
+      partyName: null,
+      memo: `Unidentified MFS receipt held in suspense (${provider} ${externalTrxId})`,
+    });
+  }
 
   const eventId = crypto.randomUUID();
   const period = await resolvePeriodForNumbering(client, input.companyId, valueDate);
@@ -906,15 +1090,30 @@ async function processMfsWebhookWithinTransaction(
     companyId: input.companyId,
     branchId: invoiceRow?.branch_id ?? null,
     date: valueDate,
-    narration: `MFS Webhook collection: ${provider} ${externalTrxId}${invoiceRow?.party_name ? ` — ${invoiceRow.party_name}` : ''}`,
+    narration: invoiceRow
+      ? `MFS Webhook collection: ${provider} ${externalTrxId} — ${invoiceRow.party_name}`
+      : `MFS Webhook suspense receipt: ${provider} ${externalTrxId}`,
     sourceModule: 'BANK_MFS',
+    operation: invoiceRow ? 'MFS_WEBHOOK_SETTLEMENT' : 'MFS_WEBHOOK_SUSPENSE',
     sourceDocId: eventId,
     sourceDocRef: externalTrxId,
     idempotencyKey: `MFS-WEBHOOK-JOURNAL:${input.companyId}:${provider}:${externalTrxId}`,
     lines: journalLines,
   });
 
+  const suspenseJournalLine = suspenseAccount
+    ? (journal.lines.find((line) => line.accountId === suspenseAccount.id) ?? null)
+    : null;
+  if (!invoiceRow && !suspenseJournalLine) {
+    throw new AppError(
+      500,
+      'MFS_SUSPENSE_LINE_MISSING',
+      'The MFS suspense credit journal line could not be located after posting.',
+    );
+  }
+
   // If an invoice is attached, also record a sales_receipts & sales_receipt_allocations entry
+  let salesReceiptId: string | null = null;
   if (invoiceRow) {
     const receiptNumber = await allocateSalesNumber(
       client,
@@ -924,6 +1123,7 @@ async function processMfsWebhookWithinTransaction(
       'RECEIPT',
     );
     const receiptId = crypto.randomUUID();
+    salesReceiptId = receiptId;
     await client.query(
       `INSERT INTO sales_receipts (
            id, company_id, branch_id, status, receipt_number, receipt_date,
@@ -951,9 +1151,9 @@ async function processMfsWebhookWithinTransaction(
 
     await client.query(
       `INSERT INTO sales_receipt_allocations (
-           company_id, receipt_id, document_id, amount_poisha, write_off_poisha, created_by
-         ) VALUES ($1,$2,$3,$4,0,$5)`,
-      [input.companyId, receiptId, targetInvoiceId, grossAmountPoisha.toString(), actorUserId],
+           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by
+         ) VALUES ($1,$2,$3,$4,$5,0,$6)`,
+      [input.companyId, receiptId, targetInvoiceId, valueDate, grossAmountPoisha.toString(), actorUserId],
     );
   }
 
@@ -1012,39 +1212,33 @@ async function processMfsWebhookWithinTransaction(
   }
 
   // 4. Record event in mfs_webhook_events
-  const eventRes = await client.query<{
-    id: string;
-    company_id: string;
-    provider: string;
-    external_trx_id: string;
-    invoice_id: string | null;
-    gross_amount_poisha: string;
-    mdr_fee_bps: number;
-    mdr_fee_poisha: string;
-    net_settled_poisha: string;
-    signature_verified: boolean;
-    journal_id: string | null;
-    raw_payload: string;
-    processed_at: Date;
-  }>(
+  const settlementStatus: MfsSettlementStatus = invoiceRow ? 'ALLOCATED' : 'SUSPENSE_OPEN';
+  const eventRes = await client.query<MfsWebhookEventRow>(
     `INSERT INTO mfs_webhook_events (
          id, company_id, provider, external_trx_id, invoice_id,
          gross_amount_poisha, mdr_fee_bps, mdr_fee_poisha, net_settled_poisha,
-         signature_verified, journal_id, raw_payload, processed_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+         signature_verified, journal_id, settlement_status,
+         suspense_account_id, suspense_journal_line_id, bank_account_id, sales_receipt_id,
+         raw_payload, processed_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now())
        RETURNING *`,
     [
       eventId,
       input.companyId,
       provider,
       externalTrxId,
-      targetInvoiceId,
+      invoiceRow ? invoiceRow.id : null,
       grossAmountPoisha.toString(),
       mdrFeeBps,
       mdrFeePoisha.toString(),
       netSettledPoisha.toString(),
       signatureVerified,
       journal.id,
+      settlementStatus,
+      suspenseAccount?.id ?? null,
+      suspenseJournalLine?.id ?? null,
+      bankAccountId,
+      salesReceiptId,
       rawPayload,
     ],
   );
@@ -1263,6 +1457,7 @@ export async function listMfsWebhookEvents(
   companyId: string,
   options: {
     provider?: string;
+    settlementStatus?: MfsSettlementStatus;
     from?: string;
     to?: string;
     limit?: number;
@@ -1275,6 +1470,11 @@ export async function listMfsWebhookEvents(
   if (options.provider && options.provider !== 'ALL') {
     values.push(options.provider.toUpperCase());
     conditions.push(`e.provider = $${values.length}`);
+  }
+
+  if (options.settlementStatus) {
+    values.push(options.settlementStatus);
+    conditions.push(`e.settlement_status = $${values.length}`);
   }
 
   if (options.from && isValidIsoDate(options.from)) {
@@ -1298,35 +1498,887 @@ export async function listMfsWebhookEvents(
   const dataQuery = `
     SELECT e.*,
            sd.document_no AS invoice_number,
-           p.name_en AS customer_name
+           COALESCE(p.name_en, srp.name_en, pp.name_en) AS customer_name,
+           pp.name_en AS pending_party_name,
+           psd.document_no AS pending_invoice_number
       FROM mfs_webhook_events e
       LEFT JOIN sales_documents sd ON sd.company_id = e.company_id AND sd.id = e.invoice_id
       LEFT JOIN parties p ON p.company_id = sd.company_id AND p.id = sd.party_id
+      LEFT JOIN sales_receipts sr ON sr.company_id = e.company_id AND sr.id = e.sales_receipt_id
+      LEFT JOIN parties srp ON srp.company_id = sr.company_id AND srp.id = sr.party_id
+      LEFT JOIN parties pp ON pp.company_id = e.company_id AND pp.id = e.pending_party_id
+      LEFT JOIN sales_documents psd ON psd.company_id = e.company_id AND psd.id = e.pending_invoice_id
      WHERE ${conditions.join(' AND ')}
      ORDER BY e.processed_at DESC
      LIMIT $${values.length - 1} OFFSET $${values.length}
   `;
 
-  const dataRes = await pool.query<{
-    id: string;
-    company_id: string;
-    provider: string;
-    external_trx_id: string;
-    invoice_id: string | null;
-    invoice_number: string | null;
-    customer_name: string | null;
-    gross_amount_poisha: string;
-    mdr_fee_bps: number;
-    mdr_fee_poisha: string;
-    net_settled_poisha: string;
-    signature_verified: boolean;
-    journal_id: string | null;
-    raw_payload: string;
-    processed_at: Date;
-  }>(dataQuery, values);
+  const dataRes = await pool.query<MfsWebhookEventRow>(dataQuery, values);
 
   return {
     events: dataRes.rows.map(mapMfsWebhookEvent),
     total,
   };
+}
+
+async function loadMfsWebhookEvent(
+  database: Pick<Pool | PoolClient, 'query'>,
+  companyId: string,
+  eventId: string,
+): Promise<MfsWebhookEventDto> {
+  const result = await database.query<MfsWebhookEventRow>(
+    `SELECT e.*,
+            sd.document_no AS invoice_number,
+            COALESCE(p.name_en, srp.name_en, pp.name_en) AS customer_name,
+            pp.name_en AS pending_party_name,
+            psd.document_no AS pending_invoice_number
+       FROM mfs_webhook_events e
+       LEFT JOIN sales_documents sd ON sd.company_id = e.company_id AND sd.id = e.invoice_id
+       LEFT JOIN parties p ON p.company_id = sd.company_id AND p.id = sd.party_id
+       LEFT JOIN sales_receipts sr ON sr.company_id = e.company_id AND sr.id = e.sales_receipt_id
+       LEFT JOIN parties srp ON srp.company_id = sr.company_id AND srp.id = sr.party_id
+       LEFT JOIN parties pp ON pp.company_id = e.company_id AND pp.id = e.pending_party_id
+       LEFT JOIN sales_documents psd ON psd.company_id = e.company_id AND psd.id = e.pending_invoice_id
+      WHERE e.company_id = $1 AND e.id = $2
+      LIMIT 1`,
+    [companyId, eventId],
+  );
+  const row = result.rows[0];
+  if (!row) {
+    throw new AppError(404, 'MFS_WEBHOOK_EVENT_NOT_FOUND', 'MFS webhook event not found.');
+  }
+  return mapMfsWebhookEvent(row);
+}
+
+export async function requestMfsSuspenseAllocation(
+  pool: Pool,
+  input: RequestMfsSuspenseAllocationInput,
+): Promise<{ event: MfsWebhookEventDto; resolutionId: string }> {
+  const reason = input.reason.trim();
+  const evidenceReference = input.evidenceReference.trim();
+  if (reason.length < 3 || reason.length > 500) {
+    throw new AppError(
+      400,
+      'MFS_ALLOCATION_REASON_REQUIRED',
+      'An allocation reason between 3 and 500 characters is required.',
+    );
+  }
+  if (evidenceReference.length < 3 || evidenceReference.length > 500) {
+    throw new AppError(
+      400,
+      'MFS_ALLOCATION_EVIDENCE_REQUIRED',
+      'An evidence reference between 3 and 500 characters is required.',
+    );
+  }
+
+  const trimmedInvoiceId = input.invoiceId?.trim() || null;
+  const hasExplicitAllocationsArray = Array.isArray(input.allocations);
+  const hasNonEmptyAllocations = hasExplicitAllocationsArray && input.allocations!.length > 0;
+  if (trimmedInvoiceId && hasNonEmptyAllocations) {
+    throw new AppError(400, 'MFS_ALLOCATION_INPUT_AMBIGUOUS', 'Specify either invoiceId or allocations, not both.');
+  }
+  if (!trimmedInvoiceId && !hasExplicitAllocationsArray) {
+    throw new AppError(
+      400,
+      'MFS_ALLOCATION_TARGET_REQUIRED',
+      'Specify invoiceId or allocations (pass [] to allocate as an unapplied customer receipt).',
+    );
+  }
+
+  return withTransaction(pool, async (client) => {
+    const eventRes = await client.query<{
+      id: string;
+      company_id: string;
+      provider: string;
+      external_trx_id: string;
+      invoice_id: string | null;
+      gross_amount_poisha: string;
+      journal_id: string | null;
+      settlement_status: string;
+      suspense_account_id: string | null;
+      suspense_journal_line_id: string | null;
+      bank_account_id: string | null;
+    }>(
+      `SELECT id, company_id, provider, external_trx_id, invoice_id,
+              gross_amount_poisha::text AS gross_amount_poisha, journal_id,
+              settlement_status, suspense_account_id, suspense_journal_line_id, bank_account_id
+         FROM mfs_webhook_events
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [input.companyId, input.eventId],
+    );
+    const event = eventRes.rows[0];
+    if (!event) {
+      throw new AppError(404, 'MFS_WEBHOOK_EVENT_NOT_FOUND', 'MFS webhook event not found.');
+    }
+    if (event.settlement_status === 'ALLOCATED' || event.settlement_status === 'ALLOCATED_FROM_SUSPENSE') {
+      throw new AppError(409, 'MFS_WEBHOOK_ALREADY_ALLOCATED', 'This MFS webhook receipt has already been allocated.');
+    }
+    if (event.settlement_status === 'ALLOCATION_PENDING_REVIEW') {
+      throw new AppError(
+        409,
+        'MFS_ALLOCATION_ALREADY_PENDING',
+        'An MFS suspense allocation request is already pending checker review for this receipt.',
+      );
+    }
+    if (event.settlement_status === 'LEGACY_UNLINKED') {
+      throw new AppError(
+        409,
+        'MFS_WEBHOOK_LEGACY_UNLINKED',
+        'Pre-0033 unlinked legacy MFS events were already posted to AR and cannot use suspense allocation.',
+      );
+    }
+    if (
+      event.settlement_status !== 'SUSPENSE_OPEN' ||
+      !event.journal_id ||
+      !event.suspense_account_id ||
+      !event.suspense_journal_line_id ||
+      !event.bank_account_id
+    ) {
+      throw new AppError(409, 'MFS_WEBHOOK_INVALID_STATE', 'This MFS webhook event is not an open suspense receipt.');
+    }
+
+    const sourceLineRes = await client.query<{
+      id: string;
+      journal_id: string;
+      account_id: string;
+      credit_poisha: string;
+      posting_date: Date;
+      period_id: string;
+      journal_status: string;
+      reversal_of_journal_id: string | null;
+    }>(
+      `SELECT jl.id, jl.journal_id, jl.account_id, jl.credit_poisha::text AS credit_poisha,
+              j.posting_date, j.period_id, j.status AS journal_status, j.reversal_of_journal_id
+         FROM journal_lines jl
+         JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+        WHERE jl.company_id = $1 AND jl.id = $2
+        FOR UPDATE OF jl, j`,
+      [input.companyId, event.suspense_journal_line_id],
+    );
+    const sourceLine = sourceLineRes.rows[0];
+    const grossPoisha = BigInt(event.gross_amount_poisha);
+    if (
+      !sourceLine ||
+      sourceLine.journal_id !== event.journal_id ||
+      sourceLine.account_id !== event.suspense_account_id ||
+      sourceLine.journal_status !== 'POSTED' ||
+      sourceLine.reversal_of_journal_id !== null ||
+      BigInt(sourceLine.credit_poisha) !== grossPoisha
+    ) {
+      throw new AppError(
+        409,
+        'MFS_SUSPENSE_SOURCE_INVALID',
+        'The source MFS suspense journal line is no longer open for allocation.',
+      );
+    }
+
+    const sourcePostingIso = formatDatabaseDate(sourceLine.posting_date);
+    let allocationDate: string;
+    let targetPeriodId: string;
+    if (input.allocationDate && input.allocationDate.trim() !== '') {
+      const requestedDate = input.allocationDate.trim();
+      if (!isValidIsoDate(requestedDate)) {
+        throw new AppError(400, 'INVALID_DATE', 'Use a real allocation date in YYYY-MM-DD format.');
+      }
+      if (requestedDate < sourcePostingIso) {
+        throw new AppError(
+          400,
+          'MFS_ALLOCATION_DATE_BEFORE_RECEIPT',
+          `Allocation date (${requestedDate}) cannot precede the MFS receipt posting date (${sourcePostingIso}).`,
+        );
+      }
+      const period = await resolvePeriodForNumbering(client, input.companyId, requestedDate);
+      allocationDate = requestedDate;
+      targetPeriodId = period.period_id;
+    } else {
+      const sourcePeriodRes = await client.query<{ id: string; status: string }>(
+        `SELECT id, status FROM periods WHERE company_id = $1 AND id = $2`,
+        [input.companyId, sourceLine.period_id],
+      );
+      if (sourcePeriodRes.rows[0]?.status === 'OPEN') {
+        allocationDate = sourcePostingIso;
+        targetPeriodId = sourceLine.period_id;
+      } else {
+        const nextOpenRes = await client.query<{ id: string; start_date: Date }>(
+          `SELECT id, start_date
+             FROM periods
+            WHERE company_id = $1
+              AND status = 'OPEN'
+              AND start_date >= $2::date
+            ORDER BY start_date ASC
+            LIMIT 1`,
+          [input.companyId, sourcePostingIso],
+        );
+        if (!nextOpenRes.rows[0]) {
+          // Delegate to standard period error ('PERIOD_NOT_OPEN')
+          await resolvePeriodForNumbering(client, input.companyId, sourcePostingIso);
+          throw new AppError(409, 'PERIOD_NOT_OPEN', 'No open accounting period is available for allocation.');
+        }
+        allocationDate = formatDatabaseDate(nextOpenRes.rows[0].start_date);
+        targetPeriodId = nextOpenRes.rows[0].id;
+      }
+    }
+
+    const partyRes = await client.query<{
+      id: string;
+      code: string;
+      name_en: string;
+      status: string;
+      type: string;
+    }>(`SELECT id, code, name_en, status, type FROM parties WHERE company_id = $1 AND id = $2`, [
+      input.companyId,
+      input.partyId,
+    ]);
+    const party = partyRes.rows[0];
+    if (!party) {
+      throw new AppError(404, 'SALES_PARTY_NOT_FOUND', 'Customer not found.');
+    }
+    if (party.status !== 'ACTIVE') {
+      throw new AppError(409, 'SALES_PARTY_INACTIVE', 'The customer is inactive.');
+    }
+    if (party.type !== 'CUSTOMER' && party.type !== 'BOTH') {
+      throw new AppError(400, 'SALES_PARTY_INVALID', 'The selected party is not a customer.');
+    }
+
+    const normalizedAllocations: Array<{ documentId: string; amountPoisha: bigint }> = [];
+    if (trimmedInvoiceId) {
+      normalizedAllocations.push({ documentId: trimmedInvoiceId, amountPoisha: grossPoisha });
+    } else {
+      const seenDocIds = new Set<string>();
+      for (const entry of input.allocations ?? []) {
+        const amountPoisha = parseBdtToPoisha(entry.amount);
+        if (amountPoisha === null || amountPoisha <= 0n) {
+          throw new AppError(
+            400,
+            'SALES_AMOUNT_INVALID',
+            'Each allocation amount must be a positive BDT amount with up to 2 decimals.',
+          );
+        }
+        if (seenDocIds.has(entry.documentId)) {
+          throw new AppError(
+            400,
+            'SALES_RECEIPT_DUPLICATE_INVOICE',
+            `Duplicate invoice ${entry.documentId} in MFS allocation request.`,
+          );
+        }
+        seenDocIds.add(entry.documentId);
+        normalizedAllocations.push({ documentId: entry.documentId, amountPoisha });
+      }
+    }
+
+    const totalAllocated = normalizedAllocations.reduce((sum, entry) => sum + entry.amountPoisha, 0n);
+    if (totalAllocated > grossPoisha) {
+      throw new AppError(
+        409,
+        'SALES_RECEIPT_OVER_ALLOCATED',
+        `Total allocated amount (${formatPoishaAsBdt(totalAllocated)} BDT) exceeds the MFS receipt gross amount (${formatPoishaAsBdt(grossPoisha)} BDT).`,
+      );
+    }
+
+    if (normalizedAllocations.length > 0) {
+      const docIds = normalizedAllocations.map((entry) => entry.documentId).sort();
+      const invRes = await client.query<{
+        id: string;
+        doc_type: string;
+        status: string;
+        party_id: string;
+        doc_date: Date;
+      }>(
+        `SELECT id, doc_type, status, party_id, doc_date
+           FROM sales_documents
+          WHERE company_id = $1 AND id = ANY($2::uuid[])
+          ORDER BY id ASC
+          FOR UPDATE`,
+        [input.companyId, docIds],
+      );
+      const invById = new Map(invRes.rows.map((row) => [row.id, row]));
+      const openRes = await client.query<{ document_id: string; outstanding_poisha: string }>(
+        `SELECT document_id, outstanding_poisha::text AS outstanding_poisha
+           FROM sales_ar_open_items
+          WHERE company_id = $1 AND document_id = ANY($2::uuid[])`,
+        [input.companyId, docIds],
+      );
+      const openById = new Map(openRes.rows.map((row) => [row.document_id, BigInt(row.outstanding_poisha)]));
+
+      for (const entry of normalizedAllocations) {
+        const inv = invById.get(entry.documentId);
+        if (!inv) {
+          throw new AppError(404, 'SALES_DOCUMENT_NOT_FOUND', `Invoice ${entry.documentId} not found.`);
+        }
+        if (inv.doc_type !== 'SALES_INVOICE' || inv.status !== 'POSTED') {
+          throw new AppError(
+            409,
+            'SALES_RECEIPT_INVOICE_INVALID',
+            'MFS suspense receipts can only be allocated to posted sales invoices.',
+          );
+        }
+        if (inv.party_id !== party.id) {
+          throw new AppError(
+            400,
+            'SALES_RECEIPT_PARTY_MISMATCH',
+            'Every allocated invoice must belong to the selected customer.',
+          );
+        }
+        const invDocDate = formatDatabaseDate(inv.doc_date);
+        if (allocationDate < invDocDate) {
+          throw new AppError(
+            400,
+            'MFS_ALLOCATION_DATE_BEFORE_INVOICE',
+            `Allocation date (${allocationDate}) cannot precede invoice date (${invDocDate}).`,
+          );
+        }
+        const openPoisha = openById.get(entry.documentId) ?? 0n;
+        if (entry.amountPoisha > openPoisha) {
+          throw new AppError(
+            409,
+            'SALES_RECEIPT_ALLOCATION_EXCEEDS_OPEN',
+            `Allocation (${formatPoishaAsBdt(entry.amountPoisha)} BDT) exceeds the open balance (${formatPoishaAsBdt(openPoisha)} BDT) on invoice ${entry.documentId}.`,
+            { documentId: entry.documentId, openPoisha: openPoisha.toString() },
+          );
+        }
+      }
+    }
+
+    const { arAccount } = await resolveMfsAccounts(client, input.companyId, event.provider);
+    let resolutionId: string;
+    try {
+      const insertedRes = await client.query<{ id: string }>(
+        `INSERT INTO suspense_resolutions (
+           company_id, period_id, source_journal_id, source_line_id, suspense_account_id,
+           amount_poisha, target_account_id, reason, attachment_reference, requested_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         RETURNING id`,
+        [
+          input.companyId,
+          targetPeriodId,
+          event.journal_id,
+          event.suspense_journal_line_id,
+          event.suspense_account_id,
+          grossPoisha.toString(),
+          arAccount.id,
+          reason,
+          evidenceReference,
+          input.actorUserId,
+        ],
+      );
+      resolutionId = insertedRes.rows[0]!.id;
+    } catch (error) {
+      if ((error as { code?: string })?.code === '23505') {
+        throw new AppError(
+          409,
+          'MFS_ALLOCATION_ALREADY_PENDING',
+          'A suspense resolution request already exists for this MFS webhook receipt.',
+        );
+      }
+      throw error;
+    }
+
+    const pendingInvoiceId = normalizedAllocations.length === 1 ? normalizedAllocations[0]!.documentId : null;
+    const pendingAllocationsJson = JSON.stringify(
+      normalizedAllocations.map((entry) => ({
+        documentId: entry.documentId,
+        amountPoisha: entry.amountPoisha.toString(),
+      })),
+    );
+
+    await client.query(
+      `UPDATE mfs_webhook_events
+          SET settlement_status = 'ALLOCATION_PENDING_REVIEW',
+              suspense_resolution_id = $3,
+              pending_party_id = $4,
+              pending_invoice_id = $5,
+              pending_allocations_json = $6::jsonb,
+              pending_allocation_date = $7::date,
+              allocation_requested_by = $8,
+              allocation_requested_at = now(),
+              allocation_reason = $9,
+              allocation_evidence_reference = $10,
+              allocation_reviewed_by = NULL,
+              allocation_reviewed_at = NULL,
+              allocation_review_note = NULL
+        WHERE company_id = $1 AND id = $2`,
+      [
+        input.companyId,
+        event.id,
+        resolutionId,
+        party.id,
+        pendingInvoiceId,
+        pendingAllocationsJson,
+        allocationDate,
+        input.actorUserId,
+        reason,
+        evidenceReference,
+      ],
+    );
+
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'banking.mfs_suspense_allocation_requested',
+      entityType: 'mfs_webhook_event',
+      entityId: event.id,
+      before: { settlementStatus: 'SUSPENSE_OPEN' },
+      after: {
+        settlementStatus: 'ALLOCATION_PENDING_REVIEW',
+        suspenseResolutionId: resolutionId,
+        partyId: party.id,
+        allocationDate,
+        allocations: normalizedAllocations.map((entry) => ({
+          documentId: entry.documentId,
+          amountPoisha: entry.amountPoisha.toString(),
+        })),
+        evidenceReference,
+      },
+      reason,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
+    const updatedEvent = await loadMfsWebhookEvent(client, input.companyId, event.id);
+    return { event: updatedEvent, resolutionId };
+  });
+}
+
+export async function decideMfsSuspenseAllocation(
+  pool: Pool,
+  input: DecideMfsSuspenseAllocationInput,
+): Promise<{
+  event: MfsWebhookEventDto;
+  resolutionId: string;
+  receiptId: string | null;
+  clearingJournalId: string | null;
+}> {
+  const note = input.note.trim();
+  if (note.length < 3 || note.length > 500) {
+    throw new AppError(
+      400,
+      'MFS_ALLOCATION_REVIEW_NOTE_REQUIRED',
+      'A review decision note between 3 and 500 characters is required.',
+    );
+  }
+
+  return withTransaction(pool, async (client) => {
+    const eventRes = await client.query<{
+      id: string;
+      company_id: string;
+      provider: string;
+      external_trx_id: string;
+      gross_amount_poisha: string;
+      journal_id: string | null;
+      settlement_status: string;
+      suspense_account_id: string | null;
+      suspense_journal_line_id: string | null;
+      bank_account_id: string | null;
+      suspense_resolution_id: string | null;
+      pending_party_id: string | null;
+      pending_invoice_id: string | null;
+      pending_allocations_json: unknown;
+      pending_allocation_date: Date | null;
+      allocation_requested_by: string | null;
+      allocation_reason: string | null;
+      allocation_evidence_reference: string | null;
+    }>(
+      `SELECT id, company_id, provider, external_trx_id,
+              gross_amount_poisha::text AS gross_amount_poisha, journal_id,
+              settlement_status, suspense_account_id, suspense_journal_line_id,
+              bank_account_id, suspense_resolution_id, pending_party_id,
+              pending_invoice_id, pending_allocations_json, pending_allocation_date,
+              allocation_requested_by, allocation_reason, allocation_evidence_reference
+         FROM mfs_webhook_events
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [input.companyId, input.eventId],
+    );
+    const event = eventRes.rows[0];
+    if (!event) {
+      throw new AppError(404, 'MFS_WEBHOOK_EVENT_NOT_FOUND', 'MFS webhook event not found.');
+    }
+    if (event.settlement_status === 'ALLOCATED' || event.settlement_status === 'ALLOCATED_FROM_SUSPENSE') {
+      throw new AppError(409, 'MFS_WEBHOOK_ALREADY_ALLOCATED', 'This MFS webhook receipt has already been allocated.');
+    }
+    if (
+      event.settlement_status !== 'ALLOCATION_PENDING_REVIEW' ||
+      !event.suspense_resolution_id ||
+      !event.pending_party_id ||
+      !event.pending_allocation_date ||
+      !event.allocation_requested_by
+    ) {
+      throw new AppError(
+        409,
+        'MFS_ALLOCATION_NOT_PENDING',
+        'This MFS webhook receipt does not have an open allocation request awaiting review.',
+      );
+    }
+
+    const srRes = await client.query<{
+      id: string;
+      status: string;
+      requested_by: string;
+      source_journal_id: string;
+      source_line_id: string;
+      suspense_account_id: string;
+      amount_poisha: string;
+    }>(
+      `SELECT id, status, requested_by, source_journal_id, source_line_id, suspense_account_id,
+              amount_poisha::text AS amount_poisha
+         FROM suspense_resolutions
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [input.companyId, event.suspense_resolution_id],
+    );
+    const sr = srRes.rows[0];
+    if (!sr || sr.status !== 'PENDING') {
+      throw new AppError(
+        409,
+        'MFS_ALLOCATION_NOT_PENDING',
+        `The linked suspense resolution is ${sr?.status ?? 'missing'} and cannot be decided.`,
+      );
+    }
+
+    if (event.allocation_requested_by === input.actorUserId || sr.requested_by === input.actorUserId) {
+      throw new AppError(
+        403,
+        'MFS_ALLOCATION_SELF_APPROVAL',
+        'The maker who requested this MFS allocation cannot approve or reject it.',
+      );
+    }
+
+    if (input.decision === 'REJECT') {
+      await client.query(
+        `UPDATE suspense_resolutions
+            SET status = 'REJECTED',
+                decided_by = $3,
+                decided_at = now(),
+                decision_reason = $4
+          WHERE company_id = $1 AND id = $2`,
+        [input.companyId, sr.id, input.actorUserId, note],
+      );
+
+      await client.query(
+        `UPDATE mfs_webhook_events
+            SET settlement_status = 'SUSPENSE_OPEN',
+                suspense_resolution_id = NULL,
+                pending_party_id = NULL,
+                pending_invoice_id = NULL,
+                pending_allocations_json = NULL,
+                pending_allocation_date = NULL,
+                allocation_reviewed_by = $3,
+                allocation_reviewed_at = now(),
+                allocation_review_note = $4
+          WHERE company_id = $1 AND id = $2`,
+        [input.companyId, event.id, input.actorUserId, note],
+      );
+
+      await writeAuditEvent(client, {
+        organisationId: input.organisationId,
+        companyId: input.companyId,
+        actorUserId: input.actorUserId,
+        sessionId: input.sessionId,
+        action: 'banking.mfs_suspense_allocation_rejected',
+        entityType: 'mfs_webhook_event',
+        entityId: event.id,
+        before: { settlementStatus: 'ALLOCATION_PENDING_REVIEW', suspenseResolutionId: sr.id },
+        after: { settlementStatus: 'SUSPENSE_OPEN', suspenseResolutionId: null },
+        reason: note,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        requestId: input.requestId,
+      });
+
+      return {
+        event: await loadMfsWebhookEvent(client, input.companyId, event.id),
+        resolutionId: sr.id,
+        receiptId: null,
+        clearingJournalId: null,
+      };
+    }
+
+    // APPROVE path
+    const grossPoisha = BigInt(event.gross_amount_poisha);
+    const sourceLineRes = await client.query<{
+      id: string;
+      journal_id: string;
+      account_id: string;
+      credit_poisha: string;
+      posting_date: Date;
+      journal_status: string;
+      reversal_of_journal_id: string | null;
+    }>(
+      `SELECT jl.id, jl.journal_id, jl.account_id, jl.credit_poisha::text AS credit_poisha,
+              j.posting_date, j.status AS journal_status, j.reversal_of_journal_id
+         FROM journal_lines jl
+         JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+        WHERE jl.company_id = $1 AND jl.id = $2
+        FOR UPDATE OF jl, j`,
+      [input.companyId, sr.source_line_id],
+    );
+    const sourceLine = sourceLineRes.rows[0];
+    if (
+      !sourceLine ||
+      sourceLine.journal_id !== sr.source_journal_id ||
+      sourceLine.account_id !== sr.suspense_account_id ||
+      sourceLine.journal_status !== 'POSTED' ||
+      sourceLine.reversal_of_journal_id !== null ||
+      BigInt(sourceLine.credit_poisha) !== grossPoisha
+    ) {
+      throw new AppError(
+        409,
+        'MFS_SUSPENSE_SOURCE_INVALID',
+        'The source MFS suspense journal is no longer open for allocation.',
+      );
+    }
+
+    const partyRes = await client.query<{ id: string; code: string; name_en: string; status: string; type: string }>(
+      `SELECT id, code, name_en, status, type FROM parties WHERE company_id = $1 AND id = $2`,
+      [input.companyId, event.pending_party_id],
+    );
+    const party = partyRes.rows[0];
+    if (!party || party.status !== 'ACTIVE' || (party.type !== 'CUSTOMER' && party.type !== 'BOTH')) {
+      throw new AppError(409, 'SALES_PARTY_INACTIVE', 'The target customer is missing or inactive.');
+    }
+
+    const { mfsWalletAccount, arAccount } = await resolveMfsAccounts(client, input.companyId, event.provider);
+    const bankAccountId =
+      event.bank_account_id ??
+      (await resolveBankAccountId(client, input.companyId, event.provider, mfsWalletAccount.id));
+    const bankCheck = await client.query<{ id: string; status: string }>(
+      `SELECT id, status FROM bank_accounts WHERE company_id = $1 AND id = $2`,
+      [input.companyId, bankAccountId],
+    );
+    if (!bankCheck.rows[0] || bankCheck.rows[0].status !== 'ACTIVE') {
+      throw new AppError(409, 'BANK_ACCOUNT_INACTIVE', 'The settlement bank/MFS account is inactive.');
+    }
+
+    const allocationDate = formatDatabaseDate(event.pending_allocation_date);
+    const sourcePostingIso = formatDatabaseDate(sourceLine.posting_date);
+    if (allocationDate < sourcePostingIso) {
+      throw new AppError(
+        400,
+        'MFS_ALLOCATION_DATE_BEFORE_RECEIPT',
+        `Allocation date (${allocationDate}) cannot precede the MFS receipt posting date (${sourcePostingIso}).`,
+      );
+    }
+    const targetPeriod = await resolvePeriodForNumbering(client, input.companyId, allocationDate);
+
+    const parsedAllocations = parsePendingAllocations(event.pending_allocations_json).map((entry) => ({
+      documentId: entry.documentId,
+      amountPoisha: BigInt(entry.amountPoisha),
+    }));
+    const totalAllocated = parsedAllocations.reduce((sum, entry) => sum + entry.amountPoisha, 0n);
+    if (totalAllocated > grossPoisha) {
+      throw new AppError(
+        409,
+        'SALES_RECEIPT_OVER_ALLOCATED',
+        'Requested allocations exceed the MFS receipt gross amount.',
+      );
+    }
+
+    let branchId: string | null = null;
+    if (parsedAllocations.length > 0) {
+      const docIds = parsedAllocations.map((entry) => entry.documentId).sort();
+      const invRes = await client.query<{
+        id: string;
+        branch_id: string | null;
+        doc_type: string;
+        status: string;
+        party_id: string;
+        doc_date: Date;
+      }>(
+        `SELECT id, branch_id, doc_type, status, party_id, doc_date
+           FROM sales_documents
+          WHERE company_id = $1 AND id = ANY($2::uuid[])
+          ORDER BY id ASC
+          FOR UPDATE`,
+        [input.companyId, docIds],
+      );
+      const invById = new Map(invRes.rows.map((row) => [row.id, row]));
+      const openRes = await client.query<{ document_id: string; outstanding_poisha: string }>(
+        `SELECT document_id, outstanding_poisha::text AS outstanding_poisha
+           FROM sales_ar_open_items
+          WHERE company_id = $1 AND document_id = ANY($2::uuid[])`,
+        [input.companyId, docIds],
+      );
+      const openById = new Map(openRes.rows.map((row) => [row.document_id, BigInt(row.outstanding_poisha)]));
+
+      const distinctBranches = new Set<string>();
+      for (const entry of parsedAllocations) {
+        const inv = invById.get(entry.documentId);
+        if (!inv || inv.doc_type !== 'SALES_INVOICE' || inv.status !== 'POSTED' || inv.party_id !== party.id) {
+          throw new AppError(
+            409,
+            'SALES_RECEIPT_INVOICE_INVALID',
+            'Target sales invoice is no longer open or valid for this customer.',
+          );
+        }
+        const invDocDate = formatDatabaseDate(inv.doc_date);
+        if (allocationDate < invDocDate) {
+          throw new AppError(
+            400,
+            'MFS_ALLOCATION_DATE_BEFORE_INVOICE',
+            `Allocation date (${allocationDate}) cannot precede invoice date (${invDocDate}).`,
+          );
+        }
+        const openPoisha = openById.get(entry.documentId) ?? 0n;
+        if (entry.amountPoisha > openPoisha) {
+          throw new AppError(
+            409,
+            'SALES_RECEIPT_ALLOCATION_EXCEEDS_OPEN',
+            `Allocation (${formatPoishaAsBdt(entry.amountPoisha)} BDT) exceeds the remaining open balance (${formatPoishaAsBdt(openPoisha)} BDT).`,
+            { documentId: entry.documentId, openPoisha: openPoisha.toString() },
+          );
+        }
+        if (inv.branch_id) distinctBranches.add(inv.branch_id);
+      }
+      if (distinctBranches.size === 1) {
+        branchId = [...distinctBranches][0]!;
+      }
+    }
+
+    const clearingJournal = await postSystemJournalWithinTransaction(client, {
+      organisationId: input.organisationId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+      companyId: input.companyId,
+      branchId,
+      date: allocationDate,
+      narration: `MFS suspense allocation (${event.provider} ${event.external_trx_id}) — ${party.name_en}`,
+      sourceModule: 'SUSPENSE',
+      operation: 'MFS_SUSPENSE_ALLOCATION',
+      sourceDocId: event.id,
+      sourceDocRef: event.external_trx_id,
+      idempotencyKey: `MFS-SUSPENSE-ALLOCATION:${input.companyId}:${event.id}`,
+      lines: [
+        {
+          accountId: sr.suspense_account_id,
+          debit: formatPoishaAsBdt(grossPoisha),
+          credit: '0',
+          partyReference: null,
+          partyName: null,
+          memo: `MFS suspense cleared (${event.provider} ${event.external_trx_id})`,
+        },
+        {
+          accountId: arAccount.id,
+          debit: '0',
+          credit: formatPoishaAsBdt(grossPoisha),
+          partyReference: party.code,
+          partyName: party.name_en,
+          memo: `AR cleared from MFS suspense (${event.external_trx_id})`,
+        },
+      ],
+    });
+
+    const receiptNumber = await allocateSalesNumber(
+      client,
+      input.companyId,
+      targetPeriod.fiscal_year_id,
+      targetPeriod.fiscal_start,
+      'RECEIPT',
+    );
+    const receiptId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO sales_receipts (
+         id, company_id, branch_id, status, receipt_number, receipt_date,
+         party_id, bank_account_id, amount_poisha, write_off_poisha,
+         reference, narration_en, attachment_reference, journal_id, idempotency_key, created_by
+       ) VALUES ($1,$2,$3,'POSTED',$4,$5::date,$6,$7,$8,0,$9,$10,$11,$12,$13,$14)`,
+      [
+        receiptId,
+        input.companyId,
+        branchId,
+        receiptNumber,
+        allocationDate,
+        party.id,
+        bankAccountId,
+        grossPoisha.toString(),
+        event.external_trx_id.slice(0, 200),
+        `MFS suspense allocation ${event.provider} (${event.external_trx_id}) — ${event.allocation_reason ?? ''}`.slice(
+          0,
+          500,
+        ),
+        event.allocation_evidence_reference,
+        clearingJournal.id,
+        `MFS-SUSPENSE-RECEIPT:${input.companyId}:${event.id}`,
+        input.actorUserId,
+      ],
+    );
+
+    for (const entry of parsedAllocations) {
+      await client.query(
+        `INSERT INTO sales_receipt_allocations (
+           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by
+         ) VALUES ($1,$2,$3,$4::date,$5,0,$6)`,
+        [
+          input.companyId,
+          receiptId,
+          entry.documentId,
+          allocationDate,
+          entry.amountPoisha.toString(),
+          input.actorUserId,
+        ],
+      );
+    }
+
+    await client.query(
+      `UPDATE suspense_resolutions
+          SET status = 'POSTED',
+              period_id = $6,
+              decided_by = $3,
+              decided_at = now(),
+              decision_reason = $4,
+              journal_id = $5
+        WHERE company_id = $1 AND id = $2`,
+      [input.companyId, sr.id, input.actorUserId, note, clearingJournal.id, targetPeriod.period_id],
+    );
+
+    const linkedInvoiceId = parsedAllocations.length === 1 ? parsedAllocations[0]!.documentId : null;
+    await client.query(
+      `UPDATE mfs_webhook_events
+          SET settlement_status = 'ALLOCATED_FROM_SUSPENSE',
+              invoice_id = $3,
+              sales_receipt_id = $4,
+              clearing_journal_id = $5,
+              allocation_reviewed_by = $6,
+              allocation_reviewed_at = now(),
+              allocation_review_note = $7
+        WHERE company_id = $1 AND id = $2`,
+      [input.companyId, event.id, linkedInvoiceId, receiptId, clearingJournal.id, input.actorUserId, note],
+    );
+
+    await writeAuditEvent(client, {
+      organisationId: input.organisationId,
+      companyId: input.companyId,
+      actorUserId: input.actorUserId,
+      sessionId: input.sessionId,
+      action: 'banking.mfs_suspense_allocation_approved',
+      entityType: 'mfs_webhook_event',
+      entityId: event.id,
+      before: { settlementStatus: 'ALLOCATION_PENDING_REVIEW', suspenseResolutionId: sr.id },
+      after: {
+        settlementStatus: 'ALLOCATED_FROM_SUSPENSE',
+        suspenseResolutionId: sr.id,
+        salesReceiptId: receiptId,
+        receiptNumber,
+        clearingJournalId: clearingJournal.id,
+        allocationDate,
+      },
+      reason: note,
+      ip: input.ip,
+      userAgent: input.userAgent,
+      requestId: input.requestId,
+    });
+
+    return {
+      event: await loadMfsWebhookEvent(client, input.companyId, event.id),
+      resolutionId: sr.id,
+      receiptId,
+      clearingJournalId: clearingJournal.id,
+    };
+  });
 }

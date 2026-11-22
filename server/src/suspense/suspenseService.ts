@@ -315,6 +315,20 @@ export async function requestSuspenseResolution(
     const credit = BigInt(line.credit_poisha);
     const amount = debit > 0n ? debit : credit;
     if (amount <= 0n) throw new AppError(409, 'SUSPENSE_ITEM_EMPTY', 'The suspense line has no amount to resolve.');
+    const mfsLink = await client.query<{ id: string }>(
+      `SELECT id
+         FROM mfs_webhook_events
+        WHERE company_id = $1 AND suspense_journal_line_id = $2
+        LIMIT 1`,
+      [input.companyId, line.id],
+    );
+    if (mfsLink.rows[0]) {
+      throw new AppError(
+        409,
+        'MFS_SUSPENSE_USE_MFS_ALLOCATION',
+        'MFS webhook suspense receipts must be allocated via the MFS webhook allocation workflow so the customer receipt and subledger stay in sync.',
+      );
+    }
     const target = await client.query<{ id: string; code: string; control_subledger: string | null }>(
       `SELECT id, code, control_subledger FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = true`,
       [input.companyId, input.targetAccountId],
@@ -454,6 +468,21 @@ export async function decideSuspenseResolution(
     );
     const row = request.rows[0];
     if (!row) throw new AppError(404, 'SUSPENSE_RESOLUTION_NOT_FOUND', 'Suspense resolution request not found.');
+    const mfsLink = await client.query<{ id: string }>(
+      `SELECT id
+         FROM mfs_webhook_events
+        WHERE company_id = $1
+          AND (suspense_resolution_id = $2 OR suspense_journal_line_id = $3)
+        LIMIT 1`,
+      [input.companyId, row.id, row.source_line_id],
+    );
+    if (mfsLink.rows[0]) {
+      throw new AppError(
+        409,
+        'MFS_SUSPENSE_USE_MFS_ALLOCATION',
+        'MFS webhook suspense allocations must be decided via the MFS webhook allocation review endpoint.',
+      );
+    }
     if (row.status !== 'PENDING') {
       throw new AppError(409, 'SUSPENSE_RESOLUTION_DECIDED', `This suspense request is ${row.status}.`);
     }

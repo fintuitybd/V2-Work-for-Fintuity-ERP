@@ -1072,6 +1072,7 @@ export const salesReceiptAllocations = pgTable(
     documentId: uuid('document_id')
       .notNull()
       .references(() => salesDocuments.id, { onDelete: 'restrict' }),
+    allocationDate: date('allocation_date').notNull(),
     amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull().default(0n),
     writeOffPoisha: bigint('write_off_poisha', { mode: 'bigint' }).notNull().default(0n),
     createdBy: uuid('created_by')
@@ -1082,6 +1083,7 @@ export const salesReceiptAllocations = pgTable(
   (table) => [
     index('sales_receipt_allocations_company_receipt_idx').on(table.companyId, table.receiptId),
     index('sales_receipt_allocations_company_document_idx').on(table.companyId, table.documentId),
+    index('sales_receipt_allocations_company_doc_date_idx').on(table.companyId, table.documentId, table.allocationDate),
   ],
 );
 
@@ -2309,6 +2311,24 @@ export const mfsWebhookEvents = pgTable(
     netSettledPoisha: bigint('net_settled_poisha', { mode: 'bigint' }).notNull(),
     signatureVerified: boolean('signature_verified').notNull().default(false),
     journalId: uuid('journal_id').references(() => journals.id, { onDelete: 'restrict' }),
+    settlementStatus: text('settlement_status').notNull().default('SUSPENSE_OPEN'),
+    suspenseAccountId: uuid('suspense_account_id'),
+    suspenseJournalLineId: uuid('suspense_journal_line_id'),
+    bankAccountId: uuid('bank_account_id'),
+    salesReceiptId: uuid('sales_receipt_id'),
+    clearingJournalId: uuid('clearing_journal_id'),
+    suspenseResolutionId: uuid('suspense_resolution_id'),
+    pendingPartyId: uuid('pending_party_id'),
+    pendingInvoiceId: uuid('pending_invoice_id'),
+    pendingAllocationsJson: jsonb('pending_allocations_json'),
+    pendingAllocationDate: date('pending_allocation_date'),
+    allocationRequestedBy: uuid('allocation_requested_by').references(() => users.id, { onDelete: 'restrict' }),
+    allocationRequestedAt: timestamp('allocation_requested_at', { withTimezone: true, mode: 'date' }),
+    allocationReason: text('allocation_reason'),
+    allocationEvidenceReference: text('allocation_evidence_reference'),
+    allocationReviewedBy: uuid('allocation_reviewed_by').references(() => users.id, { onDelete: 'restrict' }),
+    allocationReviewedAt: timestamp('allocation_reviewed_at', { withTimezone: true, mode: 'date' }),
+    allocationReviewNote: text('allocation_review_note'),
     rawPayload: text('raw_payload').notNull(),
     processedAt: timestamp('processed_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -2316,6 +2336,7 @@ export const mfsWebhookEvents = pgTable(
     unique('mfs_webhook_provider_trx_uniq').on(t.companyId, t.provider, t.externalTrxId),
     index('mfs_webhook_events_company_invoice_idx').on(t.companyId, t.invoiceId),
     index('mfs_webhook_events_company_provider_idx').on(t.companyId, t.provider),
+    index('mfs_webhook_events_company_status_idx').on(t.companyId, t.settlementStatus),
   ],
 );
 
