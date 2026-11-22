@@ -307,7 +307,11 @@ function validateOptionalCutoffAt(cutoffAt?: string | null): string | null {
   return new Date(ms).toISOString();
 }
 
-export async function listStockCountSessions(database: Queryable, companyId: string): Promise<StockCountSessionDto[]> {
+export async function listStockCountSessions(
+  database: Queryable,
+  companyId: string,
+  sessionId?: string,
+): Promise<StockCountSessionDto[]> {
   const sessionsRes = await database.query<{
     id: string;
     company_id: string;
@@ -351,8 +355,9 @@ export async function listStockCountSessions(database: Queryable, companyId: str
        JOIN warehouses w ON w.company_id = scs.company_id AND w.id = scs.warehouse_id
        JOIN accounts a ON a.company_id = scs.company_id AND a.id = scs.variance_account_id
       WHERE scs.company_id = $1
+        AND ($2::uuid IS NULL OR scs.id = $2::uuid)
       ORDER BY scs.count_date DESC, scs.created_at DESC`,
-    [companyId],
+    [companyId, sessionId ?? null],
   );
 
   if (sessionsRes.rows.length === 0) return [];
@@ -389,8 +394,9 @@ export async function listStockCountSessions(database: Queryable, companyId: str
        FROM stock_count_lines scl
        JOIN items i ON i.company_id = scl.company_id AND i.id = scl.item_id
       WHERE scl.company_id = $1
+        AND ($2::uuid IS NULL OR scl.session_id = $2::uuid)
       ORDER BY scl.line_no ASC`,
-    [companyId],
+    [companyId, sessionId ?? null],
   );
 
   const linesBySession = new Map<string, StockCountLineDto[]>();
@@ -452,6 +458,40 @@ export async function listStockCountSessions(database: Queryable, companyId: str
     createdAt: row.created_at.toISOString(),
     lines: linesBySession.get(row.id) ?? [],
   }));
+}
+
+async function getStockCountSession(
+  database: Queryable,
+  companyId: string,
+  sessionId: string,
+): Promise<StockCountSessionDto | null> {
+  const rows = await listStockCountSessions(database, companyId, sessionId);
+  return rows[0] ?? null;
+}
+
+async function assertNoSubsequentClosedPeriods(
+  client: PoolClient,
+  companyId: string,
+  effectiveDate: string,
+  actionLabel: string,
+): Promise<void> {
+  const laterClosedRes = await client.query<{ code: string; status: string }>(
+    `SELECT code, status
+       FROM periods
+      WHERE company_id = $1 AND start_date > $2::date AND status <> 'OPEN'
+      ORDER BY start_date ASC
+      LIMIT 1
+      FOR SHARE`,
+    [companyId, effectiveDate],
+  );
+  if (laterClosedRes.rows[0]) {
+    throw new AppError(
+      409,
+      'STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED',
+      `Cannot apply a backdated ${actionLabel} for ${effectiveDate} while a subsequent period (${laterClosedRes.rows[0].code}) is ${laterClosedRes.rows[0].status}.`,
+      { periodCode: laterClosedRes.rows[0].code, status: laterClosedRes.rows[0].status },
+    );
+  }
 }
 
 async function resolveDefaultVarianceAccount(
@@ -616,19 +656,25 @@ export async function createStockCountSession(
       [input.companyId, normalizedIdempotencyKey],
     );
     if (existing.rows[0]) {
-      const all = await listStockCountSessions(client, input.companyId);
-      const match = all.find((s) => s.id === existing.rows[0]!.id);
+      const match = await getStockCountSession(client, input.companyId, existing.rows[0].id);
       if (match) {
-        const expectedSorted = [...parsedLines].map((l) => `${l.itemId}:${formatQuantity(l.countedQty)}`).sort();
-        const existingSorted = [...match.lines].map((l) => `${l.itemId}:${l.countedQty}`).sort();
+        const existingByItem = new Map(match.lines.map((l) => [l.itemId, l]));
         const linesMatch =
-          expectedSorted.length === existingSorted.length &&
-          expectedSorted.every((val, i) => val === existingSorted[i]);
+          parsedLines.length === match.lines.length &&
+          parsedLines.every((l) => {
+            const ex = existingByItem.get(l.itemId);
+            if (!ex || ex.countedQty !== formatQuantity(l.countedQty)) return false;
+            if (l.fallbackCost !== null && parseStoredQuantity(ex.systemQty) === 0n) {
+              return BigInt(ex.unitCostPoisha) === l.fallbackCost;
+            }
+            return true;
+          });
         const samePayload =
           match.countDate === input.countDate &&
           match.cutoffAt === normalizedCutoffAt &&
           match.warehouseId === input.warehouseId &&
           (!input.varianceAccountId || match.varianceAccountId === input.varianceAccountId) &&
+          (match.notes ?? '') === (input.notes?.trim() ?? '') &&
           linesMatch;
         if (!samePayload) {
           throw new AppError(
@@ -889,23 +935,7 @@ export async function createStockCountSession(
     }
 
     if (hasAnyMovement) {
-      const laterClosedRes = await client.query<{ code: string; status: string }>(
-        `SELECT code, status
-           FROM periods
-          WHERE company_id = $1 AND start_date > $2::date AND status <> 'OPEN'
-          ORDER BY start_date ASC
-          LIMIT 1
-          FOR SHARE`,
-        [input.companyId, input.countDate],
-      );
-      if (laterClosedRes.rows[0]) {
-        throw new AppError(
-          409,
-          'STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED',
-          `Cannot apply a backdated stock count variance for ${input.countDate} while a subsequent period (${laterClosedRes.rows[0].code}) is ${laterClosedRes.rows[0].status}.`,
-          { periodCode: laterClosedRes.rows[0].code, status: laterClosedRes.rows[0].status },
-        );
-      }
+      await assertNoSubsequentClosedPeriods(client, input.companyId, input.countDate, 'stock count variance');
     }
 
     const countNumber = await allocateStockCountNumber(client, input.companyId, input.countDate);
@@ -1097,8 +1127,7 @@ export async function createStockCountSession(
       },
     });
 
-    const sessions = await listStockCountSessions(client, input.companyId);
-    const created = sessions.find((s) => s.id === sessionId);
+    const created = await getStockCountSession(client, input.companyId, sessionId);
     if (!created) throw new AppError(500, 'STOCK_COUNT_LOAD_FAILED', 'Failed to load stock count session.');
     return { session: created, replayed: false };
   });
@@ -1180,8 +1209,7 @@ export async function reverseStockCountSessionWithinTransaction(
           'This Idempotency-Key was already used for a different stock count reversal payload.',
         );
       }
-      const sessions = await listStockCountSessions(client, input.companyId);
-      const match = sessions.find((s) => s.id === sessionRow.id);
+      const match = await getStockCountSession(client, input.companyId, sessionRow.id);
       if (!match) throw new AppError(500, 'STOCK_COUNT_LOAD_FAILED', 'Failed to load stock count session.');
       return {
         session: match,
@@ -1247,6 +1275,10 @@ export async function reverseStockCountSessionWithinTransaction(
   );
 
   const movementLines = linesRes.rows.filter((r) => Boolean(r.movement_id));
+  const hasJournalToReverse = Boolean(sessionRow.journal_id) || linesRes.rows.some((r) => Boolean(r.line_journal_id));
+  if (movementLines.length > 0 || hasJournalToReverse) {
+    await assertNoSubsequentClosedPeriods(client, input.companyId, input.date, 'stock count reversal');
+  }
   if (movementLines.length > 0) {
     const alreadyRevMovRes = await client.query<{ count: string }>(
       `SELECT count(*)::text AS count
@@ -1493,8 +1525,7 @@ export async function reverseStockCountSessionWithinTransaction(
     reason,
   });
 
-  const sessions = await listStockCountSessions(client, input.companyId);
-  const updated = sessions.find((s) => s.id === sessionRow.id);
+  const updated = await getStockCountSession(client, input.companyId, sessionRow.id);
   if (!updated) throw new AppError(500, 'STOCK_COUNT_LOAD_FAILED', 'Failed to load reversed stock count session.');
   return {
     session: updated,

@@ -1565,24 +1565,6 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     expect(countS2Res.statusCode, countS2Res.body).toBe(201);
     const s2 = countS2Res.json().session;
 
-    // Lock 2025-12 -> blocks backdated count adjustments in November AND blocks reversals dated in December
-    await lockPeriod(decPeriod.id, 'DEC');
-
-    const subsequentLockedAttempt = await authedWithHeaders(
-      fixture.accountantCookies,
-      'POST',
-      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
-      {
-        countDate: '2025-11-18',
-        warehouseId: fixture.warehouseAId,
-        varianceAccountId: fixture.accounts.adjustment!.id,
-        lines: [{ itemId: fixture.itemId, countedQty: '10' }],
-      },
-      { 'idempotency-key': 'blocked-by-locked-dec' },
-    );
-    expect(subsequentLockedAttempt.statusCode).toBe(409);
-    expect(subsequentLockedAttempt.json().code).toBe('STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED');
-
     // Permission check: ACCOUNTANT lacks REVERSE_POSTED_JOURNAL -> 403
     const accRevAttempt = await authedWithHeaders(
       fixture.accountantCookies,
@@ -1603,17 +1585,6 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     );
     expect(earlyRevAttempt.statusCode).toBe(400);
     expect(earlyRevAttempt.json().code).toBe('REVERSAL_DATE_BEFORE_COUNT');
-
-    // Reversal into locked 2025-12 -> 409 PERIOD_NOT_OPEN
-    const lockedRevAttempt = await authedWithHeaders(
-      fixture.controllerCookies,
-      'POST',
-      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
-      { date: '2025-12-01', reason: 'Attempt into locked December period' },
-      { 'idempotency-key': 'rev-s1-locked' },
-    );
-    expect(lockedRevAttempt.statusCode).toBe(409);
-    expect(lockedRevAttempt.json().code).toBe('PERIOD_NOT_OPEN');
 
     // Controller reverses S1 on 2025-11-12 via stock-counts/:sessionId/reverse -> 201
     const revS1 = await authedWithHeaders(
@@ -1695,14 +1666,69 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     const s2Reloaded = (sessionsAfter.json().sessions as any[]).find((s) => s.id === s2.id);
     expect(s2Reloaded?.status).toBe('REVERSED');
 
-    const proofFinal = await authed(
+    const proofAfterRev = await authed(
       app,
       fixture.auditorCookies,
       'GET',
       `/api/v1/companies/${fixture.companyId}/inventory/control-proof?asOf=2025-11-30`,
     );
-    expect(proofFinal.statusCode).toBe(200);
-    expect(proofFinal.json().proof.differences).toEqual([]);
-    expect(proofFinal.json().proof.subledgerBalancesMatch).toBe(true);
+    expect(proofAfterRev.statusCode).toBe(200);
+    expect(proofAfterRev.json().proof.differences).toEqual([]);
+    expect(proofAfterRev.json().proof.subledgerBalancesMatch).toBe(true);
+
+    // Post count S3 on 2025-11-20, then lock 2025-12 -> blocks backdated count adjustments AND backdated reversals in November
+    const countS3Res = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-20',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '9' }],
+      },
+      { 'idempotency-key': 'count-s3-before-dec-lock' },
+    );
+    expect(countS3Res.statusCode, countS3Res.body).toBe(201);
+    const s3 = countS3Res.json().session;
+
+    await lockPeriod(decPeriod.id, 'DEC');
+
+    const subsequentLockedAttempt = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-18',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '10' }],
+      },
+      { 'idempotency-key': 'blocked-by-locked-dec' },
+    );
+    expect(subsequentLockedAttempt.statusCode).toBe(409);
+    expect(subsequentLockedAttempt.json().code).toBe('STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED');
+
+    // Reversal into locked 2025-12 -> 409 PERIOD_NOT_OPEN
+    const lockedRevAttempt = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s3.id}/reverse`,
+      { date: '2025-12-01', reason: 'Attempt into locked December period' },
+      { 'idempotency-key': 'rev-s3-locked-dec' },
+    );
+    expect(lockedRevAttempt.statusCode).toBe(409);
+    expect(lockedRevAttempt.json().code).toBe('PERIOD_NOT_OPEN');
+
+    // Reversal dated in open November while subsequent 2025-12 is LOCKED -> 409 STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED
+    const subsequentLockedRevAttempt = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s3.id}/reverse`,
+      { date: '2025-11-22', reason: 'Attempt backdated reversal while subsequent period locked' },
+      { 'idempotency-key': 'rev-s3-subsequent-locked' },
+    );
+    expect(subsequentLockedRevAttempt.statusCode).toBe(409);
+    expect(subsequentLockedRevAttempt.json().code).toBe('STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED');
   });
 });

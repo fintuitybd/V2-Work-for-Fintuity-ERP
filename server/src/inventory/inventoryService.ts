@@ -484,54 +484,89 @@ export async function getInventoryControlProof(
     [companyId],
   );
 
-  const stock = await database.query<{
-    item_id: string;
-    sku: string;
-    name_en: string;
-    unit: string;
-    inventory_account_id: string;
-    inventory_account_code: string;
-    warehouse_id: string;
-    warehouse_code: string;
-    quantity: string;
-    value_poisha: string;
+  const snapshot = await database.query<{
+    row_kind: 'STOCK' | 'GL';
+    item_id: string | null;
+    sku: string | null;
+    name_en: string | null;
+    unit: string | null;
+    inventory_account_id: string | null;
+    inventory_account_code: string | null;
+    warehouse_id: string | null;
+    warehouse_code: string | null;
+    quantity: string | null;
+    value_poisha: string | null;
+    account_id: string | null;
+    balance: string | null;
   }>(
-    `SELECT i.id AS item_id, i.sku, i.name_en, i.unit, i.inventory_account_id,
-            a.code AS inventory_account_code, sm.warehouse_id, w.code AS warehouse_code,
-            sum(CASE WHEN sm.movement_type IN (
-                  'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
-                ) THEN sm.quantity ELSE -sm.quantity END)::text AS quantity,
-            sum(CASE WHEN sm.movement_type IN (
-                  'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
-                ) THEN sm.value_poisha ELSE -sm.value_poisha END)::text AS value_poisha
-       FROM stock_movements sm
-       JOIN items i ON i.company_id = sm.company_id AND i.id = sm.item_id
-       JOIN accounts a ON a.company_id = i.company_id AND a.id = i.inventory_account_id
-       JOIN warehouses w ON w.company_id = sm.company_id AND w.id = sm.warehouse_id
-      WHERE sm.company_id = $1 AND sm.movement_date <= $2::date
-      GROUP BY i.id, i.sku, i.name_en, i.unit, i.inventory_account_id, a.code, sm.warehouse_id, w.code
-      ORDER BY i.sku ASC, w.code ASC`,
+    `WITH stock_rows AS (
+       SELECT i.id AS item_id, i.sku, i.name_en, i.unit, i.inventory_account_id,
+              a.code AS inventory_account_code, sm.warehouse_id, w.code AS warehouse_code,
+              sum(CASE WHEN sm.movement_type IN (
+                    'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
+                  ) THEN sm.quantity ELSE -sm.quantity END)::text AS quantity,
+              sum(CASE WHEN sm.movement_type IN (
+                    'OPENING_RECEIPT', 'GRN_RECEIPT', 'RETURN_IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'REVERSAL_IN'
+                  ) THEN sm.value_poisha ELSE -sm.value_poisha END)::text AS value_poisha
+         FROM stock_movements sm
+         JOIN items i ON i.company_id = sm.company_id AND i.id = sm.item_id
+         JOIN accounts a ON a.company_id = i.company_id AND a.id = i.inventory_account_id
+         JOIN warehouses w ON w.company_id = sm.company_id AND w.id = sm.warehouse_id
+        WHERE sm.company_id = $1 AND sm.movement_date <= $2::date
+        GROUP BY i.id, i.sku, i.name_en, i.unit, i.inventory_account_id, a.code, sm.warehouse_id, w.code
+     ),
+     gl_rows AS (
+       SELECT a.id AS account_id,
+              coalesce(sum(CASE WHEN j.id IS NOT NULL THEN jl.debit_poisha - jl.credit_poisha ELSE 0 END), 0)::text AS balance
+         FROM accounts a
+         LEFT JOIN journal_lines jl ON jl.company_id = a.company_id AND jl.account_id = a.id
+         LEFT JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+              AND j.status IN ('POSTED', 'REVERSED') AND j.posting_date <= $2::date
+        WHERE a.company_id = $1
+          AND (
+            a.control_subledger = 'INVENTORY'
+            OR EXISTS (
+              SELECT 1 FROM items i WHERE i.company_id = a.company_id AND i.inventory_account_id = a.id
+            )
+          )
+        GROUP BY a.id
+     )
+     SELECT 'STOCK'::text AS row_kind,
+            s.item_id, s.sku, s.name_en, s.unit, s.inventory_account_id,
+            s.inventory_account_code, s.warehouse_id, s.warehouse_code,
+            s.quantity, s.value_poisha,
+            NULL::uuid AS account_id, NULL::text AS balance
+       FROM stock_rows s
+     UNION ALL
+     SELECT 'GL'::text AS row_kind,
+            NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::uuid,
+            NULL::text, NULL::uuid, NULL::text,
+            NULL::text, NULL::text,
+            g.account_id, g.balance
+       FROM gl_rows g
+      ORDER BY row_kind DESC, sku ASC NULLS LAST, warehouse_code ASC NULLS LAST`,
     [companyId, asOfDate],
   );
 
-  const gl = await database.query<{ account_id: string; balance: string }>(
-    `SELECT a.id AS account_id,
-            coalesce(sum(CASE WHEN j.id IS NOT NULL THEN jl.debit_poisha - jl.credit_poisha ELSE 0 END), 0)::text AS balance
-       FROM accounts a
-       LEFT JOIN journal_lines jl ON jl.company_id = a.company_id AND jl.account_id = a.id
-       LEFT JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
-            AND j.status IN ('POSTED', 'REVERSED') AND j.posting_date <= $2::date
-      WHERE a.company_id = $1
-        AND (
-          a.control_subledger = 'INVENTORY'
-          OR EXISTS (
-            SELECT 1 FROM items i WHERE i.company_id = a.company_id AND i.inventory_account_id = a.id
-          )
-        )
-      GROUP BY a.id`,
-    [companyId, asOfDate],
+  const stock = {
+    rows: snapshot.rows
+      .filter((r) => r.row_kind === 'STOCK')
+      .map((r) => ({
+        item_id: r.item_id!,
+        sku: r.sku!,
+        name_en: r.name_en!,
+        unit: r.unit!,
+        inventory_account_id: r.inventory_account_id!,
+        inventory_account_code: r.inventory_account_code!,
+        warehouse_id: r.warehouse_id!,
+        warehouse_code: r.warehouse_code!,
+        quantity: r.quantity!,
+        value_poisha: r.value_poisha!,
+      })),
+  };
+  const glByAccount = new Map(
+    snapshot.rows.filter((r) => r.row_kind === 'GL').map((row) => [row.account_id!, BigInt(row.balance!)]),
   );
-  const glByAccount = new Map(gl.rows.map((row) => [row.account_id, BigInt(row.balance)]));
 
   const stockByAccount = new Map<string, { value: bigint; itemIds: Set<string> }>();
   const itemsById = new Map<

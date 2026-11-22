@@ -72,18 +72,22 @@ export function StockCountPanel({
   );
 
   const [countDate, setCountDate] = useState(todayIso);
+  const [cutoffAt, setCutoffAt] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [varianceAccountId, setVarianceAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<CountDraftLine[]>([{ itemId: '', countedQty: '0.0000', unitCostBdt: '' }]);
   const [varianceOnly, setVarianceOnly] = useState(false);
   const [submittingCount, setSubmittingCount] = useState(false);
+  const [countDraftNonce, setCountDraftNonce] = useState(() => Math.random().toString(36).slice(2, 10));
 
   // Stock count reversal modal state
   const [reversingSession, setReversingSession] = useState<StockCountSession | null>(null);
   const [reversalDate, setReversalDate] = useState(todayIso);
   const [reversalReason, setReversalReason] = useState('');
+  const [reversalError, setReversalError] = useState<string | null>(null);
   const [reversing, setReversing] = useState(false);
+  const [reversalDraftNonce, setReversalDraftNonce] = useState('');
 
   const countNav = useSpreadsheetNavigation({
     rowCount: lines.length,
@@ -99,22 +103,32 @@ export function StockCountPanel({
   useEffect(() => {
     if (!varianceAccountId && postableAccounts.length > 0) {
       const def =
-        postableAccounts.find((a) => a.code === '5215' || a.code === '5100' || a.code === '5110') ??
+        postableAccounts.find((a) => a.code === '5215') ??
+        postableAccounts.find((a) => a.code === '5100') ??
+        postableAccounts.find((a) => a.code === '5110') ??
         postableAccounts[0];
       if (def) setVarianceAccountId(def.id);
     }
   }, [varianceAccountId, postableAccounts]);
+
+  const effectiveCutoffIso = useMemo(() => {
+    const trimmed = cutoffAt.trim();
+    if (!trimmed) return null;
+    const parsed = new Date(trimmed);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }, [cutoffAt]);
 
   const loadData = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
     try {
+      const asOfFilter = effectiveCutoffIso ?? (countDate ? countDate : undefined);
       const [alertsRes, sessionsRes, balancesRes] = await Promise.all([
         inventoryApi.reorderAlerts(companyId),
         inventoryApi.stockCounts(companyId),
         inventoryApi.balances(companyId, {
-          ...(countDate ? { asOf: countDate } : {}),
+          ...(asOfFilter ? { asOf: asOfFilter } : {}),
           includeZero: true,
           pageSize: 200,
         }),
@@ -127,7 +141,7 @@ export function StockCountPanel({
     } finally {
       setLoading(false);
     }
-  }, [companyId, countDate]);
+  }, [companyId, countDate, effectiveCutoffIso]);
 
   useEffect(() => {
     void loadData();
@@ -187,11 +201,13 @@ export function StockCountPanel({
     setError(null);
     setNotice(null);
     try {
-      const idempotencyKey = `cnt:${companyId}:${warehouseId}:${countDate}:${Date.now()}`;
+      const lineDigest = validLines.map((l) => `${l.itemId}:${l.countedQty.trim()}:${l.unitCostBdt.trim()}`).join('|');
+      const idempotencyKey = `cnt:${companyId}:${warehouseId}:${countDate}:${effectiveCutoffIso ?? 'eod'}:${countDraftNonce}:${lineDigest.slice(0, 48)}`;
       const res = await inventoryApi.createStockCount(
         companyId,
         {
           countDate,
+          cutoffAt: effectiveCutoffIso,
           warehouseId,
           varianceAccountId: varianceAccountId || null,
           notes: notes.trim() || null,
@@ -210,6 +226,8 @@ export function StockCountPanel({
         ),
       );
       setNotes('');
+      setCutoffAt('');
+      setCountDraftNonce(Math.random().toString(36).slice(2, 10));
       await loadData();
       onChanged();
     } catch (caught) {
@@ -223,6 +241,8 @@ export function StockCountPanel({
     setReversingSession(session);
     setReversalDate(session.countDate);
     setReversalReason('');
+    setReversalError(null);
+    setReversalDraftNonce(Math.random().toString(36).slice(2, 10));
     setError(null);
   };
 
@@ -231,14 +251,17 @@ export function StockCountPanel({
     if (!reversingSession || !canReverse) return;
     const trimmedReason = reversalReason.trim();
     if (trimmedReason.length < 3) {
-      setError(L('Provide a reversal reason of at least 3 characters.', 'কমপক্ষে ৩ অক্ষরের একটি রিভার্সাল কারণ লিখুন।'));
+      setReversalError(
+        L('Provide a reversal reason of at least 3 characters.', 'কমপক্ষে ৩ অক্ষরের একটি রিভার্সাল কারণ লিখুন।'),
+      );
       return;
     }
     setReversing(true);
+    setReversalError(null);
     setError(null);
     setNotice(null);
     try {
-      const idempotencyKey = `cnt-rev:${companyId}:${reversingSession.id}:${Date.now()}`;
+      const idempotencyKey = `cnt-rev:${companyId}:${reversingSession.id}:${reversalDate}:${reversalDraftNonce}:${trimmedReason.slice(0, 32)}`;
       const res = await inventoryApi.reverseStockCount(
         companyId,
         reversingSession.id,
@@ -252,10 +275,11 @@ export function StockCountPanel({
         ),
       );
       setReversingSession(null);
+      setReversalError(null);
       await loadData();
       onChanged();
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setReversalError(apiErrorMessage(caught));
     } finally {
       setReversing(false);
     }
@@ -447,7 +471,7 @@ export function StockCountPanel({
         </div>
 
         <form onSubmit={(e) => void handleSubmitCount(e)} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
             <label className="block text-xs font-semibold text-ql-ink">
               {L('Count date', 'গণনার তারিখ')}
               <input
@@ -455,6 +479,15 @@ export function StockCountPanel({
                 required
                 value={countDate}
                 onChange={(e) => setCountDate(e.target.value)}
+                className="ql-input mt-1 w-full"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-ql-ink">
+              {L('Cutoff timestamp (optional)', 'কাট-অফ সময় (ঐচ্ছিক)')}
+              <input
+                type="datetime-local"
+                value={cutoffAt}
+                onChange={(e) => setCutoffAt(e.target.value)}
                 className="ql-input mt-1 w-full"
               />
             </label>
@@ -712,7 +745,14 @@ export function StockCountPanel({
               {sessions.map((s) => (
                 <tr key={s.id}>
                   <td className="ql-num font-semibold text-ql-ink">{s.countNumber}</td>
-                  <td className="ql-num text-ql-ink-muted">{s.countDate}</td>
+                  <td className="ql-num text-ql-ink-muted">
+                    <div>{s.countDate}</div>
+                    {s.cutoffAt ? (
+                      <div className="text-xs text-ql-ink-subtle" title={s.cutoffAt}>
+                        {s.cutoffAt.slice(0, 19).replace('T', ' ')}Z
+                      </div>
+                    ) : null}
+                  </td>
                   <td>
                     {s.warehouseCode} — {s.warehouseName}
                   </td>
@@ -764,7 +804,10 @@ export function StockCountPanel({
       <Dialog
         open={reversingSession !== null}
         onClose={() => {
-          if (!reversing) setReversingSession(null);
+          if (!reversing) {
+            setReversingSession(null);
+            setReversalError(null);
+          }
         }}
         title={
           reversingSession
@@ -785,7 +828,10 @@ export function StockCountPanel({
             <button
               type="button"
               disabled={reversing}
-              onClick={() => setReversingSession(null)}
+              onClick={() => {
+                setReversingSession(null);
+                setReversalError(null);
+              }}
               className="ql-btn ql-btn-secondary min-h-9 px-3 text-xs"
             >
               {L('Cancel', 'বাতিল')}
@@ -803,6 +849,7 @@ export function StockCountPanel({
         }
       >
         <form id="stock-count-reversal-form" onSubmit={(e) => void handleConfirmReversal(e)} className="space-y-4">
+          {reversalError ? <ErrorBanner message={reversalError} /> : null}
           <label className="block text-xs font-semibold text-ql-ink">
             {L('Reversal date', 'রিভার্সালের তারিখ')}
             <input

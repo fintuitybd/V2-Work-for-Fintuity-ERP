@@ -159,6 +159,7 @@ export function Mushak43Page({
   const [allowNegativeStock, setAllowNegativeStock] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
   const [submittingBatch, setSubmittingBatch] = useState(false);
+  const [batchDraftNonce, setBatchDraftNonce] = useState(() => Math.random().toString(36).slice(2, 10));
   const [submittingDecl, setSubmittingDecl] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -329,7 +330,7 @@ export function Mushak43Page({
     setError(null);
     setDriftWarning(null);
     try {
-      const idempotencyKey = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const idempotencyKey = `batch:${companyId}:${batchDeclarationId}:${batchWarehouseId}:${batchDate}:${batchQuantity.trim()}:${batchDraftNonce}`;
       const result = await inventoryApi.executeBatch(
         companyId,
         {
@@ -344,6 +345,7 @@ export function Mushak43Page({
         idempotencyKey,
       );
 
+      setBatchDraftNonce(Math.random().toString(36).slice(2, 10));
       setShowBatchModal(false);
       setSuccessMsg(
         L(
@@ -391,7 +393,7 @@ export function Mushak43Page({
             type="button"
             onClick={() => setDriftWarning(null)}
             aria-label={L('Dismiss warning', 'সতর্কতা বন্ধ করুন')}
-            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg hover:bg-black/5"
+            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg hover:bg-[var(--ql-hover)]"
           >
             <X size={15} aria-hidden="true" />
           </button>
@@ -957,6 +959,11 @@ export function Mushak43Page({
                         >
                           {driftPct}
                         </span>
+                        {batch.varianceSnapshotStatus === 'LEGACY_ESTIMATED' ? (
+                          <span className="ml-1.5 text-xs text-ql-ink-muted">
+                            ({L('Legacy estimate', 'পূর্ববর্তী অনুমান')})
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 

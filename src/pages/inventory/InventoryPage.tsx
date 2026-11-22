@@ -70,11 +70,11 @@ export default function InventoryPage() {
         setupApi.accounts(companyId),
         masterApi.items(companyId, { includeInactive: true, pageSize: 100 }),
         masterApi.warehouses(companyId, { includeInactive: true }),
-        inventoryApi.balances(companyId, { page: 1, pageSize: 500 }).catch(() => ({
+        inventoryApi.balances(companyId, { page: 1, pageSize: 200 }).catch(() => ({
           balances: [] as StockBalance[],
           total: 0,
           page: 1,
-          pageSize: 500,
+          pageSize: 200,
         })),
         inventoryApi.reorderAlerts(companyId).catch(() => ({ alerts: [] as ReorderAlert[] })),
       ]);

@@ -2406,6 +2406,9 @@ export const productionBatches = pgTable(
   (t) => [
     unique('production_batches_company_unique').on(t.companyId, t.id),
     unique('production_batches_company_number_unique').on(t.companyId, t.batchNumber),
+    uniqueIndex('production_batches_company_idempotency_idx')
+      .on(t.companyId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
     index('production_batches_company_status_idx').on(t.companyId, t.status),
     index('production_batches_company_item_idx').on(t.companyId, t.finishedItemId),
     index('production_batches_company_date_idx').on(t.companyId, t.batchDate),
@@ -2991,6 +2994,9 @@ export const stockCountSessions = pgTable(
     unique('stock_count_sessions_company_id_unique').on(t.companyId, t.id),
     unique('stock_count_sessions_number_unique').on(t.companyId, t.countNumber),
     unique('stock_count_sessions_idempotency_unique').on(t.companyId, t.idempotencyKey),
+    uniqueIndex('stock_count_sessions_reversal_idempotency_unique')
+      .on(t.companyId, t.reversalIdempotencyKey)
+      .where(sql`${t.reversalIdempotencyKey} IS NOT NULL`),
     index('stock_count_sessions_company_date_idx').on(t.companyId, t.countDate, t.createdAt),
   ],
 );

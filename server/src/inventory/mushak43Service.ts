@@ -1058,14 +1058,23 @@ export async function executeProductionBatch(
     );
     let replayBatchId = batchReplayCheck.rows[0]?.id ?? null;
     if (!replayBatchId) {
-      const replayCheck = await client.query<{ source_doc_id: string }>(
-        `SELECT source_doc_id
+      const replayCheck = await client.query<{ source_doc_id: string | null; source_type: string }>(
+        `SELECT source_doc_id, source_type
            FROM stock_movements
-          WHERE company_id = $1 AND idempotency_key = $2 AND source_type = 'MANUFACTURING'
+          WHERE company_id = $1 AND idempotency_key = $2
           LIMIT 1`,
         [input.companyId, normalizedKey],
       );
-      replayBatchId = replayCheck.rows[0]?.source_doc_id ?? null;
+      if (replayCheck.rows[0]) {
+        if (replayCheck.rows[0].source_type !== 'MANUFACTURING' || !replayCheck.rows[0].source_doc_id) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_KEY_CONFLICT',
+            'This Idempotency-Key was already used for another inventory movement.',
+          );
+        }
+        replayBatchId = replayCheck.rows[0].source_doc_id;
+      }
     }
     if (replayBatchId) {
       const existingBatch = await getProductionBatch(client, input.companyId, replayBatchId);
