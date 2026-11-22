@@ -447,15 +447,33 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
     expect(reversal.reversalJournalId).toBeTruthy();
   });
 
-  it('shows the December reversal in December and removes the reversed document from November ageing', async () => {
+  it('shows the December reversal in December while keeping the November ageing in proof and removing it in December (FLOW-005)', async () => {
     const december = await get(fixture.ownerCookies, `/reports/profit-and-loss?periodId=${fixture.periods.december}`);
     expect(december.statusCode, december.body).toBe(200);
     expect(december.json().report.totals.revenuePoisha).toBe('-3000000');
 
-    const ar = await get(fixture.ownerCookies, `/reports/ar-ageing?periodId=${fixture.periods.november}`);
-    expect(ar.statusCode, ar.body).toBe(200);
-    expect(ar.json().report.canExport).toBe(false);
-    expect(ar.json().report.ageing.proof.agrees).toBe(false);
+    const novAr = await get(fixture.ownerCookies, `/reports/ar-ageing?periodId=${fixture.periods.november}`);
+    expect(novAr.statusCode, novAr.body).toBe(200);
+    expect(novAr.json().report.canExport).toBe(true);
+    expect(novAr.json().report.ageing.proof.agrees).toBe(true);
+    expect(novAr.json().report.ageing.proof.differencePoisha).toBe('0');
+    expect(
+      novAr
+        .json()
+        .report.ageing.rows.some(
+          (row: { documentNo: string | null; outstandingPoisha: string }) =>
+            row.documentNo === 'INV-2026-0004' && row.outstandingPoisha === '3450000',
+        ),
+    ).toBe(true);
+
+    const decAr = await get(fixture.ownerCookies, `/reports/ar-ageing?periodId=${fixture.periods.december}`);
+    expect(decAr.statusCode, decAr.body).toBe(200);
+    expect(decAr.json().report.canExport).toBe(true);
+    expect(decAr.json().report.ageing.proof.agrees).toBe(true);
+    expect(decAr.json().report.ageing.proof.differencePoisha).toBe('0');
+    expect(
+      decAr.json().report.ageing.rows.some((row: { documentNo: string | null }) => row.documentNo === 'INV-2026-0004'),
+    ).toBe(false);
   });
 
   it('includes only posted invoices above the Mushak 6.10 threshold', async () => {
@@ -995,8 +1013,8 @@ async function createFixture(database: TestDatabase, app: AppInstance): Promise<
     [receiptId, companyId, branchId, partyId, bankAccountId, receiptJournal, ownerId],
   );
   await database.pool.query(
-    `INSERT INTO sales_receipt_allocations (company_id, receipt_id, document_id, amount_poisha, write_off_poisha, created_by)
-     VALUES ($1,$2,$3,5000000,0,$4)`,
+    `INSERT INTO sales_receipt_allocations (company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by)
+     VALUES ($1,$2,$3,'2026-11-20',5000000,0,$4)`,
     [companyId, receiptId, invoiceBId, ownerId],
   );
 
