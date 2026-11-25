@@ -486,3 +486,112 @@
 - **Status:** `PARTIAL`
 - **Blockers / Open Prerequisites:** (1) External HTTPS cloud staging + managed DB `DB_SSL=require` + `DB_SSL_CA_FILE` verification; (2) GitHub CI execution on `postgres:16.15-alpine` + container image scan (Docker absent locally); (3) Live SMTP provider + live monitoring/alerts; (4) Upstream Cards 08–12 `PASS` & fixing `cf9bee1` test regressions (`ledger.test.ts:1810` `tax_wdw_poisha` and `statutoryTaxP0.test.ts` L440/722) before integrated-candidate acceptance; (5) Management/legal/CA sign-offs on legal terms, retention schedule, entity particulars, RPO/RTO SLA (`15 min / 4 h` remain proposals), and named owners in `docs/SUPPORT_PLAYBOOK.md`.
 - **Exact resume point:** Reopen and resolve Cards 08–12 to `PASS` (including `ledger.test.ts:1810` and `statutoryTaxP0.test.ts`), then run GitHub Actions CI (`postgres:16.15-alpine`) + container image scan, deploy to the authorized external HTTPS staging host with live SMTP/monitoring/DB TLS, re-run `drill:staging-recovery` / `drill:load-profile` / 15 gates on the integrated candidate, and obtain named human/legal/tax sign-offs before promoting Card 13 to `PASS` and proceeding to Card 14.
+
+---
+
+## Card 09 & Card 11 - Reconciliation of remaining `cf9bee1` upstream test failures
+
+- **Base / Reconciled SHA:** `cf9bee14fd3aaa10f644ba9c0273028db8d0adf7` -> `b56da38c19db01fd7bd519e7915b89c506635171` (`release-recovery/2026-11-22`)
+- **Changed paths (test-only; zero changes to Cards 01–07 or Card 13 runtime contracts):**
+  - `server/tests/integration/ledger.test.ts` (L1811: fixed `tax_wdw_poisha` -> `tax_wdv_poisha` column typo in the 1,001-asset depreciation batch test)
+  - `server/tests/unit/statutoryTaxP0.test.ts` (completed `verifyCompanyJournalHashChain` `JournalHashChainVerificationDto` mock fields, exposed `client` from `createMockDb`, updated `loadTaxLiveFacts` SQL assertions to verify Card 09 `fixed_asset_balance_at($1, $3::date)`, `dr.reversed_at IS NULL`, `a.acquisition_date <= $3::date`, and `missing_history: 0`, and updated `getStatementDrillDown` assertions to verify Card 11 `REPEATABLE READ READ ONLY` snapshot `PoolClient` handoff + `FULL_LINE_IDENTITY_V2` propagation)
+- **Fixture + Expected / Actual:**
+  - `server/tests/integration/ledger.test.ts` (`posts 1,001 asset movements as one resumable run with two bounded journals`): Expected 2 bounded journals (`1000` + `1` assets, `2,000,000` + `2,000` poisha) + idempotent replay on PG `17.11`. Actual: PASS (`20/20` tests in `ledger.test.ts`, `4,746ms` for 1,001-asset case).
+  - `server/tests/unit/statutoryTaxP0.test.ts`: Expected `11/11` unit tests pass against Card 09 `fixed_asset_balance_at` SQL and Card 11 `withReadOnlySnapshot` `PoolClient` call. Actual: PASS (`11/11` passed, `22ms`).
+- **Focused Verification:**
+  - `npx --no-install vitest run server/tests/unit/statutoryTaxP0.test.ts` -> `EXIT=0` (`1/1` file, `11/11` passed, `0` failed, `0` skipped)
+  - `npx --no-install vitest run server/tests/integration/ledger.test.ts` -> `EXIT=0` (`1/1` file, `20/20` passed, `0` failed, `0` skipped)
+  - `npx --no-install eslint server/tests/integration/ledger.test.ts server/tests/unit/statutoryTaxP0.test.ts` -> `EXIT=0`
+  - `npx --no-install prettier --check server/tests/unit/statutoryTaxP0.test.ts` -> `EXIT=0`
+- **Status:** Test regressions reconciled (`PASS` for the three `cf9bee1` test failures); Cards 08–12 formal `PASS` promotion remains gated on live browser/UAT and tax-counsel items recorded under Cards 08–12.
+
+---
+
+## Card 13 - Integrated-build re-verification checkpoint
+
+- **Integrated Commit SHA:** `b56da38c19db01fd7bd519e7915b89c506635171` (`release-recovery/2026-11-22`, Cards 01–13 + Card 09/11 test reconciliation)
+- **Evidence Pack:** `docs/superpowers/plans/2026-11-22-release-recovery/CARD_13_EVIDENCE.md`
+- **Commands & results (all run on `b56da38` integrated build on PG `17.11`):**
+  - Review-06 15 gates: `check:secrets` (`EXIT=0`, `2.01s`), `typecheck` (`EXIT=0`, `86.63s`), `lint` (`EXIT=0`, `21.34s`), `format:check` (`EXIT=1` on 25 pre-existing untracked/`cf9bee1` files; Card 13 files and `statutoryTaxP0.test.ts` clean), `npm test` (`EXIT=0`, `18.04s`, `41/41` files, `268/268` passed, `0` skipped), `npm --workspace @ledgervault/server run test -- --fileParallelism=false` (`EXIT=0`, `269.41s`, `41/41` files, `331/331` passed, `0` skipped), clean disposable `migrate` (`36` applied `4.25s`, rerun `0` applied `2.15s`) + `migrate:status` (`36/36 APPLIED` `2.04s`), `selfcheck` (`EXIT=0`, `4.45s`), `selfcheck:render` (`EXIT=0`, `2.48s`), `drill:backup-restore` (`EXIT=0`, `14.06s`, `36` migrations, `100` tables, `756,628` B dump), `VITE_PUBLIC_SITE_URL=https://staging.fintuity.test npm run build` (`EXIT=0`, `53.18s`), `check:bundle` (`EXIT=0`, `1.00s`, `122` chunks), `check:built-security` (`EXIT=0`, `0.67s`, `13` checks), `build:server` (`EXIT=0`, `11.64s`), `npm audit --omit=dev --audit-level=high` (`EXIT=0`, `3.81s`; 2 moderate `glob`/`minimatch`).
+  - Staging recovery drill (`npm run drill:staging-recovery`): `EXIT=0` (`24.71s`) — verified `dist/index.html` (`a6720039...`) & `server/dist/index.js` (`5eedf9dc...`) digests with zero `localhost` URLs; populated `0028 -> 0036` upgrade + idempotent rerun (`0` drift); AES-256-GCM encrypted offsite backup (`760,030` B) & restore to isolated target (`dump=554ms`, `restore=3,695ms`, `totalRTO=5,090ms`) with `0` balance/grant/hash-chain drift; least-privilege runtime role `42501` DDL block; local HTTPS (`staging.fintuity.test`) smoke + `HttpOnly; Secure; SameSite=Lax` cookies + loopback SMTP invite -> accept -> revoke (`200 -> 404`); scoped tenant exit (`13,755` B, `229ms`, SHA-256 `b350b5e2...`, Accountant PII redacted); `27` Pino log lines audited with 0 leaks.
+  - Load profile drill (`npm run drill:load-profile`): `EXIT=0` (`215.08s`) — SME (`5` VU, `10,000` journals, `300` assets): `150/150` OK (`p50=32.95ms`, `p95=26,004.88ms`, `max=26,487.41ms`, `under2sBudget: false`, `trialBalanceConsistentVariants=1`); Practice (`25` VU, `50` clients, `1,001` assets): `100/100` OK (`p50=40.55ms`, `p95=491.45ms`, `max=514.19ms`, `under2sBudget: true`); 1,001-asset depreciation `preview=55ms`, `firstRun=3,756ms`, `replay=9ms` (`persistedRunCount=1`); `185 MB` RSS / `64 MB` heap.
+- **Status:** `PARTIAL`
+- **Blockers / Open Prerequisites:** (1) External HTTPS cloud staging + managed DB `DB_SSL=require` + `DB_SSL_CA_FILE` verification; (2) GitHub CI execution on `postgres:16.15-alpine` + container image scan (Docker absent locally); (3) Live SMTP provider + live monitoring/alerts; (4) Upstream Cards 08–12 formal `PASS` UAT/browser acceptance + Profile 1 SME cold-read `p95` (`26.00s`) query-plan/cache investigation; (5) Management/legal/CA sign-offs on legal terms, retention schedule, entity particulars, RPO/RTO SLA (`15 min / 4 h` remain proposals), and named owners in `docs/SUPPORT_PLAYBOOK.md`.
+- **Exact resume point / Next handoff prompt:**
+  > "Read AGENT_PROMPTS.md and the Card 08–13 receipts in EXECUTION_LOG.md and CARD_13_EVIDENCE.md under docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules (completing Slice 2 UX-04–11 and authenticated browser UAT, plus closing any remaining Card 08–11 browser/UAT gaps) before deploying Card 13 to external cloud HTTPS staging."
+
+---
+
+## Card 12 - Slice 2: Bilingual continuity, accessible print/handoff, auth UX & browser UAT
+- **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Slice 2 (`UX-04` locale continuity & localized root/guard recovery, `UX-05` mobile drawer focus containment & sibling `inert`, `UX-06` partial register print scope header & full-export actions, `UX-07` Bangla accessible names/numerals & Review 04 copy table alignment, `UX-08` plain-language close handoff, `UX-09` synthetic demo re-entry, `UX-10` `/contact` footer link, `UX-11` reactive expired-session locale, plus `ReportsPage` client-switch reset) & Live Authenticated Browser UAT.
+- **Base SHA:** `b56da38c19db01fd7bd519e7915b89c506635171` (`release-recovery/2026-11-22`)
+- **Changed & added paths (21 Card 12 Slice 2 files; preserving uncommitted `docs/RELEASE_CHECKLIST.md`, `CARD_13_EVIDENCE.md`, and prior `EXECUTION_LOG.md` entries):**
+  - `src/core/rootRecovery.ts` (new)
+  - `src/core/storage/preferences.ts`
+  - `src/main.tsx`
+  - `src/marketing/MarketingApp.tsx`
+  - `src/marketing/pages/LandingPage.tsx`
+  - `src/auth/AuthContext.tsx`
+  - `src/auth/guards.tsx`
+  - `src/pages/auth/AuthLayout.tsx`
+  - `src/pages/auth/LoginPage.tsx`
+  - `src/preferences/AppPreferences.tsx`
+  - `src/shell/ProductionShell.tsx`
+  - `src/shell/AppSidebar.tsx`
+  - `src/shell/AppTopBar.tsx`
+  - `src/pages/reports/ReportPrintModal.tsx`
+  - `src/pages/reports/ReportsPage.tsx`
+  - `src/pages/reports/reportUi.tsx`
+  - `src/pages/close/ClosePage.tsx`
+  - `src/components/print/InstitutionalVoucherModal.tsx`
+  - `src/components/signature/StatutoryPrintModal.tsx`
+  - `scripts/smoke-render.ts`
+  - `tests/card12-slice2.test.ts` (new)
+- **Commands & results (all run after final code/test edits):**
+  - Focused Vitest (`npx --no-install vitest run tests/card12-slice1.test.ts tests/card12-slice2.test.ts tests/dashboard.test.ts tests/shell-render.test.ts tests/design-system-purity.test.ts tests/render-smoke.test.ts tests/reports-render-smoke.test.ts tests/marketing-governance.test.ts`): `EXIT=0`, `8/8` files, `47/47` tests passed, `0` failed, `0` skipped.
+  - Full `npm test` (`vitest run tests/ server/tests/unit/ --exclude "**/integration/**"`): `EXIT=0`, `42/42` files, `276/276` tests passed (`16.63s`).
+  - `npm run typecheck`: `EXIT=0`.
+  - `npm run lint` (`eslint .`) & changed-file `eslint`: `EXIT=0`.
+  - `npm run selfcheck:render`: `EXIT=0` (`4/4 PASS`).
+  - `.\.agent\skills\impeccable\scripts\impeccable.cmd detect --json` on all 15 changed `.tsx` files: `EXIT=0`, `[]`.
+  - `git diff --check`: `EXIT=0`.
+- **Live Authenticated Browser UAT (`http://127.0.0.1:3000` -> API `:3001`, plus synthetic demo `http://127.0.0.1:3002`, seeded disposable DB `fintuity_card12_uat_mwvhjxkk` dropped cleanly via `drop-uat-db.cjs` with `ledgervault` untouched; host-verified screenshot `C:/Users/User/.gemini/antigravity/brain/966d9781-0557-4b12-a45f-0d8f088b14f4/browser_evidence/c9d3602b-e580-4b3d-a536-f2addc1a0127/final_step_162.png`):**
+  - `PASS`: Test 3 (Operator/Accountant), Test 4 (Close & Audit `UX-08`), Test 6 (`360×800`, `320×800`, `640×400` EN+BN zero horizontal overflow with `-9,00,71,99,24,28,409.93`), Test 7 (Print page 2 rows 101–107 of 107 EN+BN+Bangla digits + `Current page subtotal` vs `Full register total`), Test 9 (Fixed asset `100,000` / `10,000` / `60` mo -> `1,500.00` monthly depreciation EN+BN), `UX-09` (2× sign-out + `Open practice workspace` re-entry without refresh on `:3002`).
+  - `PARTIAL PASS`: Test 1 (`UX-01`), Test 2 (`UX-02/03`), Test 5 + `UX-04/05/07/10/11`, Test 8 (Client switch Company B -> A clearing figures). All non-intercepted live assertions passed (Bangla continuity `/ -> /login -> /contact`, reactive `/login?expired=1`, `360×800` drawer focus trap + `Escape` focus return, setup required-field validation/focus + reload persistence, live `1` pending payment approval without fake footer assurance + `Trial balance checked on 25 Nov 2026, 08:14. Difference: ৳ 0.00.`).
+  - `NOT RUN` (4 `page.route()` fault-injection/delay sub-checks unsupported in `webview_browser`): (1) `UX-04` `/api/v1/auth/me` HTTP 503 screen, (2) Test 1 HTTP 500 `PUT/PATCH` failed-save exit fallback, (3) Test 2 HTTP 500 `**/purchases/payment-approvals*` + retry recovery, (4) Test 8 1500ms route delay on Company A report fetch.
+  - Non-blocking minor UI observations: at `1280×800` in Bangla on `/`, desktop marketing nav collapsed to `Open menu`; on `/app/sales`, selecting an item on Line 2 auto-appended an empty Line 3 returning `400` until removed; `final_step_162.png` shows slight right-edge clipping of the `OWNER` badge at that narrow demo viewport.
+- **Status:** `PARTIAL`
+- **Blockers / Open Human Decisions & Owners:** (1) Run the 4 `NOT RUN` browser fault-injection/delay sub-checks (`UX-04` 503, Test 1 500 save-exit, Test 2 500 queue retry, Test 8 1500ms stale-switch) in an intercept-capable Playwright/Chromium runner (Engineering/QA); (2) Bangladesh accounts-team Bangla accounting terminology review (Finance/CA reviewer); (3) Physical A4 monochrome paper print verification (Operations/Finance reviewer); (4) Native screen-reader AT UAT (`NVDA` / `VoiceOver`, Accessibility reviewer); plus optional polish for the 3 minor UI observations above.
+- **Exact resume point / Next handoff prompt:**
+  > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules."
+
+## Card 12 - Slice 2 Polish, Chrome CDP Fault-Injection & A4 Monochrome Print UAT (final verification checkpoint)
+- **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Final UI polish (`EntityCombobox` `Enter` row-append guard, `LandingPage` Bangla aria-labels & `1280×800` desktop nav, `TopBar` narrow-viewport spacing) + Live Headless Chrome CDP Fault-Injection, Stale Client-Switch & `@media print` A4 Monochrome PDF UAT.
+- **Commit SHA:** `5461292f240ba6e6b28a26f9f96a6f745f17ad61` (base `b56da38c19db01fd7bd519e7915b89c506635171` on `release-recovery/2026-11-22`; `24` Card 12 files changed; uncommitted `docs/RELEASE_CHECKLIST.md` and `CARD_13_EVIDENCE.md` preserved untouched).
+- **Changed & added paths (Card 12 total across `b56da38..5461292`, 24 files):**
+  - `scripts/smoke-render.ts`, `src/auth/AuthContext.tsx`, `src/auth/guards.tsx`, `src/components/layout/TopBar.tsx`, `src/components/print/InstitutionalVoucherModal.tsx`, `src/components/signature/StatutoryPrintModal.tsx`, `src/components/ui/EntityCombobox.tsx`, `src/core/rootRecovery.ts`, `src/core/storage/preferences.ts`, `src/main.tsx`, `src/marketing/MarketingApp.tsx`, `src/marketing/marketing.css`, `src/marketing/pages/LandingPage.tsx`, `src/pages/auth/AuthLayout.tsx`, `src/pages/auth/LoginPage.tsx`, `src/pages/close/ClosePage.tsx`, `src/pages/reports/ReportPrintModal.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/pages/reports/reportUi.tsx`, `src/preferences/AppPreferences.tsx`, `src/shell/AppSidebar.tsx`, `src/shell/AppTopBar.tsx`, `src/shell/ProductionShell.tsx`, `tests/card12-slice2.test.ts`
+- **Live Chrome CDP UAT Fixture + Expected / Actual (`http://127.0.0.1:3000` -> API `:3001`, synthetic demo `:3002`, disposable PG `17.11` `fintuity_card12_uat_*` dropped cleanly leaving `[ 'postgres', 'ledgervault' ]`; artifacts under `C:\Users\User\.gemini\antigravity\brain\cba2e3fb-6d1e-4741-ae64-bdecfe96476c\scratch\card12-uat\`):**
+  - **Polish Check A (Landing `/` `1280×800` Bangla):** Expected full `.desktop-nav` + `সাইন ইন` visible on one row with zero horizontal overflow. Actual: `PASS` (`lang: 'bn-BD'`, `scrollWidth <= 1280`, desktop nav visible; `polish-landing-1280-bn.png`).
+  - **Fault-Injection 1 (`UX-04` `/api/v1/auth/me` HTTP `503`):** Expected Bangla continuity `/` -> `/login` -> `/app` `503` renders Bangla heading/body + `aria-label="আবার চেষ্টা করুন"` and recovers to `/login` on retry (plus English `503` recovery). Actual: `PASS` (`ux04-auth-503-bn.png`).
+  - **Fault-Injection 2 (Test 1 / `UX-01` Setup `500` Save-Exit):** Expected empty `Legal name` stays on `/app/setup` with focus on input; HTTP `500` on `PATCH /api/v1/companies/:id` retains `'Padma Horizon Services Ltd.'`, surfaces error banner + `Exit without saving` fallback; clearing `500` saves, exits to `/app`, and persists after reload. Actual: `PASS` (`test1-setup-500-fallback.png`).
+  - **Fault-Injection 3 (Test 2 / `UX-02` & `UX-03` Dashboard `500` + Selective Retry):** Expected HTTP `500` on `GET */purchases/payment-approvals*` shows `Approval queue unavailable` with zero false `No outstanding tasks` / `Books balanced in real time` claims, and `Retry missing sections` fetches only `/purchases/payment-approvals` (`1` request) restoring `1 payment(s)`. Actual: `PASS` (`test2-dashboard-500-unavailable.png`, `test2-dashboard-recovered.png`).
+  - **Fault-Injection 4 (Test 8 `1500ms` Stale Client-Switch Guard):** Expected switching from Company A (`Padma Horizon Services Ltd.`) to Company B (`Meghna River Logistics Ltd.`, `88,888.00`) while Company A report fetch is delayed `1500ms` keeps Company B rendered with zero stale Company A leak after the delayed response settles. Actual: `PASS` (`test8-client-switch-no-stale.png`).
+  - **Test 7 (`UX-06` & `UX-07` Page 2 `@media print` A4 PDFs + Full Export):** Expected `VAT_SALES_REGISTER` Page 2 (rows `101–105` of `105`) renders `Current page only · rows 101–105 of 105` / `শুধু বর্তমান পৃষ্ঠা · সারি ১০১–১০৫ (মোট ১০৫)`, separates page subtotal from full total with zero literal `poisha`, exports all `105` rows via CSV, and produces non-empty monochrome A4 PDFs via CDP `Page.printToPDF`. Actual: `PASS` (`test7-vat-page2-en.png`, `test7-vat-page2-en-a4.pdf` `188,435` B, `test7-vat-page2-bn.png`, `test7-vat-page2-bn-a4.pdf` `120,268` B).
+  - **Polish Check B (`/app/sales?new=1` Line 2 `EntityCombobox` `Enter`):** Expected selecting Line 2 item with `Enter` keeps `rowCount === 2` (no empty Line 3 appended). Actual: `PASS` (`rowCount: 2`, `line2ItemVal` populated).
+  - **Polish Check C (Demo `:3002` `UX-09` + Narrow TopBar):** Expected 2× sign-out + `Open practice workspace` re-entry without refresh, zero horizontal overflow and zero right-edge clipping at `360×800`, `640×800`, and `800×800`. Actual: `PASS` (`ux09TwoRoundReentry: true`, `scrollWidth <= width`, `userBtnRight <= width`; `polish-demo-640.png`, `polish-demo-360.png`).
+- **Post-Final-Edit Verification (`5461292`):**
+  - `impeccable.cmd detect --json` (18 Card 12 `.tsx` files): `EXIT=0`, `[]`.
+  - Focused Card 12 Vitest (`8` files): `EXIT=0`, `8/8` files, `48/48` tests passed, `0` failed, `0` skipped.
+  - Full `npm test`: `EXIT=0`, `42/42` files, `277/277` tests passed, `0` failed, `0` skipped.
+  - `npm run typecheck`: `EXIT=0`.
+  - `npm run lint`: `EXIT=0`.
+  - `npm run selfcheck:render`: `EXIT=0` (`4/4 PASS`).
+  - `npx --no-install prettier --check` (all 24 Card 12 files): `EXIT=0`.
+  - `npm run check:secrets` & `git diff --check`: `EXIT=0`.
+- **Status:** `PARTIAL` (all engineering, automated, static, unit, and live Chrome CDP fault-injection / A4 PDF UAT checks `PASS` with `0` automated skips; card remains `PARTIAL` pending the 3 non-automatable human sign-offs below).
+- **Open Human Decisions / Sign-Offs & Owners:**
+  1. Bangladesh accounts-team review of Bangla accounting terminology (`খসড়া`, `খতিয়ানে পোস্ট করুন`, `বিপরীত দাখিলা দিন`, `বকেয়া`, report headings) — **Owner:** Finance / CA reviewer.
+  2. Physical A4 monochrome paper print inspection of `test7-vat-page2-en-a4.pdf` and `test7-vat-page2-bn-a4.pdf` — **Owner:** Operations / Finance reviewer.
+  3. Native screen-reader AT UAT (`NVDA` / `VoiceOver` over mobile navigation modal, error summaries, and bilingual labels) — **Owner:** Accessibility reviewer.
+- **Exact resume point / Next handoff prompt:**
+  > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules (collect the 3 remaining human sign-offs on Bangla terminology, physical A4 print, and native NVDA/VoiceOver AT before marking Card 12 PASS, or proceed to card 08/09/10/11/13 as directed)."
