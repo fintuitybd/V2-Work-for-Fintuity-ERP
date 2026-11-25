@@ -633,3 +633,36 @@
   2. **Physical A4 monochrome paper print sign-off** on `test7-vat-page2-en-a4.pdf` and `test7-vat-page2-bn-a4.pdf` — **Owner:** Operations / Finance reviewer.
   3. **Native screen-reader AT UAT sign-off** (`NVDA` / `VoiceOver` over mobile navigation modal, error summaries, and bilingual labels) — **Owner:** Accessibility reviewer.
 - **Resume condition:** Resume Card 12 only after the three named human sign-offs (or any wording/print/AT defect notes they raise) are supplied.
+
+---
+
+## Card 14 · Single-company pilot decision (BLOCKED / HOLD)
+
+- **Status:** `BLOCKED` (**Decision: `HOLD` / `NO-GO` for live real-book single-company SME pilot**; facilitated synthetic demonstration remains `CONDITIONAL GO` under Review 01 terms)
+- **Base / Evaluated Code SHA:** `8f3f244ddcd0544f83453c8c133af93c058c2e39` (code SHA `7a07c7db482063758b98a675c257bb7d7fa89f19`; zero edits to `server/src/**` or `src/**`)
+- **Card 14 Package Commit SHA:** `59765965a30c923eb3c8871c7ee8efabd3d05381`
+- **Changed & Added Paths (Card 14 scope; untracked `GEMINI.md`, `docs/reviews/`, `.env` preserved untouched):**
+  - `server/tests/integration/card14SmePilotWorkbook.test.ts` (new — automated Service-SME workbook pre-qualification proof on disposable PG `17.11`)
+  - `docs/superpowers/plans/2026-11-22-release-recovery/CARD_14_SME_PILOT_DECISION.md` (new — scoped SME decision package, Cards 01–13 readiness, defect dispositions, `EXC-01..08` exclusion register, 25-scenario UAT matrix, workbook proof, parallel-books protocol, commercial discovery template, and 5-party unsigned signer matrix)
+  - `docs/UAT_PLAN.md` (updated — preserved `NOT EXECUTED` / `NO-GO` and linked `CARD_14_SME_PILOT_DECISION.md`)
+  - `docs/RELEASE_CHECKLIST.md` (updated — aligned Sections C/E and `NO-GO (HOLD)` decision with Card 12 `7a07c7d` & Card 14 findings)
+  - `docs/superpowers/plans/2026-11-22-release-recovery/EXECUTION_LOG.md` (this receipt)
+- **Fixture + Expected / Actual (`card14SmePilotWorkbook.test.ts`, disposable PG `17.11`):**
+  - **Service-SME Setup (`SERVICES_IT`, FY `2026-07-01..2027-06-30` matching `bd-2026-v1` effective `2026-07-01`, 1 bank `SME Main Bank`, minimal COA `1010/1210/2120/3000/4100`, `CUST-SME-01`, `SVC-ADVISORY` `EXEMPT`) + Opening Balance (`BDT 10,000.00` Cash / `10,000.00` Equity) + Credit Invoice (`BDT 2,000.00`, `EXEMPT`) + Partial Receipt (`BDT 1,500.00`):** Expected pre-approval invoice post blocked (`409`); post `vatPoisha='0'`, `grossPoisha='200000'`; identical invoice/receipt retries return original IDs with `1` receipt in DB; Trial Balance `1,200,000 == 1,200,000` (`1010 = 1,150,000`, `1210 = 50,000`, `3000 = 1,000,000`, `4100 = 200,000`), P&L `200,000`, Balance Sheet `totalAssetsPoisha='1200000'` / `equityPoisha='1200000'` (`unclosedProfitPoisha='200000'`, `imbalancePoisha='0'`), AR Ageing `NET='50000'` (`proof.agrees=true`, `differencePoisha='0'`). **Actual:** All arithmetic, retry, bank reconciliation close gate (`CLOSING_BALANCE_PROVED` required before `APPROVED` / `LOCKED`), excluded-module `N/A` checks (`INVENTORY_CONTROL`, `FIXED_ASSET_CONTROL`, `VAT_GL_PROOF`), `AUDITOR` read-only drilldown/tenant-exit (`403` write, `404` sibling), locked-period rejection (`409 PERIOD_NOT_OPEN`), and `pg_dump`/`pg_restore` parity (`hash_version=2`, `entry_hash`, `APPROVED`/`LOCKED`) **PASS**.
+  - **New Defect Surfaced (`RCPT-IDEM-01`):** Expected replaying `rcptKey` on `POST /sales/receipts` with changed amount (`1400.00` vs `1500.00`) to reject with `409 IDEMPOTENCY_KEY_CONFLICT`. **Actual:** Server returned `200` (`replayed: true`, original `150000` receipt, zero duplicate receipt row) because `server/src/sales/receivablesService.ts:695-701` (`postSalesReceipt`) and `2237-2245` (`createCustomerAdvance`) check `idempotency_key` without comparing request payload identity. Recorded in `CARD_14_SME_PILOT_DECISION.md` §3.3 to reopen Card 05.
+- **Verification on `5976596` (`PASS` on automated checks, `0` skipped, PG `17.11`):**
+  - `npx --no-install vitest run server/tests/integration/card14SmePilotWorkbook.test.ts` -> `EXIT=0`, `1/1` file, `1/1` passed (`14,017 ms`, total `43.74 s`), `0` skipped
+  - `npm run typecheck` -> `EXIT=0`
+  - `npx --no-install eslint server/tests/integration/card14SmePilotWorkbook.test.ts` -> `EXIT=0`
+  - `npx --no-install prettier --check server/tests/integration/card14SmePilotWorkbook.test.ts docs/superpowers/plans/2026-11-22-release-recovery/CARD_14_SME_PILOT_DECISION.md docs/UAT_PLAN.md docs/RELEASE_CHECKLIST.md` -> `EXIT=0`
+  - `npm run check:secrets` -> `EXIT=0` (`PASS no high-confidence secrets in tracked files.`)
+  - `git diff --check` -> `EXIT=0`
+- **Evidence Location:** `docs/superpowers/plans/2026-11-22-release-recovery/CARD_14_SME_PILOT_DECISION.md`, `server/tests/integration/card14SmePilotWorkbook.test.ts`, `docs/UAT_PLAN.md`, `docs/RELEASE_CHECKLIST.md`.
+- **Blockers & Required Changes Before Resuming / Unblocking Card 14 (`HOLD` -> `CONDITIONAL PILOT GO`):**
+  1. **`RCPT-IDEM-01` (Reopen Card 05):** Enforce canonical payload-conflict rejection (`409 IDEMPOTENCY_KEY_CONFLICT`) on `postSalesReceipt` and `createCustomerAdvance` (`server/src/sales/receivablesService.ts:695-701, 2237-2245`) — **Owner:** Sales & Ledger leads.
+  2. **`SCOPE-ENF-01` (Technical Exclusion Enforcement):** Add server-side pilot module gating in `server/src/app.ts` / route plugins so excluded endpoints (`EXC-01..06`) fail closed (`403`) rather than relying on hidden UI navigation — **Owner:** Platform / Release lead.
+  3. **`PERF-SME-01` & `INFRA-01` (Card 13):** Resolve Load Profile 1 SME cold-read `p95` (`26.00 s` -> `< 2 s`), execute GitHub CI on `postgres:16.15-alpine` + container image scan, deploy to external cloud HTTPS staging with `DB_SSL=require`, live SMTP, live monitoring/alerts, and rerun `drill:staging-recovery` / `drill:load-profile` — **Owner:** Operations / CI / Platform leads.
+  4. **Card 12's 3 Human Sign-Offs:** Bangla accounting terminology review, physical A4 monochrome paper print inspection, and native `NVDA`/`VoiceOver` screen-reader AT UAT — **Owner:** Finance / Operations / Accessibility reviewers.
+  5. **Cards 08–11 Formal Closure (where exposed/reopened):** Resolve Cards 08–11 `PARTIAL` items if any asset/statutory workflow is brought into scope — **Owner:** Assets / Reporting leads.
+  6. **Human Staging UAT, Parallel-Books Reconciliation & Governance:** Execute `docs/UAT_PLAN.md` on cloud staging, record commercial/support discovery separately, finalize legal terms/privacy/retention/support ownership (`docs/SUPPORT_PLAYBOOK.md` §4), and collect all **5 named stakeholder signatures** (`Finance / Controller`, `IT / Operations`, `Product Owner`, `Pilot Sponsor`, `Qualified Tax Reviewer / CA`) — **Owner:** Release lead + Pilot sponsor.
+- **Resume / Next Handoff Condition:** Do not run Card 14 again until engineering blockers (`RCPT-IDEM-01`, `SCOPE-ENF-01`, `PERF-SME-01`, `INFRA-01`) are repaired/deployed or Card 15 (Practice edition) is separately requested.
