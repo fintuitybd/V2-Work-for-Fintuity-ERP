@@ -595,3 +595,30 @@
   3. Native screen-reader AT UAT (`NVDA` / `VoiceOver` over mobile navigation modal, error summaries, and bilingual labels) — **Owner:** Accessibility reviewer.
 - **Exact resume point / Next handoff prompt:**
   > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules (collect the 3 remaining human sign-offs on Bangla terminology, physical A4 print, and native NVDA/VoiceOver AT before marking Card 12 PASS, or proceed to card 08/09/10/11/13 as directed)."
+
+## Card 12 - Independent Review & Rework Verification (final engineering checkpoint)
+- **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Independent `code-reviewer` audit of Slice 1 (`cf9bee1`) + Slice 2 (`5461292`), surgical rework patch, and `re-reviewer` verification.
+- **Independent Review:** `code-reviewer` `REWORK` on `5461292` (0 Critical, 2 Important, 3 Minor) -> `re-reviewer` `PASS` on `7a07c7db482063758b98a675c257bb7d7fa89f19` (`5/5` findings `ADDRESSED`, zero new breakage; `tests/card12-slice2.test.ts` `13/13` passed).
+- **Commit SHA:** `7a07c7db482063758b98a675c257bb7d7fa89f19` (7 Card 12 files: `src/pages/close/ClosePage.tsx`, `src/pages/reports/reportUi.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/pages/reports/ReportPrintModal.tsx`, `src/pages/setup/FiscalYearStep.tsx`, `src/components/signature/StatutoryPrintModal.tsx`, `tests/card12-slice2.test.ts`).
+- **Fixes verified (RED -> GREEN):**
+  1. **Important 1 (`src/pages/close/ClosePage.tsx:230,283` — UX-08):** Replaced leftover `"checker"` / `"চেকার"` post-submit notices with plain-language reviewer terms (`'Close sent for reviewer approval.'` / `'সমাপনী পর্যালোচকের অনুমোদনের জন্য পাঠানো হয়েছে।'` and `'Suspense resolution sent to a different reviewer.'` / `'সাসপেন্স নিষ্পত্তি ভিন্ন পর্যালোচকের কাছে পাঠানো হয়েছে।'`); preserved internal `APPROVE_CLOSE_CHECKER` permission key.
+  2. **Important 2 (`src/pages/reports/reportUi.tsx:82-112`, `src/pages/reports/ReportsPage.tsx:915` — UX-07):** Added optional `money` prop to `CheckList` and passed `money` from `ReportsPage` so `check.differencePoisha` honors `numeralScript` overrides.
+  3. **Minor 1 (`src/pages/reports/ReportPrintModal.tsx:107-112,276,292,581-583`):** Added `zeroText = formatCount(0, numeral)` in `computePrintPaginationMeta` and `effectiveNumeral = numeral ?? (locale === 'bn-BD' ? 'bn' : 'latin')` in `ReportPrintPreviewSheet` for pagination and register subtotals.
+  4. **Minor 2 (`src/pages/setup/FiscalYearStep.tsx:45-130`):** Updated `isDirty` to compare `range.startDate`/`range.endDate` against `initialRange`, resetting `initialRange` on successful save in both `persist` and `submit`.
+  5. **Minor 3 (`src/components/signature/StatutoryPrintModal.tsx:345-350`):** Removed literal `window.print()` `title` and `<span>` text from the print button UI (`DESIGN.md` zero-console aesthetic).
+- **Post-Final-Edit Verification (`7a07c7d`):**
+  - Focused Card 12 Vitest (`8/8` files): `EXIT=0`, `8/8` files, `52/52` tests passed, `0` failed, `0` skipped.
+  - Full `npm test`: `EXIT=0`, `42/42` files, `281/281` tests passed, `0` failed, `0` skipped.
+  - `npm run typecheck`: `EXIT=0`.
+  - `npm run lint`: `EXIT=0`.
+  - `npm run selfcheck:render`: `EXIT=0` (`4/4 PASS`).
+  - `impeccable.cmd detect --json` on all 6 edited `.tsx` files: `EXIT=0`, `[]`.
+  - `prettier --check` on all 7 edited files: `EXIT=0`.
+  - `npm run check:secrets` & `git diff --check`: `EXIT=0`.
+- **Status:** `PARTIAL` (all engineering, automated, static, Chrome CDP fault-injection/A4-PDF UAT, and independent review checks `PASS` with `0` automated skips; stopped strictly at the 3 non-automatable human sign-offs per launch rules — never issue human sign-offs).
+- **Open Human Decisions / Sign-Offs & Owners:**
+  1. Bangladesh accounts-team review of Bangla accounting terminology (`খসড়া`, `খতিয়ানে পোস্ট করুন`, `বিপরীত দাখিলা দিন`, `বকেয়া`, report headings) — **Owner:** Finance / CA reviewer.
+  2. Physical A4 monochrome paper print inspection of `test7-vat-page2-en-a4.pdf` and `test7-vat-page2-bn-a4.pdf` — **Owner:** Operations / Finance reviewer.
+  3. Native screen-reader AT UAT (`NVDA` / `VoiceOver` over mobile navigation modal, error summaries, and bilingual labels) — **Owner:** Accessibility reviewer.
+- **Exact resume point / Next handoff prompt:**
+  > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules."
