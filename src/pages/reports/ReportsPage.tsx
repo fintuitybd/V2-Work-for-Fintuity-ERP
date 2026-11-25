@@ -912,7 +912,7 @@ export default function ReportsPage() {
           ) : null}
 
           <div className="mt-4">
-            <CheckList checks={report.checks} locale={locale} />
+            <CheckList checks={report.checks} locale={locale} money={money} />
           </div>
 
           <div className="mt-5">

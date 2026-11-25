@@ -104,11 +104,12 @@ export function computePrintPaginationMeta(
   const startText = formatCount(rowStart, numeral);
   const endText = formatCount(rowEnd, numeral);
   const totalText = formatCount(totalCount, numeral);
+  const zeroText = formatCount(0, numeral);
   const scopeLabel =
     shownCount === 0
       ? L(
-          `Current page only · 0 of ${totalText} rows`,
-          `শুধু বর্তমান পৃষ্ঠা · মোট ${totalText} সারির মধ্যে ০টি`,
+          `Current page only · ${zeroText} of ${totalText} rows`,
+          `শুধু বর্তমান পৃষ্ঠা · মোট ${totalText} সারির মধ্যে ${zeroText}টি`,
         )
       : L(
           `Current page only · rows ${startText}–${endText} of ${totalText}`,
@@ -272,6 +273,7 @@ export function ReportPrintPreviewSheet({
   money: MoneyFn;
 }) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
+  const effectiveNumeral: 'latin' | 'bn' = numeral ?? (locale === 'bn-BD' ? 'bn' : 'latin');
   const isVatDraft = reportKey === 'VAT_RETURN_DRAFT';
   const statement = ['PROFIT_AND_LOSS', 'BALANCE_SHEET', 'CASH_FLOW'].includes(reportKey);
   const rawReport = report as unknown as Record<string, unknown>;
@@ -287,7 +289,7 @@ export function ReportPrintPreviewSheet({
           )
         : L('Company-wide (all branches)', 'কোম্পানি-ব্যাপী (সকল শাখা)');
 
-  const pagination = computePrintPaginationMeta(report, reportKey, locale, numeral);
+  const pagination = computePrintPaginationMeta(report, reportKey, locale, effectiveNumeral);
   const isPaginated = pagination.isPaginated;
   const isTruncatedView = pagination.isTruncated;
   const showDraftOrPartialBanner =
@@ -576,9 +578,9 @@ export function ReportPrintPreviewSheet({
               const pageVatPoisha = reg.rows.reduce((sum, row) => sum + BigInt(row.vatPoisha ?? '0'), 0n);
               const totalBasePoisha = BigInt(reg.totals?.basePoisha ?? '0');
               const totalVatPoisha = BigInt(reg.totals?.vatPoisha ?? '0');
-              const startText = formatCount(pagination.rowStart ?? 0, numeral);
-              const endText = formatCount(pagination.rowEnd ?? 0, numeral);
-              const totalRowsText = formatCount(pagination.totalCount ?? reg.rows.length, numeral);
+              const startText = formatCount(pagination.rowStart ?? 0, effectiveNumeral);
+              const endText = formatCount(pagination.rowEnd ?? 0, effectiveNumeral);
+              const totalRowsText = formatCount(pagination.totalCount ?? reg.rows.length, effectiveNumeral);
               return (
               <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">

@@ -227,7 +227,7 @@ export default function ClosePage({
         evidenceNote.trim() || undefined,
       );
       setRuns([response.closeRun, ...runs.slice(1)]);
-      setNotice(L('Close submitted for checker approval.', 'সমাপনী চেকার অনুমোদনের জন্য জমা হয়েছে।'));
+      setNotice(L('Close sent for reviewer approval.', 'সমাপনী পর্যালোচকের অনুমোদনের জন্য পাঠানো হয়েছে।'));
     }, L('Close submitted.', 'সমাপনী জমা হয়েছে।'));
 
   const decide = (action: 'APPROVE' | 'REJECT') => {
@@ -280,7 +280,7 @@ export default function ClosePage({
       setResolveTarget('');
       setResolveReason('');
       setResolveAttachment('');
-      await reload(L('Suspense resolution submitted for a different checker.', 'সাসপেন্স নিষ্পত্তি অন্য চেকারের জন্য জমা হয়েছে।'));
+      await reload(L('Suspense resolution sent to a different reviewer.', 'সাসপেন্স নিষ্পত্তি ভিন্ন পর্যালোচকের কাছে পাঠানো হয়েছে।'));
     }, L('Suspense resolution requested.', 'সাসপেন্স নিষ্পত্তি অনুরোধ করা হয়েছে।'));
   };
 

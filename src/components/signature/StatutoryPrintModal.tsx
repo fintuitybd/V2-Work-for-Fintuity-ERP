@@ -342,12 +342,11 @@ export function StatutoryPrintModal({
           <button
             type="button"
             onClick={() => window.print()}
-            title="window.print()"
+            title={label('Print this page or save it as a PDF', 'এই পৃষ্ঠা প্রিন্ট করুন বা পিডিএফ হিসেবে সংরক্ষণ করুন')}
             className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-ql-brand px-3.5 text-xs font-semibold text-ql-brand-ink transition hover:opacity-95 sm:h-9"
           >
             <Printer size={14} />
             {label('Print this page or save it as a PDF', 'এই পৃষ্ঠা প্রিন্ট করুন বা পিডিএফ হিসেবে সংরক্ষণ করুন')}
-            <span className="hidden ql-num text-xs font-normal opacity-75 lg:inline">window.print()</span>
           </button>
           <button
             type="button"

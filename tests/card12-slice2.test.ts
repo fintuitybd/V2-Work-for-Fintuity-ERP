@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -22,6 +24,7 @@ import { text, type MarketingLocale } from '../src/marketing/content';
 import LoginPage from '../src/pages/auth/LoginPage';
 import ClosePage from '../src/pages/close/ClosePage';
 import { computePrintPaginationMeta, ReportPrintPreviewSheet } from '../src/pages/reports/ReportPrintModal';
+import { CheckList } from '../src/pages/reports/reportUi';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import type { VatRegisterReport } from '../src/reports/api';
 import type { FiscalPeriod } from '../src/setup/api';
@@ -458,5 +461,172 @@ describe('Card 12 Slice 2 · UX-08, UX-09, UX-10, UX-11', () => {
       expect(bnHtml).toContain('ফিনটুইটির সঙ্গে যোগাযোগ করুন');
       expect(bnHtml).toContain('আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।');
     });
+  });
+
+  it('uses plain reviewer terminology in ClosePage post-submit notices without checker jargon', () => {
+    const closeSource = readFileSync(resolve(process.cwd(), 'src/pages/close/ClosePage.tsx'), 'utf8');
+    expect(closeSource).toContain('Close sent for reviewer approval.');
+    expect(closeSource).toContain('সমাপনী পর্যালোচকের অনুমোদনের জন্য পাঠানো হয়েছে।');
+    expect(closeSource).toContain('Suspense resolution sent to a different reviewer.');
+    expect(closeSource).toContain('সাসপেন্স নিষ্পত্তি ভিন্ন পর্যালোচকের কাছে পাঠানো হয়েছে।');
+    expect(closeSource).not.toContain('checker approval');
+    expect(closeSource).not.toContain('different checker');
+    expect(closeSource).not.toContain('চেকার');
+  });
+
+  it('formats CheckList differencePoisha with caller numeral preference in EN and BN', () => {
+    const check = {
+      key: 'CONTROL_VARIANCE',
+      labelEn: 'Control balance check',
+      labelBn: 'নিয়ন্ত্রণ জের পরীক্ষা',
+      passed: false,
+      blocksExport: true,
+      detailEn: 'Control total differs from subledger.',
+      detailBn: 'নিয়ন্ত্রণ মোট উপ-খতিয়ানের সাথে ভিন্ন।',
+      differencePoisha: '123456',
+    };
+    const enBnHtml = renderToString(
+      createElement(CheckList, {
+        checks: [check],
+        locale: 'en-BD',
+        money: moneyFor('en-BD', 'bn'),
+      }),
+    );
+    expect(enBnHtml).toContain('১,২৩৪.৫৬');
+
+    const bnLatinHtml = renderToString(
+      createElement(CheckList, {
+        checks: [check],
+        locale: 'bn-BD',
+        money: moneyFor('bn-BD', 'latin'),
+      }),
+    );
+    expect(bnLatinHtml).toContain('1,234.56');
+  });
+
+  it('keeps print pagination zero count and default bn-BD subtotal numerals consistent', () => {
+    const emptyReg: VatRegisterReport = {
+      reportKey: 'VAT_SALES_REGISTER',
+      titleEn: 'Mushak 6.2 VAT Sales Register',
+      titleBn: 'মূসক ৬.২ বিক্রয় রেজিস্টার',
+      scope: {
+        companyId: 'comp-1',
+        companyName: 'Padma Textile Ltd.',
+        companyBin: '001234567-0101',
+        branchId: null,
+        branchCode: null,
+        branchName: null,
+        branchScope: 'ALL',
+        periodId: 'per-1',
+        periodCode: '2026-11',
+        labelEn: 'November 2026',
+        labelBn: 'নভেম্বর ২০২৬',
+        from: '2026-11-01',
+        to: '2026-11-30',
+        asOf: null,
+        comparativeFrom: null,
+        comparativeTo: null,
+        comparativeAsOf: null,
+        comparativeLabelEn: null,
+        comparativeLabelBn: null,
+      },
+      basis: 'POSTED_DOCUMENTS',
+      reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+      template: {
+        key: 'VAT_SALES_REGISTER',
+        version: '1.0',
+        reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+        source: 'NBR Mushak 6.2',
+        labelEn: 'Mushak 6.2 Sales Register',
+        labelBn: 'মূসক ৬.২ বিক্রয় রেজিস্টার',
+        filingClaim: false,
+      },
+      checks: [],
+      canExport: true,
+      generatedAt: '2026-11-30T10:00:00Z',
+      direction: 'SALES',
+      page: 1,
+      pageSize: 100,
+      lineCount: 12,
+      rows: [],
+      totals: {
+        basePoisha: '0',
+        vatPoisha: '0',
+        sdPoisha: '0',
+        creditNoteVatPoisha: '0',
+      },
+      summaryByCategory: [],
+    };
+    const metaLatin = computePrintPaginationMeta(emptyReg, 'VAT_SALES_REGISTER', 'bn-BD', 'latin');
+    expect(metaLatin.scopeLabel).toContain('0টি');
+    expect(metaLatin.scopeLabel).toContain('12');
+
+    const page2Reg: VatRegisterReport = {
+      ...emptyReg,
+      page: 2,
+      lineCount: 102,
+      rows: [
+        {
+          documentId: 'doc-101',
+          documentNo: 'INV-101',
+          statutorySerial: 'M63-2026-101',
+          documentType: 'SALES_INVOICE',
+          documentDate: '2026-11-28',
+          partyNameEn: 'Client A',
+          partyBin: '009876543-0101',
+          description: 'Service supply',
+          lineNo: 1,
+          taxCategory: 'STANDARD_15',
+          rateBps: 1500,
+          basePoisha: '100000',
+          vatPoisha: '15000',
+          claimablePoisha: '0',
+          disallowedPoisha: '0',
+        },
+        {
+          documentId: 'doc-102',
+          documentNo: 'INV-102',
+          statutorySerial: 'M63-2026-102',
+          documentType: 'SALES_INVOICE',
+          documentDate: '2026-11-29',
+          partyNameEn: 'Client B',
+          partyBin: '009876543-0102',
+          description: 'Service supply',
+          lineNo: 1,
+          taxCategory: 'STANDARD_15',
+          rateBps: 1500,
+          basePoisha: '200000',
+          vatPoisha: '30000',
+          claimablePoisha: '0',
+          disallowedPoisha: '0',
+        },
+      ],
+      totals: {
+        basePoisha: '10500000',
+        vatPoisha: '1575000',
+        sdPoisha: '0',
+        creditNoteVatPoisha: '0',
+      },
+    };
+    const bnDefaultHtml = renderToString(
+      createElement(ReportPrintPreviewSheet, {
+        report: page2Reg,
+        reportKey: 'VAT_SALES_REGISTER',
+        locale: 'bn-BD',
+        money: moneyFor('bn-BD', 'bn'),
+      }),
+    );
+    expect(bnDefaultHtml).toContain('বর্তমান পৃষ্ঠার উপমোট (সারি ১০১–১০২)');
+    expect(bnDefaultHtml).toContain('সম্পূর্ণ রেজিস্টার মোট (১০২ সারি)');
+    expect(bnDefaultHtml).not.toContain('বর্তমান পৃষ্ঠার উপমোট (সারি 101–102)');
+  });
+
+  it('omits literal window.print() developer text from StatutoryPrintModal button UI', () => {
+    const statutorySource = readFileSync(
+      resolve(process.cwd(), 'src/components/signature/StatutoryPrintModal.tsx'),
+      'utf8',
+    );
+    expect(statutorySource).not.toContain('title="window.print()"');
+    expect(statutorySource).not.toContain('>window.print()<');
   });
 });

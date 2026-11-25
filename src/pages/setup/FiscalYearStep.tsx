@@ -42,7 +42,8 @@ const FiscalYearStep = forwardRef<
   const lookupDateId = useId();
   const errorBannerRef = useRef<HTMLDivElement>(null);
   const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
-  const [range, setRange] = useState(defaultRange);
+  const [initialRange, setInitialRange] = useState(defaultRange);
+  const [range, setRange] = useState(() => initialRange);
   const [label, setLabel] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +54,9 @@ const FiscalYearStep = forwardRef<
   const [checking, setChecking] = useState(false);
 
   const nonJuly = range.startDate.slice(5, 7) !== '07';
-  const isDirty = canManage && label.trim().length > 0;
+  const isDirty =
+    canManage &&
+    (label.trim().length > 0 || range.startDate !== initialRange.startDate || range.endDate !== initialRange.endDate);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -79,6 +82,7 @@ const FiscalYearStep = forwardRef<
         ),
       );
       setLabel('');
+      setInitialRange(range);
       await onChanged();
       return true;
     } catch (caught) {
@@ -91,7 +95,7 @@ const FiscalYearStep = forwardRef<
     } finally {
       setSaving(false);
     }
-  }, [L, canManage, companyId, isDirty, label, locale, numeralScript, onChanged, range.endDate, range.startDate]);
+  }, [L, canManage, companyId, isDirty, label, locale, numeralScript, onChanged, range]);
 
   useImperativeHandle(
     ref,
@@ -123,6 +127,7 @@ const FiscalYearStep = forwardRef<
         ),
       );
       setLabel('');
+      setInitialRange(range);
       await onChanged();
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));

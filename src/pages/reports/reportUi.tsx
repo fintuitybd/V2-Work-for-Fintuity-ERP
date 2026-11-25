@@ -82,9 +82,11 @@ export function ReviewStatusBadge({
 export function CheckList({
   checks,
   locale,
+  money,
 }: {
   checks: ReportCheck[];
   locale: 'en-BD' | 'bn-BD';
+  money?: (amount: bigint) => string;
 }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
@@ -106,7 +108,8 @@ export function CheckList({
             </p>
             {check.differencePoisha !== null && check.differencePoisha !== '0' ? (
               <p className="ql-num mt-1 text-[12px] font-semibold text-ql-danger">
-                {localized(locale, 'Difference', 'পার্থক্য')}: {formatPoisha(BigInt(check.differencePoisha), { locale })}
+                {localized(locale, 'Difference', 'পার্থক্য')}:{' '}
+                {money ? money(BigInt(check.differencePoisha)) : formatPoisha(BigInt(check.differencePoisha), { locale })}
               </p>
             ) : null}
           </div>
