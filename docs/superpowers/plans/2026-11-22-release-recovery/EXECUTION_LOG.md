@@ -622,3 +622,14 @@
   3. Native screen-reader AT UAT (`NVDA` / `VoiceOver` over mobile navigation modal, error summaries, and bilingual labels) — **Owner:** Accessibility reviewer.
 - **Exact resume point / Next handoff prompt:**
   > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules."
+
+## Card 12 - Human Sign-Off Gate Check (BLOCKED)
+- **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Resume gate check on `643cc198f03d168e99651673fade90c9bef83e86` (code SHA `7a07c7db482063758b98a675c257bb7d7fa89f19`).
+- **Changed paths:** `docs/superpowers/plans/2026-11-22-release-recovery/EXECUTION_LOG.md` only (zero code edits; working tree clean at `643cc19`).
+- **Verification / Evidence:** Confirmed `7a07c7d` independent `re-reviewer` `PASS` (`5/5` addressed), clean worktree, and presence of both A4 PDF artifacts (`test7-vat-page2-en-a4.pdf`, `test7-vat-page2-bn-a4.pdf`) under `C:\Users\User\.gemini\antigravity\brain\cba2e3fb-6d1e-4741-ae64-bdecfe96476c\scratch\card12-uat\`. No code changed since `7a07c7d`, so unchanged suites were not re-run.
+- **Status:** `BLOCKED` (engineering, automated, CDP fault-injection/A4-PDF UAT, and independent review checks are all `PASS`; blocked strictly on 3 non-automatable human sign-offs — do not loop agent runs on Card 12 until these are supplied).
+- **Blockers & Required Changes Before Resuming Card 12:**
+  1. **Bangla accounting terminology sign-off** (`খসড়া`, `খতিয়ানে পোস্ট করুন`, `বিপরীত দাখিলা দিন`, `বকেয়া`, report headings) — **Owner:** Finance / CA reviewer (Bangladesh accounts team).
+  2. **Physical A4 monochrome paper print sign-off** on `test7-vat-page2-en-a4.pdf` and `test7-vat-page2-bn-a4.pdf` — **Owner:** Operations / Finance reviewer.
+  3. **Native screen-reader AT UAT sign-off** (`NVDA` / `VoiceOver` over mobile navigation modal, error summaries, and bilingual labels) — **Owner:** Accessibility reviewer.
+- **Resume condition:** Resume Card 12 only after the three named human sign-offs (or any wording/print/AT defect notes they raise) are supplied.
