@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { Loader2, Save } from 'lucide-react';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { NbrTaxScheduleSection } from '../../components/tax/NbrTaxScheduleSection';
@@ -24,6 +33,7 @@ import {
   SELECT_CLASS,
   TEXTAREA_CLASS,
 } from './setupUi';
+import type { SetupStepHandle } from './setupExit';
 
 const VAT_STATUS_OPTIONS = [
   { value: '', labelEn: 'Not decided', labelBn: 'সিদ্ধান্ত হয়নি' },
@@ -41,52 +51,28 @@ const FILING_FREQUENCY_OPTIONS = [
   { value: 'NOT_APPLICABLE', labelEn: 'Not applicable / not decided', labelBn: 'প্রযোজ্য নয় / সিদ্ধান্ত হয়নি' },
 ];
 
-export default function CompanySettingsStep({
-  companyId,
-  settings,
-  fiscalYears,
-  canManage,
-  onChanged,
-}: {
-  companyId: string;
-  settings: CompanySettings;
-  fiscalYears: FiscalYear[];
-  canManage: boolean;
-  onChanged: () => Promise<void>;
-}) {
+const CompanySettingsStep = forwardRef<
+  SetupStepHandle,
+  {
+    companyId: string;
+    settings: CompanySettings;
+    fiscalYears: FiscalYear[];
+    canManage: boolean;
+    onChanged: () => Promise<void>;
+    onDirtyChange?: (dirty: boolean) => void;
+  }
+>(function CompanySettingsStep({ companyId, settings, fiscalYears, canManage, onChanged, onDirtyChange }, ref) {
   const { locale } = usePreferences();
-  const L = (en: string, bn: string): string => localized(locale, en, bn);
+  const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
+  const errorBannerRef = useRef<HTMLDivElement>(null);
   const latestFiscalYear = fiscalYears[0] ?? null;
   const sequencesForYear = useMemo(
     () => settings.numberSequences.filter((sequence) => sequence.fiscalYearId === latestFiscalYear?.id),
     [settings.numberSequences, latestFiscalYear?.id],
   );
 
-  const [form, setForm] = useState({
-    language: settings.language,
-    reportingFramework: settings.reportingFramework ?? 'IFRS_FOR_SMES_BFRS',
-    highValue: poishaToBdtString(settings.approvalThresholds.highValuePoisha),
-    payment: poishaToBdtString(settings.approvalThresholds.paymentPoisha),
-    vatStatus: settings.tax.vatStatus ?? '',
-    filingFrequency: settings.tax.filingFrequency,
-    withholdingEntity: settings.tax.withholdingEntity,
-    notes: settings.tax.notes,
-  });
-  const [sequences, setSequences] = useState(
-    sequencesForYear.map((sequence) => ({
-      docType: sequence.docType,
-      prefix: sequence.prefix,
-      nextValue: sequence.nextValue,
-      pad: sequence.pad,
-    })),
-  );
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [details, setDetails] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    setForm({
+  const baselineForm = useMemo(
+    () => ({
       language: settings.language,
       reportingFramework: settings.reportingFramework ?? 'IFRS_FOR_SMES_BFRS',
       highValue: poishaToBdtString(settings.approvalThresholds.highValuePoisha),
@@ -95,18 +81,57 @@ export default function CompanySettingsStep({
       filingFrequency: settings.tax.filingFrequency,
       withholdingEntity: settings.tax.withholdingEntity,
       notes: settings.tax.notes,
+    }),
+    [settings],
+  );
+
+  const baselineSequences = useMemo(
+    () =>
+      sequencesForYear.map((sequence) => ({
+        docType: sequence.docType,
+        prefix: sequence.prefix,
+        nextValue: sequence.nextValue,
+        pad: sequence.pad,
+      })),
+    [sequencesForYear],
+  );
+
+  const [form, setForm] = useState(baselineForm);
+  const [sequences, setSequences] = useState(baselineSequences);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<unknown>(undefined);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setForm(baselineForm);
+    setSequences(baselineSequences);
+  }, [baselineForm, baselineSequences]);
+
+  const isDirty = useMemo(() => {
+    if (!canManage) return false;
+    if (
+      form.language !== baselineForm.language ||
+      form.reportingFramework !== baselineForm.reportingFramework ||
+      form.highValue !== baselineForm.highValue ||
+      form.payment !== baselineForm.payment ||
+      form.vatStatus !== baselineForm.vatStatus ||
+      form.filingFrequency !== baselineForm.filingFrequency ||
+      form.withholdingEntity !== baselineForm.withholdingEntity ||
+      form.notes !== baselineForm.notes
+    ) {
+      return true;
+    }
+    if (sequences.length !== baselineSequences.length) return true;
+    return sequences.some((seq, index) => {
+      const base = baselineSequences[index];
+      return !base || seq.prefix !== base.prefix || seq.nextValue !== base.nextValue || seq.pad !== base.pad;
     });
-    setSequences(
-      settings.numberSequences
-        .filter((sequence) => sequence.fiscalYearId === latestFiscalYear?.id)
-        .map((sequence) => ({
-          docType: sequence.docType,
-          prefix: sequence.prefix,
-          nextValue: sequence.nextValue,
-          pad: sequence.pad,
-        })),
-    );
-  }, [settings, latestFiscalYear?.id]);
+  }, [baselineForm, baselineSequences, canManage, form, sequences]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   const set = (key: keyof typeof form, value: string | boolean): void =>
     setForm((current) => ({ ...current, [key]: value }));
@@ -124,9 +149,8 @@ export default function CompanySettingsStep({
     );
   };
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    if (!canManage) return;
+  const persist = useCallback(async (): Promise<boolean> => {
+    if (!canManage) return true;
     setSaving(true);
     setError(null);
     setDetails(undefined);
@@ -146,14 +170,33 @@ export default function CompanySettingsStep({
           ? { fiscalYearId: latestFiscalYear.id, numberSequences: sequences }
           : {}),
       });
-      setNotice(L('Company settings saved cleanly.', 'কোম্পানি সেটিংস সংরক্ষিত হয়েছে।'));
+      setNotice(L('Company settings saved.', 'কোম্পানি সেটিংস সংরক্ষিত হয়েছে।'));
       await onChanged();
+      return true;
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
+      return false;
     } finally {
       setSaving(false);
     }
+  }, [L, canManage, companyId, form, latestFiscalYear, locale, onChanged, sequences]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      isDirty: () => isDirty,
+      save: persist,
+    }),
+    [isDirty, persist],
+  );
+
+  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    await persist();
   };
 
   return (
@@ -181,7 +224,15 @@ export default function CompanySettingsStep({
         ) : null}
       </div>
 
-      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
+      {error ? (
+        <div
+          ref={errorBannerRef}
+          tabIndex={-1}
+          className="rounded-ql outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ErrorBanner message={error} details={details} locale={locale} />
+        </div>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <div className="grid gap-4 rounded-ql border border-ql-border bg-ql-surface-muted p-4 md:grid-cols-3">
@@ -350,4 +401,6 @@ export default function CompanySettingsStep({
       </form>
     </div>
   );
-}
+});
+
+export default CompanySettingsStep;

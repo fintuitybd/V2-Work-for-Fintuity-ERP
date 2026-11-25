@@ -28,11 +28,13 @@ import {
   createStockCountSession,
   listReorderAlerts,
   listStockCountSessions,
+  reverseStockCountSession,
   updateItemReorderLevel,
 } from '../inventory/stockCountService.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const commandParams = z.object({ companyId: z.string().uuid(), commandId: z.string().uuid() });
+const stockCountParams = z.object({ companyId: z.string().uuid(), sessionId: z.string().uuid() });
 const itemReorderParams = z.object({ companyId: z.string().uuid(), itemId: z.string().uuid() });
 
 const updateReorderSchema = z.object({
@@ -41,6 +43,7 @@ const updateReorderSchema = z.object({
 
 const createStockCountSchema = z.object({
   countDate: z.string().min(10).max(10),
+  cutoffAt: z.string().trim().min(10).max(64).optional().nullable(),
   warehouseId: z.string().uuid(),
   varianceAccountId: z.string().uuid().optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
@@ -119,6 +122,7 @@ const balanceListQuery = z.object({
   search: z.string().trim().max(100).optional(),
   warehouseId: z.string().uuid().optional(),
   includeZero: z.enum(['true', 'false']).optional(),
+  asOf: z.string().min(10).max(10).optional(),
   page: z.coerce.number().int().min(1).max(10_000).optional(),
   pageSize: z.coerce.number().int().min(1).max(200).optional(),
 });
@@ -237,6 +241,7 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
       includeZero: query.includeZero === 'true',
       page: query.page,
       pageSize: query.pageSize,
+      ...(query.asOf ? { asOf: query.asOf } : {}),
       ...(query.search ? { search: query.search } : {}),
       ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
     });
@@ -514,10 +519,35 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
         companyId,
         idempotencyKey,
         countDate: body.countDate,
+        cutoffAt: body.cutoffAt ?? null,
         warehouseId: body.warehouseId,
         varianceAccountId: body.varianceAccountId ?? null,
         notes: body.notes ?? null,
         lines: body.lines,
+      });
+      reply.code(result.replayed ? 200 : 201);
+      return result;
+    },
+  );
+
+  app.post(
+    '/companies/:companyId/inventory/stock-counts/:sessionId/reverse',
+    { config: { auth: { mode: 'company', permission: 'REVERSE_POSTED_JOURNAL' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      requireVerifiedEmail(ctx.auth);
+      const params = parseInput(stockCountParams, request.params);
+      const body = parseInput(reverseSchema, request.body);
+      const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
+      const result = await reverseStockCountSession(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        countSessionId: params.sessionId,
+        date: body.date,
+        reason: body.reason,
+        overrideReason: body.overrideReason ?? null,
+        idempotencyKey,
+        canOverrideNegativeStock: ctx.canOverrideNegativeStock,
       });
       reply.code(result.replayed ? 200 : 201);
       return result;

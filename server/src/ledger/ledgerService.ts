@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
@@ -9,7 +10,7 @@ import { formatJournalNumber } from './journalNumber.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
-const MAX_JOURNAL_LINES = 2_000;
+export const MAX_JOURNAL_LINES = 2_000;
 const MAX_POSTING_POISHA = 9_000_000_000_000_000_000n;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -846,15 +847,44 @@ async function loadValidatedLines(
   database: Queryable,
   companyId: string,
   journalId: string,
-): Promise<{ lines: Array<{ debit: bigint; credit: bigint }>; totalDebit: bigint; totalCredit: bigint }> {
-  const result = await database.query<{ account_id: string; debit_poisha: string; credit_poisha: string }>(
-    `SELECT account_id, debit_poisha::text AS debit_poisha, credit_poisha::text AS credit_poisha
+): Promise<{
+  lines: Array<{
+    accountId: string;
+    debit: bigint;
+    credit: bigint;
+    partyReference: string | null;
+    costCenter: string | null;
+    costCenterId: string | null;
+    projectCode: string | null;
+  }>;
+  totalDebit: bigint;
+  totalCredit: bigint;
+}> {
+  const result = await database.query<{
+    account_id: string;
+    debit_poisha: string;
+    credit_poisha: string;
+    party_reference: string | null;
+    cost_center: string | null;
+    cost_center_id: string | null;
+    project_code: string | null;
+  }>(
+    `SELECT account_id, debit_poisha::text AS debit_poisha, credit_poisha::text AS credit_poisha,
+            party_reference, cost_center, cost_center_id, project_code
        FROM journal_lines
       WHERE company_id = $1 AND journal_id = $2
-      ORDER BY line_no ASC`,
+      ORDER BY line_no ASC, id ASC`,
     [companyId, journalId],
   );
-  const lines = result.rows.map((row) => ({ debit: BigInt(row.debit_poisha), credit: BigInt(row.credit_poisha) }));
+  const lines = result.rows.map((row) => ({
+    accountId: row.account_id,
+    debit: BigInt(row.debit_poisha),
+    credit: BigInt(row.credit_poisha),
+    partyReference: row.party_reference,
+    costCenter: row.cost_center,
+    costCenterId: row.cost_center_id,
+    projectCode: row.project_code,
+  }));
   await assertAccountsBelong(
     database,
     companyId,
@@ -979,8 +1009,233 @@ async function allocateJournalNumber(
   return number;
 }
 
+export interface CanonicalPostingLineInput {
+  accountId: string;
+  debitPoisha: string | bigint;
+  creditPoisha: string | bigint;
+  partyReference?: string | null;
+  costCenter?: string | null;
+  costCenterId?: string | null;
+  projectCode?: string | null;
+}
+
+export interface CanonicalPostingFingerprintInput {
+  operation: string;
+  companyId: string;
+  sourceModule: string;
+  sourceDocId?: string | null;
+  postingDate: string;
+  bookType?: string | null;
+  branchId?: string | null;
+  lines: ReadonlyArray<CanonicalPostingLineInput>;
+}
+
+export interface JournalDigestV1Input {
+  companyId: string;
+  journalId: string;
+  journalNumber: string | null;
+  postingDate: string;
+  totalDebitPoisha: string;
+  totalCreditPoisha: string;
+  prevHash: string;
+}
+
+export interface JournalDigestV2Line {
+  lineNo: number;
+  accountId: string;
+  debitPoisha: string;
+  creditPoisha: string;
+  partyReference?: string | null;
+  costCenter?: string | null;
+  costCenterId?: string | null;
+  projectCode?: string | null;
+}
+
+export interface JournalDigestV2Input {
+  companyId: string;
+  journalId: string;
+  journalNumber: string | null;
+  postingDate: string;
+  sourceModule: string;
+  sourceDocId?: string | null;
+  branchId?: string | null;
+  totalDebitPoisha: string;
+  totalCreditPoisha: string;
+  prevHash: string;
+  lines: ReadonlyArray<JournalDigestV2Line>;
+}
+
+export interface LegacyPostingCollisionAuditDto {
+  companyId: string;
+  legacyV1JournalCount: number;
+  v2JournalCount: number;
+  missingFingerprintCount: number;
+  /**
+   * Posted/reversed (source_module, source_doc_id) pairs having more than one journal.
+   * Note: multi-lifecycle modules (e.g. Payroll accrual/disbursement, Recurring installments,
+   * Petty Cash replenishments) legitimately share source_doc_id across distinct operations/refs,
+   * shown in `idempotencyOperations` and `distinctSourceDocRefs`.
+   */
+  duplicateSourceDocs: Array<{
+    sourceModule: string;
+    sourceDocId: string;
+    journalCount: number;
+    journalIds: string[];
+    distinctSourceDocRefs: string[];
+    idempotencyOperations: string[];
+  }>;
+}
+
+export type JournalChainDigestCoverage =
+  'FULL_LINE_IDENTITY_V2' | 'MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY' | 'LEGACY_V1_HEADER_TOTALS_ONLY';
+
+async function acquireJournalIdempotencyLock(
+  client: PoolClient,
+  companyId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('journal_idemp:' || $1 || ':' || $2, 0))`, [
+    companyId,
+    idempotencyKey,
+  ]);
+}
+
+export function computeCanonicalPostingFingerprint(input: CanonicalPostingFingerprintInput): string {
+  const canonicalLines = input.lines.map((line) => ({
+    accountId: line.accountId,
+    debitPoisha: String(line.debitPoisha),
+    creditPoisha: String(line.creditPoisha),
+    partyReference: line.partyReference ?? null,
+    costCenter: line.costCenter ?? null,
+    costCenterId: line.costCenterId ?? null,
+    projectCode: line.projectCode ?? null,
+  }));
+  const payload = JSON.stringify({
+    operation: input.operation,
+    companyId: input.companyId,
+    sourceModule: input.sourceModule,
+    sourceDocId: input.sourceDocId ?? null,
+    postingDate: input.postingDate,
+    bookType: input.bookType ?? 'STATUTORY_BD',
+    branchId: input.branchId ?? null,
+    lines: canonicalLines,
+  });
+  return createHash('sha256').update(payload, 'utf8').digest('hex');
+}
+
+export function computeJournalDigestV1(input: JournalDigestV1Input): string {
+  const payload = [
+    input.companyId,
+    input.journalId,
+    input.journalNumber ?? '',
+    input.postingDate,
+    input.totalDebitPoisha,
+    input.totalCreditPoisha,
+    input.prevHash,
+  ].join('|');
+  return createHash('sha256').update(payload, 'utf8').digest('hex');
+}
+
+export function computeJournalDigestV2(input: JournalDigestV2Input): string {
+  const orderedLines = [...input.lines].sort((a, b) => a.lineNo - b.lineNo);
+  const canonicalLines = orderedLines
+    .map((line) =>
+      [
+        String(line.lineNo),
+        line.accountId,
+        line.debitPoisha,
+        line.creditPoisha,
+        line.partyReference ?? '',
+        line.costCenter ?? '',
+        line.costCenterId ?? '',
+        line.projectCode ?? '',
+      ].join(':'),
+    )
+    .join(';');
+  const linesDigest = createHash('sha256').update(canonicalLines, 'utf8').digest('hex');
+  const payload = [
+    'v2',
+    input.companyId,
+    input.journalId,
+    input.journalNumber ?? '',
+    input.postingDate,
+    input.sourceModule,
+    input.sourceDocId ?? '',
+    input.branchId ?? '',
+    input.totalDebitPoisha,
+    input.totalCreditPoisha,
+    linesDigest,
+    input.prevHash,
+  ].join('|');
+  return createHash('sha256').update(payload, 'utf8').digest('hex');
+}
+
+export async function auditLegacyPostingCollisions(
+  database: Queryable,
+  companyId: string,
+): Promise<LegacyPostingCollisionAuditDto> {
+  const countsResult = await database.query<{
+    legacy_v1_count: number;
+    v2_count: number;
+    missing_fingerprint_count: number;
+  }>(
+    `SELECT COALESCE(SUM(CASE WHEN hash_version = 1 THEN 1 ELSE 0 END), 0)::int AS legacy_v1_count,
+            COALESCE(SUM(CASE WHEN hash_version = 2 THEN 1 ELSE 0 END), 0)::int AS v2_count,
+            COALESCE(SUM(CASE WHEN idempotency_request_hash IS NULL THEN 1 ELSE 0 END), 0)::int AS missing_fingerprint_count
+       FROM journals
+      WHERE company_id = $1
+        AND status IN ('POSTED', 'REVERSED')`,
+    [companyId],
+  );
+  const dupResult = await database.query<{
+    source_module: string;
+    source_doc_id: string;
+    journal_count: number;
+    journal_ids: string[];
+    distinct_source_doc_refs: string[];
+    idempotency_operations: string[];
+  }>(
+    `SELECT source_module, source_doc_id::text AS source_doc_id,
+            count(*)::int AS journal_count,
+            array_agg(id::text ORDER BY posted_at ASC NULLS LAST, id ASC) AS journal_ids,
+            COALESCE(
+              array_agg(DISTINCT source_doc_ref ORDER BY source_doc_ref) FILTER (WHERE source_doc_ref IS NOT NULL),
+              ARRAY[]::text[]
+            ) AS distinct_source_doc_refs,
+            COALESCE(
+              array_agg(DISTINCT idempotency_operation ORDER BY idempotency_operation)
+                FILTER (WHERE idempotency_operation IS NOT NULL),
+              ARRAY[]::text[]
+            ) AS idempotency_operations
+       FROM journals
+      WHERE company_id = $1
+        AND status IN ('POSTED', 'REVERSED')
+        AND source_doc_id IS NOT NULL
+      GROUP BY source_module, source_doc_id
+     HAVING count(*) > 1
+      ORDER BY source_module ASC, source_doc_id ASC`,
+    [companyId],
+  );
+  const counts = countsResult.rows[0];
+  return {
+    companyId,
+    legacyV1JournalCount: counts?.legacy_v1_count ?? 0,
+    v2JournalCount: counts?.v2_count ?? 0,
+    missingFingerprintCount: counts?.missing_fingerprint_count ?? 0,
+    duplicateSourceDocs: dupResult.rows.map((row) => ({
+      sourceModule: row.source_module,
+      sourceDocId: row.source_doc_id,
+      journalCount: row.journal_count,
+      journalIds: row.journal_ids,
+      distinctSourceDocRefs: row.distinct_source_doc_refs,
+      idempotencyOperations: row.idempotency_operations,
+    })),
+  };
+}
+
 export interface SystemJournalInput extends LedgerAuditContext {
   companyId: string;
+  operation?: string | null;
   date: string;
   narration: string;
   narrationBn?: string | null;
@@ -1014,15 +1269,98 @@ export async function postSystemJournalWithinTransaction(
     branchId: input.branchId ?? null,
     lines: input.lines,
   });
+  const operation = input.operation?.trim() || `SYSTEM:${input.sourceModule}`;
+  const requestHash = computeCanonicalPostingFingerprint({
+    operation,
+    companyId: input.companyId,
+    sourceModule: input.sourceModule,
+    sourceDocId: input.sourceDocId ?? null,
+    postingDate: validated.date,
+    bookType: validated.bookType,
+    branchId: validated.branchId,
+    lines: validated.lines.map((line) => ({
+      accountId: line.accountId,
+      debitPoisha: line.debit,
+      creditPoisha: line.credit,
+      partyReference: line.partyReference,
+      costCenter: line.costCenter,
+      costCenterId: line.costCenterId,
+      projectCode: line.projectCode,
+    })),
+  });
   if (input.idempotencyKey) {
-    // Replay guard: a retried system posting must return the already-posted journal instead of
-    // inserting an orphan DRAFT row that later collides on the idempotency key.
-    const existing = await client.query<{ id: string; status: string }>(
-      `SELECT id, status FROM journals WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    await acquireJournalIdempotencyLock(client, input.companyId, input.idempotencyKey);
+    const existing = await client.query<{
+      id: string;
+      status: string;
+      journal_number: string | null;
+      source_module: string;
+      source_doc_id: string | null;
+      posting_date: Date;
+      book_type: string;
+      branch_id: string | null;
+      idempotency_operation: string | null;
+      idempotency_request_hash: string | null;
+    }>(
+      `SELECT id, status, journal_number, source_module, source_doc_id, posting_date, book_type,
+              branch_id, idempotency_operation, idempotency_request_hash
+         FROM journals
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
       [input.companyId, input.idempotencyKey],
     );
     const prior = existing.rows[0];
-    if (prior && (prior.status === 'POSTED' || prior.status === 'REVERSED')) {
+    if (prior) {
+      let priorHash = prior.idempotency_request_hash;
+      if (!priorHash) {
+        const priorLines = await client.query<{
+          account_id: string;
+          debit_poisha: string;
+          credit_poisha: string;
+          party_reference: string | null;
+          cost_center: string | null;
+          cost_center_id: string | null;
+          project_code: string | null;
+        }>(
+          `SELECT account_id, debit_poisha::text AS debit_poisha, credit_poisha::text AS credit_poisha,
+                  party_reference, cost_center, cost_center_id, project_code
+             FROM journal_lines
+            WHERE company_id = $1 AND journal_id = $2
+            ORDER BY line_no ASC, id ASC`,
+          [input.companyId, prior.id],
+        );
+        priorHash = computeCanonicalPostingFingerprint({
+          operation: prior.idempotency_operation ?? operation,
+          companyId: input.companyId,
+          sourceModule: prior.source_module,
+          sourceDocId: prior.source_doc_id,
+          postingDate: formatDatabaseDate(prior.posting_date),
+          bookType: prior.book_type,
+          branchId: prior.branch_id,
+          lines: priorLines.rows.map((line) => ({
+            accountId: line.account_id,
+            debitPoisha: line.debit_poisha,
+            creditPoisha: line.credit_poisha,
+            partyReference: line.party_reference,
+            costCenter: line.cost_center,
+            costCenterId: line.cost_center_id,
+            projectCode: line.project_code,
+          })),
+        });
+      }
+      const operationMismatch = Boolean(prior.idempotency_operation && prior.idempotency_operation !== operation);
+      if (
+        operationMismatch ||
+        priorHash !== requestHash ||
+        (prior.status !== 'POSTED' && prior.status !== 'REVERSED')
+      ) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different posting payload.',
+          { journalId: prior.id, journalNumber: prior.journal_number },
+        );
+      }
       return await loadJournal(client, input.companyId, prior.id);
     }
   }
@@ -1056,6 +1394,8 @@ export async function postSystemJournalWithinTransaction(
     ...input,
     journalId,
     idempotencyKey: input.idempotencyKey ?? null,
+    idempotencyOperation: operation,
+    idempotencyRequestHash: requestHash,
     enforceApproval: false,
   });
   return posted.journal;
@@ -1400,24 +1740,35 @@ export async function postJournalWithinTransaction(
     companyId: string;
     journalId: string;
     idempotencyKey?: string | null;
+    idempotencyOperation?: string | null;
+    idempotencyRequestHash?: string | null;
     enforceApproval?: boolean;
     /** Public GL route only: restrict posting to MANUAL_JOURNAL so module drafts keep their own maker-checker. */
     restrictToManualJournal?: boolean;
   },
 ): Promise<{ journal: JournalDetailDto; replayed: boolean }> {
+  if (input.idempotencyKey) {
+    await acquireJournalIdempotencyLock(client, input.companyId, input.idempotencyKey);
+  }
   const existing = await client.query<{
     id: string;
     status: string;
     source_module: string;
+    source_doc_id: string | null;
+    branch_id: string | null;
+    book_type: string;
     reversal_of_journal_id: string | null;
     period_id: string;
     posting_date: Date;
     created_by: string;
     journal_number: string | null;
     idempotency_key: string | null;
+    idempotency_operation: string | null;
+    idempotency_request_hash: string | null;
   }>(
-    `SELECT id, status, source_module, reversal_of_journal_id, period_id, posting_date,
-            created_by, journal_number, idempotency_key
+    `SELECT id, status, source_module, source_doc_id, branch_id, book_type,
+            reversal_of_journal_id, period_id, posting_date, created_by, journal_number,
+            idempotency_key, idempotency_operation, idempotency_request_hash
        FROM journals
       WHERE company_id = $1 AND id = $2
       FOR UPDATE`,
@@ -1437,6 +1788,18 @@ export async function postJournalWithinTransaction(
 
   if (journal.status === 'POSTED' || journal.status === 'REVERSED') {
     if (journal.status === 'POSTED' && input.idempotencyKey && journal.idempotency_key === input.idempotencyKey) {
+      if (
+        input.idempotencyRequestHash &&
+        journal.idempotency_request_hash &&
+        journal.idempotency_request_hash !== input.idempotencyRequestHash
+      ) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different posting payload.',
+          { journalId: journal.id, journalNumber: journal.journal_number },
+        );
+      }
       return {
         journal: await loadJournal(client, input.companyId, input.journalId),
         replayed: true,
@@ -1469,6 +1832,36 @@ export async function postJournalWithinTransaction(
     }
   }
 
+  const resolvedOperation =
+    input.idempotencyOperation ??
+    journal.idempotency_operation ??
+    (journal.source_module === 'REVERSAL'
+      ? 'JOURNAL_REVERSE'
+      : journal.source_module === 'MANUAL_JOURNAL'
+        ? 'MANUAL_POST'
+        : `SYSTEM:${journal.source_module}`);
+  const resolvedRequestHash =
+    input.idempotencyRequestHash ??
+    journal.idempotency_request_hash ??
+    computeCanonicalPostingFingerprint({
+      operation: resolvedOperation,
+      companyId: input.companyId,
+      sourceModule: journal.source_module,
+      sourceDocId: journal.source_doc_id,
+      postingDate,
+      bookType: journal.book_type,
+      branchId: journal.branch_id,
+      lines: validated.lines.map((line) => ({
+        accountId: line.accountId,
+        debitPoisha: line.debit,
+        creditPoisha: line.credit,
+        partyReference: line.partyReference,
+        costCenter: line.costCenter,
+        costCenterId: line.costCenterId,
+        projectCode: line.projectCode,
+      })),
+    });
+
   if (input.idempotencyKey) {
     const conflict = await client.query<{ id: string; journal_number: string | null }>(
       `SELECT id, journal_number FROM journals
@@ -1490,9 +1883,20 @@ export async function postJournalWithinTransaction(
     await client.query(
       `UPDATE journals
           SET status = 'POSTED', journal_number = $3, posted_at = now(), posted_by = $4,
-              idempotency_key = COALESCE($5, idempotency_key), updated_at = now()
+              idempotency_key = COALESCE($5, idempotency_key),
+              idempotency_operation = COALESCE($6, idempotency_operation),
+              idempotency_request_hash = COALESCE($7, idempotency_request_hash),
+              updated_at = now()
         WHERE company_id = $1 AND id = $2`,
-      [input.companyId, input.journalId, journalNumber, input.actorUserId, input.idempotencyKey ?? null],
+      [
+        input.companyId,
+        input.journalId,
+        journalNumber,
+        input.actorUserId,
+        input.idempotencyKey ?? null,
+        resolvedOperation,
+        resolvedRequestHash,
+      ],
     );
   } catch (error) {
     const pgError = error as { code?: string; constraint?: string };
@@ -1560,6 +1964,7 @@ export interface ReverseJournalInput extends LedgerAuditContext {
   journalId: string;
   date: string;
   reason: string;
+  idempotencyKey?: string | null;
 }
 
 export interface ReverseJournalOptions {
@@ -1582,6 +1987,62 @@ export async function reverseJournalWithinTransaction(
   const reason = input.reason.trim();
   if (reason.length < 3 || reason.length > 500) {
     throw new AppError(400, 'REVERSAL_REASON_REQUIRED', 'A reversal reason between 3 and 500 characters is required.');
+  }
+  const reversalRequestHash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        operation: 'JOURNAL_REVERSE',
+        companyId: input.companyId,
+        originalJournalId: input.journalId,
+        date: input.date,
+        reason,
+      }),
+      'utf8',
+    )
+    .digest('hex');
+
+  if (input.idempotencyKey) {
+    await acquireJournalIdempotencyLock(client, input.companyId, input.idempotencyKey);
+    const existingReversal = await client.query<{
+      id: string;
+      status: string;
+      source_module: string;
+      reversal_of_journal_id: string | null;
+      posting_date: Date;
+      reversal_reason: string | null;
+      idempotency_operation: string | null;
+      idempotency_request_hash: string | null;
+    }>(
+      `SELECT id, status, source_module, reversal_of_journal_id, posting_date, reversal_reason,
+              idempotency_operation, idempotency_request_hash
+         FROM journals
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
+      [input.companyId, input.idempotencyKey],
+    );
+    const priorRev = existingReversal.rows[0];
+    if (priorRev) {
+      const matchesReplay =
+        (priorRev.status === 'POSTED' || priorRev.status === 'REVERSED') &&
+        priorRev.source_module === 'REVERSAL' &&
+        priorRev.reversal_of_journal_id === input.journalId &&
+        formatDatabaseDate(priorRev.posting_date) === input.date &&
+        (priorRev.reversal_reason ?? '') === reason &&
+        (!priorRev.idempotency_operation || priorRev.idempotency_operation === 'JOURNAL_REVERSE') &&
+        (!priorRev.idempotency_request_hash || priorRev.idempotency_request_hash === reversalRequestHash);
+      if (!matchesReplay) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different posting or reversal payload.',
+          { journalId: priorRev.id },
+        );
+      }
+      return {
+        original: await loadJournal(client, input.companyId, input.journalId),
+        reversal: await loadJournal(client, input.companyId, priorRev.id),
+      };
+    }
   }
 
   {
@@ -1628,6 +2089,15 @@ export async function reverseJournalWithinTransaction(
     }
     if (original.status !== 'POSTED') {
       throw new AppError(409, 'JOURNAL_NOT_POSTED', 'Only a posted journal can be reversed.');
+    }
+    const originalPostingDate = formatDatabaseDate(original.posting_date);
+    if (input.date < originalPostingDate) {
+      throw new AppError(
+        400,
+        'REVERSAL_DATE_BEFORE_POSTING',
+        `Reversal date (${input.date}) cannot be earlier than the original posting date (${originalPostingDate}).`,
+        { originalPostingDate, reversalDate: input.date },
+      );
     }
     const directReversibleModules = new Set(['MANUAL_JOURNAL', 'OPENING_BALANCE', 'IFRS_ADJUSTMENT']);
     if (options.restrictToDirectModules === true && !directReversibleModules.has(original.source_module)) {
@@ -1722,7 +2192,9 @@ export async function reverseJournalWithinTransaction(
     const posted = await postJournalWithinTransaction(client, {
       ...input,
       journalId: reversalId,
-      idempotencyKey: `REVERSAL|${original.id}`,
+      idempotencyKey: input.idempotencyKey ?? `REVERSAL|${original.id}`,
+      idempotencyOperation: 'JOURNAL_REVERSE',
+      idempotencyRequestHash: reversalRequestHash,
       enforceApproval: false,
     });
 
@@ -2219,44 +2691,132 @@ export async function getTrialBalanceAccount(
   return { range, account: balance, lines: lineDtos };
 }
 
-export async function verifyCompanyJournalHashChain(
-  database: Queryable,
-  companyId: string,
-): Promise<{
+export interface JournalHashChainVerificationDto {
   valid: boolean;
   checkedCount: number;
   headHash: string;
   brokenAtJournalId: string | null;
   brokenAtJournalNumber: string | null;
-}> {
+  v1Count: number;
+  v2Count: number;
+  digestCoverage: JournalChainDigestCoverage;
+  assuranceNote: string;
+}
+
+function buildChainAssuranceNote(
+  valid: boolean,
+  v1Count: number,
+  v2Count: number,
+  brokenAtJournalNumber: string | null,
+  brokenAtJournalId: string | null,
+): { digestCoverage: JournalChainDigestCoverage; assuranceNote: string } {
+  const digestCoverage: JournalChainDigestCoverage =
+    v1Count > 0 && v2Count > 0
+      ? 'MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY'
+      : v1Count > 0
+        ? 'LEGACY_V1_HEADER_TOTALS_ONLY'
+        : 'FULL_LINE_IDENTITY_V2';
+  if (!valid) {
+    return {
+      digestCoverage,
+      assuranceNote: `Hash chain verification FAILED at journal ${brokenAtJournalNumber ?? brokenAtJournalId ?? 'UNKNOWN'}.`,
+    };
+  }
+  if (digestCoverage === 'FULL_LINE_IDENTITY_V2') {
+    return {
+      digestCoverage,
+      assuranceNote: `All ${v2Count} posted journal(s) use v2 header, source, branch, and ordered line-identity SHA-256 digests.`,
+    };
+  }
+  if (digestCoverage === 'MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY') {
+    return {
+      digestCoverage,
+      assuranceNote: `${v1Count} pre-0031 legacy journal(s) verified under v1 header+totals digests; ${v2Count} post-0031 journal(s) verified under v2 line-identity digests.`,
+    };
+  }
+  return {
+    digestCoverage,
+    assuranceNote: `${v1Count} legacy journal(s) verified under v1 header+totals digests only.`,
+  };
+}
+
+export async function verifyCompanyJournalHashChain(
+  database: Queryable,
+  companyId: string,
+): Promise<JournalHashChainVerificationDto> {
   const GENESIS = '0'.repeat(64);
-  // Totals are derived from journal_lines exactly as compute_journal_entry_hash() derives them
-  // (COALESCE(SUM(...), 0)::text), so the recomputed payload matches the trigger byte-for-byte.
   const result = await database.query<{
     id: string;
     journal_number: string | null;
     posting_date: Date;
-    total_debit_poisha: string;
-    total_credit_poisha: string;
+    source_module: string;
+    source_doc_id: string | null;
+    branch_id: string | null;
+    hash_version: number;
     prev_hash: string | null;
     entry_hash: string | null;
   }>(
-    `SELECT j.id, j.journal_number, j.posting_date,
-            COALESCE(SUM(jl.debit_poisha), 0)::text AS total_debit_poisha,
-            COALESCE(SUM(jl.credit_poisha), 0)::text AS total_credit_poisha,
-            j.prev_hash, j.entry_hash
+    `SELECT j.id, j.journal_number, j.posting_date, j.source_module, j.source_doc_id, j.branch_id,
+            j.hash_version, j.prev_hash, j.entry_hash
        FROM journals j
-       LEFT JOIN journal_lines jl ON jl.company_id = j.company_id AND jl.journal_id = j.id
       WHERE j.company_id = $1
         AND j.status IN ('POSTED', 'REVERSED')
-      GROUP BY j.id
       ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC`,
     [companyId],
   );
 
-  const { createHash } = await import('node:crypto');
+  const linesResult = await database.query<{
+    journal_id: string;
+    line_no: number;
+    account_id: string;
+    debit_poisha: string;
+    credit_poisha: string;
+    party_reference: string | null;
+    cost_center: string | null;
+    cost_center_id: string | null;
+    project_code: string | null;
+  }>(
+    `SELECT jl.journal_id, jl.line_no, jl.account_id,
+            jl.debit_poisha::text AS debit_poisha,
+            jl.credit_poisha::text AS credit_poisha,
+            jl.party_reference, jl.cost_center, jl.cost_center_id, jl.project_code
+       FROM journal_lines jl
+       JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+      WHERE jl.company_id = $1
+        AND j.status IN ('POSTED', 'REVERSED')
+      ORDER BY jl.journal_id ASC, jl.line_no ASC, jl.id ASC`,
+    [companyId],
+  );
+
+  const linesByJournal = new Map<string, JournalDigestV2Line[]>();
+  const totalsByJournal = new Map<string, { debit: bigint; credit: bigint }>();
+  for (const line of linesResult.rows) {
+    const existingLines = linesByJournal.get(line.journal_id);
+    const mappedLine: JournalDigestV2Line = {
+      lineNo: line.line_no,
+      accountId: line.account_id,
+      debitPoisha: line.debit_poisha,
+      creditPoisha: line.credit_poisha,
+      partyReference: line.party_reference,
+      costCenter: line.cost_center,
+      costCenterId: line.cost_center_id,
+      projectCode: line.project_code,
+    };
+    if (existingLines) {
+      existingLines.push(mappedLine);
+    } else {
+      linesByJournal.set(line.journal_id, [mappedLine]);
+    }
+    const curTotals = totalsByJournal.get(line.journal_id) ?? { debit: 0n, credit: 0n };
+    curTotals.debit += BigInt(line.debit_poisha);
+    curTotals.credit += BigInt(line.credit_poisha);
+    totalsByJournal.set(line.journal_id, curTotals);
+  }
+
   let expectedPrev = GENESIS;
   let checked = 0;
+  let v1Count = 0;
+  let v2Count = 0;
 
   for (const row of result.rows) {
     if (!row.entry_hash) {
@@ -2267,19 +2827,42 @@ export async function verifyCompanyJournalHashChain(
         headHash: expectedPrev,
         brokenAtJournalId: row.id,
         brokenAtJournalNumber: row.journal_number,
+        v1Count,
+        v2Count,
+        ...buildChainAssuranceNote(false, v1Count, v2Count, row.journal_number, row.id),
       };
     }
     checked += 1;
-    const payload = [
-      companyId,
-      row.id,
-      row.journal_number ?? '',
-      formatDatabaseDate(row.posting_date),
-      row.total_debit_poisha,
-      row.total_credit_poisha,
-      expectedPrev,
-    ].join('|');
-    const expectedEntryHash = createHash('sha256').update(payload, 'utf8').digest('hex');
+    const totals = totalsByJournal.get(row.id) ?? { debit: 0n, credit: 0n };
+    const postingDate = formatDatabaseDate(row.posting_date);
+    let expectedEntryHash: string | null = null;
+    if (row.hash_version === 1) {
+      v1Count += 1;
+      expectedEntryHash = computeJournalDigestV1({
+        companyId,
+        journalId: row.id,
+        journalNumber: row.journal_number,
+        postingDate,
+        totalDebitPoisha: totals.debit.toString(),
+        totalCreditPoisha: totals.credit.toString(),
+        prevHash: expectedPrev,
+      });
+    } else if (row.hash_version === 2) {
+      v2Count += 1;
+      expectedEntryHash = computeJournalDigestV2({
+        companyId,
+        journalId: row.id,
+        journalNumber: row.journal_number,
+        postingDate,
+        sourceModule: row.source_module,
+        sourceDocId: row.source_doc_id,
+        branchId: row.branch_id,
+        totalDebitPoisha: totals.debit.toString(),
+        totalCreditPoisha: totals.credit.toString(),
+        prevHash: expectedPrev,
+        lines: linesByJournal.get(row.id) ?? [],
+      });
+    }
 
     if (row.prev_hash !== expectedPrev || row.entry_hash !== expectedEntryHash) {
       return {
@@ -2288,6 +2871,9 @@ export async function verifyCompanyJournalHashChain(
         headHash: row.entry_hash,
         brokenAtJournalId: row.id,
         brokenAtJournalNumber: row.journal_number,
+        v1Count,
+        v2Count,
+        ...buildChainAssuranceNote(false, v1Count, v2Count, row.journal_number, row.id),
       };
     }
     expectedPrev = row.entry_hash;
@@ -2299,5 +2885,8 @@ export async function verifyCompanyJournalHashChain(
     headHash: expectedPrev,
     brokenAtJournalId: null,
     brokenAtJournalNumber: null,
+    v1Count,
+    v2Count,
+    ...buildChainAssuranceNote(true, v1Count, v2Count, null, null),
   };
 }

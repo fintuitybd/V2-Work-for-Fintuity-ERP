@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -14,6 +14,7 @@ import {
   FilePlus2,
   FileText,
   Landmark,
+  Loader2,
   Package,
   Plus,
   Receipt,
@@ -26,6 +27,7 @@ import {
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { formatCount, formatDate } from '../../core/money';
+import { formatDateTime } from '../ledger/ledgerUi';
 import { setupApi, type BankAccount, type FiscalPeriod, type FiscalYear } from '../../setup/api';
 import { salesApi, type SalesDocumentSummary } from '../../sales/api';
 import { purchaseApi, type PurchaseDocumentSummary } from '../../purchases/api';
@@ -37,17 +39,26 @@ import {
 } from '../../reports/api';
 import { closeApi, type CloseRun } from '../../close/api';
 import { bankingApi } from '../../banking/api';
-import { ledgerApi } from '../../ledger/api';
+import { ledgerApi, type TrialBalance } from '../../ledger/api';
 import { treasuryApi, type TreasuryLiability } from '../../treasury/api';
 import { PageHeader } from '../../shell/PageHeader';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import {
+  canShowAllClear,
   computeCashPosition,
   computeOverdue,
+  deriveApprovalQueue,
+  deriveCloseReadinessSummary,
   fiscalYearStartFor,
+  getFailedSourceKeys,
   pickCurrentPeriod,
+  PRIORITY_QUEUE_SOURCES,
+  type ApprovalQueueSummary,
   type CashPosition,
+  type DashboardSourceMap,
   type OverdueSummary,
+  type QueueSourceKey,
+  type SourceStatusEntry,
 } from './dashboardData';
 import {
   BangladeshTaxRadarCard,
@@ -64,6 +75,8 @@ interface DashboardSnapshot {
   purchaseDrafts: number | null;
   salesRecent: SalesDocumentSummary[];
   purchaseRecent: PurchaseDocumentSummary[];
+  bankAccounts: BankAccount[];
+  trialBalance: TrialBalance | null;
   cash: CashPosition | null;
   bankAccountCount: number | null;
   receivables: OverdueSummary | null;
@@ -75,15 +88,15 @@ interface DashboardSnapshot {
   balanceSheet: BalanceSheetReport | null;
   pendingTreasury: TreasuryLiability[] | null;
   closeRun: CloseRun | null;
-  closeBlockers: number;
-  approvals: {
-    payments: number;
-    journals: number;
-    closeRuns: number;
-    total: number;
-  } | null;
+  closeSubmittedCount: number | null;
+  closeBlockers: number | null;
+  approvals: ApprovalQueueSummary | null;
+  paymentApprovalsPending: number | null;
+  submittedJournalsCount: number | null;
   unmatchedBankLines: number | null;
   suspenseItems: number | null;
+  sources: DashboardSourceMap;
+  lastLoadedAt: string | null;
   warnings: string[];
 }
 
@@ -134,33 +147,87 @@ export default function DashboardPage() {
 
   const [data, setData] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retryingMissing, setRetryingMissing] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [showCfoPreview, setShowCfoPreview] = useState(false);
+  const activeCompanyIdRef = useRef<string | null>(null);
+
+  const sourceLabel = useCallback(
+    (key: QueueSourceKey): string => {
+      const map: Record<QueueSourceKey, [string, string]> = {
+        periods: ['Periods', 'হিসাবকাল'],
+        fiscalYears: ['Fiscal years', 'অর্থবছর'],
+        salesDrafts: ['Sales drafts', 'বিক্রয় খসড়া'],
+        purchaseDrafts: ['Purchase drafts', 'ক্রয় খসড়া'],
+        salesRecent: ['Recent sales', 'সাম্প্রতিক বিক্রয়'],
+        purchaseRecent: ['Recent purchases', 'সাম্প্রতিক ক্রয়'],
+        receivables: ['Receivables', 'প্রাপ্য'],
+        payables: ['Payables', 'প্রদেয়'],
+        vat: ['VAT summary', 'ভ্যাট সারসংক্ষেপ'],
+        pnl: ['Profit and loss', 'লাভ-ক্ষতি'],
+        balanceSheet: ['Balance sheet', 'উদ্বৃত্তপত্র'],
+        pendingTreasury: ['Treasury', 'ট্রেজারি'],
+        closeRuns: ['Period close checklist', 'সমাপনী তালিকা'],
+        suspense: ['Suspense items', 'সাসপেন্স'],
+        bankAccounts: ['Bank accounts', 'ব্যাংক হিসাব'],
+        trialBalance: ['Trial balance', 'রেওয়ামিল'],
+        paymentApprovals: ['Payment approvals', 'পরিশোধ অনুমোদন'],
+        submittedJournals: ['Submitted journals', 'জমাকৃত জার্নাল'],
+        unmatchedBankLines: ['Unmatched bank lines', 'অমিল ব্যাংক লাইন'],
+      };
+      return L(map[key][0], map[key][1]);
+    },
+    [L],
+  );
 
   const load = useCallback(async () => {
+    activeCompanyIdRef.current = companyId || null;
     if (!companyId) {
       setData(null);
       setLoading(false);
       return;
     }
+    const targetCompanyId = companyId;
+    setData(null);
     setLoading(true);
     setFatalError(null);
+    const sources = {} as DashboardSourceMap;
     const warnings: string[] = [];
-    const optional = async <T,>(label: string, promise: Promise<T>): Promise<T | null> => {
+
+    const track = async <T,>(
+      key: QueueSourceKey,
+      applicable: boolean,
+      permitted: boolean,
+      fetcher: () => Promise<T>,
+    ): Promise<T | null> => {
+      if (!permitted) {
+        sources[key] = { state: 'inaccessible' };
+        return null;
+      }
+      if (!applicable) {
+        sources[key] = { state: 'not_applicable' };
+        return null;
+      }
       try {
-        return await promise;
+        const result = await fetcher();
+        sources[key] = { state: 'loaded', loadedAt: new Date().toISOString() };
+        return result;
       } catch (error) {
-        warnings.push(`${label}: ${errorText(error, L('could not be loaded', 'লোড করা যায়নি'))}`);
+        const msg = errorText(error, L('could not be loaded', 'লোড করা যায়নি'));
+        sources[key] = { state: 'failed', error: msg };
+        warnings.push(`${sourceLabel(key)}: ${msg}`);
         return null;
       }
     };
 
     try {
       const [periodsResponse, fiscalYearsResponse] = await Promise.all([
-        optional(L('periods', 'হিসাবকাল'), setupApi.periods(companyId)),
-        optional(L('fiscal years', 'অর্থবছর'), setupApi.fiscalYears(companyId)),
+        track('periods', true, true, () => setupApi.periods(targetCompanyId)),
+        track('fiscalYears', true, true, () => setupApi.fiscalYears(targetCompanyId)),
       ]);
+      if (activeCompanyIdRef.current !== targetCompanyId) return;
+
       const periods = periodsResponse?.periods ?? [];
       const fiscalYears = fiscalYearsResponse?.fiscalYears ?? [];
       const period = pickCurrentPeriod(periods, todayIso());
@@ -184,111 +251,98 @@ export default function DashboardPage() {
         paymentApprovalsResponse,
         submittedJournalsResponse,
       ] = await Promise.all([
-        canReadDocs
-          ? optional(L('sales drafts', 'বিক্রয় খসড়া'), salesApi.documents(companyId, { status: 'DRAFT', limit: 1 }))
-          : Promise.resolve(null),
-        canReadDocs
-          ? optional(L('purchase drafts', 'ক্রয় খসড়া'), purchaseApi.documents(companyId, { status: 'DRAFT', limit: 1 }))
-          : Promise.resolve(null),
-        canReadDocs
-          ? optional(L('recent sales', 'সাম্প্রতিক বিক্রয়'), salesApi.documents(companyId, { limit: 8 }))
-          : Promise.resolve(null),
-        canReadDocs
-          ? optional(L('recent purchases', 'সাম্প্রতিক ক্রয়'), purchaseApi.documents(companyId, { limit: 8 }))
-          : Promise.resolve(null),
-        canViewReports
-          ? optional(L('receivables', 'প্রাপ্য'), salesApi.ageing(companyId, todayIso()))
-          : Promise.resolve(null),
-        canViewReports
-          ? optional(L('payables', 'প্রদেয়'), purchaseApi.apAgeing(companyId, todayIso()))
-          : Promise.resolve(null),
-        canViewReports && period
-          ? optional(L('VAT summary', 'ভ্যাট সারসংক্ষেপ'), reportsApi.run<VatReturnDraft>(companyId, 'VAT_RETURN_DRAFT', { periodId: period.id }))
-          : Promise.resolve(null),
-        canViewReports && period
-          ? optional(
-              L('profit and loss', 'লাভ-ক্ষতি'),
-              reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', {
-                from: period.startDate,
-                to: period.endDate,
-              }),
-            )
-          : Promise.resolve(null),
-        canViewReports && period
-          ? optional(
-              L('balance sheet', 'উদ্বৃত্তপত্র'),
-              reportsApi.run<BalanceSheetReport>(companyId, 'BALANCE_SHEET', { asOf: period.endDate }),
-            )
-          : Promise.resolve(null),
-        canViewReports
-          ? optional(L('treasury', 'ট্রেজারি'), treasuryApi.liabilities(companyId, { status: 'PENDING', limit: 25 }))
-          : Promise.resolve(null),
-        canViewReports && period
-          ? optional(L('close checklist', 'সমাপনী তালিকা'), closeApi.list(companyId, period.id))
-          : Promise.resolve(null),
-        canViewReports
-          ? optional(L('suspense items', 'সাসপেন্স'), closeApi.suspense(companyId))
-          : Promise.resolve(null),
-        canViewReports
-          ? optional(L('bank accounts', 'ব্যাংক হিসাব'), setupApi.bankAccounts(companyId))
-          : Promise.resolve(null),
-        canViewReports && fiscalYearStart
-          ? optional(L('trial balance', 'রেওয়ামিল'), ledgerApi.trialBalance(companyId, { from: fiscalYearStart, to: todayIso() }))
-          : Promise.resolve(null),
-        canApprove
-          ? optional(
-              L('payment approvals', 'পরিশোধ অনুমোদন'),
-              purchaseApi.paymentApprovals(companyId, { status: 'PENDING', limit: 1 }),
-            )
-          : Promise.resolve(null),
-        canViewReports
-          ? optional(
-              L('submitted journals', 'জমাকৃত জার্নাল'),
-              ledgerApi.journals(companyId, { status: 'SUBMITTED', limit: 1 }),
-            )
-          : Promise.resolve(null),
+        track('salesDrafts', true, canReadDocs, () => salesApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })),
+        track('purchaseDrafts', true, canReadDocs, () => purchaseApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })),
+        track('salesRecent', true, canReadDocs, () => salesApi.documents(targetCompanyId, { limit: 8 })),
+        track('purchaseRecent', true, canReadDocs, () => purchaseApi.documents(targetCompanyId, { limit: 8 })),
+        track('receivables', true, canViewReports, () => salesApi.ageing(targetCompanyId, todayIso())),
+        track('payables', true, canViewReports, () => purchaseApi.apAgeing(targetCompanyId, todayIso())),
+        track('vat', Boolean(period), canViewReports, () =>
+          reportsApi.run<VatReturnDraft>(targetCompanyId, 'VAT_RETURN_DRAFT', { periodId: period!.id }),
+        ),
+        track('pnl', Boolean(period), canViewReports, () =>
+          reportsApi.run<ProfitAndLossReport>(targetCompanyId, 'PROFIT_AND_LOSS', {
+            from: period!.startDate,
+            to: period!.endDate,
+          }),
+        ),
+        track('balanceSheet', Boolean(period), canViewReports, () =>
+          reportsApi.run<BalanceSheetReport>(targetCompanyId, 'BALANCE_SHEET', { asOf: period!.endDate }),
+        ),
+        track('pendingTreasury', true, canViewReports, () => treasuryApi.liabilities(targetCompanyId, { status: 'PENDING', limit: 25 })),
+        track('closeRuns', Boolean(period), canViewReports, () => closeApi.list(targetCompanyId, period!.id)),
+        track('suspense', true, canViewReports, () => closeApi.suspense(targetCompanyId)),
+        track('bankAccounts', true, canViewReports, () => setupApi.bankAccounts(targetCompanyId)),
+        track('trialBalance', Boolean(fiscalYearStart), canViewReports, () =>
+          ledgerApi.trialBalance(targetCompanyId, { from: fiscalYearStart!, to: todayIso() }),
+        ),
+        track('paymentApprovals', true, canApprove, () => purchaseApi.paymentApprovals(targetCompanyId, { status: 'PENDING', limit: 1 })),
+        track('submittedJournals', true, canViewReports, () => ledgerApi.journals(targetCompanyId, { status: 'SUBMITTED', limit: 1 })),
       ]);
+      if (activeCompanyIdRef.current !== targetCompanyId) return;
 
       const bankAccounts: BankAccount[] = bankResponse?.bankAccounts ?? [];
       let unmatchedBankLines: number | null = null;
-      if (canViewReports && bankAccounts.length > 0) {
+      if (!canViewReports) {
+        sources.unmatchedBankLines = { state: 'inaccessible' };
+      } else if (sources.bankAccounts.state === 'failed') {
+        sources.unmatchedBankLines = {
+          state: 'failed',
+          error: sources.bankAccounts.error,
+        };
+      } else if (bankAccounts.length === 0) {
+        sources.unmatchedBankLines = { state: 'not_applicable' };
+      } else {
         const active = bankAccounts.filter((account) => account.status === 'ACTIVE');
-        const lineResults = await Promise.all(
-          active.map((account) =>
-            optional(
-              `${L('bank lines', 'ব্যাংক লাইন')} · ${account.name}`,
-              bankingApi.lines(companyId, account.id, { status: 'UNMATCHED', limit: 1 }),
-            ),
-          ),
-        );
-        if (lineResults.every((result) => result !== null)) {
-          unmatchedBankLines = lineResults.reduce((total, result) => total + (result?.total ?? 0), 0);
+        if (active.length === 0) {
+          sources.unmatchedBankLines = { state: 'loaded', loadedAt: new Date().toISOString() };
+          unmatchedBankLines = 0;
+        } else {
+          try {
+            const lineResults = await Promise.all(
+              active.map((account) => bankingApi.lines(targetCompanyId, account.id, { status: 'UNMATCHED', limit: 1 })),
+            );
+            if (activeCompanyIdRef.current !== targetCompanyId) return;
+            unmatchedBankLines = lineResults.reduce((total, result) => total + (result?.total ?? 0), 0);
+            sources.unmatchedBankLines = { state: 'loaded', loadedAt: new Date().toISOString() };
+          } catch (error) {
+            if (activeCompanyIdRef.current !== targetCompanyId) return;
+            const msg = errorText(error, L('could not be loaded', 'লোড করা যায়নি'));
+            sources.unmatchedBankLines = { state: 'failed', error: msg };
+            warnings.push(`${sourceLabel('unmatchedBankLines')}: ${msg}`);
+          }
         }
       }
 
       const closeRuns = closeResponse?.closeRuns ?? [];
       const closeRun = [...closeRuns].sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] ?? null;
-      const closeBlockers = closeRun
-        ? closeRun.checks.filter((check) => check.applicable && check.blocking && !check.passed).length
-        : 0;
-      const closeSubmitted = closeRuns.filter((run) => run.status === 'SUBMITTED').length;
-      const paymentsPending = paymentApprovalsResponse?.total ?? 0;
-      const journalsSubmitted = submittedJournalsResponse?.total ?? 0;
-      const approvals =
-        canApprove || canViewReports
-          ? {
-              payments: canApprove ? paymentsPending : 0,
-              journals: journalsSubmitted,
-              closeRuns: closeSubmitted,
-              total: (canApprove ? paymentsPending : 0) + journalsSubmitted + closeSubmitted,
-            }
+      const closeBlockers =
+        sources.closeRuns.state === 'loaded'
+          ? closeRun
+            ? closeRun.checks.filter((check) => check.applicable && check.blocking && !check.passed).length
+            : 0
           : null;
+      const closeSubmittedCount =
+        sources.closeRuns.state === 'loaded'
+          ? closeRuns.filter((run) => run.status === 'SUBMITTED').length
+          : null;
+      const paymentApprovalsPending =
+        sources.paymentApprovals.state === 'loaded' ? (paymentApprovalsResponse?.total ?? 0) : null;
+      const submittedJournalsCount =
+        sources.submittedJournals.state === 'loaded' ? (submittedJournalsResponse?.total ?? 0) : null;
 
+      const approvals = deriveApprovalQueue({
+        canApprove,
+        canViewReports,
+        paymentApprovals: { state: sources.paymentApprovals.state, count: paymentApprovalsPending },
+        submittedJournals: { state: sources.submittedJournals.state, count: submittedJournalsCount },
+        closeRuns: { state: sources.closeRuns.state, count: closeSubmittedCount },
+      });
+
+      const trialBalance = trialResponse?.trialBalance ?? null;
       const cash =
-        bankResponse && bankAccounts.length > 0
-          ? trialResponse
-            ? computeCashPosition(bankAccounts, trialResponse.trialBalance)
-            : null
+        bankResponse && bankAccounts.length > 0 && trialBalance
+          ? computeCashPosition(bankAccounts, trialBalance)
           : null;
 
       const vatTotals = vatResponse?.report.totals;
@@ -300,6 +354,8 @@ export default function DashboardPage() {
         purchaseDrafts: purchasesResponse?.total ?? null,
         salesRecent: recentSalesResponse?.entries ?? [],
         purchaseRecent: recentPurchasesResponse?.entries ?? [],
+        bankAccounts,
+        trialBalance,
         cash,
         bankAccountCount: bankResponse ? bankAccounts.length : null,
         receivables: arResponse ? computeOverdue(arResponse.ageing.rows) : null,
@@ -321,19 +377,340 @@ export default function DashboardPage() {
         balanceSheet: bsResponse?.report ?? null,
         pendingTreasury: pendingTreasuryResponse ? pendingTreasuryResponse.entries : null,
         closeRun,
+        closeSubmittedCount,
         closeBlockers,
         approvals,
+        paymentApprovalsPending,
+        submittedJournalsCount,
         unmatchedBankLines,
         suspenseItems: suspenseResponse ? suspenseResponse.suspense.items.length : null,
+        sources,
+        lastLoadedAt: new Date().toISOString(),
         warnings,
       });
     } catch (error) {
+      if (activeCompanyIdRef.current !== targetCompanyId) return;
       setFatalError(errorText(error, L('Could not load your overview right now.', 'এই মুহূর্তে সারসংক্ষেপ লোড করা যায়নি।')));
       setData(null);
     } finally {
-      setLoading(false);
+      if (activeCompanyIdRef.current === targetCompanyId) {
+        setLoading(false);
+      }
     }
-  }, [L, canApprove, canReadDocs, canViewReports, companyId]);
+  }, [L, canApprove, canReadDocs, canViewReports, companyId, sourceLabel]);
+
+  const retryMissingSections = useCallback(async (): Promise<void> => {
+    if (!companyId || !data || retryingMissing) return;
+    const failedKeys = getFailedSourceKeys(data.sources);
+    if (failedKeys.length === 0) return;
+
+    const targetCompanyId = companyId;
+    setRetryingMissing(true);
+    try {
+      const nextSources: DashboardSourceMap = { ...data.sources };
+      let nextPeriod = data.period;
+      let nextFiscalYears = data.fiscalYears;
+      let nextSalesDrafts = data.salesDrafts;
+      let nextPurchaseDrafts = data.purchaseDrafts;
+      let nextSalesRecent = data.salesRecent;
+      let nextPurchaseRecent = data.purchaseRecent;
+      let nextBankAccounts = data.bankAccounts;
+      let nextBankAccountCount = data.bankAccountCount;
+      let nextTrialBalance = data.trialBalance;
+      let nextReceivables = data.receivables;
+      let nextPayables = data.payables;
+      let nextArProofAgrees = data.arProofAgrees;
+      let nextApProofAgrees = data.apProofAgrees;
+      let nextVat = data.vat;
+      let nextPnl = data.pnl;
+      let nextBalanceSheet = data.balanceSheet;
+      let nextPendingTreasury = data.pendingTreasury;
+      let nextCloseRun = data.closeRun;
+      let nextCloseSubmittedCount = data.closeSubmittedCount;
+      let nextCloseBlockers = data.closeBlockers;
+      let nextPaymentApprovalsPending = data.paymentApprovalsPending;
+      let nextSubmittedJournalsCount = data.submittedJournalsCount;
+      let nextUnmatchedBankLines = data.unmatchedBankLines;
+      let nextSuspenseItems = data.suspenseItems;
+
+      const failedSet = new Set<QueueSourceKey>(failedKeys);
+
+      const retrySource = async <T,>(
+        key: QueueSourceKey,
+        fetcher: () => Promise<T>,
+      ): Promise<T | null> => {
+        try {
+          const result = await fetcher();
+          nextSources[key] = { state: 'loaded', loadedAt: new Date().toISOString() };
+          return result;
+        } catch (error) {
+          nextSources[key] = {
+            state: 'failed',
+            error: errorText(error, L('could not be loaded', 'লোড করা যায়নি')),
+          };
+          return null;
+        }
+      };
+
+      if (failedSet.has('periods')) {
+        const res = await retrySource('periods', () => setupApi.periods(targetCompanyId));
+        if (res) nextPeriod = pickCurrentPeriod(res.periods, todayIso());
+      }
+      if (failedSet.has('fiscalYears')) {
+        const res = await retrySource('fiscalYears', () => setupApi.fiscalYears(targetCompanyId));
+        if (res) nextFiscalYears = res.fiscalYears;
+      }
+      if (activeCompanyIdRef.current !== targetCompanyId) return;
+
+      const fyStart = fiscalYearStartFor(nextFiscalYears, nextPeriod, todayIso());
+
+      const tasks: Array<Promise<void>> = [];
+      if (failedSet.has('salesDrafts') && canReadDocs) {
+        tasks.push(
+          retrySource('salesDrafts', () => salesApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })).then(
+            (res) => {
+              if (res) nextSalesDrafts = res.total;
+            },
+          ),
+        );
+      }
+      if (failedSet.has('purchaseDrafts') && canReadDocs) {
+        tasks.push(
+          retrySource('purchaseDrafts', () => purchaseApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })).then(
+            (res) => {
+              if (res) nextPurchaseDrafts = res.total;
+            },
+          ),
+        );
+      }
+      if (failedSet.has('salesRecent') && canReadDocs) {
+        tasks.push(
+          retrySource('salesRecent', () => salesApi.documents(targetCompanyId, { limit: 8 })).then((res) => {
+            if (res) nextSalesRecent = res.entries;
+          }),
+        );
+      }
+      if (failedSet.has('purchaseRecent') && canReadDocs) {
+        tasks.push(
+          retrySource('purchaseRecent', () => purchaseApi.documents(targetCompanyId, { limit: 8 })).then((res) => {
+            if (res) nextPurchaseRecent = res.entries;
+          }),
+        );
+      }
+      if (failedSet.has('receivables') && canViewReports) {
+        tasks.push(
+          retrySource('receivables', () => salesApi.ageing(targetCompanyId, todayIso())).then((res) => {
+            if (res) {
+              nextReceivables = computeOverdue(res.ageing.rows);
+              nextArProofAgrees = res.ageing.proof.agrees;
+            }
+          }),
+        );
+      }
+      if (failedSet.has('payables') && canViewReports) {
+        tasks.push(
+          retrySource('payables', () => purchaseApi.apAgeing(targetCompanyId, todayIso())).then((res) => {
+            if (res) {
+              nextPayables = computeOverdue(res.ageing.rows);
+              nextApProofAgrees = res.ageing.proof.agrees;
+            }
+          }),
+        );
+      }
+      if ((failedSet.has('vat') || (nextPeriod && nextSources.vat.state === 'not_applicable')) && nextPeriod && canViewReports) {
+        tasks.push(
+          retrySource('vat', () =>
+            reportsApi.run<VatReturnDraft>(targetCompanyId, 'VAT_RETURN_DRAFT', { periodId: nextPeriod!.id }),
+          ).then((res) => {
+            if (res) {
+              const totals = res.report.totals;
+              nextVat = {
+                outputVatPoisha: BigInt(totals.outputVatPoisha ?? '0'),
+                inputVatClaimablePoisha: BigInt(totals.inputVatClaimablePoisha ?? '0'),
+                netPayablePoisha: BigInt(totals.netPayablePoisha ?? '0'),
+                excessInputPoisha: BigInt(totals.excessInputCarriedForwardPoisha ?? '0'),
+                exceptions: res.report.exceptions.length,
+                zeroVariance: res.report.zeroVariance,
+                reviewStatus: res.report.reviewStatus,
+              };
+            }
+          }),
+        );
+      }
+      if ((failedSet.has('pnl') || (nextPeriod && nextSources.pnl.state === 'not_applicable')) && nextPeriod && canViewReports) {
+        tasks.push(
+          retrySource('pnl', () =>
+            reportsApi.run<ProfitAndLossReport>(targetCompanyId, 'PROFIT_AND_LOSS', {
+              from: nextPeriod!.startDate,
+              to: nextPeriod!.endDate,
+            }),
+          ).then((res) => {
+            if (res) nextPnl = res.report;
+          }),
+        );
+      }
+      if ((failedSet.has('balanceSheet') || (nextPeriod && nextSources.balanceSheet.state === 'not_applicable')) && nextPeriod && canViewReports) {
+        tasks.push(
+          retrySource('balanceSheet', () =>
+            reportsApi.run<BalanceSheetReport>(targetCompanyId, 'BALANCE_SHEET', { asOf: nextPeriod!.endDate }),
+          ).then((res) => {
+            if (res) nextBalanceSheet = res.report;
+          }),
+        );
+      }
+      if (failedSet.has('pendingTreasury') && canViewReports) {
+        tasks.push(
+          retrySource('pendingTreasury', () => treasuryApi.liabilities(targetCompanyId, { status: 'PENDING', limit: 25 })).then(
+            (res) => {
+              if (res) nextPendingTreasury = res.entries;
+            },
+          ),
+        );
+      }
+      if ((failedSet.has('closeRuns') || (nextPeriod && nextSources.closeRuns.state === 'not_applicable')) && nextPeriod && canViewReports) {
+        tasks.push(
+          retrySource('closeRuns', () => closeApi.list(targetCompanyId, nextPeriod!.id)).then((res) => {
+            if (res) {
+              const runs = res.closeRuns;
+              nextCloseRun = [...runs].sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] ?? null;
+              nextCloseBlockers = nextCloseRun
+                ? nextCloseRun.checks.filter((check) => check.applicable && check.blocking && !check.passed).length
+                : 0;
+              nextCloseSubmittedCount = runs.filter((run) => run.status === 'SUBMITTED').length;
+            }
+          }),
+        );
+      }
+      if (failedSet.has('suspense') && canViewReports) {
+        tasks.push(
+          retrySource('suspense', () => closeApi.suspense(targetCompanyId)).then((res) => {
+            if (res) nextSuspenseItems = res.suspense.items.length;
+          }),
+        );
+      }
+      if (failedSet.has('bankAccounts') && canViewReports) {
+        tasks.push(
+          retrySource('bankAccounts', () => setupApi.bankAccounts(targetCompanyId)).then((res) => {
+            if (res) {
+              nextBankAccounts = res.bankAccounts;
+              nextBankAccountCount = res.bankAccounts.length;
+            }
+          }),
+        );
+      }
+      if ((failedSet.has('trialBalance') || (fyStart && nextSources.trialBalance.state === 'not_applicable')) && fyStart && canViewReports) {
+        tasks.push(
+          retrySource('trialBalance', () =>
+            ledgerApi.trialBalance(targetCompanyId, { from: fyStart, to: todayIso() }),
+          ).then((res) => {
+            if (res) nextTrialBalance = res.trialBalance;
+          }),
+        );
+      }
+      if (failedSet.has('paymentApprovals') && canApprove) {
+        tasks.push(
+          retrySource('paymentApprovals', () => purchaseApi.paymentApprovals(targetCompanyId, { status: 'PENDING', limit: 1 })).then(
+            (res) => {
+              if (res) nextPaymentApprovalsPending = res.total;
+            },
+          ),
+        );
+      }
+      if (failedSet.has('submittedJournals') && canViewReports) {
+        tasks.push(
+          retrySource('submittedJournals', () => ledgerApi.journals(targetCompanyId, { status: 'SUBMITTED', limit: 1 })).then(
+            (res) => {
+              if (res) nextSubmittedJournalsCount = res.total;
+            },
+          ),
+        );
+      }
+
+      await Promise.all(tasks);
+      if (activeCompanyIdRef.current !== targetCompanyId) return;
+
+      if ((failedSet.has('unmatchedBankLines') || failedSet.has('bankAccounts')) && canViewReports && nextSources.bankAccounts.state === 'loaded') {
+        if (nextBankAccounts.length === 0) {
+          nextSources.unmatchedBankLines = { state: 'not_applicable' };
+          nextUnmatchedBankLines = null;
+        } else {
+          const active = nextBankAccounts.filter((account) => account.status === 'ACTIVE');
+          if (active.length === 0) {
+            nextSources.unmatchedBankLines = { state: 'loaded', loadedAt: new Date().toISOString() };
+            nextUnmatchedBankLines = 0;
+          } else {
+            try {
+              const lineResults = await Promise.all(
+                active.map((account) => bankingApi.lines(targetCompanyId, account.id, { status: 'UNMATCHED', limit: 1 })),
+              );
+              if (activeCompanyIdRef.current !== targetCompanyId) return;
+              nextUnmatchedBankLines = lineResults.reduce((total, result) => total + (result?.total ?? 0), 0);
+              nextSources.unmatchedBankLines = { state: 'loaded', loadedAt: new Date().toISOString() };
+            } catch (error) {
+              if (activeCompanyIdRef.current !== targetCompanyId) return;
+              nextSources.unmatchedBankLines = {
+                state: 'failed',
+                error: errorText(error, L('could not be loaded', 'লোড করা যায়নি')),
+              };
+            }
+          }
+        }
+      }
+
+      const nextApprovals = deriveApprovalQueue({
+        canApprove,
+        canViewReports,
+        paymentApprovals: { state: nextSources.paymentApprovals.state, count: nextPaymentApprovalsPending },
+        submittedJournals: { state: nextSources.submittedJournals.state, count: nextSubmittedJournalsCount },
+        closeRuns: { state: nextSources.closeRuns.state, count: nextCloseSubmittedCount },
+      });
+
+      const nextCash =
+        nextSources.bankAccounts.state === 'loaded' && nextBankAccounts.length > 0 && nextTrialBalance
+          ? computeCashPosition(nextBankAccounts, nextTrialBalance)
+          : null;
+
+      const nextWarnings = (Object.entries(nextSources) as Array<[QueueSourceKey, SourceStatusEntry]>)
+        .filter(([, entry]) => entry.state === 'failed')
+        .map(([key, entry]) => `${sourceLabel(key)}: ${entry.error ?? L('could not be loaded', 'লোড করা যায়নি')}`);
+
+      setData({
+        period: nextPeriod,
+        fiscalYears: nextFiscalYears,
+        salesDrafts: nextSalesDrafts,
+        purchaseDrafts: nextPurchaseDrafts,
+        salesRecent: nextSalesRecent,
+        purchaseRecent: nextPurchaseRecent,
+        bankAccounts: nextBankAccounts,
+        trialBalance: nextTrialBalance,
+        cash: nextCash,
+        bankAccountCount: nextBankAccountCount,
+        receivables: nextReceivables,
+        payables: nextPayables,
+        arProofAgrees: nextArProofAgrees,
+        apProofAgrees: nextApProofAgrees,
+        vat: nextVat,
+        pnl: nextPnl,
+        balanceSheet: nextBalanceSheet,
+        pendingTreasury: nextPendingTreasury,
+        closeRun: nextCloseRun,
+        closeSubmittedCount: nextCloseSubmittedCount,
+        closeBlockers: nextCloseBlockers,
+        approvals: nextApprovals,
+        paymentApprovalsPending: nextPaymentApprovalsPending,
+        submittedJournalsCount: nextSubmittedJournalsCount,
+        unmatchedBankLines: nextUnmatchedBankLines,
+        suspenseItems: nextSuspenseItems,
+        sources: nextSources,
+        lastLoadedAt: new Date().toISOString(),
+        warnings: nextWarnings,
+      });
+    } finally {
+      if (activeCompanyIdRef.current === targetCompanyId) {
+        setRetryingMissing(false);
+      }
+    }
+  }, [L, canApprove, canReadDocs, canViewReports, companyId, data, retryingMissing, sourceLabel]);
 
   useEffect(() => {
     void load();
@@ -368,20 +745,32 @@ export default function DashboardPage() {
         count: data.purchaseDrafts,
       });
     }
-    if (data.approvals && data.approvals.total > 0) {
+    if (data.approvals && data.approvals.knownTotal > 0) {
+      const parts: string[] = [];
+      if (data.approvals.payments !== null) {
+        parts.push(L(`${formatCount(data.approvals.payments, numeralScript)} payment(s)`, `${formatCount(data.approvals.payments, numeralScript)}টি পরিশোধ`));
+      }
+      if (data.approvals.journals !== null) {
+        parts.push(L(`${formatCount(data.approvals.journals, numeralScript)} journal(s)`, `${formatCount(data.approvals.journals, numeralScript)}টি জার্নাল`));
+      }
+      if (data.approvals.closeRuns !== null) {
+        parts.push(L(`${formatCount(data.approvals.closeRuns, numeralScript)} close check(s)`, `${formatCount(data.approvals.closeRuns, numeralScript)}টি সমাপনী যাচাই`));
+      }
       items.push({
         key: 'approvals',
         title: canApprove ? L('Waiting for your sign-off', 'আপনার অনুমোদনের অপেক্ষায়') : L('Pending team approval', 'অনুমোদনের অপেক্ষায়'),
-        detail: L(
-          `${formatCount(data.approvals.payments, numeralScript)} payment(s), ${formatCount(data.approvals.journals, numeralScript)} journal(s), ${formatCount(data.approvals.closeRuns, numeralScript)} close check(s).`,
-          `${formatCount(data.approvals.payments, numeralScript)}টি পরিশোধ, ${formatCount(data.approvals.journals, numeralScript)}টি জার্নাল, ${formatCount(data.approvals.closeRuns, numeralScript)}টি সমাপনী যাচাই।`,
-        ),
-        href: data.approvals.payments > 0 ? '/app/purchases?tab=PAYMENTS' : data.approvals.closeRuns > 0 ? '/app/close' : '/app/ledger',
+        detail: parts.join(', '),
+        href:
+          (data.approvals.payments ?? 0) > 0
+            ? '/app/purchases?tab=PAYMENTS'
+            : (data.approvals.closeRuns ?? 0) > 0
+              ? '/app/close'
+              : '/app/ledger',
         tone: 'warning',
-        count: data.approvals.total,
+        count: data.approvals.exactTotal ?? undefined,
       });
     }
-    if (data.closeBlockers > 0) {
+    if (data.closeBlockers !== null && data.closeBlockers > 0) {
       items.push({
         key: 'close-blockers',
         title: L('Items to clear before month-end close', 'মাস সমাপনীর আগে সমাধানযোগ্য বিষয়'),
@@ -467,6 +856,25 @@ export default function DashboardPage() {
     }
   }, [locale]);
 
+  const closeSummary = useMemo(
+    () =>
+      data
+        ? deriveCloseReadinessSummary(data.sources.closeRuns.state, data.closeRun)
+        : deriveCloseReadinessSummary('not_applicable', null),
+    [data],
+  );
+  const failedPriorityKeys = useMemo(
+    () =>
+      data
+        ? PRIORITY_QUEUE_SOURCES.filter((key) => data.sources[key]?.state === 'failed')
+        : [],
+    [data],
+  );
+  const allClearAllowed = useMemo(
+    () => (data ? canShowAllClear(data.sources, attentionItems.length) : false),
+    [attentionItems.length, data],
+  );
+
   if (!company) {
     return (
       <>
@@ -550,15 +958,21 @@ export default function DashboardPage() {
 
   const showCfoCard = showCfoPreview;
 
-  const applicableChecks = data?.closeRun?.checks.filter((check) => check.applicable) ?? [];
-  const passedChecks = applicableChecks.filter((check) => check.passed).length;
-  const closePct =
-    applicableChecks.length > 0 ? Math.round((passedChecks / applicableChecks.length) * 100) : null;
+  const applicableChecks = closeSummary.applicableChecks;
+  const passedChecks = closeSummary.passedChecks;
+  const closePct = closeSummary.percent;
+
+  const hasApprovalQueueGap = Boolean(data?.approvals?.hasUnavailableSource);
+  const hasNonApprovalQueueGap = failedPriorityKeys.some(
+    (key) => key !== 'paymentApprovals' && key !== 'submittedJournals' && key !== 'closeRuns',
+  );
 
   const priorityCountFormatted =
-    locale === 'bn-BD' || numeralScript === 'bn'
-      ? formatCount(attentionItems.length, numeralScript)
-      : String(attentionItems.length).padStart(2, '0');
+    failedPriorityKeys.length > 0
+      ? '—'
+      : locale === 'bn-BD' || numeralScript === 'bn'
+        ? formatCount(attentionItems.length, numeralScript)
+        : String(attentionItems.length).padStart(2, '0');
 
   const maxCashAbs =
     data?.cash && data.cash.entries.length > 0
@@ -650,18 +1064,35 @@ export default function DashboardPage() {
 
       {data && data.warnings.length > 0 ? (
         <div role="status" className="mb-4 rounded-xl border border-ql-warning/35 bg-ql-warning-soft px-4 py-3 text-[13px] text-ql-ink">
-          <p className="flex items-center gap-2 font-semibold text-ql-warning">
-            <AlertTriangle size={16} aria-hidden /> {L('Some sections are still catching up', 'কিছু তথ্য লোড করা যায়নি')}
-          </p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12px] text-ql-ink-muted">
-            {data.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 font-semibold text-ql-warning">
+                <AlertTriangle size={16} aria-hidden /> {L('Some sections are unavailable right now', 'কিছু অংশের তথ্য এই মুহূর্তে উপলব্ধ নয়')}
+              </p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12px] text-ql-ink-muted">
+                {data.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => void retryMissingSections()}
+              disabled={retryingMissing}
+              className="ql-btn ql-btn-sm ql-btn-secondary shrink-0"
+            >
+              {retryingMissing ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw size={14} aria-hidden="true" />
+              )}
+              {L('Retry missing sections', 'অনুপলব্ধ অংশ পুনরায় চেষ্টা করুন')}
+            </button>
+          </div>
         </div>
       ) : null}
 
-      {!data?.period ? (
+      {data && data.sources.periods.state !== 'failed' && !data.period ? (
         <div role="status" className="mb-4 rounded-xl border border-ql-warning/35 bg-ql-warning-soft px-4 py-3 text-[13px]">
           <p className="flex items-center gap-2 font-semibold text-ql-warning">
             <CalendarDays size={16} aria-hidden /> {L('Set up your accounting period to begin', 'হিসাব শুরু করতে একটি হিসাবকাল সেট করুন')}
@@ -694,7 +1125,7 @@ export default function DashboardPage() {
               {data?.period ? data.period.label || data.period.code : L('Current period', 'চলতি হিসাবকাল')}
             </span>
           </div>
-          <div className="inline-flex items-center gap-2 text-[12px] font-medium text-ql-ink-muted">
+          <div className="inline-flex flex-wrap items-center gap-2 text-[12px] font-medium text-ql-ink-muted">
             <span className="ql-terra-live-dot" aria-hidden="true" />
             <span>{L('Values in BDT', 'মান টাকায় (BDT)')}</span>
             <span className="text-ql-border-strong" aria-hidden="true">/</span>
@@ -703,6 +1134,14 @@ export default function DashboardPage() {
                 ? `${formatDate(data.period.startDate, locale)} – ${formatDate(data.period.endDate, locale)}`
                 : todayFormatted}
             </span>
+            {data?.lastLoadedAt ? (
+              <>
+                <span className="text-ql-border-strong" aria-hidden="true">·</span>
+                <span className="ql-num">
+                  {L('Loaded', 'সর্বশেষ লোড')}: {formatDateTime(data.lastLoadedAt, locale)}
+                </span>
+              </>
+            ) : null}
           </div>
         </div>
 
@@ -713,18 +1152,30 @@ export default function DashboardPage() {
             statusLabel={
               data?.cash
                 ? L(`${formatCount(data.cash.entries.length, numeralScript)} active`, `${formatCount(data.cash.entries.length, numeralScript)}টি সক্রিয়`)
-                : undefined
+                : data?.sources.bankAccounts.state === 'failed' || data?.sources.trialBalance.state === 'failed'
+                  ? L('Unavailable', 'উপলব্ধ নয়')
+                  : undefined
             }
-            statusTone="accent"
+            statusTone={
+              data?.sources.bankAccounts.state === 'failed' || data?.sources.trialBalance.state === 'failed'
+                ? 'warning'
+                : 'accent'
+            }
             hint={
               data?.cash
                 ? L('Bank, cash & MFS wallets', 'ব্যাংক, নগদ ও এমএফএস হিসাব')
-                : canViewReports
-                  ? L('Add a bank, cash or MFS account to track cash.', 'নগদ অবস্থা দেখতে ব্যাংক বা এমএফএস হিসাব যোগ করুন।')
-                  : L('Restricted to reporting permissions.', 'রিপোর্ট দেখার অনুমতি প্রয়োজন।')
+                : data?.sources.bankAccounts.state === 'failed' || data?.sources.trialBalance.state === 'failed'
+                  ? L('Cash balance could not be loaded right now.', 'নগদ ব্যালেন্স এই মুহূর্তে লোড করা যায়নি।')
+                  : canViewReports
+                    ? L('Add a bank, cash or MFS account to track cash.', 'নগদ অবস্থা দেখতে ব্যাংক বা এমএফএস হিসাব যোগ করুন।')
+                    : L('Restricted to reporting permissions.', 'রিপোর্ট দেখার অনুমতি প্রয়োজন।')
             }
             href="/app/banking"
-            tone="neutral"
+            tone={
+              data?.sources.bankAccounts.state === 'failed' || data?.sources.trialBalance.state === 'failed'
+                ? 'warning'
+                : 'neutral'
+            }
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
 
@@ -736,18 +1187,30 @@ export default function DashboardPage() {
                 ? data.receivables.overdueCount > 0
                   ? L(`${formatCount(data.receivables.overdueCount, numeralScript)} overdue`, `${formatCount(data.receivables.overdueCount, numeralScript)}টি মেয়াদোত্তীর্ণ`)
                   : L('On schedule', 'সময়মতো')
-                : undefined
+                : data?.sources.receivables.state === 'failed'
+                  ? L('Unavailable', 'উপলব্ধ নয়')
+                  : undefined
             }
-            statusTone={data?.receivables && data.receivables.overdueCount > 0 ? 'warning' : 'accent'}
+            statusTone={
+              data?.sources.receivables.state === 'failed' || (data?.receivables && data.receivables.overdueCount > 0)
+                ? 'warning'
+                : 'accent'
+            }
             hint={
               data?.receivables
                 ? data.receivables.overduePoisha > 0n
                   ? L(`${money(data.receivables.overduePoisha)} overdue across open invoices`, `খোলা চালানে ${money(data.receivables.overduePoisha)} মেয়াদোত্তীর্ণ`)
                   : L(`${formatCount(data.receivables.openCount, numeralScript)} open customer invoice(s)`, `${formatCount(data.receivables.openCount, numeralScript)}টি খোলা গ্রাহক চালান`)
-                : L('Customer receivables appear once invoices are posted.', 'চালান পোস্ট হলে প্রাপ্য তথ্য দেখা যাবে।')
+                : data?.sources.receivables.state === 'failed'
+                  ? L('Receivables queue unavailable right now.', 'প্রাপ্য তালিকা এই মুহূর্তে উপলব্ধ নয়।')
+                  : L('Customer receivables appear once invoices are posted.', 'চালান পোস্ট হলে প্রাপ্য তথ্য দেখা যাবে।')
             }
             href="/app/sales?tab=AGEING"
-            tone={data?.receivables && data.receivables.overduePoisha > 0n ? 'warning' : 'neutral'}
+            tone={
+              data?.sources.receivables.state === 'failed' || (data?.receivables && data.receivables.overduePoisha > 0n)
+                ? 'warning'
+                : 'neutral'
+            }
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
 
@@ -759,18 +1222,30 @@ export default function DashboardPage() {
                 ? data.payables.overdueCount > 0
                   ? L(`${formatCount(data.payables.overdueCount, numeralScript)} overdue`, `${formatCount(data.payables.overdueCount, numeralScript)}টি মেয়াদোত্তীর্ণ`)
                   : L(`${formatCount(data.payables.openCount, numeralScript)} open`, `${formatCount(data.payables.openCount, numeralScript)}টি খোলা`)
-                : undefined
+                : data?.sources.payables.state === 'failed'
+                  ? L('Unavailable', 'উপলব্ধ নয়')
+                  : undefined
             }
-            statusTone={data?.payables && data.payables.overdueCount > 0 ? 'warning' : 'sand'}
+            statusTone={
+              data?.sources.payables.state === 'failed' || (data?.payables && data.payables.overdueCount > 0)
+                ? 'warning'
+                : 'sand'
+            }
             hint={
               data?.payables
                 ? data.payables.overduePoisha > 0n
                   ? L(`${money(data.payables.overduePoisha)} overdue across supplier bills`, `সরবরাহকারী বিলে ${money(data.payables.overduePoisha)} মেয়াদোত্তীর্ণ`)
                   : L('Supplier bills awaiting settlement', 'পরিশোধের অপেক্ষায় থাকা বিল')
-                : L('Supplier payables appear once bills are posted.', 'বিল পোস্ট হলে প্রদেয় তথ্য দেখা যাবে।')
+                : data?.sources.payables.state === 'failed'
+                  ? L('Payables queue unavailable right now.', 'প্রদেয় তালিকা এই মুহূর্তে উপলব্ধ নয়।')
+                  : L('Supplier payables appear once bills are posted.', 'বিল পোস্ট হলে প্রদেয় তথ্য দেখা যাবে।')
             }
             href="/app/purchases?tab=AGEING"
-            tone={data?.payables && data.payables.overduePoisha > 0n ? 'warning' : 'neutral'}
+            tone={
+              data?.sources.payables.state === 'failed' || (data?.payables && data.payables.overduePoisha > 0n)
+                ? 'warning'
+                : 'neutral'
+            }
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
 
@@ -782,19 +1257,31 @@ export default function DashboardPage() {
                 ? data.vat.zeroVariance && data.vat.exceptions === 0
                   ? L('Reconciled', 'সুষম')
                   : L('Needs review', 'যাচাই প্রয়োজন')
-                : undefined
+                : data?.sources.vat.state === 'failed'
+                  ? L('Unavailable', 'উপলব্ধ নয়')
+                  : undefined
             }
-            statusTone={data?.vat && (!data.vat.zeroVariance || data.vat.exceptions > 0) ? 'warning' : 'accent'}
+            statusTone={
+              data?.sources.vat.state === 'failed' || (data?.vat && (!data.vat.zeroVariance || data.vat.exceptions > 0))
+                ? 'warning'
+                : 'accent'
+            }
             hint={
               data?.vat
                 ? L(
                     `Output ${money(data.vat.outputVatPoisha)} · Input ${money(data.vat.inputVatClaimablePoisha)}`,
                     `আউটপুট ${money(data.vat.outputVatPoisha)} · ইনপুট ${money(data.vat.inputVatClaimablePoisha)}`,
                   )
-                : L('Select an active period with VAT activity.', 'ভ্যাট কার্যক্রমসহ একটি হিসাবকাল নির্বাচন করুন।')
+                : data?.sources.vat.state === 'failed'
+                  ? L('VAT summary unavailable right now.', 'ভ্যাট সারসংক্ষেপ এই মুহূর্তে উপলব্ধ নয়।')
+                  : L('Select an active period with VAT activity.', 'ভ্যাট কার্যক্রমসহ একটি হিসাবকাল নির্বাচন করুন।')
             }
             href="/app/reports?report=VAT_RETURN_DRAFT"
-            tone={data?.vat && !data.vat.zeroVariance ? 'warning' : 'neutral'}
+            tone={
+              data?.sources.vat.state === 'failed' || (data?.vat && !data.vat.zeroVariance)
+                ? 'warning'
+                : 'neutral'
+            }
             notAvailable={L('Not available', 'উপলব্ধ নয়')}
           />
         </div>
@@ -849,33 +1336,92 @@ export default function DashboardPage() {
             </div>
             <span
               className="ql-terra-count shrink-0"
-              aria-label={L(
-                `${formatCount(attentionItems.length, numeralScript)} priority item(s)`,
-                `${formatCount(attentionItems.length, numeralScript)}টি অগ্রাধিকারমূলক কাজ`,
-              )}
+              aria-label={
+                failedPriorityKeys.length > 0
+                  ? L(
+                      'Priority count unavailable because some queues failed to load',
+                      'কিছু তালিকা লোড না হওয়ায় অগ্রাধিকারমূলক কাজের সংখ্যা উপলব্ধ নয়',
+                    )
+                  : L(
+                      `${formatCount(attentionItems.length, numeralScript)} priority item(s)`,
+                      `${formatCount(attentionItems.length, numeralScript)}টি অগ্রাধিকারমূলক কাজ`,
+                    )
+              }
             >
               {priorityCountFormatted}
             </span>
           </div>
 
-          <div className="flex-1 px-3 sm:px-4">
-            {attentionItems.length === 0 ? (
-              <div className="flex items-start gap-3.5 px-2.5 py-5">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-ql-success-soft text-ql-success">
-                  <CheckCircle2 size={18} aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-[13.5px] font-bold text-ql-ink">
-                    {L('All caught up · nothing waiting on you', 'সব কিছু গুছানো আছে · কোনো কাজ বাকি নেই')}
-                  </p>
-                  <p className="mt-1 text-[12.5px] leading-5 text-ql-ink-muted">
-                    {L(
-                      'No unposted drafts, unmatched bank lines, or VAT exceptions need review right now.',
-                      'অপোস্টকৃত খসড়া, অমিল ব্যাংক লাইন বা ভ্যাট ত্রুটি এখন বাকি নেই।',
-                    )}
-                  </p>
+          <div className="flex-1 px-3 sm:px-4 space-y-2">
+            {hasApprovalQueueGap || hasNonApprovalQueueGap ? (
+              <div
+                role="alert"
+                className="mx-1 rounded-[10px] border border-ql-warning/40 bg-ql-warning-soft px-3.5 py-3 text-[12.5px] text-ql-ink"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-ql-warning" aria-hidden="true" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="font-semibold text-ql-ink">
+                      {hasApprovalQueueGap
+                        ? L('Approval queue unavailable', 'অনুমোদন তালিকা উপলব্ধ নয়')
+                        : L('Some follow-up queues are unavailable', 'কিছু কাজের তালিকা উপলব্ধ নয়')}
+                    </p>
+                    <p className="text-[12px] leading-relaxed text-ql-ink-muted">
+                      {L(
+                        `Unavailable: ${failedPriorityKeys.map((key) => sourceLabel(key)).join(', ')}.`,
+                        `উপলব্ধ নয়: ${failedPriorityKeys.map((key) => sourceLabel(key)).join(', ')}।`,
+                      )}
+                      {data?.approvals && data.approvals.knownTotal > 0
+                        ? ` ${L(
+                            `Known authorized approvals still shown: ${formatCount(data.approvals.knownTotal, numeralScript)}.`,
+                            `জানা অনুমোদনযোগ্য কাজ: ${formatCount(data.approvals.knownTotal, numeralScript)}টি।`,
+                          )}`
+                        : ''}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void retryMissingSections()}
+                      disabled={retryingMissing}
+                      className="ql-btn ql-btn-sm ql-btn-secondary mt-1"
+                    >
+                      {retryingMissing ? (
+                        <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RefreshCw size={13} aria-hidden="true" />
+                      )}
+                      {L('Retry missing sections', 'অনুপলব্ধ অংশ পুনরায় চেষ্টা করুন')}
+                    </button>
+                  </div>
                 </div>
               </div>
+            ) : null}
+
+            {attentionItems.length === 0 ? (
+              allClearAllowed ? (
+                <div className="flex items-start gap-3.5 px-2.5 py-5">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-ql-success-soft text-ql-success">
+                    <CheckCircle2 size={18} aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-[13.5px] font-bold text-ql-ink">
+                      {L('No outstanding tasks for this period', 'এই হিসাবকালে কোনো কাজ বাকি নেই')}
+                    </p>
+                    <p className="mt-1 text-[12.5px] leading-5 text-ql-ink-muted">
+                      {L(
+                        'All applicable drafts, queues, bank lines, and VAT checks loaded cleanly with nothing waiting.',
+                        'প্রযোজ্য সব খসড়া, তালিকা, ব্যাংক লাইন ও ভ্যাট যাচাই সঠিকভাবে লোড হয়েছে এবং কোনো কাজ বাকি নেই।',
+                      )}
+                    </p>
+                  </div>
+                </div>
+              ) : !hasApprovalQueueGap && !hasNonApprovalQueueGap ? (
+                <div className="px-2.5 py-4 text-[12.5px] text-ql-ink-muted">
+                  {L(
+                    'No queue items apply to your current role or workspace state.',
+                    'আপনার বর্তমান ভূমিকা বা ওয়ার্কস্পেসের জন্য কোনো তালিকা প্রযোজ্য নয়।',
+                  )}
+                </div>
+              ) : null
             ) : (
               <ul className="divide-y divide-ql-border/75">
                 {attentionItems.slice(0, 5).map((item) => (
@@ -921,68 +1467,116 @@ export default function DashboardPage() {
           </div>
 
           <div className="mt-auto px-5 pt-3 pb-5 sm:px-6 sm:pb-6">
-            <Link
-              to="/app/close"
-              aria-labelledby="close-status"
-              className="group block rounded-[10px] border border-ql-border bg-ql-surface-muted p-4 transition-colors hover:border-ql-accent/45 hover:bg-ql-accent-soft/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  id="close-status"
-                  className={`text-[12px] font-bold text-ql-ink-muted ${
-                    locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'
-                  }`}
-                >
-                  {L('Month-end close readiness', 'মাস সমাপনী প্রস্তুতি')}
-                </span>
-                <span className="ql-num text-[13px] font-bold text-ql-accent">
-                  {closePct !== null
-                    ? `${formatCount(closePct, numeralScript)}%`
-                    : data?.closeRun
-                      ? humanizeEnumLabel(data.closeRun.status, locale)
-                      : humanizeEnumLabel(data?.period?.status ?? 'OPEN', locale)}
-                </span>
-              </div>
-              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-ql-border">
-                <span
-                  className="block h-full rounded-full bg-ql-accent transition-[width] duration-500"
-                  style={{ width: `${closePct !== null ? Math.max(4, closePct) : 0}%` }}
-                />
-              </div>
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
-                <span className="truncate">
-                  {data?.closeRun
-                    ? L(
-                        `${formatCount(passedChecks, numeralScript)}/${formatCount(applicableChecks.length, numeralScript)} checks passed · ${
-                          data.closeBlockers > 0
-                            ? `${formatCount(data.closeBlockers, numeralScript)} blocker(s)`
-                            : 'Ready for review'
-                        }`,
-                        `${formatCount(passedChecks, numeralScript)}/${formatCount(applicableChecks.length, numeralScript)}টি যাচাই সম্পন্ন · ${
-                          data.closeBlockers > 0
-                            ? `${formatCount(data.closeBlockers, numeralScript)}টি বাধা`
-                            : 'পর্যালোচনার জন্য প্রস্তুত'
-                        }`,
-                      )
-                    : L(
-                        `${data?.period ? data.period.label || data.period.code : 'Current period'} · Start close checklist`,
-                        `${data?.period ? data.period.label || data.period.code : 'চলতি হিসাবকাল'} · সমাপনী যাচাই শুরু করুন`,
-                      )}
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-ql-brand group-hover:text-ql-accent">
-                  <span>
-                    {canSubmitClose || canApprove
-                      ? L('Open close', 'সমাপনী')
-                      : L('Checklist', 'তালিকা')}
+            {closeSummary.state === 'unavailable' ? (
+              <div
+                aria-labelledby="close-status"
+                className="rounded-[10px] border border-ql-warning/40 bg-ql-warning-soft p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    id="close-status"
+                    className={`text-[12px] font-bold text-ql-warning ${
+                      locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'
+                    }`}
+                  >
+                    {L('Month-end close readiness', 'মাস সমাপনী প্রস্তুতি')}
                   </span>
-                  <ArrowRight
-                    size={14}
-                    className="transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
-                </span>
+                  <span className="ql-num text-[13px] font-bold text-ql-warning">—</span>
+                </div>
+                <p className="text-[12.5px] font-semibold text-ql-ink">
+                  {L('Close readiness unavailable', 'সমাপনী প্রস্তুতি উপলব্ধ নয়')}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void retryMissingSections()}
+                    disabled={retryingMissing}
+                    className="ql-btn ql-btn-sm ql-btn-secondary"
+                  >
+                    {retryingMissing ? (
+                      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RefreshCw size={13} aria-hidden="true" />
+                    )}
+                    {L('Retry missing sections', 'আবার চেষ্টা করুন')}
+                  </button>
+                  <Link
+                    to="/app/close"
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-ql-brand hover:text-ql-accent"
+                  >
+                    <span>{L('Open close', 'সমাপনী')}</span>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </Link>
+                </div>
               </div>
-            </Link>
+            ) : (
+              <Link
+                to="/app/close"
+                aria-labelledby="close-status"
+                className="group block rounded-[10px] border border-ql-border bg-ql-surface-muted p-4 transition-colors hover:border-ql-accent/45 hover:bg-ql-accent-soft/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    id="close-status"
+                    className={`text-[12px] font-bold text-ql-ink-muted ${
+                      locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'
+                    }`}
+                  >
+                    {L('Month-end close readiness', 'মাস সমাপনী প্রস্তুতি')}
+                  </span>
+                  <span className="ql-num text-[13px] font-bold text-ql-accent">
+                    {closeSummary.state === 'inaccessible'
+                      ? L('Restricted', 'সীমিত')
+                      : closePct !== null
+                        ? `${formatCount(closePct, numeralScript)}%`
+                        : data?.closeRun
+                          ? humanizeEnumLabel(data.closeRun.status, locale)
+                          : humanizeEnumLabel(data?.period?.status ?? 'OPEN', locale)}
+                  </span>
+                </div>
+                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-ql-border">
+                  <span
+                    className="block h-full rounded-full bg-ql-accent transition-[width] duration-500"
+                    style={{ width: `${closePct !== null ? Math.max(4, closePct) : 0}%` }}
+                  />
+                </div>
+                <div className="mt-2.5 flex items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+                  <span className="truncate">
+                    {closeSummary.state === 'inaccessible'
+                      ? L('Close checks require reporting access.', 'সমাপনী যাচাই দেখতে রিপোর্ট অনুমতি প্রয়োজন।')
+                      : data?.closeRun
+                        ? L(
+                            `${formatCount(passedChecks, numeralScript)}/${formatCount(applicableChecks, numeralScript)} checks passed · ${
+                              (closeSummary.blockingCount ?? 0) > 0
+                                ? `${formatCount(closeSummary.blockingCount ?? 0, numeralScript)} blocker(s)`
+                                : 'Ready for review'
+                            }`,
+                            `${formatCount(passedChecks, numeralScript)}/${formatCount(applicableChecks, numeralScript)}টি যাচাই সম্পন্ন · ${
+                              (closeSummary.blockingCount ?? 0) > 0
+                                ? `${formatCount(closeSummary.blockingCount ?? 0, numeralScript)}টি বাধা`
+                                : 'পর্যালোচনার জন্য প্রস্তুত'
+                            }`,
+                          )
+                        : L(
+                            `${data?.period ? data.period.label || data.period.code : 'Current period'} · Start close checklist`,
+                            `${data?.period ? data.period.label || data.period.code : 'চলতি হিসাবকাল'} · সমাপনী যাচাই শুরু করুন`,
+                          )}
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-ql-brand group-hover:text-ql-accent">
+                    <span>
+                      {canSubmitClose || canApprove
+                        ? L('Open close', 'সমাপনী')
+                        : L('Checklist', 'তালিকা')}
+                    </span>
+                    <ArrowRight
+                      size={14}
+                      className="transition-transform group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  </span>
+                </div>
+              </Link>
+            )}
           </div>
         </section>
       </div>
@@ -1123,7 +1717,9 @@ export default function DashboardPage() {
                     `${formatCount(data.unmatchedBankLines, numeralScript)} unmatched statement line(s)`,
                     `${formatCount(data.unmatchedBankLines, numeralScript)}টি অমিল ব্যাংক লাইন`,
                   )
-                : L('Bank feeds ready', 'ব্যাংক ফিড প্রস্তুত')}
+                : data?.sources.bankAccounts.state === 'failed' || data?.sources.unmatchedBankLines.state === 'failed'
+                  ? L('Bank line status unavailable', 'ব্যাংক লাইনের অবস্থা উপলব্ধ নয়')
+                  : L('Bank feeds ready', 'ব্যাংক ফিড প্রস্তুত')}
             </span>
             <span className="inline-flex items-center gap-1 font-semibold text-ql-brand hover:text-ql-accent">
               {L('Reconcile', 'সমন্বয় করুন')} <ArrowRight size={13} aria-hidden="true" />

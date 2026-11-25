@@ -39,7 +39,7 @@ function renderShell(me: MeResponse): string {
 }
 
 describe('production shell', () => {
-  it('renders the server-backed shell with a skip link and no demo persona controls', () => {
+  it('renders the server-backed shell with a skip link, no demo persona controls, and no fake balance assurance', () => {
     const html = renderShell(ownerMe());
     expect(html).toContain('Skip to main content');
     expect(html).toContain('Sales &amp; receivables');
@@ -50,6 +50,9 @@ describe('production shell', () => {
     expect(html).toContain('Payroll');
     expect(html).not.toContain('Secretarial');
     expect(html).not.toContain('Practice cockpit');
+    expect(html).not.toContain('Books balanced in real time');
+    expect(html).not.toContain('Ready for review');
+    expect(html).not.toContain('তাৎক্ষণিক সুষম খতিয়ান');
   });
 
   it('hides configuration and team administration from an auditor', () => {

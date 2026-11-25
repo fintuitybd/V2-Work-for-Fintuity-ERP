@@ -11,6 +11,14 @@ export type PaymentChannel = 'BANK' | 'BKASH' | 'NAGAD' | 'CASH';
 
 export type PayrollRunStatus = 'DRAFT' | 'APPROVED' | 'POSTED' | 'DISBURSED';
 
+export type PayoutSnapshotStatus =
+  | 'UNFROZEN'
+  | 'FROZEN'
+  | 'HISTORIC_UNKNOWN'
+  | 'HISTORIC_ACKNOWLEDGED';
+
+export type PayrollLineSnapshotStatus = 'DRAFT_LIVE' | 'FROZEN_AT_APPROVAL' | 'HISTORIC_UNKNOWN';
+
 export interface PayrollEmployee {
   id: string;
   companyId: string;
@@ -19,24 +27,26 @@ export interface PayrollEmployee {
   nameEn: string;
   nameBn: string | null;
   workerClassification: WorkerClassification;
-  nidNumber: string | null;
-  etin: string | null;
+  nidNumber?: string | null;
+  etin?: string | null;
   joiningDate: string;
-  basicSalaryPoisha: string;
-  basicSalaryBdt: string;
-  hraPoisha: string;
-  hraBdt: string;
-  medicalPoisha: string;
-  medicalBdt: string;
-  conveyancePoisha: string;
-  conveyanceBdt: string;
+  separationDate?: string | null;
+  basicSalaryPoisha?: string;
+  basicSalaryBdt?: string;
+  hraPoisha?: string;
+  hraBdt?: string;
+  medicalPoisha?: string;
+  medicalBdt?: string;
+  conveyancePoisha?: string;
+  conveyanceBdt?: string;
   pfEnrolled: boolean;
   pfRateBps: number;
   paymentChannel: PaymentChannel;
-  bankName: string | null;
-  bankAccountNumber: string | null;
-  bankRoutingNumber: string | null;
-  mfsNumber: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankRoutingNumber?: string | null;
+  mfsNumber?: string | null;
+  piiRedacted?: boolean;
   status: 'ACTIVE' | 'INACTIVE' | 'TERMINATED';
   createdAt: string;
   updatedAt: string;
@@ -51,35 +61,79 @@ export interface PayrollRunLine {
   employeeNameBn: string | null;
   workerClassification: WorkerClassification;
   paymentChannel: PaymentChannel;
-  bankName: string | null;
-  bankAccountNumber: string | null;
-  bankRoutingNumber: string | null;
-  mfsNumber: string | null;
-  etin: string | null;
-  basicPoisha: string;
-  basicBdt: string;
-  hraPoisha: string;
-  hraBdt: string;
-  medicalPoisha: string;
-  medicalBdt: string;
-  conveyancePoisha: string;
-  conveyanceBdt: string;
-  otHoursScaled: number; // e.g. 150 = 1.50 hrs
-  otHoursFormatted: string;
-  otAmountPoisha: string;
-  otAmountBdt: string;
-  festivalBonusPoisha: string;
-  festivalBonusBdt: string;
-  grossPayPoisha: string;
-  grossPayBdt: string;
-  pfEmployeePoisha: string;
-  pfEmployeeBdt: string;
-  pfEmployerPoisha: string;
-  pfEmployerBdt: string;
-  tdsPoisha: string;
-  tdsBdt: string;
-  netPayPoisha: string;
-  netPayBdt: string;
+  branchNameEn?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankRoutingNumber?: string | null;
+  mfsNumber?: string | null;
+  etin?: string | null;
+  periodDays?: number;
+  eligibleDays?: number;
+  prorationBasis?: 'CALENDAR_DAYS';
+  effectiveStartDate?: string | null;
+  effectiveEndDate?: string | null;
+  basicPoisha?: string;
+  basicBdt?: string;
+  hraPoisha?: string;
+  hraBdt?: string;
+  medicalPoisha?: string;
+  medicalBdt?: string;
+  conveyancePoisha?: string;
+  conveyanceBdt?: string;
+  otHoursScaled?: number; // e.g. 150 = 1.50 hrs
+  otHoursFormatted?: string;
+  otAmountPoisha?: string;
+  otAmountBdt?: string;
+  festivalBonusPoisha?: string;
+  festivalBonusBdt?: string;
+  grossPayPoisha?: string;
+  grossPayBdt?: string;
+  pfEmployeePoisha?: string;
+  pfEmployeeBdt?: string;
+  pfEmployerPoisha?: string;
+  pfEmployerBdt?: string;
+  tdsPoisha?: string;
+  tdsBdt?: string;
+  netPayPoisha?: string;
+  netPayBdt?: string;
+  snapshotStatus?: PayrollLineSnapshotStatus;
+  snapshotFrozenAt?: string | null;
+  piiRedacted?: boolean;
+}
+
+export interface PayrollDisbursement {
+  id: string;
+  runId: string;
+  paymentChannel: PaymentChannel;
+  bankAccountId: string;
+  bankAccountName?: string | null;
+  bankAccountKind?: string | null;
+  bankAccountProvider?: string | null;
+  glAccountId: string;
+  journalId: string;
+  journalNumber?: string | null;
+  settlementDate: string;
+  amountPoisha: string;
+  amountBdt: string;
+  lineCount: number;
+  evidenceReference: string | null;
+  disbursedBy: string | null;
+  createdAt: string;
+}
+
+export interface PayrollTaxRuleVersion {
+  versionCode: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  exemptionCapPoisha: string;
+  categoryThresholds: Record<string, string>;
+  slabs: Array<{
+    slabOrder: number;
+    minAnnualPoisha: string;
+    maxAnnualPoisha: string | null;
+    rateBps: number;
+  }>;
+  statutoryReference: string;
 }
 
 export interface PayrollRun {
@@ -105,8 +159,24 @@ export interface PayrollRun {
   netPayablePoisha: string;
   netPayableBdt: string;
   status: PayrollRunStatus;
+  taxRuleVersion?: string;
+  prorationPolicy?: 'CALENDAR_DAYS';
+  payoutSnapshotStatus?: PayoutSnapshotStatus;
+  payoutSnapshotFrozenAt?: string | null;
+  payoutSnapshotHash?: string | null;
+  historicExportAcknowledgedBy?: string | null;
+  historicExportAcknowledgedAt?: string | null;
+  historicExportAcknowledgedNote?: string | null;
   journalId: string | null;
   journalNumber?: string | null;
+  disbursementJournalId?: string | null;
+  disbursedAt?: string | null;
+  disbursedBy?: string | null;
+  settledPoisha?: string;
+  settledBdt?: string;
+  remainingPayablePoisha?: string;
+  remainingPayableBdt?: string;
+  disbursements?: PayrollDisbursement[];
   approvedBy: string | null;
   approvedByName?: string | null;
   approvedAt: string | null;
@@ -128,6 +198,7 @@ export interface CreateEmployeePayload {
   nidNumber?: string | null;
   etin?: string | null;
   joiningDate: string;
+  separationDate?: string | null;
   basicSalaryPoisha: string;
   hraPoisha: string;
   medicalPoisha: string;
@@ -156,6 +227,20 @@ export interface ComputePayrollPayload {
     festivalBonusPoisha?: string;
     tdsPoisha?: string;
   }>;
+}
+
+export interface PayrollChannelSettlementPayload {
+  paymentChannel: PaymentChannel;
+  bankAccountId: string;
+  settlementDate: string;
+  evidenceReference?: string | null;
+}
+
+export interface DisbursePayrollPayload {
+  bankAccountId?: string;
+  settlementDate?: string;
+  evidenceReference?: string | null;
+  settlements?: PayrollChannelSettlementPayload[];
 }
 
 export interface WppfAllocation {
@@ -245,11 +330,20 @@ export const payrollApi = {
       },
     ),
 
-  disburseRun: (companyId: string, runId: string, payload?: { bankAccountId?: string }) =>
+  disburseRun: (companyId: string, runId: string, payload: DisbursePayrollPayload) =>
     apiRequest<{ run: PayrollRun }>(`/companies/${companyId}/payroll/runs/${runId}/disburse`, {
       method: 'POST',
-      ...(payload ? { body: payload } : {}),
+      body: payload,
     }),
+
+  acknowledgeHistoricPayout: (companyId: string, runId: string, note: string) =>
+    apiRequest<{ run: PayrollRun }>(`/companies/${companyId}/payroll/runs/${runId}/acknowledge-historic-payout`, {
+      method: 'POST',
+      body: { note },
+    }),
+
+  listTaxRules: (companyId: string) =>
+    apiRequest<{ taxRules: PayrollTaxRuleVersion[] }>(`/companies/${companyId}/payroll/tax-rules`),
 
   getBeftn128Url: (companyId: string, runId: string) =>
     `${API_BASE}/companies/${companyId}/payroll/runs/${runId}/export/beftn-128`,

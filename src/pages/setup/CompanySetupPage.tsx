@@ -12,6 +12,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Dialog } from '../../components/ui/Dialog';
 import { localized } from '../../core/i18n';
 import { formatCount } from '../../core/money';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -34,6 +36,7 @@ import { ChartOfAccountsStep } from './ChartOfAccountsStep';
 import OpeningBalancesStep from './OpeningBalancesStep';
 import BankAccountsStep from './BankAccountsStep';
 import CompanySettingsStep from './CompanySettingsStep';
+import { coordinateSetupExit, type SetupStepHandle } from './setupExit';
 import {
   apiErrorMessage,
   ENTITY_TYPE_BN,
@@ -84,6 +87,13 @@ export default function CompanySetupPage() {
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [step, setStep] = useState<OnboardingStatus['currentStep']>('COMPANY');
   const [completing, setCompleting] = useState(false);
+  const stepHandleRef = useRef<SetupStepHandle | null>(null);
+  const [stepDirty, setStepDirty] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const [exitBlockedError, setExitBlockedError] = useState(false);
+  const [confirmDiscardExitOpen, setConfirmDiscardExitOpen] = useState(false);
+  const [pendingSwitchStep, setPendingSwitchStep] = useState<OnboardingStatus['currentStep'] | null>(null);
+  const [switchingWithSave, setSwitchingWithSave] = useState(false);
 
   const load = useCallback(
     async (initial: boolean): Promise<void> => {
@@ -165,6 +175,21 @@ export default function CompanySetupPage() {
     await load(false);
   }, [load]);
 
+  useEffect(() => {
+    setStepDirty(false);
+    setExitBlockedError(false);
+  }, [company?.id, step]);
+
+  useEffect(() => {
+    if (!stepDirty || typeof window === 'undefined') return undefined;
+    const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [stepDirty]);
+
   const periods = useMemo(
     () =>
       fiscalYears
@@ -173,16 +198,72 @@ export default function CompanySetupPage() {
     [fiscalYears],
   );
 
-  const chooseStep = (next: OnboardingStatus['currentStep']): void => {
-    setStep(next);
-    if (!company) return;
-    void setupApi.setOnboardingStep(company.id, next).catch((caught) => {
+  const commitStepChange = useCallback(
+    (next: OnboardingStatus['currentStep']): void => {
+      setStep(next);
+      setStepDirty(false);
+      setExitBlockedError(false);
+      if (!company) return;
+      void setupApi.setOnboardingStep(company.id, next).catch((caught) => {
         vault.publishToast({
           tone: 'warning',
           title: L('Step not saved', 'ধাপ সংরক্ষিত হয়নি'),
           message: apiErrorMessage(caught, vault.locale),
         });
       });
+    },
+    [L, company, vault],
+  );
+
+  const chooseStep = (next: OnboardingStatus['currentStep']): void => {
+    if (next === step) return;
+    if (stepDirty) {
+      setPendingSwitchStep(next);
+      return;
+    }
+    commitStepChange(next);
+  };
+
+  const handleSaveAndExit = async (): Promise<void> => {
+    if (exiting) return;
+    setExiting(true);
+    setExitBlockedError(false);
+    try {
+      const outcome = await coordinateSetupExit(stepHandleRef.current);
+      if (outcome === 'EXITED_CLEAN') {
+        navigate('/app');
+        return;
+      }
+      if (outcome === 'SAVED_AND_EXITED') {
+        vault.publishToast({
+          tone: 'success',
+          title: L('Changes saved', 'পরিবর্তন সংরক্ষিত হয়েছে'),
+          message: L('Your company setup progress has been saved.', 'আপনার কোম্পানি সেটআপের অগ্রগতি সংরক্ষিত হয়েছে।'),
+        });
+        navigate('/app');
+        return;
+      }
+      setExitBlockedError(true);
+    } finally {
+      setExiting(false);
+    }
+  };
+
+  const handleSwitchSaveAndContinue = async (): Promise<void> => {
+    if (!pendingSwitchStep || switchingWithSave) return;
+    const target = pendingSwitchStep;
+    setSwitchingWithSave(true);
+    try {
+      const saved = await (stepHandleRef.current?.save() ?? Promise.resolve(true));
+      if (!saved) {
+        setPendingSwitchStep(null);
+        return;
+      }
+      setPendingSwitchStep(null);
+      commitStepChange(target);
+    } finally {
+      setSwitchingWithSave(false);
+    }
   };
 
   const complete = async (): Promise<void> => {
@@ -302,12 +383,33 @@ export default function CompanySetupPage() {
                 <Circle size={11} aria-hidden="true" /> {L('In progress', 'চলমান')}
               </span>
             )}
+            <span
+              role="status"
+              aria-live="polite"
+              className={`ql-badge ${stepDirty ? 'ql-badge-warn' : 'ql-badge-neutral'}`}
+            >
+              {stepDirty
+                ? L('Unsaved changes', 'অসংরক্ষিত পরিবর্তন')
+                : L('All changes saved', 'সব পরিবর্তন সংরক্ষিত')}
+            </span>
+            {exitBlockedError && stepDirty ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardExitOpen(true)}
+                disabled={exiting}
+                className="ql-btn ql-btn-ghost min-h-10 text-[13px] text-ql-danger"
+              >
+                {L('Exit without saving', 'সংরক্ষণ না করে বের হন')}
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={() => navigate('/app')}
+              onClick={() => void handleSaveAndExit()}
+              disabled={exiting}
               className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
             >
-              <LogOut size={15} aria-hidden="true" /> {L('Save and exit', 'সংরক্ষণ করে বেরুন')}
+              {exiting ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <LogOut size={15} aria-hidden="true" />}
+              {L('Save changes and exit setup', 'পরিবর্তন সংরক্ষণ করে সেটআপ থেকে বের হন')}
             </button>
           </div>
         </div>
@@ -426,19 +528,35 @@ export default function CompanySetupPage() {
 
         <section className="ql-card min-w-0 p-5 sm:p-6">
           {step === 'COMPANY' ? (
-            <CompanyProfileStep profile={profile} canManage={canManageSettings} onSaved={refresh} />
+            <CompanyProfileStep
+              ref={stepHandleRef}
+              profile={profile}
+              canManage={canManageSettings}
+              onSaved={refresh}
+              onDirtyChange={setStepDirty}
+            />
           ) : step === 'FISCAL_YEAR' ? (
-            <FiscalYearStep companyId={profile.id} fiscalYears={fiscalYears} canManage={canManageSettings} onChanged={refresh} />
+            <FiscalYearStep
+              ref={stepHandleRef}
+              companyId={profile.id}
+              fiscalYears={fiscalYears}
+              canManage={canManageSettings}
+              onChanged={refresh}
+              onDirtyChange={setStepDirty}
+            />
           ) : step === 'CHART_OF_ACCOUNTS' ? (
             <ChartOfAccountsStep
+              ref={stepHandleRef}
               companyId={profile.id}
               accounts={accounts}
               canManage={canManageMasters}
               onChanged={refresh}
               initialSearch={searchParams.get('account') ?? ''}
+              onDirtyChange={setStepDirty}
             />
           ) : step === 'OPENING_BALANCES' ? (
             <OpeningBalancesStep
+              ref={stepHandleRef}
               key={`${profile.id}-opening-${batches[0]?.id ?? 'new'}`}
               companyId={profile.id}
               accounts={accounts}
@@ -447,11 +565,28 @@ export default function CompanySetupPage() {
               canDraft={canManageMasters}
               canSubmit={canPost}
               onChanged={refresh}
+              onDirtyChange={setStepDirty}
             />
           ) : step === 'BANK_ACCOUNTS' ? (
-            <BankAccountsStep companyId={profile.id} accounts={accounts} bankAccounts={bankAccounts} canManage={canManageSettings} onChanged={refresh} />
+            <BankAccountsStep
+              ref={stepHandleRef}
+              companyId={profile.id}
+              accounts={accounts}
+              bankAccounts={bankAccounts}
+              canManage={canManageSettings}
+              onChanged={refresh}
+              onDirtyChange={setStepDirty}
+            />
           ) : (
-            <CompanySettingsStep companyId={profile.id} settings={settings} fiscalYears={fiscalYears} canManage={canManageSettings} onChanged={refresh} />
+            <CompanySettingsStep
+              ref={stepHandleRef}
+              companyId={profile.id}
+              settings={settings}
+              fiscalYears={fiscalYears}
+              canManage={canManageSettings}
+              onChanged={refresh}
+              onDirtyChange={setStepDirty}
+            />
           )}
         </section>
       </div>
@@ -489,6 +624,80 @@ export default function CompanySetupPage() {
           </button>
         ) : null}
       </section>
+
+      <Dialog
+        open={pendingSwitchStep !== null}
+        onClose={() => {
+          if (!switchingWithSave) setPendingSwitchStep(null);
+        }}
+        title={L('Save changes before switching steps?', 'ধাপ পরিবর্তনের আগে তথ্য সংরক্ষণ করবেন?')}
+        description={L(
+          'You have unsaved edits in the current setup step. Save them, discard them, or continue editing.',
+          'বর্তমান সেটআপ ধাপে অসংরক্ষিত পরিবর্তন রয়েছে। সেগুলো সংরক্ষণ করুন, বাতিল করুন, অথবা সম্পাদনা চালিয়ে যান।',
+        )}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={switchingWithSave}
+              onClick={() => setPendingSwitchStep(null)}
+              className="ql-btn ql-btn-secondary min-h-11 text-[13.5px]"
+            >
+              {L('Continue editing', 'সম্পাদনা চালিয়ে যান')}
+            </button>
+            <button
+              type="button"
+              disabled={switchingWithSave}
+              onClick={() => {
+                if (pendingSwitchStep) {
+                  const target = pendingSwitchStep;
+                  setPendingSwitchStep(null);
+                  commitStepChange(target);
+                }
+              }}
+              className="ql-btn ql-btn-ghost min-h-11 text-[13.5px] text-ql-danger"
+            >
+              {L('Discard changes', 'পরিবর্তন বাতিল করুন')}
+            </button>
+            <button
+              type="button"
+              disabled={switchingWithSave}
+              onClick={() => void handleSwitchSaveAndContinue()}
+              className="ql-btn ql-btn-primary min-h-11 text-[13.5px]"
+            >
+              {switchingWithSave ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : null}
+              {L('Save and continue', 'সংরক্ষণ করে এগিয়ে যান')}
+            </button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-ql-ink-muted">
+          {L(
+            'Saving checks your inputs and keeps your progress intact before moving to the next step.',
+            'পরবর্তী ধাপে যাওয়ার আগে সংরক্ষণ করলে আপনার তথ্য যাচাই ও সুরক্ষিত থাকবে।',
+          )}
+        </p>
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmDiscardExitOpen}
+        locale={vault.locale}
+        tone="warning"
+        title={L('Exit setup without saving?', 'সংরক্ষণ না করে সেটআপ থেকে বের হবেন?')}
+        description={L(
+          'Your latest edits could not be saved. If you exit now, unsaved changes on this step will be lost.',
+          'আপনার সাম্প্রতিক পরিবর্তনগুলো সংরক্ষণ করা যায়নি। এখন বের হলে এই ধাপের অসংরক্ষিত পরিবর্তন হারিয়ে যাবে।',
+        )}
+        confirmLabel={L('Discard and exit', 'বাতিল করে বের হন')}
+        cancelLabel={L('Continue editing', 'সম্পাদনা চালিয়ে যান')}
+        onCancel={() => setConfirmDiscardExitOpen(false)}
+        onConfirm={() => {
+          setConfirmDiscardExitOpen(false);
+          setStepDirty(false);
+          navigate('/app');
+        }}
+      />
     </div>
   );
 }

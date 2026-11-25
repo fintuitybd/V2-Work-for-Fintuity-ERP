@@ -242,7 +242,7 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     };
   }
 
-  async function createPostedInvoice(grossAmount: string): Promise<string> {
+  async function createPostedInvoice(grossAmount: string, partyId: string = fixture.partyId): Promise<string> {
     const draftRes = await app.inject({
       method: 'POST',
       url: `/api/v1/companies/${fixture.companyId}/sales/documents`,
@@ -252,7 +252,7 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
       },
       payload: {
         docType: 'SALES_INVOICE',
-        partyId: fixture.partyId,
+        partyId,
         branchId: fixture.branchId,
         docDate: '2026-11-01',
         paymentTermsDays: 30,
@@ -626,5 +626,520 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
     expect(first.grossAmountBdt).toBeDefined();
     expect(first.mdrFeeBdt).toBeDefined();
     expect(first.netSettledBdt).toBeDefined();
+  });
+
+  it('routes unidentified webhooks to 2195 suspense without touching oldest customer, blocks generic suspense bypass, and clears via maker-checker approval (FLOW-002)', async () => {
+    const controllerSuffix = randomUUID().slice(0, 6);
+    const controllerEmail = `controller-${controllerSuffix}@example.test`;
+    const controllerId = await seedUser(database.pool, {
+      email: controllerEmail,
+      name: `Controller ${controllerSuffix}`,
+    });
+    const controllerMembership = await seedMembership(
+      database.pool,
+      fixture.organisationId,
+      controllerId,
+      'CONTROLLER',
+    );
+    await seedCompanyMembership(database.pool, fixture.organisationId, fixture.companyId, controllerMembership);
+    const controllerCookies = (await login(app, controllerEmail)).cookies;
+
+    const targetCode = `CUST-TGT-${controllerSuffix.toUpperCase()}`;
+    const targetCustomerRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/parties`,
+      {
+        code: targetCode,
+        nameEn: 'Target MFS Customer Ltd',
+        type: 'CUSTOMER',
+        creditDays: 30,
+        creditLimit: '1000000.00',
+      },
+    );
+    expect(targetCustomerRes.statusCode, targetCustomerRes.body).toBe(201);
+    const targetCustomerId = targetCustomerRes.json().party.id as string;
+
+    const targetInvoiceId = await createPostedInvoice('10000.00', targetCustomerId);
+
+    const existingReceiptCountRes = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+         FROM sales_receipts
+        WHERE company_id = $1 AND party_id = $2`,
+      [fixture.companyId, fixture.partyId],
+    );
+    const oldestCustomerReceiptsBefore = existingReceiptCountRes.rows[0]!.count;
+
+    const trxId = `BKASH-SUSPENSE-${randomUUID().slice(0, 8)}`;
+    const payload = {
+      trxID: trxId,
+      amount: '10000.00',
+      mdrFeeBps: 100,
+      valueDate: '2026-11-10',
+    };
+    const signature = signPayload(payload, getWebhookSecret('BKASH'));
+
+    const webhookRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/bkash`,
+      headers: { 'x-bkash-signature': signature },
+      payload,
+    });
+    expect(webhookRes.statusCode, webhookRes.body).toBe(201);
+    const webhookBody = webhookRes.json();
+    expect(webhookBody.replayed).toBe(false);
+    expect(webhookBody.event.settlementStatus).toBe('SUSPENSE_OPEN');
+    expect(webhookBody.event.suspenseAccountId).toBeTruthy();
+    expect(webhookBody.event.suspenseJournalLineId).toBeTruthy();
+    expect(webhookBody.event.salesReceiptId).toBeNull();
+
+    const eventId = webhookBody.event.id as string;
+    const suspenseAccountId = webhookBody.event.suspenseAccountId as string;
+    const suspenseJournalLineId = webhookBody.event.suspenseJournalLineId as string;
+    const initialJournalId = webhookBody.journalId as string;
+
+    const journalLinesRes = await database.pool.query<{
+      code: string;
+      control_subledger: string;
+      debit_poisha: string;
+      credit_poisha: string;
+      party_reference: string | null;
+    }>(
+      `SELECT a.code, a.control_subledger, l.debit_poisha::text AS debit_poisha,
+              l.credit_poisha::text AS credit_poisha, l.party_reference
+         FROM journal_lines l
+         JOIN accounts a ON a.company_id = l.company_id AND a.id = l.account_id
+        WHERE l.company_id = $1 AND l.journal_id = $2
+        ORDER BY l.line_no ASC`,
+      [fixture.companyId, initialJournalId],
+    );
+    expect(journalLinesRes.rows).toEqual([
+      {
+        code: '1112',
+        control_subledger: 'BANK_MFS',
+        debit_poisha: '990000',
+        credit_poisha: '0',
+        party_reference: null,
+      },
+      {
+        code: '5190',
+        control_subledger: 'NONE',
+        debit_poisha: '10000',
+        credit_poisha: '0',
+        party_reference: null,
+      },
+      {
+        code: '2195',
+        control_subledger: 'SUSPENSE',
+        debit_poisha: '0',
+        credit_poisha: '1000000',
+        party_reference: null,
+      },
+    ]);
+
+    const oldestCustomerReceiptsAfter = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+         FROM sales_receipts
+        WHERE company_id = $1 AND party_id = $2`,
+      [fixture.companyId, fixture.partyId],
+    );
+    expect(oldestCustomerReceiptsAfter.rows[0]!.count).toBe(oldestCustomerReceiptsBefore);
+
+    const targetCustomerReceiptsBefore = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+         FROM sales_receipts
+        WHERE company_id = $1 AND party_id = $2`,
+      [fixture.companyId, targetCustomerId],
+    );
+    expect(targetCustomerReceiptsBefore.rows[0]!.count).toBe('0');
+
+    const targetOpenBefore = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/open-invoices?partyId=${targetCustomerId}&asOf=2026-11-10`,
+    );
+    expect(targetOpenBefore.statusCode, targetOpenBefore.body).toBe(200);
+    expect(targetOpenBefore.json().invoices).toEqual([
+      expect.objectContaining({
+        documentId: targetInvoiceId,
+        outstandingPoisha: '1000000',
+      }),
+    ]);
+
+    const openSuspenseList = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks?settlementStatus=SUSPENSE_OPEN`,
+    );
+    expect(openSuspenseList.statusCode, openSuspenseList.body).toBe(200);
+    expect(openSuspenseList.json().events.some((e: { id: string }) => e.id === eventId)).toBe(true);
+
+    const replayRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/bkash`,
+      headers: { 'x-bkash-signature': signature },
+      payload,
+    });
+    expect(replayRes.statusCode, replayRes.body).toBe(200);
+    expect(replayRes.json().replayed).toBe(true);
+    expect(replayRes.json().journalId).toBe(initialJournalId);
+
+    const genericRequestRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/suspense/resolutions`,
+      {
+        sourceLineId: suspenseJournalLineId,
+        targetAccountId: fixture.accounts.ar!.id,
+        reason: 'Attempt generic suspense bypass on MFS item',
+        attachmentReference: 'GENERIC-BYPASS-01',
+      },
+    );
+    expect(genericRequestRes.statusCode, genericRequestRes.body).toBe(409);
+    expect(genericRequestRes.json().code).toBe('MFS_SUSPENSE_USE_MFS_ALLOCATION');
+
+    const makerRequest1 = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/request`,
+      {
+        partyId: targetCustomerId,
+        invoiceId: targetInvoiceId,
+        allocationDate: '2026-11-12',
+        reason: 'Customer emailed bKash confirmation for invoice settlement',
+        evidenceReference: 'BKASH-SLIP-001',
+      },
+    );
+    expect(makerRequest1.statusCode, makerRequest1.body).toBe(200);
+    expect(makerRequest1.json().event.settlementStatus).toBe('ALLOCATION_PENDING_REVIEW');
+    const resolution1Id = makerRequest1.json().resolutionId as string;
+    expect(resolution1Id).toBeTruthy();
+
+    const genericDecideRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/suspense/resolutions/${resolution1Id}/decide`,
+      {
+        decision: 'APPROVE',
+        reason: 'Attempt generic suspense approval bypass on MFS item',
+      },
+    );
+    expect(genericDecideRes.statusCode, genericDecideRes.body).toBe(409);
+    expect(genericDecideRes.json().code).toBe('MFS_SUSPENSE_USE_MFS_ALLOCATION');
+
+    const checkerReject = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/decide`,
+      {
+        decision: 'REJECT',
+        note: 'Initial receipt slip lacked timestamp; re-submit signed copy.',
+      },
+    );
+    expect(checkerReject.statusCode, checkerReject.body).toBe(200);
+    expect(checkerReject.json().event.settlementStatus).toBe('SUSPENSE_OPEN');
+    expect(checkerReject.json().receiptId).toBeNull();
+    expect(checkerReject.json().clearingJournalId).toBeNull();
+
+    const makerRequest2 = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/request`,
+      {
+        partyId: targetCustomerId,
+        invoiceId: targetInvoiceId,
+        allocationDate: '2026-11-12',
+        reason: 'Signed bKash merchant confirmation verified with customer',
+        evidenceReference: 'BKASH-SLIP-002-SIGNED',
+      },
+    );
+    expect(makerRequest2.statusCode, makerRequest2.body).toBe(200);
+    expect(makerRequest2.json().event.settlementStatus).toBe('ALLOCATION_PENDING_REVIEW');
+
+    const selfApproveRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/decide`,
+      {
+        decision: 'APPROVE',
+        note: 'Attempt self-approval on own MFS allocation request',
+      },
+    );
+    expect(selfApproveRes.statusCode, selfApproveRes.body).toBe(403);
+    expect(selfApproveRes.json().code).toBe('MFS_ALLOCATION_SELF_APPROVAL');
+
+    const checkerApprove = await authed(
+      app,
+      controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/decide`,
+      {
+        decision: 'APPROVE',
+        note: 'Verified signed slip matches MFS wallet credit and AR invoice.',
+      },
+    );
+    expect(checkerApprove.statusCode, checkerApprove.body).toBe(200);
+    const approveBody = checkerApprove.json();
+    expect(approveBody.event.settlementStatus).toBe('ALLOCATED_FROM_SUSPENSE');
+    expect(approveBody.receiptId).toBeTruthy();
+    expect(approveBody.clearingJournalId).toBeTruthy();
+
+    const clearingLinesRes = await database.pool.query<{
+      code: string;
+      debit_poisha: string;
+      credit_poisha: string;
+      party_reference: string | null;
+    }>(
+      `SELECT a.code, l.debit_poisha::text AS debit_poisha,
+              l.credit_poisha::text AS credit_poisha, l.party_reference
+         FROM journal_lines l
+         JOIN accounts a ON a.company_id = l.company_id AND a.id = l.account_id
+        WHERE l.company_id = $1 AND l.journal_id = $2
+        ORDER BY l.line_no ASC`,
+      [fixture.companyId, approveBody.clearingJournalId],
+    );
+    expect(clearingLinesRes.rows).toEqual([
+      {
+        code: '2195',
+        debit_poisha: '1000000',
+        credit_poisha: '0',
+        party_reference: null,
+      },
+      {
+        code: '1120',
+        debit_poisha: '0',
+        credit_poisha: '1000000',
+        party_reference: targetCode,
+      },
+    ]);
+
+    const suspenseBalanceRes = await database.pool.query<{ net_poisha: string }>(
+      `SELECT COALESCE(sum(debit_poisha - credit_poisha), 0)::text AS net_poisha
+         FROM journal_lines
+        WHERE company_id = $1 AND account_id = $2`,
+      [fixture.companyId, suspenseAccountId],
+    );
+    expect(suspenseBalanceRes.rows[0]!.net_poisha).toBe('0');
+
+    const receiptRowRes = await database.pool.query<{
+      attachment_reference: string | null;
+      allocation_date: string;
+      amount_poisha: string;
+    }>(
+      `SELECT r.attachment_reference, al.allocation_date::text AS allocation_date,
+              al.amount_poisha::text AS amount_poisha
+         FROM sales_receipts r
+         JOIN sales_receipt_allocations al
+           ON al.company_id = r.company_id AND al.receipt_id = r.id
+        WHERE r.company_id = $1 AND r.id = $2`,
+      [fixture.companyId, approveBody.receiptId],
+    );
+    expect(receiptRowRes.rows).toEqual([
+      {
+        attachment_reference: 'BKASH-SLIP-002-SIGNED',
+        allocation_date: '2026-11-12',
+        amount_poisha: '1000000',
+      },
+    ]);
+
+    const targetOpenAfter = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/open-invoices?partyId=${targetCustomerId}&asOf=2026-11-12`,
+    );
+    expect(targetOpenAfter.statusCode, targetOpenAfter.body).toBe(200);
+    expect(targetOpenAfter.json().invoices).toEqual([]);
+
+    const webhookDateAgeing = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/ar-ageing?asOf=2026-11-10`,
+    );
+    expect(webhookDateAgeing.statusCode, webhookDateAgeing.body).toBe(200);
+    expect(webhookDateAgeing.json().ageing.proof.agrees).toBe(true);
+    expect(webhookDateAgeing.json().ageing.proof.differencePoisha).toBe('0');
+    expect(
+      webhookDateAgeing
+        .json()
+        .ageing.rows.some(
+          (r: { documentId: string; outstandingPoisha: string }) =>
+            r.documentId === targetInvoiceId && r.outstandingPoisha === '1000000',
+        ),
+    ).toBe(true);
+
+    const allocDateAgeing = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/ar-ageing?asOf=2026-11-12`,
+    );
+    expect(allocDateAgeing.statusCode, allocDateAgeing.body).toBe(200);
+    expect(allocDateAgeing.json().ageing.proof.agrees).toBe(true);
+    expect(allocDateAgeing.json().ageing.proof.differencePoisha).toBe('0');
+    expect(
+      allocDateAgeing.json().ageing.rows.some((r: { documentId: string }) => r.documentId === targetInvoiceId),
+    ).toBe(false);
+
+    const duplicateDecide = await authed(
+      app,
+      controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/decide`,
+      {
+        decision: 'APPROVE',
+        note: 'Duplicate decide attempt',
+      },
+    );
+    expect(duplicateDecide.statusCode, duplicateDecide.body).toBe(409);
+    expect(duplicateDecide.json().code).toBe('MFS_WEBHOOK_ALREADY_ALLOCATED');
+
+    const duplicateRequest = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${eventId}/allocations/request`,
+      {
+        partyId: targetCustomerId,
+        invoiceId: targetInvoiceId,
+        allocationDate: '2026-11-12',
+        reason: 'Duplicate request attempt',
+        evidenceReference: 'BKASH-SLIP-DUP',
+      },
+    );
+    expect(duplicateRequest.statusCode, duplicateRequest.body).toBe(409);
+    expect(duplicateRequest.json().code).toBe('MFS_WEBHOOK_ALREADY_ALLOCATED');
+
+    const directReverseMfsReceipt = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts/${approveBody.receiptId}/reverse`,
+      {
+        date: '2026-11-13',
+        reason: 'Attempt direct reversal of MFS-managed receipt',
+      },
+    );
+    expect(directReverseMfsReceipt.statusCode, directReverseMfsReceipt.body).toBe(409);
+    expect(directReverseMfsReceipt.json().code).toBe('SALES_RECEIPT_MFS_MANAGED');
+
+    const preInvoiceWebhookPayload = {
+      trxID: `BKASH-PREINV-${randomUUID().slice(0, 8)}`,
+      invoiceId: targetInvoiceId,
+      amount: '100.00',
+      mdrFeeBps: 100,
+      valueDate: '2026-10-31',
+    };
+    const preInvoiceWebhook = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/bkash`,
+      headers: { 'x-bkash-signature': signPayload(preInvoiceWebhookPayload, getWebhookSecret('BKASH')) },
+      payload: preInvoiceWebhookPayload,
+    });
+    expect(preInvoiceWebhook.statusCode, preInvoiceWebhook.body).toBe(400);
+    expect(preInvoiceWebhook.json().code).toBe('SALES_ALLOCATION_DATE_BEFORE_INVOICE');
+
+    // Multi-invoice + residual unapplied MFS suspense allocation
+    const invA = await createPostedInvoice('3000.00', targetCustomerId);
+    const invB = await createPostedInvoice('3000.00', targetCustomerId);
+    const splitPayload = {
+      trxID: `BKASH-SPLIT-${randomUUID().slice(0, 8)}`,
+      amount: '6000.00',
+      mdrFeeBps: 100,
+      valueDate: '2026-11-14',
+    };
+    const splitSig = signPayload(splitPayload, getWebhookSecret('BKASH'));
+    const splitWebhook = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/bkash`,
+      headers: { 'x-bkash-signature': splitSig },
+      payload: splitPayload,
+    });
+    expect(splitWebhook.statusCode, splitWebhook.body).toBe(201);
+    const splitEventId = splitWebhook.json().event.id as string;
+
+    const splitRequest = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${splitEventId}/allocations/request`,
+      {
+        partyId: targetCustomerId,
+        allocations: [
+          { documentId: invA, amount: '3000.00' },
+          { documentId: invB, amount: '2000.00' },
+        ],
+        allocationDate: '2026-11-15',
+        reason: 'Customer allocated 3000+2000 across two invoices leaving 1000 unapplied',
+        evidenceReference: 'BKASH-SPLIT-SLIP-01',
+      },
+    );
+    expect(splitRequest.statusCode, splitRequest.body).toBe(200);
+
+    const splitApprove = await authed(
+      app,
+      controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/${splitEventId}/allocations/decide`,
+      {
+        decision: 'APPROVE',
+        note: 'Verified split allocation with unapplied credit',
+      },
+    );
+    expect(splitApprove.statusCode, splitApprove.body).toBe(200);
+    expect(splitApprove.json().event.settlementStatus).toBe('ALLOCATED_FROM_SUSPENSE');
+
+    const splitReplay = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/banking/mfs/webhooks/bkash`,
+      headers: { 'x-bkash-signature': splitSig },
+      payload: splitPayload,
+    });
+    expect(splitReplay.statusCode, splitReplay.body).toBe(200);
+    expect(splitReplay.json().replayed).toBe(true);
+    expect(splitReplay.json().event.customerName).toBe('Target MFS Customer Ltd');
+
+    const splitOpenAfter = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/open-invoices?partyId=${targetCustomerId}&asOf=2026-11-15`,
+    );
+    expect(splitOpenAfter.statusCode, splitOpenAfter.body).toBe(200);
+    expect(
+      splitOpenAfter
+        .json()
+        .invoices.map((i: { documentId: string; outstandingPoisha: string }) => [i.documentId, i.outstandingPoisha]),
+    ).toEqual([[invB, '100000']]);
+
+    const splitAgeingAfter = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/sales/ar-ageing?partyId=${targetCustomerId}&asOf=2026-11-15`,
+    );
+    expect(splitAgeingAfter.statusCode, splitAgeingAfter.body).toBe(200);
+    expect(splitAgeingAfter.json().ageing.totals.CREDITS).toBe('100000');
+    expect(splitAgeingAfter.json().ageing.totals.NET).toBe('0');
+    expect(splitAgeingAfter.json().ageing.proof.agrees).toBe(true);
+    expect(splitAgeingAfter.json().ageing.proof.differencePoisha).toBe('0');
+
+    const suspenseAfterSplit = await database.pool.query<{ net_poisha: string }>(
+      `SELECT COALESCE(sum(debit_poisha - credit_poisha), 0)::text AS net_poisha
+         FROM journal_lines
+        WHERE company_id = $1 AND account_id = $2`,
+      [fixture.companyId, suspenseAccountId],
+    );
+    expect(suspenseAfterSplit.rows[0]!.net_poisha).toBe('0');
   });
 });

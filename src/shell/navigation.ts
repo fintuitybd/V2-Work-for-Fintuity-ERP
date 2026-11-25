@@ -106,7 +106,7 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
     labelBn: 'পে-রোল ও শ্রম আইন',
     descriptionEn: 'Labour Act 2026 payroll runs, overtime, festival bonuses, PF, TDS and BEFTN payouts.',
     descriptionBn: 'শ্রম আইন ২০২৬ পে-রোল, ওভারটাইম, উৎসব ভাতা, পিএফ, টিডিএস ও বিইএফটিএন পরিশোধ।',
-    permission: { companyAny: ['POST_TO_GL', 'VIEW_REPORTS'] },
+    permission: { companyAny: ['POST_TO_GL', 'VIEW_REPORTS', 'VIEW_PAYROLL_PII', 'MANAGE_PAYROLL'] },
   },
   {
     key: 'SALES',

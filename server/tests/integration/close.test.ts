@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
+import { updatePeriodStatus } from '../../src/company/periodService.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 import {
   authHeaders,
@@ -652,5 +653,353 @@ describe.skipIf(!databaseAvailable)('Phase 12 close, approvals, controls and aud
       { decision: 'REJECT', reason: 'Auditor must remain read-only' },
     );
     expect(auditorWrite.statusCode).toBe(403);
+  });
+
+  it('blocks direct unverified period LOCKED transitions and preserves OPEN on close blockers across callers (CLOSE-001)', async () => {
+    const fixture = await createFixture('ClosePolicy');
+    const period = fixture.periods[6]!;
+    const controllerSession = await database.pool.query<{ id: string }>(
+      `SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      [fixture.controllerId],
+    );
+
+    // Direct periodService.updatePeriodStatus(..., status: 'LOCKED') bypass must be rejected
+    await expect(
+      updatePeriodStatus(database.pool, {
+        organisationId: fixture.organisationId,
+        companyId: fixture.companyId,
+        periodId: period.id,
+        actorUserId: fixture.controllerId,
+        sessionId: controllerSession.rows[0]!.id,
+        ip: '127.0.0.1',
+        userAgent: null,
+        requestId: randomUUID(),
+        status: 'LOCKED',
+        reason: 'Attempt direct lock bypassing close checks',
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'PERIOD_LOCK_REQUIRES_CLOSE_WORKFLOW' });
+
+    const periodAfterDirect = await database.pool.query<{ status: string }>(
+      `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, period.id],
+    );
+    expect(periodAfterDirect.rows[0]!.status).toBe('OPEN');
+
+    // Submit a valid close run, then introduce a blocking suspense balance before approval/filing lock
+    const created = await createCloseRun(fixture, period.id);
+    expect(created.statusCode, created.body).toBe(201);
+    const runId = created.json().closeRun.id as string;
+    const submitted = await submitCloseRun(fixture, runId);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+
+    await postManualJournal(fixture, {
+      date: '2026-07-10',
+      debitAccountId: fixture.accounts.suspense!.id,
+      creditAccountId: fixture.accounts.bank!.id,
+      amount: '500.00',
+      narration: 'Unresolved suspense introduced before approval',
+    });
+
+    const blockedApproval = await decideCloseRun(fixture, runId, 'APPROVE');
+    expect(blockedApproval.statusCode).toBe(409);
+    expect(blockedApproval.json().code).toBe('CLOSE_CHECKS_FAILED');
+
+    // Also verify compliance filing with lockPeriod=true keeps period OPEN when close blocker fails while saving FILED receipt
+    const genComp = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/compliance/generate`,
+      { fiscalYearId: fixture.fiscalYearId },
+    );
+    expect(genComp.statusCode, genComp.body).toBe(201);
+    const vatEvt = genComp
+      .json()
+      .events.find((e: { category: string; periodId: string }) => e.category === 'VAT_91' && e.periodId === period.id);
+    expect(vatEvt).toBeDefined();
+
+    const blockedFilingLock = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/compliance/events/${vatEvt.id}/file`,
+      {
+        filingReference: 'NBR-BLOCKED-SUSPENSE-001',
+        lockPeriod: true,
+      },
+    );
+    expect(blockedFilingLock.statusCode, blockedFilingLock.body).toBe(200);
+    expect(blockedFilingLock.json().event.status).toBe('FILED');
+    expect(blockedFilingLock.json().periodLock).toMatchObject({
+      requested: true,
+      locked: false,
+      reasonCode: 'CLOSE_CHECKS_FAILED',
+    });
+
+    const periodStillOpen = await database.pool.query<{ status: string }>(
+      `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, period.id],
+    );
+    expect(periodStillOpen.rows[0]!.status).toBe('OPEN');
+  });
+
+  it('blocks period close on unproved bank opening discrepancy, excluded-only statements, or movement-only review and passes only when closing balance is proved (FIN-01)', async () => {
+    const fixture = await createFixture('CloseBankEvidence');
+    const janPeriod = fixture.periods[0]!;
+    const febPeriod = fixture.periods[1]!;
+
+    const bankCreate = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-accounts`,
+      {
+        name: 'Close Evidence Bank',
+        kind: 'BANK',
+        provider: 'BRAC Bank',
+        maskedNumber: '****5001',
+        branch: 'Gulshan',
+        glAccountId: fixture.accounts.bank!.id,
+        openingBalance: '0.00',
+        isPrincipal: true,
+      },
+    );
+    expect(bankCreate.statusCode, bankCreate.body).toBe(201);
+    const bankAccountId = bankCreate.json().bankAccount.id as string;
+
+    // 1. Inherited BDT 50,000.00 GL balance in Jan with zero Feb movement and no Feb statement
+    await postManualJournal(fixture, {
+      date: '2026-01-10',
+      debitAccountId: fixture.accounts.bank!.id,
+      creditAccountId: fixture.accounts.capital!.id,
+      amount: '50000.00',
+      narration: 'Prior period bank balance BDT 50,000',
+    });
+
+    const unprovedClose = await createCloseRun(fixture, febPeriod.id);
+    expect(unprovedClose.statusCode, unprovedClose.body).toBe(201);
+    const unprovedCheck = unprovedClose.json().closeRun.checks.find((c: any) => c.key === 'BANK_RECONCILIATION');
+    expect(unprovedCheck.applicable).toBe(true);
+    expect(unprovedCheck.passed).toBe(false);
+    const submitUnproved = await submitCloseRun(fixture, unprovedClose.json().closeRun.id);
+    expect(submitUnproved.statusCode).toBe(409);
+    expect(submitUnproved.json().code).toBe('CLOSE_CHECKS_FAILED');
+
+    // 2. Excluded-only statement in Feb cannot satisfy close
+    const excludedImp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/bank-accounts/${bankAccountId}/statements/import`,
+      headers: {
+        ...authHeaders(fixture.ownerCookies),
+        'idempotency-key': `close-excl-${randomUUID()}`,
+      },
+      payload: {
+        content: 'date,description,reference,debit,credit\n2026-02-05,Excluded row,EX-CLOSE-1,,200.00',
+        sourceFileName: 'feb-excluded.csv',
+        sourceMimeType: 'text/csv',
+      },
+    });
+    expect(excludedImp.statusCode, excludedImp.body).toBe(201);
+    const febLinesRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/bank-accounts/${bankAccountId}/bank-lines?limit=50`,
+    );
+    const febExcludedLineId = febLinesRes.json().entries[0]!.id as string;
+    await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-lines/${febExcludedLineId}/exclude`,
+      { reason: 'Excluded noise row in Feb close test.' },
+    );
+    const febExcludedPrep = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId, periodId: febPeriod.id },
+    );
+    expect(febExcludedPrep.json().reconciliation.status).toBe('DRAFT');
+    const febExcludedClose = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/close-runs/${unprovedClose.json().closeRun.id}/refresh`,
+    );
+    expect(febExcludedClose.statusCode, febExcludedClose.body).toBe(200);
+    expect(febExcludedClose.json().closeRun.checks.find((c: any) => c.key === 'BANK_RECONCILIATION').passed).toBe(
+      false,
+    );
+
+    // 3. Qualified movement-only REVIEWED reconciliation on March STILL fails close balance gate
+    const marPeriod = fixture.periods[2]!;
+    const marJ = await postManualJournal(fixture, {
+      date: '2026-03-10',
+      debitAccountId: fixture.accounts.bank!.id,
+      creditAccountId: fixture.accounts.revenue!.id,
+      amount: '1000.00',
+      narration: 'March inflow with balance-less statement',
+    });
+    const marImp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/bank-accounts/${bankAccountId}/statements/import`,
+      headers: {
+        ...authHeaders(fixture.ownerCookies),
+        'idempotency-key': `close-mov-${randomUUID()}`,
+      },
+      payload: {
+        content: 'date,description,reference,debit,credit\n2026-03-10,March deposit no bal,MAR-MOV-1,,1000.00',
+        sourceFileName: 'mar-no-bal.csv',
+        sourceMimeType: 'text/csv',
+      },
+    });
+    expect(marImp.statusCode, marImp.body).toBe(201);
+    const allLinesAfterMar = await authed(
+      app,
+      fixture.ownerCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/bank-accounts/${bankAccountId}/bank-lines?limit=50`,
+    );
+    const marStmtLine = allLinesAfterMar.json().entries.find((e: any) => e.reference === 'MAR-MOV-1');
+    const marBankGlLine = marJ.lines.find((l: any) => l.accountCode === '1010');
+    await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-lines/${marStmtLine.id}/match`,
+      {
+        allocations: [{ journalId: marJ.id, journalLineId: marBankGlLine.id, amount: '1000.00' }],
+        reason: 'Match March movement.',
+      },
+    );
+    const movPrep = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId, periodId: marPeriod.id },
+    );
+    expect(movPrep.json().reconciliation.assuranceLevel).toBe('MOVEMENT_ONLY_QUALIFIED');
+    const movRev = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/${movPrep.json().reconciliation.id}/review`,
+      { note: 'Qualified movement-only review.' },
+    );
+    expect(movRev.statusCode, movRev.body).toBe(200);
+    expect(movRev.json().reconciliation.status).toBe('REVIEWED');
+
+    const movClose = await createCloseRun(fixture, marPeriod.id);
+    expect(movClose.statusCode, movClose.body).toBe(201);
+    const movBankCheck = movClose.json().closeRun.checks.find((c: any) => c.key === 'BANK_RECONCILIATION');
+    expect(movBankCheck.passed).toBe(false);
+    const submitMovClose = await submitCloseRun(fixture, movClose.json().closeRun.id);
+    expect(submitMovClose.statusCode).toBe(409);
+    expect(submitMovClose.json().code).toBe('CLOSE_CHECKS_FAILED');
+
+    // 4. Proving the real closing balance through independent review unlocks close cleanly (`janPeriod` + `febPeriod`)
+    const janImp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companyId}/bank-accounts/${bankAccountId}/statements/import`,
+      headers: {
+        ...authHeaders(fixture.ownerCookies),
+        'idempotency-key': `close-jan-${randomUUID()}`,
+      },
+      payload: {
+        content:
+          'date,description,reference,debit,credit,balance\n2026-01-10,Opening equity inflow,JAN-50K,,50000.00,50000.00',
+        sourceFileName: 'jan-50k.csv',
+        sourceMimeType: 'text/csv',
+      },
+    });
+    expect(janImp.statusCode, janImp.body).toBe(201);
+    const allLinesJan = await authed(
+      app,
+      fixture.ownerCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/bank-accounts/${bankAccountId}/bank-lines?limit=50`,
+    );
+    const janLine = allLinesJan.json().entries.find((e: any) => e.reference === 'JAN-50K');
+    const janGlRows = await database.pool.query<{ id: string; journal_id: string }>(
+      `SELECT jl.id, jl.journal_id FROM journal_lines jl JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+        WHERE jl.company_id = $1 AND jl.account_id = $2 AND j.posting_date BETWEEN '2026-01-01' AND '2026-01-31'`,
+      [fixture.companyId, fixture.accounts.bank!.id],
+    );
+    await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-lines/${janLine.id}/match`,
+      {
+        allocations: [
+          {
+            journalId: janGlRows.rows[0]!.journal_id,
+            journalLineId: janGlRows.rows[0]!.id,
+            amount: '50000.00',
+          },
+        ],
+        reason: 'Match Jan BDT 50,000 inflow.',
+      },
+    );
+    const janPrep = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId, periodId: janPeriod.id },
+    );
+    expect(janPrep.json().reconciliation.assuranceLevel).toBe('CLOSING_BALANCE_PROVED');
+    const janRev = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/${janPrep.json().reconciliation.id}/review`,
+      { note: 'Jan closing balance BDT 50,000 proved against statement.' },
+    );
+    expect(janRev.statusCode, janRev.body).toBe(200);
+
+    // Confirm Feb closing balance BDT 50,000 with evidence -> Feb closes & locks cleanly
+    const febEvidencedPrep = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId,
+        periodId: febPeriod.id,
+        statementClosingBalance: '50000.00',
+        statementEvidenceReference: 'BRAC-STMT-2026-02-CLOSING-CONFIRMED',
+      },
+    );
+    expect(febEvidencedPrep.statusCode, febEvidencedPrep.body).toBe(200);
+    expect(febEvidencedPrep.json().reconciliation.assuranceLevel).toBe('CLOSING_BALANCE_PROVED');
+    const febEvidencedRev = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-reconciliations/${febEvidencedPrep.json().reconciliation.id}/review`,
+      {
+        note: 'Confirmed BDT 50,000.00 closing balance with independent statement PDF.',
+        evidenceReference: 'BRAC-STMT-2026-02-CLOSING-CONFIRMED',
+      },
+    );
+    expect(febEvidencedRev.statusCode, febEvidencedRev.body).toBe(200);
+
+    const febRefresh = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/close-runs/${unprovedClose.json().closeRun.id}/refresh`,
+    );
+    expect(febRefresh.statusCode, febRefresh.body).toBe(200);
+    expect(febRefresh.json().closeRun.checks.find((c: any) => c.key === 'BANK_RECONCILIATION').passed).toBe(true);
+    const febSubmit = await submitCloseRun(fixture, unprovedClose.json().closeRun.id);
+    expect(febSubmit.statusCode, febSubmit.body).toBe(200);
+    const febApprove = await decideCloseRun(fixture, unprovedClose.json().closeRun.id, 'APPROVE');
+    expect(febApprove.statusCode, febApprove.body).toBe(200);
+    expect(febApprove.json().closeRun.periodStatus).toBe('LOCKED');
   });
 });

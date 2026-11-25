@@ -7,6 +7,7 @@ import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpe
 import {
   authed,
   login,
+  seedCompanyMembership,
   seedMembership,
   seedOrganisation,
   seedUser,
@@ -312,42 +313,502 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       expect(summary.holidayShiftedCount).toBeGreaterThan(0);
     });
 
-    it('records NBR ACK reference and locks accounting period', async () => {
-      const listRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/events`);
-      // Select an upcoming event for a future period (e.g. June 2027) so filing it is on-time
-      const targetPeriod = periods[periods.length - 1]!;
-      const vatEvt = listRes.json().events.find((e: any) => e.category === 'VAT_91' && e.periodId === targetPeriod.id);
-      expect(vatEvt).toBeDefined();
+    it('decouples NBR filing receipt from GL period lock and applies single close policy across callers (CLOSE-001)', async () => {
+      const suffix = randomUUID().slice(0, 8);
+      const controllerEmail = `comp-controller-${suffix}@example.test`;
+      const accountantEmail = `comp-accountant-${suffix}@example.test`;
+      const controllerId = await seedUser(database.pool, {
+        email: controllerEmail,
+        name: `Comp Controller ${suffix}`,
+      });
+      const accountantId = await seedUser(database.pool, {
+        email: accountantEmail,
+        name: `Comp Accountant ${suffix}`,
+      });
+      const controllerMembershipId = await seedMembership(database.pool, organisationId, controllerId, 'CONTROLLER');
+      const accountantMembershipId = await seedMembership(database.pool, organisationId, accountantId, 'ACCOUNTANT');
+      await seedCompanyMembership(database.pool, organisationId, companyId, controllerMembershipId);
+      await seedCompanyMembership(database.pool, organisationId, companyId, accountantMembershipId);
+      const controllerCookies = (await login(app, controllerEmail)).cookies;
+      const accountantCookies = (await login(app, accountantEmail)).cookies;
 
-      const fileRes = await authed(
+      const listRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/events`);
+      // Future open periods in this FY
+      const noRunPeriod = periods[periods.length - 1]!;
+      const policyPeriod = periods[periods.length - 2]!;
+      const vatEvtNoRun = listRes
+        .json()
+        .events.find((e: any) => e.category === 'VAT_91' && e.periodId === noRunPeriod.id);
+      const tdsEvtNoRun = listRes
+        .json()
+        .events.find((e: any) => e.category === 'TDS_MONTHLY' && e.periodId === noRunPeriod.id);
+      const vdsEvtNoRun = listRes
+        .json()
+        .events.find((e: any) => e.category === 'VDS_DEPOSIT' && e.periodId === noRunPeriod.id);
+      const vatEvtPolicy = listRes
+        .json()
+        .events.find((e: any) => e.category === 'VAT_91' && e.periodId === policyPeriod.id);
+      const tdsEvtPolicy = listRes
+        .json()
+        .events.find((e: any) => e.category === 'TDS_MONTHLY' && e.periodId === policyPeriod.id);
+      expect(vatEvtNoRun).toBeDefined();
+      expect(tdsEvtNoRun).toBeDefined();
+      expect(vdsEvtNoRun).toBeDefined();
+      expect(vatEvtPolicy).toBeDefined();
+      expect(tdsEvtPolicy).toBeDefined();
+
+      // 1. Filing with lockPeriod=true when no close run exists: FILED persists, period stays OPEN
+      const fileNoClose = await authed(
         app,
-        ownerCookies,
+        controllerCookies,
         'POST',
-        `/api/v1/companies/${companyId}/compliance/events/${vatEvt.id}/file`,
+        `/api/v1/companies/${companyId}/compliance/events/${vatEvtNoRun.id}/file`,
         {
-          filingReference: 'NBR-MUSHAK-91-2027-06-00998',
-          notes: 'Mushak 9.1 filed with NBR e-VAT portal; ACK confirmed.',
+          filingReference: 'NBR-MUSHAK-91-NO-RUN',
+          notes: 'Filed before close run was submitted.',
           lockPeriod: true,
         },
       );
-      expect(fileRes.statusCode).toBe(200);
-      const filed = fileRes.json().event;
-      expect(filed.status).toBe('FILED');
-      expect(filed.filingReference).toBe('NBR-MUSHAK-91-2027-06-00998');
-      expect(filed.filedAt).not.toBeNull();
-
-      // Verify period is locked in database
-      const periodCheck = await database.pool.query<{ status: string }>(
+      expect(fileNoClose.statusCode, fileNoClose.body).toBe(200);
+      expect(fileNoClose.json().event.status).toBe('FILED');
+      expect(fileNoClose.json().event.filingReference).toBe('NBR-MUSHAK-91-NO-RUN');
+      expect(fileNoClose.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_WORKFLOW_REQUIRED',
+      });
+      const periodCheck1 = await database.pool.query<{ status: string }>(
         `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
-        [companyId, vatEvt.periodId],
+        [companyId, noRunPeriod.id],
       );
-      expect(periodCheck.rows[0]!.status).toBe('LOCKED');
+      expect(periodCheck1.rows[0]!.status).toBe('OPEN');
 
-      // Verify summary on-time rate
+      // 2. Accountant (lacks APPROVE_CLOSE_CHECKER) filing with lockPeriod=true: FILED persists, period stays OPEN
+      const acctFile = await authed(
+        app,
+        accountantCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${tdsEvtNoRun.id}/file`,
+        {
+          filingReference: 'NBR-TDS-ACCT-001',
+          lockPeriod: true,
+        },
+      );
+      expect(acctFile.statusCode, acctFile.body).toBe(200);
+      expect(acctFile.json().event.status).toBe('FILED');
+      expect(acctFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_CHECKER_REQUIRED',
+      });
+      const periodCheck2 = await database.pool.query<{ status: string }>(
+        `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+        [companyId, noRunPeriod.id],
+      );
+      expect(periodCheck2.rows[0]!.status).toBe('OPEN');
+
+      // 3. Prepare & submit a close run for policyPeriod by owner, then test self-review via filing AND close decide
+      const closeCreate = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/close-runs`, {
+        periodId: policyPeriod.id,
+      });
+      expect(closeCreate.statusCode, closeCreate.body).toBe(201);
+      const runId = closeCreate.json().closeRun.id as string;
+      const closeSubmit = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/close-runs/${runId}/submit`,
+        { evidenceReference: 'CLOSE-POLICY-001' },
+      );
+      expect(closeSubmit.statusCode, closeSubmit.body).toBe(200);
+
+      // Maker (owner) tries lockPeriod=true on filing: filing persists, period stays OPEN due to self-review
+      const selfReviewFile = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${vatEvtPolicy.id}/file`,
+        {
+          filingReference: 'NBR-MUSHAK-91-SELF',
+          lockPeriod: true,
+        },
+      );
+      expect(selfReviewFile.statusCode, selfReviewFile.body).toBe(200);
+      expect(selfReviewFile.json().event.status).toBe('FILED');
+      expect(selfReviewFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_SELF_APPROVAL',
+      });
+      const periodCheck3 = await database.pool.query<{ status: string }>(
+        `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+        [companyId, policyPeriod.id],
+      );
+      expect(periodCheck3.rows[0]!.status).toBe('OPEN');
+
+      // 3b. Cross-period closeRunId mismatch: filing noRunPeriod with policyPeriod's SUBMITTED closeRunId
+      //     must save FILED without approving policyPeriod's close run or locking either period
+      const mismatchFile = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${vdsEvtNoRun.id}/file`,
+        {
+          filingReference: 'NBR-VDS-MISMATCH-001',
+          lockPeriod: true,
+          closeRunId: runId,
+        },
+      );
+      expect(mismatchFile.statusCode, mismatchFile.body).toBe(200);
+      expect(mismatchFile.json().event.status).toBe('FILED');
+      expect(mismatchFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: false,
+        reasonCode: 'CLOSE_RUN_PERIOD_MISMATCH',
+      });
+      const mismatchPeriodCheck = await database.pool.query<{ id: string; status: string }>(
+        `SELECT id, status FROM periods WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+        [companyId, [noRunPeriod.id, policyPeriod.id]],
+      );
+      for (const row of mismatchPeriodCheck.rows) {
+        expect(row.status).toBe('OPEN');
+      }
+      const runBeforeValidCheckerLock = await database.pool.query<{ status: string }>(
+        `SELECT status FROM close_runs WHERE company_id = $1 AND id = $2`,
+        [companyId, runId],
+      );
+      expect(runBeforeValidCheckerLock.rows[0]!.status).toBe('SUBMITTED');
+
+      // 4. Independent checker (controller) files another obligation on policyPeriod with lockPeriod=true:
+      //    approves the SUBMITTED close run and locks the period via the shared close policy.
+      const checkerFile = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${companyId}/compliance/events/${tdsEvtPolicy.id}/file`,
+        {
+          filingReference: 'NBR-TDS-CHECKER-LOCK',
+          lockPeriod: true,
+        },
+      );
+      expect(checkerFile.statusCode, checkerFile.body).toBe(200);
+      expect(checkerFile.json().event.status).toBe('FILED');
+      expect(checkerFile.json().periodLock).toMatchObject({
+        requested: true,
+        locked: true,
+        closeRunId: runId,
+      });
+
+      const periodCheck4 = await database.pool.query<{ status: string }>(
+        `SELECT status FROM periods WHERE company_id = $1 AND id = $2`,
+        [companyId, policyPeriod.id],
+      );
+      expect(periodCheck4.rows[0]!.status).toBe('LOCKED');
+
+      const runAfterLock = await database.pool.query<{ status: string; decided_by: string | null }>(
+        `SELECT status, decided_by FROM close_runs WHERE company_id = $1 AND id = $2`,
+        [companyId, runId],
+      );
+      expect(runAfterLock.rows[0]).toEqual({ status: 'APPROVED', decided_by: controllerId });
+
+      // Verify summary reflects all filed events
       const sumRes = await authed(app, ownerCookies, 'GET', `/api/v1/companies/${companyId}/compliance/summary`);
       expect(sumRes.statusCode).toBe(200);
-      expect(sumRes.json().summary.counts.filed).toBeGreaterThanOrEqual(1);
+      expect(sumRes.json().summary.counts.filed).toBeGreaterThanOrEqual(4);
       expect(sumRes.json().summary.filedOnTimeRate).toBe(100);
+    });
+
+    it('isolates July 100,000 and August 200,000 poisha monthly liabilities at API and CSV export, freezes filed July, and nets period-attributed challan deposits (FIN-04)', async () => {
+      const suffix = randomUUID().slice(0, 8);
+      const finCompanyRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
+        legalName: `FIN04 Scope Ltd ${suffix}`,
+        tradeName: `FIN04 ${suffix}`,
+        ...COMPANY_PROFILE,
+      });
+      expect(finCompanyRes.statusCode, finCompanyRes.body).toBe(201);
+      const finCoId = finCompanyRes.json().company.id as string;
+
+      const fyRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/fiscal-years`, {
+        startDate: '2026-07-01',
+        endDate: '2027-06-30',
+      });
+      expect(fyRes.statusCode, fyRes.body).toBe(201);
+      const finFyId = fyRes.json().fiscalYear.id as string;
+
+      const finAccounts: Record<string, string> = {};
+      for (const acc of STATUTORY_ACCOUNTS) {
+        const accRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/accounts`, {
+          code: acc.code,
+          nameEn: acc.nameEn,
+          accountType: acc.accountType,
+          subCategory: acc.subCategory,
+          ifrsCategory: 'NA_BALANCE_SHEET',
+          controlSubledger: acc.controlSubledger,
+          taxMapping: {},
+          isActive: true,
+        });
+        expect(accRes.statusCode, accRes.body).toBe(201);
+        finAccounts[acc.key] = accRes.json().account.id as string;
+      }
+
+      const genRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/compliance/generate`, {
+        fiscalYearId: finFyId,
+      });
+      expect(genRes.statusCode, genRes.body).toBe(201);
+
+      const postJournal = async (date: string, narration: string, lines: Array<{ accountId: string; debit: string; credit: string }>) => {
+        const createRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/journals`, {
+          date,
+          narration,
+          lines,
+        });
+        expect(createRes.statusCode, createRes.body).toBe(201);
+        const jId = createRes.json().journal.id as string;
+        const postRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/journals/${jId}/post`);
+        expect(postRes.statusCode, postRes.body).toBe(200);
+        return jId;
+      };
+
+      // July accrual: TDS 100,000 poisha (BDT 1,000.00) and VDS 50,000 poisha (BDT 500.00)
+      const julyJournalId = await postJournal('2026-07-15', 'July TDS and VDS accrual', [
+        { accountId: finAccounts.expense!, debit: '1500', credit: '0' },
+        { accountId: finAccounts.vendorTds!, debit: '0', credit: '1000' },
+        { accountId: finAccounts.vdsPayable!, debit: '0', credit: '500' },
+      ]);
+
+      // August accrual: TDS 200,000 poisha (BDT 2,000.00) and VDS 80,000 poisha (BDT 800.00)
+      await postJournal('2026-08-10', 'August TDS and VDS accrual', [
+        { accountId: finAccounts.expense!, debit: '2800', credit: '0' },
+        { accountId: finAccounts.vendorTds!, debit: '0', credit: '2000' },
+        { accountId: finAccounts.vdsPayable!, debit: '0', credit: '800' },
+      ]);
+
+      const listRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${finCoId}/compliance/events?fiscalYearId=${finFyId}`,
+      );
+      expect(listRes.statusCode, listRes.body).toBe(200);
+      const events = listRes.json().events as Array<{
+        id: string;
+        category: string;
+        statutoryDeadline: string;
+        estimatedLiabilityPoisha: string;
+        status: string;
+        liabilityWindow?: {
+          from: string;
+          to: string;
+          basis: string;
+          accruedPoisha: string;
+          depositedPoisha: string;
+          netPoisha: string;
+          frozenAtFiling: boolean;
+        };
+      }>;
+
+      const julyTds = events.find((e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-08-15')!;
+      const augTds = events.find((e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-09-15')!;
+      const julyVds = events.find((e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-08-15')!;
+      const augVds = events.find((e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-09-15')!;
+
+      expect(julyTds.estimatedLiabilityPoisha).toBe('100000');
+      expect(julyTds.liabilityWindow).toMatchObject({
+        from: '2026-07-01',
+        to: '2026-07-31',
+        basis: 'PERIOD_NET',
+        accruedPoisha: '100000',
+        depositedPoisha: '0',
+        netPoisha: '100000',
+        frozenAtFiling: false,
+      });
+      expect(augTds.estimatedLiabilityPoisha).toBe('200000');
+      expect(augTds.liabilityWindow).toMatchObject({
+        from: '2026-08-01',
+        to: '2026-08-31',
+        basis: 'PERIOD_NET',
+        accruedPoisha: '200000',
+        depositedPoisha: '0',
+        netPoisha: '200000',
+        frozenAtFiling: false,
+      });
+      expect(julyVds.estimatedLiabilityPoisha).toBe('50000');
+      expect(augVds.estimatedLiabilityPoisha).toBe('80000');
+
+      const csvBeforeFile = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${finCoId}/compliance/events/export?fiscalYearId=${finFyId}&category=TDS_MONTHLY`,
+      );
+      expect(csvBeforeFile.statusCode, csvBeforeFile.body).toBe(200);
+      expect(csvBeforeFile.headers['content-type']).toContain('text/csv');
+      const csvLinesBefore = csvBeforeFile.body.trim().split('\r\n');
+      const julyCsvLine = csvLinesBefore.find((line) => line.includes('2026-07-01,2026-07-31'));
+      const augCsvLine = csvLinesBefore.find((line) => line.includes('2026-08-01,2026-08-31'));
+      expect(julyCsvLine).toContain(',100000,1000.00,');
+      expect(augCsvLine).toContain(',200000,2000.00,');
+
+      // File July TDS after August has already been posted: must freeze 100,000 poisha (not 300,000)
+      const fileJulyRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${finCoId}/compliance/events/${julyTds.id}/file`,
+        {
+          filingReference: 'NBR-TDS-JUL-100K',
+          lockPeriod: false,
+        },
+      );
+      expect(fileJulyRes.statusCode, fileJulyRes.body).toBe(200);
+      expect(fileJulyRes.json().event.status).toBe('FILED');
+      expect(fileJulyRes.json().event.estimatedLiabilityPoisha).toBe('100000');
+      expect(fileJulyRes.json().event.liabilityWindow).toMatchObject({
+        basis: 'FILED_SNAPSHOT',
+        frozenAtFiling: true,
+        netPoisha: '100000',
+      });
+
+      // Post a late July TDS adjustment (+50,000) and refresh schedule: filed July must remain frozen at 100,000
+      await postJournal('2026-07-22', 'Late July TDS adjustment', [
+        { accountId: finAccounts.expense!, debit: '500', credit: '0' },
+        { accountId: finAccounts.vendorTds!, debit: '0', credit: '500' },
+      ]);
+      const regenRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/compliance/generate`, {
+        fiscalYearId: finFyId,
+      });
+      expect(regenRes.statusCode, regenRes.body).toBe(201);
+
+      // Attribute a treasury challan deposit in August against July VDS (50,000 poisha, tax_period = 2026-07)
+      const actorLookup = await database.pool.query<{ created_by: string; period_id: string }>(
+        `SELECT created_by, period_id FROM journals WHERE company_id = $1 AND id = $2`,
+        [finCoId, julyJournalId],
+      );
+      const actorId = actorLookup.rows[0]!.created_by;
+      const augPeriodRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM periods WHERE company_id = $1 AND code = '2026-08'`,
+        [finCoId],
+      );
+      const augPeriodId = augPeriodRes.rows[0]!.id;
+      const partyId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO parties (id, company_id, code, name_en, type, credit_days, credit_limit_poisha, status)
+         VALUES ($1, $2, 'SUP-FIN04', 'FIN04 Supplier', 'SUPPLIER', 30, 0, 'ACTIVE')`,
+        [partyId, finCoId],
+      );
+      const bankId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO bank_accounts (id, company_id, name, kind, provider, masked_number, branch, gl_account_id, opening_poisha, status, is_principal, created_by)
+         VALUES ($1, $2, 'FIN04 Bank', 'BANK', 'Test Bank', '****9090', 'Dhaka', $3, 0, 'ACTIVE', true, $4)`,
+        [bankId, finCoId, finAccounts.cash!, actorId],
+      );
+      const vdsBillId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO purchase_documents (
+           id, company_id, doc_type, status, document_no, supplier_invoice_no, supplier_invoice_date,
+           party_id, doc_date, due_date, narration_en, subtotal_poisha, cost_poisha, gross_poisha,
+           vds_poisha, tds_poisha, net_payable_poisha, tax_pack_version, tax_decision_state,
+           posted_at, posted_by, created_by
+         ) VALUES ($1,$2,'PURCHASE_BILL','POSTED',$3,$4,'2026-07-10',$5,'2026-07-10','2026-08-09',
+                   'FIN04 VDS bill',500000,500000,500000,50000,0,450000,'bd-2026-v1','SUPPORTED',now(),$6,$6)`,
+        [vdsBillId, finCoId, `PB-FIN04-${suffix}`, `SINV-FIN04-${suffix}`, partyId, actorId],
+      );
+      const vdsPayId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO purchase_payments (
+           id, company_id, status, payment_number, payment_date, party_id, bank_account_id,
+           amount_poisha, vds_poisha, tds_poisha, allocated_poisha, journal_id, idempotency_key, created_by
+         ) VALUES ($1,$2,'POSTED',$3,'2026-07-10',$4,$5,450000,50000,0,500000,$6,$7,$8)`,
+        [vdsPayId, finCoId, `PAY-FIN04-${suffix}`, partyId, bankId, julyJournalId, `pay-fin04-${suffix}`, actorId],
+      );
+      const vdsAllocId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO purchase_payment_allocations (
+           id, company_id, payment_id, document_id, amount_poisha, base_poisha, vds_poisha, tds_poisha, created_by
+         ) VALUES ($1,$2,$3,$4,500000,500000,50000,0,$5)`,
+        [vdsAllocId, finCoId, vdsPayId, vdsBillId, actorId],
+      );
+      const vdsLiabId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO purchase_withholding_liabilities (
+           id, company_id, source_type, bill_id, payment_id, allocation_id, party_id, tax_type, tax_period,
+           base_poisha, rate_bps, amount_poisha, status, journal_id, created_by
+         ) VALUES ($1, $2, 'PAYMENT', $3, $4, $5, $6, 'VDS', '2026-07', 500000, 1000, 50000, 'PENDING', $7, $8)`,
+        [vdsLiabId, finCoId, vdsBillId, vdsPayId, vdsAllocId, partyId, julyJournalId, actorId],
+      );
+      const challanJournalId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO journals (
+           id, company_id, book_type, period_id, document_date, posting_date, source_module,
+           narration_en, currency, status, created_by
+         ) VALUES ($1, $2, 'STATUTORY_BD', $3, '2026-08-12', '2026-08-12', 'TREASURY',
+                   'Treasury VDS challan for July paid in August', 'BDT', 'DRAFT', $4)`,
+        [challanJournalId, finCoId, augPeriodId, actorId],
+      );
+      await database.pool.query(
+        `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+         VALUES ($1, $2, 1, $3, 50000, 0), ($1, $2, 2, $4, 0, 50000)`,
+        [finCoId, challanJournalId, finAccounts.vdsPayable!, finAccounts.cash!],
+      );
+      await database.pool.query(
+        `UPDATE journals SET status = 'POSTED', journal_number = $3, posted_at = now(), posted_by = $4
+          WHERE company_id = $1 AND id = $2`,
+        [finCoId, challanJournalId, `JE-TR-${suffix}`, actorId],
+      );
+      const challanId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO treasury_challans (
+           id, company_id, challan_number, status, deposit_date, bank_account_id, bank_branch,
+           deposit_reference, evidence_reference, total_poisha, journal_id, idempotency_key, created_by
+         ) VALUES ($1, $2, $3, 'POSTED', '2026-08-12', $4, 'Dhaka', 'DEP-FIN04', 'ev/fin04.pdf', 50000, $5, $6, $7)`,
+        [challanId, finCoId, `CH-${suffix}`, bankId, challanJournalId, `fin04-${suffix}`, actorId],
+      );
+      await database.pool.query(
+        `INSERT INTO treasury_challan_items (company_id, challan_id, liability_id, tax_type, amount_poisha, economic_code)
+         VALUES ($1, $2, $3, 'VDS', 50000, '1/1141/0010/0311')`,
+        [finCoId, challanId, vdsLiabId],
+      );
+      await database.pool.query(
+        `UPDATE purchase_withholding_liabilities
+            SET status = 'DEPOSITED', challan_id = $3, deposited_at = now(), economic_code = '1/1141/0010/0311'
+          WHERE company_id = $1 AND id = $2`,
+        [finCoId, vdsLiabId, challanId],
+      );
+
+      const afterRes = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${finCoId}/compliance/events?fiscalYearId=${finFyId}`,
+      );
+      expect(afterRes.statusCode, afterRes.body).toBe(200);
+      const afterEvents = afterRes.json().events as typeof events;
+      const julyTdsAfter = afterEvents.find((e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-08-15')!;
+      const augTdsAfter = afterEvents.find((e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-09-15')!;
+      const julyVdsAfter = afterEvents.find((e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-08-15')!;
+      const augVdsAfter = afterEvents.find((e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-09-15')!;
+
+      expect(julyTdsAfter.estimatedLiabilityPoisha).toBe('100000');
+      expect(julyTdsAfter.liabilityWindow?.frozenAtFiling).toBe(true);
+      expect(augTdsAfter.estimatedLiabilityPoisha).toBe('200000');
+      expect(julyVdsAfter.estimatedLiabilityPoisha).toBe('0');
+      expect(julyVdsAfter.liabilityWindow).toMatchObject({
+        accruedPoisha: '50000',
+        depositedPoisha: '50000',
+        netPoisha: '0',
+      });
+      expect(augVdsAfter.estimatedLiabilityPoisha).toBe('80000');
+
+      const csvAfter = await authed(
+        app,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${finCoId}/compliance/events/export?fiscalYearId=${finFyId}&category=TDS_MONTHLY`,
+      );
+      expect(csvAfter.statusCode, csvAfter.body).toBe(200);
+      const csvLinesAfter = csvAfter.body.trim().split('\r\n');
+      expect(csvLinesAfter.find((line) => line.includes('2026-07-01,2026-07-31'))).toContain(',100000,1000.00,');
+      expect(csvLinesAfter.find((line) => line.includes('2026-08-01,2026-08-31'))).toContain(',200000,2000.00,');
     });
   });
 });

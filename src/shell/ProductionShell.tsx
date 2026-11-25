@@ -7,7 +7,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { Keyboard, Scale } from 'lucide-react';
+import { Keyboard } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { usePreferences } from '../preferences/AppPreferences';
 import { AppPreferencesProvider } from '../preferences/AppPreferences';
@@ -77,11 +77,33 @@ function ProductionShellContent() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [navOpen, setNavOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(true);
   const [rail, setRail] = useState<boolean>(readRail);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const skipLinkRef = useRef<HTMLAnchorElement>(null);
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    setIsDesktop(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const mobileModalActive = !isDesktop && navOpen;
+    if (contentRef.current) {
+      contentRef.current.inert = mobileModalActive;
+    }
+    if (skipLinkRef.current) {
+      skipLinkRef.current.inert = mobileModalActive;
+    }
+  }, [isDesktop, navOpen]);
 
   const resolved = resolveNavigationPath(location.pathname);
   const section = resolved?.section ?? null;
@@ -182,23 +204,23 @@ function ProductionShellContent() {
 
   return (
     <div className="ql-theme ql-app min-h-screen bg-ql-paper text-ql-ink">
-      <a href="#main-content" className="ql-skip-link">
+      <a ref={skipLinkRef} href="#main-content" className="ql-skip-link">
         {L('Skip to main content', 'মূল বিষয়বস্তুতে যান')}
       </a>
       <div className="flex min-h-screen">
         <AppSidebar
           currentPath={location.pathname}
           mobileOpen={navOpen}
+          isDesktop={isDesktop}
           rail={rail}
           onClose={() => setNavOpen(false)}
           onToggleRail={toggleRail}
           onOpenPalette={() => setPaletteOpen(true)}
           menuTriggerRef={menuTriggerRef}
         />
-        {navOpen ? (
-          <button
-            type="button"
-            aria-label={L('Close navigation overlay', 'নেভিগেশন ওভারলে বন্ধ করুন')}
+        {navOpen && !isDesktop ? (
+          <div
+            aria-hidden="true"
             onClick={() => {
               setNavOpen(false);
               window.setTimeout(() => menuTriggerRef.current?.focus(), 0);
@@ -206,9 +228,14 @@ function ProductionShellContent() {
             className="fixed inset-0 z-[45] bg-ql-ink/40 lg:hidden"
           />
         ) : null}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div
+          ref={contentRef}
+          aria-hidden={!isDesktop && navOpen ? true : undefined}
+          className="flex min-w-0 flex-1 flex-col"
+        >
           <AppTopBar
             currentPath={location.pathname}
+            navOpen={navOpen}
             onOpenMenu={() => setNavOpen(true)}
             onOpenPalette={() => setPaletteOpen(true)}
             menuTriggerRef={menuTriggerRef}
@@ -225,13 +252,6 @@ function ProductionShellContent() {
               )}
             </span>
             <span className="flex items-center gap-3">
-              <span className="flex items-center gap-2 text-ql-ink-subtle">
-                <Scale size={14} aria-hidden />
-                {L(
-                  'Books balanced in real time · Ready for review',
-                  'তাৎক্ষণিক সুষম খতিয়ান · পর্যালোচনার জন্য প্রস্তুত',
-                )}
-              </span>
               <button
                 type="button"
                 onClick={() => setShortcutsOpen(true)}

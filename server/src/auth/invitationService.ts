@@ -172,6 +172,7 @@ export async function createOrResendInvitation(
         await client.query('DELETE FROM invitation_companies WHERE invitation_id = $1', [invitationId]);
         await writeAuditEvent(client, {
           organisationId: input.actor.organisationId,
+          scopeCompanyIds: uniqueCompanyIds,
           actorUserId: input.actorUserId,
           action: 'invitation.resent',
           entityType: 'invitation',
@@ -192,6 +193,7 @@ export async function createOrResendInvitation(
         }
         await writeAuditEvent(client, {
           organisationId: input.actor.organisationId,
+          scopeCompanyIds: uniqueCompanyIds,
           actorUserId: input.actorUserId,
           action: 'invitation.created',
           entityType: 'invitation',
@@ -292,8 +294,13 @@ export async function resendInvitation(
         WHERE id = $1`,
       [row.id, hashToken(token), expiresAt],
     );
+    const scopedCompanies = await client.query<{ company_id: string }>(
+      `SELECT company_id FROM invitation_companies WHERE invitation_id = $1`,
+      [row.id],
+    );
     await writeAuditEvent(client, {
       organisationId: input.organisationId,
+      scopeCompanyIds: scopedCompanies.rows.map((item) => item.company_id),
       actorUserId: input.actorUserId,
       action: 'invitation.resent',
       entityType: 'invitation',
@@ -346,8 +353,13 @@ export async function revokeInvitation(
       throw new AppError(409, 'INVITATION_NOT_PENDING', 'This invitation is no longer pending.');
     }
     await client.query('UPDATE invitations SET revoked_at = now() WHERE id = $1', [row.id]);
+    const scopedCompanies = await client.query<{ company_id: string }>(
+      `SELECT company_id FROM invitation_companies WHERE invitation_id = $1`,
+      [row.id],
+    );
     await writeAuditEvent(client, {
       organisationId: input.organisationId,
+      scopeCompanyIds: scopedCompanies.rows.map((item) => item.company_id),
       actorUserId: input.actorUserId,
       action: 'invitation.revoked',
       entityType: 'invitation',
@@ -552,10 +564,19 @@ export async function acceptInvitation(
       }
       membershipId = membership.id;
       if (membership.status === 'REMOVED') {
-        await client.query(`DELETE FROM company_memberships WHERE organisation_id = $1 AND membership_id = $2`, [
-          invitation.organisation_id,
-          membershipId,
-        ]);
+        if (companies.rows.length === 0) {
+          await client.query(`DELETE FROM company_memberships WHERE organisation_id = $1 AND membership_id = $2`, [
+            invitation.organisation_id,
+            membershipId,
+          ]);
+        } else {
+          await client.query(
+            `UPDATE company_memberships
+                SET status = 'REVOKED', revoked_at = COALESCE(revoked_at, now())
+              WHERE organisation_id = $1 AND membership_id = $2 AND status <> 'REVOKED'`,
+            [invitation.organisation_id, membershipId],
+          );
+        }
       }
       await client.query(`UPDATE memberships SET role = $2, status = 'ACTIVE' WHERE id = $1`, [
         membershipId,
@@ -576,17 +597,25 @@ export async function acceptInvitation(
 
     for (const company of companies.rows) {
       await client.query(
-        `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status)
-         VALUES ($1, $2, $3, 'ACTIVE')
+        `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status, granted_by)
+         VALUES ($1, $2, $3, 'ACTIVE', $4)
          ON CONFLICT (membership_id, company_id)
-         DO UPDATE SET status = 'ACTIVE', role_override = company_memberships.role_override`,
-        [invitation.organisation_id, company.id, membershipId],
+         DO UPDATE SET
+           status = 'ACTIVE',
+           role_override = NULL,
+           revoked_at = NULL,
+           revoked_by = NULL,
+           granted_by = EXCLUDED.granted_by,
+           updated_at = now()`,
+        [invitation.organisation_id, company.id, membershipId, invitation.invited_by],
       );
     }
 
     await client.query('UPDATE invitations SET accepted_at = now() WHERE id = $1', [invitation.id]);
+    const acceptedCompanyIds = companies.rows.map((company) => company.id);
     await writeAuditEvent(client, {
       organisationId: invitation.organisation_id,
+      scopeCompanyIds: acceptedCompanyIds,
       actorUserId: userId,
       sessionId: input.currentSessionId ?? null,
       action: 'invitation.accepted',
@@ -594,7 +623,7 @@ export async function acceptInvitation(
       entityId: invitation.id,
       after: {
         role: invitation.role,
-        companyIds: companies.rows.map((company) => company.id),
+        companyIds: acceptedCompanyIds,
         existingAccount: Boolean(user?.password_hash),
       },
       ip: context.ip ?? null,

@@ -11,6 +11,11 @@ import {
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { Menu, X } from './icons';
 import { BRAND_NAME, FintuityLoader, FintuityLogo } from '../components/brand/FintuityBrand';
+import {
+  loadPreferredLocale,
+  MARKETING_LOCALE_KEY,
+  savePreferredLocale,
+} from '../core/storage/preferences';
 import { marketingCopy, text, type LocalizedText, type MarketingLocale } from './content';
 import './marketing.css';
 
@@ -28,7 +33,6 @@ export interface MarketingUi {
 }
 
 export const MarketingUiContext = createContext<MarketingUi | null>(null);
-const LOCALE_KEY = 'fintuity.marketing.locale';
 
 export function useMarketingUi(): MarketingUi {
   const value = useContext(MarketingUiContext);
@@ -36,22 +40,13 @@ export function useMarketingUi(): MarketingUi {
   return value;
 }
 
-function readLocale(): MarketingLocale {
-  if (typeof window === 'undefined') return 'en-BD';
-  try {
-    return window.localStorage.getItem(LOCALE_KEY) === 'bn-BD' ? 'bn-BD' : 'en-BD';
-  } catch {
-    return 'en-BD';
-  }
-}
-
 export default function MarketingApp() {
-  const [locale, setLocaleState] = useState<MarketingLocale>(readLocale);
+  const [locale, setLocaleState] = useState<MarketingLocale>(loadPreferredLocale);
 
   useEffect(() => {
     document.documentElement.lang = locale;
     try {
-      window.localStorage.setItem(LOCALE_KEY, locale);
+      window.localStorage.setItem(MARKETING_LOCALE_KEY, locale);
     } catch {
       // The choice simply resets next visit.
     }
@@ -60,7 +55,10 @@ export default function MarketingApp() {
   const value = useMemo<MarketingUi>(
     () => ({
       locale,
-      setLocale: setLocaleState,
+      setLocale: (next) => {
+        savePreferredLocale(next);
+        setLocaleState(next);
+      },
       t: (copy) => text(copy, locale),
     }),
     [locale],
@@ -126,11 +124,11 @@ function MarketingShell({ children }: { children: ReactNode }) {
       </a>
       <header className="mkt-header">
         <div className="mkt-container flex min-h-[72px] items-center justify-between gap-4">
-          <Link to="/" className="flex min-h-11 items-center gap-2.5" aria-label={`${BRAND_NAME} home`}>
+          <Link to="/" className="flex min-h-11 items-center gap-2.5" aria-label={t({ en: `${BRAND_NAME} home`, bn: `${BRAND_NAME} হোম` })}>
             <FintuityLogo height={52} className="max-w-[220px]" />
           </Link>
 
-          <nav className="hidden items-center gap-1 lg:flex" aria-label="Primary">
+          <nav className="hidden items-center gap-1 lg:flex" aria-label={t({ en: 'Primary', bn: 'প্রাথমিক নেভিগেশন' })}>
             {links.map((link) =>
               link.href.startsWith('/#') ? (
                 <a key={link.href} href={link.href} className="mkt-nav-link">
@@ -171,7 +169,7 @@ function MarketingShell({ children }: { children: ReactNode }) {
 
         {menuOpen ? (
           <div id="marketing-mobile-nav" className="border-t border-ql-border lg:hidden">
-            <nav className="mkt-container flex flex-col py-3" aria-label="Mobile">
+            <nav className="mkt-container flex flex-col py-3" aria-label={t({ en: 'Mobile', bn: 'মোবাইল নেভিগেশন' })}>
               {links.map((link) =>
                 link.href.startsWith('/#') ? (
                   <a key={link.href} href={link.href} className="mkt-nav-link">

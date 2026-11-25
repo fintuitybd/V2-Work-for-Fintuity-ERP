@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import { resolveRangeScope, type ReportScopeInput } from './common.ts';
 import { getProfitAndLossReport } from './statements.ts';
+import { AppError } from '../errors.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -66,6 +67,9 @@ export interface CorporateTaxBreakdown {
 
 export interface CorporateTaxScheduleDto {
   companyId: string;
+  branchScope: 'ALL';
+  scopeLabelEn: string;
+  scopeLabelBn: string;
   from: string;
   to: string;
   corporateTaxRateBps: number;
@@ -142,6 +146,9 @@ export interface CorporateTaxScheduleInput extends ReportScopeInput {
 
 export interface ItaSection30AuditDto {
   companyId: string;
+  branchScope: 'ALL';
+  scopeLabelEn: string;
+  scopeLabelBn: string;
   from: string;
   to: string;
   cashOver50kPoisha: string;
@@ -342,9 +349,14 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
               SELECT 1
                 FROM purchase_payment_allocations ppa
                 JOIN purchase_payments pp ON pp.company_id = ppa.company_id AND pp.id = ppa.payment_id
+                LEFT JOIN journals rj ON rj.company_id = pp.company_id AND rj.id = pp.reversal_journal_id
                WHERE ppa.company_id = d.company_id
                  AND ppa.document_id = d.id
-                 AND pp.status = 'POSTED'
+                 AND pp.payment_date <= $3::date
+                 AND (
+                   pp.status = 'POSTED'
+                   OR (pp.status = 'REVERSED' AND COALESCE(rj.posting_date, pp.reversed_at::date) > $3::date)
+                 )
             )
        ), 0)::text AS cash_bills_amount,
        COALESCE((
@@ -359,9 +371,14 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
               SELECT 1
                 FROM purchase_payment_allocations ppa
                 JOIN purchase_payments pp ON pp.company_id = ppa.company_id AND pp.id = ppa.payment_id
+                LEFT JOIN journals rj ON rj.company_id = pp.company_id AND rj.id = pp.reversal_journal_id
                WHERE ppa.company_id = d.company_id
                  AND ppa.document_id = d.id
-                 AND pp.status = 'POSTED'
+                 AND pp.payment_date <= $3::date
+                 AND (
+                   pp.status = 'POSTED'
+                   OR (pp.status = 'REVERSED' AND COALESCE(rj.posting_date, pp.reversed_at::date) > $3::date)
+                 )
             )
        ), 0) AS cash_bills_count,
        COALESCE((
@@ -400,49 +417,49 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
     carrying_poisha: string;
     tax_wdv_poisha: string;
     scheduled_tax_dep: string;
+    missing_history: number;
   }>(
-    `SELECT
+    `WITH dated_balances AS (SELECT * FROM fixed_asset_balance_at($1, $3::date))
+     SELECT
        COALESCE((
          SELECT COUNT(*)::int
            FROM fixed_asset_depreciation_runs dr
           WHERE dr.company_id = $1
+            AND dr.reversed_at IS NULL
             AND dr.posting_date BETWEEN $2::date AND $3::date
        ), 0) AS run_count,
        COALESCE((
          SELECT SUM(dr.total_ifrs_depr_poisha)
            FROM fixed_asset_depreciation_runs dr
           WHERE dr.company_id = $1
+            AND dr.reversed_at IS NULL
             AND dr.posting_date BETWEEN $2::date AND $3::date
        ), 0)::text AS acct_dep,
        COALESCE((
          SELECT SUM(dr.total_tax_depr_poisha)
            FROM fixed_asset_depreciation_runs dr
           WHERE dr.company_id = $1
+            AND dr.reversed_at IS NULL
             AND dr.posting_date BETWEEN $2::date AND $3::date
        ), 0)::text AS run_tax_dep,
        COALESCE((
-         SELECT SUM(fa.cost_poisha - fa.accumulated_depreciation_poisha)
-           FROM fixed_assets fa
-          WHERE fa.company_id = $1
-            AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
-            AND fa.acquisition_date <= $3::date
+         SELECT SUM(gross_poisha - accumulated_poisha) FROM dated_balances
        ), 0)::text AS carrying_poisha,
        COALESCE((
-         SELECT SUM(fa.tax_wdv_poisha)
-           FROM fixed_assets fa
-          WHERE fa.company_id = $1
-            AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
-            AND fa.acquisition_date <= $3::date
+         SELECT SUM(tax_wdv_poisha) FROM dated_balances
        ), 0)::text AS tax_wdv_poisha,
        COALESCE((
-         SELECT SUM((fa.tax_wdv_poisha * fa.tax_third_schedule_rate_bps + 5000) / 10000)
-           FROM fixed_assets fa
-          WHERE fa.company_id = $1
-            AND fa.status IN ('ACTIVE', 'FULLY_DEPRECIATED')
-            AND fa.acquisition_date <= $3::date
-       ), 0)::text AS scheduled_tax_dep`,
+         SELECT SUM(div(tax_wdv_poisha::numeric * (policy->>'taxRateBps')::int + 5000, 10000))
+           FROM dated_balances
+       ), 0)::text AS scheduled_tax_dep,
+       (SELECT count(*)::int FROM fixed_assets a WHERE a.company_id = $1 AND a.acquisition_date <= $3::date
+          AND (a.disposed_at IS NULL OR a.disposed_at > $3::date)
+          AND NOT EXISTS (SELECT 1 FROM dated_balances b WHERE b.asset_id = a.id)) AS missing_history`,
     [companyId, from, to],
   );
+  if (depRes.rows[0]?.missing_history) {
+    throw new AppError(409, 'FIXED_ASSET_HISTORY_UNAVAILABLE', 'Historical asset balances are unavailable before the recorded opening or cutover.');
+  }
   const accountingDepreciationPoisha = BigInt(depRes.rows[0]?.acct_dep ?? '0');
   const runTaxDep = BigInt(depRes.rows[0]?.run_tax_dep ?? '0');
   const runCount = depRes.rows[0]?.run_count ?? 0;
@@ -517,12 +534,22 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
   };
 }
 
+const COMPANY_SCOPE_LABEL_EN = 'Company-wide consolidated (all branches)';
+const COMPANY_SCOPE_LABEL_BN = 'কোম্পানি-ব্যাপী একীভূত (সব শাখা)';
+
 export async function getItaSection30Audit(
   database: Queryable,
   companyId: string,
   input: ReportScopeInput,
 ): Promise<ItaSection30AuditDto> {
   const resolved = await resolveRangeScope(database, companyId, input);
+  if (resolved.scope.branchScope !== 'ALL') {
+    throw new AppError(
+      400,
+      'REPORT_BRANCH_SCOPE_UNSUPPORTED',
+      'ITA 2023 corporate income tax and Section 30 audit schedules are consolidated company-level computations and do not support branch-scoped filtering.',
+    );
+  }
   const from = resolved.from!;
   const to = resolved.to!;
   const [facts, complianceRes] = await Promise.all([
@@ -551,6 +578,9 @@ export async function getItaSection30Audit(
     facts.tdsDeductedByCustomersPoisha + facts.importAitPoisha + facts.aitPaidUnderSection154Poisha;
   return {
     companyId,
+    branchScope: 'ALL',
+    scopeLabelEn: COMPANY_SCOPE_LABEL_EN,
+    scopeLabelBn: COMPANY_SCOPE_LABEL_BN,
     from,
     to,
     cashOver50kPoisha: facts.cashPaymentsOver50kPoisha.toString(),
@@ -575,6 +605,13 @@ export async function getCorporateTaxSchedule(
   input: CorporateTaxScheduleInput,
 ): Promise<CorporateTaxScheduleDto> {
   const resolved = await resolveRangeScope(database, companyId, input);
+  if (resolved.scope.branchScope !== 'ALL') {
+    throw new AppError(
+      400,
+      'REPORT_BRANCH_SCOPE_UNSUPPORTED',
+      'ITA 2023 corporate income tax and Section 30 audit schedules are consolidated company-level computations and do not support branch-scoped filtering.',
+    );
+  }
   const from = resolved.from!;
   const to = resolved.to!;
 
@@ -622,6 +659,9 @@ export async function getCorporateTaxSchedule(
 
   return {
     companyId,
+    branchScope: 'ALL',
+    scopeLabelEn: COMPANY_SCOPE_LABEL_EN,
+    scopeLabelBn: COMPANY_SCOPE_LABEL_BN,
     from,
     to,
     corporateTaxRateBps: breakdown.corporateTaxRateBps,

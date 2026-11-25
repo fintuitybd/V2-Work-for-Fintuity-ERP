@@ -7,7 +7,7 @@ import { listAccessibleCompanies, loadOrganisationInvitations, loadOrganisationM
 import { getAuth } from '../auth/context.ts';
 import { createEmailSender, type EmailSender } from '../auth/email.ts';
 import { createOrResendInvitation, resendInvitation, revokeInvitation } from '../auth/invitationService.ts';
-import { updateMembership } from '../auth/memberService.ts';
+import { revokeCompanyGrant, updateMembership, upsertCompanyGrant } from '../auth/memberService.ts';
 import { isRole, ROLES } from '../auth/permissions.ts';
 import { consumeRateLimit } from '../auth/rateLimit.ts';
 import { hashEmail, normaliseEmail, truncateUserAgent } from '../auth/tokens.ts';
@@ -17,6 +17,17 @@ const organisationParamsSchema = z.object({ organisationId: z.string().uuid() })
 const memberParamsSchema = z.object({
   organisationId: z.string().uuid(),
   userId: z.string().uuid(),
+});
+const memberCompanyParamsSchema = z.object({
+  organisationId: z.string().uuid(),
+  userId: z.string().uuid(),
+  companyId: z.string().uuid(),
+});
+const upsertCompanyGrantSchema = z.object({
+  roleOverride: roleSchema.nullable().optional(),
+});
+const patchCompanyGrantSchema = z.object({
+  roleOverride: roleSchema.nullable(),
 });
 const invitationParamsSchema = z.object({
   organisationId: z.string().uuid(),
@@ -115,6 +126,110 @@ export const organisationRoutes: FastifyPluginAsync<OrganisationRoutesOptions> =
         },
       );
       return { updated: true };
+    },
+  );
+
+  app.put(
+    '/organisations/:organisationId/members/:userId/companies/:companyId',
+    {
+      config: {
+        auth: { mode: 'organisation', permission: 'MANAGE_USERS_AND_ORG' },
+      },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      requireVerifiedEmail(auth);
+      const params = parseInput(memberCompanyParamsSchema, request.params);
+      const body = parseInput(upsertCompanyGrantSchema, request.body ?? {});
+      if (!auth.membership || params.organisationId !== auth.membership.organisationId) {
+        throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
+      }
+      const grant = await upsertCompanyGrant(
+        app.db,
+        {
+          actor: auth.membership,
+          actorUserId: auth.user.id,
+          targetUserId: params.userId,
+          companyId: params.companyId,
+          ...(body.roleOverride === undefined ? {} : { roleOverride: body.roleOverride }),
+        },
+        {
+          ip: request.ip,
+          userAgent: truncateUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+          sessionId: auth.session.id,
+        },
+      );
+      return { grant };
+    },
+  );
+
+  app.patch(
+    '/organisations/:organisationId/members/:userId/companies/:companyId',
+    {
+      config: {
+        auth: { mode: 'organisation', permission: 'MANAGE_USERS_AND_ORG' },
+      },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      requireVerifiedEmail(auth);
+      const params = parseInput(memberCompanyParamsSchema, request.params);
+      const body = parseInput(patchCompanyGrantSchema, request.body);
+      if (!auth.membership || params.organisationId !== auth.membership.organisationId) {
+        throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
+      }
+      const grant = await upsertCompanyGrant(
+        app.db,
+        {
+          actor: auth.membership,
+          actorUserId: auth.user.id,
+          targetUserId: params.userId,
+          companyId: params.companyId,
+          roleOverride: body.roleOverride,
+          requireExistingActive: true,
+        },
+        {
+          ip: request.ip,
+          userAgent: truncateUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+          sessionId: auth.session.id,
+        },
+      );
+      return { grant };
+    },
+  );
+
+  app.delete(
+    '/organisations/:organisationId/members/:userId/companies/:companyId',
+    {
+      config: {
+        auth: { mode: 'organisation', permission: 'MANAGE_USERS_AND_ORG' },
+      },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      requireVerifiedEmail(auth);
+      const params = parseInput(memberCompanyParamsSchema, request.params);
+      if (!auth.membership || params.organisationId !== auth.membership.organisationId) {
+        throw new AppError(404, 'ORGANISATION_NOT_FOUND', 'Organisation not found.');
+      }
+      const result = await revokeCompanyGrant(
+        app.db,
+        {
+          actor: auth.membership,
+          actorUserId: auth.user.id,
+          targetUserId: params.userId,
+          companyId: params.companyId,
+        },
+        {
+          ip: request.ip,
+          userAgent: truncateUserAgent(request.headers['user-agent']),
+          requestId: request.id,
+          sessionId: auth.session.id,
+        },
+      );
+      return { revoked: true, ...result };
     },
   );
 

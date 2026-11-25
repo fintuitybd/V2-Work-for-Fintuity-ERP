@@ -8,7 +8,14 @@ import { getArAgeing } from '../sales/receivablesService.ts';
 import { getSalesTaxPolicy } from '../sales/tax.ts';
 import { formatQuantity, impliedUnitCostPoisha, parseStoredQuantity } from '../inventory/quantity.ts';
 import { executeStockCommandWithinTransaction, type InventoryAuditContext } from '../inventory/inventoryService.ts';
-import { checkDto, reportGeneratedAt, resolveAsOfScope, resolveRangeScope, type ReportScopeInput } from './common.ts';
+import {
+  checkDto,
+  reportGeneratedAt,
+  resolveAsOfScope,
+  resolveRangeScope,
+  type ReportScopeInput,
+  type ResolvedReportScope,
+} from './common.ts';
 import { REPORT_TEMPLATES } from './templates.ts';
 import type {
   AgeingReportDto,
@@ -41,11 +48,19 @@ function canExportFrom(checks: ReportCheckDto[]): boolean {
   return checks.every((check) => !check.blocksExport || check.passed);
 }
 
-function addBranchFilter(values: unknown[], branchId: string | null, alias: string, column = 'branch_id'): string {
-  if (branchId === 'UNASSIGNED') return `AND ${alias}.${column} IS NULL`;
+function branchScopeTarget(scope: ResolvedReportScope['scope']): string | null {
+  return scope.branchScope === 'UNASSIGNED' ? 'UNASSIGNED' : scope.branchId;
+}
+
+function addBranchExprFilter(values: unknown[], branchId: string | null, expr: string): string {
+  if (branchId === 'UNASSIGNED') return `AND ${expr} IS NULL`;
   if (!branchId) return '';
   values.push(branchId);
-  return `AND ${alias}.${column} = $${values.length}`;
+  return `AND ${expr} = $${values.length}`;
+}
+
+function addBranchFilter(values: unknown[], branchId: string | null, alias: string, column = 'branch_id'): string {
+  return addBranchExprFilter(values, branchId, `${alias}.${column}`);
 }
 
 function taxPeriodBounds(from: string, to: string): { from: string; to: string } {
@@ -197,10 +212,11 @@ async function getRegisterReport(
   const resolved = await resolveRangeScope(database, companyId, input);
   const from = resolved.from!;
   const to = resolved.to!;
+  const branchTarget = branchScopeTarget(resolved.scope);
   const sql =
     direction === 'SALES'
-      ? salesRegisterSql(companyId, from, to, resolved.scope.branchId)
-      : purchaseRegisterSql(companyId, from, to, resolved.scope.branchId);
+      ? salesRegisterSql(companyId, from, to, branchTarget)
+      : purchaseRegisterSql(companyId, from, to, branchTarget);
   const page = Math.max(input.page ?? 1, 1);
   const pageSize = Math.min(Math.max(input.pageSize ?? 100, 1), 500);
   const offset = (page - 1) * pageSize;
@@ -252,7 +268,7 @@ async function getRegisterReport(
     companyId,
     from,
     to,
-    resolved.scope.branchId,
+    branchTarget,
   );
 
   const mappedRows: VatRegisterLineDto[] = rows.rows.map((row) => ({
@@ -419,17 +435,20 @@ async function withholdingTotals(
   companyId: string,
   from: string,
   to: string,
-  branchId: string | null,
+  branchTarget: string | null,
 ): Promise<{ vds: bigint; tds: bigint; reverseCharge: bigint }> {
   const bounds = taxPeriodBounds(from, to);
   const values: unknown[] = [companyId, bounds.from, bounds.to, to];
-  const branchFilter = addBranchFilter(values, branchId, 'd');
+  const branchFilter = addBranchExprFilter(values, branchTarget, 'COALESCE(d.branch_id, pay.branch_id, j.branch_id)');
   const result = await database.query<{ tax_type: string; amount: string }>(
     `SELECT l.tax_type, COALESCE(SUM(l.amount_poisha), 0)::text AS amount
        FROM purchase_withholding_liabilities l
        LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
+       LEFT JOIN purchase_payments pay ON pay.company_id = l.company_id AND pay.id = l.payment_id
+       LEFT JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+       LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
       WHERE l.company_id = $1 AND l.tax_period BETWEEN $2 AND $3
-        AND (l.status <> 'REVERSED' OR (l.reversed_at IS NOT NULL AND l.reversed_at::date > $4::date))
+        AND (l.status <> 'REVERSED' OR COALESCE(rj.posting_date, l.reversed_at::date) > $4::date)
         ${branchFilter}
       GROUP BY l.tax_type`,
     values,
@@ -447,9 +466,48 @@ async function challanDeposits(
   companyId: string,
   from: string,
   to: string,
+  branchTarget: string | null = null,
 ): Promise<
   Array<{ challanId: string; challanNumber: string; depositDate: string; status: string; totalPoisha: string }>
 > {
+  if (!branchTarget) {
+    const result = await database.query<{
+      id: string;
+      challan_number: string;
+      deposit_date: Date;
+      status: string;
+      total_poisha: string;
+    }>(
+      `SELECT c.id, c.challan_number, c.deposit_date, c.status, c.total_poisha::text AS total_poisha
+         FROM treasury_challans c
+         LEFT JOIN journals cj ON cj.company_id = c.company_id AND cj.id = c.journal_id
+         LEFT JOIN journals crj ON crj.company_id = cj.company_id AND crj.id = cj.reversed_by_journal_id
+        WHERE c.company_id = $1
+          AND c.deposit_date BETWEEN $2::date AND $3::date
+          AND (c.status = 'POSTED' OR COALESCE(crj.posting_date, c.reversed_at::date) > $3::date)
+        ORDER BY c.deposit_date ASC, c.challan_number ASC`,
+      [companyId, from, to],
+    );
+    return result.rows.map((row) => ({
+      challanId: row.id,
+      challanNumber: row.challan_number,
+      depositDate: formatDatabaseDate(row.deposit_date),
+      status: row.status === 'REVERSED' ? 'POSTED' : row.status,
+      totalPoisha: row.total_poisha,
+    }));
+  }
+
+  const values: unknown[] = [companyId, from, to];
+  const itemBranchCond =
+    branchTarget === 'UNASSIGNED'
+      ? 'COALESCE(d.branch_id, pay.branch_id, lj.branch_id) IS NULL'
+      : (() => {
+          values.push(branchTarget);
+          return `COALESCE(d.branch_id, pay.branch_id, lj.branch_id) = $${values.length}`;
+        })();
+  const unitemizedBranchCond =
+    branchTarget === 'UNASSIGNED' ? 'cj.branch_id IS NULL' : `cj.branch_id = $${values.length}`;
+
   const result = await database.query<{
     id: string;
     challan_number: string;
@@ -457,17 +515,37 @@ async function challanDeposits(
     status: string;
     total_poisha: string;
   }>(
-    `SELECT c.id, c.challan_number, c.deposit_date, c.status, c.total_poisha::text AS total_poisha
+    `SELECT c.id, c.challan_number, c.deposit_date, c.status,
+            CASE
+              WHEN COUNT(tci.id) > 0 THEN COALESCE(SUM(tci.amount_poisha) FILTER (WHERE ${itemBranchCond}), 0)
+              WHEN ${unitemizedBranchCond} THEN c.total_poisha
+              ELSE 0
+            END::text AS total_poisha
        FROM treasury_challans c
-      WHERE c.company_id = $1 AND c.deposit_date BETWEEN $2::date AND $3::date
+       LEFT JOIN journals cj ON cj.company_id = c.company_id AND cj.id = c.journal_id
+       LEFT JOIN journals crj ON crj.company_id = cj.company_id AND crj.id = cj.reversed_by_journal_id
+       LEFT JOIN treasury_challan_items tci ON tci.company_id = c.company_id AND tci.challan_id = c.id
+       LEFT JOIN purchase_withholding_liabilities l ON l.company_id = tci.company_id AND l.id = tci.liability_id
+       LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
+       LEFT JOIN purchase_payments pay ON pay.company_id = l.company_id AND pay.id = l.payment_id
+       LEFT JOIN journals lj ON lj.company_id = l.company_id AND lj.id = l.journal_id
+      WHERE c.company_id = $1
+        AND c.deposit_date BETWEEN $2::date AND $3::date
+        AND (c.status = 'POSTED' OR COALESCE(crj.posting_date, c.reversed_at::date) > $3::date)
+      GROUP BY c.id, c.challan_number, c.deposit_date, c.status, c.total_poisha, cj.branch_id
+     HAVING CASE
+              WHEN COUNT(tci.id) > 0 THEN COALESCE(SUM(tci.amount_poisha) FILTER (WHERE ${itemBranchCond}), 0)
+              WHEN ${unitemizedBranchCond} THEN c.total_poisha
+              ELSE 0
+            END > 0
       ORDER BY c.deposit_date ASC, c.challan_number ASC`,
-    [companyId, from, to],
+    values,
   );
   return result.rows.map((row) => ({
     challanId: row.id,
     challanNumber: row.challan_number,
     depositDate: formatDatabaseDate(row.deposit_date),
-    status: row.status,
+    status: row.status === 'REVERSED' ? 'POSTED' : row.status,
     totalPoisha: row.total_poisha,
   }));
 }
@@ -554,6 +632,13 @@ export async function getVatReturnDraft(
   input: ReportScopeInput,
 ): Promise<VatReturnDraftDto> {
   const resolved = await resolveRangeScope(database, companyId, input);
+  if (resolved.scope.branchScope !== 'ALL') {
+    throw new AppError(
+      400,
+      'REPORT_BRANCH_SCOPE_UNSUPPORTED',
+      'Mushak 9.1 VAT Return draft is a consolidated company-level return and does not support branch-scoped filtering.',
+    );
+  }
   const from = resolved.from!;
   const to = resolved.to!;
   const sales = await getSalesVatRegisterReport(database, companyId, {
@@ -1155,6 +1240,12 @@ interface WithholdingRow {
   challan_number: string | null;
   deposit_date: Date | null;
   reversed_at: Date | null;
+  reversal_journal_date: Date | null;
+  effective_branch_id: string | null;
+  branch_code: string | null;
+  as_of_challan_id: string | null;
+  as_of_challan_number: string | null;
+  as_of_deposit_date: Date | null;
 }
 
 export async function getWithholdingRegisterReport(
@@ -1165,57 +1256,113 @@ export async function getWithholdingRegisterReport(
   const resolved = await resolveRangeScope(database, companyId, input);
   const from = resolved.from!;
   const to = resolved.to!;
+  const branchTarget = branchScopeTarget(resolved.scope);
   const bounds = taxPeriodBounds(from, to);
-  const values: unknown[] = [companyId, bounds.from, bounds.to];
-  const branchFilter = addBranchFilter(values, resolved.scope.branchId, 'd');
+  const values: unknown[] = [companyId, bounds.from, bounds.to, to];
+  const branchFilter = addBranchExprFilter(values, branchTarget, 'COALESCE(d.branch_id, pay.branch_id, j.branch_id)');
   const result = await database.query<WithholdingRow>(
     `SELECT l.id, l.tax_type, l.source_type, l.tax_period, l.party_id, p.code AS party_code,
             p.name_en AS party_name_en, l.bill_id, d.document_no AS bill_no,
             d.supplier_invoice_no, l.payment_id, pay.payment_number,
             l.base_poisha::text AS base_poisha, l.rate_bps, l.amount_poisha::text AS amount_poisha,
-            l.status, l.challan_id, c.challan_number, c.deposit_date, l.reversed_at
+            l.status, l.challan_id, c.challan_number, c.deposit_date, l.reversed_at,
+            rj.posting_date AS reversal_journal_date,
+            COALESCE(d.branch_id, pay.branch_id, j.branch_id) AS effective_branch_id,
+            b.code AS branch_code,
+            dep.challan_id AS as_of_challan_id,
+            dep.challan_number AS as_of_challan_number,
+            dep.deposit_date AS as_of_deposit_date
        FROM purchase_withholding_liabilities l
        JOIN parties p ON p.company_id = l.company_id AND p.id = l.party_id
        LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
        LEFT JOIN purchase_payments pay ON pay.company_id = l.company_id AND pay.id = l.payment_id
        LEFT JOIN treasury_challans c ON c.company_id = l.company_id AND c.id = l.challan_id
+       LEFT JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+       LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
+       LEFT JOIN branches b ON b.company_id = l.company_id AND b.id = COALESCE(d.branch_id, pay.branch_id, j.branch_id)
+       LEFT JOIN LATERAL (
+         SELECT tc.id AS challan_id, tc.challan_number, tc.deposit_date
+           FROM treasury_challan_items tci
+           JOIN treasury_challans tc ON tc.company_id = tci.company_id AND tc.id = tci.challan_id
+           LEFT JOIN journals cj ON cj.company_id = tc.company_id AND cj.id = tc.journal_id
+           LEFT JOIN journals crj ON crj.company_id = cj.company_id AND crj.id = cj.reversed_by_journal_id
+          WHERE tci.company_id = l.company_id
+            AND tci.liability_id = l.id
+            AND tc.deposit_date <= $4::date
+            AND (tc.status = 'POSTED' OR COALESCE(crj.posting_date, tc.reversed_at::date) > $4::date)
+          ORDER BY tc.deposit_date DESC, tc.created_at DESC
+          LIMIT 1
+       ) dep ON true
       WHERE l.company_id = $1 AND l.tax_period BETWEEN $2 AND $3 ${branchFilter}
       ORDER BY l.tax_period ASC, l.created_at ASC`,
     values,
   );
-  const rows: WithholdingRegisterRowDto[] = result.rows.map((row) => ({
-    liabilityId: row.id,
-    taxType: row.tax_type as WithholdingRegisterRowDto['taxType'],
-    sourceType: row.source_type,
-    taxPeriod: row.tax_period,
-    partyId: row.party_id,
-    partyCode: row.party_code,
-    partyNameEn: row.party_name_en,
-    billId: row.bill_id,
-    billNo: row.bill_no,
-    supplierInvoiceNo: row.supplier_invoice_no,
-    paymentId: row.payment_id,
-    paymentNumber: row.payment_number,
-    basePoisha: row.base_poisha,
-    rateBps: row.rate_bps,
-    amountPoisha: row.amount_poisha,
-    status: row.status,
-    challanId: row.challan_id,
-    challanNumber: row.challan_number,
-    depositDate: row.deposit_date ? formatDatabaseDate(row.deposit_date) : null,
-    reversedAt: row.reversed_at?.toISOString() ?? null,
-  }));
+  const rows: WithholdingRegisterRowDto[] = result.rows.map((row) => {
+    const effectiveReversalDate = row.reversal_journal_date
+      ? formatDatabaseDate(row.reversal_journal_date)
+      : row.reversed_at
+        ? row.reversed_at.toISOString().slice(0, 10)
+        : null;
+
+    let asOfStatus: string;
+    let challanId: string | null = null;
+    let challanNumber: string | null = null;
+    let depositDate: string | null = null;
+
+    if (row.status === 'REVERSED' && (effectiveReversalDate === null || effectiveReversalDate <= to)) {
+      asOfStatus = 'REVERSED';
+    } else if (row.as_of_challan_id && row.as_of_deposit_date) {
+      asOfStatus = 'DEPOSITED';
+      challanId = row.as_of_challan_id;
+      challanNumber = row.as_of_challan_number;
+      depositDate = formatDatabaseDate(row.as_of_deposit_date);
+    } else if (row.status === 'DEPOSITED' && row.challan_id && row.deposit_date && formatDatabaseDate(row.deposit_date) <= to) {
+      asOfStatus = 'DEPOSITED';
+      challanId = row.challan_id;
+      challanNumber = row.challan_number;
+      depositDate = formatDatabaseDate(row.deposit_date);
+    } else {
+      asOfStatus = 'PENDING';
+    }
+
+    return {
+      liabilityId: row.id,
+      taxType: row.tax_type as WithholdingRegisterRowDto['taxType'],
+      sourceType: row.source_type,
+      taxPeriod: row.tax_period,
+      partyId: row.party_id,
+      partyCode: row.party_code,
+      partyNameEn: row.party_name_en,
+      billId: row.bill_id,
+      billNo: row.bill_no,
+      supplierInvoiceNo: row.supplier_invoice_no,
+      paymentId: row.payment_id,
+      paymentNumber: row.payment_number,
+      basePoisha: row.base_poisha,
+      rateBps: row.rate_bps,
+      amountPoisha: row.amount_poisha,
+      status: asOfStatus,
+      currentStatus: row.status,
+      effectiveReversalDate,
+      branchId: row.effective_branch_id,
+      branchCode: row.branch_code,
+      challanId,
+      challanNumber,
+      depositDate,
+      reversedAt: row.reversed_at?.toISOString() ?? null,
+    };
+  });
 
   const totalsMap = new Map<string, { amount: bigint; count: number }>();
   for (const row of rows) {
-    if (row.status === 'REVERSED' && (!row.reversedAt || row.reversedAt.slice(0, 10) <= to)) continue;
+    if (row.status === 'REVERSED') continue;
     const key = `${row.taxType}|${row.status}`;
     const current = totalsMap.get(key) ?? { amount: 0n, count: 0 };
     current.amount += BigInt(row.amountPoisha);
     current.count += 1;
     totalsMap.set(key, current);
   }
-  const deposits = await challanDeposits(database, companyId, from, to);
+  const deposits = await challanDeposits(database, companyId, from, to, branchTarget);
 
   const policy = await getPurchaseTaxPolicy(database, companyId);
   const checks: ReportCheckDto[] = [
@@ -1434,7 +1581,7 @@ export async function getArAgeingReport(
   input: ReportScopeInput & { partyId?: string; asOf?: string },
 ): Promise<AgeingReportDto> {
   const resolved = await resolveAsOfScope(database, companyId, input);
-  const ageing = await getArAgeing(database, companyId, resolved.asOf!, input.partyId, resolved.scope.branchId);
+  const ageing = await getArAgeing(database, companyId, resolved.asOf!, input.partyId, branchScopeTarget(resolved.scope));
   const check = checkDto({
     key: 'AR_CONTROL_PROOF',
     labelEn: 'Receivables subledger agrees to the control account',
@@ -1465,7 +1612,7 @@ export async function getApAgeingReport(
   input: ReportScopeInput & { partyId?: string; asOf?: string },
 ): Promise<AgeingReportDto> {
   const resolved = await resolveAsOfScope(database, companyId, input);
-  const ageing = await getApAgeing(database, companyId, resolved.asOf!, input.partyId, resolved.scope.branchId);
+  const ageing = await getApAgeing(database, companyId, resolved.asOf!, input.partyId, branchScopeTarget(resolved.scope));
   const check = checkDto({
     key: 'AP_CONTROL_PROOF',
     labelEn: 'Payables subledger agrees to the control account',
@@ -1498,12 +1645,13 @@ export async function getMushak65Report(
   const resolved = await resolveRangeScope(database, companyId, input);
   const from = resolved.from!;
   const to = resolved.to!;
+  const branchTarget = branchScopeTarget(resolved.scope);
   const m65Values: unknown[] = [companyId, from, to];
   let m65BranchFilter = '';
-  if (resolved.scope.branchId === 'UNASSIGNED') {
+  if (branchTarget === 'UNASSIGNED') {
     m65BranchFilter = 'AND sw.branch_id IS NULL AND dw.branch_id IS NULL';
-  } else if (resolved.scope.branchId) {
-    m65Values.push(resolved.scope.branchId);
+  } else if (branchTarget) {
+    m65Values.push(branchTarget);
     m65BranchFilter = `AND (sw.branch_id = $${m65Values.length} OR dw.branch_id = $${m65Values.length})`;
   }
   const result = await database.query<{
@@ -1729,7 +1877,7 @@ export async function getMushak68Report(
   const from = resolved.from!;
   const to = resolved.to!;
   const m68Values: unknown[] = [companyId, from, to];
-  const m68BranchFilter = addBranchFilter(m68Values, resolved.scope.branchId, 'd');
+  const m68BranchFilter = addBranchFilter(m68Values, branchScopeTarget(resolved.scope), 'd');
   const result = await database.query<{
     id: string;
     doc_type: string;
@@ -1828,8 +1976,9 @@ export async function getMushak610Report(
   const to = resolved.to!;
   const thresholdPoisha = 20000000n; // BDT 200,000.00
 
+  const branchTarget = branchScopeTarget(resolved.scope);
   const purchaseValues: unknown[] = [companyId, from, to, thresholdPoisha.toString()];
-  const purchaseBranchFilter = addBranchFilter(purchaseValues, resolved.scope.branchId, 'd');
+  const purchaseBranchFilter = addBranchFilter(purchaseValues, branchTarget, 'd');
   const purchasesRes = await database.query<{
     id: string;
     document_no: string | null;
@@ -1860,7 +2009,7 @@ export async function getMushak610Report(
   );
 
   const salesValues: unknown[] = [companyId, from, to, thresholdPoisha.toString()];
-  const salesBranchFilter = addBranchFilter(salesValues, resolved.scope.branchId, 'd');
+  const salesBranchFilter = addBranchFilter(salesValues, branchTarget, 'd');
   const salesRes = await database.query<{
     id: string;
     document_no: string | null;
@@ -1962,8 +2111,9 @@ export async function getMushak621Report(
   const from = resolved.from!;
   const to = resolved.to!;
 
+  const branchTarget = branchScopeTarget(resolved.scope);
   const openingValues: unknown[] = [companyId, from];
-  const openingBranchFilter = addBranchFilter(openingValues, resolved.scope.branchId, 'w');
+  const openingBranchFilter = addBranchFilter(openingValues, branchTarget, 'w');
   const openingRes = await database.query<{
     item_id: string;
     sku: string;
@@ -1999,7 +2149,7 @@ export async function getMushak621Report(
   }
 
   const eventsValues: unknown[] = [companyId, from, to];
-  const eventsBranchFilter = addBranchFilter(eventsValues, resolved.scope.branchId, 'd');
+  const eventsBranchFilter = addBranchFilter(eventsValues, branchTarget, 'd');
   const eventsRes = await database.query<{
     event_date: Date;
     direction: 'PURCHASE' | 'SALE';

@@ -67,13 +67,55 @@ export default function SecurityPage() {
       'কোনো ভ্যাট রিটার্ন, সনদ বা সংবিধিবদ্ধ ফরম কর্তৃপক্ষ গ্রহণ করবে—এমন নিশ্চয়তা নেই।',
     ),
     l(
-      'No self-service backup/restore screen. Database backup, point-in-time recovery and retention are hosting/operations responsibilities until a product feature exists.',
-      'স্ব-পরিষেবা ব্যাকআপ/রিস্টোর স্ক্রিন নেই। পণ্য বৈশিষ্ট্য না আসা পর্যন্ত ডেটাবেস ব্যাকআপ, পয়েন্ট-ইন-টাইম রিকভারি ও সংরক্ষণ হোস্টিং/অপারেশনের দায়িত্ব।',
+      'No self-service backup/restore screen. Database backup, point-in-time recovery and retention are hosting/operations responsibilities; RPO and RTO commitments are negotiated per written agreement from measured staging evidence.',
+      'স্ব-পরিষেবা ব্যাকআপ/রিস্টোর স্ক্রিন নেই। ডেটাবেস ব্যাকআপ, পয়েন্ট-ইন-টাইম রিকভারি ও সংরক্ষণ হোস্টিং/অপারেশনের দায়িত্ব; RPO ও RTO প্রতিশ্রুতি স্টেজিং প্রমাণের ভিত্তিতে লিখিত চুক্তিতে নির্ধারিত হয়।',
     ),
     l(
-      'No claim that the current release is production-ready for every company. Payroll, fixed assets, statutory filing integrations and group consolidation are not in scope.',
-      'বর্তমান সংস্করণ প্রতিটি কোম্পানির জন্য প্রোডাকশন-প্রস্তুত—এমন দাবি নেই। পে-রোল, স্থায়ী সম্পদ, সংবিধিবদ্ধ ফাইলিং ইন্টিগ্রেশন ও গ্রুপ কনসোলিডেশন পরিধিতে নেই।',
+      'No claim that the current release is generally production-ready across all modules. Direct NBR portal filing, live bank/MFS payout execution, group consolidation, and production practice engagement workflows are not in scope for this release.',
+      'বর্তমান সংস্করণ সব মডিউলে সাধারণ প্রোডাকশন-প্রস্তুত—এমন দাবি নেই। সরাসরি এনবিআর পোর্টাল ফাইলিং, লাইভ ব্যাংক/এমএফএস পেমেন্ট নির্বাহ, গ্রুপ কনসোলিডেশন ও প্রোডাকশন প্র্যাকটিস এনগেজমেন্ট এই সংস্করণের পরিধিতে নেই।',
     ),
+  ];
+
+  const availabilityMatrix = [
+    {
+      capability: l(
+        'Double-entry GL, period close, bank reconciliation, sales, purchases & audit trail',
+        'দ্বৈত-এন্ট্রি খতিয়ান, সময়কাল সমাপনী, ব্যাংক সমন্বয়, বিক্রয়, ক্রয় ও অডিট ট্রেইল',
+      ),
+      deployment: l('Production server-backed API', 'প্রোডাকশন সার্ভার-ভিত্তিক এপিআই'),
+      status: l('Evaluation / pilot candidate (signed UAT required)', 'মূল্যায়ন / পাইলট প্রার্থী (স্বাক্ষরিত ইউএটি প্রয়োজন)'),
+      badgeClass: 'ql-badge-brand',
+    },
+    {
+      capability: l(
+        'Payroll, fixed assets, inventory/Mushak 4.3 & statutory draft registers (Mushak 9.1, s.177, s.163)',
+        'পে-রোল, স্থায়ী সম্পদ, ইনভেন্টরি/মূসক ৪.৩ ও সংবিধিবদ্ধ খসড়া রেজিস্টার (মূসক ৯.১, ধারা ১৭৭, ১৬৩)',
+      ),
+      deployment: l('Production server-backed API', 'প্রোডাকশন সার্ভার-ভিত্তিক এপিআই'),
+      status: l('Draft & control workflows (professional review required)', 'খসড়া ও নিয়ন্ত্রণ কর্মপ্রবাহ (পেশাদার পর্যালোচনা প্রয়োজন)'),
+      badgeClass: 'ql-badge-warning',
+    },
+    {
+      capability: l('Scoped portable company exit bundle (JSON + control proofs)', 'সীমাবদ্ধ পোর্টেবল কোম্পানি এক্সিট বান্ডেল (JSON ও প্রমাণ)'),
+      deployment: l('Production server-backed API', 'প্রোডাকশন সার্ভার-ভিত্তিক এপিআই'),
+      status: l('Implemented (permissioned EXPORT_DATA + payroll PII boundary)', 'বাস্তবায়িত (EXPORT_DATA অনুমতি ও পে-রোল PII সীমা)'),
+      badgeClass: 'ql-badge-success',
+    },
+    {
+      capability: l('Multi-client CA firm portfolio cockpit', 'বহু-ক্লায়েন্ট সিএ ফার্ম পোর্টফোলিও ককপিট'),
+      deployment: l('Isolated demo mode only', 'শুধুমাত্র বিচ্ছিন্ন ডেমো মোড'),
+      status: l('Illustrative synthetic demo (production engagement layer pending)', 'কৃত্রিম ডেমো (প্রোডাকশন এনগেজমেন্ট স্তর বাকি)'),
+      badgeClass: 'ql-badge-neutral',
+    },
+    {
+      capability: l(
+        'Direct NBR e-filing, live bank/MFS disbursement, group consolidation & self-service restore',
+        'সরাসরি এনবিআর ই-ফাইলিং, লাইভ ব্যাংক/এমএফএস পেমেন্ট, গ্রুপ কনসোলিডেশন ও স্ব-পরিষেবা রিস্টোর',
+      ),
+      deployment: l('Not shipped', 'অন্তর্ভুক্ত নয়'),
+      status: l('Out of scope for current release', 'বর্তমান সংস্করণের পরিধির বাইরে'),
+      badgeClass: 'ql-badge-neutral',
+    },
   ];
 
   return (
@@ -101,6 +143,48 @@ export default function SecurityPage() {
           </article>
         ))}
       </div>
+
+      <section className="mt-12" aria-labelledby="availability-matrix">
+        <h2 id="availability-matrix" className="mkt-h2 text-ql-ink">
+          {t(l('Release availability and scope matrix', 'সংস্করণ প্রাপ্যতা ও পরিধি তালিকা'))}
+        </h2>
+        <p className="mkt-body mt-2 max-w-2xl">
+          {t(
+            l(
+              'Each module below is classified by where it runs and what governance or professional sign-off is required before live reliance.',
+              'নিচের প্রতিটি মডিউল কোথায় চলে এবং বাস্তব ব্যবহারের আগে কোন প্রশাসনিক বা পেশাদার অনুমোদন প্রয়োজন তা স্পষ্টভাবে দেখানো হয়েছে।',
+            ),
+          )}
+        </p>
+        <div className="mt-5 overflow-x-auto rounded-ql border border-ql-border bg-ql-surface">
+          <table className="mkt-table min-w-[640px]">
+            <thead>
+              <tr>
+                <th scope="col" className="px-4 py-3">
+                  {t(l('Capability', 'সক্ষমতা'))}
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  {t(l('Surface', 'পরিবেশ'))}
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  {t(l('Current release boundary', 'বর্তমান সংস্করণের সীমা'))}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {availabilityMatrix.map((row) => (
+                <tr key={row.capability.en}>
+                  <td className="px-4 py-3 font-medium text-ql-ink">{t(row.capability)}</td>
+                  <td className="px-4 py-3 text-ql-ink-muted">{t(row.deployment)}</td>
+                  <td className="px-4 py-3">
+                    <span className={row.badgeClass}>{t(row.status)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="mt-12" aria-labelledby="not-claimed">
         <h2 id="not-claimed" className="mkt-h2 text-ql-ink">

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { createLogger } from '../../src/logger.ts';
 import { hashToken } from '../../src/auth/tokens.ts';
+import { compareAccessAndAuditShadow } from '../../src/auth/shadowComparison.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 import {
@@ -847,5 +848,646 @@ describe.skipIf(!databaseAvailable)('identity, sessions, invitations and authori
     expect(unknown.statusCode).toBe(401);
     expect(wrong.statusCode).toBe(401);
     expect(unknown.json().message).toBe(wrong.json().message);
+  });
+
+  it('freezes immutable audit scope on write, isolates sibling clients & reassigned staff, and restricts legacy company_id IS NULL rows (TEN-001)', async () => {
+    const firm1 = await seedOrganisation(database.pool, 'CA Firm One');
+    const alphaId = await seedCompany(database.pool, firm1, 'Client Alpha Ltd');
+    const betaId = await seedCompany(database.pool, firm1, 'Client Beta Ltd');
+
+    const firm2 = await seedOrganisation(database.pool, 'CA Firm Two');
+    const gammaId = await seedCompany(database.pool, firm2, 'Client Gamma Ltd');
+
+    const firm1OwnerEmail = email('firm1-owner');
+    const firm1OwnerId = await seedUser(database.pool, { email: firm1OwnerEmail, name: 'Firm1 Owner' });
+    const firm1OwnerMembership = await seedMembership(database.pool, firm1, firm1OwnerId, 'OWNER');
+    await seedCompanyMembership(database.pool, firm1, alphaId, firm1OwnerMembership);
+    await seedCompanyMembership(database.pool, firm1, betaId, firm1OwnerMembership);
+
+    const firm2OwnerEmail = email('firm2-owner');
+    const firm2OwnerId = await seedUser(database.pool, { email: firm2OwnerEmail, name: 'Firm2 Owner' });
+    const firm2OwnerMembership = await seedMembership(database.pool, firm2, firm2OwnerId, 'OWNER');
+    await seedCompanyMembership(database.pool, firm2, gammaId, firm2OwnerMembership);
+
+    const firm1OwnerSession = await login(app, firm1OwnerEmail, TEST_PASSWORD, '127.0.5.1');
+    const firm2OwnerSession = await login(app, firm2OwnerEmail, TEST_PASSWORD, '127.0.5.2');
+
+    // Beta-only invitation must never leak into Alpha audit or CSV export.
+    const betaOnlyEmail = email('beta-only-invitee');
+    const betaInvite = await app.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${firm1}/invitations`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+      payload: { email: betaOnlyEmail, role: 'ACCOUNTANT', companyIds: [betaId] },
+    });
+    expect(betaInvite.statusCode).toBe(201);
+
+    // Shared [Alpha, Beta] invitation must disclose only [Alpha] to Alpha and only [Beta] to Beta.
+    const sharedInviteeEmail = email('shared-staff-invitee');
+    const sharedInvite = await app.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${firm1}/invitations`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+      payload: { email: sharedInviteeEmail, role: 'AUDITOR', companyIds: [alphaId, betaId] },
+    });
+    expect(sharedInvite.statusCode).toBe(201);
+
+    // Org-wide invitation (companyIds: []) must stay in organisation-level audit only.
+    const orgWideEmail = email('org-wide-admin-invitee');
+    const orgInvite = await app.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${firm1}/invitations`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+      payload: { email: orgWideEmail, role: 'ADMIN', companyIds: [] },
+    });
+    expect(orgInvite.statusCode).toBe(201);
+
+    // Reassigned staff scenario: delegate starts on Alpha, acts, then is moved from Alpha -> Beta.
+    const delegateEmail = email('reassigned-delegate');
+    const delegateInvite = await app.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${firm1}/invitations`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+      payload: { email: delegateEmail, role: 'ACCOUNTANT', companyIds: [alphaId] },
+    });
+    expect(delegateInvite.statusCode).toBe(201);
+    const delegateToken = tokenFromEmail(sender.messages.at(-1)!.text, 'accept-invitation');
+    const delegateAccept = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/invitations/accept',
+      payload: { token: delegateToken, name: 'Reassigned Staff', password: TEST_PASSWORD },
+      remoteAddress: '127.0.5.3',
+    });
+    expect(delegateAccept.statusCode).toBe(200);
+    const delegateId = delegateAccept.json().user.id as string;
+
+    // Legacy ambiguous company_id IS NULL audit row (no company scope).
+    await database.pool.query(
+      `INSERT INTO audit_events (organisation_id, company_id, actor_user_id, action, entity_type, entity_id, after_json)
+       VALUES ($1::uuid, NULL, $2::uuid, 'legacy.org_setting_changed', 'organisation', $1::text, $3::jsonb)`,
+      [firm1, delegateId, JSON.stringify({ legacyMarker: 'ambiguous-legacy-null-company' })],
+    );
+
+    // Reassign delegate: revoke Alpha grant and grant Beta access.
+    const revokeAlpha = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${firm1}/members/${delegateId}/companies/${alphaId}`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(revokeAlpha.statusCode).toBe(200);
+
+    const grantBeta = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/organisations/${firm1}/members/${delegateId}/companies/${betaId}`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+      payload: { roleOverride: null },
+    });
+    expect(grantBeta.statusCode).toBe(200);
+
+    // Delegate now logs in on Beta.
+    await login(app, delegateEmail, TEST_PASSWORD, '127.0.5.4');
+
+    // Verify Alpha audit list & CSV export.
+    const alphaAudit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${alphaId}/audit-events?limit=200`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(alphaAudit.statusCode).toBe(200);
+    const alphaText = JSON.stringify(alphaAudit.json().entries);
+    expect(alphaText).not.toContain(betaOnlyEmail);
+    expect(alphaText).not.toContain(betaId);
+    expect(alphaText).not.toContain(orgWideEmail);
+    expect(alphaText).not.toContain('legacy.org_setting_changed');
+    expect(alphaText).not.toContain('ambiguous-legacy-null-company');
+    expect(alphaText).toContain(sharedInviteeEmail);
+    expect(alphaText).toContain(delegateEmail);
+    expect(
+      alphaAudit
+        .json()
+        .entries.some(
+          (entry: { action: string; actorUserId: string | null }) =>
+            entry.action === 'invitation.accepted' && entry.actorUserId === delegateId,
+        ),
+    ).toBe(true);
+
+    const alphaSharedRow = alphaAudit
+      .json()
+      .entries.find(
+        (entry: { action: string; after?: { email?: string } }) =>
+          entry.action === 'invitation.created' && entry.after?.email === sharedInviteeEmail,
+      );
+    expect(alphaSharedRow?.after?.companyIds).toEqual([alphaId]);
+
+    const alphaCsv = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${alphaId}/audit-events/export.csv`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(alphaCsv.statusCode).toBe(200);
+    expect(alphaCsv.body).not.toContain(betaOnlyEmail);
+    expect(alphaCsv.body).not.toContain(betaId);
+    expect(alphaCsv.body).not.toContain(orgWideEmail);
+    expect(alphaCsv.body).not.toContain('legacy.org_setting_changed');
+
+    // Verify Beta audit list & CSV export never pull delegate's historical Alpha events or Alpha ID.
+    const betaAudit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${betaId}/audit-events?limit=200`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(betaAudit.statusCode).toBe(200);
+    const betaEntries = betaAudit.json().entries as Array<{
+      action: string;
+      actorUserId: string | null;
+      after?: { email?: string };
+    }>;
+    const betaText = JSON.stringify(betaEntries);
+    expect(betaText).toContain(betaOnlyEmail);
+    expect(betaText).toContain(sharedInviteeEmail);
+    expect(betaText).not.toContain(alphaId);
+    expect(betaText).not.toContain(orgWideEmail);
+    expect(betaText).not.toContain('legacy.org_setting_changed');
+    expect(
+      betaEntries.some(
+        (entry) =>
+          (entry.action === 'invitation.accepted' && entry.actorUserId === delegateId) ||
+          (entry.action === 'invitation.created' && entry.after?.email === delegateEmail),
+      ),
+    ).toBe(false);
+    // Reassigned delegate's post-reassignment login on Beta is legitimately recorded in Beta.
+    expect(
+      betaEntries.some((entry) => entry.action === 'auth.login.succeeded' && entry.actorUserId === delegateId),
+    ).toBe(true);
+
+    // Firm 2 sees zero Firm 1 events.
+    const gammaAudit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${gammaId}/audit-events?limit=200`,
+      headers: authHeaders(firm2OwnerSession.cookies),
+    });
+    expect(gammaAudit.statusCode).toBe(200);
+    const gammaText = JSON.stringify(gammaAudit.json().entries);
+    expect(gammaText).not.toContain(betaOnlyEmail);
+    expect(gammaText).not.toContain(sharedInviteeEmail);
+    expect(gammaText).not.toContain(delegateEmail);
+
+    // Organisation-level audit view keeps org-wide & legacy company_id IS NULL rows for authorised org admins.
+    const orgAudit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/organisations/${firm1}/audit-events?limit=200`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(orgAudit.statusCode).toBe(200);
+    const orgText = JSON.stringify(orgAudit.json().entries);
+    expect(orgText).toContain(orgWideEmail);
+    expect(orgText).toContain('legacy.org_setting_changed');
+    expect(orgText).toContain('ambiguous-legacy-null-company');
+
+    const delegateSession = await login(app, delegateEmail, TEST_PASSWORD, '127.0.5.5');
+    const delegateOrgAudit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/organisations/${firm1}/audit-events`,
+      headers: authHeaders(delegateSession.cookies),
+    });
+    expect(delegateOrgAudit.statusCode).toBe(403);
+
+    const crossFirmOrgAudit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/organisations/${firm1}/audit-events`,
+      headers: authHeaders(firm2OwnerSession.cookies),
+    });
+    expect(crossFirmOrgAudit.statusCode).toBe(404);
+
+    // Shadow comparison against synthetic history verifies Old vs New audit & grant deltas.
+    const shadow = await compareAccessAndAuditShadow(database.pool, {
+      organisationId: firm1,
+      companyIds: [alphaId, betaId],
+    });
+    expect(shadow.auditDeltas[alphaId]!.suppressedLegacyOrCrossClientEventIds.length).toBeGreaterThanOrEqual(2);
+    expect(shadow.auditDeltas[betaId]!.suppressedLegacyOrCrossClientEventIds.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('mutates, updates and revokes per-client grants atomically and blocks final-grant NOT EXISTS escalation for ADMIN/OWNER (TEN-004)', async () => {
+    const orgId = await seedOrganisation(database.pool, 'Firm Ten-004');
+    const alphaId = await seedCompany(database.pool, orgId, 'Client A');
+    const betaId = await seedCompany(database.pool, orgId, 'Client B');
+
+    const ownerEmail = email('t004-owner');
+    const ownerId = await seedUser(database.pool, { email: ownerEmail, name: 'Primary Owner' });
+    await seedMembership(database.pool, orgId, ownerId, 'OWNER'); // implicit primary owner
+    const ownerSession = await login(app, ownerEmail, TEST_PASSWORD, '127.0.6.1');
+
+    // Active consultant starts scoped only to Alpha.
+    const consultantEmail = email('t004-consultant');
+    const consultantId = await seedUser(database.pool, { email: consultantEmail, name: 'Consultant' });
+    const consultantMembership = await seedMembership(database.pool, orgId, consultantId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, orgId, alphaId, consultantMembership, 'PAYROLL_OPERATOR');
+
+    // Grant Beta with AUDITOR override and update Alpha override via PATCH.
+    const grantBetaRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/organisations/${orgId}/members/${consultantId}/companies/${betaId}`,
+      headers: authHeaders(ownerSession.cookies),
+      payload: { roleOverride: 'AUDITOR' },
+    });
+    expect(grantBetaRes.statusCode).toBe(200);
+
+    const patchAlphaRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/organisations/${orgId}/members/${consultantId}/companies/${alphaId}`,
+      headers: authHeaders(ownerSession.cookies),
+      payload: { roleOverride: 'ACCOUNTANT' },
+    });
+    expect(patchAlphaRes.statusCode).toBe(200);
+
+    const consultantSession = await login(app, consultantEmail, TEST_PASSWORD, '127.0.6.2');
+    const meBoth = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: authHeaders(consultantSession.cookies),
+    });
+    expect(meBoth.statusCode).toBe(200);
+    expect(meBoth.json().companies.map((c: { id: string; role: string }) => ({ id: c.id, role: c.role }))).toEqual([
+      { id: alphaId, role: 'ACCOUNTANT' },
+      { id: betaId, role: 'AUDITOR' },
+    ]);
+
+    // Revoke Alpha while preserving Beta grant & keeping session valid for Beta.
+    const revokeAlphaRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${orgId}/members/${consultantId}/companies/${alphaId}`,
+      headers: authHeaders(ownerSession.cookies),
+    });
+    expect(revokeAlphaRes.statusCode).toBe(200);
+
+    const alphaReadAfter = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${alphaId}/audit-events`,
+      headers: authHeaders(consultantSession.cookies),
+    });
+    expect(alphaReadAfter.statusCode).toBe(404);
+
+    const alphaWriteAfter = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${alphaId}/branches`,
+      headers: authHeaders(consultantSession.cookies),
+      payload: { code: 'SUB', nameEn: 'Unauthorized Branch', isPrincipal: false },
+    });
+    expect(alphaWriteAfter.statusCode).toBe(404);
+
+    const alphaExportAfter = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${alphaId}/audit-events/export.csv`,
+      headers: authHeaders(consultantSession.cookies),
+    });
+    expect(alphaExportAfter.statusCode).toBe(404);
+
+    // Beta remains fully accessible on the same session.
+    const betaReadAfter = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${betaId}`,
+      headers: authHeaders(consultantSession.cookies),
+    });
+    expect(betaReadAfter.statusCode).toBe(200);
+    expect(betaReadAfter.json().role).toBe('AUDITOR');
+
+    const meAfterPartial = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: authHeaders(consultantSession.cookies),
+    });
+    expect(meAfterPartial.statusCode).toBe(200);
+    expect(meAfterPartial.json().companies.map((c: { id: string }) => c.id)).toEqual([betaId]);
+    expect(meAfterPartial.json().activeCompanyId).toBe(betaId);
+
+    // Explicit ADMIN & explicit OWNER scoped to [Alpha]: revoking their FINAL grant must NOT drop into implicit org-wide access.
+    const scopedAdminEmail = email('t004-scoped-admin');
+    const scopedAdminId = await seedUser(database.pool, { email: scopedAdminEmail, name: 'Scoped Admin' });
+    const scopedAdminMembership = await seedMembership(database.pool, orgId, scopedAdminId, 'ADMIN');
+    await seedCompanyMembership(database.pool, orgId, alphaId, scopedAdminMembership);
+
+    const scopedOwnerEmail = email('t004-scoped-owner');
+    const scopedOwnerId = await seedUser(database.pool, { email: scopedOwnerEmail, name: 'Scoped Owner' });
+    const scopedOwnerMembership = await seedMembership(database.pool, orgId, scopedOwnerId, 'OWNER');
+    await seedCompanyMembership(database.pool, orgId, alphaId, scopedOwnerMembership);
+
+    // Admin cannot grant/revoke OWNER or assign OWNER roleOverride.
+    const scopedAdminLoginBefore = await login(app, scopedAdminEmail, TEST_PASSWORD, '127.0.6.3');
+    const adminMutateOwner = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${orgId}/members/${scopedOwnerId}/companies/${alphaId}`,
+      headers: authHeaders(scopedAdminLoginBefore.cookies),
+    });
+    expect(adminMutateOwner.statusCode).toBe(403);
+
+    const adminAssignOwnerOverride = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/organisations/${orgId}/members/${consultantId}/companies/${betaId}`,
+      headers: authHeaders(scopedAdminLoginBefore.cookies),
+      payload: { roleOverride: 'OWNER' },
+    });
+    expect(adminAssignOwnerOverride.statusCode).toBe(403);
+
+    const scopedOwnerLoginBefore = await login(app, scopedOwnerEmail, TEST_PASSWORD, '127.0.6.4');
+
+    // Primary owner revokes FINAL grant of scopedAdmin and scopedOwner.
+    const revokeScopedAdmin = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${orgId}/members/${scopedAdminId}/companies/${alphaId}`,
+      headers: authHeaders(ownerSession.cookies),
+    });
+    expect(revokeScopedAdmin.statusCode).toBe(200);
+
+    const revokeScopedOwner = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${orgId}/members/${scopedOwnerId}/companies/${alphaId}`,
+      headers: authHeaders(ownerSession.cookies),
+    });
+    expect(revokeScopedOwner.statusCode).toBe(200);
+
+    // Existing sessions must be rejected immediately across reads, writes, and exports.
+    for (const staleCookies of [scopedAdminLoginBefore.cookies, scopedOwnerLoginBefore.cookies]) {
+      for (const targetId of [alphaId, betaId]) {
+        const readRes = await app.inject({
+          method: 'GET',
+          url: `/api/v1/companies/${targetId}`,
+          headers: authHeaders(staleCookies),
+        });
+        expect([401, 404]).toContain(readRes.statusCode);
+        const exportRes = await app.inject({
+          method: 'GET',
+          url: `/api/v1/companies/${targetId}/audit-events/export.csv`,
+          headers: authHeaders(staleCookies),
+        });
+        expect([401, 404]).toContain(exportRes.statusCode);
+      }
+    }
+
+    // Even after fresh login, neither scopedAdmin nor scopedOwner regains implicit access to Alpha or Beta.
+    for (const [label, addr] of [
+      [scopedAdminEmail, '127.0.6.5'],
+      [scopedOwnerEmail, '127.0.6.6'],
+    ] as const) {
+      const fresh = await login(app, label, TEST_PASSWORD, addr);
+      expect(fresh.body.companies).toEqual([]);
+      expect(fresh.body.activeCompanyId).toBeNull();
+      for (const targetId of [alphaId, betaId]) {
+        const read = await app.inject({
+          method: 'GET',
+          url: `/api/v1/companies/${targetId}/audit-events`,
+          headers: authHeaders(fresh.cookies),
+        });
+        expect(read.statusCode).toBe(404);
+        const write = await app.inject({
+          method: 'POST',
+          url: `/api/v1/companies/${targetId}/branches`,
+          headers: authHeaders(fresh.cookies),
+          payload: { code: 'BLK', nameEn: 'Blocked Branch', isPrincipal: false },
+        });
+        expect(write.statusCode).toBe(404);
+        const exp = await app.inject({
+          method: 'GET',
+          url: `/api/v1/companies/${targetId}/audit-events/export.csv`,
+          headers: authHeaders(fresh.cookies),
+        });
+        expect(exp.statusCode).toBe(404);
+      }
+    }
+
+    // DB keeps REVOKED row (explicitScope = true) rather than deleting back into NOT EXISTS.
+    const cmRows = await database.pool.query<{ membership_id: string; status: string; revoked_at: Date | null }>(
+      `SELECT membership_id, status, revoked_at
+         FROM company_memberships
+        WHERE membership_id = ANY($1::uuid[])`,
+      [[scopedAdminMembership, scopedOwnerMembership]],
+    );
+    expect(cmRows.rows).toHaveLength(2);
+    expect(cmRows.rows.every((r) => r.status === 'REVOKED' && r.revoked_at !== null)).toBe(true);
+
+    const membersRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/organisations/${orgId}/members`,
+      headers: authHeaders(ownerSession.cookies),
+    });
+    expect(membersRes.statusCode).toBe(200);
+    for (const uid of [scopedAdminId, scopedOwnerId]) {
+      const summary = membersRes.json().members.find((m: { userId: string }) => m.userId === uid);
+      expect(summary?.explicitScope).toBe(true);
+      expect(summary?.companyScope).toEqual([]);
+    }
+
+    const shadowTen004 = await compareAccessAndAuditShadow(database.pool, {
+      organisationId: orgId,
+      companyIds: [alphaId, betaId],
+    });
+    for (const uid of [scopedAdminId, scopedOwnerId]) {
+      const delta = shadowTen004.grantDeltas.find((d) => d.userId === uid);
+      expect(delta?.hasRevokedGrant).toBe(true);
+      expect(delta?.oldAccessibleCount).toBe(2);
+      expect(delta?.newAccessibleCount).toBe(0);
+      expect(delta?.escalationPrevented).toBe(true);
+    }
+  });
+
+  it('clears stale role_override, revoked_at, revoked_by and updates granted_by when re-inviting a removed member', async () => {
+    const orgId = await seedOrganisation(database.pool, 'Reinvite Safety Org');
+    const alphaId = await seedCompany(database.pool, orgId, 'Reinvite Client Alpha');
+
+    const ownerEmail = email('reinv-owner');
+    const ownerId = await seedUser(database.pool, { email: ownerEmail, name: 'Primary Owner' });
+    await seedMembership(database.pool, orgId, ownerId, 'OWNER');
+
+    const secondAdminEmail = email('reinv-admin2');
+    const secondAdminId = await seedUser(database.pool, { email: secondAdminEmail, name: 'Second Admin' });
+    await seedMembership(database.pool, orgId, secondAdminId, 'ADMIN');
+
+    const staffEmail = email('reinv-staff');
+    const staffId = await seedUser(database.pool, { email: staffEmail, name: 'Former Controller' });
+    const staffMembership = await seedMembership(database.pool, orgId, staffId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, orgId, alphaId, staffMembership, 'CONTROLLER');
+
+    const ownerSession = await login(app, ownerEmail, TEST_PASSWORD, '127.0.7.1');
+    const secondAdminSession = await login(app, secondAdminEmail, TEST_PASSWORD, '127.0.7.2');
+
+    // Remove the staff member from the organisation (marks company_memberships REVOKED with revoked_at/revoked_by).
+    const removeRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/organisations/${orgId}/members/${staffId}`,
+      headers: authHeaders(ownerSession.cookies),
+      payload: { status: 'REMOVED' },
+    });
+    expect(removeRes.statusCode).toBe(200);
+
+    // Second admin re-invites the removed member strictly as AUDITOR on Alpha.
+    const reinviteRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${orgId}/invitations`,
+      headers: authHeaders(secondAdminSession.cookies),
+      payload: { email: staffEmail, role: 'AUDITOR', companyIds: [alphaId] },
+    });
+    expect(reinviteRes.statusCode).toBe(201);
+    const reinviteToken = tokenFromEmail(sender.messages.at(-1)!.text, 'accept-invitation');
+
+    const staffSession = await login(app, staffEmail, TEST_PASSWORD, '127.0.7.3');
+    const acceptRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/invitations/accept',
+      headers: authHeaders(staffSession.cookies),
+      payload: { token: reinviteToken },
+      remoteAddress: '127.0.7.3',
+    });
+    expect(acceptRes.statusCode, acceptRes.body).toBe(200);
+    expect(acceptRes.json().companies.map((c: { id: string; role: string }) => ({ id: c.id, role: c.role }))).toEqual([
+      { id: alphaId, role: 'AUDITOR' },
+    ]);
+
+    // Stale CONTROLLER privilege escalation must be cleared in both runtime access & database metadata.
+    const branchAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${alphaId}/branches`,
+      headers: authHeaders(staffSession.cookies),
+      payload: { code: 'ESC', nameEn: 'Escalation Branch', isPrincipal: false },
+    });
+    expect(branchAttempt.statusCode).toBe(403);
+
+    const cmRow = await database.pool.query<{
+      status: string;
+      role_override: string | null;
+      granted_by: string | null;
+      revoked_at: Date | null;
+      revoked_by: string | null;
+    }>(
+      `SELECT status, role_override, granted_by, revoked_at, revoked_by
+         FROM company_memberships
+        WHERE organisation_id = $1 AND company_id = $2 AND membership_id = $3`,
+      [orgId, alphaId, staffMembership],
+    );
+    expect(cmRow.rows[0]?.status).toBe('ACTIVE');
+    expect(cmRow.rows[0]?.role_override).toBeNull();
+    expect(cmRow.rows[0]?.granted_by).toBe(secondAdminId);
+    expect(cmRow.rows[0]?.revoked_at).toBeNull();
+    expect(cmRow.rows[0]?.revoked_by).toBeNull();
+  });
+
+  it('revokes active Firm 1 sessions on final-grant revocation while preserving independent Firm 2 sessions', async () => {
+    const firm1 = await seedOrganisation(database.pool, 'MultiFirm One');
+    const alphaId = await seedCompany(database.pool, firm1, 'Firm1 Alpha');
+    const firm2 = await seedOrganisation(database.pool, 'MultiFirm Two');
+    const gammaId = await seedCompany(database.pool, firm2, 'Firm2 Gamma');
+
+    const firm1OwnerEmail = email('mf-owner');
+    const firm1OwnerId = await seedUser(database.pool, { email: firm1OwnerEmail, name: 'Firm1 Owner' });
+    await seedMembership(database.pool, firm1, firm1OwnerId, 'OWNER');
+    const firm1OwnerSession = await login(app, firm1OwnerEmail, TEST_PASSWORD, '127.0.8.1');
+
+    const dualEmail = email('mf-dual');
+    const dualId = await seedUser(database.pool, { email: dualEmail, name: 'Dual Firm Staff' });
+    const f1Mem = await seedMembership(database.pool, firm1, dualId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, firm1, alphaId, f1Mem);
+    const f2Mem = await seedMembership(database.pool, firm2, dualId, 'ACCOUNTANT');
+    await seedCompanyMembership(database.pool, firm2, gammaId, f2Mem);
+
+    // Session 1 active on Firm 1 Alpha; Session 2 active on Firm 2 Gamma.
+    const f1Session = await login(app, dualEmail, TEST_PASSWORD, '127.0.8.2');
+    const f1Switch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/active-company',
+      headers: authHeaders(f1Session.cookies),
+      payload: { companyId: alphaId },
+    });
+    expect(f1Switch.statusCode).toBe(200);
+
+    const f2Session = await login(app, dualEmail, TEST_PASSWORD, '127.0.8.3');
+    const f2Switch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/active-company',
+      headers: authHeaders(f2Session.cookies),
+      payload: { companyId: gammaId },
+    });
+    expect(f2Switch.statusCode).toBe(200);
+
+    // Firm 1 revokes user's final grant on Alpha.
+    const revokeRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/organisations/${firm1}/members/${dualId}/companies/${alphaId}`,
+      headers: authHeaders(firm1OwnerSession.cookies),
+    });
+    expect(revokeRes.statusCode).toBe(200);
+    expect(revokeRes.json().remainingActiveGrants).toBe(0);
+    expect(revokeRes.json().sessionsRevoked).toBeGreaterThanOrEqual(1);
+
+    // Firm 1 session must be revoked immediately (401), while Firm 2 session continues working (200).
+    const f1Me = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: authHeaders(f1Session.cookies),
+    });
+    expect(f1Me.statusCode).toBe(401);
+
+    const f2CompanyRead = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${gammaId}`,
+      headers: authHeaders(f2Session.cookies),
+    });
+    expect(f2CompanyRead.statusCode).toBe(200);
+  });
+
+  it('materializes sibling client grants instead of dropping them when assigning a role override to an implicit ADMIN/OWNER', async () => {
+    const orgId = await seedOrganisation(database.pool, 'Implicit Admin Org');
+    const alphaId = await seedCompany(database.pool, orgId, 'Client Alpha');
+    const betaId = await seedCompany(database.pool, orgId, 'Client Beta');
+
+    const ownerEmail = email('imp-owner');
+    const ownerId = await seedUser(database.pool, { email: ownerEmail, name: 'Primary Owner' });
+    await seedMembership(database.pool, orgId, ownerId, 'OWNER');
+    const ownerSession = await login(app, ownerEmail, TEST_PASSWORD, '127.0.8.10');
+
+    // Implicit ADMIN: zero rows in company_memberships initially -> org-wide access to Alpha and Beta.
+    const implicitAdminEmail = email('imp-admin');
+    const implicitAdminId = await seedUser(database.pool, { email: implicitAdminEmail, name: 'Implicit Admin' });
+    const implicitAdminMembership = await seedMembership(database.pool, orgId, implicitAdminId, 'ADMIN');
+
+    // Granting a roleOverride on Alpha MUST preserve Beta access by materializing sibling grants.
+    const grantAlphaRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/organisations/${orgId}/members/${implicitAdminId}/companies/${alphaId}`,
+      headers: authHeaders(ownerSession.cookies),
+      payload: { roleOverride: 'CONTROLLER' },
+    });
+    expect(grantAlphaRes.statusCode).toBe(200);
+    expect(grantAlphaRes.json().grant.effectiveRole).toBe('CONTROLLER');
+
+    const adminSession = await login(app, implicitAdminEmail, TEST_PASSWORD, '127.0.8.11');
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: authHeaders(adminSession.cookies),
+    });
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().companies.map((c: { id: string; role: string }) => ({ id: c.id, role: c.role }))).toEqual([
+      { id: alphaId, role: 'CONTROLLER' },
+      { id: betaId, role: 'ADMIN' },
+    ]);
+
+    const betaRead = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${betaId}`,
+      headers: authHeaders(adminSession.cookies),
+    });
+    expect(betaRead.statusCode).toBe(200);
+
+    const materializedRows = await database.pool.query<{
+      company_id: string;
+      status: string;
+      granted_by: string | null;
+    }>(
+      `SELECT company_id, status, granted_by
+         FROM company_memberships
+        WHERE membership_id = $1`,
+      [implicitAdminMembership],
+    );
+    expect(materializedRows.rows).toHaveLength(2);
+    expect(materializedRows.rows.every((r) => r.status === 'ACTIVE' && r.granted_by === ownerId)).toBe(true);
   });
 });

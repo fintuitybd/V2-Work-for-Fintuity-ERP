@@ -93,11 +93,25 @@ export interface InventoryControlItem {
   warehouses: Array<{ warehouseId: string; warehouseCode: string; quantity: string; valuePoisha: string }>;
 }
 
+export interface InventoryControlSubledgerDiscrepancy {
+  itemId: string;
+  sku: string;
+  warehouseId: string;
+  warehouseCode: string;
+  balanceQuantity: string;
+  movementQuantity: string;
+  balanceValuePoisha: string;
+  movementValuePoisha: string;
+}
+
 export interface InventoryControlProof {
   asOfDate: string;
   accounts: InventoryControlAccount[];
   items: InventoryControlItem[];
   differences: InventoryControlAccount[];
+  subledgerBalancesMatch: boolean;
+  subledgerDriftCount: number;
+  subledgerDiscrepancies: InventoryControlSubledgerDiscrepancy[];
 }
 
 export interface StockCommandInput {
@@ -169,6 +183,33 @@ export interface Mushak43Declaration {
   ingredients: Mushak43Ingredient[];
 }
 
+export interface ProductionBatchIngredient {
+  id: string;
+  lineNo: number;
+  rawItemId: string;
+  rawItemSku: string;
+  rawItemName: string;
+  unit: string;
+  requiredNetQuantity: string;
+  requiredGrossQuantity: string;
+  declaredUnitRatePoisha: string;
+  declaredUnitRateBdt: string;
+  declaredCostPoisha: string;
+  declaredCostBdt: string;
+  actualUnitCostPoisha: string;
+  actualUnitCostBdt: string;
+  actualCostPoisha: string;
+  actualCostBdt: string;
+  costVariancePoisha: string;
+  costVarianceBdt: string;
+  priceDriftBps: number;
+  priceDriftExceeded: boolean;
+  hasAbnormalWastage: boolean;
+  abnormalCostPoisha: string;
+  vatClawbackPoisha: string;
+  stockMovementId: string | null;
+}
+
 export interface ProductionBatch {
   id: string;
   companyId: string;
@@ -184,6 +225,8 @@ export interface ProductionBatch {
   batchDate: string;
   batchQuantity: string;
   status: 'DRAFT' | 'COMPLETED' | 'CANCELLED';
+  declaredRawMaterialCostPoisha: string;
+  declaredRawMaterialCostBdt: string;
   totalRawMaterialCostPoisha: string;
   totalRawMaterialCostBdt: string;
   directLaborCostPoisha: string;
@@ -196,6 +239,11 @@ export interface ProductionBatch {
   totalCostBdt: string;
   unitCostPoisha: string;
   unitCostBdt: string;
+  maxPriceDriftBps: number;
+  overallPriceDriftBps: number;
+  priceDriftExceeded: boolean;
+  priceDriftThresholdBps: number;
+  varianceSnapshotStatus: 'PERSISTED' | 'LEGACY_ESTIMATED';
   hasAbnormalWastage: boolean;
   abnormalWastageCostPoisha: string;
   abnormalWastageCostBdt: string;
@@ -210,6 +258,7 @@ export interface ProductionBatch {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
+  ingredientVariances: ProductionBatchIngredient[];
 }
 
 export interface CreateMushak43Input {
@@ -263,6 +312,7 @@ export const inventoryApi = {
       search?: string;
       warehouseId?: string;
       includeZero?: boolean;
+      asOf?: string;
       page?: number;
       pageSize?: number;
     } = {},
@@ -272,6 +322,7 @@ export const inventoryApi = {
         search: options.search,
         warehouseId: options.warehouseId,
         includeZero: options.includeZero ? 'true' : undefined,
+        asOf: options.asOf,
         page: options.page,
         pageSize: options.pageSize,
       })}`,
@@ -379,14 +430,18 @@ export const inventoryApi = {
     ),
 
   executeBatch: (companyId: string, input: ExecuteBatchInput, idempotencyKey: string) =>
-    apiRequest<{ batch: ProductionBatch; journalId: string; journalNumber: string; replayed: boolean }>(
-      `/companies/${companyId}/inventory/production-batches`,
-      {
-        method: 'POST',
-        body: input,
-        headers: { 'Idempotency-Key': idempotencyKey },
-      },
-    ),
+    apiRequest<{
+      batch: ProductionBatch;
+      journalId: string;
+      journalNumber: string;
+      replayed: boolean;
+      priceDriftExceeded: boolean;
+      priceDriftBps: number;
+    }>(`/companies/${companyId}/inventory/production-batches`, {
+      method: 'POST',
+      body: input,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
 
   // Reorder Alerts & Physical Stock Counts
   reorderAlerts: (companyId: string) =>
@@ -406,6 +461,23 @@ export const inventoryApi = {
 
   createStockCount: (companyId: string, input: CreateStockCountInput, idempotencyKey: string) =>
     apiRequest<{ session: StockCountSession; replayed: boolean }>(`/companies/${companyId}/inventory/stock-counts`, {
+      method: 'POST',
+      body: input,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
+
+  reverseStockCount: (
+    companyId: string,
+    sessionId: string,
+    input: { date: string; reason: string; overrideReason?: string | null },
+    idempotencyKey: string,
+  ) =>
+    apiRequest<{
+      session: StockCountSession;
+      reversalCommandId: string | null;
+      reversalJournalId: string | null;
+      replayed: boolean;
+    }>(`/companies/${companyId}/inventory/stock-counts/${sessionId}/reverse`, {
       method: 'POST',
       body: input,
       headers: { 'Idempotency-Key': idempotencyKey },
@@ -437,10 +509,14 @@ export interface StockCountLine {
   varianceQty: string;
   unitCostPoisha: string;
   unitCostBdt: string;
+  cutoffValuePoisha: string;
+  cutoffValueBdt: string;
   varianceValuePoisha: string;
   varianceValueBdt: string;
   movementId: string | null;
   journalId: string | null;
+  reversalMovementId: string | null;
+  reversalJournalId: string | null;
 }
 
 export interface StockCountSession {
@@ -448,6 +524,7 @@ export interface StockCountSession {
   companyId: string;
   countNumber: string;
   countDate: string;
+  cutoffAt: string | null;
   warehouseId: string;
   warehouseCode: string;
   warehouseName: string;
@@ -463,6 +540,13 @@ export interface StockCountSession {
   netVariancePoisha: string;
   netVarianceBdt: string;
   commandId: string | null;
+  journalId: string | null;
+  reversalCommandId: string | null;
+  reversalJournalId: string | null;
+  reversedBy: string | null;
+  reversedAt: string | null;
+  reversalDate: string | null;
+  reversalReason: string | null;
   createdBy: string;
   createdAt: string;
   lines: StockCountLine[];
@@ -470,6 +554,7 @@ export interface StockCountSession {
 
 export interface CreateStockCountInput {
   countDate: string;
+  cutoffAt?: string | null;
   warehouseId: string;
   varianceAccountId?: string | null;
   notes?: string | null;

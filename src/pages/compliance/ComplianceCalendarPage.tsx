@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   FileCheck2,
   Filter,
   Lock,
@@ -68,6 +69,7 @@ export default function ComplianceCalendarPage() {
   const [viewMode, setViewMode] = useState<CalendarViewMode>('TIMELINE');
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [events, setEvents] = useState<ComplianceCalendarEvent[]>([]);
   const [summary, setSummary] = useState<ComplianceSummary | null>(null);
   const [holidays, setHolidays] = useState<GazettedHoliday[]>([]);
@@ -154,6 +156,34 @@ export default function ComplianceCalendarPage() {
     }
   };
 
+  const canExportCsv = auth.hasCompanyPermission('EXPORT_DATA');
+
+  const handleExportCsv = async () => {
+    if (!companyId || !canExportCsv) return;
+    setExporting(true);
+    try {
+      const response = await complianceApi.exportEventsCsv(companyId, {
+        ...(filterBody !== 'ALL' ? { statutoryBody: filterBody } : {}),
+        ...(filterStatus !== 'ALL' && filterStatus !== 'OVERDUE' ? { status: filterStatus } : {}),
+      });
+      const blob = new Blob([response.text], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = response.filename ?? `compliance-calendar-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      publishToast({
+        tone: 'error',
+        title: L('Failed to export compliance schedule', 'সম্মতি তফসিল রপ্তানি ব্যর্থ'),
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const openFilingModal = (event: ComplianceCalendarEvent) => {
     setFilingModalEvent(event);
     setFilingAckRef(event.filingReference || '');
@@ -184,12 +214,76 @@ export default function ComplianceCalendarPage() {
       const sumRes = await complianceApi.getSummary(companyId).catch(() => null);
       if (sumRes?.summary) setSummary(sumRes.summary);
 
+      const periodLock = res.periodLock;
+      const lockAttempted = Boolean(periodLock?.requested ?? (filingLockPeriod && filingModalEvent.periodId));
+      const periodLocked = Boolean(periodLock ? periodLock.locked : filingLockPeriod && filingModalEvent.periodId);
+      const alreadyLocked = periodLock?.reasonCode === 'PERIOD_ALREADY_LOCKED';
+
+      const localizedPeriodLockNotice = (() => {
+        switch (periodLock?.reasonCode) {
+          case 'CLOSE_WORKFLOW_REQUIRED':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because a submitted close run is required before locking.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; লক করার আগে একটি জমাকৃত ক্লোজ রান প্রয়োজন হওয়ায় হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'CLOSE_CHECKER_REQUIRED':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because locking requires close-checker authorization.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; হিসাবকাল লক করতে ক্লোজ-চেকার অনুমোদন প্রয়োজন হওয়ায় এটি খোলা রয়েছে।`,
+            );
+          case 'CLOSE_SELF_APPROVAL':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because the close maker cannot approve the same close run.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; ক্লোজ প্রস্তুতকারী নিজে অনুমোদন করতে পারেন না বলে হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'CLOSE_CHECKS_FAILED':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because blocking close control checks failed.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; বাধ্যতামূলক ক্লোজ নিয়ন্ত্রণ যাচাই ব্যর্থ হওয়ায় হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'CLOSE_RUN_PERIOD_MISMATCH':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; period stayed open because the specified close run belongs to another period.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; নির্ধারিত ক্লোজ রান অন্য হিসাবকালের হওয়ায় হিসাবকাল খোলা রয়েছে।`,
+            );
+          case 'NO_LINKED_PERIOD':
+            return L(
+              `Filing ACK #${filingAckRef} recorded; no accounting period is linked to this obligation.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; এই দায়বদ্ধতার সাথে কোনো হিসাবকাল সংযুক্ত নয়।`,
+            );
+          default:
+            return L(
+              `Filing ACK #${filingAckRef} recorded, but the accounting period remained open pending close approval.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে, তবে ক্লোজ অনুমোদন বাকি থাকায় হিসাবকাল খোলা রয়েছে।`,
+            );
+        }
+      })();
+
       publishToast({
-        tone: 'success',
-        title: L('Filing confirmed & recorded', 'দাখিল নিশ্চিত ও নথিভুক্ত হয়েছে'),
-        message: filingLockPeriod && filingModalEvent.periodId
-          ? L(`Filing ACK #${filingAckRef} recorded and accounting period locked.`, `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত এবং হিসাবকাল লক করা হয়েছে।`)
-          : L(`Filing ACK #${filingAckRef} recorded successfully.`, `প্রাপ্তি নম্বর #${filingAckRef} সফলভাবে নথিভুক্ত হয়েছে।`),
+        tone: periodLocked || alreadyLocked ? 'success' : lockAttempted ? 'warning' : 'success',
+        title: periodLocked
+          ? L('Filing confirmed & period locked', 'দাখিল নিশ্চিত ও হিসাবকাল লক হয়েছে')
+          : alreadyLocked
+            ? L('Filing recorded; period already locked', 'দাখিল নথিভুক্ত; হিসাবকাল আগে থেকেই লক রয়েছে')
+            : lockAttempted
+              ? L('Filing recorded; period kept open', 'দাখিল নথিভুক্ত; হিসাবকাল খোলা রাখা হয়েছে')
+              : L('Filing confirmed & recorded', 'দাখিল নিশ্চিত ও নথিভুক্ত হয়েছে'),
+        message: periodLocked
+          ? L(
+              `Filing ACK #${filingAckRef} recorded and accounting period locked.`,
+              `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত এবং হিসাবকাল লক করা হয়েছে।`,
+            )
+          : alreadyLocked
+            ? L(
+                `Filing ACK #${filingAckRef} recorded; the linked accounting period was already locked.`,
+                `প্রাপ্তি নম্বর #${filingAckRef} নথিভুক্ত হয়েছে; সংযুক্ত হিসাবকাল ইতিমধ্যেই লক করা ছিল।`,
+              )
+            : lockAttempted
+              ? localizedPeriodLockNotice
+              : L(
+                  `Filing ACK #${filingAckRef} recorded successfully.`,
+                  `প্রাপ্তি নম্বর #${filingAckRef} সফলভাবে নথিভুক্ত হয়েছে।`,
+                ),
       });
       setFilingModalEvent(null);
     } catch (error) {
@@ -463,6 +557,19 @@ export default function ComplianceCalendarPage() {
               <RefreshCw size={14} className={generating ? 'animate-spin' : ''} aria-hidden />
               <span className="hidden sm:inline">{L('Refresh Schedule', 'তফসিল রিফ্রেশ')}</span>
             </button>
+
+            {canExportCsv ? (
+              <button
+                type="button"
+                onClick={() => void handleExportCsv()}
+                disabled={exporting || loading}
+                aria-label={L('Export statutory compliance schedule CSV', 'সংবিধিবদ্ধ সম্মতি তফসিল সিএসভি রপ্তানি')}
+                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+              >
+                <Download size={14} aria-hidden />
+                <span className="hidden sm:inline">{L('Export CSV', 'সিএসভি রপ্তানি')}</span>
+              </button>
+            ) : null}
           </div>
         }
       />
@@ -824,11 +931,18 @@ export default function ComplianceCalendarPage() {
                         </div>
                       </div>
 
-                      {/* Middle: Live GL Estimated Liability */}
+                      {/* Middle: Period-Bounded GL Estimated Liability */}
                       <div className="shrink-0 text-left lg:text-right">
-                        <p className="text-[12px] font-medium text-ql-ink-muted">
-                          {L('Estimated Liability', 'আনুমানিক প্রদেয় দায়')}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+                          <p className="text-[12px] font-medium text-ql-ink-muted">
+                            {L('Estimated Liability', 'আনুমানিক প্রদেয় দায়')}
+                          </p>
+                          {evt.status === 'FILED' ? (
+                            <span className="ql-badge ql-badge-success text-[12px]">
+                              {L('Frozen at filing', 'দাখিলে স্থিরকৃত')}
+                            </span>
+                          ) : null}
+                        </div>
                         <p className="ql-num ql-money text-sm font-bold text-ql-ink">
                           {formatPoisha(BigInt(evt.estimatedLiabilityPoisha), {
                             locale,
@@ -836,6 +950,18 @@ export default function ComplianceCalendarPage() {
                             grouping: 'LAKH_CRORE',
                           })}
                         </p>
+                        {evt.liabilityWindow ? (
+                          <p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">
+                            {evt.liabilityWindow.from} – {evt.liabilityWindow.to}
+                            {!evt.liabilityWindow.frozenAtFiling && evt.liabilityWindow.depositedPoisha !== '0'
+                              ? ` · ${L('Deposited', 'জমাকৃত')} ${formatPoisha(BigInt(evt.liabilityWindow.depositedPoisha), {
+                                  locale,
+                                  showSymbol: true,
+                                  grouping: 'LAKH_CRORE',
+                                })}`
+                              : ''}
+                          </p>
+                        ) : null}
                       </div>
 
                       {/* Right: Target Action Route & Filing ACK */}
@@ -1040,6 +1166,11 @@ export default function ComplianceCalendarPage() {
                       grouping: 'LAKH_CRORE',
                     })}
                   </strong>
+                  {filingModalEvent.liabilityWindow ? (
+                    <span className="ql-num mt-0.5 block text-[12px] text-ql-ink-muted">
+                      {L('Window:', 'সময়সীমা:')} {filingModalEvent.liabilityWindow.from} – {filingModalEvent.liabilityWindow.to}
+                    </span>
+                  ) : null}
                 </div>
               </div>
               {filingModalEvent.shiftCallout ? (
@@ -1079,8 +1210,8 @@ export default function ComplianceCalendarPage() {
                   </span>
                   <p className="text-[12px] text-ql-ink-muted">
                     {L(
-                      'Locks this accounting period once filing is confirmed.',
-                      'দাখিল নিশ্চিত হলে হিসাবকাল লক করবে।',
+                      'Attempts to lock this period through the close approval workflow after filing is recorded.',
+                      'দাখিল নথিভুক্ত হওয়ার পর ক্লোজ অনুমোদন প্রক্রিয়ার মাধ্যমে হিসাবকাল লক করার চেষ্টা করবে।',
                     )}
                   </p>
                 </div>

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
+import { withReadOnlySnapshot } from '../db/transaction.ts';
 import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
 import type { ReportScopeInput } from './common.ts';
 import {
@@ -13,7 +15,9 @@ import {
   resolveNoteRef,
 } from './statements.ts';
 import { getVatReturnDraft, getWithholdingRegisterReport } from './registers.ts';
+import { getPurchaseTaxPolicy } from '../purchases/tax.ts';
 import { getCorporateTaxSchedule, type CorporateTaxScheduleDto } from './incomeTaxService.ts';
+import { REPORT_TEMPLATES } from './templates.ts';
 import type {
   AgeingReportDto,
   BalanceSheetDto,
@@ -34,6 +38,15 @@ import type {
 } from './types.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
+
+/**
+ * Maximum poisha magnitude guaranteed to retain exact 2-decimal fidelity in IEEE-754 double /
+ * Excel 15-significant-digit numeric cells (`9,999,999,999,999.99` BDT = `999_999_999_999_999` poisha).
+ * Amounts beyond this bound are emitted as exact signed decimal strings.
+ */
+export const MAX_EXCEL_SAFE_POISHA = 999_999_999_999_999n;
+
+export const IFRS_18_EFFECTIVE_DATE = '2027-01-01';
 
 export function formatPoishaExact(poisha: bigint): string {
   const sign = poisha < 0n ? '-' : '';
@@ -59,9 +72,37 @@ export function poishaToNumeric(poisha: bigint | string | number): number {
   return Number(formatPoishaExact(b));
 }
 
+/**
+ * Convert poisha to an ExcelJS cell value without IEEE-754 or Excel 15-digit rounding loss.
+ * Within `MAX_EXCEL_SAFE_POISHA` returns an exact JS number; beyond it returns exact signed decimal text.
+ */
+export function poishaToSpreadsheetValue(poisha: bigint | string | number): number | string {
+  if (typeof poisha === 'number') return poisha;
+  const b = typeof poisha === 'bigint' ? poisha : BigInt(poisha || '0');
+  const exact = formatPoishaExact(b);
+  const abs = b < 0n ? -b : b;
+  if (abs > MAX_EXCEL_SAFE_POISHA) return exact;
+  const numeric = Number(exact);
+  return Number.isFinite(numeric) && numeric.toFixed(2) === exact ? numeric : exact;
+}
+
+function formatPercentBigInt(numerator: bigint, denominator: bigint): string {
+  if (denominator === 0n) return '—';
+  const negative = (numerator < 0n) !== (denominator < 0n);
+  const absNum = numerator < 0n ? -numerator : numerator;
+  const absDen = denominator < 0n ? -denominator : denominator;
+  const scaled = (absNum * 10000n + absDen / 2n) / absDen;
+  if (scaled === 0n) return '0.00%';
+  return `${negative ? '-' : ''}${(scaled / 100n).toString()}.${(scaled % 100n).toString().padStart(2, '0')}%`;
+}
+
+function isPureSignedNumericLiteral(raw: string): boolean {
+  return /^-(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(raw);
+}
+
 function cell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
-  const text = sanitizeCellValue(raw);
+  const text = isPureSignedNumericLiteral(raw) ? raw : sanitizeCellValue(raw);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -69,20 +110,55 @@ function row(values: readonly unknown[]): string {
   return values.map(cell).join(',');
 }
 
+export interface CsvExportProvenanceContext {
+  companyBin?: string | null;
+  branchScope?: string;
+  basis?: string;
+  templateSource?: string;
+  templateLabel?: string;
+  filingClaim?: boolean;
+  issuerLabel?: string;
+  snapshotAt?: string;
+  versionNumber?: number;
+  supersedesVersionId?: string | null;
+  amendmentReason?: string | null;
+  headJournalLabel?: string;
+  digestCoverage?: string;
+}
+
 function metadata(
   reportKey: string,
-  scope: { companyName: string; branchName: string | null; labelEn: string },
+  scope: { companyName: string; companyBin?: string | null; branchName: string | null; branchScope?: string; labelEn: string },
   templateVersion: string,
   reviewStatus: string,
   generatedAt: string,
+  context: CsvExportProvenanceContext = {},
 ): string[] {
+  const binValue = context.companyBin ?? scope.companyBin ?? null;
+  const binLabel = binValue ? `${binValue} (Company-Recorded, Unverified)` : 'Not Recorded (Unregistered / Missing)';
+  const versionLabel =
+    context.versionNumber !== undefined
+      ? `v${context.versionNumber}${context.supersedesVersionId ? ` (supersedes ${context.supersedesVersionId}${context.amendmentReason ? `: ${context.amendmentReason}` : ''})` : ' (Initial issuance)'}`
+      : 'unversioned-preview';
   return [
     `# report_key,${cell(reportKey)}`,
     `# company,${cell(scope.companyName)}`,
+    `# company_bin,${cell(binLabel)}`,
     `# branch,${cell(scope.branchName ?? 'All branches / unassigned as applicable')}`,
+    `# branch_scope,${cell(context.branchScope ?? scope.branchScope ?? 'ALL')}`,
     `# period,${cell(scope.labelEn)}`,
+    `# basis,${cell(context.basis ?? 'POSTED_LEDGER_SNAPSHOT')}`,
     `# template_version,${cell(templateVersion)}`,
+    `# template_label,${cell(context.templateLabel ?? 'Internal management / statutory draft — unaudited')}`,
+    `# template_source,${cell(context.templateSource ?? 'Company chart of accounts and posted ledger')}`,
     `# review_status,${cell(reviewStatus)}`,
+    `# filing_claim,${cell(context.filingClaim ? 'TRUE' : 'FALSE')}`,
+    `# issuer,${cell(context.issuerLabel ?? 'System / Unspecified')}`,
+    `# snapshot_at,${cell(context.snapshotAt ?? generatedAt)}`,
+    `# head_journal,${cell(context.headJournalLabel ?? 'N/A')}`,
+    `# digest_coverage,${cell(context.digestCoverage ?? 'UNSPECIFIED')}`,
+    `# version,${cell(versionLabel)}`,
+    `# precision_note,${cell('Exact integer poisha and signed decimal BDT text; zero floating-point rounding.')}`,
     `# generated_at,${cell(generatedAt)}`,
     '',
   ];
@@ -92,14 +168,39 @@ function amountCells(poisha: string): [string, string] {
   return [poisha, formatPoishaAsBdt(poisha)];
 }
 
-function statementCsv(report: ProfitAndLossDto | BalanceSheetDto | CashFlowDto, includeComparatives: boolean): string {
-  const lines = metadata(
+function envelopeMetadata(
+  report: {
+    reportKey: string;
+    scope: { companyName: string; companyBin?: string | null; branchName: string | null; branchScope?: string; labelEn: string };
+    template: { version: string; source?: string; labelEn?: string; filingClaim?: boolean };
+    reviewStatus: string;
+    generatedAt: string;
+    basis?: string;
+  },
+  exportContext: CsvExportProvenanceContext = {},
+): string[] {
+  return metadata(
     report.reportKey,
     report.scope,
     report.template.version,
     report.reviewStatus,
     report.generatedAt,
+    {
+      basis: report.basis,
+      templateSource: report.template.source,
+      templateLabel: report.template.labelEn,
+      filingClaim: report.template.filingClaim,
+      ...exportContext,
+    },
   );
+}
+
+function statementCsv(
+  report: ProfitAndLossDto | BalanceSheetDto | CashFlowDto,
+  includeComparatives: boolean,
+  exportContext: CsvExportProvenanceContext = {},
+): string {
+  const lines = envelopeMetadata(report, exportContext);
   lines.push(
     includeComparatives
       ? row([
@@ -208,23 +309,22 @@ function statementCsv(report: ProfitAndLossDto | BalanceSheetDto | CashFlowDto, 
   return `${lines.join('\r\n')}\r\n`;
 }
 
-export function exportReportCsv(reportKey: string, report: unknown): string {
+export function exportReportCsv(
+  reportKey: string,
+  report: unknown,
+  exportContext: CsvExportProvenanceContext = {},
+): string {
+  const metaFor = (r: Parameters<typeof envelopeMetadata>[0]) => envelopeMetadata(r, exportContext);
   switch (reportKey) {
     case 'PROFIT_AND_LOSS':
-      return statementCsv(report as ProfitAndLossDto, true);
+      return statementCsv(report as ProfitAndLossDto, true, exportContext);
     case 'BALANCE_SHEET':
-      return statementCsv(report as BalanceSheetDto, true);
+      return statementCsv(report as BalanceSheetDto, true, exportContext);
     case 'CASH_FLOW':
-      return statementCsv(report as CashFlowDto, true);
+      return statementCsv(report as CashFlowDto, true, exportContext);
     case 'CHANGES_IN_EQUITY': {
       const value = report as ChangesInEquityDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'key',
@@ -259,13 +359,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'TRIAL_BALANCE': {
       const value = report as TrialBalanceReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'account_code',
@@ -317,13 +411,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'GENERAL_LEDGER': {
       const value = report as GeneralLedgerReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'posting_date',
@@ -366,13 +454,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
         totals: Record<string, string>;
         proof: { differencePoisha: string; agrees: boolean };
       };
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       const headers = Object.keys(
         ageing.rows[0] ?? {
           documentId: '',
@@ -400,13 +482,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'STOCK_VALUATION': {
       const value = report as StockValuationDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'sku',
@@ -442,13 +518,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     case 'VAT_SALES_REGISTER':
     case 'VAT_PURCHASE_REGISTER': {
       const value = report as VatRegisterReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'document_date',
@@ -509,13 +579,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'VAT_RETURN_DRAFT': {
       const value = report as VatReturnDraftDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(`# status,${value.filing.watermark}`);
       lines.push(row(['part', 'title_en', 'label_en', 'label_bn', 'amount_poisha', 'amount_bdt', 'note']));
       for (const part of value.parts) {
@@ -552,13 +616,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'WITHHOLDING_REGISTER': {
       const value = report as WithholdingRegisterDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'tax_type',
@@ -600,13 +658,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'JOURNAL_LISTING': {
       const value = report as JournalListingDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'journal_number',
@@ -647,13 +699,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'MUSHAK_6_5': {
       const value = report as Mushak65ReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'mushak65_serial',
@@ -689,13 +735,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'MUSHAK_6_8': {
       const value = report as Mushak68ReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'debit_note_serial',
@@ -730,13 +770,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'MUSHAK_6_10': {
       const value = report as Mushak610ReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'direction',
@@ -769,13 +803,7 @@ export function exportReportCsv(reportKey: string, report: unknown): string {
     }
     case 'MUSHAK_6_2_1': {
       const value = report as Mushak621ReportDto;
-      const lines = metadata(
-        value.reportKey,
-        value.scope,
-        value.template.version,
-        value.reviewStatus,
-        value.generatedAt,
-      );
+      const lines = metaFor(value);
       lines.push(
         row([
           'date',
@@ -869,119 +897,335 @@ function applyHeaderStyle(row: ExcelJS.Row, colCount: number): void {
   }
 }
 
-/**
- * Builds the 9-Tab Statutory & IFRS Boardroom-Grade Audit Pack Buffer.
- * Supports IAS 1, IFRS 18, IAS 7 (Direct & Indirect), IAS 12, Mushak 9.1, and Section 177.
- */
-export async function generateNineTabAuditPackBuffer(
-  companyId: string,
-  fiscalYearId: string,
-  db?: Queryable,
-): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'Fintuity Accounting Suite v2.1.0';
-  wb.lastModifiedBy = 'Statutory Audit Engine';
-  wb.created = new Date();
-  wb.modified = new Date();
+export interface AuditPackReportingProfile {
+  reportingFramework: string | null;
+  frameworkLabel: string;
+  ifrs18EffectiveDate: typeof IFRS_18_EFFECTIVE_DATE;
+  ifrs18Status:
+    | 'PRE_ADOPTION_IAS_1_MANAGEMENT_PREVIEW'
+    | 'POST_2027_IFRS_18_PENDING_REVIEW'
+    | 'NON_FULL_IFRS_MANAGEMENT_PRESENTATION';
+  subtotalStatusLabel: string;
+  pnlSubtotalPrefix: string;
+  adoptionNote: string;
+}
 
-  let companyName = 'Template Entity (No Database)';
-  let companyBin = 'N/A';
-  let companyTin = 'N/A';
-  let fromDate = '2025-07-01';
-  let toDate = '2026-06-30';
-  let fiscalYearLabel = 'Template Fiscal Year';
+export function resolveReportingProfile(
+  reportingFramework: string | null | undefined,
+  fromDate: string,
+  _toDate: string,
+): AuditPackReportingProfile {
+  const framework = reportingFramework ?? null;
+  const frameworkLabel =
+    framework === 'IFRS_FRC_ADOPTED'
+      ? 'IFRS / IAS (Company-Selected FRC Profile — Unverified)'
+      : framework === 'IFRS_FOR_SMES_BFRS'
+        ? 'IFRS for SMEs / BFRS (Company-Selected Profile — Unverified)'
+        : framework === 'SIMPLIFIED_MANAGEMENT'
+          ? 'Simplified Management Accounts'
+          : 'Unspecified Framework (Management Accounts — Unaudited)';
 
-  let pnl: ProfitAndLossDto | null = null;
-  let bs: BalanceSheetDto | null = null;
-  let cf: CashFlowDto | null = null;
-  let tb: TrialBalanceReportDto | null = null;
-  let vat: VatReturnDraftDto | null = null;
-  let wht: WithholdingRegisterDto | null = null;
-  let corpTax: CorporateTaxScheduleDto | null = null;
-  let chainCheck: {
+  if (fromDate < IFRS_18_EFFECTIVE_DATE) {
+    return {
+      reportingFramework: framework,
+      frameworkLabel,
+      ifrs18EffectiveDate: IFRS_18_EFFECTIVE_DATE,
+      ifrs18Status: 'PRE_ADOPTION_IAS_1_MANAGEMENT_PREVIEW',
+      subtotalStatusLabel: 'Management Subtotal (Pre-IFRS 18 Effective Date 2027-01-01 — IAS 1 / Unaudited)',
+      pnlSubtotalPrefix: 'Subtotal (Pre-IFRS 18 preview) — ',
+      adoptionNote: `Period begins ${fromDate} (before IASB IFRS 18 effective date ${IFRS_18_EFFECTIVE_DATE}; FRC/ICAB local adoption date requires reviewer sign-off). Subtotals are management presentation only.`,
+    };
+  }
+
+  if (framework === 'IFRS_FRC_ADOPTED') {
+    return {
+      reportingFramework: framework,
+      frameworkLabel,
+      ifrs18EffectiveDate: IFRS_18_EFFECTIVE_DATE,
+      ifrs18Status: 'POST_2027_IFRS_18_PENDING_REVIEW',
+      subtotalStatusLabel:
+        'IFRS 18 Presentation Subtotal (Period >= 2027-01-01; FRC/ICAB Adoption Pending Reviewer Confirmation)',
+      pnlSubtotalPrefix: 'Subtotal (IFRS 18 structure — pending reviewer confirmation) — ',
+      adoptionNote: `Period begins ${fromDate} (>= IASB IFRS 18 effective date ${IFRS_18_EFFECTIVE_DATE}). FRC/ICAB Bangladesh adoption confirmation by qualified reviewer is required.`,
+    };
+  }
+
+  return {
+    reportingFramework: framework,
+    frameworkLabel,
+    ifrs18EffectiveDate: IFRS_18_EFFECTIVE_DATE,
+    ifrs18Status: 'NON_FULL_IFRS_MANAGEMENT_PRESENTATION',
+    subtotalStatusLabel: `Management Subtotal (${frameworkLabel} — Not Full IFRS 18)`,
+    pnlSubtotalPrefix: 'Subtotal (Management presentation) — ',
+    adoptionNote: `Entity profile is ${frameworkLabel}; IFRS 18 full-IFRS mandatory subtotals do not apply without reviewer election.`,
+  };
+}
+
+export interface AuditPackPayrollAggRow {
+  runId: string;
+  batchDate: string;
+  grossPayPoisha: string;
+  tdsPoisha: string;
+  employeeCount: number;
+}
+
+export interface AuditPackPayrollDetailRow {
+  runId: string;
+  batchDate: string;
+  grossPayPoisha: string;
+  tdsPoisha: string;
+  nameEn: string;
+  etin: string | null;
+}
+
+export interface AuditPackWhtControlProof {
+  controlsMapped: boolean;
+  reconciliationStatus: string;
+  regTdsPoisha: string;
+  regVdsPoisha: string;
+  glTdsPoisha: string;
+  glVdsPoisha: string;
+}
+
+export interface AuditPackGlRow {
+  journalNumber: string | null;
+  postingDate: string;
+  sourceModule: string;
+  sourceDocRef: string;
+  accountCode: string;
+  accountName: string;
+  narrationEn: string;
+  debitPoisha: string;
+  creditPoisha: string;
+  entryHash: string | null;
+  prevEntryHash: string | null;
+  hashVersion: number | null;
+}
+
+export interface AuditPackSnapshot {
+  snapshotVersion: 1;
+  isDbBacked: boolean;
+  companyId: string;
+  fiscalYearId: string;
+  companyName: string;
+  companyBin: string | null;
+  companyTin: string | null;
+  reportingProfile: AuditPackReportingProfile;
+  fiscalYearLabel: string;
+  fromDate: string;
+  toDate: string;
+  templateVersion: string;
+  reviewStatus: string;
+  templateSource: string;
+  scopeLabel: string;
+  issuerLabel: string;
+  snapshotAt: string;
+  generatedAt: string;
+  versionNumber: number;
+  supersedesVersionId: string | null;
+  amendmentReason: string | null;
+  headJournal: {
+    id: string | null;
+    journalNumber: string | null;
+    postingDate: string | null;
+    hashSeq: string | null;
+    entryHash: string | null;
+    hashVersion: number | null;
+  };
+  pnl: ProfitAndLossDto | null;
+  bs: BalanceSheetDto | null;
+  cf: CashFlowDto | null;
+  tb: TrialBalanceReportDto | null;
+  vat: VatReturnDraftDto | null;
+  wht: WithholdingRegisterDto | null;
+  corpTax: CorporateTaxScheduleDto | null;
+  chainCheck: {
     valid: boolean;
     checkedCount: number;
     headHash: string;
     brokenAtJournalId: string | null;
     brokenAtJournalNumber: string | null;
-  } | null = null;
+    v1Count?: number;
+    v2Count?: number;
+    digestCoverage?: string;
+    assuranceNote?: string;
+  } | null;
+  whtPartyTaxEntries: Array<[string, { tin: string | null; bin: string | null }]>;
+  payrollRunIds: string[];
+  payrollAggRows: AuditPackPayrollAggRow[];
+  whtControlProof: AuditPackWhtControlProof | null;
+  glRows: AuditPackGlRow[];
+  glTruncated: boolean;
+}
 
-  if (db) {
-    const [compRes, fyRes] = await Promise.all([
-      db.query<{ legal_name: string; bin: string | null; tin: string | null }>(
-        'SELECT legal_name, bin, tin FROM companies WHERE id = $1',
-        [companyId],
-      ),
-      db.query<{ label: string; start_date: Date; end_date: Date }>(
-        'SELECT label, start_date, end_date FROM fiscal_years WHERE company_id = $1 AND id = $2',
-        [companyId, fiscalYearId],
-      ),
-    ]);
-    const compRow = compRes.rows[0];
-    if (!compRow) {
-      throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
-    }
-    const fyRow = fyRes.rows[0];
-    if (!fyRow) {
-      throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'Fiscal year not found.');
-    }
+export interface GenerateNineTabAuditPackOptions {
+  includePayrollPii?: boolean;
+  validateExportable?: boolean;
+  issuerLabel?: string;
+  versionNumber?: number;
+  supersedesVersionId?: string | null;
+  amendmentReason?: string | null;
+  onAfterInitialReads?: () => Promise<void>;
+}
 
-    companyName = compRow.legal_name;
-    companyBin = compRow.bin ?? 'N/A';
-    companyTin = compRow.tin ?? 'N/A';
-    fiscalYearLabel = fyRow.label;
-    fromDate = formatDatabaseDate(fyRow.start_date);
-    toDate = formatDatabaseDate(fyRow.end_date);
+export interface GeneratedNineTabAuditPack {
+  buffer: Buffer;
+  artifactSha256: string;
+  snapshotSha256: string;
+  snapshot: AuditPackSnapshot;
+  tb: TrialBalanceReportDto | null;
+  bs: BalanceSheetDto | null;
+}
 
-    const priorFyRes = await db.query<{ start_date: Date; end_date: Date }>(
-      `SELECT start_date, end_date
-         FROM fiscal_years
-        WHERE company_id = $1 AND end_date < $2::date
-        ORDER BY end_date DESC
-        LIMIT 1`,
-      [companyId, fromDate],
+export function assertReportExportable(report: {
+  reportKey: string;
+  canExport: boolean;
+  checks: Array<{ key: string; passed: boolean; blocksExport: boolean; differencePoisha: string | null; detailEn: string }>;
+}): void {
+  if (!report.canExport) {
+    const failed = report.checks.filter((check) => check.blocksExport && !check.passed);
+    throw new AppError(
+      409,
+      'REPORT_EXPORT_BLOCKED',
+      'This report has a failed control check. Resolve the difference before exporting.',
+      {
+        reportKey: report.reportKey,
+        checks: failed.map((check) => ({
+          key: check.key,
+          differencePoisha: check.differencePoisha,
+          detailEn: check.detailEn,
+        })),
+      },
     );
-    const priorFy = priorFyRes.rows[0];
-    const scopeInput: ReportScopeInput = {
-      from: fromDate,
-      to: toDate,
-      ...(priorFy
-        ? {
-            comparativeFrom: formatDatabaseDate(priorFy.start_date),
-            comparativeTo: formatDatabaseDate(priorFy.end_date),
-          }
-        : {}),
-    };
-    const asOfScopeInput: ReportScopeInput = {
-      asOf: toDate,
-      ...(priorFy ? { comparativeAsOf: formatDatabaseDate(priorFy.end_date) } : {}),
-    };
-
-    [pnl, bs, cf, tb, vat, wht, corpTax, chainCheck] = await Promise.all([
-      getProfitAndLossReport(db, companyId, scopeInput),
-      getBalanceSheetReport(db, companyId, asOfScopeInput),
-      getCashFlowReport(db, companyId, scopeInput),
-      getTrialBalanceReport(db, companyId, scopeInput),
-      getVatReturnDraft(db, companyId, scopeInput),
-      getWithholdingRegisterReport(db, companyId, scopeInput),
-      getCorporateTaxSchedule(db, companyId, scopeInput),
-      verifyCompanyJournalHashChain(db, companyId),
-    ]);
   }
+}
+
+export async function queryAuditPackPayrollDetailRows(
+  database: Queryable,
+  companyId: string,
+  runIds: readonly string[],
+): Promise<AuditPackPayrollDetailRow[]> {
+  if (runIds.length === 0) return [];
+  const res = await database.query<{
+    run_id: string;
+    batch_date: Date;
+    gross_pay_poisha: string;
+    tds_poisha: string;
+    name_en: string;
+    etin: string | null;
+  }>(
+    `SELECT r.id AS run_id, r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
+            l.tds_poisha::text AS tds_poisha,
+            CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_name_en ELSE e.name_en END AS name_en,
+            CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_etin ELSE e.etin END AS etin
+       FROM payroll_runs r
+       JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
+       JOIN payroll_employees e ON e.company_id = l.company_id AND e.id = l.employee_id
+      WHERE r.company_id = $1
+        AND r.id = ANY($2::uuid[])
+        AND r.status IN ('POSTED', 'DISBURSED')
+        AND l.tds_poisha > 0
+      ORDER BY r.batch_date ASC,
+        CASE WHEN l.snapshot_status = 'FROZEN_AT_APPROVAL' THEN l.snapshot_employee_code ELSE e.employee_code END ASC`,
+    [companyId, runIds],
+  );
+  return res.rows.map((row) => ({
+    runId: row.run_id,
+    batchDate: formatDatabaseDate(row.batch_date),
+    grossPayPoisha: row.gross_pay_poisha,
+    tdsPoisha: row.tds_poisha,
+    nameEn: row.name_en,
+    etin: row.etin,
+  }));
+}
+
+function addProvenanceRow(ws: ExcelJS.Worksheet, colCount: number, summary: string): void {
+  const provRow = ws.addRow([sanitizeCellValue(summary)]);
+  if (colCount > 1) {
+    ws.mergeCells(provRow.number, 1, provRow.number, colCount);
+  }
+  provRow.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
+  provRow.fill = SECTION_FILL;
+  provRow.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+  provRow.height = 24;
+  ws.views = [{ state: 'frozen', xSplit: 0, ySplit: 2 }];
+}
+
+function buildSheetProvenanceText(snapshot: AuditPackSnapshot, sheetSource: string): string {
+  const binLabel = snapshot.companyBin ? `BIN ${snapshot.companyBin} (Unverified)` : 'BIN Not Recorded';
+  const headLabel = snapshot.headJournal.journalNumber
+    ? `${snapshot.headJournal.journalNumber} (${snapshot.headJournal.entryHash ? snapshot.headJournal.entryHash.slice(0, 12) : 'NO_HASH'})`
+    : 'NONE';
+  const versionText = `v${snapshot.versionNumber}${snapshot.supersedesVersionId ? ` (supersedes ${snapshot.supersedesVersionId}${snapshot.amendmentReason ? `: ${snapshot.amendmentReason}` : ''})` : ''}`;
+  return [
+    `PROVENANCE`,
+    `Source: ${sheetSource}`,
+    `Template: ${snapshot.templateVersion}`,
+    `Review: ${snapshot.reviewStatus} (UNAUDITED DRAFT)`,
+    `Scope: ${snapshot.scopeLabel}`,
+    `Period: ${snapshot.fiscalYearLabel} (${snapshot.fromDate} to ${snapshot.toDate})`,
+    binLabel,
+    `Issuer: ${snapshot.issuerLabel}`,
+    `Snapshot: ${snapshot.snapshotAt}`,
+    `Head Journal: ${headLabel}`,
+    `Version: ${versionText}`,
+  ].join(' | ');
+}
+
+/**
+ * Deterministically renders the 9-tab workbook from a captured snapshot so historical issued
+ * versions remain byte-reproducible and free of floating-point rounding drift.
+ */
+export async function renderNineTabAuditPackFromSnapshot(
+  snapshot: AuditPackSnapshot,
+  options: { payrollDetailRows?: AuditPackPayrollDetailRow[] } = {},
+): Promise<{ buffer: Buffer; artifactSha256: string }> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Fintuity Accounting Suite v2.1.0';
+  wb.lastModifiedBy = snapshot.issuerLabel || 'Statutory Audit Engine';
+  wb.created = new Date(snapshot.generatedAt);
+  wb.modified = new Date(snapshot.generatedAt);
+
+  const {
+    isDbBacked,
+    companyName,
+    companyBin,
+    companyTin,
+    reportingProfile,
+    fromDate,
+    toDate,
+    fiscalYearLabel,
+    pnl,
+    bs,
+    cf,
+    tb,
+    vat,
+    wht,
+    corpTax,
+    chainCheck,
+  } = snapshot;
 
   // ---------------------------------------------------------------------------------------------
   // TAB 1: Audit Summary
   // ---------------------------------------------------------------------------------------------
   const ws1 = wb.addWorksheet('Audit Summary');
-  ws1.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws1.columns = [
     { header: 'Particulars', key: 'particulars', width: 45 },
     { header: 'Ref / Note', key: 'noteRef', width: 16 },
     { header: 'Current Period (BDT)', key: 'current', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'Comparative Period (BDT)', key: 'comparative', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Audit Status / Verification', key: 'status', width: 34 },
+    { header: 'Audit Status / Verification', key: 'status', width: 44 },
   ];
   applyHeaderStyle(ws1.getRow(1), 5);
+  addProvenanceRow(ws1, 5, buildSheetProvenanceText(snapshot, snapshot.templateSource));
+
+  const headJournalSummary = snapshot.headJournal.journalNumber
+    ? `Head ${snapshot.headJournal.journalNumber} (${snapshot.headJournal.postingDate ?? fromDate}) · Hash ${snapshot.headJournal.entryHash ? snapshot.headJournal.entryHash.slice(0, 16) : 'NONE'}`
+    : 'No posted journals in ledger';
+  const versionSummary =
+    snapshot.versionNumber > 0
+      ? `v${snapshot.versionNumber}${snapshot.supersedesVersionId ? ` · Supersedes ${snapshot.supersedesVersionId}${snapshot.amendmentReason ? ` (${snapshot.amendmentReason})` : ''}` : ' · Initial issuance'}`
+      : 'Unversioned preview';
 
   const metaRows: Array<[string, string, string | number, string | number, string]> = [
     [
@@ -989,14 +1233,43 @@ export async function generateNineTabAuditPackBuffer(
       '',
       sanitizeCellValue(companyName) as string,
       '',
-      db ? 'Verified Statutory Entity' : 'Template Mode',
+      isDbBacked ? 'Company Profile Record (Unverified — Management Accounts, Unaudited)' : 'Template Mode (No Database)',
     ],
-    ['Business Identification Number (BIN)', '', sanitizeCellValue(companyBin) as string, '', 'NBR VAT Registration'],
-    ['Taxpayer Identification Number (TIN)', '', sanitizeCellValue(companyTin) as string, '', 'e-TIN Record'],
+    [
+      'Business Identification Number (BIN)',
+      '',
+      sanitizeCellValue(companyBin ?? 'Not Recorded') as string,
+      '',
+      companyBin ? 'Company-Recorded BIN (Not Independently Verified with NBR)' : 'BIN Not Recorded (Unregistered / Missing)',
+    ],
+    [
+      'Taxpayer Identification Number (TIN)',
+      '',
+      sanitizeCellValue(companyTin ?? 'Not Recorded') as string,
+      '',
+      companyTin ? 'Company-Recorded TIN (Not Independently Verified with NBR)' : 'TIN Not Recorded (Missing)',
+    ],
     ['Statutory Fiscal Year', '', sanitizeCellValue(fiscalYearLabel) as string, '', `${fromDate} to ${toDate}`],
-    ['Financial Reporting Framework', '', 'IFRS / IAS (ICAB / FRC Adoption)', '', 'Statutory Reporting Framework'],
-    ['Primary Governing Legislation', '', 'ITA 2023 / VAT & SD Act 2012', '', 'Bangladesh Statutory Compliance'],
-    ['Audit Pack Generated Timestamp', '', new Date().toISOString(), '', 'UTC Generation Timestamp'],
+    ['Financial Reporting Framework', '', reportingProfile.frameworkLabel, '', reportingProfile.adoptionNote],
+    [
+      'Report Template & Rule Version',
+      '',
+      snapshot.templateVersion,
+      '',
+      `Review Status: ${snapshot.reviewStatus} (Unaudited — Filing Claim: FALSE)`,
+    ],
+    ['Reporting Scope', '', snapshot.scopeLabel, '', `${fromDate} to ${toDate}`],
+    ['Issued By', '', sanitizeCellValue(snapshot.issuerLabel) as string, '', 'Authenticated Issuer Identity'],
+    ['Snapshot Timestamp & Ledger Anchor', '', snapshot.snapshotAt, '', headJournalSummary],
+    [
+      'Journal Digest Assurance Scope',
+      '',
+      chainCheck?.digestCoverage ?? 'UNSPECIFIED',
+      '',
+      chainCheck?.assuranceNote ?? 'Hash chain not checked (Template Mode)',
+    ],
+    ['Version & Amendment Lineage', '', versionSummary, '', 'Immutable Audit Pack Issuance Record'],
+    ['Primary Governing Legislation', '', 'ITA 2023 / VAT & SD Act 2012', '', 'Bangladesh Statutory Compliance (Draft Reference)'],
   ];
   for (const r of metaRows) {
     const added = ws1.addRow(r);
@@ -1008,74 +1281,86 @@ export async function generateNineTabAuditPackBuffer(
   sHead1.font = BOLD_FONT;
   sHead1.fill = SECTION_FILL;
 
-  const rev = pnl ? poishaToNumeric(pnl.totals.revenuePoisha) : 0;
-  const revCmp = pnl ? poishaToNumeric(pnl.totals.revenueComparativePoisha) : 0;
-  const cogs = pnl ? poishaToNumeric(pnl.totals.costOfSalesPoisha) : 0;
-  const cogsCmp = pnl ? poishaToNumeric(pnl.totals.costOfSalesComparativePoisha) : 0;
-  const gp = pnl ? poishaToNumeric(pnl.totals.grossProfitPoisha) : 0;
-  const gpCmp = pnl ? poishaToNumeric(pnl.totals.grossProfitComparativePoisha) : 0;
-  const op = pnl ? poishaToNumeric(pnl.totals.operatingProfitPoisha) : 0;
-  const opCmp = pnl ? poishaToNumeric(pnl.totals.operatingProfitComparativePoisha) : 0;
-  const pbfit = pnl
-    ? poishaToNumeric(
+  const revPoisha = pnl ? BigInt(pnl.totals.revenuePoisha) : 0n;
+  const revCmpPoisha = pnl ? BigInt(pnl.totals.revenueComparativePoisha) : 0n;
+  const cogsPoisha = pnl ? BigInt(pnl.totals.costOfSalesPoisha) : 0n;
+  const cogsCmpPoisha = pnl ? BigInt(pnl.totals.costOfSalesComparativePoisha) : 0n;
+  const gpPoisha = pnl ? BigInt(pnl.totals.grossProfitPoisha) : 0n;
+  const gpCmpPoisha = pnl ? BigInt(pnl.totals.grossProfitComparativePoisha) : 0n;
+  const opPoisha = pnl ? BigInt(pnl.totals.operatingProfitPoisha) : 0n;
+  const opCmpPoisha = pnl ? BigInt(pnl.totals.operatingProfitComparativePoisha) : 0n;
+  const pbfitPoisha = pnl
+    ? BigInt(
         pnl.totals.profitBeforeFinancingAndTaxPoisha ??
           (BigInt(pnl.totals.operatingProfitPoisha) + BigInt(pnl.totals.investingIncomePoisha)).toString(),
       )
-    : 0;
-  const pbfitCmp = pnl
-    ? poishaToNumeric(
-        (
-          BigInt(pnl.totals.operatingProfitComparativePoisha) + BigInt(pnl.totals.investingIncomeComparativePoisha)
-        ).toString(),
-      )
-    : 0;
-  const pbt = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxPoisha) : 0;
-  const pbtCmp = pnl ? poishaToNumeric(pnl.totals.profitBeforeTaxComparativePoisha) : 0;
-  const taxExp = pnl ? poishaToNumeric(pnl.totals.taxExpensePoisha) : 0;
-  const taxExpCmp = pnl ? poishaToNumeric(pnl.totals.taxExpenseComparativePoisha) : 0;
-  const np = pnl ? poishaToNumeric(pnl.totals.profitForPeriodPoisha) : 0;
-  const npCmp = pnl ? poishaToNumeric(pnl.totals.profitForPeriodComparativePoisha) : 0;
+    : 0n;
+  const pbfitCmpPoisha = pnl
+    ? BigInt(pnl.totals.operatingProfitComparativePoisha) + BigInt(pnl.totals.investingIncomeComparativePoisha)
+    : 0n;
+  const pbtPoisha = pnl ? BigInt(pnl.totals.profitBeforeTaxPoisha) : 0n;
+  const pbtCmpPoisha = pnl ? BigInt(pnl.totals.profitBeforeTaxComparativePoisha) : 0n;
+  const taxExpPoisha = pnl ? BigInt(pnl.totals.taxExpensePoisha) : 0n;
+  const taxExpCmpPoisha = pnl ? BigInt(pnl.totals.taxExpenseComparativePoisha) : 0n;
+  const npPoisha = pnl ? BigInt(pnl.totals.profitForPeriodPoisha) : 0n;
+  const npCmpPoisha = pnl ? BigInt(pnl.totals.profitForPeriodComparativePoisha) : 0n;
 
-  const totAssets = bs ? poishaToNumeric(bs.totals.totalAssetsPoisha) : 0;
-  const totAssetsCmp = bs ? poishaToNumeric(bs.totals.totalAssetsComparativePoisha) : 0;
-  const totEqLiab = bs ? poishaToNumeric(bs.totals.totalEquityAndLiabilitiesPoisha) : 0;
-  const totEqLiabCmp = bs ? poishaToNumeric(bs.totals.totalEquityAndLiabilitiesComparativePoisha) : 0;
+  const rev = poishaToSpreadsheetValue(revPoisha);
+  const revCmp = poishaToSpreadsheetValue(revCmpPoisha);
+  const cogs = poishaToSpreadsheetValue(cogsPoisha);
+  const cogsCmp = poishaToSpreadsheetValue(cogsCmpPoisha);
+  const gp = poishaToSpreadsheetValue(gpPoisha);
+  const gpCmp = poishaToSpreadsheetValue(gpCmpPoisha);
+  const op = poishaToSpreadsheetValue(opPoisha);
+  const opCmp = poishaToSpreadsheetValue(opCmpPoisha);
+  const pbfit = poishaToSpreadsheetValue(pbfitPoisha);
+  const pbfitCmp = poishaToSpreadsheetValue(pbfitCmpPoisha);
+  const pbt = poishaToSpreadsheetValue(pbtPoisha);
+  const pbtCmp = poishaToSpreadsheetValue(pbtCmpPoisha);
+  const taxExp = poishaToSpreadsheetValue(taxExpPoisha);
+  const taxExpCmp = poishaToSpreadsheetValue(taxExpCmpPoisha);
+  const np = poishaToSpreadsheetValue(npPoisha);
+  const npCmp = poishaToSpreadsheetValue(npCmpPoisha);
+
+  const totAssets = bs ? poishaToSpreadsheetValue(bs.totals.totalAssetsPoisha) : 0;
+  const totAssetsCmp = bs ? poishaToSpreadsheetValue(bs.totals.totalAssetsComparativePoisha) : 0;
+  const totEqLiab = bs ? poishaToSpreadsheetValue(bs.totals.totalEquityAndLiabilitiesPoisha) : 0;
+  const totEqLiabCmp = bs ? poishaToSpreadsheetValue(bs.totals.totalEquityAndLiabilitiesComparativePoisha) : 0;
   const bsDeltaPoisha = BigInt(bs?.totals.accountingEquationDeltaPoisha ?? bs?.totals.imbalancePoisha ?? '0');
-  const bsDelta = poishaToNumeric(bsDeltaPoisha);
+  const bsDelta = poishaToSpreadsheetValue(bsDeltaPoisha);
 
-  const cfOperating = cf ? poishaToNumeric(cf.sections[0]?.totalPoisha ?? '0') : 0;
-  const cfOperatingCmp = cf ? poishaToNumeric(cf.sections[0]?.comparativeTotalPoisha ?? '0') : 0;
-  const cfVatVds = cf ? poishaToNumeric(cf.cashPaidForVdsAndVatPoisha ?? '0') : 0;
-  const cfTdsAit = cf ? poishaToNumeric(cf.cashPaidForTdsAndAitPoisha ?? '0') : 0;
-  const cfCloseCash = cf ? poishaToNumeric(cf.closingCashPoisha) : 0;
-  const cfCloseCashCmp = cf ? poishaToNumeric(cf.closingCashComparativePoisha) : 0;
-  const cfOpenCash = cf ? poishaToNumeric(cf.openingCashPoisha) : 0;
-  const cfNetChange = cf ? poishaToNumeric(cf.netChangePoisha) : 0;
-  const cfReconcileDiff = cf
-    ? poishaToNumeric(
-        (BigInt(cf.openingCashPoisha) + BigInt(cf.netChangePoisha) - BigInt(cf.closingCashPoisha)).toString(),
-      )
-    : 0;
+  const cfOperating = cf ? poishaToSpreadsheetValue(cf.sections[0]?.totalPoisha ?? '0') : 0;
+  const cfOperatingCmp = cf ? poishaToSpreadsheetValue(cf.sections[0]?.comparativeTotalPoisha ?? '0') : 0;
+  const cfVatVds = cf ? poishaToSpreadsheetValue(cf.cashPaidForVdsAndVatPoisha ?? '0') : 0;
+  const cfTdsAit = cf ? poishaToSpreadsheetValue(cf.cashPaidForTdsAndAitPoisha ?? '0') : 0;
+  const cfCloseCash = cf ? poishaToSpreadsheetValue(cf.closingCashPoisha) : 0;
+  const cfCloseCashCmp = cf ? poishaToSpreadsheetValue(cf.closingCashComparativePoisha) : 0;
+  const cfOpenCash = cf ? poishaToSpreadsheetValue(cf.openingCashPoisha) : 0;
+  const cfNetChange = cf ? poishaToSpreadsheetValue(cf.netChangePoisha) : 0;
+  const cfReconcileDiffPoisha = cf
+    ? BigInt(cf.openingCashPoisha) + BigInt(cf.netChangePoisha) - BigInt(cf.closingCashPoisha)
+    : 0n;
+  const cfReconcileDiff = poishaToSpreadsheetValue(cfReconcileDiffPoisha);
 
   const hashProofStatus = chainCheck
     ? chainCheck.valid
-      ? `VALID (${chainCheck.checkedCount} Journals, 0 Gaps)`
+      ? `VALID (${chainCheck.checkedCount} Journals, 0 Gaps, ${chainCheck.digestCoverage ?? 'UNSPECIFIED'}, v2=${chainCheck.v2Count ?? 0}, v1=${chainCheck.v1Count ?? 0})`
       : `BROKEN AT ${chainCheck.brokenAtJournalNumber ?? chainCheck.brokenAtJournalId ?? 'UNKNOWN'}`
     : 'TEMPLATE MODE (NO DATABASE)';
 
-  const grossMarginText = rev !== 0 ? `Gross Margin: ${((gp / rev) * 100).toFixed(2)}%` : 'Gross Margin: N/A';
+  const grossMarginText = revPoisha !== 0n ? `Gross Margin: ${formatPercentBigInt(gpPoisha, revPoisha)}` : 'Gross Margin: N/A';
 
-  const summaryData: Array<[string, string, number, number, string]> = [
-    ['Net Operating Revenue', 'Note 21', rev, revCmp, db ? 'Derived from Posted Ledger' : 'Template Mode'],
-    ['Cost of Goods Sold (COGS)', 'Note 22', cogs, cogsCmp, db ? 'Derived from Posted Ledger' : 'Template Mode'],
+  const summaryData: Array<[string, string, number | string, number | string, string]> = [
+    ['Net Operating Revenue', 'Note 21', rev, revCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
+    ['Cost of Goods Sold (COGS)', 'Note 22', cogs, cogsCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
     ['Gross Profit', '', gp, gpCmp, grossMarginText],
-    ['Operating Profit (EBIT)', '', op, opCmp, 'IFRS 18 Mandatory Subtotal'],
-    ['Profit Before Financing & Income Tax', '', pbfit, pbfitCmp, 'IFRS 18 Mandatory Subtotal'],
-    ['Profit Before Income Tax (PBT)', '', pbt, pbtCmp, 'IFRS 18 Mandatory Subtotal'],
-    ['Income Tax Expense (Current & Deferred)', 'Note 26', taxExp, taxExpCmp, 'IAS 12'],
-    ['Net Profit for the Period', '', np, npCmp, 'Profit / (Loss) for Period'],
-    ['Total Assets (IAS 1)', '', totAssets, totAssetsCmp, 'Derived from Posted Ledger'],
-    ['Total Equity & Liabilities (IAS 1)', '', totEqLiab, totEqLiabCmp, 'Derived from Posted Ledger'],
+    ['Operating Profit (EBIT)', '', op, opCmp, reportingProfile.subtotalStatusLabel],
+    ['Profit Before Financing & Income Tax', '', pbfit, pbfitCmp, reportingProfile.subtotalStatusLabel],
+    ['Profit Before Income Tax (PBT)', '', pbt, pbtCmp, reportingProfile.subtotalStatusLabel],
+    ['Income Tax Expense (Current & Deferred)', 'Note 26', taxExp, taxExpCmp, 'IAS 12 (Draft Working Paper)'],
+    ['Net Profit for the Period', '', np, npCmp, 'Profit / (Loss) for Period (Unaudited)'],
+    ['Total Assets (IAS 1)', '', totAssets, totAssetsCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
+    ['Total Equity & Liabilities (IAS 1)', '', totEqLiab, totEqLiabCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
     [
       'Balance Sheet Equation Delta (Assets - Eq - Liab)',
       '',
@@ -1083,7 +1368,7 @@ export async function generateNineTabAuditPackBuffer(
       0,
       bsDeltaPoisha === 0n ? 'BALANCED (0.00 BDT)' : `OUT OF BALANCE (${formatPoishaExact(bsDeltaPoisha)} BDT)`,
     ],
-    ['Net Cash from Operating Activities (IAS 7)', '', cfOperating, cfOperatingCmp, 'IAS 7 Direct & Indirect'],
+    ['Net Cash from Operating Activities (IAS 7)', '', cfOperating, cfOperatingCmp, 'IAS 7 Direct & Indirect (Unaudited)'],
     ['Cash Paid for VDS & Net VAT', 'A-Challan 0311', cfVatVds, 0, 'Posted Treasury Outflows'],
     ['Cash Paid for TDS & Advance Income Tax', 'A-Challans 0101-0116', cfTdsAit, 0, 'Posted Treasury Outflows'],
     ['Closing Cash & Cash Equivalents', 'Note 11', cfCloseCash, cfCloseCashCmp, 'Posted Bank/Cash/MFS Ledger'],
@@ -1092,53 +1377,72 @@ export async function generateNineTabAuditPackBuffer(
       '',
       cfReconcileDiff,
       0,
-      cfReconcileDiff === 0 ? 'EXACT MATCH (0.00 BDT)' : 'VARIANCE DETECTED',
+      cfReconcileDiffPoisha === 0n ? 'EXACT MATCH (0.00 BDT)' : `VARIANCE DETECTED (${formatPoishaExact(cfReconcileDiffPoisha)} BDT)`,
     ],
     ['SHA-256 Ledger Audit Chain Proof', 'Security', chainCheck?.checkedCount ?? 0, 0, hashProofStatus],
   ];
 
   for (const r of summaryData) {
     const added = ws1.addRow([sanitizeCellValue(r[0]), r[1], r[2], r[3], sanitizeCellValue(r[4])]);
-    if (r[0].includes('Mandatory') || r[0].includes('Net Profit') || r[0].includes('Equation Delta')) {
+    if (
+      r[0].includes('Operating Profit') ||
+      r[0].includes('Profit Before') ||
+      r[0].includes('Net Profit') ||
+      r[0].includes('Equation Delta')
+    ) {
       added.font = BOLD_FONT;
     }
   }
 
   // ---------------------------------------------------------------------------------------------
-  // TAB 2: IFRS 18 P&L
+  // TAB 2: Statement of Profit or Loss (Tab name retained as 'IFRS 18 P&L' for compatibility)
   // ---------------------------------------------------------------------------------------------
   const ws2 = wb.addWorksheet('IFRS 18 P&L');
-  ws2.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws2.columns = [
     { header: 'Note Ref', key: 'noteRef', width: 14 },
-    { header: 'Line Item / Classification', key: 'particulars', width: 45 },
-    { header: 'Current Period (BDT)', key: 'current', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Comparative Period (BDT)', key: 'comparative', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Line Item / Classification', key: 'particulars', width: 48 },
+    { header: 'Current Period (BDT)', key: 'current', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Comparative Period (BDT)', key: 'comparative', width: 24, style: { numFmt: CURRENCY_FMT } },
     { header: '% of Revenue', key: 'pct', width: 14 },
   ];
   applyHeaderStyle(ws2.getRow(1), 5);
+  addProvenanceRow(
+    ws2,
+    5,
+    buildSheetProvenanceText(
+      snapshot,
+      `Posted Journals P&L (${reportingProfile.ifrs18Status}; ${reportingProfile.adoptionNote})`,
+    ),
+  );
 
   const addPlSection = (
     catTitle: string,
-    lines: Array<[string, string, number, number]>,
+    lines: Array<[string, string, bigint, bigint]>,
     subtotalTitle: string,
-    subAmt: number,
-    subCmp: number,
-    isMandatory = false,
+    subAmtPoisha: bigint,
+    subCmpPoisha: bigint,
+    isCategorySubtotal = false,
   ) => {
     const head = ws2.addRow(['', catTitle, '', '', '']);
     head.font = BOLD_FONT;
     head.fill = SECTION_FILL;
-    for (const [nRef, label, cVal, compVal] of lines) {
-      const pctStr = rev !== 0 ? `${((cVal / rev) * 100).toFixed(2)}%` : '—';
-      ws2.addRow([nRef, sanitizeCellValue(label), cVal, compVal, pctStr]);
+    for (const [nRef, label, cPoisha, compPoisha] of lines) {
+      const pctStr = revPoisha !== 0n ? formatPercentBigInt(cPoisha, revPoisha) : '—';
+      ws2.addRow([
+        nRef,
+        sanitizeCellValue(label),
+        poishaToSpreadsheetValue(cPoisha),
+        poishaToSpreadsheetValue(compPoisha),
+        pctStr,
+      ]);
     }
-    const subPctStr = rev !== 0 ? `${((subAmt / rev) * 100).toFixed(2)}%` : '—';
+    const subPctStr = revPoisha !== 0n ? formatPercentBigInt(subAmtPoisha, revPoisha) : '—';
+    const prefix = isCategorySubtotal ? reportingProfile.pnlSubtotalPrefix : 'Subtotal — ';
     const subRow = ws2.addRow([
       '',
-      `${isMandatory ? 'MANDATORY SUBTOTAL — ' : 'Subtotal — '}${subtotalTitle}`,
-      subAmt,
-      subCmp,
+      `${prefix}${subtotalTitle}`,
+      poishaToSpreadsheetValue(subAmtPoisha),
+      poishaToSpreadsheetValue(subCmpPoisha),
       subPctStr,
     ]);
     subRow.font = BOLD_FONT;
@@ -1146,84 +1450,85 @@ export async function generateNineTabAuditPackBuffer(
   };
 
   if (pnl) {
-    const pnlLines = (key: string, sign = 1): Array<[string, string, number, number]> => {
-      const sec = pnl!.sections.find((s) => s.key === key);
+    const pnlLines = (key: string, sign: 1 | -1 = 1): Array<[string, string, bigint, bigint]> => {
+      const sec = pnl.sections.find((s) => s.key === key);
       if (!sec || sec.lines.length === 0) return [];
+      const factor = BigInt(sign);
       return sec.lines.map((l) => [
         l.noteRef ?? resolveNoteRef(l.accountCode),
         `${l.accountCode ? `${l.accountCode} — ` : ''}${l.accountNameEn}`,
-        sign * poishaToNumeric(l.amountPoisha),
-        sign * poishaToNumeric(l.comparativePoisha),
+        BigInt(l.amountPoisha) * factor,
+        BigInt(l.comparativePoisha) * factor,
       ]);
     };
 
-    const operatingLines: Array<[string, string, number, number]> = [
+    const operatingLines: Array<[string, string, bigint, bigint]> = [
       ...pnlLines('revenue', 1),
       ...pnlLines('costOfSales', -1),
-      ['', 'Gross Profit', gp, gpCmp],
+      ['', 'Gross Profit', gpPoisha, gpCmpPoisha],
       ...pnlLines('operatingExpenses', -1),
     ];
-    addPlSection('1. OPERATING CATEGORY', operatingLines, 'Operating Profit or Loss (EBIT)', op, opCmp, true);
+    addPlSection('1. OPERATING CATEGORY', operatingLines, 'Operating Profit or Loss (EBIT)', opPoisha, opCmpPoisha, true);
     addPlSection(
       '2. INVESTING CATEGORY',
       pnlLines('investingIncome', 1),
       'Profit / (Loss) Before Financing and Income Taxes',
-      pbfit,
-      pbfitCmp,
+      pbfitPoisha,
+      pbfitCmpPoisha,
       true,
     );
     addPlSection(
       '3. FINANCING CATEGORY',
       pnlLines('financeCosts', -1),
       'Profit / (Loss) Before Income Tax (PBT)',
-      pbt,
-      pbtCmp,
+      pbtPoisha,
+      pbtCmpPoisha,
       true,
     );
     addPlSection(
       '4. INCOME TAXES CATEGORY (IAS 12 & ITA 2023)',
       pnlLines('incomeTax', -1),
       'Profit / (Loss) for the Period (Net Profit)',
-      np,
-      npCmp,
+      npPoisha,
+      npCmpPoisha,
       true,
     );
   } else {
     addPlSection(
       '1. OPERATING CATEGORY',
       [
-        ['Note 21', 'Revenue from contracts with customers (IFRS 15)', 0, 0],
-        ['Note 22', 'Cost of goods sold / service cost', 0, 0],
-        ['', 'Gross Profit', 0, 0],
-        ['Note 23', 'Operating expenses', 0, 0],
+        ['Note 21', 'Revenue from contracts with customers (IFRS 15)', 0n, 0n],
+        ['Note 22', 'Cost of goods sold / service cost', 0n, 0n],
+        ['', 'Gross Profit', 0n, 0n],
+        ['Note 23', 'Operating expenses', 0n, 0n],
       ],
       'Operating Profit or Loss (EBIT)',
-      0,
-      0,
+      0n,
+      0n,
       true,
     );
     addPlSection(
       '2. INVESTING CATEGORY',
-      [['Note 24', 'Investing income', 0, 0]],
+      [['Note 24', 'Investing income', 0n, 0n]],
       'Profit / (Loss) Before Financing and Income Taxes',
-      0,
-      0,
+      0n,
+      0n,
       true,
     );
     addPlSection(
       '3. FINANCING CATEGORY',
-      [['Note 25', 'Finance costs', 0, 0]],
+      [['Note 25', 'Finance costs', 0n, 0n]],
       'Profit / (Loss) Before Income Tax (PBT)',
-      0,
-      0,
+      0n,
+      0n,
       true,
     );
     addPlSection(
       '4. INCOME TAXES CATEGORY (IAS 12 & ITA 2023)',
-      [['Note 26', 'Income tax expense', 0, 0]],
+      [['Note 26', 'Income tax expense', 0n, 0n]],
       'Profit / (Loss) for the Period (Net Profit)',
-      0,
-      0,
+      0n,
+      0n,
       true,
     );
   }
@@ -1232,21 +1537,21 @@ export async function generateNineTabAuditPackBuffer(
   // TAB 3: IAS 1 Balance Sheet
   // ---------------------------------------------------------------------------------------------
   const ws3 = wb.addWorksheet('IAS 1 Balance Sheet');
-  ws3.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws3.columns = [
     { header: 'Note Ref', key: 'noteRef', width: 14 },
     { header: 'Particulars', key: 'particulars', width: 45 },
-    { header: 'Current Period (BDT)', key: 'current', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Comparative Period (BDT)', key: 'comparative', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Current Period (BDT)', key: 'current', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Comparative Period (BDT)', key: 'comparative', width: 24, style: { numFmt: CURRENCY_FMT } },
   ];
   applyHeaderStyle(ws3.getRow(1), 4);
+  addProvenanceRow(ws3, 4, buildSheetProvenanceText(snapshot, 'Posted Journals Balance Sheet'));
 
   const addBsSection = (
     secTitle: string,
-    lines: Array<[string, string, number, number]>,
+    lines: Array<[string, string, number | string, number | string]>,
     totalTitle: string,
-    totalAmt: number,
-    totalCmp: number,
+    totalAmt: number | string,
+    totalCmp: number | string,
   ) => {
     const head = ws3.addRow(['', secTitle, '', '']);
     head.font = BOLD_FONT;
@@ -1259,20 +1564,20 @@ export async function generateNineTabAuditPackBuffer(
     ws3.addRow([]);
   };
 
-  const bsLines = (key: string): Array<[string, string, number, number]> => {
+  const bsLines = (key: string): Array<[string, string, number | string, number | string]> => {
     if (!bs) return [];
     const sec = bs.sections.find((s) => s.key === key);
     if (!sec || sec.lines.length === 0) return [];
     return sec.lines.map((l) => [
       l.noteRef ?? resolveNoteRef(l.accountCode),
       `${l.accountCode ? `${l.accountCode} — ` : ''}${l.accountNameEn}`,
-      poishaToNumeric(l.amountPoisha),
-      poishaToNumeric(l.comparativePoisha),
+      poishaToSpreadsheetValue(l.amountPoisha),
+      poishaToSpreadsheetValue(l.comparativePoisha),
     ]);
   };
 
-  const nca = bs ? poishaToNumeric(bs.totals.assetsNonCurrentPoisha) : 0;
-  const ncaCmp = bs ? poishaToNumeric(bs.totals.assetsNonCurrentComparativePoisha) : 0;
+  const nca = bs ? poishaToSpreadsheetValue(bs.totals.assetsNonCurrentPoisha) : 0;
+  const ncaCmp = bs ? poishaToSpreadsheetValue(bs.totals.assetsNonCurrentComparativePoisha) : 0;
   addBsSection(
     'NON-CURRENT ASSETS',
     bs ? bsLines('assetsNonCurrent') : [['Note 4', 'Property, plant and equipment (PPE)', 0, 0]],
@@ -1281,8 +1586,8 @@ export async function generateNineTabAuditPackBuffer(
     ncaCmp,
   );
 
-  const ca = bs ? poishaToNumeric(bs.totals.assetsCurrentPoisha) : 0;
-  const caCmp = bs ? poishaToNumeric(bs.totals.assetsCurrentComparativePoisha) : 0;
+  const ca = bs ? poishaToSpreadsheetValue(bs.totals.assetsCurrentPoisha) : 0;
+  const caCmp = bs ? poishaToSpreadsheetValue(bs.totals.assetsCurrentComparativePoisha) : 0;
   addBsSection(
     'CURRENT ASSETS',
     bs ? bsLines('assetsCurrent') : [['Note 11', 'Cash and cash equivalents', 0, 0]],
@@ -1295,8 +1600,8 @@ export async function generateNineTabAuditPackBuffer(
   totalAssetsRow.font = BOLD_FONT;
   ws3.addRow([]);
 
-  const eq = bs ? poishaToNumeric(bs.totals.equityPoisha) : 0;
-  const eqCmp = bs ? poishaToNumeric(bs.totals.equityComparativePoisha) : 0;
+  const eq = bs ? poishaToSpreadsheetValue(bs.totals.equityPoisha) : 0;
+  const eqCmp = bs ? poishaToSpreadsheetValue(bs.totals.equityComparativePoisha) : 0;
   addBsSection(
     'EQUITY',
     bs ? bsLines('equity') : [['Note 12', 'Share capital & reserves', 0, 0]],
@@ -1305,8 +1610,8 @@ export async function generateNineTabAuditPackBuffer(
     eqCmp,
   );
 
-  const ncl = bs ? poishaToNumeric(bs.totals.liabilitiesNonCurrentPoisha) : 0;
-  const nclCmp = bs ? poishaToNumeric(bs.totals.liabilitiesNonCurrentComparativePoisha) : 0;
+  const ncl = bs ? poishaToSpreadsheetValue(bs.totals.liabilitiesNonCurrentPoisha) : 0;
+  const nclCmp = bs ? poishaToSpreadsheetValue(bs.totals.liabilitiesNonCurrentComparativePoisha) : 0;
   addBsSection(
     'NON-CURRENT LIABILITIES',
     bs ? bsLines('liabilitiesNonCurrent') : [['Note 15', 'Non-current borrowings & deferred tax', 0, 0]],
@@ -1315,8 +1620,8 @@ export async function generateNineTabAuditPackBuffer(
     nclCmp,
   );
 
-  const cl = bs ? poishaToNumeric(bs.totals.liabilitiesCurrentPoisha) : 0;
-  const clCmp = bs ? poishaToNumeric(bs.totals.liabilitiesCurrentComparativePoisha) : 0;
+  const cl = bs ? poishaToSpreadsheetValue(bs.totals.liabilitiesCurrentPoisha) : 0;
+  const clCmp = bs ? poishaToSpreadsheetValue(bs.totals.liabilitiesCurrentComparativePoisha) : 0;
   addBsSection(
     'CURRENT LIABILITIES',
     bs ? bsLines('liabilitiesCurrent') : [['Note 16', 'Trade and other payables', 0, 0]],
@@ -1335,15 +1640,15 @@ export async function generateNineTabAuditPackBuffer(
   // TAB 4: IAS 7 Cash Flows
   // ---------------------------------------------------------------------------------------------
   const ws4 = wb.addWorksheet('IAS 7 Cash Flows');
-  ws4.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws4.columns = [
     { header: 'Note Ref', key: 'noteRef', width: 14 },
     { header: 'Cash Flow Item', key: 'particulars', width: 52 },
-    { header: 'Direct Method (BDT)', key: 'direct', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Indirect Method (BDT)', key: 'indirect', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Comparative (BDT)', key: 'comparative', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Direct Method (BDT)', key: 'direct', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Indirect Method (BDT)', key: 'indirect', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Comparative (BDT)', key: 'comparative', width: 24, style: { numFmt: CURRENCY_FMT } },
   ];
   applyHeaderStyle(ws4.getRow(1), 5);
+  addProvenanceRow(ws4, 5, buildSheetProvenanceText(snapshot, 'Posted Journals Cash Flows'));
 
   const addCfHead = (title: string) => {
     const r = ws4.addRow(['', title, '', '', '']);
@@ -1361,9 +1666,9 @@ export async function generateNineTabAuditPackBuffer(
       ws4.addRow([
         line.noteRef ?? resolveNoteRef(line.accountCode),
         sanitizeCellValue(`${line.accountCode ? `${line.accountCode} — ` : ''}${line.accountNameEn}`),
-        poishaToNumeric(line.amountPoisha),
+        poishaToSpreadsheetValue(line.amountPoisha),
         0,
-        poishaToNumeric(line.comparativePoisha),
+        poishaToSpreadsheetValue(line.comparativePoisha),
       ]);
     }
   }
@@ -1387,7 +1692,7 @@ export async function generateNineTabAuditPackBuffer(
       'P&L PBT',
       'Profit Before Income Tax (PBT) — Indirect Starting Point',
       0,
-      poishaToNumeric(cf.indirectMethod.profitBeforeTaxPoisha),
+      poishaToSpreadsheetValue(cf.indirectMethod.profitBeforeTaxPoisha),
       0,
     ]);
     for (const adj of cf.indirectMethod.adjustments) {
@@ -1395,8 +1700,8 @@ export async function generateNineTabAuditPackBuffer(
         adj.noteRef ?? 'IAS 7',
         sanitizeCellValue(`Adjustment: ${adj.accountNameEn}`),
         0,
-        poishaToNumeric(adj.amountPoisha),
-        poishaToNumeric(adj.comparativePoisha),
+        poishaToSpreadsheetValue(adj.amountPoisha),
+        poishaToSpreadsheetValue(adj.comparativePoisha),
       ]);
     }
     for (const wc of cf.indirectMethod.workingCapitalChanges) {
@@ -1404,8 +1709,8 @@ export async function generateNineTabAuditPackBuffer(
         wc.noteRef ?? 'WC',
         sanitizeCellValue(wc.accountNameEn),
         0,
-        poishaToNumeric(wc.amountPoisha),
-        poishaToNumeric(wc.comparativePoisha),
+        poishaToSpreadsheetValue(wc.amountPoisha),
+        poishaToSpreadsheetValue(wc.comparativePoisha),
       ]);
     }
   } else {
@@ -1426,8 +1731,8 @@ export async function generateNineTabAuditPackBuffer(
   const invSection = cf?.sections[1];
   if (invSection) {
     for (const line of invSection.lines) {
-      const val = poishaToNumeric(line.amountPoisha);
-      const cmp = poishaToNumeric(line.comparativePoisha);
+      const val = poishaToSpreadsheetValue(line.amountPoisha);
+      const cmp = poishaToSpreadsheetValue(line.comparativePoisha);
       ws4.addRow([
         line.noteRef ?? resolveNoteRef(line.accountCode),
         sanitizeCellValue(`${line.accountCode ? `${line.accountCode} — ` : ''}${line.accountNameEn}`),
@@ -1437,8 +1742,8 @@ export async function generateNineTabAuditPackBuffer(
       ]);
     }
   }
-  const invTotal = cf ? poishaToNumeric(cf.sections[1]?.totalPoisha ?? '0') : 0;
-  const invCmp = cf ? poishaToNumeric(cf.sections[1]?.comparativeTotalPoisha ?? '0') : 0;
+  const invTotal = cf ? poishaToSpreadsheetValue(cf.sections[1]?.totalPoisha ?? '0') : 0;
+  const invCmp = cf ? poishaToSpreadsheetValue(cf.sections[1]?.comparativeTotalPoisha ?? '0') : 0;
   const invSumRow = ws4.addRow(['', 'Net cash used in investing activities', invTotal, invTotal, invCmp]);
   invSumRow.font = BOLD_FONT;
   ws4.addRow([]);
@@ -1447,8 +1752,8 @@ export async function generateNineTabAuditPackBuffer(
   const finSection = cf?.sections[2];
   if (finSection) {
     for (const line of finSection.lines) {
-      const val = poishaToNumeric(line.amountPoisha);
-      const cmp = poishaToNumeric(line.comparativePoisha);
+      const val = poishaToSpreadsheetValue(line.amountPoisha);
+      const cmp = poishaToSpreadsheetValue(line.comparativePoisha);
       ws4.addRow([
         line.noteRef ?? resolveNoteRef(line.accountCode),
         sanitizeCellValue(`${line.accountCode ? `${line.accountCode} — ` : ''}${line.accountNameEn}`),
@@ -1458,14 +1763,14 @@ export async function generateNineTabAuditPackBuffer(
       ]);
     }
   }
-  const finTotal = cf ? poishaToNumeric(cf.sections[2]?.totalPoisha ?? '0') : 0;
-  const finCmp = cf ? poishaToNumeric(cf.sections[2]?.comparativeTotalPoisha ?? '0') : 0;
+  const finTotal = cf ? poishaToSpreadsheetValue(cf.sections[2]?.totalPoisha ?? '0') : 0;
+  const finCmp = cf ? poishaToSpreadsheetValue(cf.sections[2]?.comparativeTotalPoisha ?? '0') : 0;
   const finSumRow = ws4.addRow(['', 'Net cash used in financing activities', finTotal, finTotal, finCmp]);
   finSumRow.font = BOLD_FONT;
   ws4.addRow([]);
 
-  const cfNetChangeCmp = cf ? poishaToNumeric(cf.netChangeComparativePoisha) : 0;
-  const cfOpenCashCmp = cf ? poishaToNumeric(cf.openingCashComparativePoisha) : 0;
+  const cfNetChangeCmp = cf ? poishaToSpreadsheetValue(cf.netChangeComparativePoisha) : 0;
+  const cfOpenCashCmp = cf ? poishaToSpreadsheetValue(cf.openingCashComparativePoisha) : 0;
   const nChangeRow = ws4.addRow([
     '',
     'Net increase / (decrease) in cash and cash equivalents',
@@ -1503,53 +1808,58 @@ export async function generateNineTabAuditPackBuffer(
   // TAB 5: IAS 12 Tax Schedule
   // ---------------------------------------------------------------------------------------------
   const ws5 = wb.addWorksheet('IAS 12 Tax Schedule');
-  ws5.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws5.columns = [
     { header: 'Particulars / Computation Line', key: 'particulars', width: 45 },
     { header: 'ITA 2023 / IAS Ref', key: 'sectionRef', width: 20 },
-    { header: 'Amount (BDT)', key: 'amount', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Explanatory Notes', key: 'notes', width: 40 },
+    { header: 'Amount (BDT)', key: 'amount', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Explanatory Notes', key: 'notes', width: 46 },
   ];
   applyHeaderStyle(ws5.getRow(1), 4);
+  addProvenanceRow(
+    ws5,
+    4,
+    buildSheetProvenanceText(
+      snapshot,
+      `${REPORT_TEMPLATES.corporateTax.version} (Pending Tax Review; asset lines gated on Card 09 dated asset history)`,
+    ),
+  );
 
-  const taxAcctDep = corpTax ? poishaToNumeric(corpTax.depreciationTiming.accountingDepreciationPoisha) : 0;
-  const taxCashOver50k = corpTax ? poishaToNumeric(corpTax.section55AddBacks.cashPaymentsOver50kPoisha) : 0;
+  const taxAcctDep = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.accountingDepreciationPoisha) : 0;
+  const taxCashOver50k = corpTax ? poishaToSpreadsheetValue(corpTax.section55AddBacks.cashPaymentsOver50kPoisha) : 0;
   const taxOtherAddBack = corpTax
-    ? poishaToNumeric(
-        (
-          BigInt(corpTax.section55AddBacks.excessPerquisitesPoisha) +
+    ? poishaToSpreadsheetValue(
+        BigInt(corpTax.section55AddBacks.excessPerquisitesPoisha) +
           BigInt(corpTax.section55AddBacks.excessEntertainmentPoisha) +
-          BigInt(corpTax.section55AddBacks.otherInadmissiblePoisha)
-        ).toString(),
+          BigInt(corpTax.section55AddBacks.otherInadmissiblePoisha),
       )
     : 0;
-  const tax3rdSchDep = corpTax ? -poishaToNumeric(corpTax.depreciationTiming.thirdScheduleTaxDepreciationPoisha) : 0;
-  const taxableBusinessProfit = corpTax ? poishaToNumeric(corpTax.taxableIncomePoisha) : 0;
+  const tax3rdSchDep = corpTax
+    ? poishaToSpreadsheetValue(-BigInt(corpTax.depreciationTiming.thirdScheduleTaxDepreciationPoisha))
+    : 0;
+  const taxableBusinessProfit = corpTax ? poishaToSpreadsheetValue(corpTax.taxableIncomePoisha) : 0;
   const corpTaxRateDecimal = corpTax ? corpTax.corporateTaxRateBps / 10000 : 0.275;
-  const regularCorpTax = corpTax ? poishaToNumeric(corpTax.regularCorporateTaxPoisha) : 0;
-  const minTurnoverTax = corpTax ? poishaToNumeric(corpTax.section163MinimumTax.turnoverTaxPoisha) : 0;
-  const applicableCorpTax = corpTax ? poishaToNumeric(corpTax.applicableCorporateTaxPoisha) : 0;
+  const regularCorpTax = corpTax ? poishaToSpreadsheetValue(corpTax.regularCorporateTaxPoisha) : 0;
+  const minTurnoverTax = corpTax ? poishaToSpreadsheetValue(corpTax.section163MinimumTax.turnoverTaxPoisha) : 0;
+  const applicableCorpTax = corpTax ? poishaToSpreadsheetValue(corpTax.applicableCorporateTaxPoisha) : 0;
   const aitPaidS154 = corpTax
-    ? -poishaToNumeric(
-        (
-          BigInt(corpTax.taxCredits.aitPaidUnderSection154Poisha) + BigInt(corpTax.taxCredits.importAitPoisha)
-        ).toString(),
+    ? poishaToSpreadsheetValue(
+        -(BigInt(corpTax.taxCredits.aitPaidUnderSection154Poisha) + BigInt(corpTax.taxCredits.importAitPoisha)),
       )
     : 0;
-  const customerTds = corpTax ? -poishaToNumeric(corpTax.taxCredits.tdsDeductedByCustomersPoisha) : 0;
-  const netTaxPayable = corpTax ? poishaToNumeric(corpTax.netTaxPayablePoisha) : 0;
-  const ppeCarrying = corpTax ? poishaToNumeric(corpTax.depreciationTiming.accountingPpeCarryingPoisha) : 0;
-  const ppeTaxBase = corpTax ? poishaToNumeric(corpTax.depreciationTiming.taxBasePpePoisha) : 0;
-  const ppeTempDiff = corpTax ? poishaToNumeric(corpTax.depreciationTiming.taxableTemporaryDifferencePoisha) : 0;
-  const deferredTaxClosing = corpTax ? poishaToNumeric(corpTax.depreciationTiming.deferredTaxLiabilityPoisha) : 0;
+  const customerTds = corpTax ? poishaToSpreadsheetValue(-BigInt(corpTax.taxCredits.tdsDeductedByCustomersPoisha)) : 0;
+  const netTaxPayable = corpTax ? poishaToSpreadsheetValue(corpTax.netTaxPayablePoisha) : 0;
+  const ppeCarrying = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.accountingPpeCarryingPoisha) : 0;
+  const ppeTaxBase = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.taxBasePpePoisha) : 0;
+  const ppeTempDiff = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.taxableTemporaryDifferencePoisha) : 0;
+  const deferredTaxClosing = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.deferredTaxLiabilityPoisha) : 0;
 
-  const taxRows: Array<[string, string, number, string]> = [
-    ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Derived from IFRS 18 P&L'],
+  const taxRows: Array<[string, string, number | string, string]> = [
+    ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Derived from P&L statement (unaudited)'],
     [
       'Add: Accounting depreciation & amortisation',
       'IAS 16 / IAS 38',
       taxAcctDep,
-      'Derived from fixed_asset_depreciation_runs',
+      'Derived from fixed_asset_depreciation_runs (requires Card 09 verified asset history)',
     ],
     [
       'Add: Inadmissible cash payments (> BDT 50,000 / 1,00,000)',
@@ -1562,14 +1872,14 @@ export async function generateNineTabAuditPackBuffer(
       'Less: Tax depreciation admissible per 3rd Schedule',
       'ITA 2023 3rd Sch',
       tax3rdSchDep,
-      'Third Schedule tax depreciation allowance',
+      'Third Schedule tax depreciation allowance (requires Card 09 verified asset history)',
     ],
-    ['Taxable Business Profit for the Year', 'ITA 2023 s.45', taxableBusinessProfit, 'Net assessable income'],
+    ['Taxable Business Profit for the Year', 'ITA 2023 s.45', taxableBusinessProfit, 'Net assessable income (draft)'],
     [
       'Statutory Corporate Tax Rate',
       'ITA 2023',
       corpTaxRateDecimal,
-      `Effective rate ${(corpTaxRateDecimal * 100).toFixed(2)}%`,
+      `Effective rate ${(corpTaxRateDecimal * 100).toFixed(2)}% (pending tax counsel review)`,
     ],
     ['Regular Corporate Income Tax Liability', 'ITA 2023 s.45', regularCorpTax, 'Assessable income * corporate rate'],
     [
@@ -1582,7 +1892,7 @@ export async function generateNineTabAuditPackBuffer(
       'Higher of Regular Tax vs Minimum Tax (Applicable Tax)',
       'ITA 2023',
       applicableCorpTax,
-      'Corporate income tax computation (ITA 2023)',
+      'Corporate income tax computation (ITA 2023 — unaudited draft)',
     ],
     [
       'Less: Advance Income Tax (AIT) Paid under Section 154',
@@ -1592,8 +1902,8 @@ export async function generateNineTabAuditPackBuffer(
     ],
     ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', customerTds, 'Customer receipt & advance AIT'],
     ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', netTaxPayable, 'Applicable tax less AIT & TDS credits'],
-    ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Net book value from fixed_assets'],
-    ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Tax written down value from fixed_assets'],
+    ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Dated PPE carrying value (depends on Card 09 verification)'],
+    ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Dated PPE tax WDV (depends on Card 09 verification)'],
     ['Taxable Temporary Difference', 'IAS 12', ppeTempDiff, 'Accounting carrying value minus tax base'],
     [
       'Deferred Tax Liability / (Asset) Closing Balance',
@@ -1611,27 +1921,34 @@ export async function generateNineTabAuditPackBuffer(
   }
 
   // ---------------------------------------------------------------------------------------------
-  // TAB 6: Mushak 9.1 VAT Return
+  // TAB 6: Mushak 9.1 VAT Return (Internal Draft)
   // ---------------------------------------------------------------------------------------------
   const ws6 = wb.addWorksheet('Mushak 9.1 VAT Return');
-  ws6.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws6.columns = [
     { header: 'Part / Schedule', key: 'part', width: 16 },
     { header: 'Description', key: 'description', width: 48 },
-    { header: 'Base Value (BDT)', key: 'base', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Output VAT / Tax (BDT)', key: 'vat', width: 22, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Rebate / Credit (BDT)', key: 'rebate', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Base Value (BDT)', key: 'base', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Output VAT / Tax (BDT)', key: 'vat', width: 24, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Rebate / Credit (BDT)', key: 'rebate', width: 24, style: { numFmt: CURRENCY_FMT } },
     { header: 'Note Ref', key: 'noteRef', width: 24 },
   ];
   applyHeaderStyle(ws6.getRow(1), 6);
+  addProvenanceRow(
+    ws6,
+    6,
+    buildSheetProvenanceText(
+      snapshot,
+      `${REPORT_TEMPLATES.vatReturn.version} (${vat?.filing.watermark ?? 'DRAFT — NOT FILED'})`,
+    ),
+  );
 
   if (vat && vat.parts && vat.parts.length > 0) {
     for (const part of vat.parts) {
       for (const rowItem of part.rows) {
-        const amt = poishaToNumeric(rowItem.amountPoisha);
-        let baseCol = 0;
-        let vatCol = 0;
-        let rebateCol = 0;
+        const amt = poishaToSpreadsheetValue(rowItem.amountPoisha);
+        let baseCol: number | string = 0;
+        let vatCol: number | string = 0;
+        let rebateCol: number | string = 0;
         let noteText = rowItem.note ?? `Part ${part.part}`;
 
         if (part.part === 3) {
@@ -1665,7 +1982,7 @@ export async function generateNineTabAuditPackBuffer(
           sanitizeCellValue(noteText),
         ]);
       }
-      const partTotal = poishaToNumeric(part.totalPoisha);
+      const partTotal = poishaToSpreadsheetValue(part.totalPoisha);
       const totRow = ws6.addRow([
         `Part ${part.part} Total`,
         sanitizeCellValue(part.titleEn),
@@ -1692,7 +2009,6 @@ export async function generateNineTabAuditPackBuffer(
   // TAB 7: Section 177 WHT Schedule
   // ---------------------------------------------------------------------------------------------
   const ws7 = wb.addWorksheet('Section 177 WHT Schedule');
-  ws7.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws7.columns = [
     { header: 'SL', key: 'sl', width: 8 },
     { header: 'Deductee Name', key: 'name', width: 30 },
@@ -1700,42 +2016,37 @@ export async function generateNineTabAuditPackBuffer(
     { header: 'Deductee BIN', key: 'bin', width: 18 },
     { header: 'Section', key: 'section', width: 14 },
     { header: 'Payment Nature', key: 'nature', width: 24 },
-    { header: 'Gross Bill (BDT)', key: 'gross', width: 18, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Gross Bill (BDT)', key: 'gross', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'TDS Rate', key: 'rate', width: 12 },
-    { header: 'TDS Withheld (BDT)', key: 'tds', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'VDS Withheld (BDT)', key: 'vds', width: 18, style: { numFmt: CURRENCY_FMT } },
+    { header: 'TDS Withheld (BDT)', key: 'tds', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'VDS Withheld (BDT)', key: 'vds', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'A-Challan No', key: 'challanNo', width: 20 },
     { header: 'Economic Code', key: 'code', width: 20 },
     { header: 'Deposit Date', key: 'date', width: 14 },
     { header: 'Status', key: 'status', width: 14 },
   ];
   applyHeaderStyle(ws7.getRow(1), 14);
+  addProvenanceRow(
+    ws7,
+    14,
+    buildSheetProvenanceText(snapshot, `${REPORT_TEMPLATES.withholding.version} (Dated Withholding & GL Tie)`),
+  );
 
   let totGrossPoisha = 0n;
   let totTdsPoisha = 0n;
   let totVdsPoisha = 0n;
   let whtSerial = 0;
 
-  if (db) {
+  if (isDbBacked) {
     const activeWhtRows = (wht?.rows ?? []).filter((entry) => entry.status !== 'REVERSED');
-    const partyIds = [...new Set(activeWhtRows.map((r) => r.partyId))];
-    const partyTaxMap = new Map<string, { tin: string | null; bin: string | null }>();
-    if (partyIds.length > 0) {
-      const partyRes = await db.query<{ id: string; tin: string | null; bin: string | null }>(
-        `SELECT id, tin, bin FROM parties WHERE company_id = $1 AND id = ANY($2::uuid[])`,
-        [companyId, partyIds],
-      );
-      for (const p of partyRes.rows) {
-        partyTaxMap.set(p.id, { tin: p.tin, bin: p.bin });
-      }
-    }
+    const partyTaxMap = new Map(snapshot.whtPartyTaxEntries);
 
     for (const entry of activeWhtRows) {
       whtSerial += 1;
       const basePoisha = BigInt(entry.basePoisha || '0');
       const amtPoisha = BigInt(entry.amountPoisha || '0');
-      const baseBdt = poishaToNumeric(basePoisha);
-      const amtBdt = poishaToNumeric(amtPoisha);
+      const baseBdt = poishaToSpreadsheetValue(basePoisha);
+      const amtBdt = poishaToSpreadsheetValue(amtPoisha);
       const isTds = entry.taxType === 'TDS';
       const isVds = entry.taxType === 'VDS';
       const partyMeta = partyTaxMap.get(entry.partyId);
@@ -1761,50 +2072,60 @@ export async function generateNineTabAuditPackBuffer(
       if (isVds) totVdsPoisha += amtPoisha;
     }
 
-    const payrollWhtRes = await db.query<{
-      batch_date: Date;
-      gross_pay_poisha: string;
-      tds_poisha: string;
-      name_en: string;
-      etin: string | null;
-    }>(
-      `SELECT r.batch_date, l.gross_pay_poisha::text AS gross_pay_poisha,
-              l.tds_poisha::text AS tds_poisha, e.name_en, e.etin
-         FROM payroll_runs r
-         JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
-         JOIN payroll_employees e ON e.company_id = r.company_id AND e.id = l.employee_id
-        WHERE r.company_id = $1
-          AND r.status IN ('POSTED', 'DISBURSED')
-          AND r.batch_date BETWEEN $2::date AND $3::date
-          AND l.tds_poisha > 0
-        ORDER BY r.batch_date ASC, e.employee_code ASC`,
-      [companyId, fromDate, toDate],
-    );
-    for (const pRow of payrollWhtRes.rows) {
-      whtSerial += 1;
-      const grossB = BigInt(pRow.gross_pay_poisha);
-      const tdsB = BigInt(pRow.tds_poisha);
-      const grossBdt = poishaToNumeric(grossB);
-      const tdsBdt = poishaToNumeric(tdsB);
-      const ratePct = grossB > 0n ? `${((Number(tdsB) * 100) / Number(grossB)).toFixed(2)}%` : '0.00%';
-      ws7.addRow([
-        whtSerial,
-        sanitizeCellValue(pRow.name_en),
-        sanitizeCellValue(pRow.etin ?? ''),
-        '',
-        's.86',
-        'Employee Salaries & Wages',
-        grossBdt,
-        ratePct,
-        tdsBdt,
-        0,
-        '',
-        '1/1141/0010/0112',
-        formatDatabaseDate(pRow.batch_date),
-        'PAYROLL_POSTED',
-      ]);
-      totGrossPoisha += grossB;
-      totTdsPoisha += tdsB;
+    if (options.payrollDetailRows && options.payrollDetailRows.length > 0) {
+      for (const pRow of options.payrollDetailRows) {
+        whtSerial += 1;
+        const grossB = BigInt(pRow.grossPayPoisha);
+        const tdsB = BigInt(pRow.tdsPoisha);
+        const grossBdt = poishaToSpreadsheetValue(grossB);
+        const tdsBdt = poishaToSpreadsheetValue(tdsB);
+        const ratePct = grossB > 0n ? formatPercentBigInt(tdsB, grossB) : '0.00%';
+        ws7.addRow([
+          whtSerial,
+          sanitizeCellValue(pRow.nameEn),
+          sanitizeCellValue(pRow.etin ?? ''),
+          '',
+          's.86',
+          'Employee Salaries & Wages',
+          grossBdt,
+          ratePct,
+          tdsBdt,
+          0,
+          '',
+          '1/1141/0010/0112',
+          pRow.batchDate,
+          'PAYROLL_POSTED',
+        ]);
+        totGrossPoisha += grossB;
+        totTdsPoisha += tdsB;
+      }
+    } else {
+      for (const agg of snapshot.payrollAggRows) {
+        whtSerial += 1;
+        const grossB = BigInt(agg.grossPayPoisha);
+        const tdsB = BigInt(agg.tdsPoisha);
+        const grossBdt = poishaToSpreadsheetValue(grossB);
+        const tdsBdt = poishaToSpreadsheetValue(tdsB);
+        const ratePct = grossB > 0n ? formatPercentBigInt(tdsB, grossB) : '0.00%';
+        ws7.addRow([
+          whtSerial,
+          `Employee Salaries & Wages (Aggregate · ${agg.employeeCount} ${agg.employeeCount === 1 ? 'employee' : 'employees'}, PII Redacted)`,
+          'REDACTED',
+          '',
+          's.86',
+          'Employee Salaries & Wages',
+          grossBdt,
+          ratePct,
+          tdsBdt,
+          0,
+          '',
+          '1/1141/0010/0112',
+          agg.batchDate,
+          'PAYROLL_POSTED',
+        ]);
+        totGrossPoisha += grossB;
+        totTdsPoisha += tdsB;
+      }
     }
   } else {
     ws7.addRow([
@@ -1825,6 +2146,20 @@ export async function generateNineTabAuditPackBuffer(
     ]);
   }
 
+  let reconciliationStatus = 'TEMPLATE';
+  let controlNoteText: string | null = null;
+  if (snapshot.whtControlProof) {
+    const proof = snapshot.whtControlProof;
+    reconciliationStatus = proof.reconciliationStatus;
+    const regTds = BigInt(proof.regTdsPoisha);
+    const regVds = BigInt(proof.regVdsPoisha);
+    const glTds = BigInt(proof.glTdsPoisha);
+    const glVds = BigInt(proof.glVdsPoisha);
+    const tdsVariance = totTdsPoisha - glTds;
+    const vdsVariance = totVdsPoisha - glVds;
+    controlNoteText = `Control proof (${fromDate} to ${toDate}): Register Vendor TDS ${formatPoishaExact(regTds)} / VDS ${formatPoishaExact(regVds)} BDT; GL Control TDS ${formatPoishaExact(glTds)} / VDS ${formatPoishaExact(glVds)} BDT; Variance TDS ${formatPoishaExact(tdsVariance)} / VDS ${formatPoishaExact(vdsVariance)} BDT.`;
+  }
+
   const whtTotRow = ws7.addRow([
     '',
     'TOTAL SCHEDULE AMOUNTS',
@@ -1832,36 +2167,41 @@ export async function generateNineTabAuditPackBuffer(
     '',
     '',
     '',
-    poishaToNumeric(totGrossPoisha),
+    poishaToSpreadsheetValue(totGrossPoisha),
     '',
-    poishaToNumeric(totTdsPoisha),
-    poishaToNumeric(totVdsPoisha),
+    poishaToSpreadsheetValue(totTdsPoisha),
+    poishaToSpreadsheetValue(totVdsPoisha),
     '',
     '',
     '',
-    db ? 'RECONCILED' : 'TEMPLATE',
+    reconciliationStatus,
   ]);
   whtTotRow.font = BOLD_FONT;
+
+  if (controlNoteText) {
+    const controlRow = ws7.addRow(['', controlNoteText]);
+    controlRow.font = { name: 'Calibri', size: 9, italic: true };
+  }
 
   // ---------------------------------------------------------------------------------------------
   // TAB 8: Trial Balance
   // ---------------------------------------------------------------------------------------------
   const ws8 = wb.addWorksheet('Trial Balance');
-  ws8.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws8.columns = [
     { header: 'Account Code', key: 'code', width: 14 },
     { header: 'Account Name', key: 'name', width: 38 },
     { header: 'Type', key: 'type', width: 14 },
     { header: 'Sub-Category', key: 'subCategory', width: 24 },
     { header: 'IFRS Note', key: 'noteRef', width: 12 },
-    { header: 'Opening Debit (BDT)', key: 'od', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Opening Credit (BDT)', key: 'oc', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Period Debit (BDT)', key: 'pd', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Period Credit (BDT)', key: 'pc', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Closing Debit (BDT)', key: 'cd', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Closing Credit (BDT)', key: 'cc', width: 18, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Opening Debit (BDT)', key: 'od', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Opening Credit (BDT)', key: 'oc', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Period Debit (BDT)', key: 'pd', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Period Credit (BDT)', key: 'pc', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Closing Debit (BDT)', key: 'cd', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Closing Credit (BDT)', key: 'cc', width: 22, style: { numFmt: CURRENCY_FMT } },
   ];
   applyHeaderStyle(ws8.getRow(1), 11);
+  addProvenanceRow(ws8, 11, buildSheetProvenanceText(snapshot, 'Posted Journals Trial Balance'));
 
   let todPoisha = 0n;
   let tocPoisha = 0n;
@@ -1889,12 +2229,12 @@ export async function generateNineTabAuditPackBuffer(
         r.accountType,
         r.subCategory,
         resolveNoteRef(r.accountCode),
-        poishaToNumeric(odPoisha),
-        poishaToNumeric(ocPoisha),
-        poishaToNumeric(pdPoisha),
-        poishaToNumeric(pcPoisha),
-        poishaToNumeric(cdPoisha),
-        poishaToNumeric(ccPoisha),
+        poishaToSpreadsheetValue(odPoisha),
+        poishaToSpreadsheetValue(ocPoisha),
+        poishaToSpreadsheetValue(pdPoisha),
+        poishaToSpreadsheetValue(pcPoisha),
+        poishaToSpreadsheetValue(cdPoisha),
+        poishaToSpreadsheetValue(ccPoisha),
       ]);
     }
   }
@@ -1904,12 +2244,12 @@ export async function generateNineTabAuditPackBuffer(
     '',
     '',
     '',
-    poishaToNumeric(todPoisha),
-    poishaToNumeric(tocPoisha),
-    poishaToNumeric(tpdPoisha),
-    poishaToNumeric(tpcPoisha),
-    poishaToNumeric(tcdPoisha),
-    poishaToNumeric(tccPoisha),
+    poishaToSpreadsheetValue(todPoisha),
+    poishaToSpreadsheetValue(tocPoisha),
+    poishaToSpreadsheetValue(tpdPoisha),
+    poishaToSpreadsheetValue(tpcPoisha),
+    poishaToSpreadsheetValue(tcdPoisha),
+    poishaToSpreadsheetValue(tccPoisha),
   ]);
   totTbRow.font = BOLD_FONT;
   const diffCheck = ws8.addRow([
@@ -1931,7 +2271,6 @@ export async function generateNineTabAuditPackBuffer(
   // TAB 9: General Ledger & Audit Trail
   // ---------------------------------------------------------------------------------------------
   const ws9 = wb.addWorksheet('General Ledger & Audit Trail');
-  ws9.views = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
   ws9.columns = [
     { header: 'Journal No', key: 'journalNo', width: 18 },
     { header: 'Posting Date', key: 'date', width: 14 },
@@ -1940,48 +2279,25 @@ export async function generateNineTabAuditPackBuffer(
     { header: 'Account Code', key: 'code', width: 14 },
     { header: 'Account Name', key: 'name', width: 32 },
     { header: 'Narration', key: 'narration', width: 38 },
-    { header: 'Debit (BDT)', key: 'debit', width: 18, style: { numFmt: CURRENCY_FMT } },
-    { header: 'Credit (BDT)', key: 'credit', width: 18, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Debit (BDT)', key: 'debit', width: 22, style: { numFmt: CURRENCY_FMT } },
+    { header: 'Credit (BDT)', key: 'credit', width: 22, style: { numFmt: CURRENCY_FMT } },
     { header: 'SHA-256 Hash', key: 'hash', width: 24 },
     { header: 'Previous Hash', key: 'prevHash', width: 24 },
-    { header: 'Chain Status', key: 'chainStatus', width: 14 },
+    { header: 'Chain Status', key: 'chainStatus', width: 26 },
   ];
   applyHeaderStyle(ws9.getRow(1), 12);
+  addProvenanceRow(
+    ws9,
+    12,
+    buildSheetProvenanceText(
+      snapshot,
+      `Posted Journal Lines (Digest Coverage: ${chainCheck?.digestCoverage ?? 'UNSPECIFIED'})`,
+    ),
+  );
 
   const GL_ROW_CAP = 5000;
-  if (db) {
-    const glRes = await db.query<{
-      journal_number: string | null;
-      posting_date: Date;
-      source_module: string;
-      source_doc_ref: string | null;
-      account_code: string;
-      account_name: string;
-      narration_en: string;
-      debit_poisha: string;
-      credit_poisha: string;
-      entry_hash: string | null;
-      prev_entry_hash: string | null;
-    }>(
-      `SELECT j.journal_number, j.posting_date, j.source_module,
-              COALESCE(j.source_doc_ref, '') AS source_doc_ref,
-              a.code AS account_code, a.name_en AS account_name,
-              j.narration_en, jl.debit_poisha::text AS debit_poisha,
-              jl.credit_poisha::text AS credit_poisha,
-              j.entry_hash, j.prev_hash AS prev_entry_hash
-         FROM journal_lines jl
-         JOIN journals j ON j.id = jl.journal_id AND j.company_id = jl.company_id
-         JOIN accounts a ON a.id = jl.account_id AND a.company_id = jl.company_id
-        WHERE jl.company_id = $1
-          AND j.status IN ('POSTED', 'REVERSED')
-          AND j.posting_date BETWEEN $2::date AND $3::date
-        ORDER BY j.posting_date ASC, j.journal_number ASC, jl.line_no ASC
-        LIMIT ${GL_ROW_CAP + 1}`,
-      [companyId, fromDate, toDate],
-    );
-    const isTruncated = glRes.rows.length > GL_ROW_CAP;
-    const glRows = isTruncated ? glRes.rows.slice(0, GL_ROW_CAP) : glRes.rows;
-    if (isTruncated) {
+  if (isDbBacked) {
+    if (snapshot.glTruncated) {
       const warnRow = ws9.addRow([
         'WARNING',
         '',
@@ -1999,24 +2315,30 @@ export async function generateNineTabAuditPackBuffer(
       warnRow.font = BOLD_FONT;
       warnRow.fill = SECTION_FILL;
     }
-    for (const row of glRows) {
-      const hasHash = Boolean(row.entry_hash);
+    for (const row of snapshot.glRows) {
+      const hasHash = Boolean(row.entryHash);
+      const chainLabel =
+        !hasHash || !chainCheck?.valid
+          ? 'UNVERIFIED'
+          : row.hashVersion === 2
+            ? 'VERIFIED (v2 line-identity)'
+            : 'VERIFIED (v1 header-only)';
       ws9.addRow([
-        sanitizeCellValue(String(row.journal_number ?? 'JRN')),
-        formatDatabaseDate(row.posting_date),
-        String(row.source_module ?? 'MANUAL'),
-        sanitizeCellValue(String(row.source_doc_ref ?? '')),
-        String(row.account_code ?? ''),
-        sanitizeCellValue(String(row.account_name ?? '')),
-        sanitizeCellValue(String(row.narration_en ?? '')),
-        poishaToNumeric(BigInt(row.debit_poisha ?? '0')),
-        poishaToNumeric(BigInt(row.credit_poisha ?? '0')),
-        row.entry_hash ? row.entry_hash.slice(0, 22) : 'MISSING_HASH',
-        row.prev_entry_hash ? row.prev_entry_hash.slice(0, 22) : 'GENESIS',
-        hasHash && chainCheck?.valid ? 'VERIFIED' : 'UNVERIFIED',
+        sanitizeCellValue(String(row.journalNumber ?? 'JRN')),
+        row.postingDate,
+        String(row.sourceModule ?? 'MANUAL'),
+        sanitizeCellValue(String(row.sourceDocRef ?? '')),
+        String(row.accountCode ?? ''),
+        sanitizeCellValue(String(row.accountName ?? '')),
+        sanitizeCellValue(String(row.narrationEn ?? '')),
+        poishaToSpreadsheetValue(BigInt(row.debitPoisha ?? '0')),
+        poishaToSpreadsheetValue(BigInt(row.creditPoisha ?? '0')),
+        row.entryHash ? row.entryHash.slice(0, 22) : 'MISSING_HASH',
+        row.prevEntryHash ? row.prevEntryHash.slice(0, 22) : 'GENESIS',
+        chainLabel,
       ]);
     }
-    if (isTruncated) {
+    if (snapshot.glTruncated) {
       const footerWarnRow = ws9.addRow([
         'WARNING',
         '',
@@ -2036,7 +2358,439 @@ export async function generateNineTabAuditPackBuffer(
     }
   }
 
-  // Write out raw buffer
   const uint8 = await wb.xlsx.writeBuffer();
-  return Buffer.from(uint8);
+  const buffer = Buffer.from(uint8);
+  const artifactSha256 = createHash('sha256').update(buffer).digest('hex');
+  return { buffer, artifactSha256 };
+}
+
+/**
+ * Generates the 9-Tab Statutory & IFRS Audit Pack inside ONE PostgreSQL REPEATABLE READ READ ONLY
+ * snapshot (for DB-backed exports) and returns the workbook buffer, SHA-256 digests, and
+ * PII-redacted reproducible snapshot payload.
+ */
+export async function generateNineTabAuditPack(
+  companyId: string,
+  fiscalYearId: string,
+  db?: Queryable,
+  options: GenerateNineTabAuditPackOptions = {},
+): Promise<GeneratedNineTabAuditPack> {
+  const includePayrollPii = options.includePayrollPii ?? true;
+  const issuerLabel = options.issuerLabel ?? 'System / Unspecified';
+  const versionNumber = options.versionNumber ?? 1;
+  const supersedesVersionId = options.supersedesVersionId ?? null;
+  const amendmentReason = options.amendmentReason ?? null;
+
+  if (!db) {
+    const nowIso = new Date().toISOString();
+    const snapshot: AuditPackSnapshot = {
+      snapshotVersion: 1,
+      isDbBacked: false,
+      companyId,
+      fiscalYearId,
+      companyName: 'Template Entity (No Database)',
+      companyBin: null,
+      companyTin: null,
+      reportingProfile: resolveReportingProfile(null, '2025-07-01', '2026-06-30'),
+      fiscalYearLabel: 'Template Fiscal Year',
+      fromDate: '2025-07-01',
+      toDate: '2026-06-30',
+      templateVersion: REPORT_TEMPLATES.auditPack.version,
+      reviewStatus: REPORT_TEMPLATES.auditPack.reviewStatus,
+      templateSource: REPORT_TEMPLATES.auditPack.source,
+      scopeLabel: 'Company-Wide (All Branches)',
+      issuerLabel,
+      snapshotAt: nowIso,
+      generatedAt: nowIso,
+      versionNumber: 0,
+      supersedesVersionId: null,
+      amendmentReason: null,
+      headJournal: { id: null, journalNumber: null, postingDate: null, hashSeq: null, entryHash: null, hashVersion: null },
+      pnl: null,
+      bs: null,
+      cf: null,
+      tb: null,
+      vat: null,
+      wht: null,
+      corpTax: null,
+      chainCheck: null,
+      whtPartyTaxEntries: [],
+      payrollRunIds: [],
+      payrollAggRows: [],
+      whtControlProof: null,
+      glRows: [],
+      glTruncated: false,
+    };
+    const snapshotSha256 = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    const { buffer, artifactSha256 } = await renderNineTabAuditPackFromSnapshot(snapshot);
+    return { buffer, artifactSha256, snapshotSha256, snapshot, tb: null, bs: null };
+  }
+
+  const collectFromClient = async (client: Queryable): Promise<{
+    snapshot: AuditPackSnapshot;
+    payrollDetailRows?: AuditPackPayrollDetailRow[];
+    tb: TrialBalanceReportDto;
+    bs: BalanceSheetDto;
+  }> => {
+    const snapTimeRes = await client.query<{ snapshot_at: Date }>('SELECT now() AS snapshot_at');
+    const snapshotAt = (snapTimeRes.rows[0]?.snapshot_at ?? new Date()).toISOString();
+
+    const compRes = await client.query<{
+      legal_name: string;
+      bin: string | null;
+      tin: string | null;
+      reporting_framework: string | null;
+    }>('SELECT legal_name, bin, tin, reporting_framework FROM companies WHERE id = $1', [companyId]);
+    const compRow = compRes.rows[0];
+    if (!compRow) {
+      throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
+    }
+
+    const fyRes = await client.query<{ label: string; start_date: Date; end_date: Date }>(
+      'SELECT label, start_date, end_date FROM fiscal_years WHERE company_id = $1 AND id = $2',
+      [companyId, fiscalYearId],
+    );
+    const fyRow = fyRes.rows[0];
+    if (!fyRow) {
+      throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'Fiscal year not found.');
+    }
+
+    const companyName = compRow.legal_name;
+    const companyBin = compRow.bin?.trim() ? compRow.bin.trim() : null;
+    const companyTin = compRow.tin?.trim() ? compRow.tin.trim() : null;
+    const fiscalYearLabel = fyRow.label;
+    const fromDate = formatDatabaseDate(fyRow.start_date);
+    const toDate = formatDatabaseDate(fyRow.end_date);
+    const reportingProfile = resolveReportingProfile(compRow.reporting_framework, fromDate, toDate);
+
+    const priorFyRes = await client.query<{ start_date: Date; end_date: Date }>(
+      `SELECT start_date, end_date
+         FROM fiscal_years
+        WHERE company_id = $1 AND end_date < $2::date
+        ORDER BY end_date DESC
+        LIMIT 1`,
+      [companyId, fromDate],
+    );
+    const priorFy = priorFyRes.rows[0];
+    const scopeInput: ReportScopeInput = {
+      from: fromDate,
+      to: toDate,
+      ...(priorFy
+        ? {
+            comparativeFrom: formatDatabaseDate(priorFy.start_date),
+            comparativeTo: formatDatabaseDate(priorFy.end_date),
+          }
+        : {}),
+    };
+    const asOfScopeInput: ReportScopeInput = {
+      asOf: toDate,
+      ...(priorFy ? { comparativeAsOf: formatDatabaseDate(priorFy.end_date) } : {}),
+    };
+
+    const tb = await getTrialBalanceReport(client, companyId, scopeInput);
+    const bs = await getBalanceSheetReport(client, companyId, asOfScopeInput);
+    if (options.validateExportable) {
+      assertReportExportable(tb);
+      assertReportExportable(bs);
+    }
+
+    const pnl = await getProfitAndLossReport(client, companyId, scopeInput);
+    const cf = await getCashFlowReport(client, companyId, scopeInput);
+
+    if (options.onAfterInitialReads) {
+      await options.onAfterInitialReads();
+    }
+
+    const vat = await getVatReturnDraft(client, companyId, scopeInput);
+    const wht = await getWithholdingRegisterReport(client, companyId, scopeInput);
+    const corpTax = await getCorporateTaxSchedule(client, companyId, scopeInput);
+    const chainCheck = await verifyCompanyJournalHashChain(client, companyId);
+
+    const headRes = await client.query<{
+      id: string;
+      journal_number: string | null;
+      posting_date: Date;
+      hash_seq: string | null;
+      entry_hash: string | null;
+      hash_version: number | null;
+    }>(
+      `SELECT id, journal_number, posting_date, hash_seq::text AS hash_seq, entry_hash, hash_version
+         FROM journals
+        WHERE company_id = $1 AND status IN ('POSTED', 'REVERSED')
+        ORDER BY hash_seq DESC NULLS LAST, posted_at DESC NULLS LAST, id DESC
+        LIMIT 1`,
+      [companyId],
+    );
+    const headRow = headRes.rows[0];
+    const headJournal = headRow
+      ? {
+          id: headRow.id,
+          journalNumber: headRow.journal_number,
+          postingDate: formatDatabaseDate(headRow.posting_date),
+          hashSeq: headRow.hash_seq,
+          entryHash: headRow.entry_hash,
+          hashVersion: headRow.hash_version,
+        }
+      : { id: null, journalNumber: null, postingDate: null, hashSeq: null, entryHash: null, hashVersion: null };
+
+    const activeWhtRows = (wht?.rows ?? []).filter((entry) => entry.status !== 'REVERSED');
+    const partyIds = [...new Set(activeWhtRows.map((r) => r.partyId))];
+    const whtPartyTaxEntries: Array<[string, { tin: string | null; bin: string | null }]> = [];
+    if (partyIds.length > 0) {
+      const partyRes = await client.query<{ id: string; tin: string | null; bin: string | null }>(
+        `SELECT id, tin, bin FROM parties WHERE company_id = $1 AND id = ANY($2::uuid[])`,
+        [companyId, partyIds],
+      );
+      for (const p of partyRes.rows) {
+        whtPartyTaxEntries.push([p.id, { tin: p.tin, bin: p.bin }]);
+      }
+    }
+
+    const payrollAggRes = await client.query<{
+      run_id: string;
+      batch_date: Date;
+      gross_pay_poisha: string;
+      tds_poisha: string;
+      employee_count: number;
+    }>(
+      `SELECT r.id AS run_id, r.batch_date,
+              COALESCE(SUM(l.gross_pay_poisha), 0)::text AS gross_pay_poisha,
+              COALESCE(SUM(l.tds_poisha), 0)::text AS tds_poisha,
+              COUNT(*)::int AS employee_count
+         FROM payroll_runs r
+         JOIN payroll_run_lines l ON l.company_id = r.company_id AND l.run_id = r.id
+        WHERE r.company_id = $1
+          AND r.status IN ('POSTED', 'DISBURSED')
+          AND r.batch_date BETWEEN $2::date AND $3::date
+          AND l.tds_poisha > 0
+        GROUP BY r.id, r.batch_date
+        ORDER BY r.batch_date ASC, r.id ASC`,
+      [companyId, fromDate, toDate],
+    );
+    const payrollAggRows: AuditPackPayrollAggRow[] = payrollAggRes.rows.map((row) => ({
+      runId: row.run_id,
+      batchDate: formatDatabaseDate(row.batch_date),
+      grossPayPoisha: row.gross_pay_poisha,
+      tdsPoisha: row.tds_poisha,
+      employeeCount: row.employee_count,
+    }));
+    const payrollRunIds = payrollAggRows.map((row) => row.runId);
+    const payrollDetailRows = includePayrollPii
+      ? await queryAuditPackPayrollDetailRows(client, companyId, payrollRunIds)
+      : undefined;
+
+    let vendorTdsPoisha = 0n;
+    let vendorVdsPoisha = 0n;
+    for (const entry of activeWhtRows) {
+      const amtPoisha = BigInt(entry.amountPoisha || '0');
+      if (entry.taxType === 'TDS') vendorTdsPoisha += amtPoisha;
+      if (entry.taxType === 'VDS') vendorVdsPoisha += amtPoisha;
+    }
+    let salaryTdsPoisha = 0n;
+    for (const agg of payrollAggRows) {
+      salaryTdsPoisha += BigInt(agg.tdsPoisha);
+    }
+    const totTdsPoisha = vendorTdsPoisha + salaryTdsPoisha;
+    const totVdsPoisha = vendorVdsPoisha;
+
+    let regTdsPoisha = 0n;
+    let regVdsPoisha = 0n;
+    for (const t of wht?.totals ?? []) {
+      if (t.status === 'REVERSED') continue;
+      if (t.taxType === 'TDS') regTdsPoisha += BigInt(t.amountPoisha || '0');
+      if (t.taxType === 'VDS') regVdsPoisha += BigInt(t.amountPoisha || '0');
+    }
+
+    const policy = await getPurchaseTaxPolicy(client, companyId);
+    const tdsMappedId = policy.approval?.tdsPayableAccountId ?? null;
+    const vdsMappedId = policy.approval?.vdsPayableAccountId ?? null;
+    const controlAccRes = await client.query<{ id: string; code: string; control_subledger: string }>(
+      `SELECT id, code, control_subledger
+         FROM accounts
+        WHERE company_id = $1
+          AND (
+            id = $2::uuid
+            OR id = $3::uuid
+            OR control_subledger IN ('TDS_PAYABLE', 'VDS_PAYABLE')
+            OR code IN ('2130', '2140', '2141')
+          )`,
+      [companyId, tdsMappedId, vdsMappedId],
+    );
+
+    const tdsAccountIdSet = new Set<string>();
+    const vdsAccountIdSet = new Set<string>();
+    for (const acc of controlAccRes.rows) {
+      if (acc.id === tdsMappedId || acc.control_subledger === 'TDS_PAYABLE' || acc.code === '2140' || acc.code === '2141') {
+        tdsAccountIdSet.add(acc.id);
+      }
+      if (acc.id === vdsMappedId || acc.control_subledger === 'VDS_PAYABLE' || acc.code === '2130') {
+        vdsAccountIdSet.add(acc.id);
+      }
+    }
+    const tdsAccountIds = [...tdsAccountIdSet];
+    const vdsAccountIds = [...vdsAccountIdSet];
+    const allControlIds = [...new Set([...tdsAccountIds, ...vdsAccountIds])];
+
+    let glTdsPoisha = 0n;
+    let glVdsPoisha = 0n;
+    if (allControlIds.length > 0) {
+      const glCtrlRes = await client.query<{ account_id: string; net_credit: string }>(
+        `SELECT l.account_id,
+                COALESCE(SUM(l.credit_poisha - l.debit_poisha), 0)::text AS net_credit
+           FROM journal_lines l
+           JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+           LEFT JOIN journals oj ON oj.company_id = j.company_id AND oj.id = j.reversal_of_journal_id
+          WHERE l.company_id = $1
+            AND l.account_id = ANY($2::uuid[])
+            AND j.posting_date BETWEEN $3::date AND $4::date
+            AND j.status IN ('POSTED', 'REVERSED')
+            AND j.source_module NOT IN ('TREASURY', 'OPENING_BALANCE')
+            AND COALESCE(oj.source_module, '') <> 'TREASURY'
+          GROUP BY l.account_id`,
+        [companyId, allControlIds, fromDate, toDate],
+      );
+      for (const r of glCtrlRes.rows) {
+        const netCredit = BigInt(r.net_credit || '0');
+        if (tdsAccountIdSet.has(r.account_id)) glTdsPoisha += netCredit;
+        if (vdsAccountIdSet.has(r.account_id)) glVdsPoisha += netCredit;
+      }
+    }
+
+    const registerAgrees = vendorTdsPoisha === regTdsPoisha && vendorVdsPoisha === regVdsPoisha;
+    const controlsMapped =
+      (totTdsPoisha === 0n || tdsAccountIds.length > 0) && (totVdsPoisha === 0n || vdsAccountIds.length > 0);
+    const glAgrees = controlsMapped && totTdsPoisha === glTdsPoisha && totVdsPoisha === glVdsPoisha;
+    const reconciliationStatus = !controlsMapped
+      ? 'UNRECONCILED — CONTROL ACCOUNTS UNMAPPED'
+      : registerAgrees && glAgrees
+        ? 'RECONCILED'
+        : 'UNRECONCILED — CONTROL VARIANCE';
+
+    const GL_ROW_CAP = 5000;
+    const glRes = await client.query<{
+      journal_number: string | null;
+      posting_date: Date;
+      source_module: string;
+      source_doc_ref: string | null;
+      account_code: string;
+      account_name: string;
+      narration_en: string;
+      debit_poisha: string;
+      credit_poisha: string;
+      entry_hash: string | null;
+      prev_entry_hash: string | null;
+      hash_version: number | null;
+    }>(
+      `SELECT j.journal_number, j.posting_date, j.source_module,
+              COALESCE(j.source_doc_ref, '') AS source_doc_ref,
+              a.code AS account_code, a.name_en AS account_name,
+              j.narration_en, jl.debit_poisha::text AS debit_poisha,
+              jl.credit_poisha::text AS credit_poisha,
+              j.entry_hash, j.prev_hash AS prev_entry_hash, j.hash_version
+         FROM journal_lines jl
+         JOIN journals j ON j.id = jl.journal_id AND j.company_id = jl.company_id
+         JOIN accounts a ON a.id = jl.account_id AND a.company_id = jl.company_id
+        WHERE jl.company_id = $1
+          AND j.status IN ('POSTED', 'REVERSED')
+          AND j.posting_date BETWEEN $2::date AND $3::date
+        ORDER BY j.posting_date ASC, j.journal_number ASC, jl.line_no ASC
+        LIMIT ${GL_ROW_CAP + 1}`,
+      [companyId, fromDate, toDate],
+    );
+    const glTruncated = glRes.rows.length > GL_ROW_CAP;
+    const glRows: AuditPackGlRow[] = (glTruncated ? glRes.rows.slice(0, GL_ROW_CAP) : glRes.rows).map((r) => ({
+      journalNumber: r.journal_number,
+      postingDate: formatDatabaseDate(r.posting_date),
+      sourceModule: r.source_module,
+      sourceDocRef: r.source_doc_ref ?? '',
+      accountCode: r.account_code,
+      accountName: r.account_name,
+      narrationEn: r.narration_en,
+      debitPoisha: r.debit_poisha,
+      creditPoisha: r.credit_poisha,
+      entryHash: r.entry_hash,
+      prevEntryHash: r.prev_entry_hash,
+      hashVersion: r.hash_version,
+    }));
+
+    const snapshot: AuditPackSnapshot = {
+      snapshotVersion: 1,
+      isDbBacked: true,
+      companyId,
+      fiscalYearId,
+      companyName,
+      companyBin,
+      companyTin,
+      reportingProfile,
+      fiscalYearLabel,
+      fromDate,
+      toDate,
+      templateVersion: REPORT_TEMPLATES.auditPack.version,
+      reviewStatus: REPORT_TEMPLATES.auditPack.reviewStatus,
+      templateSource: REPORT_TEMPLATES.auditPack.source,
+      scopeLabel: 'Company-Wide (All Branches)',
+      issuerLabel,
+      snapshotAt,
+      generatedAt: snapshotAt,
+      versionNumber,
+      supersedesVersionId,
+      amendmentReason,
+      headJournal,
+      pnl,
+      bs,
+      cf,
+      tb,
+      vat,
+      wht,
+      corpTax,
+      chainCheck,
+      whtPartyTaxEntries,
+      payrollRunIds,
+      payrollAggRows,
+      whtControlProof: {
+        controlsMapped,
+        reconciliationStatus,
+        regTdsPoisha: regTdsPoisha.toString(),
+        regVdsPoisha: regVdsPoisha.toString(),
+        glTdsPoisha: glTdsPoisha.toString(),
+        glVdsPoisha: glVdsPoisha.toString(),
+      },
+      glRows,
+      glTruncated,
+    };
+
+    return { snapshot, payrollDetailRows, tb, bs };
+  };
+
+  const collected =
+    'connect' in db
+      ? await withReadOnlySnapshot(db as Pool, (client) => collectFromClient(client))
+      : await collectFromClient(db);
+
+  const snapshotSha256 = createHash('sha256').update(JSON.stringify(collected.snapshot)).digest('hex');
+  const { buffer, artifactSha256 } = await renderNineTabAuditPackFromSnapshot(collected.snapshot, {
+    payrollDetailRows: collected.payrollDetailRows,
+  });
+
+  return {
+    buffer,
+    artifactSha256,
+    snapshotSha256,
+    snapshot: collected.snapshot,
+    tb: collected.tb,
+    bs: collected.bs,
+  };
+}
+
+/**
+ * Builds the 9-Tab Statutory & IFRS Audit Pack Buffer.
+ */
+export async function generateNineTabAuditPackBuffer(
+  companyId: string,
+  fiscalYearId: string,
+  db?: Queryable,
+  options: GenerateNineTabAuditPackOptions = {},
+): Promise<Buffer> {
+  const result = await generateNineTabAuditPack(companyId, fiscalYearId, db, options);
+  return result.buffer;
 }

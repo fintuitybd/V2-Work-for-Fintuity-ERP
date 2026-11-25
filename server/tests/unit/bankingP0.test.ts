@@ -240,6 +240,15 @@ function makeCanonicalAccounts(): AccountFixture[] {
       is_active: true,
     },
     {
+      id: 'acc-2195',
+      code: '2195',
+      name_en: 'MFS Clearing & Unidentified Receipt Suspense',
+      account_type: 'LIABILITY',
+      sub_category: 'CURRENT_LIABILITY',
+      control_subledger: 'SUSPENSE',
+      is_active: true,
+    },
+    {
       id: 'acc-5000',
       code: '5000',
       name_en: 'Direct Costs & Operating Expenses',
@@ -380,7 +389,7 @@ describe('P0 Banking & COA Fixes', () => {
       expect(insertedCodes).not.toContain('1210');
     });
 
-    it('queries parties.type (never parties.kind) in processMfsWebhook fallback and posts DR 1112 / DR 5510 / CR 1120', async () => {
+    it('routes unlinked MFS webhook to 2195 suspense without querying oldest customer (DR 1112 / DR 5510 / CR 2195)', async () => {
       const accounts = makeCanonicalAccounts();
       const companyId = '11111111-1111-4111-8111-111111111111';
       const secret = 'bkash-unit-secret';
@@ -396,6 +405,10 @@ describe('P0 Banking & COA Fixes', () => {
           const codes = params[1] as string[];
           const found = accounts.find((a) => codes.includes(a.code));
           return { rows: found ? [{ id: found.id, code: found.code }] : [] };
+        }
+        if (sql.includes('FROM accounts') && sql.includes("control_subledger = 'SUSPENSE'")) {
+          const suspense = accounts.find((a) => a.code === '2195')!;
+          return { rows: [{ id: suspense.id, code: suspense.code, account_type: suspense.account_type }] };
         }
         if (sql.includes('FROM accounts') && sql.includes("control_subledger = 'AR'")) {
           const ar = accounts.find((a) => a.code === '1120')!;
@@ -422,11 +435,6 @@ describe('P0 Banking & COA Fixes', () => {
           };
         }
         if (sql.includes('FROM bank_reconciliations')) return { rows: [] };
-        if (sql.includes('FROM parties') && sql.includes('ORDER BY created_at ASC')) {
-          expect(sql).toContain("type IN ('CUSTOMER', 'BOTH')");
-          expect(sql).not.toContain('kind IN');
-          return { rows: [{ code: 'CUST-01', name_en: 'Dhaka Retail' }] };
-        }
         if (sql.includes('SELECT organisation_id FROM companies')) return { rows: [{ organisation_id: 'org-1' }] };
         if (sql.includes('MAX(line_no)')) return { rows: [{ next_line: '1' }] };
         if (sql.includes('INSERT INTO bank_statement_lines')) return { rows: [{ id: 'stl-1' }] };
@@ -446,7 +454,12 @@ describe('P0 Banking & COA Fixes', () => {
                 net_settled_poisha: params[8],
                 signature_verified: params[9],
                 journal_id: params[10],
-                raw_payload: params[11],
+                settlement_status: params[11],
+                suspense_account_id: params[12],
+                suspense_journal_line_id: params[13],
+                bank_account_id: params[14],
+                sales_receipt_id: params[15],
+                raw_payload: params[16],
                 processed_at: new Date('2026-11-10T10:00:00Z'),
               },
             ],
@@ -465,14 +478,17 @@ describe('P0 Banking & COA Fixes', () => {
       });
 
       expect(res.replayed).toBe(false);
+      expect(res.event.settlementStatus).toBe('SUSPENSE_OPEN');
+      expect(res.event.suspenseAccountId).toBe('acc-2195');
+      expect(res.event.salesReceiptId).toBeNull();
       expect(postedJournals).toHaveLength(1);
       const j = postedJournals[0]!;
       expect(j.lines).toEqual([
         { accountId: 'acc-1112', debit: '985.00', credit: '0', partyReference: null },
         { accountId: 'acc-5510', debit: '15.00', credit: '0', partyReference: null },
-        { accountId: 'acc-1120', debit: '0', credit: '1000.00', partyReference: 'CUST-01' },
+        { accountId: 'acc-2195', debit: '0', credit: '1000.00', partyReference: null },
       ]);
-      expect(sqlLog.some((s) => s.includes("type IN ('CUSTOMER', 'BOTH')"))).toBe(true);
+      expect(sqlLog.some((s) => s.includes('FROM parties') && s.includes('ORDER BY created_at ASC'))).toBe(false);
     });
 
     it('rejects unsigned or invalidly signed PGW batches with 401 INVALID_WEBHOOK_SIGNATURE without opening a DB transaction', async () => {
@@ -533,6 +549,7 @@ describe('P0 Banking & COA Fixes', () => {
                 company_id: companyId,
                 branch_id: null,
                 doc_type: 'SALES_INVOICE',
+                doc_date: new Date('2026-11-01T00:00:00Z'),
                 party_id: 'party-1',
                 status: 'POSTED',
                 gross_poisha: '100000',
@@ -602,7 +619,12 @@ describe('P0 Banking & COA Fixes', () => {
                 net_settled_poisha: params[8],
                 signature_verified: params[9],
                 journal_id: params[10],
-                raw_payload: params[11],
+                settlement_status: params[11],
+                suspense_account_id: params[12],
+                suspense_journal_line_id: params[13],
+                bank_account_id: params[14],
+                sales_receipt_id: params[15],
+                raw_payload: params[16],
                 processed_at: new Date(),
               },
             ],
@@ -931,7 +953,8 @@ describe('P0 Banking & COA Fixes', () => {
       expect(insertedReceipts[0]![10]).toBe(postedJournals[0]!.id);
       expect(insertedAllocations).toHaveLength(1);
       expect(insertedAllocations[0]![2]).toBe(invoiceId);
-      expect(insertedAllocations[0]![3]).toBe('500000');
+      expect(insertedAllocations[0]![3]).toBe('2026-11-12');
+      expect(insertedAllocations[0]![4]).toBe('500000');
       expect(res.cheque.status).toBe('CLEARED');
       expect(res.cheque.settlementReceiptId).toBe(insertedReceipts[0]![0]);
     });

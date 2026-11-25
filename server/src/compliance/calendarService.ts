@@ -13,6 +13,8 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { lockPeriodThroughClosePolicy } from '../close/closeService.ts';
+import { formatPoishaAsBdt } from '../company/money.ts';
 import { withTransaction } from '../db/transaction.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -29,6 +31,17 @@ export type ComplianceCategory =
   'VAT_91' | 'VDS_DEPOSIT' | 'TDS_MONTHLY' | 'TDS_177' | 'AIT_Q' | 'ANNUAL_TAX' | 'RJSC_ANNUAL';
 export type ComplianceStatus = 'PENDING' | 'PREPARED' | 'FILED' | 'OVERDUE';
 
+export interface ComplianceLiabilityWindowDto {
+  from: string;
+  to: string;
+  basis: 'PERIOD_NET' | 'QUARTER_NET' | 'FISCAL_YEAR_NET' | 'FILED_SNAPSHOT';
+  accruedPoisha: string;
+  depositedPoisha: string;
+  netPoisha: string;
+  accountCodes: string[];
+  frozenAtFiling: boolean;
+}
+
 export interface ComplianceCalendarEventDto {
   id: string;
   companyId: string;
@@ -42,6 +55,7 @@ export interface ComplianceCalendarEventDto {
   statutoryDeadline: string; // YYYY-MM-DD
   adjustedDeadline: string; // YYYY-MM-DD
   estimatedLiabilityPoisha: string;
+  liabilityWindow?: ComplianceLiabilityWindowDto;
   status: ComplianceStatus;
   autoLockPeriodOnExpiry: boolean;
   filedAt: string | null;
@@ -82,10 +96,21 @@ export interface ComplianceSummaryDto {
   };
 }
 
+export interface FilingPeriodLockOutcome {
+  requested: boolean;
+  locked: boolean;
+  periodId: string | null;
+  closeRunId?: string | null;
+  reasonCode?: string | null;
+  message?: string | null;
+}
+
 export interface FilingRecordInput {
   filingReference: string;
   notes?: string | null;
   lockPeriod?: boolean;
+  closeRunId?: string | null;
+  canApproveClose?: boolean;
   actorUserId?: string | null;
   organisationId?: string | null;
   sessionId?: string | null;
@@ -280,6 +305,232 @@ export async function computeLiveLiabilities(
   return { vat91, tdsMonthly, vdsDeposit, aitQuarterly, totalWithheldPending };
 }
 
+interface CategoryLiabilityBreakdown {
+  accrued: bigint;
+  deposited: bigint;
+  net: bigint;
+  accountCodes: string[];
+}
+
+interface WindowLiabilitySummary {
+  vat91: CategoryLiabilityBreakdown;
+  vdsDeposit: CategoryLiabilityBreakdown;
+  tdsMonthly: CategoryLiabilityBreakdown;
+  tds177: CategoryLiabilityBreakdown;
+  aitQuarterly: CategoryLiabilityBreakdown;
+  none: CategoryLiabilityBreakdown;
+}
+
+interface PeriodWindowRow {
+  id: string;
+  fiscal_year_id: string;
+  start_date: string;
+  end_date: string;
+}
+
+function clampNonNeg(value: bigint): bigint {
+  return value > 0n ? value : 0n;
+}
+
+function defaultAccountCodesForCategory(category: ComplianceCategory): string[] {
+  switch (category) {
+    case 'VAT_91':
+      return ['2120', '1140', '2130'];
+    case 'VDS_DEPOSIT':
+      return ['2130'];
+    case 'TDS_MONTHLY':
+    case 'TDS_177':
+      return ['2140', '2141'];
+    case 'AIT_Q':
+      return ['2180'];
+    default:
+      return [];
+  }
+}
+
+async function computeWindowLiabilities(
+  database: Queryable,
+  companyId: string,
+  window: { from: string; to: string },
+): Promise<WindowLiabilitySummary> {
+  const fromPeriod = window.from.slice(0, 7);
+  const toPeriod = window.to.slice(0, 7);
+
+  const [glResult, depResult] = await Promise.all([
+    database.query<{
+      code: string;
+      total_debit: string;
+      total_credit: string;
+    }>(
+      `SELECT a.code,
+              COALESCE(SUM(l.debit_poisha), 0)::text AS total_debit,
+              COALESCE(SUM(l.credit_poisha), 0)::text AS total_credit
+         FROM accounts a
+         JOIN journal_lines l ON l.company_id = a.company_id AND l.account_id = a.id
+         JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+        WHERE a.company_id = $1
+          AND j.status IN ('POSTED', 'REVERSED')
+          AND j.posting_date BETWEEN $2::date AND $3::date
+          AND NOT (
+            j.source_module = 'TREASURY'
+            AND EXISTS (
+              SELECT 1
+                FROM treasury_challans tc
+                JOIN treasury_challan_items tci ON tci.company_id = tc.company_id AND tci.challan_id = tc.id
+               WHERE tc.company_id = j.company_id
+                 AND (tc.journal_id = j.id OR tc.reversal_journal_id = j.id)
+            )
+          )
+          AND (
+            a.code IN ('1140', '2120', '2130', '2140', '2141')
+            OR (
+              a.account_type = 'LIABILITY'
+              AND a.code NOT IN ('2120', '2130', '2140', '2141', '2150', '2160', '2170')
+              AND (
+                a.name_en ILIKE '%corporate tax%'
+                OR a.name_en ILIKE '%income tax%'
+                OR a.name_en ILIKE '%tax provision%'
+              )
+            )
+          )
+        GROUP BY a.code`,
+      [companyId, window.from, window.to],
+    ),
+    database.query<{
+      tax_type: string;
+      deposited_poisha: string;
+    }>(
+      `SELECT tci.tax_type,
+              COALESCE(SUM(tci.amount_poisha), 0)::text AS deposited_poisha
+         FROM treasury_challan_items tci
+         JOIN treasury_challans tc ON tc.company_id = tci.company_id AND tc.id = tci.challan_id
+         JOIN purchase_withholding_liabilities pwl ON pwl.company_id = tci.company_id AND pwl.id = tci.liability_id
+        WHERE tci.company_id = $1
+          AND tc.status = 'POSTED'
+          AND pwl.tax_period BETWEEN $2 AND $3
+        GROUP BY tci.tax_type`,
+      [companyId, fromPeriod, toPeriod],
+    ),
+  ]);
+
+  const balances = new Map<string, bigint>();
+  let taxProvisionBalance = 0n;
+  const taxProvisionCodes: string[] = [];
+  for (const row of glResult.rows) {
+    const debit = BigInt(row.total_debit);
+    const credit = BigInt(row.total_credit);
+    if (row.code === '1140') {
+      balances.set(row.code, debit - credit);
+    } else {
+      const bal = credit - debit;
+      balances.set(row.code, bal);
+      if (!['2120', '2130', '2140', '2141', '2150', '2160', '2170'].includes(row.code)) {
+        taxProvisionBalance += bal;
+        taxProvisionCodes.push(row.code);
+      }
+    }
+  }
+
+  let depVds = 0n;
+  let depTds = 0n;
+  for (const row of depResult.rows) {
+    if (row.tax_type === 'VDS') depVds = BigInt(row.deposited_poisha);
+    if (row.tax_type === 'TDS') depTds = BigInt(row.deposited_poisha);
+  }
+
+  const b1140 = balances.get('1140') ?? 0n;
+  const b2120 = balances.get('2120') ?? 0n;
+  const b2130 = balances.get('2130') ?? 0n;
+  const b2140 = balances.get('2140') ?? 0n;
+  const b2141 = balances.get('2141') ?? 0n;
+
+  const vatAccrued = clampNonNeg(b2120 - b1140 + b2130);
+  const vdsAccrued = clampNonNeg(b2130);
+  const tdsAccrued = clampNonNeg(b2140 + b2141);
+  const aitAccrued = taxProvisionBalance > 0n ? taxProvisionBalance / 4n : 0n;
+
+  return {
+    vat91: {
+      accrued: vatAccrued,
+      deposited: depVds,
+      net: clampNonNeg(vatAccrued - depVds),
+      accountCodes: ['2120', '1140', '2130'],
+    },
+    vdsDeposit: {
+      accrued: vdsAccrued,
+      deposited: depVds,
+      net: clampNonNeg(vdsAccrued - depVds),
+      accountCodes: ['2130'],
+    },
+    tdsMonthly: {
+      accrued: tdsAccrued,
+      deposited: depTds,
+      net: clampNonNeg(tdsAccrued - depTds),
+      accountCodes: ['2140', '2141'],
+    },
+    tds177: {
+      accrued: tdsAccrued,
+      deposited: depTds,
+      net: clampNonNeg(tdsAccrued - depTds),
+      accountCodes: ['2140', '2141'],
+    },
+    aitQuarterly: {
+      accrued: aitAccrued,
+      deposited: 0n,
+      net: aitAccrued,
+      accountCodes: taxProvisionCodes.length > 0 ? taxProvisionCodes : ['2180'],
+    },
+    none: { accrued: 0n, deposited: 0n, net: 0n, accountCodes: [] },
+  };
+}
+
+function breakdownForCategory(summary: WindowLiabilitySummary, category: ComplianceCategory): CategoryLiabilityBreakdown {
+  switch (category) {
+    case 'VAT_91':
+      return summary.vat91;
+    case 'VDS_DEPOSIT':
+      return summary.vdsDeposit;
+    case 'TDS_MONTHLY':
+      return summary.tdsMonthly;
+    case 'TDS_177':
+      return summary.tds177;
+    case 'AIT_Q':
+      return summary.aitQuarterly;
+    default:
+      return summary.none;
+  }
+}
+
+function resolveEventWindow(
+  fyPeriods: readonly PeriodWindowRow[],
+  fyStart: string,
+  fyEnd: string,
+  periodId: string | null,
+  category: ComplianceCategory,
+): { from: string; to: string; basis: 'PERIOD_NET' | 'QUARTER_NET' | 'FISCAL_YEAR_NET' } {
+  if (!periodId || category === 'ANNUAL_TAX' || category === 'RJSC_ANNUAL') {
+    return { from: fyStart.slice(0, 10), to: fyEnd.slice(0, 10), basis: 'FISCAL_YEAR_NET' };
+  }
+  const idx = fyPeriods.findIndex((p) => p.id === periodId);
+  if (idx < 0) {
+    return { from: fyStart.slice(0, 10), to: fyEnd.slice(0, 10), basis: 'FISCAL_YEAR_NET' };
+  }
+  const period = fyPeriods[idx]!;
+  if (category === 'AIT_Q' || category === 'TDS_177') {
+    const startPeriod = fyPeriods[Math.max(0, idx - 2)]!;
+    return {
+      from: startPeriod.start_date.slice(0, 10),
+      to: period.end_date.slice(0, 10),
+      basis: 'QUARTER_NET',
+    };
+  }
+  return {
+    from: period.start_date.slice(0, 10),
+    to: period.end_date.slice(0, 10),
+    basis: 'PERIOD_NET',
+  };
+}
+
 /**
  * Generate or refresh compliance calendar events for a company's fiscal year.
  */
@@ -318,14 +569,15 @@ export async function generateComplianceEventsForFiscalYear(
     );
 
     const holidays = await getGazettedHolidays(client, companyId);
-    const liabilities = await computeLiveLiabilities(client, companyId);
 
     let generatedCount = 0;
 
     for (let idx = 0; idx < periodsResult.rows.length; idx++) {
       const period = periodsResult.rows[idx]!;
+      const startIso = period.start_date.slice(0, 10);
       const endIso = period.end_date.slice(0, 10);
       const endDate = parseIsoDate(endIso);
+      const periodLiabilities = await computeWindowLiabilities(client, companyId, { from: startIso, to: endIso });
 
       // Statutory Deadline for 15-day rule (Ordinance No. 38 of 2026 Section 64):
       // 15th day of the month immediately following the period end date.
@@ -358,7 +610,7 @@ export async function generateComplianceEventsForFiscalYear(
           'VAT_91',
           statutoryDate15,
           vatAdv.adjustedDate,
-          liabilities.vat91.toString(),
+          periodLiabilities.vat91.net.toString(),
         ],
       );
       generatedCount++;
@@ -388,7 +640,7 @@ export async function generateComplianceEventsForFiscalYear(
           'VDS_DEPOSIT',
           statutoryDate15,
           vdsAdv.adjustedDate,
-          liabilities.vdsDeposit.toString(),
+          periodLiabilities.vdsDeposit.net.toString(),
         ],
       );
       generatedCount++;
@@ -418,7 +670,7 @@ export async function generateComplianceEventsForFiscalYear(
           'TDS_MONTHLY',
           statutoryDate15,
           tdsAdv.adjustedDate,
-          liabilities.tdsMonthly.toString(),
+          periodLiabilities.tdsMonthly.net.toString(),
         ],
       );
       generatedCount++;
@@ -426,6 +678,8 @@ export async function generateComplianceEventsForFiscalYear(
       // 4. Quarterly AIT (Section 154) - Every 3rd period
       if ((idx + 1) % 3 === 0) {
         const qNum = (idx + 1) / 3;
+        const qStart = periodsResult.rows[Math.max(0, idx - 2)]!.start_date.slice(0, 10);
+        const quarterLiabilities = await computeWindowLiabilities(client, companyId, { from: qStart, to: endIso });
         const aitAdv = advanceDeadline(statutoryDate15, holidays);
         await client.query(
           `INSERT INTO compliance_calendar_events (
@@ -450,7 +704,7 @@ export async function generateComplianceEventsForFiscalYear(
             'AIT_Q',
             statutoryDate15,
             aitAdv.adjustedDate,
-            liabilities.aitQuarterly.toString(),
+            quarterLiabilities.aitQuarterly.net.toString(),
           ],
         );
         generatedCount++;
@@ -480,7 +734,7 @@ export async function generateComplianceEventsForFiscalYear(
             'TDS_177',
             statutoryDate15,
             sec177Adv.adjustedDate,
-            liabilities.tdsMonthly.toString(),
+            quarterLiabilities.tds177.net.toString(),
           ],
         );
         generatedCount++;
@@ -561,6 +815,8 @@ export async function listComplianceEvents(
     assigned_user_id: string | null;
     notes: string | null;
     period_label: string | null;
+    fy_start_date: string;
+    fy_end_date: string;
     created_at: Date | string;
     updated_at: Date | string;
   }>(
@@ -571,18 +827,39 @@ export async function listComplianceEvents(
             e.estimated_liability_poisha,
             e.status, e.auto_lock_period_on_expiry, e.filed_at, e.filing_reference,
             e.challan_id, e.assigned_user_id, e.notes, e.created_at, e.updated_at,
-            p.label AS period_label
+            p.label AS period_label,
+            fy.start_date::text AS fy_start_date,
+            fy.end_date::text AS fy_end_date
        FROM compliance_calendar_events e
        LEFT JOIN periods p ON p.company_id = e.company_id AND p.id = e.period_id
+       JOIN fiscal_years fy ON fy.company_id = e.company_id AND fy.id = e.fiscal_year_id
       WHERE ${conditions.join(' AND ')}
       ORDER BY e.adjusted_deadline ASC, e.title_en ASC`,
     values,
   );
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const liabilities = await computeLiveLiabilities(database, companyId);
+  const fiscalYearIds = [...new Set(result.rows.map((r) => r.fiscal_year_id))];
+  const periodsByFy = new Map<string, PeriodWindowRow[]>();
+  if (fiscalYearIds.length > 0) {
+    const fyPeriodsRes = await database.query<PeriodWindowRow>(
+      `SELECT id, fiscal_year_id, start_date::text AS start_date, end_date::text AS end_date
+         FROM periods
+        WHERE company_id = $1 AND fiscal_year_id = ANY($2::uuid[])
+        ORDER BY start_date ASC`,
+      [companyId, fiscalYearIds],
+    );
+    for (const p of fyPeriodsRes.rows) {
+      const list = periodsByFy.get(p.fiscal_year_id) ?? [];
+      list.push(p);
+      periodsByFy.set(p.fiscal_year_id, list);
+    }
+  }
 
-  return result.rows.map((row) => {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const windowCache = new Map<string, WindowLiabilitySummary>();
+  const dtos: ComplianceCalendarEventDto[] = [];
+
+  for (const row of result.rows) {
     const statutoryIso = row.statutory_deadline.slice(0, 10);
     const adjustedIso = row.adjusted_deadline.slice(0, 10);
 
@@ -612,21 +889,47 @@ export async function listComplianceEvents(
       effectiveStatus = 'OVERDUE';
     }
 
-    // Dynamic live liability directly from GL for unfiled events; preserve historical snapshot for FILED events
+    const category = row.category as ComplianceCategory;
+    const fyPeriods = periodsByFy.get(row.fiscal_year_id) ?? [];
+    const window = resolveEventWindow(fyPeriods, row.fy_start_date, row.fy_end_date, row.period_id, category);
+
     let liveLiability = BigInt(row.estimated_liability_poisha);
-    if (row.status !== 'FILED') {
-      if (row.category === 'VAT_91') {
-        liveLiability = liabilities.vat91;
-      } else if (row.category === 'TDS_MONTHLY' || row.category === 'TDS_177') {
-        liveLiability = liabilities.tdsMonthly;
-      } else if (row.category === 'VDS_DEPOSIT') {
-        liveLiability = liabilities.vdsDeposit;
-      } else if (row.category === 'AIT_Q') {
-        liveLiability = liabilities.aitQuarterly;
+    let liabilityWindow: ComplianceLiabilityWindowDto;
+    if (row.status === 'FILED') {
+      liabilityWindow = {
+        from: window.from,
+        to: window.to,
+        basis: 'FILED_SNAPSHOT',
+        accruedPoisha: liveLiability.toString(),
+        depositedPoisha: '0',
+        netPoisha: liveLiability.toString(),
+        accountCodes: defaultAccountCodesForCategory(category),
+        frozenAtFiling: true,
+      };
+    } else {
+      const cacheKey = `${window.from}|${window.to}`;
+      let summary = windowCache.get(cacheKey);
+      if (!summary) {
+        summary = await computeWindowLiabilities(database, companyId, { from: window.from, to: window.to });
+        windowCache.set(cacheKey, summary);
       }
+      const breakdown = breakdownForCategory(summary, category);
+      if (category !== 'ANNUAL_TAX' && category !== 'RJSC_ANNUAL') {
+        liveLiability = breakdown.net;
+      }
+      liabilityWindow = {
+        from: window.from,
+        to: window.to,
+        basis: window.basis,
+        accruedPoisha: breakdown.accrued.toString(),
+        depositedPoisha: breakdown.deposited.toString(),
+        netPoisha: liveLiability.toString(),
+        accountCodes: breakdown.accountCodes,
+        frozenAtFiling: false,
+      };
     }
 
-    return {
+    dtos.push({
       id: row.id,
       companyId: row.company_id,
       branchId: row.branch_id,
@@ -635,10 +938,11 @@ export async function listComplianceEvents(
       titleEn: row.title_en,
       titleBn: row.title_bn,
       statutoryBody: row.statutory_body as StatutoryBody,
-      category: row.category as ComplianceCategory,
+      category,
       statutoryDeadline: statutoryIso,
       adjustedDeadline: adjustedIso,
       estimatedLiabilityPoisha: liveLiability.toString(),
+      liabilityWindow,
       status: effectiveStatus,
       autoLockPeriodOnExpiry: row.auto_lock_period_on_expiry,
       filedAt: row.filed_at ? new Date(row.filed_at).toISOString() : null,
@@ -653,8 +957,10 @@ export async function listComplianceEvents(
       periodLabel: row.period_label,
       createdAt: new Date(row.created_at).toISOString(),
       updatedAt: new Date(row.updated_at).toISOString(),
-    };
-  });
+    });
+  }
+
+  return dtos;
 }
 
 /**
@@ -717,27 +1023,36 @@ export async function getComplianceSummary(database: Queryable, companyId: strin
 }
 
 /**
- * Record NBR filing acknowledgement, reference number, and optionally lock the accounting period.
+ * Record NBR filing acknowledgement, reference number, and optionally request accounting period lock
+ * through the canonical close approval policy. Filing acknowledgement always commits even when the
+ * close workflow prerequisites are not yet met; the returned `periodLock` states whether lock succeeded.
  */
 export async function recordFilingAndAck(
   database: Queryable,
   companyId: string,
   eventId: string,
   input: FilingRecordInput,
-): Promise<ComplianceCalendarEventDto> {
+): Promise<{ event: ComplianceCalendarEventDto; periodLock: FilingPeriodLockOutcome }> {
   return runWithTransaction(database, async (client) => {
     const eventResult = await client.query<{
       id: string;
       company_id: string;
+      fiscal_year_id: string;
       period_id: string | null;
       category: string;
       status: string;
       estimated_liability_poisha: string;
+      fy_start_date: string;
+      fy_end_date: string;
     }>(
-      `SELECT id, company_id, period_id, category, status, estimated_liability_poisha::text AS estimated_liability_poisha
-         FROM compliance_calendar_events
-        WHERE company_id = $1 AND id = $2
-        FOR UPDATE`,
+      `SELECT e.id, e.company_id, e.fiscal_year_id, e.period_id, e.category, e.status,
+              e.estimated_liability_poisha::text AS estimated_liability_poisha,
+              fy.start_date::text AS fy_start_date,
+              fy.end_date::text AS fy_end_date
+         FROM compliance_calendar_events e
+         JOIN fiscal_years fy ON fy.company_id = e.company_id AND fy.id = e.fiscal_year_id
+        WHERE e.company_id = $1 AND e.id = $2
+        FOR UPDATE OF e`,
       [companyId, eventId],
     );
 
@@ -753,17 +1068,21 @@ export async function recordFilingAndAck(
       );
     }
 
-    const liabilities = await computeLiveLiabilities(client, companyId);
-    let frozenLiability = BigInt(event.estimated_liability_poisha || '0');
-    if (event.category === 'VAT_91') {
-      frozenLiability = liabilities.vat91;
-    } else if (event.category === 'TDS_MONTHLY' || event.category === 'TDS_177') {
-      frozenLiability = liabilities.tdsMonthly;
-    } else if (event.category === 'VDS_DEPOSIT') {
-      frozenLiability = liabilities.vdsDeposit;
-    } else if (event.category === 'AIT_Q') {
-      frozenLiability = liabilities.aitQuarterly;
-    }
+    const fyPeriodsRes = await client.query<PeriodWindowRow>(
+      `SELECT id, fiscal_year_id, start_date::text AS start_date, end_date::text AS end_date
+         FROM periods
+        WHERE company_id = $1 AND fiscal_year_id = $2
+        ORDER BY start_date ASC`,
+      [companyId, event.fiscal_year_id],
+    );
+    const category = event.category as ComplianceCategory;
+    const window = resolveEventWindow(fyPeriodsRes.rows, event.fy_start_date, event.fy_end_date, event.period_id, category);
+    const windowLiabilities = await computeWindowLiabilities(client, companyId, { from: window.from, to: window.to });
+    const breakdown = breakdownForCategory(windowLiabilities, category);
+    const frozenLiability =
+      category === 'ANNUAL_TAX' || category === 'RJSC_ANNUAL'
+        ? BigInt(event.estimated_liability_poisha || '0')
+        : breakdown.net;
 
     const now = new Date();
 
@@ -780,19 +1099,75 @@ export async function recordFilingAndAck(
       [companyId, eventId, now, input.filingReference, input.notes ?? null, frozenLiability.toString()],
     );
 
-    // Lock period if requested and linked
-    if (input.lockPeriod && event.period_id) {
-      await client.query(
-        `UPDATE periods
-            SET status = 'LOCKED',
-                locked_at = COALESCE(locked_at, now()),
-                locked_by = COALESCE(locked_by, $3),
-                closed_at = COALESCE(closed_at, now()),
-                closed_by = COALESCE(closed_by, $3),
-                updated_at = now()
-          WHERE company_id = $1 AND id = $2`,
-        [companyId, event.period_id, input.actorUserId ?? null],
-      );
+    let periodLock: FilingPeriodLockOutcome = {
+      requested: Boolean(input.lockPeriod),
+      locked: false,
+      periodId: event.period_id ?? null,
+      closeRunId: null,
+      reasonCode: null,
+      message: null,
+    };
+
+    if (input.lockPeriod) {
+      if (!event.period_id) {
+        periodLock = {
+          requested: true,
+          locked: false,
+          periodId: null,
+          closeRunId: null,
+          reasonCode: 'NO_LINKED_PERIOD',
+          message: 'Filing recorded; no accounting period is linked to this compliance obligation.',
+        };
+      } else {
+        const useSavepoint = 'connect' in database && typeof (database as Pool).connect === 'function';
+        if (useSavepoint) {
+          await client.query('SAVEPOINT compliance_period_lock');
+        }
+        try {
+          const locked = await lockPeriodThroughClosePolicy(client as PoolClient, {
+            organisationId: input.organisationId ?? null,
+            companyId,
+            periodId: event.period_id,
+            ...(input.closeRunId ? { runId: input.closeRunId } : {}),
+            actorUserId: input.actorUserId ?? '',
+            sessionId: input.sessionId ?? null,
+            ip: input.ip ?? null,
+            userAgent: input.userAgent ?? null,
+            requestId: input.requestId ?? null,
+            reason: `Period locked via statutory filing ${input.filingReference}`,
+            canApproveClose: input.canApproveClose ?? false,
+            source: 'COMPLIANCE_FILING',
+          });
+          if (useSavepoint) {
+            await client.query('RELEASE SAVEPOINT compliance_period_lock');
+          }
+          periodLock = {
+            requested: true,
+            locked: true,
+            periodId: locked.periodId,
+            closeRunId: locked.closeRunId,
+            reasonCode: null,
+            message: null,
+          };
+        } catch (error) {
+          if (useSavepoint) {
+            await client.query('ROLLBACK TO SAVEPOINT compliance_period_lock');
+            await client.query('RELEASE SAVEPOINT compliance_period_lock');
+          }
+          if (error instanceof AppError) {
+            periodLock = {
+              requested: true,
+              locked: false,
+              periodId: event.period_id,
+              closeRunId: null,
+              reasonCode: error.code,
+              message: error.message,
+            };
+          } else {
+            throw error;
+          }
+        }
+      }
     }
 
     // Record audit log
@@ -809,7 +1184,17 @@ export async function recordFilingAndAck(
         status: 'FILED',
         filingReference: input.filingReference,
         estimatedLiabilityPoisha: frozenLiability.toString(),
-        lockPeriod: Boolean(input.lockPeriod && event.period_id),
+        periodFrom: window.from,
+        periodTo: window.to,
+        basis: window.basis,
+        accruedPoisha: breakdown.accrued.toString(),
+        depositedPoisha: breakdown.deposited.toString(),
+        netPoisha: frozenLiability.toString(),
+        accountCodes: breakdown.accountCodes,
+        lockPeriodRequested: periodLock.requested,
+        periodLocked: periodLock.locked,
+        periodLockReasonCode: periodLock.reasonCode ?? null,
+        closeRunId: periodLock.closeRunId ?? null,
       },
       reason: input.notes ?? 'Statutory return filed with NBR acknowledgement reference.',
       ip: input.ip ?? null,
@@ -822,7 +1207,7 @@ export async function recordFilingAndAck(
     if (!updated) {
       throw new AppError(500, 'EVENT_LOAD_FAILED', 'Failed to retrieve updated event.');
     }
-    return updated;
+    return { event: updated, periodLock };
   });
 }
 
@@ -858,4 +1243,65 @@ export async function listGazettedHolidays(
     holidayType: row.holiday_type,
     isConfirmed: row.is_confirmed,
   }));
+}
+
+function csvCell(value: unknown, neutralizeFormula = true): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  let text = raw;
+  if (neutralizeFormula) {
+    const trimmed = raw.trimStart();
+    if (/^[=+\-@\t\r]/.test(raw) || /^[=+\-@]/.test(trimmed)) {
+      text = `'${raw}`;
+    }
+  }
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+export function exportComplianceEventsCsv(events: readonly ComplianceCalendarEventDto[]): string {
+  const header = [
+    'period_label',
+    'period_from',
+    'period_to',
+    'category',
+    'statutory_body',
+    'title_en',
+    'statutory_deadline',
+    'adjusted_deadline',
+    'status',
+    'basis',
+    'accrued_poisha',
+    'deposited_poisha',
+    'estimated_liability_poisha',
+    'estimated_liability_bdt',
+    'filing_reference',
+    'filed_at',
+  ].join(',');
+
+  const lines = [header];
+  for (const evt of events) {
+    const w = evt.liabilityWindow;
+    const accrued = w?.accruedPoisha ?? evt.estimatedLiabilityPoisha;
+    const deposited = w?.depositedPoisha ?? '0';
+    const basis = w?.basis ?? (evt.status === 'FILED' ? 'FILED_SNAPSHOT' : 'PERIOD_NET');
+    const row = [
+      csvCell(evt.periodLabel ?? ''),
+      csvCell(w?.from ?? '', false),
+      csvCell(w?.to ?? '', false),
+      csvCell(evt.category),
+      csvCell(evt.statutoryBody),
+      csvCell(evt.titleEn),
+      csvCell(evt.statutoryDeadline, false),
+      csvCell(evt.adjustedDeadline, false),
+      csvCell(evt.status),
+      csvCell(basis),
+      csvCell(accrued, false),
+      csvCell(deposited, false),
+      csvCell(evt.estimatedLiabilityPoisha, false),
+      csvCell(formatPoishaAsBdt(evt.estimatedLiabilityPoisha), false),
+      csvCell(evt.filingReference ?? ''),
+      csvCell(evt.filedAt ?? '', false),
+    ];
+    lines.push(row.join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
 }

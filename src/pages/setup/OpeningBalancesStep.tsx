@@ -1,4 +1,13 @@
-import { useMemo, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ForwardedRef,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Loader2, Save, Scale, Send } from 'lucide-react';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -12,6 +21,7 @@ import { bdtToPoisha, formatCount, formatPoisha } from '../../core/money';
 import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
 import { setupApi, type FiscalPeriod, type OpeningBatch, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Notice } from './setupUi';
+import type { SetupStepHandle } from './setupExit';
 
 interface EditorLine {
   key: string;
@@ -109,6 +119,8 @@ function BatchEditor({
   canDraft,
   canSubmit,
   onChanged,
+  stepRef,
+  onDirtyChange,
 }: {
   companyId: string;
   accounts: SetupAccount[];
@@ -117,6 +129,8 @@ function BatchEditor({
   canDraft: boolean;
   canSubmit: boolean;
   onChanged: () => Promise<void>;
+  stepRef?: ForwardedRef<SetupStepHandle>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { locale, numeralScript, grouping } = usePreferences();
   const activeAccounts = useMemo(() => accounts.filter((account) => account.isActive), [accounts]);
@@ -136,9 +150,19 @@ function BatchEditor({
       })),
     [activeAccounts, locale],
   );
-  const [batchDate, setBatchDate] = useState(batch?.batchDate ?? periods[0]?.startDate ?? '');
-  const [evidenceReference, setEvidenceReference] = useState(batch?.evidenceReference ?? '');
-  const [evidenceNote, setEvidenceNote] = useState(batch?.evidenceNote ?? '');
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+  const initialDate = batch?.batchDate ?? periods[0]?.startDate ?? '';
+  const initialRef = batch?.evidenceReference ?? '';
+  const initialNote = batch?.evidenceNote ?? '';
+  const initialSignature = useMemo(() => {
+    if (!batch) return '';
+    return JSON.stringify(
+      fromBatch(batch).map(({ key: _key, ...rest }) => rest),
+    );
+  }, [batch]);
+  const [batchDate, setBatchDate] = useState(initialDate);
+  const [evidenceReference, setEvidenceReference] = useState(initialRef);
+  const [evidenceNote, setEvidenceNote] = useState(initialNote);
   const [lines, setLines] = useState<EditorLine[]>(() => (batch ? fromBatch(batch) : [blankLine(), blankLine()]));
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -146,6 +170,30 @@ function BatchEditor({
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const isDirty = useMemo(() => {
+    if (!canDraft) return false;
+    if (batchDate !== initialDate || evidenceReference !== initialRef || evidenceNote !== initialNote) {
+      return true;
+    }
+    if (!batch) {
+      return lines.some(
+        (line) =>
+          Boolean(line.accountId) ||
+          Boolean(line.name.trim()) ||
+          Boolean(line.reference.trim()) ||
+          Boolean(line.debit.trim()) ||
+          Boolean(line.credit.trim()) ||
+          Boolean(line.memo.trim()),
+      );
+    }
+    const currentSig = JSON.stringify(lines.map(({ key: _key, ...rest }) => rest));
+    return currentSig !== initialSignature;
+  }, [batch, batchDate, canDraft, evidenceNote, evidenceReference, initialDate, initialNote, initialRef, initialSignature, lines]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   const totals = useMemo(() => {
     let debit = 0n;
@@ -262,7 +310,7 @@ function BatchEditor({
     onPasteRows: handleOpeningPaste,
   });
 
-  const payload = () => ({
+  const payload = useCallback(() => ({
     batchDate,
     evidenceReference: evidenceReference.trim() || null,
     evidenceNote: evidenceNote.trim() || null,
@@ -274,9 +322,9 @@ function BatchEditor({
       credit: line.credit.trim() || '0',
       memo: line.memo.trim() || null,
     })),
-  });
+  }), [batchDate, evidenceNote, evidenceReference, lines]);
 
-  const persist = async (): Promise<string | null> => {
+  const persist = useCallback(async (): Promise<string | null> => {
     setSaving(true);
     setError(null);
     setDetails(undefined);
@@ -300,11 +348,23 @@ function BatchEditor({
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
       return null;
     } finally {
       setSaving(false);
     }
-  };
+  }, [batch, companyId, locale, onChanged, payload]);
+
+  useImperativeHandle(
+    stepRef,
+    () => ({
+      isDirty: () => isDirty,
+      save: async () => Boolean(await persist()),
+    }),
+    [isDirty, persist],
+  );
 
   const requestSubmit = (): void => {
     if (!canSubmit) return;
@@ -362,7 +422,15 @@ function BatchEditor({
 
   return (
     <div className="space-y-4">
-      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
+      {error ? (
+        <div
+          ref={errorBannerRef}
+          tabIndex={-1}
+          className="rounded-ql outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ErrorBanner message={error} details={details} locale={locale} />
+        </div>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <div className="ql-sheet-meta md:grid-cols-3">
@@ -861,25 +929,49 @@ function ReadOnlyBatch({ batch }: { batch: OpeningBatch }) {
   );
 }
 
-export default function OpeningBalancesStep({
-  companyId,
-  accounts,
-  periods,
-  batches,
-  canDraft,
-  canSubmit,
-  onChanged,
-}: {
-  companyId: string;
-  accounts: SetupAccount[];
-  periods: FiscalPeriod[];
-  batches: OpeningBatch[];
-  canDraft: boolean;
-  canSubmit: boolean;
-  onChanged: () => Promise<void>;
-}) {
+const OpeningBalancesStep = forwardRef<
+  SetupStepHandle,
+  {
+    companyId: string;
+    accounts: SetupAccount[];
+    periods: FiscalPeriod[];
+    batches: OpeningBatch[];
+    canDraft: boolean;
+    canSubmit: boolean;
+    onChanged: () => Promise<void>;
+    onDirtyChange?: (dirty: boolean) => void;
+  }
+>(function OpeningBalancesStep(
+  {
+    companyId,
+    accounts,
+    periods,
+    batches,
+    canDraft,
+    canSubmit,
+    onChanged,
+    onDirtyChange,
+  },
+  ref,
+) {
   const { locale } = usePreferences();
   const batch = batches[0] ?? null;
+  const editorRef = useRef<SetupStepHandle | null>(null);
+
+  useEffect(() => {
+    if (batch && batch.status !== 'DRAFT') {
+      onDirtyChange?.(false);
+    }
+  }, [batch, onDirtyChange]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      isDirty: () => (batch && batch.status !== 'DRAFT' ? false : editorRef.current?.isDirty() ?? false),
+      save: async () => (batch && batch.status !== 'DRAFT' ? true : (await editorRef.current?.save()) ?? true),
+    }),
+    [batch],
+  );
 
   return (
     <div className="space-y-4">
@@ -918,8 +1010,12 @@ export default function OpeningBalancesStep({
           canDraft={canDraft}
           canSubmit={canSubmit}
           onChanged={onChanged}
+          stepRef={editorRef}
+          onDirtyChange={onDirtyChange}
         />
       )}
     </div>
   );
-}
+});
+
+export default OpeningBalancesStep;

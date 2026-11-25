@@ -12,6 +12,10 @@ vi.mock('../../src/ledger/ledgerService.ts', async (importOriginal) => {
       headHash: 'a'.repeat(64),
       brokenAtJournalId: null,
       brokenAtJournalNumber: null,
+      v1Count: 0,
+      v2Count: 2,
+      digestCoverage: 'FULL_LINE_IDENTITY_V2' as const,
+      assuranceNote: 'All 2 posted journals verified under v2 line-identity SHA-256 digests.',
     })),
   };
 });
@@ -42,6 +46,7 @@ type RecordedQuery = { sql: string; params: unknown[] };
 
 function createMockDb(handler: (sql: string, params: unknown[]) => { rows: unknown[]; rowCount?: number }): {
   db: Pool;
+  client: PoolClient;
   queries: RecordedQuery[];
 } {
   const queries: RecordedQuery[] = [];
@@ -58,7 +63,7 @@ function createMockDb(handler: (sql: string, params: unknown[]) => { rows: unkno
     query: runQuery,
     connect: vi.fn(async () => mockClient),
   } as unknown as Pool;
-  return { db, queries };
+  return { db, client: mockClient, queries };
 }
 
 describe('P0 Statutory VAT, Corporate Tax & Section 177 Withholding fixes', () => {
@@ -402,6 +407,7 @@ describe('P0 Statutory VAT, Corporate Tax & Section 177 Withholding fixes', () =
                 carrying_poisha: '1000000',
                 tax_wdv_poisha: '1000000',
                 scheduled_tax_dep: '365000',
+                missing_history: 0,
               },
             ],
           };
@@ -437,7 +443,9 @@ describe('P0 Statutory VAT, Corporate Tax & Section 177 Withholding fixes', () =
       expect(pettySql).toContain('j.reversed_by_journal_id IS NULL');
 
       const depSql = queries.find((q) => q.sql.includes('AS run_count'))?.sql ?? '';
-      expect(depSql).toContain('fa.acquisition_date <= $3::date');
+      expect(depSql).toContain('fixed_asset_balance_at($1, $3::date)');
+      expect(depSql).toContain('dr.reversed_at IS NULL');
+      expect(depSql).toContain('a.acquisition_date <= $3::date');
 
       const aitSql = queries.find((q) => q.sql.includes('AS gl_ait_1150'))?.sql ?? '';
       expect(aitSql).toContain('SUM(jl.debit_poisha)');
@@ -671,7 +679,11 @@ describe('P0 Statutory VAT, Corporate Tax & Section 177 Withholding fixes', () =
 
       // Statement drill-down aligns Level 2 ORDER BY with 0029 hash_seq
       const accId = randomUUID();
-      const { db: drillDb, queries: drillQueries } = createMockDb((sql) => {
+      const {
+        db: drillDb,
+        client: drillClient,
+        queries: drillQueries,
+      } = createMockDb((sql) => {
         if (sql.includes('FROM accounts')) {
           return {
             rows: [
@@ -719,8 +731,12 @@ describe('P0 Statutory VAT, Corporate Tax & Section 177 Withholding fixes', () =
       expect(level2Sql).toContain(
         'ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC',
       );
-      expect(verifyCompanyJournalHashChain).toHaveBeenCalledWith(drillDb, companyId);
+      expect(drillQueries[0]?.sql).toBe('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      expect(drillQueries.at(-1)?.sql).toBe('COMMIT');
+      expect(verifyCompanyJournalHashChain).toHaveBeenCalledWith(drillClient, companyId);
+      expect(drillClient.release).toHaveBeenCalledTimes(1);
       expect(drill.level2.tamperEvidentChainVerified).toBe(true);
+      expect(drill.level2.digestCoverage).toBe('FULL_LINE_IDENTITY_V2');
     });
   });
 });

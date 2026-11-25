@@ -110,8 +110,10 @@ import {
   calculateAnnualSalaryTaxPoisha,
   calculateMonthlySalaryTdsPoisha,
   calculateOvertimePoisha,
+  computeEmploymentProration,
   computeOrSavePayrollDraft,
   disbursePayrollRun,
+  prorateAmountPoisha,
   tax_slabs_2024,
 } from '../../src/payroll/payrollService.ts';
 import {
@@ -135,7 +137,14 @@ interface MockPayrollRun {
   total_pf_employer_poisha: string;
   net_payable_poisha: string;
   status: 'DRAFT' | 'APPROVED' | 'POSTED' | 'DISBURSED';
+  tax_rule_version?: string;
+  payout_snapshot_status?: string;
+  payout_snapshot_frozen_at?: Date | null;
+  payout_snapshot_hash?: string | null;
   journal_id: string | null;
+  disbursement_journal_id?: string | null;
+  disbursed_at?: Date | null;
+  disbursed_by?: string | null;
   created_by: string | null;
   approved_by: string | null;
   approved_at: Date | null;
@@ -150,6 +159,11 @@ interface MockPayrollRunLine {
   company_id: string;
   run_id: string;
   employee_id: string;
+  period_days?: number;
+  eligible_days?: number;
+  proration_basis?: string;
+  effective_start_date?: string | null;
+  effective_end_date?: string | null;
   basic_poisha: string;
   hra_poisha: string;
   medical_poisha: string;
@@ -162,6 +176,19 @@ interface MockPayrollRunLine {
   pf_employer_poisha: string;
   tds_poisha: string;
   net_pay_poisha: string;
+  snapshot_employee_code?: string | null;
+  snapshot_name_en?: string | null;
+  snapshot_name_bn?: string | null;
+  snapshot_worker_classification?: string | null;
+  snapshot_branch_name_en?: string | null;
+  snapshot_etin?: string | null;
+  snapshot_payment_channel?: string | null;
+  snapshot_bank_name?: string | null;
+  snapshot_bank_account_number?: string | null;
+  snapshot_bank_routing_number?: string | null;
+  snapshot_mfs_number?: string | null;
+  snapshot_status?: string;
+  snapshot_frozen_at?: Date | null;
 }
 
 interface MockAuditEvent {
@@ -196,6 +223,7 @@ interface MockPoLine {
   line_no: number;
   item_id: string | null;
   description_en: string;
+  unit: string;
   quantity: string;
   received_quantity: string;
   billed_quantity: string;
@@ -338,7 +366,7 @@ function createPayrollDbHarness() {
       worker_classification: 'PERMANENT',
       nid_number: null,
       etin: '123456789012',
-      joining_date: '2024-01-01',
+      joining_date: new Date('2024-01-01T00:00:00'),
       basic_salary_poisha: '5200000',
       hra_poisha: '2600000',
       medical_poisha: '500000',
@@ -357,6 +385,23 @@ function createPayrollDbHarness() {
   ];
   const runs: MockPayrollRun[] = [];
   const runLines: MockPayrollRunLine[] = [];
+  const disbursements: Array<{
+    id: string;
+    company_id: string;
+    run_id: string;
+    payment_channel: string;
+    bank_account_id: string;
+    gl_account_id: string;
+    journal_id: string;
+    settlement_date: string;
+    amount_poisha: string;
+    line_count: number;
+    evidence_reference: string | null;
+    idempotency_key: string | null;
+    request_fingerprint: string | null;
+    disbursed_by: string | null;
+    created_at: Date;
+  }> = [];
   const auditEvents: MockAuditEvent[] = [];
   const accounts = [
     { id: 'acc-5205', company_id: companyId, code: '5205' },
@@ -366,7 +411,16 @@ function createPayrollDbHarness() {
     { id: 'acc-1111', company_id: companyId, code: '1111' },
   ];
   const bankAccounts = [
-    { id: 'bank-1', company_id: companyId, gl_account_id: 'acc-1111', status: 'ACTIVE', created_at: new Date() },
+    {
+      id: 'bank-1',
+      company_id: companyId,
+      name: 'Main Operating Bank',
+      kind: 'BANK',
+      provider: null,
+      gl_account_id: 'acc-1111',
+      status: 'ACTIVE',
+      created_at: new Date(),
+    },
   ];
 
   const client = {
@@ -381,8 +435,8 @@ function createPayrollDbHarness() {
               id: periodId,
               period_code: '2026-10',
               status: 'OPEN',
-              start_date: '2026-10-01',
-              end_date: '2026-10-31',
+              start_date: new Date('2026-10-01T00:00:00'),
+              end_date: new Date('2026-10-31T00:00:00'),
             },
           ],
           rowCount: 1,
@@ -392,8 +446,21 @@ function createPayrollDbHarness() {
         const match = runs.find((r) => r.company_id === params[0] && r.period_id === params[1]);
         return { rows: match ? [{ id: match.id, status: match.status }] : [], rowCount: match ? 1 : 0 };
       }
-      if (sql.startsWith("SELECT * FROM payroll_employees WHERE company_id = $1 AND status = 'ACTIVE'")) {
-        return { rows: employees, rowCount: employees.length };
+      if (sql.startsWith('SELECT * FROM payroll_employees WHERE company_id = $1 AND joining_date <= $3::date')) {
+        const periodStart = params[1] as string;
+        const periodEnd = params[2] as string;
+        const matched = employees.filter((e: any) => {
+          const jDate = typeof e.joining_date === 'string' ? e.joining_date : e.joining_date.toISOString().slice(0, 10);
+          const sDate = e.separation_date
+            ? typeof e.separation_date === 'string'
+              ? e.separation_date
+              : e.separation_date.toISOString().slice(0, 10)
+            : null;
+          if (jDate > periodEnd) return false;
+          if (sDate) return sDate >= periodStart;
+          return e.status === 'ACTIVE';
+        });
+        return { rows: matched, rowCount: matched.length };
       }
       if (sql.startsWith('INSERT INTO payroll_runs')) {
         const now = new Date();
@@ -402,17 +469,24 @@ function createPayrollDbHarness() {
           company_id: params[1] as string,
           period_id: params[2] as string,
           batch_date: new Date(`${params[3] as string}T00:00:00`),
-          total_basic_poisha: params[4] as string,
-          total_gross_poisha: params[5] as string,
-          total_ot_poisha: params[6] as string,
-          total_bonus_poisha: params[7] as string,
-          total_tds_poisha: params[8] as string,
-          total_pf_employee_poisha: params[9] as string,
-          total_pf_employer_poisha: params[10] as string,
-          net_payable_poisha: params[11] as string,
+          tax_rule_version: params[4] as string,
+          total_basic_poisha: params[6] as string,
+          total_gross_poisha: params[7] as string,
+          total_ot_poisha: params[8] as string,
+          total_bonus_poisha: params[9] as string,
+          total_tds_poisha: params[10] as string,
+          total_pf_employee_poisha: params[11] as string,
+          total_pf_employer_poisha: params[12] as string,
+          net_payable_poisha: params[13] as string,
           status: 'DRAFT',
+          payout_snapshot_status: 'UNFROZEN',
+          payout_snapshot_frozen_at: null,
+          payout_snapshot_hash: null,
           journal_id: null,
-          created_by: params[12] as string,
+          disbursement_journal_id: null,
+          disbursed_at: null,
+          disbursed_by: null,
+          created_by: params[14] as string,
           approved_by: null,
           approved_at: null,
           posted_by: null,
@@ -428,18 +502,25 @@ function createPayrollDbHarness() {
           company_id: params[1] as string,
           run_id: params[2] as string,
           employee_id: params[3] as string,
-          basic_poisha: params[4] as string,
-          hra_poisha: params[5] as string,
-          medical_poisha: params[6] as string,
-          conveyance_poisha: params[7] as string,
-          ot_hours_scaled: params[8] as number,
-          ot_amount_poisha: params[9] as string,
-          festival_bonus_poisha: params[10] as string,
-          gross_pay_poisha: params[11] as string,
-          pf_employee_poisha: params[12] as string,
-          pf_employer_poisha: params[13] as string,
-          tds_poisha: params[14] as string,
-          net_pay_poisha: params[15] as string,
+          period_days: Number(params[4]),
+          eligible_days: Number(params[5]),
+          proration_basis: 'CALENDAR_DAYS',
+          effective_start_date: params[6] as string,
+          effective_end_date: params[7] as string,
+          basic_poisha: params[8] as string,
+          hra_poisha: params[9] as string,
+          medical_poisha: params[10] as string,
+          conveyance_poisha: params[11] as string,
+          ot_hours_scaled: params[12] as number,
+          ot_amount_poisha: params[13] as string,
+          festival_bonus_poisha: params[14] as string,
+          gross_pay_poisha: params[15] as string,
+          pf_employee_poisha: params[16] as string,
+          pf_employer_poisha: params[17] as string,
+          tds_poisha: params[18] as string,
+          net_pay_poisha: params[19] as string,
+          snapshot_status: 'DRAFT_LIVE',
+          snapshot_frozen_at: null,
         });
         return { rows: [], rowCount: 1 };
       }
@@ -469,34 +550,50 @@ function createPayrollDbHarness() {
           rowCount: 1,
         };
       }
-      if (sql.startsWith('SELECT l.*, e.employee_code')) {
+      if (sql.startsWith('SELECT l.*, CASE WHEN l.snapshot_status')) {
         const rows = runLines
           .filter((l) => l.company_id === params[0] && l.run_id === params[1])
           .map((l) => {
             const emp = employees.find((e) => e.id === l.employee_id)!;
+            const frozen = l.snapshot_status === 'FROZEN_AT_APPROVAL';
             return {
               ...l,
-              employee_code: emp.employee_code,
-              employee_name_en: emp.name_en,
-              employee_name_bn: emp.name_bn,
-              worker_classification: emp.worker_classification,
-              payment_channel: emp.payment_channel,
-              bank_name: emp.bank_name,
-              bank_account_number: emp.bank_account_number,
-              bank_routing_number: emp.bank_routing_number,
-              mfs_number: emp.mfs_number,
-              etin: emp.etin,
-              branch_name_en: null,
+              employee_code: frozen ? l.snapshot_employee_code : emp.employee_code,
+              employee_name_en: frozen ? l.snapshot_name_en : emp.name_en,
+              employee_name_bn: frozen ? l.snapshot_name_bn : emp.name_bn,
+              worker_classification: frozen ? l.snapshot_worker_classification : emp.worker_classification,
+              payment_channel: frozen ? l.snapshot_payment_channel : emp.payment_channel,
+              bank_name: frozen ? l.snapshot_bank_name : emp.bank_name,
+              bank_account_number: frozen ? l.snapshot_bank_account_number : emp.bank_account_number,
+              bank_routing_number: frozen ? l.snapshot_bank_routing_number : emp.bank_routing_number,
+              mfs_number: frozen ? l.snapshot_mfs_number : emp.mfs_number,
+              etin: frozen ? l.snapshot_etin : emp.etin,
+              branch_name_en: frozen ? l.snapshot_branch_name_en : null,
             };
           });
         return { rows, rowCount: rows.length };
       }
-      if (
-        sql.startsWith('SELECT id, status, created_by FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE')
-      ) {
+      if (sql.startsWith('SELECT pd.*, ba.name AS bank_account_name')) {
+        const rows = disbursements
+          .filter((d) => d.company_id === params[0] && d.run_id === params[1])
+          .map((d) => {
+            const ba = bankAccounts.find((b) => b.id === d.bank_account_id);
+            return {
+              ...d,
+              bank_account_name: ba?.name ?? null,
+              bank_account_kind: ba?.kind ?? null,
+              bank_account_provider: ba?.provider ?? null,
+              journal_number: null,
+            };
+          });
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith('SELECT id, status, created_by') && sql.includes('FROM payroll_runs')) {
         const run = runs.find((r) => r.company_id === params[0] && r.id === params[1]);
         return {
-          rows: run ? [{ id: run.id, status: run.status, created_by: run.created_by }] : [],
+          rows: run
+            ? [{ id: run.id, status: run.status, created_by: run.created_by, tax_rule_version: run.tax_rule_version }]
+            : [],
           rowCount: run ? 1 : 0,
         };
       }
@@ -513,16 +610,57 @@ function createPayrollDbHarness() {
           rowCount: last ? 1 : 0,
         };
       }
-      if (sql.startsWith('SELECT id FROM payroll_run_lines WHERE company_id = $1 AND run_id = $2 LIMIT 1')) {
-        const line = runLines.find((l) => l.company_id === params[0] && l.run_id === params[1]);
-        return { rows: line ? [{ id: line.id }] : [], rowCount: line ? 1 : 0 };
+      if (sql.startsWith('SELECT l.id, l.employee_id, l.net_pay_poisha')) {
+        const rows = runLines
+          .filter((l) => l.company_id === params[0] && l.run_id === params[1])
+          .map((l) => {
+            const emp = employees.find((e) => e.id === l.employee_id)!;
+            return {
+              id: l.id,
+              employee_id: l.employee_id,
+              net_pay_poisha: l.net_pay_poisha,
+              employee_code: emp.employee_code,
+              name_en: emp.name_en,
+              name_bn: emp.name_bn,
+              worker_classification: emp.worker_classification,
+              etin: emp.etin,
+              payment_channel: emp.payment_channel,
+              bank_name: emp.bank_name,
+              bank_account_number: emp.bank_account_number,
+              bank_routing_number: emp.bank_routing_number,
+              mfs_number: emp.mfs_number,
+              branch_name_en: null,
+            };
+          });
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith('UPDATE payroll_run_lines SET snapshot_employee_code = $3')) {
+        const line = runLines.find((l) => l.company_id === params[0] && l.id === params[1]);
+        if (!line) return { rows: [], rowCount: 0 };
+        line.snapshot_employee_code = params[2] as string;
+        line.snapshot_name_en = params[3] as string;
+        line.snapshot_name_bn = (params[4] as string | null) ?? null;
+        line.snapshot_worker_classification = params[5] as string;
+        line.snapshot_branch_name_en = (params[6] as string | null) ?? null;
+        line.snapshot_etin = (params[7] as string | null) ?? null;
+        line.snapshot_payment_channel = params[8] as string;
+        line.snapshot_bank_name = (params[9] as string | null) ?? null;
+        line.snapshot_bank_account_number = (params[10] as string | null) ?? null;
+        line.snapshot_bank_routing_number = (params[11] as string | null) ?? null;
+        line.snapshot_mfs_number = (params[12] as string | null) ?? null;
+        line.snapshot_status = 'FROZEN_AT_APPROVAL';
+        line.snapshot_frozen_at = params[13] as Date;
+        return { rows: [], rowCount: 1 };
       }
       if (sql.startsWith("UPDATE payroll_runs SET status = 'APPROVED'")) {
         const run = runs.find((r) => r.company_id === params[0] && r.id === params[1] && r.status === 'DRAFT');
         if (!run) return { rows: [], rowCount: 0 };
         run.status = 'APPROVED';
         run.approved_by = params[2] as string;
-        run.approved_at = new Date();
+        run.approved_at = params[3] as Date;
+        run.payout_snapshot_status = 'FROZEN';
+        run.payout_snapshot_frozen_at = params[3] as Date;
+        run.payout_snapshot_hash = params[4] as string;
         return { rows: [], rowCount: 1 };
       }
       if (sql.startsWith('SELECT r.*, p.code AS period_code FROM payroll_runs r')) {
@@ -542,18 +680,22 @@ function createPayrollDbHarness() {
           rowCount: last ? 1 : 0,
         };
       }
-      if (sql.includes("FROM journals WHERE company_id = $1 AND source_module = 'PAYROLL'")) {
-        const match = postedJournals.find(
-          (j) =>
-            j.companyId === params[0] &&
-            j.sourceModule === 'PAYROLL' &&
-            j.sourceDocId === params[1] &&
-            j.sourceDocRef?.startsWith('PAYROLL-DISB-') &&
-            j.idempotencyKey === params[2],
-        );
-        return { rows: match ? [{ id: match.id }] : [], rowCount: match ? 1 : 0 };
+      if (sql.startsWith('SELECT CASE WHEN l.snapshot_status')) {
+        const rows = runLines
+          .filter((l) => l.company_id === params[0] && l.run_id === params[1])
+          .map((l) => {
+            const emp = employees.find((e) => e.id === l.employee_id)!;
+            const channel =
+              l.snapshot_status === 'FROZEN_AT_APPROVAL' ? l.snapshot_payment_channel : emp.payment_channel;
+            return { payment_channel: channel, net_pay_poisha: l.net_pay_poisha };
+          });
+        return { rows, rowCount: rows.length };
       }
-      if (sql.startsWith('SELECT id, gl_account_id FROM bank_accounts')) {
+      if (sql.startsWith('SELECT payment_channel, amount_poisha, journal_id FROM payroll_disbursements')) {
+        const rows = disbursements.filter((d) => d.company_id === params[0] && d.run_id === params[1]);
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith('SELECT id, name, kind, provider, gl_account_id FROM bank_accounts')) {
         const bank = bankAccounts.find(
           (b) => b.company_id === params[0] && b.id === params[1] && b.status === 'ACTIVE',
         );
@@ -567,10 +709,35 @@ function createPayrollDbHarness() {
       if (sql.startsWith('SELECT id FROM sessions')) {
         return { rows: [{ id: 'sess-1' }], rowCount: 1 };
       }
+      if (sql.startsWith('INSERT INTO payroll_disbursements')) {
+        disbursements.push({
+          id: params[0] as string,
+          company_id: params[1] as string,
+          run_id: params[2] as string,
+          payment_channel: params[3] as string,
+          bank_account_id: params[4] as string,
+          gl_account_id: params[5] as string,
+          journal_id: params[6] as string,
+          settlement_date: params[7] as string,
+          amount_poisha: params[8] as string,
+          line_count: Number(params[9]),
+          evidence_reference: (params[10] as string | null) ?? null,
+          idempotency_key: (params[11] as string | null) ?? null,
+          request_fingerprint: (params[12] as string | null) ?? null,
+          disbursed_by: (params[13] as string | null) ?? null,
+          created_at: new Date(),
+        });
+        return { rows: [], rowCount: 1 };
+      }
       if (sql.startsWith("UPDATE payroll_runs SET status = 'DISBURSED'")) {
         const run = runs.find((r) => r.company_id === params[0] && r.id === params[1] && r.status === 'POSTED');
         if (!run) return { rows: [], rowCount: 0 };
         run.status = 'DISBURSED';
+        if (params.length >= 4) {
+          run.disbursement_journal_id = (params[2] as string | null) ?? run.disbursement_journal_id ?? null;
+          run.disbursed_by = (params[3] as string | null) ?? null;
+        }
+        run.disbursed_at = new Date();
         run.updated_at = new Date();
         return { rows: [], rowCount: 1 };
       }
@@ -744,12 +911,19 @@ function createPurchasesDbHarness() {
         return { rows: lines.map((l) => ({ id: l.id })), rowCount: lines.length };
       }
 
-      if (sql.startsWith('SELECT item_id, description_en, quantity::text AS quantity FROM purchase_document_lines')) {
+      if (
+        sql.startsWith('SELECT item_id, description_en, unit, quantity::text AS quantity FROM purchase_document_lines')
+      ) {
         const lines = docLines
           .filter((l) => l.company_id === params[0] && l.document_id === params[1])
           .sort((a, b) => a.line_no - b.line_no);
         return {
-          rows: lines.map((l) => ({ item_id: l.item_id, description_en: l.description_en, quantity: l.quantity })),
+          rows: lines.map((l) => ({
+            item_id: l.item_id,
+            description_en: l.description_en,
+            unit: l.unit,
+            quantity: l.quantity,
+          })),
           rowCount: lines.length,
         };
       }
@@ -838,7 +1012,7 @@ function createPurchasesDbHarness() {
         );
         const rows = docLines
           .filter((l) => matchedDocs.some((d) => d.id === l.document_id))
-          .map((l) => ({ item_id: l.item_id, description_en: l.description_en, quantity: l.quantity }));
+          .map((l) => ({ item_id: l.item_id, description_en: l.description_en, unit: l.unit, quantity: l.quantity }));
         return { rows, rowCount: rows.length };
       }
       if (
@@ -1075,6 +1249,7 @@ function createPurchasesDbHarness() {
       id?: string;
       itemId?: string | null;
       descriptionEn: string;
+      unit?: string;
       quantity: string;
       receivedQuantity?: string;
       billedQuantity?: string;
@@ -1106,6 +1281,7 @@ function createPurchasesDbHarness() {
         line_no: idx + 1,
         item_id: line.itemId ?? null,
         description_en: line.descriptionEn,
+        unit: line.unit ?? 'KG',
         quantity: line.quantity,
         received_quantity: line.receivedQuantity ?? '0.0000',
         billed_quantity: line.billedQuantity ?? '0.0000',
@@ -1428,6 +1604,7 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
         runId: run.id,
         userId: harness.checkerUserId,
         bankAccountId: 'bank-1',
+        settlementDate: '2026-10-31',
       }),
     ).rejects.toMatchObject({ statusCode: 409, code: 'INVALID_PAYROLL_STATUS' });
 
@@ -1451,6 +1628,7 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
       runId: run.id,
       userId: harness.checkerUserId,
       bankAccountId: 'bank-1',
+      settlementDate: '2026-10-31',
       idempotencyKey: 'shared-key',
     });
     expect(disbursed.status).toBe('DISBURSED');
@@ -1463,6 +1641,7 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
       runId: run.id,
       userId: harness.checkerUserId,
       bankAccountId: 'bank-1',
+      settlementDate: '2026-10-31',
       idempotencyKey: 'shared-key',
     });
     expect(replayedDisburse.status).toBe('DISBURSED');
@@ -1476,12 +1655,14 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
       period_id: 'period-2026-12',
       status: 'POSTED',
       net_payable_poisha: '0',
+      disbursement_journal_id: null,
     });
     const zeroDisbursed = await disbursePayrollRun(harness.pool, {
       companyId: harness.companyId,
       runId: zeroRunId,
       userId: harness.checkerUserId,
       bankAccountId: 'bank-1',
+      settlementDate: '2026-10-31',
       idempotencyKey: 'zero-disb-key',
     });
     expect(zeroDisbursed.status).toBe('DISBURSED');
@@ -1491,6 +1672,7 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
       runId: zeroRunId,
       userId: harness.checkerUserId,
       bankAccountId: 'bank-1',
+      settlementDate: '2026-10-31',
       idempotencyKey: 'zero-disb-key',
     });
     expect(zeroReplay.status).toBe('DISBURSED');
@@ -1503,9 +1685,106 @@ describe('P0 Payroll s.86 Salary TDS & Controls', () => {
         runId: secondRunId,
         userId: harness.checkerUserId,
         bankAccountId: 'bank-1',
+        settlementDate: '2026-10-31',
         idempotencyKey: 'zero-disb-key',
       }),
     ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+  });
+
+  it('computes calendar-day employment overlap proration across mid-period joiners, exits, future joiners, and leap years', () => {
+    expect(
+      computeEmploymentProration({
+        joiningDate: '2026-10-01',
+        separationDate: null,
+        periodStart: '2026-11-01',
+        periodEnd: '2026-11-30',
+      }),
+    ).toEqual({
+      periodDays: 30,
+      eligibleDays: 30,
+      effectiveStartDate: '2026-11-01',
+      effectiveEndDate: '2026-11-30',
+      isEligible: true,
+    });
+
+    expect(
+      computeEmploymentProration({
+        joiningDate: '2026-12-01',
+        separationDate: null,
+        periodStart: '2026-11-01',
+        periodEnd: '2026-11-30',
+      }),
+    ).toEqual({
+      periodDays: 30,
+      eligibleDays: 0,
+      effectiveStartDate: null,
+      effectiveEndDate: null,
+      isEligible: false,
+    });
+
+    expect(
+      computeEmploymentProration({
+        joiningDate: '2026-11-16',
+        separationDate: null,
+        periodStart: '2026-11-01',
+        periodEnd: '2026-11-30',
+      }),
+    ).toEqual({
+      periodDays: 30,
+      eligibleDays: 15,
+      effectiveStartDate: '2026-11-16',
+      effectiveEndDate: '2026-11-30',
+      isEligible: true,
+    });
+
+    expect(
+      computeEmploymentProration({
+        joiningDate: '2026-01-01',
+        separationDate: '2026-11-15',
+        periodStart: '2026-11-01',
+        periodEnd: '2026-11-30',
+      }),
+    ).toEqual({
+      periodDays: 30,
+      eligibleDays: 15,
+      effectiveStartDate: '2026-11-01',
+      effectiveEndDate: '2026-11-15',
+      isEligible: true,
+    });
+
+    expect(
+      computeEmploymentProration({
+        joiningDate: '2028-02-01',
+        separationDate: '2028-02-29',
+        periodStart: '2028-02-01',
+        periodEnd: '2028-02-29',
+      }),
+    ).toEqual({
+      periodDays: 29,
+      eligibleDays: 29,
+      effectiveStartDate: '2028-02-01',
+      effectiveEndDate: '2028-02-29',
+      isEligible: true,
+    });
+
+    expect(
+      computeEmploymentProration({
+        joiningDate: '2026-11-20',
+        separationDate: '2026-11-20',
+        periodStart: '2026-11-01',
+        periodEnd: '2026-11-30',
+      }),
+    ).toEqual({
+      periodDays: 30,
+      eligibleDays: 1,
+      effectiveStartDate: '2026-11-20',
+      effectiveEndDate: '2026-11-20',
+      isEligible: true,
+    });
+
+    expect(prorateAmountPoisha(1_000_000n, 15, 30)).toBe(500_000n);
+    expect(prorateAmountPoisha(1_000_000n, 30, 30)).toBe(1_000_000n);
+    expect(prorateAmountPoisha(1_000_000n, 0, 30)).toBe(0n);
   });
 });
 

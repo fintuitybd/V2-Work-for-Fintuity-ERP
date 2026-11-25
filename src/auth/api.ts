@@ -225,6 +225,31 @@ export const authApi = {
       method: 'PATCH',
       body: input,
     }),
+  grantCompanyAccess: (
+    organisationId: string,
+    userId: string,
+    companyId: string,
+    input: { roleOverride?: ServerRole | null } = {},
+  ) =>
+    apiRequest<{ companyId: string; roleOverride: ServerRole | null; effectiveRole: ServerRole; status: string }>(
+      `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,
+      { method: 'PUT', body: input },
+    ),
+  updateCompanyAccess: (
+    organisationId: string,
+    userId: string,
+    companyId: string,
+    input: { roleOverride?: ServerRole | null },
+  ) =>
+    apiRequest<{ companyId: string; roleOverride: ServerRole | null; effectiveRole: ServerRole; status: string }>(
+      `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,
+      { method: 'PATCH', body: input },
+    ),
+  revokeCompanyAccess: (organisationId: string, userId: string, companyId: string) =>
+    apiRequest<{ revoked: true; companyId: string; remainingActiveGrants: number; sessionsRevoked: number }>(
+      `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,
+      { method: 'DELETE' },
+    ),
   invitations: (organisationId: string) =>
     apiRequest<{ invitations: TeamInvitation[] }>(`/organisations/${organisationId}/invitations`),
   createInvitation: (organisationId: string, input: CreateInvitationPayload) =>
@@ -264,4 +289,7 @@ export const ALL_SERVER_PERMISSIONS: readonly ServerPermission[] = [
   'VIEW_LIMITED_REPORTS',
   'EXPORT_DATA',
   'OVERRIDE_NEGATIVE_STOCK',
+  'VIEW_PAYROLL_PII',
+  'MANAGE_PAYROLL',
+  'EXPORT_PAYROLL_BANK_FILES',
 ];

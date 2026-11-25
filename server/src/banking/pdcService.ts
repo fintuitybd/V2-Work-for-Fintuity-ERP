@@ -877,9 +877,9 @@ export async function clearPdcCheque(
         );
         await client.query(
           `INSERT INTO sales_receipt_allocations (
-             company_id, receipt_id, document_id, amount_poisha, write_off_poisha, created_by
-           ) VALUES ($1,$2,$3,$4,0,$5)`,
-          [input.companyId, receiptId, effectiveTargetDocId, row.amount_poisha, input.actorUserId],
+             company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by
+           ) VALUES ($1,$2,$3,$4::date,$5,0,$6)`,
+          [input.companyId, receiptId, effectiveTargetDocId, input.clearingDate, row.amount_poisha, input.actorUserId],
         );
         settlementReceiptId = receiptId;
       } else if (row.direction === 'OUTBOUND' && !settlementPaymentId) {

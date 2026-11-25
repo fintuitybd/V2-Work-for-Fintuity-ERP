@@ -223,7 +223,7 @@ export async function loadOrganisationMembers(
             EXISTS (SELECT 1 FROM company_memberships scope WHERE scope.membership_id = m.id) AS explicit_scope
        FROM memberships m
        JOIN users u ON u.id = m.user_id
-       LEFT JOIN company_memberships cm ON cm.membership_id = m.id
+       LEFT JOIN company_memberships cm ON cm.membership_id = m.id AND cm.status <> 'REVOKED'
        LEFT JOIN companies c ON c.id = cm.company_id
       WHERE m.organisation_id = $1
         AND m.status <> 'REMOVED'

@@ -241,6 +241,7 @@ export interface SalesReceiptAllocation {
   documentNo: string;
   documentDate: string;
   dueDate: string;
+  allocationDate?: string;
   amountPoisha: string;
   amountBdt: string;
   writeOffPoisha: string;
@@ -371,7 +372,18 @@ export interface ArAgeing {
 export interface CustomerStatementLine {
   id: string;
   date: string;
-  kind: 'SALES_INVOICE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF';
+  kind:
+    | 'SALES_INVOICE'
+    | 'DEBIT_NOTE'
+    | 'CREDIT_NOTE'
+    | 'RECEIPT'
+    | 'WRITE_OFF'
+    | 'ADVANCE_ALLOCATION'
+    | 'SALES_INVOICE_REVERSAL'
+    | 'DEBIT_NOTE_REVERSAL'
+    | 'CREDIT_NOTE_REVERSAL'
+    | 'RECEIPT_REVERSAL'
+    | 'WRITE_OFF_REVERSAL';
   reference: string;
   memo: string;
   debitPoisha: string;
@@ -663,10 +675,11 @@ export const salesApi = {
     companyId: string,
     receiptId: string,
     allocations: Array<{ documentId: string; amount: string }>,
+    allocationDate?: string | null,
   ) =>
     apiRequest<{ receipt: SalesReceipt }>(`/companies/${companyId}/sales/receipts/${receiptId}/allocations`, {
       method: 'POST',
-      body: { allocations },
+      body: { allocations, ...(allocationDate ? { allocationDate } : {}) },
     }),
   reverseReceipt: (companyId: string, receiptId: string, date: string, reason: string) =>
     apiRequest<{ receipt: SalesReceipt }>(`/companies/${companyId}/sales/receipts/${receiptId}/reverse`, {

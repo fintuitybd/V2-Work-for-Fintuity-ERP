@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
+import { parseBdtToPoisha } from '../../src/company/money.ts';
 import { withTransaction } from '../../src/db/transaction.ts';
 import { createLogger } from '../../src/logger.ts';
 import {
+  auditLegacyPostingCollisions,
+  computeCanonicalPostingFingerprint,
+  computeJournalDigestV1,
+  computeJournalDigestV2,
   postSystemJournalWithinTransaction,
   reverseJournalWithinTransaction,
   verifyCompanyJournalHashChain,
@@ -1201,5 +1206,1011 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
       },
     );
     expect(auditorOpening.statusCode).toBe(403);
+  });
+
+  it('serializes concurrent identical system postings to one journal and rejects conflicting reuse without mutation (AST-008)', async () => {
+    const fixture = await createFixture('Card03Replay');
+    const sessionRow = await database.pool.query<{ id: string }>(
+      `SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      [fixture.ownerId],
+    );
+    const audit = {
+      organisationId: fixture.organisationId,
+      companyId: fixture.companyId,
+      actorUserId: fixture.ownerId,
+      sessionId: sessionRow.rows[0]!.id,
+      ip: '127.0.0.1',
+      userAgent: null,
+      requestId: randomUUID(),
+    };
+    const sharedKey = `sys-concurrent-${randomUUID()}`;
+    const sourceDocId = randomUUID();
+
+    // 1. Concurrent identical retries via postSystemJournalWithinTransaction return ONE journal without 23505 failure
+    const [r1, r2] = await Promise.all([
+      withTransaction(database.pool, (client) =>
+        postSystemJournalWithinTransaction(client, {
+          ...audit,
+          operation: 'MFS_SETTLEMENT',
+          date: '2025-01-18',
+          sourceModule: 'BANK_MFS',
+          sourceDocId,
+          sourceDocRef: 'SETTLE-001',
+          idempotencyKey: sharedKey,
+          narration: 'Concurrent MFS settlement',
+          lines: [
+            { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+          ],
+        }),
+      ),
+      withTransaction(database.pool, (client) =>
+        postSystemJournalWithinTransaction(client, {
+          ...audit,
+          operation: 'MFS_SETTLEMENT',
+          date: '2025-01-18',
+          sourceModule: 'BANK_MFS',
+          sourceDocId,
+          sourceDocRef: 'SETTLE-001',
+          idempotencyKey: sharedKey,
+          narration: 'Concurrent MFS settlement',
+          lines: [
+            { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+          ],
+        }),
+      ),
+    ]);
+    expect(r1.id).toBe(r2.id);
+    expect(r1.journalNumber).toBe(r2.journalNumber);
+
+    // 2. Same idempotencyKey with a different sourceDocId, date, account, or amount fails loudly without new rows
+    const conflictingVariants: Array<{ label: string; patch: Record<string, unknown> }> = [
+      { label: 'different sourceDocId', patch: { sourceDocId: randomUUID() } },
+      { label: 'different effective date', patch: { date: '2025-01-19' } },
+      {
+        label: 'different account',
+        patch: {
+          lines: [
+            { accountId: fixture.accounts.ar!.id, debit: '250.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+          ],
+        },
+      },
+      {
+        label: 'different amount',
+        patch: {
+          lines: [
+            { accountId: fixture.accounts.bank!.id, debit: '260.00', credit: '0' },
+            { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '260.00' },
+          ],
+        },
+      },
+    ];
+    for (const variant of conflictingVariants) {
+      await expect(
+        withTransaction(database.pool, (client) =>
+          postSystemJournalWithinTransaction(client, {
+            ...audit,
+            operation: 'MFS_SETTLEMENT',
+            date: '2025-01-18',
+            sourceModule: 'BANK_MFS',
+            sourceDocId,
+            sourceDocRef: 'SETTLE-001',
+            idempotencyKey: sharedKey,
+            narration: 'Concurrent MFS settlement',
+            lines: [
+              { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+              { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+            ],
+            ...variant.patch,
+          } as any),
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_CONFLICT' });
+    }
+
+    const journalCountAfterConflicts = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM journals WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+    expect(journalCountAfterConflicts.rows[0]!.count).toBe('1');
+
+    // 3. AST-008 route-level fixed-asset disposal collision: reusing Asset A's custom Idempotency-Key for Asset B rejects without mutating Asset B
+    const createExtraAccount = async (code: string, nameEn: string, accountType: string, subCategory: string) => {
+      const res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${fixture.companyId}/accounts`, {
+        code,
+        nameEn,
+        accountType,
+        subCategory,
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().account.id as string;
+    };
+    const assetAccId = await createExtraAccount('1500', 'Equipment Cost', 'ASSET', 'NON_CURRENT_ASSET');
+    const accumAccId = await createExtraAccount('1590', 'Accumulated Depreciation', 'ASSET', 'NON_CURRENT_ASSET');
+    const deprAccId = await createExtraAccount('5200', 'Depreciation Expense', 'EXPENSE', 'OPERATING_EXPENSE');
+    const gainAccId = await createExtraAccount('4900', 'Gain on Disposal', 'REVENUE', 'INVESTING_INCOME');
+
+    const bankMasterRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/bank-accounts`,
+      {
+        name: 'Asset Disposal Bank',
+        kind: 'BANK',
+        provider: 'BRAC Bank',
+        maskedNumber: '****4321',
+        branch: 'Dhaka',
+        glAccountId: fixture.accounts.bank!.id,
+        openingBalance: '0.00',
+      },
+    );
+    expect(bankMasterRes.statusCode, bankMasterRes.body).toBe(201);
+    const bankAccountId = bankMasterRes.json().bankAccount.id as string;
+
+    const createAsset = async (assetCode: string, costBdt: string) => {
+      const res = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${fixture.companyId}/fixed-assets`,
+        {
+          assetCode,
+          nameEn: `Asset ${assetCode}`,
+          assetCategory: 'OFFICE_EQUIPMENT',
+          acquisitionDate: '2025-01-02',
+          originalCostBdt: costBdt,
+          salvageValueBdt: '0',
+          usefulLifeMonths: 12,
+          depreciationMethod: 'STRAIGHT_LINE',
+          depreciationRateBps: 1000,
+          assetAccountId: assetAccId,
+          accumulatedDepreciationAccountId: accumAccId,
+          depreciationExpenseAccountId: deprAccId,
+        },
+      );
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().asset.id as string;
+    };
+    const assetAId = await createAsset('AST-A', '1000.00');
+    const assetBId = await createAsset('AST-B', '1500.00');
+
+    const faCollisionKey = `ast-008-key-${randomUUID()}`;
+    const disposeA = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/fixed-assets/${assetAId}/dispose`,
+      {
+        disposalDate: '2025-01-20',
+        proceedsBdt: '1100.00',
+        bankAccountId,
+        gainAccountId: gainAccId,
+      },
+      { 'idempotency-key': faCollisionKey },
+    );
+    expect(disposeA.statusCode, disposeA.body).toBe(200);
+    expect(disposeA.json().asset.status).toBe('DISPOSED');
+
+    const disposeB = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/fixed-assets/${assetBId}/dispose`,
+      {
+        disposalDate: '2025-01-20',
+        proceedsBdt: '1500.00',
+        bankAccountId,
+        gainAccountId: gainAccId,
+      },
+      { 'idempotency-key': faCollisionKey },
+    );
+    expect(disposeB.statusCode, disposeB.body).toBe(409);
+    expect(disposeB.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+    const assetBRow = await database.pool.query<{ status: string; disposal_journal_id: string | null }>(
+      `SELECT status, disposal_journal_id FROM fixed_assets WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, assetBId],
+    );
+    expect(assetBRow.rows[0]).toEqual({ status: 'ACTIVE', disposal_journal_id: null });
+
+    // 3b. AST-008 depreciation-run collision: reusing faCollisionKey for POST /fixed-assets/depreciation-run rejects 409 without mutating Asset B or inserting a run
+    const deprCollision = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/fixed-assets/depreciation-run`,
+      { periodId: fixture.periods[0]!.id, runDate: '2025-01-31' },
+      { 'idempotency-key': faCollisionKey },
+    );
+    expect(deprCollision.statusCode, deprCollision.body).toBe(409);
+    expect(deprCollision.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+    const assetBAfterDepr = await database.pool.query<{
+      months_depreciated: number;
+      accumulated_depreciation_poisha: string;
+    }>(
+      `SELECT months_depreciated, accumulated_depreciation_poisha::text AS accumulated_depreciation_poisha
+         FROM fixed_assets WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, assetBId],
+    );
+    expect(assetBAfterDepr.rows[0]).toEqual({ months_depreciated: 0, accumulated_depreciation_poisha: '0' });
+    const deprRunCount = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM fixed_asset_depreciation_runs WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+    expect(deprRunCount.rows[0]!.count).toBe('0');
+
+    // 4. Manual journal post collision across two different drafts rejects 409 without mutating second draft
+    const draft1 = await createDraft(fixture, journalBody(fixture, { narration: 'Manual A' }));
+    const draft2 = await createDraft(fixture, journalBody(fixture, { narration: 'Manual B' }));
+    await submitJournal(fixture, draft1.id);
+    await submitJournal(fixture, draft2.id);
+    const manualKey = `manual-key-${randomUUID()}`;
+    const post1 = await postJournalRequest(fixture, draft1.id, manualKey);
+    expect(post1.statusCode, post1.body).toBe(200);
+    const post2 = await postJournalRequest(fixture, draft2.id, manualKey);
+    expect(post2.statusCode).toBe(409);
+    expect(post2.json().code).toBe('IDEMPOTENCY_KEY_REUSED');
+    const draft2Row = await database.pool.query<{ status: string }>(`SELECT status FROM journals WHERE id = $1`, [
+      draft2.id,
+    ]);
+    expect(draft2Row.rows[0]!.status).toBe('SUBMITTED');
+
+    // 5. Legacy pre-0031 row (idempotency_operation = NULL, idempotency_request_hash = NULL):
+    //    identical retry reconstructs canonical fingerprint cleanly while conflicting payloads reject 409 without new journals
+    const legacyClient = await database.pool.connect();
+    try {
+      await legacyClient.query('ALTER TABLE journals DISABLE TRIGGER journals_protect_posted');
+      await legacyClient.query(
+        `UPDATE journals SET idempotency_operation = NULL, idempotency_request_hash = NULL WHERE company_id = $1 AND id = $2`,
+        [fixture.companyId, r1.id],
+      );
+    } finally {
+      await legacyClient.query('ALTER TABLE journals ENABLE TRIGGER journals_protect_posted').catch(() => undefined);
+      legacyClient.release();
+    }
+
+    const countBeforeLegacy = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM journals WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+
+    const legacyReplay = await withTransaction(database.pool, (client) =>
+      postSystemJournalWithinTransaction(client, {
+        ...audit,
+        operation: 'MFS_SETTLEMENT',
+        date: '2025-01-18',
+        sourceModule: 'BANK_MFS',
+        sourceDocId,
+        sourceDocRef: 'SETTLE-001',
+        idempotencyKey: sharedKey,
+        narration: 'Concurrent MFS settlement',
+        lines: [
+          { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+          { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+        ],
+      }),
+    );
+    expect(legacyReplay.id).toBe(r1.id);
+
+    for (const variant of conflictingVariants) {
+      await expect(
+        withTransaction(database.pool, (client) =>
+          postSystemJournalWithinTransaction(client, {
+            ...audit,
+            operation: 'MFS_SETTLEMENT',
+            date: '2025-01-18',
+            sourceModule: 'BANK_MFS',
+            sourceDocId,
+            sourceDocRef: 'SETTLE-001',
+            idempotencyKey: sharedKey,
+            narration: 'Concurrent MFS settlement',
+            lines: [
+              { accountId: fixture.accounts.bank!.id, debit: '250.00', credit: '0' },
+              { accountId: fixture.accounts.revenue!.id, debit: '0', credit: '250.00' },
+            ],
+            ...variant.patch,
+          } as any),
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_CONFLICT' });
+    }
+
+    const countAfterLegacy = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM journals WHERE company_id = $1`,
+      [fixture.companyId],
+    );
+    expect(countAfterLegacy.rows[0]!.count).toBe(countBeforeLegacy.rows[0]!.count);
+  });
+
+  it('posts fixed asset disposal gain and loss using a bank master and explicit P&L accounts', async () => {
+    const fixture = await createFixture('Fixed Asset Disposal');
+    const { companyId, ownerCookies, accounts } = fixture;
+    const companyUrl = `/api/v1/companies/${companyId}`;
+    const createAccount = async (code: string, nameEn: string, accountType: string, subCategory: string) => {
+      const response = await authed(app, ownerCookies, 'POST', `${companyUrl}/accounts`, {
+        code,
+        nameEn,
+        accountType,
+        subCategory,
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json().account.id as string;
+    };
+    const costId = await createAccount('1573', 'Machine cost', 'ASSET', 'NON_CURRENT_ASSET');
+    const accumId = await createAccount('1574', 'Machine accumulated depreciation', 'ASSET', 'NON_CURRENT_ASSET');
+    const depreciationId = await createAccount('5371', 'Depreciation', 'EXPENSE', 'OPERATING_EXPENSE');
+    const gainId = await createAccount('4379', 'Machine sale gain', 'REVENUE', 'INVESTING_INCOME');
+    const lossId = await createAccount('5379', 'Machine sale loss', 'EXPENSE', 'OPERATING_EXPENSE');
+    const bankGlId = accounts.bank!.id;
+    const bank = await authed(app, ownerCookies, 'POST', `${companyUrl}/bank-accounts`, {
+      name: 'Settlement Bank',
+      kind: 'BANK',
+      provider: 'BRAC Bank',
+      maskedNumber: '****4321',
+      branch: 'Dhaka',
+      glAccountId: bankGlId,
+      openingBalance: '0.00',
+    });
+    expect(bank.statusCode, bank.body).toBe(201);
+    const bankMasterId = bank.json().bankAccount.id as string;
+    expect(bankMasterId).not.toBe(bankGlId);
+    const bankList = await authed(app, ownerCookies, 'GET', `${companyUrl}/bank-accounts`);
+    expect(bankList.statusCode, bankList.body).toBe(200);
+    expect(bankList.json().bankAccounts).toContainEqual(
+      expect.objectContaining({ id: bankMasterId, glAccountId: bankGlId, status: 'ACTIVE' }),
+    );
+
+    for (const scenario of [
+      {
+        code: 'GAIN',
+        proceeds: '7000.00',
+        role: 'gainAccountId',
+        resultId: gainId,
+        resultCode: 'GAIN',
+        net: '100000',
+        balancing: '200000',
+        amounts: ['700000', '0', '100000'],
+      },
+      {
+        code: 'LOSS',
+        proceeds: '4000.00',
+        role: 'lossAccountId',
+        resultId: lossId,
+        resultCode: 'LOSS',
+        net: '-200000',
+        balancing: '0',
+        amounts: ['400000', '200000', '0'],
+      },
+      {
+        code: 'SCRAP',
+        proceeds: '0.00',
+        role: 'lossAccountId',
+        resultId: lossId,
+        resultCode: 'LOSS',
+        net: '-600000',
+        balancing: '0',
+        amounts: ['0', '600000', '0'],
+      },
+    ]) {
+      const created = await authed(app, ownerCookies, 'POST', `${companyUrl}/fixed-assets`, {
+        assetCode: scenario.code,
+        nameEn: `Disposal ${scenario.code}`,
+        assetCategory: 'PLANT_MACHINERY',
+        acquisitionDate: '2025-01-01',
+        originalCostBdt: '10000.00',
+        usefulLifeMonths: 12,
+        depreciationMethod: 'STRAIGHT_LINE',
+        depreciationRateBps: 1000,
+        assetAccountId: costId,
+        accumulatedDepreciationAccountId: accumId,
+        depreciationExpenseAccountId: depreciationId,
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const assetId = created.json().asset.id as string;
+      await database.pool.query(
+        `UPDATE fixed_assets SET accumulated_depreciation_poisha = 400000, tax_wdv_poisha = 500000
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, assetId],
+      );
+      const dispose = (bankAccountId: string, roleAccountId?: string) =>
+        authed(app, ownerCookies, 'POST', `${companyUrl}/fixed-assets/${assetId}/dispose`, {
+          disposalDate: '2025-01-31',
+          proceedsBdt: scenario.proceeds,
+          bankAccountId,
+          ...(roleAccountId ? { [scenario.role]: roleAccountId } : {}),
+        });
+      const wrongBank = await dispose(bankGlId, scenario.resultId);
+      expect(wrongBank.statusCode, wrongBank.body).toBe(400);
+      expect(wrongBank.json().code).toBe('INVALID_BANK_ACCOUNT');
+      const wrongRole = await dispose(bankMasterId, costId);
+      expect(wrongRole.statusCode, wrongRole.body).toBe(400);
+      expect(wrongRole.json().code).toBe(`INVALID_DISPOSAL_${scenario.resultCode}_ACCOUNT`);
+      const missingRole = await dispose(bankMasterId);
+      expect(missingRole.statusCode, missingRole.body).toBe(400);
+      expect(missingRole.json().code).toBe(`DISPOSAL_${scenario.resultCode}_ACCOUNT_REQUIRED`);
+
+      const posted = await dispose(bankMasterId, scenario.resultId);
+      expect(posted.statusCode, posted.body).toBe(200);
+      expect(posted.json()).toMatchObject({
+        asset: { status: 'DISPOSED' },
+        netDifferencePoisha: scenario.net,
+        balancingChargePoisha: scenario.balancing,
+      });
+      const { journalId } = posted.json();
+      const { rows } = await database.pool.query(
+        `SELECT account_id, debit_poisha::text AS debit, credit_poisha::text AS credit
+           FROM journal_lines WHERE company_id = $1 AND journal_id = $2 ORDER BY line_no`,
+        [companyId, journalId],
+      );
+      const [bankDebit, resultDebit, resultCredit] = scenario.amounts;
+      expect(rows).toEqual([
+        ...(bankDebit === '0' ? [] : [{ account_id: bankGlId, debit: bankDebit, credit: '0' }]),
+        { account_id: accumId, debit: '400000', credit: '0' },
+        { account_id: costId, debit: '0', credit: '1000000' },
+        { account_id: scenario.resultId, debit: resultDebit, credit: resultCredit },
+      ]);
+      const audit = await database.pool.query(
+        `SELECT count(*)::int AS count FROM audit_events
+          WHERE company_id = $1 AND entity_id = $2 AND action = 'fixed_asset.disposed'`,
+        [companyId, assetId],
+      );
+      expect(audit.rows[0]?.count).toBe(1);
+    }
+  });
+
+  it('resumes a fixed asset import after a lost acknowledgement without duplicating the registration', async () => {
+    const { companyId, ownerCookies, accounts } = await createFixture('Asset import recovery');
+    const url = `/api/v1/companies/${companyId}`;
+    const createAccount = async (code: string) => {
+      const result = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
+        code, nameEn: `Asset import ${code}`, accountType: 'ASSET', subCategory: 'NON_CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+      });
+      expect(result.statusCode, result.body).toBe(201);
+      return result.json().account.id as string;
+    };
+    const cost = await createAccount('1571');
+    const contra = await createAccount('1572');
+    const importRow = (assetCode: string, overrides: Record<string, unknown> = {}) =>
+      authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, {
+        assetCode, nameEn: assetCode, importRow: true, assetCategory: 'BUILDING',
+        acquisitionDate: '2025-01-01', originalCostBdt: '12000.00', usefulLifeMonths: 60,
+        depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 2000,
+        assetAccountId: cost, accumulatedDepreciationAccountId: contra,
+        depreciationExpenseAccountId: accounts.expense!.id, ...overrides,
+      });
+
+    expect((await importRow('IMPORT-1')).statusCode).toBe(201);
+    expect((await importRow('IMPORT-2', { acquisitionDate: '2025-02-30' })).statusCode).toBe(400);
+    const unacknowledged = await importRow('IMPORT-2');
+    expect(unacknowledged.statusCode, unacknowledged.body).toBe(201);
+    const replay = await importRow('IMPORT-2', { originalCostBdt: '12000' });
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toMatchObject({ asset: { id: unacknowledged.json().asset.id }, replayed: true });
+    const conflicting = await importRow('IMPORT-2', { originalCostBdt: '12001' });
+    expect(conflicting.statusCode, conflicting.body).toBe(409);
+    expect(conflicting.json().code).toBe('FIXED_ASSET_IMPORT_ROW_CONFLICT');
+    const concurrent = await Promise.all([importRow('IMPORT-3'), importRow('IMPORT-3')]);
+    expect(concurrent.map((result) => result.statusCode).sort()).toEqual([200, 201]);
+    const evidence = await database.pool.query(
+      `SELECT fa.asset_code, count(ae.id)::int AS registrations
+         FROM fixed_assets fa LEFT JOIN audit_events ae
+           ON ae.company_id = fa.company_id AND ae.entity_id = fa.id::text AND ae.action = 'fixed_asset.created'
+        WHERE fa.company_id = $1 GROUP BY fa.asset_code ORDER BY fa.asset_code`,
+      [companyId],
+    );
+    expect(evidence.rows).toEqual(['IMPORT-1', 'IMPORT-2', 'IMPORT-3'].map((asset_code) =>
+      ({ asset_code, registrations: 1 })));
+  });
+
+  it('re-exports January after a later disposal and reconciles six depreciation charges to the GL', async () => {
+    const fixture = await createFixture('Dated asset rollforward');
+    const { companyId, ownerCookies, accounts } = fixture;
+    const url = `/api/v1/companies/${companyId}`;
+    const createAccount = async (code: string, accountType: string, subCategory: string) => {
+      const result = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
+        code, nameEn: `Asset evidence ${code}`, accountType, subCategory,
+        ifrsCategory: accountType === 'ASSET' ? 'NA_BALANCE_SHEET' : 'OPERATING',
+        controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+      });
+      expect(result.statusCode, result.body).toBe(201);
+      return result.json().account.id as string;
+    };
+    const cost = await createAccount('1571', 'ASSET', 'NON_CURRENT_ASSET');
+    const contra = await createAccount('1572', 'ASSET', 'NON_CURRENT_ASSET');
+    const bank = await authed(app, ownerCookies, 'POST', `${url}/bank-accounts`, {
+      name: 'Settlement Bank', kind: 'BANK', provider: 'BRAC Bank', maskedNumber: '****4312', branch: 'Dhaka',
+      glAccountId: accounts.bank!.id, openingBalance: '0.00',
+    });
+    expect(bank.statusCode, bank.body).toBe(201);
+    const session = await database.pool.query<{ id: string }>(
+      'SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1', [fixture.ownerId],
+    );
+    const voucher = await withTransaction(database.pool, (client) => postSystemJournalWithinTransaction(client, {
+      organisationId: fixture.organisationId, companyId, operation: 'FIXED_ASSET_ACQUISITION_FIXTURE',
+      actorUserId: fixture.ownerId, sessionId: session.rows[0]!.id, ip: '127.0.0.1', userAgent: null,
+      requestId: randomUUID(), date: '2025-01-01', sourceModule: 'FIXED_ASSETS', sourceDocId: null,
+      sourceDocRef: 'ACQUISITION', idempotencyKey: randomUUID(), narration: 'Acquisition evidence',
+      lines: [{ accountId: cost, debit: '120000', credit: '0' },
+        { accountId: accounts.capital!.id, debit: '0', credit: '120000' }],
+    }));
+    const assetInput = {
+      assetCode: '120K-60', nameEn: 'Sixty month asset', assetCategory: 'BUILDING',
+      acquisitionDate: '2025-01-01', originalCostBdt: '120000', usefulLifeMonths: 60,
+      depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 2000, voucherJournalId: voucher.id,
+      assetAccountId: cost, accumulatedDepreciationAccountId: contra, depreciationExpenseAccountId: accounts.expense!.id,
+    };
+    const created = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, assetInput);
+    expect(created.statusCode, created.body).toBe(201);
+    const duplicate = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, { ...assetInput, assetCode: 'DUPLICATE' });
+    expect(duplicate.json().code).toBe('FIXED_ASSET_VOUCHER_MISMATCH');
+
+    const run = (month: number) => authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
+      periodId: fixture.periods[month - 1]!.id,
+    });
+    expect((await run(2)).json().code).toBe('FIXED_ASSET_PRIOR_PERIOD_REQUIRED');
+    const first = await run(1);
+    expect(first.statusCode, first.body).toBe(200);
+    expect((await run(1)).json()).toMatchObject({ replayed: true, journalIds: first.json().journalIds });
+    const rollforward = async (from: string, to: string) => {
+      const result = await authed(app, ownerCookies, 'GET', `${url}/fixed-assets/rollforward?from=${from}&to=${to}`);
+      expect(result.statusCode, result.body).toBe(200);
+      return result.json();
+    };
+    const january = await rollforward('2025-01-01', '2025-01-31');
+    expect(january).toMatchObject({ missingVouchers: 0, missingHistory: 0,
+      assets: [{ closing: { grossPoisha: '12000000', accumulatedPoisha: '200000', taxWdvPoisha: '11950000' } }] });
+    for (let month = 2; month <= 6; month++) {
+      const result = await run(month);
+      expect(result.statusCode, result.body).toBe(200);
+    }
+    const june = await rollforward('2025-01-01', '2025-06-30');
+    expect(june.assets[0].closing).toMatchObject({ grossPoisha: '12000000', accumulatedPoisha: '1200000' });
+    expect(june.accounts.every((row: { glPoisha: string; registerPoisha: string }) =>
+      row.glPoisha === row.registerPoisha)).toBe(true);
+    const assetId = created.json().asset.id as string;
+    const sold = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/${assetId}/dispose`, {
+      disposalDate: '2025-07-01', proceedsBdt: '110000', bankAccountId: bank.json().bankAccount.id,
+      gainAccountId: accounts.revenue!.id,
+    });
+    expect(sold.statusCode, sold.body).toBe(200);
+    expect(sold.json().netDifferencePoisha).toBe('200000');
+    expect(await rollforward('2025-01-01', '2025-01-31')).toEqual(january);
+    const reversed = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/reverse`, {
+      eventId: assetId, kind: 'DISPOSAL', reason: 'Correct disposal source evidence',
+    });
+    expect(reversed.statusCode, reversed.body).toBe(200);
+    expect(await rollforward('2025-07-01', '2025-07-31')).toMatchObject({
+      assets: [{ closing: { grossPoisha: '12000000', accumulatedPoisha: '1200000' },
+        movements: [{ type: 'DISPOSAL' }, { type: 'DISPOSAL_REVERSAL' }] }],
+    });
+  });
+
+  it('posts 1,001 asset movements as one resumable run with two bounded journals', async () => {
+    const { companyId, ownerId, ownerCookies, periods, accounts } = await createFixture('Large asset run');
+    const url = `/api/v1/companies/${companyId}`;
+    const createAccount = async (code: string) => {
+      const result = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
+        code, nameEn: `Batch asset ${code}`, accountType: 'ASSET', subCategory: 'NON_CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+      });
+      expect(result.statusCode, result.body).toBe(201);
+      return result.json().account.id as string;
+    };
+    const cost = await createAccount('1571');
+    const contra = await createAccount('1572');
+    await database.pool.query(
+      `WITH seeded AS (
+         INSERT INTO fixed_assets (company_id, asset_code, name_en, category, acquisition_date, cost_poisha,
+           useful_life_months, tax_wdv_poisha, asset_account_id, accumulated_depr_account_id, depr_expense_account_id, created_by)
+         SELECT $1, 'LARGE-' || n, 'Batch asset', 'BUILDING', '2025-01-01', 120000,
+           60, 120000, $2, $3, $4, $5 FROM generate_series(1,1001) n RETURNING id, company_id, created_by
+       )
+       INSERT INTO fixed_asset_movements (company_id, asset_id, effective_date, movement_type,
+         gross_poisha, accumulated_poisha, tax_wdv_poisha, months_depreciated, actor_user_id, policy)
+       SELECT company_id, id, '2025-01-01', 'REGISTRATION', 120000, 0, 120000, 0, created_by,
+         '{"taxRateBps":1000}'::jsonb FROM seeded`,
+      [companyId, cost, contra, accounts.expense!.id, ownerId],
+    );
+    const body = { periodId: periods[0]!.id };
+    const run = () => authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, body);
+    const posted = await run();
+    expect(posted.statusCode, posted.body).toBe(200);
+    expect(posted.json()).toMatchObject({ totalDepreciationPoisha: '2002000', assetsProcessed: 1001 });
+    const { journalIds, run: { id: runId } } = posted.json();
+    expect(journalIds).toHaveLength(2);
+    const evidence = await database.pool.query(
+      `SELECT journal_id, count(*)::int AS asset_count, sum(book_depreciation_poisha)::text AS book
+         FROM fixed_asset_movements WHERE company_id = $1 AND run_id = $2
+         GROUP BY journal_id ORDER BY count(*) DESC`,
+      [companyId, runId],
+    );
+    expect(evidence.rows).toEqual([
+      { journal_id: journalIds[0], asset_count: 1000, book: '2000000' },
+      { journal_id: journalIds[1], asset_count: 1, book: '2000' },
+    ]);
+    expect((await run()).json()).toMatchObject({ journalIds, run: { id: runId }, replayed: true });
+  }, 60_000);
+
+  it('uses the dated depreciation preview for the posted journal and retains fully depreciated assets in totals', async () => {
+    const fixture = await createFixture('Dated Asset Depreciation');
+    const { companyId, ownerCookies, accounts } = fixture;
+    const url = `/api/v1/companies/${companyId}`;
+    const createAssetAccount = async (code: string, nameEn: string) => {
+      const response = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
+        code, nameEn, accountType: 'ASSET', subCategory: 'NON_CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json().account.id as string;
+    };
+    const costId = await createAssetAccount('1571', 'Asset cost');
+    const contraId = await createAssetAccount('1572', 'Asset contra');
+    const expenseId = accounts.expense!.id;
+    const register = (assetCode: string, overrides: Record<string, unknown> = {}) =>
+      authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, {
+        assetCode, nameEn: assetCode, assetCategory: 'BUILDING', acquisitionDate: '2025-01-01',
+        originalCostBdt: '1000.00', salvageValueBdt: '100.00', usefulLifeMonths: 7,
+        depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 1000,
+        assetAccountId: costId, accumulatedDepreciationAccountId: contraId,
+        depreciationExpenseAccountId: expenseId, ...overrides,
+      });
+    for (const [overrides, code] of [
+      [{ accumulatedDepreciationAccountId: costId }, 'INVALID_FIXED_ASSET_CONTRA_ACCOUNT'],
+      [{ assetAccountId: accounts.bank!.id }, 'INVALID_FIXED_ASSET_COST_ACCOUNT'],
+      [{ depreciationExpenseAccountId: costId }, 'INVALID_FIXED_ASSET_EXPENSE_ACCOUNT'],
+      [{ acquisitionDate: '2023-06-21' }, 'FIXED_ASSET_TAX_RATE_REQUIRED'],
+    ] as const) {
+      const rejected = await register('REJECTED', overrides);
+      expect(rejected.statusCode, rejected.body).toBe(400);
+      expect(rejected.json().code).toBe(code);
+    }
+    const straightLine = await register('SL');
+    expect(straightLine.statusCode, straightLine.body).toBe(201);
+    expect(straightLine.json().asset.taxWdvRateBps).toBe(500);
+    const straightLineId = straightLine.json().asset.id as string;
+    await database.pool.query(
+      'UPDATE fixed_assets SET months_depreciated = 6, accumulated_depreciation_poisha = 77142 WHERE id = $1',
+      [straightLineId],
+    );
+    const wdv = await register('WDV', {
+      originalCostBdt: '10000.00', salvageValueBdt: '0', usefulLifeMonths: 1,
+      depreciationRateBps: 1200, depreciationMethod: 'WRITTEN_DOWN_VALUE', taxWdvRateBps: 0,
+    });
+    expect(wdv.statusCode, wdv.body).toBe(201);
+    expect(wdv.json().asset.taxWdvRateBps).toBe(0);
+    const future = await register('FUTURE', { acquisitionDate: '2025-02-01' });
+    expect(future.statusCode, future.body).toBe(201);
+
+    const input = { periodId: fixture.periods[0]!.id, runDate: '2025-01-31' };
+    const previewResponse = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-preview`, input);
+    expect(previewResponse.statusCode, previewResponse.body).toBe(200);
+    const preview = previewResponse.json();
+    expect(preview.list).toHaveLength(2);
+    expect(preview.list).toEqual(expect.arrayContaining([
+      expect.objectContaining({ assetCode: 'SL', bookDepr: '12858', newCarrying: '10000', isFinalMonthAbsorbed: true }),
+      expect.objectContaining({ assetCode: 'WDV', bookDepr: '10000', taxDepr: '0', newCarrying: '990000', isFinalMonthAbsorbed: false }),
+    ]));
+    expect(preview.totalDeprPoisha).toBe('22858');
+    expect(preview.totalTaxDeprPoisha).toBe('416');
+    expect(preview.temporaryDifferenceMovementPoisha).toBe('-22442');
+    const stale = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
+      ...input, previewToken: '0'.repeat(64),
+    });
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json().code).toBe('DEPRECIATION_PREVIEW_CHANGED');
+    const posted = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
+      ...input, previewToken: preview.previewToken,
+    });
+    expect(posted.statusCode, posted.body).toBe(200);
+    expect(posted.json()).toMatchObject({
+      totalDepreciationPoisha: preview.totalDeprPoisha, totalTaxDeprPoisha: preview.totalTaxDeprPoisha,
+      temporaryDifferenceMovementPoisha: preview.temporaryDifferenceMovementPoisha,
+    });
+    const { rows } = await database.pool.query(
+      `SELECT l.account_id AS "accountId", a.code, l.debit_poisha::text AS debit, l.credit_poisha::text AS credit
+         FROM journal_lines l JOIN accounts a ON a.company_id = l.company_id AND a.id = l.account_id
+        WHERE l.company_id = $1 AND l.journal_id = $2 ORDER BY l.line_no`,
+      [companyId, posted.json().journalId],
+    );
+    expect(rows).toEqual(preview.journalLines.map((line: { accountId: string; code: string; debit: string; credit: string }) => ({
+      accountId: line.accountId, code: line.code,
+      debit: parseBdtToPoisha(line.debit)?.toString(),
+      credit: parseBdtToPoisha(line.credit)?.toString(),
+    })));
+    const registerResponse = await authed(app, ownerCookies, 'GET', `${url}/fixed-assets`);
+    expect(registerResponse.statusCode, registerResponse.body).toBe(200);
+    expect(registerResponse.json().summary).toMatchObject({
+      grossCostPoisha: '1200000', accumulatedDepreciationPoisha: '100000', carryingAmountPoisha: '1100000',
+      activeAssetCount: 2, fullyDepreciatedAssetCount: 1, disposedAssetCount: 0,
+    });
+    expect(registerResponse.json().assets).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: straightLineId, status: 'FULLY_DEPRECIATED', carryingAmountPoisha: '10000' }),
+      expect.objectContaining({ assetCode: 'FUTURE', monthsDepreciated: 0, accumulatedDepreciationPoisha: '0' }),
+    ]));
+  });
+
+  it('enforces reversal date >= original posting date and idempotent reversal replay', async () => {
+    const fixture = await createFixture('ReversalDate');
+    const posted = await createSubmitAndPost(
+      fixture,
+      journalBody(fixture, { date: '2025-01-20', narration: 'Jan 20 posting' }),
+      'rev-date-orig',
+    );
+
+    const earlyRev = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-19', reason: 'Attempt earlier than posting date' },
+    );
+    expect(earlyRev.statusCode).toBe(400);
+    expect(earlyRev.json().code).toBe('REVERSAL_DATE_BEFORE_POSTING');
+
+    const validRev = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-20', reason: 'Same-day valid reversal' },
+      { 'idempotency-key': 'rev-replay-1' },
+    );
+    expect(validRev.statusCode, validRev.body).toBe(200);
+
+    const replayRev = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-20', reason: 'Same-day valid reversal' },
+      { 'idempotency-key': 'rev-replay-1' },
+    );
+    expect(replayRev.statusCode, replayRev.body).toBe(200);
+    expect(replayRev.json().reversal.id).toBe(validRev.json().reversal.id);
+
+    const conflictingReplay = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${posted.id}/reverse`,
+      { date: '2025-01-21', reason: 'Conflicting date on same key' },
+      { 'idempotency-key': 'rev-replay-1' },
+    );
+    expect(conflictingReplay.statusCode).toBe(409);
+    expect(conflictingReplay.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+  });
+
+  it('enforces versioned v2 line-identity digest, distinguishes changed accounts with equal totals, preserves v1/v2 mixed verification, and audits legacy collisions (FIN-08)', async () => {
+    const fixture = await createFixture('DigestV2');
+
+    // Two journals with identical totals (BDT 500.00) and posting date, but different debit accounts (expense vs ar)
+    const jRent = await createSubmitAndPost(
+      fixture,
+      journalBody(fixture, {
+        date: '2025-01-15',
+        debitAccount: fixture.accounts.expense!.id,
+        creditAccount: fixture.accounts.bank!.id,
+        amount: '500.00',
+        narration: 'Rent expense version',
+      }),
+      'digest-j1',
+    );
+    const jMkt = await createSubmitAndPost(
+      fixture,
+      journalBody(fixture, {
+        date: '2025-01-15',
+        debitAccount: fixture.accounts.ar!.id,
+        creditAccount: fixture.accounts.bank!.id,
+        amount: '500.00',
+        narration: 'AR debit version',
+      }),
+      'digest-j2',
+    );
+
+    const v1HashA = computeJournalDigestV1({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+    });
+    const v1HashSameId = computeJournalDigestV1({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+    });
+    expect(v1HashA).toBe(v1HashSameId); // v1 header/totals-only cannot distinguish account changes
+
+    const v2HashExpense = computeJournalDigestV2({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      sourceModule: 'MANUAL_JOURNAL',
+      sourceDocId: null,
+      branchId: null,
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+      lines: [
+        {
+          lineNo: 1,
+          accountId: fixture.accounts.expense!.id,
+          debitPoisha: '50000',
+          creditPoisha: '0',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+        {
+          lineNo: 2,
+          accountId: fixture.accounts.bank!.id,
+          debitPoisha: '0',
+          creditPoisha: '50000',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+      ],
+    });
+    const v2HashSwappedAccount = computeJournalDigestV2({
+      companyId: fixture.companyId,
+      journalId: jRent.id,
+      journalNumber: jRent.journalNumber,
+      postingDate: '2025-01-15',
+      sourceModule: 'MANUAL_JOURNAL',
+      sourceDocId: null,
+      branchId: null,
+      totalDebitPoisha: '50000',
+      totalCreditPoisha: '50000',
+      prevHash: '0'.repeat(64),
+      lines: [
+        {
+          lineNo: 1,
+          accountId: fixture.accounts.ar!.id,
+          debitPoisha: '50000',
+          creditPoisha: '0',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+        {
+          lineNo: 2,
+          accountId: fixture.accounts.bank!.id,
+          debitPoisha: '0',
+          creditPoisha: '50000',
+          partyReference: null,
+          costCenter: null,
+          costCenterId: null,
+          projectCode: null,
+        },
+      ],
+    });
+    expect(v2HashExpense).not.toBe(v2HashSwappedAccount);
+
+    const pureV2Verify = await verifyCompanyJournalHashChain(database.pool, fixture.companyId);
+    expect(pureV2Verify).toMatchObject({
+      valid: true,
+      checkedCount: 2,
+      v1Count: 0,
+      v2Count: 2,
+      digestCoverage: 'FULL_LINE_IDENTITY_V2',
+    });
+    expect(computeCanonicalPostingFingerprint).toBeTypeOf('function');
+
+    // Tamper jRent's line account_id while keeping debit/credit totals identical -> v2 verifier MUST catch it
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('ALTER TABLE journal_lines DISABLE TRIGGER journal_lines_protect_posted');
+      await client.query(
+        `UPDATE journal_lines SET account_id = $3 WHERE company_id = $1 AND journal_id = $2 AND line_no = 1`,
+        [fixture.companyId, jRent.id, fixture.accounts.ar!.id],
+      );
+      const tampered = await verifyCompanyJournalHashChain(client, fixture.companyId);
+      expect(tampered).toMatchObject({
+        valid: false,
+        brokenAtJournalId: jRent.id,
+        brokenAtJournalNumber: jRent.journalNumber,
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+
+    // Legacy v1 row followed by v2 row verifies cleanly as MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY
+    const mixedClient = await database.pool.connect();
+    try {
+      await mixedClient.query('BEGIN');
+      await mixedClient.query('ALTER TABLE journals DISABLE TRIGGER journals_protect_posted');
+      const v1Entry = computeJournalDigestV1({
+        companyId: fixture.companyId,
+        journalId: jRent.id,
+        journalNumber: jRent.journalNumber,
+        postingDate: '2025-01-15',
+        totalDebitPoisha: '50000',
+        totalCreditPoisha: '50000',
+        prevHash: '0'.repeat(64),
+      });
+      await mixedClient.query(
+        `UPDATE journals SET hash_version = 1, entry_hash = $2, idempotency_request_hash = NULL WHERE id = $1`,
+        [jRent.id, v1Entry],
+      );
+      // Re-chain jMkt onto jRent's v1 entry_hash as a v2 entry
+      const jMktRow = await mixedClient.query<{ hash_version: number }>(
+        `SELECT hash_version FROM journals WHERE id = $1`,
+        [jMkt.id],
+      );
+      expect(jMktRow.rows[0]!.hash_version).toBe(2);
+      const v2Chained = computeJournalDigestV2({
+        companyId: fixture.companyId,
+        journalId: jMkt.id,
+        journalNumber: jMkt.journalNumber,
+        postingDate: '2025-01-15',
+        sourceModule: 'MANUAL_JOURNAL',
+        sourceDocId: null,
+        branchId: null,
+        totalDebitPoisha: '50000',
+        totalCreditPoisha: '50000',
+        prevHash: v1Entry,
+        lines: [
+          {
+            lineNo: 1,
+            accountId: fixture.accounts.ar!.id,
+            debitPoisha: '50000',
+            creditPoisha: '0',
+            partyReference: null,
+            costCenter: null,
+            costCenterId: null,
+            projectCode: null,
+          },
+          {
+            lineNo: 2,
+            accountId: fixture.accounts.bank!.id,
+            debitPoisha: '0',
+            creditPoisha: '50000',
+            partyReference: null,
+            costCenter: null,
+            costCenterId: null,
+            projectCode: null,
+          },
+        ],
+      });
+      await mixedClient.query(`UPDATE journals SET prev_hash = $2, entry_hash = $3 WHERE id = $1`, [
+        jMkt.id,
+        v1Entry,
+        v2Chained,
+      ]);
+
+      const mixedVerify = await verifyCompanyJournalHashChain(mixedClient, fixture.companyId);
+      expect(mixedVerify).toMatchObject({
+        valid: true,
+        checkedCount: 2,
+        v1Count: 1,
+        v2Count: 1,
+        digestCoverage: 'MIXED_V1_LEGACY_AND_V2_LINE_IDENTITY',
+      });
+
+      const legacyReport = await auditLegacyPostingCollisions(mixedClient, fixture.companyId);
+      expect(legacyReport.legacyV1JournalCount).toBe(1);
+      expect(legacyReport.missingFingerprintCount).toBe(1);
+      expect(legacyReport.duplicateSourceDocs).toEqual([]);
+    } finally {
+      await mixedClient.query('ROLLBACK');
+      mixedClient.release();
+    }
   });
 });

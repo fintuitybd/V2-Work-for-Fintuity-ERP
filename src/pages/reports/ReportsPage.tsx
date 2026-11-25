@@ -45,6 +45,7 @@ import {
   type ReportQuery,
   type StockValuation,
   type TrialBalanceReport,
+  type VatRegisterReport,
   type VatReturnDraft,
   type WithholdingRegister,
 } from '../../reports/api';
@@ -55,6 +56,7 @@ import { ReportAmount, CheckList, SectionTable, TemplateBadge, ReportEmpty } fro
 import { JournalEvidenceModal } from './JournalEvidenceModal';
 import { StatementDrillDownDrawer } from './StatementDrillDownDrawer';
 import { formatDate as formatLedgerDate } from '../ledger/ledgerUi';
+import { formatTrialBalanceVerification } from '../ledger/trialBalanceProof';
 
 const CorporateTaxItaPanel = lazy(() => import('./CorporateTaxItaPanel'));
 const VatMushakRegistersPanel = lazy(() => import('./VatMushakRegistersPanel'));
@@ -130,6 +132,7 @@ const TABS: Array<{ key: TabKey; en: string; bn: string; icon: typeof FileText; 
 const AS_OF_TABS = new Set<TabKey>(['BALANCE_SHEET', 'AR_AGEING', 'AP_AGEING', 'STOCK_VALUATION']);
 const COMPARATIVE_TABS = new Set<TabKey>([...AS_OF_TABS, 'PROFIT_AND_LOSS', 'CASH_FLOW', 'CHANGES_IN_EQUITY']);
 const WORKBENCH_TABS = new Set<TabKey>(['SECTION_177_RETURN', 'QUARTERLY_TAX_RETURN', 'CFO_ANALYTICS']);
+const COMPANY_ONLY_TABS = new Set<TabKey>(['VAT_RETURN_DRAFT', 'CORPORATE_TAX']);
 const TAB_KEYS = new Set<TabKey>(TABS.map((entry) => entry.key));
 
 function tabFromQuery(value: string | null): TabKey | null {
@@ -167,7 +170,7 @@ type ReportRequest =
 
 export default function ReportsPage() {
   const auth = useAuth();
-  const { locale, money } = usePreferences();
+  const { locale, numeralScript, money } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const companyId = auth.activeCompany?.id ?? '';
 
@@ -265,6 +268,13 @@ export default function ReportsPage() {
   }
 
   useEffect(() => {
+    setCatalog(null);
+    setAccounts([]);
+    setReportRequest(null);
+    setPrintReport(null);
+    setEvidenceJournalId(null);
+    setDrillDownTarget(null);
+    setFeedback(null);
     if (!companyId) return;
     if (auth.demoMode) {
       setLoadingCatalog(false);
@@ -300,9 +310,11 @@ export default function ReportsPage() {
     };
   }, [auth.demoMode, companyId]);
 
+  const branchScopeUnsupported = COMPANY_ONLY_TABS.has(tab);
+
   const reportQuery = useMemo((): ReportQuery => {
     const query: ReportQuery = {};
-    if (branchId) query.branchId = branchId;
+    if (branchId && !branchScopeUnsupported) query.branchId = branchId;
     if (AS_OF_TABS.has(tab)) {
       if (periodId) query.periodId = periodId;
       if (asOf) query.asOf = asOf;
@@ -326,7 +338,7 @@ export default function ReportsPage() {
       query.offset = (page - 1) * 100;
     }
     return query;
-  }, [asOf, branchId, comparativePeriodId, from, page, periodId, preset, tab, to]);
+  }, [asOf, branchId, branchScopeUnsupported, comparativePeriodId, from, page, periodId, preset, tab, to]);
 
   const canLoadReport =
     Boolean(companyId && catalog?.company.id === companyId && !auth.demoMode) &&
@@ -683,13 +695,27 @@ export default function ReportsPage() {
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
             <label className="block text-[12px] font-semibold text-ql-ink-muted">
               {L('Branch scope', 'শাখার পরিসর')}
-              <select value={branchId} onChange={(event) => { setBranchId(event.target.value); setPage(1); }} className="ql-select mt-1 min-h-11 w-full text-[13px]">
+              <select
+                value={branchScopeUnsupported ? '' : branchId}
+                disabled={branchScopeUnsupported}
+                aria-describedby={branchScopeUnsupported ? 'report-branch-scope-note' : undefined}
+                onChange={(event) => { setBranchId(event.target.value); setPage(1); }}
+                className="ql-select mt-1 min-h-11 w-full text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
+              >
                 <option value="">{L('All branches', 'সব শাখা')}</option>
                 <option value="UNASSIGNED">{L('Unassigned journals/documents', 'অনির্ধারিত জার্নাল/ডকুমেন্ট')}</option>
                 {catalog.branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>{branch.code} — {branch.nameEn}</option>
                 ))}
               </select>
+              {branchScopeUnsupported ? (
+                <span id="report-branch-scope-note" className="mt-1 block text-[12px] font-normal text-ql-ink-muted">
+                  {L(
+                    'Company-wide consolidated return — branch filtering disabled.',
+                    'কোম্পানি-ব্যাপী একীভূত রিটার্ন — শাখা ফিল্টারিং নিষ্ক্রিয়।',
+                  )}
+                </span>
+              ) : null}
             </label>
             {tab !== 'QUARTERLY_TAX_RETURN' ? (
               <label className="block text-[12px] font-semibold text-ql-ink-muted">
@@ -886,7 +912,7 @@ export default function ReportsPage() {
           ) : null}
 
           <div className="mt-4">
-            <CheckList checks={report.checks} locale={locale} />
+            <CheckList checks={report.checks} locale={locale} money={money} />
           </div>
 
           <div className="mt-5">
@@ -946,7 +972,11 @@ export default function ReportsPage() {
             report={printReport}
             reportKey={reportKey(tab)}
             locale={locale}
+            numeral={numeralScript}
             money={money}
+            canExportFull={canExport && tab !== 'CORPORATE_TAX'}
+            onExportCsv={() => void exportCsv()}
+            onExportXlsx={() => void exportXlsx()}
             onClose={() => setPrintReport(null)}
             onPrint={auditPrint}
           />
@@ -1107,8 +1137,42 @@ function ReportBody({
 
   if (tab === 'TRIAL_BALANCE') {
     const trial = report as TrialBalanceReport;
+    const diffPoisha =
+      trial.trialBalance.totals.differencePoisha ??
+      String(
+        BigInt(trial.trialBalance.totals.closingDebitPoisha || '0') -
+          BigInt(trial.trialBalance.totals.closingCreditPoisha || '0'),
+      );
+    const verification = formatTrialBalanceVerification({
+      generatedAt: trial.generatedAt,
+      differencePoisha: diffPoisha,
+      balanced: trial.trialBalance.balanced,
+      locale,
+      money,
+    });
     return (
       <div className="space-y-3">
+        {verification ? (
+          <div className="rounded-ql border border-ql-border bg-ql-surface-muted/60 p-3.5 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`ql-badge ${verification.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                {verification.balanced
+                  ? L('Debits equal credits', 'ডেবিট ও ক্রেডিট সমান')
+                  : L('Out of balance', 'অসামঞ্জস্য')}
+              </span>
+              <span className="ql-badge ql-badge-neutral">
+                {localized(locale, trial.scope.labelEn, trial.scope.labelBn)}
+              </span>
+            </div>
+            <p className="ql-num text-[13px] font-medium text-ql-ink">{verification.sentence}</p>
+            <p className="text-[12px] text-ql-ink-muted">
+              {L(
+                'Scoped to this trial balance period and branch filter. Close readiness is verified separately in Close & controls.',
+                'এই রেওয়ামিলের হিসাবকাল ও শাখা ফিল্টারের মধ্যে সীমাবদ্ধ। সমাপনী প্রস্তুতি আলাদাভাবে সমাপনী ও নিয়ন্ত্রণ অংশে যাচাই করা হয়।',
+              )}
+            </p>
+          </div>
+        ) : null}
         <div className="hidden md:block overflow-x-auto">
           <table className="ql-table w-full min-w-[1000px] text-[12px]">
             <caption className="sr-only">{L('Trial balance by account', 'হিসাব অনুযায়ী রেওয়ামিল')}</caption>
@@ -1594,7 +1658,9 @@ function QuarterlyTaxReturnWorkbench({
       const query: ReportQuery = { from, to, ...(branchId ? { branchId } : {}) };
       const [whRes, vatRes, liabRes, partyRes] = await Promise.allSettled([
         reportsApi.run<WithholdingRegister>(companyId, 'WITHHOLDING_REGISTER', query),
-        reportsApi.run<VatReturnDraft>(companyId, 'VAT_RETURN_DRAFT', query),
+        !branchId
+          ? reportsApi.run<VatReturnDraft>(companyId, 'VAT_RETURN_DRAFT', { from, to })
+          : Promise.resolve(null),
         treasuryApi.liabilities(companyId, { limit: 500 }),
         masterApi.parties(companyId, { type: 'SUPPLIER', pageSize: 200 }),
       ]);
@@ -1604,7 +1670,7 @@ function QuarterlyTaxReturnWorkbench({
         setWithholding(null);
         setError(apiErrorMessage(whRes.reason));
       }
-      setVatDraft(vatRes.status === 'fulfilled' ? vatRes.value.report : null);
+      setVatDraft(vatRes.status === 'fulfilled' && vatRes.value ? vatRes.value.report : null);
       setLiabilities(liabRes.status === 'fulfilled' ? liabRes.value.entries : []);
       setSuppliers(partyRes.status === 'fulfilled' ? partyRes.value.parties : []);
     } catch (caught) {
@@ -2220,7 +2286,7 @@ function CfoAnalyticsOverview({
   const [bs, setBs] = useState<BalanceSheetReport | null>(null);
   const [arAgeing, setArAgeing] = useState<AgeingReport | null>(null);
   const [apAgeing, setApAgeing] = useState<AgeingReport | null>(null);
-  const [vatDraft, setVatDraft] = useState<VatReturnDraft | null>(null);
+  const [vatPurchaseRegister, setVatPurchaseRegister] = useState<VatRegisterReport | null>(null);
 
   const loadAnalytics = useCallback(async () => {
     if (!companyId || (!periodId && !from && !asOf)) return;
@@ -2242,14 +2308,14 @@ function CfoAnalyticsOverview({
         reportsApi.run<BalanceSheetReport>(companyId, 'BALANCE_SHEET', pointQuery),
         reportsApi.run<AgeingReport>(companyId, 'AR_AGEING', pointQuery),
         reportsApi.run<AgeingReport>(companyId, 'AP_AGEING', pointQuery),
-        reportsApi.run<VatReturnDraft>(companyId, 'VAT_RETURN_DRAFT', flowQuery),
+        reportsApi.run<VatRegisterReport>(companyId, 'VAT_PURCHASE_REGISTER', { ...flowQuery, page: 1, pageSize: 1 }),
       ]);
       if (pnlRes.status === 'fulfilled') setPnl(pnlRes.value.report);
       else setError(apiErrorMessage(pnlRes.reason));
       if (bsRes.status === 'fulfilled') setBs(bsRes.value.report);
       if (arRes.status === 'fulfilled') setArAgeing(arRes.value.report);
       if (apRes.status === 'fulfilled') setApAgeing(apRes.value.report);
-      if (vatRes.status === 'fulfilled') setVatDraft(vatRes.value.report);
+      if (vatRes.status === 'fulfilled') setVatPurchaseRegister(vatRes.value.report);
     } catch (caught) {
       setError(apiErrorMessage(caught));
     } finally {
@@ -2365,17 +2431,8 @@ function CfoAnalyticsOverview({
     const eqMultiplier = equityN > 0 ? assetsN / equityN : null;
     const dupontRoe = npm !== null && assetTurnover !== null && eqMultiplier !== null ? npm * assetTurnover * eqMultiplier : null;
 
-    const claimedInputVatP = BigInt(vatDraft?.totals.inputVatClaimablePoisha ?? '0');
-    let blockedInputVatP = 0n;
-    if (vatDraft) {
-      for (const part of vatDraft.parts) {
-        for (const r of part.rows) {
-          if (/disallow|blocked|inadmissible|non.?rebatable|unclaimable/i.test(r.labelEn)) {
-            blockedInputVatP += BigInt(r.amountPoisha || '0');
-          }
-        }
-      }
-    }
+    const claimedInputVatP = BigInt(vatPurchaseRegister?.totals.claimablePoisha ?? '0');
+    const blockedInputVatP = BigInt(vatPurchaseRegister?.totals.disallowedPoisha ?? '0');
     const totalInputVatP = claimedInputVatP + blockedInputVatP;
 
     return {
@@ -2419,7 +2476,7 @@ function CfoAnalyticsOverview({
       blockedInputVatP,
       totalInputVatP,
     };
-  }, [pnl, bs, arAgeing, apAgeing, vatDraft, periodStart, periodEnd]);
+  }, [pnl, bs, arAgeing, apAgeing, vatPurchaseRegister, periodStart, periodEnd]);
 
   const commonSizePnl = useMemo(
     () => [
@@ -2656,10 +2713,10 @@ function CfoAnalyticsOverview({
           <div className="bg-ql-surface-muted/35 p-3.5">
             <dt className="text-[12px] font-medium text-ql-ink-muted">{L('Input VAT Rebate Capture Rate', 'ইনপুট ভ্যাট রিবেট অর্জন হার')}</dt>
             <dd className="ql-num mt-1.5 text-[18px] font-semibold text-ql-success">
-              {vatDraft ? pctFormat(Number(analytics.claimedInputVatP), Number(analytics.totalInputVatP)) : '—'}
+              {vatPurchaseRegister ? pctFormat(Number(analytics.claimedInputVatP), Number(analytics.totalInputVatP)) : '—'}
             </dd>
             <p className="mt-1 text-[12px] text-ql-ink-muted">
-              {L('Claimable', 'দাবিযোগ্য')}: <span className="ql-num">{vatDraft ? money(analytics.claimedInputVatP) : '—'}</span> · {L('Blocked', 'বাতিল')}: <span className="ql-num">{vatDraft ? money(analytics.blockedInputVatP) : '—'}</span>
+              {L('Claimable', 'দাবিযোগ্য')}: <span className="ql-num">{vatPurchaseRegister ? money(analytics.claimedInputVatP) : '—'}</span> · {L('Blocked', 'বাতিল')}: <span className="ql-num">{vatPurchaseRegister ? money(analytics.blockedInputVatP) : '—'}</span>
             </p>
           </div>
         </dl>

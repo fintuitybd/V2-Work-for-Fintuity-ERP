@@ -1,4 +1,13 @@
-import { useId, useState, type FormEvent } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { CalendarDays, CheckCircle2, Loader2, Plus, Search } from 'lucide-react';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { localized } from '../../core/i18n';
@@ -6,6 +15,7 @@ import { formatCount } from '../../core/money';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice, setupEnumLabel } from './setupUi';
 import { setupApi, type FiscalYear } from '../../setup/api';
+import type { SetupStepHandle } from './setupExit';
 
 function iso(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -18,21 +28,22 @@ function defaultRange(): { startDate: string; endDate: string } {
   return { startDate: iso(start), endDate: iso(end) };
 }
 
-export default function FiscalYearStep({
-  companyId,
-  fiscalYears,
-  canManage,
-  onChanged,
-}: {
-  companyId: string;
-  fiscalYears: FiscalYear[];
-  canManage: boolean;
-  onChanged: () => Promise<void>;
-}) {
+const FiscalYearStep = forwardRef<
+  SetupStepHandle,
+  {
+    companyId: string;
+    fiscalYears: FiscalYear[];
+    canManage: boolean;
+    onChanged: () => Promise<void>;
+    onDirtyChange?: (dirty: boolean) => void;
+  }
+>(function FiscalYearStep({ companyId, fiscalYears, canManage, onChanged, onDirtyChange }, ref) {
   const { locale, numeralScript } = usePreferences();
   const lookupDateId = useId();
-  const L = (en: string, bn: string): string => localized(locale, en, bn);
-  const [range, setRange] = useState(defaultRange);
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+  const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
+  const [initialRange, setInitialRange] = useState(defaultRange);
+  const [range, setRange] = useState(() => initialRange);
   const [label, setLabel] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +54,57 @@ export default function FiscalYearStep({
   const [checking, setChecking] = useState(false);
 
   const nonJuly = range.startDate.slice(5, 7) !== '07';
+  const isDirty =
+    canManage &&
+    (label.trim().length > 0 || range.startDate !== initialRange.startDate || range.endDate !== initialRange.endDate);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  const persist = useCallback(async (): Promise<boolean> => {
+    if (!canManage || !isDirty) return true;
+    setSaving(true);
+    setError(null);
+    setDetails(undefined);
+    setNotice(null);
+    try {
+      const result = await setupApi.createFiscalYear(companyId, {
+        startDate: range.startDate,
+        endDate: range.endDate,
+        ...(label.trim() ? { label: label.trim() } : {}),
+      });
+      const countText = formatCount(result.fiscalYear.periods.length, numeralScript);
+      setNotice(
+        L(
+          `${result.fiscalYear.label} created with ${countText} monthly OPEN periods.`,
+          `${result.fiscalYear.label} ${countText}টি খোলা মাসিক সময়কালসহ তৈরি হয়েছে।`,
+        ),
+      );
+      setLabel('');
+      setInitialRange(range);
+      await onChanged();
+      return true;
+    } catch (caught) {
+      setError(apiErrorMessage(caught, locale));
+      setDetails((caught as { details?: unknown }).details);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [L, canManage, companyId, isDirty, label, locale, numeralScript, onChanged, range]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      isDirty: () => isDirty,
+      save: persist,
+    }),
+    [isDirty, persist],
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -65,10 +127,14 @@ export default function FiscalYearStep({
         ),
       );
       setLabel('');
+      setInitialRange(range);
       await onChanged();
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
     } finally {
       setSaving(false);
     }
@@ -107,7 +173,15 @@ export default function FiscalYearStep({
         </p>
       </div>
 
-      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
+      {error ? (
+        <div
+          ref={errorBannerRef}
+          tabIndex={-1}
+          className="rounded-ql outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ErrorBanner message={error} details={details} locale={locale} />
+        </div>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {canManage ? (
@@ -229,4 +303,6 @@ export default function FiscalYearStep({
       </section>
     </div>
   );
-}
+});
+
+export default FiscalYearStep;

@@ -1,4 +1,13 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { CheckCircle2, Landmark, Loader2, Plus, Star } from 'lucide-react';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
@@ -9,6 +18,7 @@ import { localized, type Locale } from '../../core/i18n';
 import { bdtToPoisha, formatPoisha } from '../../core/money';
 import { setupApi, type BankAccount, type SetupAccount } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, Notice } from './setupUi';
+import type { SetupStepHandle } from './setupExit';
 
 function bankKindLabel(kind: string, locale: Locale): string {
   if (kind === 'BANK') return localized(locale, 'Bank', 'ব্যাংক');
@@ -30,20 +40,19 @@ function formatOpeningAmount(
   }
 }
 
-export default function BankAccountsStep({
-  companyId,
-  accounts,
-  bankAccounts,
-  canManage,
-  onChanged,
-}: {
-  companyId: string;
-  accounts: SetupAccount[];
-  bankAccounts: BankAccount[];
-  canManage: boolean;
-  onChanged: () => Promise<void>;
-}) {
+const BankAccountsStep = forwardRef<
+  SetupStepHandle,
+  {
+    companyId: string;
+    accounts: SetupAccount[];
+    bankAccounts: BankAccount[];
+    canManage: boolean;
+    onChanged: () => Promise<void>;
+    onDirtyChange?: (dirty: boolean) => void;
+  }
+>(function BankAccountsStep({ companyId, accounts, bankAccounts, canManage, onChanged, onDirtyChange }, ref) {
   const { locale, numeralScript, grouping } = usePreferences();
+  const errorBannerRef = useRef<HTMLDivElement>(null);
   const glOptions = useMemo(
     () =>
       accounts.filter(
@@ -72,12 +81,41 @@ export default function BankAccountsStep({
   const [details, setDetails] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const isDirty = useMemo(
+    () =>
+      canManage &&
+      Boolean(
+        form.name.trim() ||
+          form.provider.trim() ||
+          form.maskedNumber.trim() ||
+          form.branch.trim() ||
+          form.glAccountId.trim(),
+      ),
+    [canManage, form.branch, form.glAccountId, form.maskedNumber, form.name, form.provider],
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
   const set = (key: keyof typeof form, value: string | boolean): void =>
     setForm((current) => ({ ...current, [key]: value }));
 
-  const create = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    if (!canManage) return;
+  const persistCreate = useCallback(async (): Promise<boolean> => {
+    if (!canManage || !isDirty) return true;
+    if (!form.name.trim() || !form.glAccountId.trim()) {
+      setError(
+        localized(
+          locale,
+          'Enter both an account name and linked GL account before saving this bank or MFS entry.',
+          'এই ব্যাংক বা এমএফএস হিসাব সংরক্ষণের আগে হিসাবের নাম ও সংযুক্ত জিএল হিসাব দিন।',
+        ),
+      );
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
+      return false;
+    }
     setSaving(true);
     setError(null);
     setDetails(undefined);
@@ -111,12 +149,32 @@ export default function BankAccountsStep({
         isPrincipal: false,
       });
       await onChanged();
+      return true;
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
+      return false;
     } finally {
       setSaving(false);
     }
+  }, [canManage, companyId, form, isDirty, locale, onChanged]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      isDirty: () => isDirty,
+      save: persistCreate,
+    }),
+    [isDirty, persistCreate],
+  );
+
+  const create = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (!canManage) return;
+    await persistCreate();
   };
 
   const requestPrincipal = (account: BankAccount): void => {
@@ -192,7 +250,15 @@ export default function BankAccountsStep({
         </p>
       </div>
 
-      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
+      {error ? (
+        <div
+          ref={errorBannerRef}
+          tabIndex={-1}
+          className="rounded-ql outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ErrorBanner message={error} details={details} locale={locale} />
+        </div>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <Notice
@@ -506,4 +572,6 @@ export default function BankAccountsStep({
       />
     </div>
   );
-}
+});
+
+export default BankAccountsStep;

@@ -47,6 +47,8 @@ export default function InventoryPage() {
   const companyId = company?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const canDispatch = auth.hasCompanyPermission('DISPATCH_OR_RECEIVE_STOCK');
+  const canPostGl = auth.hasCompanyPermission('POST_TO_GL');
+  const canReverse = auth.hasCompanyPermission('REVERSE_POSTED_JOURNAL');
   const canOverride = auth.hasCompanyPermission('OVERRIDE_NEGATIVE_STOCK');
   const canViewProof = auth.hasCompanyPermission('VIEW_REPORTS');
 
@@ -68,11 +70,11 @@ export default function InventoryPage() {
         setupApi.accounts(companyId),
         masterApi.items(companyId, { includeInactive: true, pageSize: 100 }),
         masterApi.warehouses(companyId, { includeInactive: true }),
-        inventoryApi.balances(companyId, { page: 1, pageSize: 500 }).catch(() => ({
+        inventoryApi.balances(companyId, { page: 1, pageSize: 200 }).catch(() => ({
           balances: [] as StockBalance[],
           total: 0,
           page: 1,
-          pageSize: 500,
+          pageSize: 200,
         })),
         inventoryApi.reorderAlerts(companyId).catch(() => ({ alerts: [] as ReorderAlert[] })),
       ]);
@@ -289,6 +291,8 @@ export default function InventoryPage() {
           companyId={companyId}
           refs={refs}
           canDispatch={canDispatch}
+          canPostGl={canPostGl}
+          canReverse={canReverse}
           refreshKey={refreshKey}
           onChanged={onChanged}
         />

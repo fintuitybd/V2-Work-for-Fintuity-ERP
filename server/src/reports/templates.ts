@@ -69,6 +69,39 @@ const JOURNAL_LISTING: ReportTemplateDto = {
   filingClaim: false,
 };
 
+const AUDIT_PACK: ReportTemplateDto = {
+  key: 'AUDIT_PACK',
+  version: 'bd-audit-pack-v2',
+  reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+  source:
+    'Consistent read-only snapshot of posted journals, subledgers, and internal statutory drafts; unaudited working paper.',
+  labelEn: '9-Tab Audit Pack — unaudited draft, pending review',
+  labelBn: '৯-ট্যাব অডিট প্যাক — নিরীক্ষাবিহীন খসড়া, পর্যালোচনাধীন',
+  filingClaim: false,
+};
+
+const SECTION_177: ReportTemplateDto = {
+  key: 'SECTION_177_RETURN',
+  version: 'bd-section-177-internal-v2',
+  reviewStatus: 'PENDING_TAX_COUNSEL',
+  source:
+    'Internal Section 177 withholding tax return mapping derived from posted vendor withholding liabilities, payroll runs, and treasury challans.',
+  labelEn: 'Section 177 withholding return — internal draft, pending tax review',
+  labelBn: 'ধারা ১৭৭ উৎসে কর রিটার্ন — অভ্যন্তরীণ খসড়া, কর পর্যালোচনাধীন',
+  filingClaim: false,
+};
+
+const CORPORATE_TAX: ReportTemplateDto = {
+  key: 'CORPORATE_TAX',
+  version: 'bd-ita-2023-corporate-tax-v2',
+  reviewStatus: 'PENDING_TAX_COUNSEL',
+  source:
+    'Internal ITA 2023 corporate tax and IAS 12 deferred tax computation; asset-schedule schedules depend on verified dated asset history.',
+  labelEn: 'ITA 2023 corporate tax schedule — internal draft, pending tax review',
+  labelBn: 'আয়কর আইন ২০২৩ কর্পোরেট কর তফসিল — অভ্যন্তরীণ খসড়া, কর পর্যালোচনাধীন',
+  filingClaim: false,
+};
+
 const TRIAL_BALANCE: ReportTemplateDto = {
   ...MANAGEMENT,
   key: 'TRIAL_BALANCE',
@@ -132,6 +165,9 @@ export const REPORT_TEMPLATES = {
   vatReturn: VAT_RETURN,
   withholding: WITHHOLDING,
   journalListing: JOURNAL_LISTING,
+  auditPack: AUDIT_PACK,
+  section177: SECTION_177,
+  corporateTax: CORPORATE_TAX,
 } as const;
 
 export const ALL_TEMPLATES: ReportTemplateDto[] = Object.values(REPORT_TEMPLATES);

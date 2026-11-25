@@ -60,7 +60,7 @@ const views = [
   {
     name: 'marketing landing',
     render: () => renderBrowserEntry('/', createElement(MarketingApp)),
-    copy: ['Close the month without rebuilding it.', 'Statutory Matrix'],
+    copy: ['Close the month without rebuilding it.', 'VAT and tax forms'],
   },
   {
     name: 'authenticated shell',

@@ -287,6 +287,7 @@ export interface BankReconciliationProof {
   statement: {
     statementCount: number;
     lineCount: number;
+    usableLineCount: number;
     matchedCount: number;
     partialCount: number;
     unmatchedCount: number;
@@ -298,6 +299,8 @@ export interface BankReconciliationProof {
     movementBdt: string;
     closingBalancePoisha: string | null;
     closingBalanceBdt: string | null;
+    closingBalanceSource: 'STATEMENT_LINES' | 'EXPLICIT_CONFIRMATION' | 'NONE';
+    evidenceReference: string | null;
     firstDate: string | null;
     lastDate: string | null;
   };
@@ -310,8 +313,12 @@ export interface BankReconciliationProof {
     closingBalanceBdt: string;
   };
   differenceBasis: 'STATEMENT_CLOSING_BALANCE' | 'PERIOD_MOVEMENT';
+  timingDifferencePoisha: string;
+  timingDifferenceBdt: string;
   differencePoisha: string;
   differenceBdt: string;
+  assuranceLevel: 'CLOSING_BALANCE_PROVED' | 'MOVEMENT_ONLY_QUALIFIED' | 'UNPROVED';
+  satisfiesCloseBalanceGate: boolean;
   blockers: BankReconciliationBlocker[];
   warnings: string[];
 }
@@ -327,6 +334,10 @@ export interface BankReconciliation {
   periodLabel: string;
   periodStatus: string;
   status: BankReconciliationStatus;
+  assuranceLevel: 'CLOSING_BALANCE_PROVED' | 'MOVEMENT_ONLY_QUALIFIED' | 'UNPROVED';
+  closingBalanceSource: 'STATEMENT_LINES' | 'EXPLICIT_CONFIRMATION' | 'NONE';
+  statementEvidenceReference: string | null;
+  satisfiesCloseBalanceGate: boolean;
   differencePoisha: string;
   differenceBdt: string;
   preparedBy: string | null;
@@ -588,10 +599,34 @@ export const bankingApi = {
     apiRequest<{ reconciliations: BankReconciliation[] }>(
       `/companies/${companyId}/bank-accounts/${bankAccountId}/reconciliations`,
     ),
-  prepareReconciliation: (companyId: string, bankAccountId: string, periodId: string) =>
+  prepareReconciliation: (
+    companyId: string,
+    bankAccountId: string,
+    periodId: string,
+    options?: {
+      statementClosingBalance?: string | null;
+      statementEvidenceReference?: string | null;
+      clearConfirmedClosingBalance?: boolean;
+    },
+  ) =>
     apiRequest<{ reconciliation: BankReconciliation }>(
       `/companies/${companyId}/bank-reconciliations/prepare`,
-      { method: 'POST', body: { bankAccountId, periodId } },
+      {
+        method: 'POST',
+        body: {
+          bankAccountId,
+          periodId,
+          ...(options?.statementClosingBalance !== undefined
+            ? { statementClosingBalance: options.statementClosingBalance }
+            : {}),
+          ...(options?.statementEvidenceReference !== undefined
+            ? { statementEvidenceReference: options.statementEvidenceReference }
+            : {}),
+          ...(options?.clearConfirmedClosingBalance !== undefined
+            ? { clearConfirmedClosingBalance: options.clearConfirmedClosingBalance }
+            : {}),
+        },
+      },
     ),
   reviewReconciliation: (
     companyId: string,
@@ -610,6 +645,7 @@ export const bankingApi = {
     companyId: string,
     query: {
       provider?: string;
+      settlementStatus?: MfsSettlementStatus;
       from?: string;
       to?: string;
       limit?: number;
@@ -619,6 +655,36 @@ export const bankingApi = {
     apiRequest<{ events: MfsWebhookEvent[]; total: number }>(
       `/companies/${companyId}/mfs/webhooks${queryString(query)}`,
     ),
+  requestMfsWebhookAllocation: (
+    companyId: string,
+    eventId: string,
+    input: {
+      partyId: string;
+      invoiceId?: string | null;
+      allocations?: Array<{ documentId: string; amount: string }>;
+      allocationDate?: string | null;
+      reason: string;
+      evidenceReference: string;
+    },
+  ) =>
+    apiRequest<{ event: MfsWebhookEvent; resolutionId: string }>(
+      `/companies/${companyId}/banking/mfs/webhooks/${eventId}/allocations/request`,
+      { method: 'POST', body: input },
+    ),
+  decideMfsWebhookAllocation: (
+    companyId: string,
+    eventId: string,
+    input: { decision: 'APPROVE' | 'REJECT'; note: string },
+  ) =>
+    apiRequest<{
+      event: MfsWebhookEvent;
+      resolutionId: string;
+      receiptId: string | null;
+      clearingJournalId: string | null;
+    }>(`/companies/${companyId}/banking/mfs/webhooks/${eventId}/allocations/decide`, {
+      method: 'POST',
+      body: input,
+    }),
   reconcilePgwBatch: (
     companyId: string,
     input: {
@@ -831,6 +897,19 @@ export interface PettyCashVoucher {
   createdAt: string;
 }
 
+export type MfsSettlementStatus =
+  | 'ALLOCATED'
+  | 'SUSPENSE_OPEN'
+  | 'ALLOCATION_PENDING_REVIEW'
+  | 'ALLOCATED_FROM_SUSPENSE'
+  | 'LEGACY_UNLINKED';
+
+export interface MfsPendingAllocation {
+  documentId: string;
+  amountPoisha: string;
+  amountBdt: string;
+}
+
 export interface MfsWebhookEvent {
   id: string;
   companyId: string;
@@ -848,6 +927,26 @@ export interface MfsWebhookEvent {
   netSettledBdt: string;
   signatureVerified: boolean;
   journalId: string | null;
+  settlementStatus: MfsSettlementStatus;
+  suspenseAccountId: string | null;
+  suspenseJournalLineId: string | null;
+  bankAccountId: string | null;
+  salesReceiptId: string | null;
+  clearingJournalId: string | null;
+  suspenseResolutionId: string | null;
+  pendingPartyId: string | null;
+  pendingPartyName?: string | null;
+  pendingInvoiceId: string | null;
+  pendingInvoiceNumber?: string | null;
+  pendingAllocations: MfsPendingAllocation[];
+  pendingAllocationDate: string | null;
+  allocationRequestedBy: string | null;
+  allocationRequestedAt: string | null;
+  allocationReason: string | null;
+  allocationEvidenceReference: string | null;
+  allocationReviewedBy: string | null;
+  allocationReviewedAt: string | null;
+  allocationReviewNote: string | null;
   rawPayload: string;
   processedAt: string;
 }

@@ -20,18 +20,35 @@ describe('authorization matrix', () => {
       expect(permissionsForRole(role).length).toBeGreaterThan(0);
     }
     expect(hasPermission('OWNER', 'MANAGE_USERS_AND_ORG')).toBe(true);
+    expect(hasPermission('OWNER', 'VIEW_PAYROLL_PII')).toBe(true);
+    expect(hasPermission('OWNER', 'MANAGE_PAYROLL')).toBe(true);
+    expect(hasPermission('OWNER', 'EXPORT_PAYROLL_BANK_FILES')).toBe(true);
     expect(hasPermission('ADMIN', 'MANAGE_USERS_AND_ORG')).toBe(true);
     expect(hasPermission('CONTROLLER', 'MANAGE_USERS_AND_ORG')).toBe(false);
     expect(hasPermission('CONTROLLER', 'APPROVE_HIGH_VALUE')).toBe(true);
+    expect(hasPermission('CONTROLLER', 'VIEW_PAYROLL_PII')).toBe(true);
     expect(hasPermission('ACCOUNTANT', 'POST_TO_GL')).toBe(true);
     expect(hasPermission('ACCOUNTANT', 'APPROVE_HIGH_VALUE')).toBe(false);
     expect(hasPermission('ACCOUNTANT', 'REVERSE_POSTED_JOURNAL')).toBe(false);
+    expect(hasPermission('ACCOUNTANT', 'VIEW_PAYROLL_PII')).toBe(false);
+    expect(hasPermission('ACCOUNTANT', 'MANAGE_PAYROLL')).toBe(false);
+    expect(hasPermission('ACCOUNTANT', 'EXPORT_PAYROLL_BANK_FILES')).toBe(false);
+    expect(hasPermission('PAYROLL_OPERATOR', 'VIEW_PAYROLL_PII')).toBe(true);
+    expect(hasPermission('PAYROLL_OPERATOR', 'MANAGE_PAYROLL')).toBe(true);
+    expect(hasPermission('PAYROLL_OPERATOR', 'EXPORT_PAYROLL_BANK_FILES')).toBe(true);
+    expect(hasPermission('PAYROLL_OPERATOR', 'POST_TO_GL')).toBe(false);
+    expect(hasPermission('PAYROLL_OPERATOR', 'VIEW_REPORTS')).toBe(false);
+    expect(hasPermission('PAYROLL_OPERATOR', 'APPROVE_HIGH_VALUE')).toBe(false);
     expect(hasPermission('OPERATOR', 'CREATE_COMMERCIAL_DRAFT')).toBe(true);
     expect(hasPermission('OPERATOR', 'POST_TO_GL')).toBe(false);
     expect(hasPermission('OPERATOR', 'VIEW_REPORTS')).toBe(false);
     expect(hasPermission('OPERATOR', 'VIEW_LIMITED_REPORTS')).toBe(true);
+    expect(hasPermission('OPERATOR', 'VIEW_PAYROLL_PII')).toBe(false);
     expect(hasPermission('AUDITOR', 'VIEW_REPORTS')).toBe(true);
     expect(hasPermission('AUDITOR', 'EXPORT_DATA')).toBe(true);
+    expect(hasPermission('AUDITOR', 'VIEW_PAYROLL_PII')).toBe(false);
+    expect(hasPermission('AUDITOR', 'MANAGE_PAYROLL')).toBe(false);
+    expect(hasPermission('AUDITOR', 'EXPORT_PAYROLL_BANK_FILES')).toBe(false);
     for (const permission of [
       'POST_TO_GL',
       'CREATE_COMMERCIAL_DRAFT',

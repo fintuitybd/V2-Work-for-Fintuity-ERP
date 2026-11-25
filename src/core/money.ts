@@ -38,7 +38,7 @@ export function bdtToPoisha(bdt: number | string | bigint): bigint {
     negative = true;
     s = s.slice(1, -1);
   }
-  s = s.replace(/[৳,\s]/g, '').replace(/^(Tk|BDT|tk|bdt)/, '');
+  s = s.replace(/[−–]/g, '-').replace(/[৳,\s]/g, '').replace(/^(Tk|BDT|tk|bdt)/, '');
   if (s.startsWith('-')) {
     negative = true;
     s = s.slice(1);

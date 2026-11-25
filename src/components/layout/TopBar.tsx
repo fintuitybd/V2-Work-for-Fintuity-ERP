@@ -297,18 +297,18 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
         </button>
 
         {/* Organization switcher */}
-        <div className="relative shrink-0" data-topmenu>
+        <div className="relative min-w-0 shrink" data-topmenu>
           <button
             type="button"
             onClick={() => toggleMenu('org')}
             aria-haspopup="dialog"
             aria-expanded={menu === 'org'}
-            className="group flex min-h-[44px] items-center gap-2.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1.5 transition hover:border-ql-border-strong hover:bg-ql-surface-muted/60 lg:min-h-0"
+            className="group flex min-h-[44px] max-w-full items-center gap-2.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1.5 transition hover:border-ql-border-strong hover:bg-ql-surface-muted/60 lg:min-h-0"
           >
             <span className="relative grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-ql-control bg-ql-brand text-xs font-bold tracking-wide text-ql-brand-ink">
               {tenantInitials}
             </span>
-            <span className="hidden min-w-0 max-w-[210px] text-left sm:block">
+            <span className="hidden min-w-0 max-w-[210px] text-left lg:block">
               <span className="flex items-center gap-1.5">
                 <span className="truncate text-[13px] font-bold leading-tight tracking-[-0.015em] text-ql-ink">
                   {auth.demoMode ? L(companyName, companyNameBn) : companyName}
@@ -325,7 +325,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
                 <span className="truncate tabular-nums">BIN {companyBin}</span>
               </span>
             </span>
-            <ChevronsUpDown size={14} className="hidden shrink-0 text-ql-ink-muted transition group-hover:text-ql-ink sm:block" />
+            <ChevronsUpDown size={14} className="hidden shrink-0 text-ql-ink-muted transition group-hover:text-ql-ink lg:block" />
           </button>
 
           <Popover open={menu === 'org'} align="left" width="w-[min(92vw,380px)]" label={L('Organization', 'প্রতিষ্ঠান')}>
@@ -708,7 +708,7 @@ export function TopBar({ rail, onToggleRail, onOpenMenu, onOpenPalette, onOpenMa
                   {L(ROLE_LABELS[authRole].label_en, ROLE_LABELS[authRole].label_bn)}
                 </span>
               </span>
-              <span className={`hidden rounded px-1.5 py-0.5 ql-num text-xs font-semibold sm:inline ${ROLE_TONE[authRole]}`}>
+              <span className={`hidden rounded px-1.5 py-0.5 ql-num text-xs font-semibold xl:inline ${ROLE_TONE[authRole]}`}>
                 {authRole}
               </span>
               <ChevronDown size={12} className="hidden shrink-0 text-ql-ink-muted sm:block" />

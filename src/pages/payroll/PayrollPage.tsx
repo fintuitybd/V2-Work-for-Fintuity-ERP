@@ -98,6 +98,46 @@ function safePercentToBps(value: string): number {
   }
 }
 
+function isoUtcDayNumber(isoDate: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const ms = Date.UTC(y, mo - 1, d);
+  const chk = new Date(ms);
+  if (chk.getUTCFullYear() !== y || chk.getUTCMonth() + 1 !== mo || chk.getUTCDate() !== d) return null;
+  return Math.floor(ms / 86_400_000);
+}
+
+function clientProrationOverlap(
+  joiningDate: string,
+  separationDate: string | null | undefined,
+  periodStart: string,
+  periodEnd: string,
+): { periodDays: number; eligibleDays: number; isEligible: boolean } | null {
+  const ps = isoUtcDayNumber(periodStart);
+  const pe = isoUtcDayNumber(periodEnd);
+  if (ps === null || pe === null || pe < ps) return null;
+  const periodDays = pe - ps + 1;
+  const effStart = joiningDate >= periodStart ? joiningDate : periodStart;
+  const effEnd = separationDate && separationDate <= periodEnd ? separationDate : periodEnd;
+  if (effStart > effEnd) return { periodDays, eligibleDays: 0, isEligible: false };
+  const es = isoUtcDayNumber(effStart);
+  const ee = isoUtcDayNumber(effEnd);
+  if (es === null || ee === null || ee < es) return { periodDays, eligibleDays: 0, isEligible: false };
+  const eligibleDays = ee - es + 1;
+  return { periodDays, eligibleDays, isEligible: eligibleDays > 0 };
+}
+
+function accountMatchesChannel(acc: BankAccount, channel: PaymentChannel): boolean {
+  if (acc.status !== 'ACTIVE') return false;
+  const provider = (acc.provider ?? '').trim().toUpperCase();
+  if (channel === 'BANK') return acc.kind === 'BANK';
+  if (channel === 'CASH') return acc.kind === 'CASH';
+  return acc.kind === 'MFS' && (!provider || provider === channel);
+}
+
 export default function PayrollPage() {
   const auth = useAuth();
   const { locale, numeralScript, grouping, publishToast } = usePreferences();
@@ -109,6 +149,12 @@ export default function PayrollPage() {
 
   const companyId = auth.activeCompany?.id;
   const canViewReports = auth.hasCompanyPermission('VIEW_REPORTS');
+  const canViewPayrollPii = auth.hasCompanyPermission('VIEW_PAYROLL_PII');
+  const canManagePayroll = auth.hasCompanyPermission('MANAGE_PAYROLL');
+  const canApprovePayroll = auth.hasCompanyPermission('APPROVE_HIGH_VALUE');
+  const canPostPayroll = auth.hasCompanyPermission('POST_TO_GL');
+  const canExportBankFiles = auth.hasCompanyPermission('EXPORT_PAYROLL_BANK_FILES');
+  const isPiiRedacted = !canViewPayrollPii;
 
   const [activeTab, setActiveTab] = useState<'RUNS' | 'EMPLOYEES'>('RUNS');
   const [loading, setLoading] = useState(true);
@@ -124,6 +170,13 @@ export default function PayrollPage() {
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
   const [disburseDialogOpen, setDisburseDialogOpen] = useState(false);
   const [selectedBankAccountId, setSelectedBankAccountId] = useState('');
+  const [disburseSettlementDate, setDisburseSettlementDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [disburseEvidenceRef, setDisburseEvidenceRef] = useState('');
+  const [channelFundingMap, setChannelFundingMap] = useState<Partial<Record<PaymentChannel, string>>>({});
+  const [channelSelectedMap, setChannelSelectedMap] = useState<Partial<Record<PaymentChannel, boolean>>>({});
+  const [channelDatesMap, setChannelDatesMap] = useState<Partial<Record<PaymentChannel, string>>>({});
+  const [channelRefsMap, setChannelRefsMap] = useState<Partial<Record<PaymentChannel, string>>>({});
+  const [historicAckNote, setHistoricAckNote] = useState('');
 
   // Composer state
   const [selectedPeriodId, setSelectedPeriodId] = useState('');
@@ -149,6 +202,7 @@ export default function PayrollPage() {
   const [empFormNid, setEmpFormNid] = useState('');
   const [empFormTin, setEmpFormTin] = useState('');
   const [empFormJoiningDate, setEmpFormJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [empFormSeparationDate, setEmpFormSeparationDate] = useState('');
   const [empFormBasic, setEmpFormBasic] = useState('50000');
   const [empFormHra, setEmpFormHra] = useState('25000');
   const [empFormMedical, setEmpFormMedical] = useState('5000');
@@ -227,8 +281,8 @@ export default function PayrollPage() {
           const otMap: Record<string, number> = {};
           const tdsMap: Record<string, string> = {};
           for (const line of detailed.run.lines) {
-            otMap[line.employeeId] = line.otHoursScaled;
-            tdsMap[line.employeeId] = line.tdsPoisha;
+            otMap[line.employeeId] = line.otHoursScaled ?? 0;
+            tdsMap[line.employeeId] = line.tdsPoisha ?? '0';
           }
           setOtHoursMap(otMap);
           setTdsAdjMap(tdsMap);
@@ -268,8 +322,8 @@ export default function PayrollPage() {
           const otMap: Record<string, number> = {};
           const tdsMap: Record<string, string> = {};
           for (const line of full.run.lines) {
-            otMap[line.employeeId] = line.otHoursScaled;
-            tdsMap[line.employeeId] = line.tdsPoisha;
+            otMap[line.employeeId] = line.otHoursScaled ?? 0;
+            tdsMap[line.employeeId] = line.tdsPoisha ?? '0';
           }
           setOtHoursMap(otMap);
           setTdsAdjMap(tdsMap);
@@ -285,19 +339,99 @@ export default function PayrollPage() {
     [periods, runs, companyId],
   );
 
-  // Live client-side calculation for composer preview before saving
+  // Live calculation for draft preview vs frozen/server-backed lines once APPROVED / POSTED / DISBURSED
   const composerLines = useMemo(() => {
+    if (selectedRun && selectedRun.status !== 'DRAFT' && selectedRun.lines && selectedRun.lines.length > 0) {
+      return selectedRun.lines.map((line) => {
+        const basic = safeParseBigInt(line.basicPoisha);
+        const hra = safeParseBigInt(line.hraPoisha);
+        const med = safeParseBigInt(line.medicalPoisha);
+        const conv = safeParseBigInt(line.conveyancePoisha);
+        const otHoursScaled = line.otHoursScaled ?? 0;
+        const otPoisha = safeParseBigInt(line.otAmountPoisha);
+        const bonusPoisha = safeParseBigInt(line.festivalBonusPoisha);
+        const grossPoisha = safeParseBigInt(line.grossPayPoisha);
+        const pfEmployeePoisha = safeParseBigInt(line.pfEmployeePoisha);
+        const pfEmployerPoisha = safeParseBigInt(line.pfEmployerPoisha);
+        const tdsPoisha = safeParseBigInt(line.tdsPoisha);
+        const netPoisha = safeParseBigInt(line.netPayPoisha);
+
+        const employeeView: PayrollEmployee = {
+          id: line.employeeId,
+          companyId: selectedRun.companyId,
+          branchId: null,
+          employeeCode: line.employeeCode,
+          nameEn: line.employeeNameEn,
+          nameBn: line.employeeNameBn,
+          workerClassification: line.workerClassification,
+          etin: line.etin ?? null,
+          joiningDate: line.effectiveStartDate ?? selectedRun.batchDate,
+          separationDate: line.effectiveEndDate ?? null,
+          pfEnrolled: pfEmployeePoisha > 0n,
+          pfRateBps: 1000,
+          paymentChannel: line.paymentChannel,
+          bankName: line.bankName ?? null,
+          bankAccountNumber: line.bankAccountNumber ?? null,
+          bankRoutingNumber: line.bankRoutingNumber ?? null,
+          mfsNumber: line.mfsNumber ?? null,
+          piiRedacted: Boolean(line.piiRedacted),
+          status: 'ACTIVE',
+          createdAt: selectedRun.createdAt,
+          updatedAt: selectedRun.updatedAt,
+        };
+
+        return {
+          employee: employeeView,
+          basic,
+          hra,
+          med,
+          conv,
+          otHoursScaled,
+          otPoisha,
+          bonusPoisha,
+          grossPoisha,
+          pfEmployeePoisha,
+          pfEmployerPoisha,
+          tdsPoisha,
+          netPoisha,
+          periodDays: line.periodDays,
+          eligibleDays: line.eligibleDays,
+        };
+      });
+    }
+
+    const activePeriod = periods.find((p) => p.id === selectedPeriodId) ?? null;
+    const savedLineMap = new Map((selectedRun?.lines ?? []).map((l) => [l.employeeId, l]));
+
     return employees
-      .filter((e) => e.status === 'ACTIVE')
       .map((emp) => {
-        const basic = BigInt(emp.basicSalaryPoisha);
-        const hra = BigInt(emp.hraPoisha);
-        const med = BigInt(emp.medicalPoisha);
-        const conv = BigInt(emp.conveyancePoisha);
+        const overlap = activePeriod
+          ? clientProrationOverlap(emp.joiningDate, emp.separationDate, activePeriod.startDate, activePeriod.endDate)
+          : null;
+        const hasOverlap = activePeriod
+          ? emp.joiningDate <= activePeriod.endDate &&
+            (emp.separationDate ? emp.separationDate >= activePeriod.startDate : emp.status === 'ACTIVE') &&
+            (overlap?.isEligible ?? true)
+          : emp.status === 'ACTIVE';
+        if (!hasOverlap) return null;
+
+        const periodDays = savedLineMap.get(emp.id)?.periodDays ?? overlap?.periodDays;
+        const eligibleDays = savedLineMap.get(emp.id)?.eligibleDays ?? overlap?.eligibleDays;
+        const prorate = (fullVal: bigint): bigint => {
+          if (!periodDays || eligibleDays === undefined || eligibleDays >= periodDays) return fullVal;
+          if (eligibleDays <= 0) return 0n;
+          return (fullVal * BigInt(eligibleDays)) / BigInt(periodDays);
+        };
+
+        const fullBasic = safeParseBigInt(emp.basicSalaryPoisha);
+        const basic = prorate(fullBasic);
+        const hra = prorate(safeParseBigInt(emp.hraPoisha));
+        const med = prorate(safeParseBigInt(emp.medicalPoisha));
+        const conv = prorate(safeParseBigInt(emp.conveyancePoisha));
 
         const otHoursScaled = otHoursMap[emp.id] ?? 0;
-        // Section 108 Overtime formula: (basic * otHoursScaled) / 10400n
-        const otPoisha = basic > 0n && otHoursScaled > 0 ? (basic * BigInt(otHoursScaled)) / 10400n : 0n;
+        // Section 108 Overtime rate remains anchored to full monthly basic: (fullBasic * otHoursScaled) / 10400n
+        const otPoisha = fullBasic > 0n && otHoursScaled > 0 ? (fullBasic * BigInt(otHoursScaled)) / 10400n : 0n;
 
         // Section 264 PF: (basic * pfRateBps) / 10000n
         const pfRate = emp.pfRateBps ?? 1000;
@@ -307,7 +441,7 @@ export default function PayrollPage() {
         const grossPoisha = basic + hra + med + conv + otPoisha + bonusPoisha;
 
         const customTds = tdsAdjMap[emp.id];
-        const tdsPoisha = customTds ? BigInt(customTds) : 0n;
+        const tdsPoisha = customTds ? safeParseBigInt(customTds) : 0n;
         const netPoisha = grossPoisha - pfPoisha - tdsPoisha > 0n ? grossPoisha - pfPoisha - tdsPoisha : 0n;
 
         return {
@@ -324,12 +458,44 @@ export default function PayrollPage() {
           pfEmployerPoisha: pfPoisha,
           tdsPoisha,
           netPoisha,
+          periodDays,
+          eligibleDays,
         };
-      });
-  }, [employees, otHoursMap, tdsAdjMap, includeFestivalBonus]);
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [employees, periods, selectedPeriodId, selectedRun, otHoursMap, tdsAdjMap, includeFestivalBonus]);
 
-  // Aggregate totals
+  // Aggregate totals (authoritative server totals when PII redacted or run status is APPROVED / POSTED / DISBURSED)
   const composerTotals = useMemo(() => {
+    if (selectedRun && (isPiiRedacted || selectedRun.status !== 'DRAFT')) {
+      const basic = safeParseBigInt(selectedRun.totalBasicPoisha);
+      const ot = safeParseBigInt(selectedRun.totalOtPoisha);
+      const bonus = safeParseBigInt(selectedRun.totalBonusPoisha);
+      const gross = safeParseBigInt(selectedRun.totalGrossPoisha);
+      const pfEmp = safeParseBigInt(selectedRun.totalPfEmployeePoisha);
+      const pfEmpr = safeParseBigInt(selectedRun.totalPfEmployerPoisha);
+      const tds = safeParseBigInt(selectedRun.totalTdsPoisha);
+      const net = safeParseBigInt(selectedRun.netPayablePoisha);
+      const standardSalary = gross - ot - bonus;
+      const totalDebits = standardSalary + ot + bonus + pfEmpr;
+      const totalCredits = tds + pfEmp + pfEmpr + net;
+      const isBalanced = totalDebits === totalCredits && totalDebits > 0n;
+      return {
+        basic,
+        ot,
+        bonus,
+        gross,
+        pfEmp,
+        pfEmpr,
+        tds,
+        net,
+        standardSalary,
+        totalDebits,
+        totalCredits,
+        isBalanced,
+      };
+    }
+
     let basic = 0n;
     let ot = 0n;
     let bonus = 0n;
@@ -369,7 +535,7 @@ export default function PayrollPage() {
       totalCredits,
       isBalanced,
     };
-  }, [composerLines]);
+  }, [composerLines, isPiiRedacted, selectedRun]);
 
   const salarySheetNav = useSpreadsheetNavigation({
     rowCount: composerLines.length,
@@ -405,8 +571,8 @@ export default function PayrollPage() {
         const otMap: Record<string, number> = {};
         const tdsMap: Record<string, string> = {};
         for (const line of res.run.lines) {
-          otMap[line.employeeId] = line.otHoursScaled;
-          tdsMap[line.employeeId] = line.tdsPoisha;
+          otMap[line.employeeId] = line.otHoursScaled ?? 0;
+          tdsMap[line.employeeId] = line.tdsPoisha ?? '0';
         }
         setOtHoursMap(otMap);
         setTdsAdjMap(tdsMap);
@@ -480,25 +646,132 @@ export default function PayrollPage() {
     }
   };
 
+  const openDisburseDialog = () => {
+    if (!selectedRun) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const defaultDate = selectedRun.batchDate > today ? selectedRun.batchDate : today;
+    setDisburseSettlementDate(defaultDate);
+    setDisburseEvidenceRef('');
+
+    const active = bankAccounts.filter((b) => b.status === 'ACTIVE');
+    const defaults: Partial<Record<PaymentChannel, string>> = {};
+    const selectedInit: Partial<Record<PaymentChannel, boolean>> = {};
+    const datesInit: Partial<Record<PaymentChannel, string>> = {};
+    const refsInit: Partial<Record<PaymentChannel, string>> = {};
+    const settledSet = new Set((selectedRun.disbursements ?? []).map((d) => d.paymentChannel));
+    const channels = new Set<PaymentChannel>();
+    for (const line of selectedRun.lines ?? []) {
+      const net = line.netPayPoisha !== undefined ? safeParseBigInt(line.netPayPoisha) : 1n;
+      if (net > 0n && !settledSet.has(line.paymentChannel)) {
+        channels.add(line.paymentChannel);
+      }
+    }
+    for (const channel of channels) {
+      const candidates = active.filter((acc) => accountMatchesChannel(acc, channel));
+      const preferred = candidates.find((c) => c.isPrincipal) ?? candidates[0];
+      if (preferred) {
+        defaults[channel] = preferred.id;
+      }
+      selectedInit[channel] = true;
+      datesInit[channel] = defaultDate;
+      refsInit[channel] = '';
+    }
+    setChannelFundingMap(defaults);
+    setChannelSelectedMap(selectedInit);
+    setChannelDatesMap(datesInit);
+    setChannelRefsMap(refsInit);
+    setDisburseDialogOpen(true);
+  };
+
   const handleDisburse = async () => {
     if (!companyId || !selectedRun || selectedRun.status !== 'POSTED' || actionInFlightRef.current) return;
     actionInFlightRef.current = true;
     setSubmitting(true);
     try {
-      const payload = selectedBankAccountId ? { bankAccountId: selectedBankAccountId } : undefined;
+      const settledSet = new Set((selectedRun.disbursements ?? []).map((d) => d.paymentChannel));
+      const unsettledChannels = Array.from(
+        new Set(
+          (selectedRun.lines ?? [])
+            .filter((line) => {
+              const net = line.netPayPoisha !== undefined ? safeParseBigInt(line.netPayPoisha) : 1n;
+              return net > 0n && !settledSet.has(line.paymentChannel);
+            })
+            .map((line) => line.paymentChannel),
+        ),
+      );
+      const selectedChannels = unsettledChannels.filter((ch) => channelSelectedMap[ch] !== false);
+      const fallbackEvidence = disburseEvidenceRef.trim() || null;
+
+      let payload: Parameters<typeof payrollApi.disburseRun>[2];
+      if (unsettledChannels.length > 0) {
+        const settlements = selectedChannels.map((channel) => ({
+          paymentChannel: channel,
+          bankAccountId: channelFundingMap[channel] || selectedBankAccountId,
+          settlementDate: channelDatesMap[channel] || disburseSettlementDate,
+          evidenceReference: channelRefsMap[channel]?.trim() || fallbackEvidence,
+        }));
+        payload = { settlements };
+      } else {
+        payload = {
+          ...(selectedBankAccountId ? { bankAccountId: selectedBankAccountId } : {}),
+          settlementDate: disburseSettlementDate,
+          ...(fallbackEvidence ? { evidenceReference: fallbackEvidence } : {}),
+        };
+      }
+
       const res = await payrollApi.disburseRun(companyId, selectedRun.id, payload);
       setSelectedRun(res.run);
       setDisburseDialogOpen(false);
       publishToast({
         tone: 'success',
-        title: L('Marked as Disbursed', 'বিতরণ সম্পন্ন হিসেবে চিহ্নিত'),
-        message: L('Payouts sent via BEFTN & MFS channels.', 'বিইএফটিএন ও এমএফএস মাধ্যমে বেতন প্রদান সম্পন্ন।'),
+        title: res.run.status === 'DISBURSED' ? L('Marked as Disbursed', 'বিতরণ সম্পন্ন হিসেবে চিহ্নিত') : L('Partial Disbursement Recorded', 'আংশিক বেতন পরিশোধ নথিভুক্ত'),
+        message:
+          res.run.status === 'DISBURSED'
+            ? L('All channel settlements completed and cleared 2170 Payable.', 'সকল মাধ্যমের বেতন পরিশোধ সম্পন্ন ও প্রদেয় ২১৭০ সমন্বয় হয়েছে।')
+            : L('Remaining unsettled payout channels remain open in Net Salaries Payable.', 'বাকি মাধ্যমগুলোর নিট প্রদেয় হিসাব এখনো পরিশোধের অপেক্ষায়।'),
       });
       void loadData();
     } catch (err: unknown) {
       publishToast({
         tone: 'error',
         title: L('Disbursement update failed', 'বিতরণ হালনাগাদ ব্যর্থ'),
+        message: apiErrorMessage(err, locale),
+      });
+    } finally {
+      actionInFlightRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleAcknowledgeHistoric = async () => {
+    if (!companyId || !selectedRun || actionInFlightRef.current) return;
+    if (historicAckNote.trim().length < 5) {
+      publishToast({
+        tone: 'error',
+        title: L('Verification note required', 'যাচাই নোট প্রয়োজন'),
+        message: L(
+          'Enter at least 5 characters confirming historic payout instructions were verified.',
+          'পূর্বের পে-আউট তথ্য যাচাইয়ের কমপক্ষে ৫ অক্ষরের নোট লিখুন।',
+        ),
+      });
+      return;
+    }
+    actionInFlightRef.current = true;
+    setSubmitting(true);
+    try {
+      const res = await payrollApi.acknowledgeHistoricPayout(companyId, selectedRun.id, historicAckNote.trim());
+      setSelectedRun(res.run);
+      setHistoricAckNote('');
+      publishToast({
+        tone: 'success',
+        title: L('Historic snapshot acknowledged', 'ঐতিহাসিক পে-আউট স্ন্যাপশট নিশ্চিত'),
+        message: L('Payout file exports are now unlocked for this run.', 'এই রানের পে-আউট ফাইল রপ্তানি এখন আনলক হয়েছে।'),
+      });
+      void loadData();
+    } catch (err: unknown) {
+      publishToast({
+        tone: 'error',
+        title: L('Acknowledgement failed', 'অনুমোদন ব্যর্থ'),
         message: apiErrorMessage(err, locale),
       });
     } finally {
@@ -782,6 +1055,8 @@ export default function PayrollPage() {
     setEmpFormNameEn('');
     setEmpFormNameBn('');
     setEmpFormClass('PERMANENT');
+    setEmpFormJoiningDate(new Date().toISOString().slice(0, 10));
+    setEmpFormSeparationDate('');
     setEmpFormNid('');
     setEmpFormTin('');
     setEmpFormBasic('50000');
@@ -807,6 +1082,7 @@ export default function PayrollPage() {
     setEmpFormNid(emp.nidNumber ?? '');
     setEmpFormTin(emp.etin ?? '');
     setEmpFormJoiningDate(emp.joiningDate);
+    setEmpFormSeparationDate(emp.separationDate ?? '');
     setEmpFormBasic(poishaToBdtInput(safeParseBigInt(emp.basicSalaryPoisha)));
     setEmpFormHra(poishaToBdtInput(safeParseBigInt(emp.hraPoisha)));
     setEmpFormMedical(poishaToBdtInput(safeParseBigInt(emp.medicalPoisha)));
@@ -848,6 +1124,7 @@ export default function PayrollPage() {
           nidNumber: empFormNid || null,
           etin: empFormTin || null,
           joiningDate: empFormJoiningDate,
+          separationDate: empFormSeparationDate || null,
           basicSalaryPoisha,
           hraPoisha,
           medicalPoisha,
@@ -870,6 +1147,7 @@ export default function PayrollPage() {
           nidNumber: empFormNid || null,
           etin: empFormTin || null,
           joiningDate: empFormJoiningDate,
+          separationDate: empFormSeparationDate || null,
           basicSalaryPoisha,
           hraPoisha,
           medicalPoisha,
@@ -983,16 +1261,33 @@ export default function PayrollPage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={openAddEmployeeModal}
-              className="ql-btn ql-btn-primary ql-btn-sm"
-            >
-              <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
-            </button>
+            {canManagePayroll && (
+              <button
+                type="button"
+                onClick={openAddEmployeeModal}
+                className="ql-btn ql-btn-primary ql-btn-sm"
+              >
+                <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
+              </button>
+            )}
           </div>
         }
       />
+
+      {isPiiRedacted && (
+        <div
+          className="flex items-start gap-2.5 rounded-ql-control border border-ql-border bg-ql-surface-muted px-4 py-3 text-[13px] text-ql-ink-muted"
+          role="note"
+        >
+          <ShieldCheck size={16} aria-hidden className="mt-0.5 shrink-0 text-ql-info" />
+          <p className="leading-[1.6]">
+            {L(
+              'Individual salary breakdowns, NID, e-TIN, and bank/MFS account numbers are redacted for your role. Only Owners, Admins, Controllers, and Payroll Operators with statutory payroll access can view or export employee payout details.',
+              'আপনার ভূমিকার জন্য কর্মীদের ব্যক্তিগত বেতন বিভাজন, এনআইডি, ই-টিআইএন এবং ব্যাংক/এমএফএস হিসাব নম্বর গোপন রাখা হয়েছে। শুধুমাত্র মালিক, প্রশাসক, নিয়ন্ত্রক এবং পে-রোল অপারেটররা কর্মীদের পে-আউট বিস্তারিত দেখতে ও রপ্তানি করতে পারবেন।',
+            )}
+          </p>
+        </div>
+      )}
 
       {loadError ? <ErrorBanner message={loadError} locale={locale} /> : null}
 
@@ -1071,20 +1366,40 @@ export default function PayrollPage() {
               {/* Status and Action Buttons */}
               <div className="flex flex-wrap items-center gap-2">
                 {selectedRun ? (
-                  <span
-                    className={`ql-badge ${
-                      selectedRun.status === 'POSTED' || selectedRun.status === 'DISBURSED'
-                        ? 'ql-badge-success'
-                        : selectedRun.status === 'APPROVED'
-                          ? 'ql-badge-info'
-                          : 'ql-badge-warning'
-                    }`}
-                  >
-                    {selectedRun.status === 'POSTED' && <CheckCircle2 size={12} aria-hidden />}
-                    {selectedRun.status === 'APPROVED' && <UserCheck size={12} aria-hidden />}
-                    {selectedRun.status === 'DRAFT' && <Clock size={12} aria-hidden />}
-                    {humanizeEnumLabel(selectedRun.status, locale)}
-                  </span>
+                  <>
+                    <span
+                      className={`ql-badge ${
+                        selectedRun.status === 'POSTED' || selectedRun.status === 'DISBURSED'
+                          ? 'ql-badge-success'
+                          : selectedRun.status === 'APPROVED'
+                            ? 'ql-badge-info'
+                            : 'ql-badge-warning'
+                      }`}
+                    >
+                      {selectedRun.status === 'POSTED' && <CheckCircle2 size={12} aria-hidden />}
+                      {selectedRun.status === 'APPROVED' && <UserCheck size={12} aria-hidden />}
+                      {selectedRun.status === 'DRAFT' && <Clock size={12} aria-hidden />}
+                      {humanizeEnumLabel(selectedRun.status, locale)}
+                    </span>
+                    {selectedRun.payoutSnapshotStatus === 'FROZEN' && (
+                      <span className="ql-badge ql-badge-neutral" title={selectedRun.payoutSnapshotHash ?? undefined}>
+                        <ShieldCheck size={12} aria-hidden />
+                        {L('Snapshot Frozen', 'স্ন্যাপশট সংরক্ষিত')}
+                      </span>
+                    )}
+                    {selectedRun.payoutSnapshotStatus === 'HISTORIC_UNKNOWN' && (
+                      <span className="ql-badge ql-badge-warning">
+                        <AlertCircle size={12} aria-hidden />
+                        {L('Historic Snapshot Unverified', 'পূর্বের স্ন্যাপশট যাচাই প্রয়োজন')}
+                      </span>
+                    )}
+                    {selectedRun.payoutSnapshotStatus === 'HISTORIC_ACKNOWLEDGED' && (
+                      <span className="ql-badge ql-badge-info">
+                        <CheckCircle2 size={12} aria-hidden />
+                        {L('Historic Verified', 'পূর্বের স্ন্যাপশট যাচাইকৃত')}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   <span className="ql-badge ql-badge-neutral">
                     {L('Unsaved Draft', 'অসংরক্ষিত খসড়া')}
@@ -1092,17 +1407,19 @@ export default function PayrollPage() {
                 )}
 
                 {/* Maker-Checker Workflow Buttons */}
-                <button
-                  type="button"
-                  disabled={submitting || (selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED')}
-                  onClick={handleSaveDraft}
-                  className="ql-btn ql-btn-secondary ql-btn-sm"
-                >
-                  <RefreshCw size={13} aria-hidden className={submitting ? 'animate-spin' : ''} />
-                  {L('Save / Recalculate Draft', 'খসড়া সংরক্ষণ / পুনঃগণনা')}
-                </button>
+                {canManagePayroll && (
+                  <button
+                    type="button"
+                    disabled={submitting || (selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED')}
+                    onClick={handleSaveDraft}
+                    className="ql-btn ql-btn-secondary ql-btn-sm"
+                  >
+                    <RefreshCw size={13} aria-hidden className={submitting ? 'animate-spin' : ''} />
+                    {L('Save / Recalculate Draft', 'খসড়া সংরক্ষণ / পুনঃগণনা')}
+                  </button>
+                )}
 
-                {selectedRun?.status === 'DRAFT' && (
+                {canApprovePayroll && selectedRun?.status === 'DRAFT' && (
                   <button
                     type="button"
                     disabled={submitting}
@@ -1113,7 +1430,7 @@ export default function PayrollPage() {
                   </button>
                 )}
 
-                {(selectedRun?.status === 'APPROVED' || selectedRun?.status === 'DRAFT') && (
+                {canPostPayroll && (selectedRun?.status === 'APPROVED' || selectedRun?.status === 'DRAFT') && (
                   <button
                     type="button"
                     disabled={submitting || selectedRun?.status !== 'APPROVED' || !composerTotals.isBalanced}
@@ -1129,11 +1446,11 @@ export default function PayrollPage() {
                   </button>
                 )}
 
-                {selectedRun?.status === 'POSTED' && (
+                {canPostPayroll && selectedRun?.status === 'POSTED' && (
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={() => setDisburseDialogOpen(true)}
+                    onClick={openDisburseDialog}
                     className="ql-btn ql-btn-primary ql-btn-sm"
                   >
                     <Send size={13} aria-hidden /> {L('Mark Disbursed', 'বিতরণ সম্পন্ন চিহ্নিত')}
@@ -1187,6 +1504,70 @@ export default function PayrollPage() {
                 </p>
               </div>
             </div>
+
+            {selectedRun && (
+              <div className="mt-4 space-y-2 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-ql-ink-muted">
+                  <span>
+                    {L('Tax Rule Version', 'কর বিধি সংস্করণ')}:{' '}
+                    <strong className="font-semibold text-ql-ink">
+                      {selectedRun.taxRuleVersion ?? 'bd-ita-2023-fa-2024'}
+                    </strong>
+                    {' · '}
+                    {L('Proration', 'আনুপাতিক হিসাব')}:{' '}
+                    <strong className="font-semibold text-ql-ink">
+                      {L('Calendar Days', 'পঞ্জিকা দিন')}
+                    </strong>
+                  </span>
+                  <span className="ql-num">
+                    {L('Settled', 'পরিশোধিত')}:{' '}
+                    <strong className="font-semibold text-ql-ink">
+                      {fmtMoney(safeParseBigInt(selectedRun.settledPoisha))}
+                    </strong>
+                    {' · '}
+                    {L('Remaining', 'বাকি')}:{' '}
+                    <strong className="font-semibold text-ql-accent">
+                      {fmtMoney(
+                        selectedRun.remainingPayablePoisha !== undefined
+                          ? safeParseBigInt(selectedRun.remainingPayablePoisha)
+                          : composerTotals.net,
+                      )}
+                    </strong>
+                  </span>
+                </div>
+                {selectedRun.disbursements && selectedRun.disbursements.length > 0 && (
+                  <div className="border-t border-ql-border pt-2">
+                    <p className="mb-1.5 text-[12px] font-semibold text-ql-ink">
+                      {L('Channel Settlement Ledger', 'মাধ্যমভিত্তিক বেতন পরিশোধ বিবরণী')}
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {selectedRun.disbursements.map((disb) => (
+                        <div
+                          key={disb.id}
+                          className="flex items-center justify-between gap-2 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1.5 text-[12px]"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-ql-ink">
+                              {CHANNEL_LABELS[disb.paymentChannel]
+                                ? L(CHANNEL_LABELS[disb.paymentChannel].en, CHANNEL_LABELS[disb.paymentChannel].bn)
+                                : disb.paymentChannel}
+                            </span>{' '}
+                            <span className="text-ql-ink-muted">
+                              · {disb.bankAccountName ?? disb.bankAccountId.slice(0, 8)} ·{' '}
+                              <span className="ql-num">{disb.settlementDate}</span>
+                              {disb.evidenceReference ? ` · ${disb.evidenceReference}` : ''}
+                            </span>
+                          </div>
+                          <span className="ql-num shrink-0 font-semibold text-ql-ink">
+                            {fmtMoney(safeParseBigInt(disb.amountPoisha))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 3. High-Density Monthly Payroll Register Table */}
@@ -1234,15 +1615,23 @@ export default function PayrollPage() {
                 ) : (
                   composerLines.map((line, empIdx) => {
                     const emp = line.employee;
+                    const rowRedacted = isPiiRedacted || Boolean(emp.piiRedacted);
                     const classInfo = WORKER_CLASS_LABELS[emp.workerClassification];
                     const ChannelIcon = CHANNEL_ICONS[emp.paymentChannel];
+                    const redactedLabel = L('Redacted', 'গোপনীয়');
 
                     return (
                       <tr key={emp.id}>
                         <td>
                           <div className="font-semibold text-ql-ink">{emp.nameEn}</div>
                           <div className="ql-num text-[12px] text-ql-ink-muted">
-                            {emp.employeeCode} {emp.etin ? `· TIN: ${emp.etin}` : ''}
+                            {emp.employeeCode}{' '}
+                            {rowRedacted ? `· ${redactedLabel}` : emp.etin ? `· TIN: ${emp.etin}` : ''}
+                            {line.eligibleDays !== undefined &&
+                            line.periodDays !== undefined &&
+                            line.eligibleDays < line.periodDays
+                              ? ` · ${line.eligibleDays}/${line.periodDays} ${L('days', 'দিন')}`
+                              : ''}
                           </div>
                         </td>
                         <td>
@@ -1251,79 +1640,99 @@ export default function PayrollPage() {
                           </span>
                         </td>
                         <td className="ql-num font-medium text-ql-ink">
-                          {fmtMoney(line.basic)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.basic)}
                         </td>
                         <td className="ql-num text-ql-ink-muted">
-                          {fmtMoney(line.hra + line.med + line.conv)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.hra + line.med + line.conv)}
                         </td>
 
                         {/* Inline Overtime Hours Input */}
                         <td className="text-right">
-                          <input
-                            type="number"
-                            step="0.5"
-                            min="0"
-                            aria-label={`${L('Overtime hours for', 'ওভারটাইম ঘণ্টা')} ${emp.nameEn}`}
-                            disabled={selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}
-                            value={poishaToBdtInput(BigInt(line.otHoursScaled))}
-                            onChange={(e) => {
-                              const scaled = Number(safeBdtToPoisha(e.target.value || '0'));
-                              setOtHoursMap((prev) => ({ ...prev, [emp.id]: scaled }));
-                            }}
-                            data-sheet-row={empIdx}
-                            data-sheet-col="ot"
-                            onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'ot', e)}
-                            className="ql-input ql-num w-20 py-1 px-2 text-right text-[13px]"
-                          />
+                          {rowRedacted ? (
+                            <span className="ql-num text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                          ) : (
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              aria-label={`${L('Overtime hours for', 'ওভারটাইম ঘণ্টা')} ${emp.nameEn}`}
+                              disabled={
+                                !canManagePayroll ||
+                                (selectedRun !== null && selectedRun.status !== 'DRAFT')
+                              }
+                              value={poishaToBdtInput(BigInt(line.otHoursScaled))}
+                              onChange={(e) => {
+                                const scaled = Number(safeBdtToPoisha(e.target.value || '0'));
+                                setOtHoursMap((prev) => ({ ...prev, [emp.id]: scaled }));
+                              }}
+                              data-sheet-row={empIdx}
+                              data-sheet-col="ot"
+                              onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'ot', e)}
+                              className="ql-input ql-num w-20 py-1 px-2 text-right text-[13px]"
+                            />
+                          )}
                         </td>
 
                         <td className="ql-num text-ql-warning">
-                          {fmtMoney(line.otPoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.otPoisha)}
                         </td>
 
                         {includeFestivalBonus && (
                           <td className="ql-num text-ql-brand">
-                            {fmtMoney(line.bonusPoisha)}
+                            {rowRedacted ? redactedLabel : fmtMoney(line.bonusPoisha)}
                           </td>
                         )}
 
                         <td className="ql-num font-medium text-ql-ink">
-                          {fmtMoney(line.grossPoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.grossPoisha)}
                         </td>
 
                         <td className="ql-num text-ql-info">
-                          {fmtMoney(line.pfEmployeePoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.pfEmployeePoisha)}
                         </td>
 
                         {/* Inline TDS Adjustment */}
                         <td className="text-right">
-                          <input
-                            type="number"
-                            step="100"
-                            min="0"
-                            aria-label={`${L('Salary TDS for', 'বেতন টিডিএস')} ${emp.nameEn}`}
-                            disabled={selectedRun?.status === 'POSTED' || selectedRun?.status === 'DISBURSED'}
-                            value={poishaToBdtInput(line.tdsPoisha)}
-                            onChange={(e) => {
-                              const poisha = safeBdtToPoisha(e.target.value || '0').toString();
-                              setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
-                              setManualTdsOverrides((prev) => ({ ...prev, [emp.id]: true }));
-                            }}
-                            data-sheet-row={empIdx}
-                            data-sheet-col="tds"
-                            onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'tds', e)}
-                            className="ql-input ql-num w-24 py-1 px-2 text-right text-[13px] text-ql-danger"
-                          />
+                          {rowRedacted ? (
+                            <span className="ql-num text-[12px] text-ql-ink-muted">{redactedLabel}</span>
+                          ) : (
+                            <input
+                              type="number"
+                              step="100"
+                              min="0"
+                              aria-label={`${L('Salary TDS for', 'বেতন টিডিএস')} ${emp.nameEn}`}
+                              disabled={
+                                !canManagePayroll ||
+                                (selectedRun !== null && selectedRun.status !== 'DRAFT')
+                              }
+                              value={poishaToBdtInput(line.tdsPoisha)}
+                              onChange={(e) => {
+                                const poisha = safeBdtToPoisha(e.target.value || '0').toString();
+                                setTdsAdjMap((prev) => ({ ...prev, [emp.id]: poisha }));
+                                setManualTdsOverrides((prev) => ({ ...prev, [emp.id]: true }));
+                              }}
+                              data-sheet-row={empIdx}
+                              data-sheet-col="tds"
+                              onKeyDown={(e) => salarySheetNav.handleCellKeyDown(empIdx, 'tds', e)}
+                              className="ql-input ql-num w-24 py-1 px-2 text-right text-[13px] text-ql-danger"
+                            />
+                          )}
                         </td>
 
                         <td className="ql-num font-bold text-ql-success">
-                          {fmtMoney(line.netPoisha)}
+                          {rowRedacted ? redactedLabel : fmtMoney(line.netPoisha)}
                         </td>
 
                         <td className="text-center">
                           <span
                             className="ql-badge ql-badge-neutral"
-                            title={emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber ?? ''}
+                            title={
+                              rowRedacted
+                                ? redactedLabel
+                                : emp.paymentChannel === 'BANK'
+                                  ? `${emp.bankName ?? '—'} · ${emp.bankAccountNumber ?? '—'}`
+                                  : emp.mfsNumber ?? ''
+                            }
                           >
                             <ChannelIcon size={12} aria-hidden />{' '}
                             {CHANNEL_LABELS[emp.paymentChannel]
@@ -1332,14 +1741,18 @@ export default function PayrollPage() {
                           </span>
                         </td>
                         <td className="text-right">
-                          <button
-                            type="button"
-                            onClick={() => openPayslipVoucher(line)}
-                            className="ql-btn ql-btn-secondary ql-btn-sm"
-                            data-testid={`print-payslip-btn-${emp.employeeCode}`}
-                          >
-                            <Printer size={13} aria-hidden /> {L('Print Payslip', 'বেতন স্লিপ প্রিন্ট')}
-                          </button>
+                          {!rowRedacted ? (
+                            <button
+                              type="button"
+                              onClick={() => openPayslipVoucher(line)}
+                              className="ql-btn ql-btn-secondary ql-btn-sm"
+                              data-testid={`print-payslip-btn-${emp.employeeCode}`}
+                            >
+                              <Printer size={13} aria-hidden /> {L('Print Payslip', 'বেতন স্লিপ প্রিন্ট')}
+                            </button>
+                          ) : (
+                            <span className="text-[12px] text-ql-ink-muted">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1354,11 +1767,17 @@ export default function PayrollPage() {
                   <td className="ql-num px-3.5 py-3 text-right">{fmtMoney(composerTotals.basic)}</td>
                   <td className="ql-num px-3.5 py-3 text-right">
                     {fmtMoney(
-                      composerLines.reduce((acc, l) => acc + l.hra + l.med + l.conv, 0n),
+                      isPiiRedacted
+                        ? composerTotals.standardSalary > composerTotals.basic
+                          ? composerTotals.standardSalary - composerTotals.basic
+                          : 0n
+                        : composerLines.reduce((acc, l) => acc + l.hra + l.med + l.conv, 0n),
                     )}
                   </td>
                   <td className="ql-num px-3.5 py-3 text-right">
-                    {(composerLines.reduce((acc, l) => acc + l.otHoursScaled, 0) / 100).toFixed(1)} {L('hrs', 'ঘণ্টা')}
+                    {isPiiRedacted
+                      ? L('Redacted', 'গোপনীয়')
+                      : `${(composerLines.reduce((acc, l) => acc + l.otHoursScaled, 0) / 100).toFixed(1)} ${L('hrs', 'ঘণ্টা')}`}
                   </td>
                   <td className="ql-num px-3.5 py-3 text-right text-ql-warning">{fmtMoney(composerTotals.ot)}</td>
                   {includeFestivalBonus && (
@@ -1436,14 +1855,14 @@ export default function PayrollPage() {
                 {/* Debits */}
                 <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted px-3 py-2 text-ql-ink">
                   <span>
-                    <strong className="ql-num">DR 5310</strong> {L('Salaries & Wages Expense', 'বেতন ও মজুরি ব্যয়')}
+                    <strong className="ql-num">DR 5205</strong> {L('Salaries & Wages Expense', 'বেতন ও মজুরি ব্যয়')}
                   </span>
                   <span className="ql-num font-semibold">{fmtMoney(composerTotals.standardSalary)}</span>
                 </div>
                 {composerTotals.ot > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-warning/25 bg-ql-warning-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="ql-num">DR 5320</strong> {L('Overtime Allowance (Sec 108)', 'ওভারটাইম ভাতা (ধারা ১০৮)')}
+                      <strong className="ql-num">DR 5205</strong> {L('Overtime Allowance (Sec 108)', 'ওভারটাইম ভাতা (ধারা ১০৮)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.ot)}</span>
                   </div>
@@ -1451,7 +1870,7 @@ export default function PayrollPage() {
                 {composerTotals.bonus > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-brand/25 bg-ql-brand-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="ql-num">DR 5330</strong> {L('Festival Bonus Expense', 'উৎসব ভাতা ব্যয়')}
+                      <strong className="ql-num">DR 5205</strong> {L('Festival Bonus Expense', 'উৎসব ভাতা ব্যয়')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.bonus)}</span>
                   </div>
@@ -1459,7 +1878,7 @@ export default function PayrollPage() {
                 {composerTotals.pfEmpr > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-info/25 bg-ql-info-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="ql-num">DR 5340</strong> {L('Employer PF Contribution (Sec 264)', 'নিয়োগকর্তার পিএফ অনুদান (ধারা ২৬৪)')}
+                      <strong className="ql-num">DR 5205</strong> {L('Employer PF Contribution (Sec 264)', 'নিয়োগকর্তার পিএফ অনুদান (ধারা ২৬৪)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.pfEmpr)}</span>
                   </div>
@@ -1479,14 +1898,14 @@ export default function PayrollPage() {
                 {(composerTotals.pfEmp + composerTotals.pfEmpr) > 0n && (
                   <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-info/25 bg-ql-info-soft px-3 py-2 text-ql-ink">
                     <span>
-                      <strong className="ql-num">CR 2150</strong> {L('Provident Fund Payable (10% + 10%)', 'ভবিষ্য তহবিল প্রদেয় (১০% + ১০%)')}
+                      <strong className="ql-num">CR 2142</strong> {L('Provident Fund Payable (10% + 10%)', 'ভবিষ্য তহবিল প্রদেয় (১০% + ১০%)')}
                     </span>
                     <span className="ql-num font-semibold">{fmtMoney(composerTotals.pfEmp + composerTotals.pfEmpr)}</span>
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-success/25 bg-ql-success-soft px-3 py-2 text-ql-ink">
                   <span>
-                    <strong className="ql-num">CR 2160</strong> {L('Net Salaries Payable', 'নিট বেতন প্রদেয়')}
+                    <strong className="ql-num">CR 2170</strong> {L('Net Salaries Payable', 'নিট বেতন প্রদেয়')}
                   </span>
                   <span className="ql-num font-semibold">{fmtMoney(composerTotals.net)}</span>
                 </div>
@@ -1523,6 +1942,50 @@ export default function PayrollPage() {
               </p>
 
               <div className="mt-4 space-y-3">
+                {!canExportBankFiles && (
+                  <p className="text-[12px] font-medium text-ql-ink-muted">
+                    {L(
+                      'Bank clearing and MFS payout exports are restricted to Payroll Operators, Controllers, Admins, and Owners.',
+                      'ব্যাংক ক্লিয়ারিং ও এমএফএস পে-আউট ফাইল রপ্তানি শুধুমাত্র পে-রোল অপারেটর, নিয়ন্ত্রক, প্রশাসক ও মালিকদের জন্য অনুমোদিত।',
+                    )}
+                  </p>
+                )}
+                {selectedRun?.payoutSnapshotStatus === 'HISTORIC_UNKNOWN' && (
+                  <div className="space-y-2 rounded-ql-control border border-ql-warning/40 bg-ql-warning-soft p-3 text-[12.5px] text-ql-ink">
+                    <p className="font-semibold">
+                      {L(
+                        'Historic payout instructions unverified — exports paused',
+                        'পূর্বের পে-আউট তথ্য অযাচাইকৃত — ফাইল রপ্তানি স্থগিত',
+                      )}
+                    </p>
+                    <p className="text-[12px] text-ql-ink-muted">
+                      {L(
+                        'This run was approved prior to immutable payout snapshots. Confirm beneficiary details and record a verification note to unlock export.',
+                        'এই রানটি অপরিবর্তনীয় পে-আউট স্ন্যাপশট চালুর আগে অনুমোদিত হয়েছিল। ফাইল রপ্তানি আনলক করতে প্রাপকের তথ্য যাচাই করে নোট দিন।',
+                      )}
+                    </p>
+                    {canApprovePayroll && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={historicAckNote}
+                          onChange={(e) => setHistoricAckNote(e.target.value)}
+                          placeholder={L('Verification note (min 5 chars)', 'যাচাই নোট (কমপক্ষে ৫ অক্ষর)')}
+                          className="ql-input min-h-8 flex-1 py-1 text-[12.5px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={submitting || historicAckNote.trim().length < 5}
+                          onClick={() => void handleAcknowledgeHistoric()}
+                          className="ql-btn ql-btn-primary ql-btn-sm shrink-0"
+                        >
+                          <ShieldCheck size={13} aria-hidden />
+                          {L('Verify & Unlock', 'যাচাই ও আনলক')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {/* BEFTN 128-column */}
                 <div className="flex items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
                   <div>
@@ -1539,9 +2002,13 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={
+                      !selectedRun ||
+                      !canExportBankFiles ||
+                      selectedRun.payoutSnapshotStatus === 'HISTORIC_UNKNOWN'
+                    }
                     onClick={handleDownloadBeftn128}
-                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> .txt
                   </button>
@@ -1563,9 +2030,13 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={
+                      !selectedRun ||
+                      !canExportBankFiles ||
+                      selectedRun.payoutSnapshotStatus === 'HISTORIC_UNKNOWN'
+                    }
                     onClick={handleDownloadBeftnCsv}
-                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-primary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> .csv
                   </button>
@@ -1587,9 +2058,13 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={
+                      !selectedRun ||
+                      !canExportBankFiles ||
+                      selectedRun.payoutSnapshotStatus === 'HISTORIC_UNKNOWN'
+                    }
                     onClick={() => handleDownloadMfsCsv('BKASH')}
-                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> {L('bKash', 'বিকাশ')}
                   </button>
@@ -1611,9 +2086,13 @@ export default function PayrollPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={!selectedRun}
+                    disabled={
+                      !selectedRun ||
+                      !canExportBankFiles ||
+                      selectedRun.payoutSnapshotStatus === 'HISTORIC_UNKNOWN'
+                    }
                     onClick={() => handleDownloadMfsCsv('NAGAD')}
-                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0"
+                    className="ql-btn ql-btn-secondary ql-btn-sm shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Download size={13} aria-hidden /> {L('Nagad', 'নগদ')}
                   </button>
@@ -1751,13 +2230,15 @@ export default function PayrollPage() {
                   )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openAddEmployeeModal}
-                className="ql-btn ql-btn-primary ql-btn-sm"
-              >
-                <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
-              </button>
+              {canManagePayroll && (
+                <button
+                  type="button"
+                  onClick={openAddEmployeeModal}
+                  className="ql-btn ql-btn-primary ql-btn-sm"
+                >
+                  <UserPlus size={14} aria-hidden /> {L('Add Employee', 'কর্মী যুক্ত করুন')}
+                </button>
+              )}
             </div>
           }
         >
@@ -1789,8 +2270,10 @@ export default function PayrollPage() {
                 </tr>
               ) : (
                 employees.map((emp) => {
+                  const rowRedacted = isPiiRedacted || Boolean(emp.piiRedacted);
                   const classInfo = WORKER_CLASS_LABELS[emp.workerClassification];
                   const ChannelIcon = CHANNEL_ICONS[emp.paymentChannel];
+                  const redactedLabel = L('Redacted', 'গোপনীয়');
 
                   return (
                     <tr key={emp.id}>
@@ -1799,7 +2282,13 @@ export default function PayrollPage() {
                         <div className="font-medium text-ql-ink">{emp.nameEn}</div>
                         <div className="text-[12px] text-ql-ink-muted">
                           {emp.nameBn ? `${emp.nameBn} · ` : ''}
-                          <span className="ql-num">{emp.etin ? `TIN: ${emp.etin}` : L('No e-TIN', 'ই-টিআইএন নেই')}</span>
+                          <span className="ql-num">
+                            {rowRedacted
+                              ? redactedLabel
+                              : emp.etin
+                                ? `TIN: ${emp.etin}`
+                                : L('No e-TIN', 'ই-টিআইএন নেই')}
+                          </span>
                         </div>
                       </td>
                       <td>
@@ -1808,11 +2297,17 @@ export default function PayrollPage() {
                         </span>
                       </td>
                       <td className="ql-num font-medium text-ql-ink">
-                        {emp.basicSalaryBdt}
+                        {rowRedacted ? redactedLabel : emp.basicSalaryBdt ?? redactedLabel}
                       </td>
-                      <td className="ql-num text-ql-ink-muted">{emp.hraBdt}</td>
-                      <td className="ql-num text-ql-ink-muted">{emp.medicalBdt}</td>
-                      <td className="ql-num text-ql-ink-muted">{emp.conveyanceBdt}</td>
+                      <td className="ql-num text-ql-ink-muted">
+                        {rowRedacted ? redactedLabel : emp.hraBdt ?? redactedLabel}
+                      </td>
+                      <td className="ql-num text-ql-ink-muted">
+                        {rowRedacted ? redactedLabel : emp.medicalBdt ?? redactedLabel}
+                      </td>
+                      <td className="ql-num text-ql-ink-muted">
+                        {rowRedacted ? redactedLabel : emp.conveyanceBdt ?? redactedLabel}
+                      </td>
                       <td className="text-center">
                         {emp.pfEnrolled ? (
                           <span className="ql-num inline-flex items-center gap-1 text-[12px] font-medium text-ql-info">
@@ -1832,7 +2327,11 @@ export default function PayrollPage() {
                           </span>
                         </div>
                         <div className="ql-num text-[12px] text-ql-ink-muted">
-                          {emp.paymentChannel === 'BANK' ? `${emp.bankName} · ${emp.bankAccountNumber}` : emp.mfsNumber}
+                          {rowRedacted
+                            ? redactedLabel
+                            : emp.paymentChannel === 'BANK'
+                              ? `${emp.bankName ?? '—'} · ${emp.bankAccountNumber ?? '—'}`
+                              : emp.mfsNumber ?? '—'}
                         </div>
                       </td>
                       <td className="text-center">
@@ -1845,13 +2344,17 @@ export default function PayrollPage() {
                         </span>
                       </td>
                       <td className="text-right">
-                        <button
-                          type="button"
-                          onClick={() => openEditEmployeeModal(emp)}
-                          className="ql-btn ql-btn-secondary ql-btn-sm"
-                        >
-                          {L('Edit', 'সম্পাদনা')}
-                        </button>
+                        {canManagePayroll && !rowRedacted ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditEmployeeModal(emp)}
+                            className="ql-btn ql-btn-secondary ql-btn-sm"
+                          >
+                            {L('Edit', 'সম্পাদনা')}
+                          </button>
+                        ) : (
+                          <span className="text-[12px] text-ql-ink-muted">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1919,7 +2422,7 @@ export default function PayrollPage() {
             </label>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block">
               <span className="ql-label">{L('National ID (NID)', 'এনআইডি')}</span>
               <input
@@ -1946,6 +2449,16 @@ export default function PayrollPage() {
                 required
                 value={empFormJoiningDate}
                 onChange={(e) => setEmpFormJoiningDate(e.target.value)}
+                className="ql-input min-h-9 py-1.5 text-[13px]"
+              />
+            </label>
+            <label className="block">
+              <span className="ql-label">{L('Separation Date', 'অব্যাহতির তারিখ')}</span>
+              <input
+                type="date"
+                min={empFormJoiningDate || undefined}
+                value={empFormSeparationDate}
+                onChange={(e) => setEmpFormSeparationDate(e.target.value)}
                 className="ql-input min-h-9 py-1.5 text-[13px]"
               />
             </label>
@@ -2127,85 +2640,349 @@ export default function PayrollPage() {
         size="md"
         title={L('Confirm Payroll Disbursement', 'বেতন বিতরণ নিশ্চিত করুন')}
         description={L(
-          'Clears Net Salaries Payable (2170) against the selected bank or MFS settlement account.',
-          'নির্বাচিত ব্যাংক বা এমএফএস হিসাব থেকে নিট প্রদেয় বেতন (২১৭০) সমন্বয় করবে।',
+          'Records actual-date payroll settlement against channel-matched Bank, bKash, Nagad, or Cash accounts.',
+          'ব্যাংক, বিকাশ, নগদ বা নগদ অর্থ হিসাবের বিপরীতে প্রকৃত তারিখে বেতন পরিশোধ নথিভুক্ত করবে।',
         )}
-        footer={
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setDisburseDialogOpen(false)}
-              disabled={submitting}
-              className="ql-btn ql-btn-secondary ql-btn-sm"
-            >
-              {L('Cancel', 'বাতিল')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleDisburse()}
-              disabled={submitting}
-              className="ql-btn ql-btn-primary ql-btn-sm"
-              data-testid="confirm-disburse-btn"
-            >
-              <Send size={13} aria-hidden />
-              {submitting
-                ? L('Disbursing…', 'বিতরণ হচ্ছে…')
-                : L('Confirm & Mark Disbursed', 'বিতরণ নিশ্চিত করুন')}
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3 text-[13px]">
-            <div>
-              <span className="block text-[12px] font-medium text-ql-ink-muted">
-                {L('Payroll Period', 'হিসাবকাল')}
-              </span>
-              <span className="ql-num font-semibold text-ql-ink">
-                {selectedRun?.periodCode ?? selectedRun?.batchDate ?? '—'}
-              </span>
-            </div>
-            <div className="text-right">
-              <span className="block text-[12px] font-medium text-ql-ink-muted">
-                {L('Net Payable', 'নিট প্রদেয়')}
-              </span>
-              <span className="ql-num font-bold text-ql-accent">
-                {fmtMoney(
-                  selectedRun ? safeParseBigInt(selectedRun.netPayablePoisha) : composerTotals.net,
-                )}
-              </span>
-            </div>
-          </div>
-
-          {activeBankAccounts.length > 0 ? (
-            <label className="block">
-              <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">
-                {L('Settlement Bank / MFS Account', 'পরিশোধ ব্যাংক / এমএফএস হিসাব')}
-              </span>
-              <select
-                value={selectedBankAccountId}
-                onChange={(e) => setSelectedBankAccountId(e.target.value)}
-                className="ql-select min-h-9 w-full py-1.5 text-[13px]"
-                data-testid="disburse-bank-account-select"
+        footer={(() => {
+          const settledSet = new Set((selectedRun?.disbursements ?? []).map((d) => d.paymentChannel));
+          const pendingChannels = Array.from(
+            new Set(
+              (selectedRun?.lines ?? [])
+                .filter((line) => {
+                  const net = line.netPayPoisha !== undefined ? safeParseBigInt(line.netPayPoisha) : 1n;
+                  return net > 0n && !settledSet.has(line.paymentChannel);
+                })
+                .map((line) => line.paymentChannel),
+            ),
+          );
+          const selectedChannels = pendingChannels.filter((ch) => channelSelectedMap[ch] !== false);
+          const remainingNet = selectedRun?.remainingPayablePoisha
+            ? safeParseBigInt(selectedRun.remainingPayablePoisha)
+            : selectedRun
+              ? safeParseBigInt(selectedRun.netPayablePoisha)
+              : composerTotals.net;
+          const noChannelPicked = remainingNet > 0n && pendingChannels.length > 0 && selectedChannels.length === 0;
+          const missingAccount =
+            remainingNet > 0n &&
+            (pendingChannels.length > 0
+              ? selectedChannels.some(
+                  (ch) => !activeBankAccounts.some((acc) => acc.id === (channelFundingMap[ch] || '')),
+                )
+              : !selectedBankAccountId);
+          const badDate =
+            pendingChannels.length > 0
+              ? selectedChannels.some((ch) => {
+                  const d = channelDatesMap[ch] || disburseSettlementDate;
+                  return !d || (selectedRun?.batchDate ? d < selectedRun.batchDate : false);
+                })
+              : !disburseSettlementDate ||
+                Boolean(selectedRun?.batchDate && disburseSettlementDate < selectedRun.batchDate);
+          return (
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDisburseDialogOpen(false)}
+                disabled={submitting}
+                className="ql-btn ql-btn-secondary ql-btn-sm"
               >
-                {activeBankAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.glAccountCode})
-                    {acc.maskedNumber ? ` · ${acc.maskedNumber}` : ''}
-                    {acc.isPrincipal ? ` · ${L('Principal', 'প্রধান')}` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <div className="rounded-ql-control border border-ql-warning/35 bg-ql-warning-soft px-3 py-2 text-[12.5px] text-ql-ink">
-              {L(
-                'No active bank or MFS accounts are configured. Confirming will credit the default Bank GL (1111).',
-                'কোনো সক্রিয় ব্যাংক বা এমএফএস হিসাব নির্ধারিত নেই। নিশ্চিত করলে ডিফল্ট ব্যাংক জিএল (১১১১) ক্রেডিট হবে।',
-              )}
+                {L('Cancel', 'বাতিল')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDisburse()}
+                disabled={submitting || badDate || missingAccount || noChannelPicked}
+                className="ql-btn ql-btn-primary ql-btn-sm disabled:cursor-not-allowed disabled:opacity-45"
+                data-testid="confirm-disburse-btn"
+              >
+                <Send size={13} aria-hidden />
+                {submitting
+                  ? L('Disbursing…', 'বিতরণ হচ্ছে…')
+                  : pendingChannels.length > 0 && selectedChannels.length < pendingChannels.length
+                    ? L('Record Partial Settlement', 'আংশিক পরিশোধ নথিভুক্ত করুন')
+                    : L('Confirm & Mark Disbursed', 'বিতরণ নিশ্চিত করুন')}
+              </button>
             </div>
-          )}
-        </div>
+          );
+        })()}
+      >
+        {(() => {
+          const settledList = selectedRun?.disbursements ?? [];
+          const settledSet = new Set(settledList.map((d) => d.paymentChannel));
+          const channelBuckets = new Map<PaymentChannel, bigint>();
+          for (const line of selectedRun?.lines ?? []) {
+            const net = line.netPayPoisha !== undefined ? safeParseBigInt(line.netPayPoisha) : 0n;
+            const visible = line.netPayPoisha === undefined || net > 0n;
+            if (visible && !settledSet.has(line.paymentChannel)) {
+              channelBuckets.set(
+                line.paymentChannel,
+                (channelBuckets.get(line.paymentChannel) ?? 0n) + net,
+              );
+            }
+          }
+          const pendingChannels = Array.from(channelBuckets.entries());
+          const remainingNet = selectedRun?.remainingPayablePoisha
+            ? safeParseBigInt(selectedRun.remainingPayablePoisha)
+            : selectedRun
+              ? safeParseBigInt(selectedRun.netPayablePoisha)
+              : composerTotals.net;
+
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3 text-[13px]">
+                <div>
+                  <span className="block text-[12px] font-medium text-ql-ink-muted">
+                    {L('Payroll Period', 'হিসাবকাল')}
+                  </span>
+                  <span className="ql-num font-semibold text-ql-ink">
+                    {selectedRun?.periodCode ?? selectedRun?.batchDate ?? '—'}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="block text-[12px] font-medium text-ql-ink-muted">
+                    {L('Remaining Net Payable', 'বাকি নিট প্রদেয়')}
+                  </span>
+                  <span className="ql-num font-bold text-ql-accent">
+                    {fmtMoney(remainingNet)}
+                  </span>
+                </div>
+              </div>
+
+              {pendingChannels.length === 0 && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">
+                      {L('Actual Settlement Date', 'প্রকৃত পরিশোধের তারিখ')} *
+                    </span>
+                    <input
+                      type="date"
+                      required
+                      min={selectedRun?.batchDate}
+                      value={disburseSettlementDate}
+                      onChange={(e) => setDisburseSettlementDate(e.target.value)}
+                      className="ql-input min-h-9 w-full py-1.5 text-[13px]"
+                      data-testid="disburse-settlement-date-input"
+                    />
+                    {selectedRun?.batchDate &&
+                      disburseSettlementDate &&
+                      disburseSettlementDate < selectedRun.batchDate && (
+                        <span className="mt-1 block text-[12px] text-ql-danger">
+                          {L(
+                            `Settlement date cannot precede payroll accrual date (${selectedRun.batchDate}).`,
+                            `পরিশোধের তারিখ বকেয়া হিসাবের তারিখ (${selectedRun.batchDate})-এর আগে হতে পারবে না।`,
+                          )}
+                        </span>
+                      )}
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">
+                      {L('Bank / Wallet Reference', 'ব্যাংক / ওয়ালেট রেফারেন্স')}
+                    </span>
+                    <input
+                      type="text"
+                      value={disburseEvidenceRef}
+                      onChange={(e) => setDisburseEvidenceRef(e.target.value)}
+                      placeholder={L('e.g. BEFTN-BATCH-001', 'যেমন: BEFTN-BATCH-001')}
+                      className="ql-input ql-num min-h-9 w-full py-1.5 text-[13px]"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {settledList.length > 0 && (
+                <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3 text-[12.5px]">
+                  <p className="mb-1.5 font-semibold text-ql-ink">
+                    {L('Previously Settled Channels', 'পূর্বে পরিশোধিত মাধ্যমসমূহ')}
+                  </p>
+                  <div className="space-y-1">
+                    {settledList.map((item) => (
+                      <div key={item.id} className="flex items-center justify-between text-ql-ink-muted">
+                        <span>
+                          {CHANNEL_LABELS[item.paymentChannel]
+                            ? L(CHANNEL_LABELS[item.paymentChannel].en, CHANNEL_LABELS[item.paymentChannel].bn)
+                            : item.paymentChannel}{' '}
+                          · {item.settlementDate}
+                        </span>
+                        <span className="ql-num font-medium text-ql-ink">
+                          {fmtMoney(safeParseBigInt(item.amountPoisha))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {remainingNet > 0n && pendingChannels.length > 0 ? (
+                <div className="space-y-3">
+                  {pendingChannels.map(([channel, channelAmount], idx) => {
+                    const compatibleAccounts = activeBankAccounts.filter((acc) =>
+                      accountMatchesChannel(acc, channel),
+                    );
+                    const isIncluded = channelSelectedMap[channel] !== false;
+                    const chosenId = channelFundingMap[channel] ?? '';
+                    const channelDate = channelDatesMap[channel] ?? disburseSettlementDate;
+                    const channelRef = channelRefsMap[channel] ?? '';
+                    const channelLabel = L(CHANNEL_LABELS[channel].en, CHANNEL_LABELS[channel].bn);
+                    const dateBeforeAccrual = Boolean(
+                      selectedRun?.batchDate && channelDate && channelDate < selectedRun.batchDate,
+                    );
+                    return (
+                      <div
+                        key={channel}
+                        className="space-y-2.5 rounded-ql-control border border-ql-border bg-ql-surface p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                          <label className="flex cursor-pointer items-center gap-2 font-semibold text-ql-ink">
+                            <input
+                              type="checkbox"
+                              checked={isIncluded}
+                              onChange={(e) =>
+                                setChannelSelectedMap((prev) => ({
+                                  ...prev,
+                                  [channel]: e.target.checked,
+                                }))
+                              }
+                              className="h-4 w-4 rounded border-ql-border-strong accent-ql-brand focus-visible:ring-2 focus-visible:ring-ql-focus"
+                            />
+                            <span>
+                              {channelLabel} {L('Settlement', 'পরিশোধ')}
+                            </span>
+                          </label>
+                          {channelAmount > 0n && (
+                            <span className="ql-num font-semibold text-ql-ink">
+                              {fmtMoney(channelAmount)}
+                            </span>
+                          )}
+                        </div>
+                        {isIncluded && (
+                          <div className="space-y-2.5 pt-0.5">
+                            {compatibleAccounts.length > 0 ? (
+                              <label className="block">
+                                <span className="mb-1 block text-[12px] font-medium text-ql-ink-muted">
+                                  {L('Funding Account', 'পরিশোধ হিসাব')} *
+                                </span>
+                                <select
+                                  value={chosenId}
+                                  onChange={(e) =>
+                                    setChannelFundingMap((prev) => ({
+                                      ...prev,
+                                      [channel]: e.target.value,
+                                    }))
+                                  }
+                                  className="ql-select min-h-9 w-full py-1.5 text-[13px]"
+                                  data-testid={
+                                    idx === 0
+                                      ? 'disburse-bank-account-select'
+                                      : `disburse-bank-account-select-${channel.toLowerCase()}`
+                                  }
+                                >
+                                  {compatibleAccounts.map((acc) => (
+                                    <option key={acc.id} value={acc.id}>
+                                      {acc.name} ({acc.glAccountCode})
+                                      {acc.maskedNumber ? ` · ${acc.maskedNumber}` : ''}
+                                      {acc.isPrincipal ? ` · ${L('Principal', 'প্রধান')}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            ) : (
+                              <div className="rounded-ql-control border border-ql-danger/35 bg-ql-danger-soft px-3 py-2 text-[12.5px] text-ql-ink">
+                                {L(
+                                  `No active ${channelLabel} funding account is configured. Add one under Banking & MFS before settling this channel.`,
+                                  `এই মাধ্যমের (${channelLabel}) জন্য কোনো সক্রিয় হিসাব নির্ধারিত নেই। পরিশোধের আগে ব্যাংকিং ও এমএফএস সেটআপে একটি হিসাব যোগ করুন।`,
+                                )}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                              <label className="block">
+                                <span className="mb-1 block text-[12px] font-medium text-ql-ink-muted">
+                                  {L('Settlement Date', 'পরিশোধের তারিখ')} *
+                                </span>
+                                <input
+                                  type="date"
+                                  required
+                                  min={selectedRun?.batchDate}
+                                  value={channelDate}
+                                  onChange={(e) =>
+                                    setChannelDatesMap((prev) => ({
+                                      ...prev,
+                                      [channel]: e.target.value,
+                                    }))
+                                  }
+                                  className="ql-input min-h-9 w-full py-1.5 text-[13px]"
+                                  data-testid={
+                                    idx === 0
+                                      ? 'disburse-settlement-date-input'
+                                      : `disburse-settlement-date-input-${channel.toLowerCase()}`
+                                  }
+                                />
+                                {dateBeforeAccrual && (
+                                  <span className="mt-1 block text-[12px] text-ql-danger">
+                                    {L(
+                                      `Cannot precede accrual date (${selectedRun?.batchDate}).`,
+                                      `বকেয়া তারিখ (${selectedRun?.batchDate})-এর আগে হতে পারবে না।`,
+                                    )}
+                                  </span>
+                                )}
+                              </label>
+                              <label className="block">
+                                <span className="mb-1 block text-[12px] font-medium text-ql-ink-muted">
+                                  {L('Payment Reference', 'পরিশোধ রেফারেন্স')}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={channelRef}
+                                  onChange={(e) =>
+                                    setChannelRefsMap((prev) => ({
+                                      ...prev,
+                                      [channel]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={L('e.g. BEFTN-BATCH-001', 'যেমন: BEFTN-BATCH-001')}
+                                  className="ql-input ql-num min-h-9 w-full py-1.5 text-[13px]"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : remainingNet > 0n ? (
+                activeBankAccounts.length > 0 ? (
+                  <label className="block">
+                    <span className="mb-1.5 block text-[12px] font-semibold text-ql-ink-muted">
+                      {L('Funding Bank / MFS Account', 'পরিশোধ ব্যাংক / এমএফএস হিসাব')}
+                    </span>
+                    <select
+                      value={selectedBankAccountId}
+                      onChange={(e) => setSelectedBankAccountId(e.target.value)}
+                      className="ql-select min-h-9 w-full py-1.5 text-[13px]"
+                      data-testid="disburse-bank-account-select"
+                    >
+                      {activeBankAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({acc.glAccountCode})
+                          {acc.maskedNumber ? ` · ${acc.maskedNumber}` : ''}
+                          {acc.isPrincipal ? ` · ${L('Principal', 'প্রধান')}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <div className="rounded-ql-control border border-ql-danger/35 bg-ql-danger-soft px-3 py-2 text-[12.5px] text-ql-ink">
+                    {L(
+                      'No active Bank, MFS wallet, or Cash account is configured. Add one in Company Setup before recording payroll disbursement.',
+                      'কোনো সক্রিয় ব্যাংক, এমএফএস ওয়ালেট বা নগদ হিসাব নেই। বেতন পরিশোধ নথিভুক্ত করার আগে কোম্পানি সেটআপে হিসাব যুক্ত করুন।',
+                    )}
+                  </div>
+                )
+              ) : null}
+            </div>
+          );
+        })()}
       </Dialog>
 
       <InstitutionalVoucherModal

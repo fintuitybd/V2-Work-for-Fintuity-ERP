@@ -177,6 +177,13 @@ export async function updatePeriodStatus(
   if (!['OPEN', 'CLOSED', 'LOCKED'].includes(input.status)) {
     throw new AppError(400, 'PERIOD_STATUS_INVALID', 'Choose OPEN, CLOSED or LOCKED.');
   }
+  if (input.status === 'LOCKED') {
+    throw new AppError(
+      409,
+      'PERIOD_LOCK_REQUIRES_CLOSE_WORKFLOW',
+      'Locking an accounting period requires an approved close run through the close workflow.',
+    );
+  }
   const reason = input.reason.trim();
   if (reason.length < 3 || reason.length > 500) {
     throw new AppError(

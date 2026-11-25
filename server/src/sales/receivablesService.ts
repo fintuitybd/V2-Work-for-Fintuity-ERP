@@ -51,6 +51,7 @@ export interface SalesReceiptAllocationDto {
   documentNo: string;
   documentDate: string;
   dueDate: string;
+  allocationDate: string;
   amountPoisha: string;
   amountBdt: string;
   writeOffPoisha: string;
@@ -181,7 +182,18 @@ export interface ArAgeingDto {
 export interface CustomerStatementLineDto {
   id: string;
   date: string;
-  kind: 'SALES_INVOICE' | 'DEBIT_NOTE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF' | 'ADVANCE_ALLOCATION';
+  kind:
+    | 'SALES_INVOICE'
+    | 'DEBIT_NOTE'
+    | 'CREDIT_NOTE'
+    | 'RECEIPT'
+    | 'WRITE_OFF'
+    | 'ADVANCE_ALLOCATION'
+    | 'SALES_INVOICE_REVERSAL'
+    | 'DEBIT_NOTE_REVERSAL'
+    | 'CREDIT_NOTE_REVERSAL'
+    | 'RECEIPT_REVERSAL'
+    | 'WRITE_OFF_REVERSAL';
   reference: string;
   memo: string;
   debitPoisha: string;
@@ -421,18 +433,21 @@ async function lockInvoices(
   companyId: string,
   partyId: string,
   documentIds: readonly string[],
-): Promise<Map<string, { id: string; document_no: string | null; gross_poisha: string; due_date: Date }>> {
+): Promise<
+  Map<string, { id: string; document_no: string | null; gross_poisha: string; doc_date: Date; due_date: Date }>
+> {
   if (documentIds.length === 0) return new Map();
   const result = await client.query<{
     id: string;
     document_no: string | null;
     gross_poisha: string;
+    doc_date: Date;
     due_date: Date;
     party_id: string;
     status: string;
     doc_type: string;
   }>(
-    `SELECT id, document_no, gross_poisha::text AS gross_poisha, due_date, party_id, status, doc_type
+    `SELECT id, document_no, gross_poisha::text AS gross_poisha, doc_date, due_date, party_id, status, doc_type
        FROM sales_documents
       WHERE company_id = $1 AND id = ANY($2::uuid[])
       ORDER BY id ASC
@@ -562,10 +577,11 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
     document_no: string;
     doc_date: Date;
     due_date: Date;
+    allocation_date: Date;
     amount_poisha: string;
     write_off_poisha: string;
   }>(
-    `SELECT al.id, al.document_id, d.document_no, d.doc_date, d.due_date,
+    `SELECT al.id, al.document_id, d.document_no, d.doc_date, d.due_date, al.allocation_date,
             al.amount_poisha::text AS amount_poisha, al.write_off_poisha::text AS write_off_poisha
        FROM sales_receipt_allocations al
        JOIN sales_documents d ON d.company_id = al.company_id AND d.id = al.document_id
@@ -625,6 +641,7 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
       documentNo: entry.document_no,
       documentDate: formatDatabaseDate(entry.doc_date),
       dueDate: formatDatabaseDate(entry.due_date),
+      allocationDate: formatDatabaseDate(entry.allocation_date),
       amountPoisha: entry.amount_poisha,
       amountBdt: formatPoishaAsBdt(entry.amount_poisha),
       writeOffPoisha: entry.write_off_poisha,
@@ -707,7 +724,20 @@ export async function postSalesReceipt(
       seenDocumentIds.add(entry.documentId);
     }
     const documentIds = [...seenDocumentIds];
-    await lockInvoices(client, input.companyId, party.id, documentIds);
+    const lockedInvoices = await lockInvoices(client, input.companyId, party.id, documentIds);
+    for (const allocation of allocationInputs) {
+      const inv = lockedInvoices.get(allocation.documentId);
+      if (inv) {
+        const invDocIso = formatDatabaseDate(inv.doc_date);
+        if (receiptDate < invDocIso) {
+          throw new AppError(
+            400,
+            'SALES_ALLOCATION_DATE_BEFORE_INVOICE',
+            `Receipt date (${receiptDate}) cannot precede invoice date (${invDocIso}) when allocating on receipt. Post an unapplied receipt and allocate on or after ${invDocIso}.`,
+          );
+        }
+      }
+    }
     const openAmounts = await loadOpenAmounts(client, input.companyId, documentIds);
     const cashAllocated = allocationInputs.reduce((sum, entry) => sum + entry.amount, 0n);
     const writeOff = allocationInputs.reduce((sum, entry) => sum + entry.writeOff, 0n);
@@ -872,12 +902,13 @@ export async function postSalesReceipt(
     for (const allocation of allocationInputs) {
       await client.query(
         `INSERT INTO sales_receipt_allocations (
-           company_id, receipt_id, document_id, amount_poisha, write_off_poisha, created_by
-         ) VALUES ($1,$2,$3,$4,$5,$6)`,
+           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
         [
           input.companyId,
           receiptId,
           allocation.documentId,
+          receiptDate,
           allocation.amount.toString(),
           allocation.writeOff.toString(),
           input.actorUserId,
@@ -923,6 +954,7 @@ export async function allocateSalesReceipt(
   input: SalesAuditContext & {
     companyId: string;
     receiptId: string;
+    allocationDate?: string | null;
     allocations: SalesReceiptAllocationInput[];
   },
 ): Promise<SalesReceiptDto> {
@@ -931,11 +963,12 @@ export async function allocateSalesReceipt(
       id: string;
       status: string;
       party_id: string;
+      receipt_date: Date;
       amount_poisha: string;
       tds_deducted_poisha: string;
       vds_deducted_poisha: string;
     }>(
-      `SELECT id, status, party_id, amount_poisha::text AS amount_poisha,
+      `SELECT id, status, party_id, receipt_date, amount_poisha::text AS amount_poisha,
               COALESCE(tds_deducted_poisha, 0)::text AS tds_deducted_poisha,
               COALESCE(vds_deducted_poisha, 0)::text AS vds_deducted_poisha
          FROM sales_receipts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -945,6 +978,7 @@ export async function allocateSalesReceipt(
     if (!receipt) throw new AppError(404, 'SALES_RECEIPT_NOT_FOUND', 'Customer receipt not found.');
     if (receipt.status !== 'POSTED')
       throw new AppError(409, 'SALES_RECEIPT_REVERSED', 'A reversed receipt cannot be allocated.');
+    const receiptDateIso = formatDatabaseDate(receipt.receipt_date);
     const existing = await client.query<{ amount_poisha: string }>(
       `SELECT COALESCE(sum(amount_poisha), 0)::text AS amount_poisha
          FROM sales_receipt_allocations WHERE company_id = $1 AND receipt_id = $2`,
@@ -989,7 +1023,40 @@ export async function allocateSalesReceipt(
       seenDocumentIds.add(entry.documentId);
     }
     const documentIds = [...seenDocumentIds];
-    await lockInvoices(client, input.companyId, receipt.party_id, documentIds);
+    const lockedInvoices = await lockInvoices(client, input.companyId, receipt.party_id, documentIds);
+    let maxInvoiceDocDate: string | null = null;
+    for (const inv of lockedInvoices.values()) {
+      const invDocIso = formatDatabaseDate(inv.doc_date);
+      if (!maxInvoiceDocDate || invDocIso > maxInvoiceDocDate) {
+        maxInvoiceDocDate = invDocIso;
+      }
+    }
+    let effectiveAllocationDate: string;
+    if (input.allocationDate !== undefined && input.allocationDate !== null && input.allocationDate.trim() !== '') {
+      const requestedDate = input.allocationDate.trim();
+      if (!isValidIsoDate(requestedDate)) {
+        throw new AppError(400, 'INVALID_DATE', 'Use a real allocation date in YYYY-MM-DD format.');
+      }
+      if (requestedDate < receiptDateIso) {
+        throw new AppError(
+          400,
+          'SALES_ALLOCATION_DATE_BEFORE_RECEIPT',
+          `Allocation date (${requestedDate}) cannot precede receipt date (${receiptDateIso}).`,
+        );
+      }
+      if (maxInvoiceDocDate && requestedDate < maxInvoiceDocDate) {
+        throw new AppError(
+          400,
+          'SALES_ALLOCATION_DATE_BEFORE_INVOICE',
+          `Allocation date (${requestedDate}) cannot precede invoice date (${maxInvoiceDocDate}).`,
+        );
+      }
+      effectiveAllocationDate = requestedDate;
+    } else {
+      effectiveAllocationDate =
+        maxInvoiceDocDate && maxInvoiceDocDate > receiptDateIso ? maxInvoiceDocDate : receiptDateIso;
+    }
+
     const openAmounts = await loadOpenAmounts(client, input.companyId, documentIds);
     for (const allocation of allocationInputs) {
       const open = openAmounts.get(allocation.documentId) ?? 0n;
@@ -1009,9 +1076,16 @@ export async function allocateSalesReceipt(
     for (const allocation of allocationInputs) {
       await client.query(
         `INSERT INTO sales_receipt_allocations (
-           company_id, receipt_id, document_id, amount_poisha, write_off_poisha, created_by
-         ) VALUES ($1,$2,$3,$4,0,$5)`,
-        [input.companyId, input.receiptId, allocation.documentId, allocation.amount.toString(), input.actorUserId],
+           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by
+         ) VALUES ($1,$2,$3,$4,$5,0,$6)`,
+        [
+          input.companyId,
+          input.receiptId,
+          allocation.documentId,
+          effectiveAllocationDate,
+          allocation.amount.toString(),
+          input.actorUserId,
+        ],
       );
     }
     await writeAuditEvent(client, {
@@ -1023,6 +1097,7 @@ export async function allocateSalesReceipt(
       entityType: 'sales_receipt',
       entityId: input.receiptId,
       after: {
+        allocationDate: effectiveAllocationDate,
         allocations: allocationInputs.map((entry) => ({
           documentId: entry.documentId,
           amountPoisha: entry.amount.toString(),
@@ -1070,6 +1145,20 @@ export async function reverseSalesReceipt(
     if (!receipt) throw new AppError(404, 'SALES_RECEIPT_NOT_FOUND', 'Customer receipt not found.');
     if (receipt.status === 'REVERSED') {
       throw new AppError(409, 'SALES_RECEIPT_ALREADY_REVERSED', 'This receipt has already been reversed.');
+    }
+    const mfsManaged = await client.query<{ id: string; provider: string; external_trx_id: string }>(
+      `SELECT id, provider, external_trx_id
+         FROM mfs_webhook_events
+        WHERE company_id = $1 AND sales_receipt_id = $2
+        LIMIT 1`,
+      [input.companyId, input.receiptId],
+    );
+    if (mfsManaged.rows[0]) {
+      throw new AppError(
+        409,
+        'SALES_RECEIPT_MFS_MANAGED',
+        `Receipt ${input.receiptId} was created from ${mfsManaged.rows[0].provider} webhook ${mfsManaged.rows[0].external_trx_id} and cannot be reversed directly through sales receipts.`,
+      );
     }
     if (!receipt.journal_id) {
       throw new AppError(
@@ -1226,42 +1315,57 @@ export async function getSalesReceipt(
   return receiptById(database, companyId, receiptId);
 }
 
-export async function getArAgeing(
+interface DatedOpenInvoiceRow {
+  document_id: string;
+  document_no: string | null;
+  statutory_serial: string | null;
+  party_id: string;
+  party_code: string;
+  party_name_en: string;
+  doc_date: Date;
+  due_date: Date;
+  gross_poisha: string;
+  allocated_poisha: string;
+  write_off_poisha: string;
+  credited_poisha: string;
+  outstanding_poisha: string;
+}
+
+async function queryDatedOpenInvoices(
   database: Queryable,
   companyId: string,
   asOf: string,
-  partyId?: string,
-  branchId?: string | null,
-): Promise<ArAgeingDto> {
-  if (!isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real ageing date in YYYY-MM-DD format.');
+  options: {
+    partyId?: string;
+    branchId?: string | null;
+    includeDebitNotes: boolean;
+    includeNegativeOutstanding: boolean;
+    orderBy: 'DUE_DATE' | 'PARTY_DUE_DATE';
+  },
+): Promise<DatedOpenInvoiceRow[]> {
   const params: unknown[] = [companyId, asOf];
   let partyFilter = '';
-  if (partyId) {
-    params.push(partyId);
+  if (options.partyId) {
+    params.push(options.partyId);
     partyFilter = ` AND d.party_id = $${params.length}`;
   }
   let branchFilter = '';
-  if (branchId === 'UNASSIGNED') {
+  if (options.branchId === 'UNASSIGNED') {
     branchFilter = ' AND d.branch_id IS NULL';
-  } else if (branchId) {
-    params.push(branchId);
+  } else if (options.branchId) {
+    params.push(options.branchId);
     branchFilter = ` AND d.branch_id = $${params.length}`;
   }
-  const open = await database.query<{
-    document_id: string;
-    document_no: string | null;
-    statutory_serial: string | null;
-    party_id: string;
-    party_code: string;
-    party_name_en: string;
-    doc_date: Date;
-    due_date: Date;
-    gross_poisha: string;
-    allocated_poisha: string;
-    write_off_poisha: string;
-    credited_poisha: string;
-    outstanding_poisha: string;
-  }>(
+  const docTypeFilter = options.includeDebitNotes
+    ? `d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')`
+    : `d.doc_type = 'SALES_INVOICE'`;
+  const outstandingOperator = options.includeNegativeOutstanding ? '<> 0' : '> 0';
+  const orderByClause =
+    options.orderBy === 'PARTY_DUE_DATE'
+      ? 'p.name_en ASC, d.due_date ASC, d.document_no ASC'
+      : 'd.due_date ASC, d.document_no ASC';
+
+  const result = await database.query<DatedOpenInvoiceRow>(
     `SELECT d.id AS document_id, d.document_no, d.statutory_serial, d.party_id,
             p.code AS party_code, p.name_en AS party_name_en, d.doc_date, d.due_date,
             d.gross_poisha::text AS gross_poisha,
@@ -1272,35 +1376,76 @@ export async function getArAgeing(
               - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0))::text AS outstanding_poisha
        FROM sales_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+       LEFT JOIN journals d_rev
+         ON d_rev.company_id = d.company_id
+        AND d_rev.id = d.reversal_journal_id
        LEFT JOIN (
          SELECT al.company_id, al.document_id,
                 sum(al.amount_poisha) AS allocated_poisha,
                 sum(al.write_off_poisha) AS write_off_poisha
            FROM sales_receipt_allocations al
-           JOIN sales_receipts r ON r.company_id = al.company_id AND r.id = al.receipt_id
-          WHERE r.status = 'POSTED' AND r.receipt_date <= $2::date
-            AND al.created_at < ($2::date + interval '1 day')
+           JOIN sales_receipts r
+             ON r.company_id = al.company_id
+            AND r.id = al.receipt_id
+           LEFT JOIN journals r_rev
+             ON r_rev.company_id = r.company_id
+            AND r_rev.id = r.reversal_journal_id
+          WHERE r.company_id = $1
+            AND r.receipt_date <= $2::date
+            AND al.allocation_date <= $2::date
+            AND (r.status = 'POSTED' OR (r.status = 'REVERSED' AND r_rev.posting_date > $2::date))
           GROUP BY al.company_id, al.document_id
        ) a ON a.company_id = d.company_id AND a.document_id = d.id
        LEFT JOIN (
-         SELECT company_id, document_id, sum(amount_poisha) AS adv_allocated_poisha
-           FROM customer_advance_allocations
-          WHERE allocation_date <= $2::date
-          GROUP BY company_id, document_id
+         SELECT caa_row.company_id, caa_row.document_id, sum(caa_row.amount_poisha) AS adv_allocated_poisha
+           FROM customer_advance_allocations caa_row
+           JOIN customer_advances ca
+             ON ca.company_id = caa_row.company_id
+            AND ca.id = caa_row.advance_id
+          WHERE caa_row.company_id = $1
+            AND ca.status <> 'REVERSED'
+            AND caa_row.allocation_date <= $2::date
+          GROUP BY caa_row.company_id, caa_row.document_id
        ) caa ON caa.company_id = d.company_id AND caa.document_id = d.id
        LEFT JOIN (
-         SELECT company_id, original_document_id, sum(gross_poisha) AS credited_poisha
-           FROM sales_documents
-          WHERE doc_type = 'CREDIT_NOTE' AND status = 'POSTED' AND doc_date <= $2::date
-          GROUP BY company_id, original_document_id
+         SELECT cn.company_id, cn.original_document_id, sum(cn.gross_poisha) AS credited_poisha
+           FROM sales_documents cn
+           LEFT JOIN journals cn_rev
+             ON cn_rev.company_id = cn.company_id
+            AND cn_rev.id = cn.reversal_journal_id
+          WHERE cn.company_id = $1
+            AND cn.doc_type = 'CREDIT_NOTE'
+            AND cn.doc_date <= $2::date
+            AND (cn.status = 'POSTED' OR (cn.status = 'REVERSED' AND cn_rev.posting_date > $2::date))
+          GROUP BY cn.company_id, cn.original_document_id
        ) c ON c.company_id = d.company_id AND c.original_document_id = d.id
-      WHERE d.company_id = $1 AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
-        AND d.status = 'POSTED' AND d.doc_date <= $2::date
+      WHERE d.company_id = $1
+        AND ${docTypeFilter}
+        AND d.doc_date <= $2::date
+        AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND d_rev.posting_date > $2::date))
         AND (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(caa.adv_allocated_poisha, 0)
-             - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0)) <> 0${partyFilter}${branchFilter}
-      ORDER BY p.name_en ASC, d.due_date ASC, d.document_no ASC`,
+             - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0)) ${outstandingOperator}${partyFilter}${branchFilter}
+      ORDER BY ${orderByClause}`,
     params,
   );
+  return result.rows;
+}
+
+export async function getArAgeing(
+  database: Queryable,
+  companyId: string,
+  asOf: string,
+  partyId?: string,
+  branchId?: string | null,
+): Promise<ArAgeingDto> {
+  if (!isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real ageing date in YYYY-MM-DD format.');
+  const openRows = await queryDatedOpenInvoices(database, companyId, asOf, {
+    ...(partyId ? { partyId } : {}),
+    ...(branchId !== undefined ? { branchId } : {}),
+    includeDebitNotes: true,
+    includeNegativeOutstanding: true,
+    orderBy: 'PARTY_DUE_DATE',
+  });
   const creditsParams: unknown[] = [companyId, asOf];
   let creditPartyFilter = '';
   if (partyId) {
@@ -1328,17 +1473,35 @@ export async function getArAgeing(
               - COALESCE(sum(al.amount_poisha), 0))::text AS unapplied_poisha
        FROM sales_receipts r
        JOIN parties p ON p.company_id = r.company_id AND p.id = r.party_id
-       LEFT JOIN sales_receipt_allocations al
-         ON al.company_id = r.company_id AND al.receipt_id = r.id
-        AND al.created_at < ($2::date + interval '1 day')
-      WHERE r.company_id = $1 AND r.status = 'POSTED' AND r.receipt_date <= $2::date${creditPartyFilter}
+       LEFT JOIN journals r_rev
+         ON r_rev.company_id = r.company_id
+        AND r_rev.id = r.reversal_journal_id
+       LEFT JOIN (
+         SELECT al.company_id, al.receipt_id, al.amount_poisha
+           FROM sales_receipt_allocations al
+           JOIN sales_documents sd
+             ON sd.company_id = al.company_id
+            AND sd.id = al.document_id
+           LEFT JOIN journals sd_rev
+             ON sd_rev.company_id = sd.company_id
+            AND sd_rev.id = sd.reversal_journal_id
+          WHERE al.company_id = $1
+            AND al.allocation_date <= $2::date
+            AND sd.doc_date <= $2::date
+            AND (sd.status = 'POSTED' OR (sd.status = 'REVERSED' AND sd_rev.posting_date > $2::date))
+       ) al
+         ON al.company_id = r.company_id
+        AND al.receipt_id = r.id
+      WHERE r.company_id = $1
+        AND r.receipt_date <= $2::date
+        AND (r.status = 'POSTED' OR (r.status = 'REVERSED' AND r_rev.posting_date > $2::date))${creditPartyFilter}
       GROUP BY r.id, p.code, p.name_en
      HAVING ((r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))
               - COALESCE(sum(al.amount_poisha), 0)) > 0
       ORDER BY r.receipt_date ASC`,
     creditsParams,
   );
-  const rows: ArAgeingRowDto[] = open.rows.map((row) => {
+  const rows: ArAgeingRowDto[] = openRows.map((row) => {
     const outstanding = BigInt(row.outstanding_poisha);
     const daysOverdue = daysBetween(formatDatabaseDate(row.due_date), asOf);
     return {
@@ -1477,90 +1640,154 @@ export async function getCustomerStatement(
 
   const before = await database.query<{
     invoices: string;
+    invoice_reversals: string;
     credits: string;
+    credit_reversals: string;
     receipts: string;
+    receipt_reversals: string;
     write_offs: string;
+    write_off_reversals: string;
     advance_allocations: string;
   }>(
     `SELECT
        COALESCE((SELECT sum(gross_poisha) FROM sales_documents
                   WHERE company_id = $1 AND party_id = $2 AND doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
-                    AND status = 'POSTED' AND doc_date < $3::date), 0)::text AS invoices,
+                    AND status IN ('POSTED', 'REVERSED') AND doc_date < $3::date), 0)::text AS invoices,
+       COALESCE((SELECT sum(d.gross_poisha) FROM sales_documents d
+                   JOIN journals rev_j ON rev_j.company_id = d.company_id AND rev_j.id = d.reversal_journal_id
+                  WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
+                    AND d.status = 'REVERSED' AND rev_j.posting_date < $3::date), 0)::text AS invoice_reversals,
        COALESCE((SELECT sum(gross_poisha) FROM sales_documents
                   WHERE company_id = $1 AND party_id = $2 AND doc_type = 'CREDIT_NOTE'
-                    AND status = 'POSTED' AND doc_date < $3::date), 0)::text AS credits,
+                    AND status IN ('POSTED', 'REVERSED') AND doc_date < $3::date), 0)::text AS credits,
+       COALESCE((SELECT sum(d.gross_poisha) FROM sales_documents d
+                   JOIN journals rev_j ON rev_j.company_id = d.company_id AND rev_j.id = d.reversal_journal_id
+                  WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type = 'CREDIT_NOTE'
+                    AND d.status = 'REVERSED' AND rev_j.posting_date < $3::date), 0)::text AS credit_reversals,
        COALESCE((SELECT sum(amount_poisha + COALESCE(tds_deducted_poisha, 0) + COALESCE(vds_deducted_poisha, 0))
                    FROM sales_receipts
-                  WHERE company_id = $1 AND party_id = $2 AND status = 'POSTED'
+                  WHERE company_id = $1 AND party_id = $2 AND status IN ('POSTED', 'REVERSED')
                     AND receipt_date < $3::date), 0)::text AS receipts,
+       COALESCE((SELECT sum(r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))
+                   FROM sales_receipts r
+                   JOIN journals rev_j ON rev_j.company_id = r.company_id AND rev_j.id = r.reversal_journal_id
+                  WHERE r.company_id = $1 AND r.party_id = $2 AND r.status = 'REVERSED'
+                    AND rev_j.posting_date < $3::date), 0)::text AS receipt_reversals,
        COALESCE((SELECT sum(al.write_off_poisha) FROM sales_receipt_allocations al
                   JOIN sales_receipts r ON r.company_id = al.company_id AND r.id = al.receipt_id
-                 WHERE al.company_id = $1 AND r.party_id = $2 AND r.status = 'POSTED'
+                 WHERE al.company_id = $1 AND r.party_id = $2 AND r.status IN ('POSTED', 'REVERSED')
                    AND r.receipt_date < $3::date), 0)::text AS write_offs,
+       COALESCE((SELECT sum(al.write_off_poisha) FROM sales_receipt_allocations al
+                  JOIN sales_receipts r ON r.company_id = al.company_id AND r.id = al.receipt_id
+                  JOIN journals rev_j ON rev_j.company_id = r.company_id AND rev_j.id = r.reversal_journal_id
+                 WHERE al.company_id = $1 AND r.party_id = $2 AND r.status = 'REVERSED'
+                   AND rev_j.posting_date < $3::date), 0)::text AS write_off_reversals,
        COALESCE((SELECT sum(caa.amount_poisha) FROM customer_advance_allocations caa
                   JOIN customer_advances ca ON ca.company_id = caa.company_id AND ca.id = caa.advance_id
-                 WHERE caa.company_id = $1 AND ca.party_id = $2
+                 WHERE caa.company_id = $1 AND ca.party_id = $2 AND ca.status <> 'REVERSED'
                    AND caa.allocation_date < $3::date), 0)::text AS advance_allocations`,
     [companyId, partyId, from],
   );
   const opening =
     BigInt(before.rows[0]?.invoices ?? '0') -
-    BigInt(before.rows[0]?.credits ?? '0') -
-    BigInt(before.rows[0]?.receipts ?? '0') -
-    BigInt(before.rows[0]?.write_offs ?? '0') -
+    BigInt(before.rows[0]?.invoice_reversals ?? '0') -
+    BigInt(before.rows[0]?.credits ?? '0') +
+    BigInt(before.rows[0]?.credit_reversals ?? '0') -
+    BigInt(before.rows[0]?.receipts ?? '0') +
+    BigInt(before.rows[0]?.receipt_reversals ?? '0') -
+    BigInt(before.rows[0]?.write_offs ?? '0') +
+    BigInt(before.rows[0]?.write_off_reversals ?? '0') -
     BigInt(before.rows[0]?.advance_allocations ?? '0');
 
   const entries = await database.query<{
     id: string;
     entry_date: Date;
-    kind: 'SALES_INVOICE' | 'DEBIT_NOTE' | 'CREDIT_NOTE' | 'RECEIPT' | 'WRITE_OFF' | 'ADVANCE_ALLOCATION';
+    kind: CustomerStatementLineDto['kind'];
     reference: string;
     memo: string;
     debit_poisha: string;
     credit_poisha: string;
     sort_order: number;
   }>(
-    `SELECT d.id, d.doc_date AS entry_date, d.doc_type AS kind,
+    `SELECT d.id::text AS id, d.doc_date AS entry_date, d.doc_type AS kind,
             COALESCE(d.document_no, 'Draft') AS reference,
             CONCAT(CASE WHEN d.doc_type = 'DEBIT_NOTE' THEN 'Debit note ' ELSE 'Invoice for ' END, d.document_no) AS memo,
             d.gross_poisha::text AS debit_poisha, '0' AS credit_poisha, 1 AS sort_order
        FROM sales_documents d
       WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
-        AND d.status = 'POSTED' AND d.doc_date BETWEEN $3::date AND $4::date
+        AND d.status IN ('POSTED', 'REVERSED') AND d.doc_date BETWEEN $3::date AND $4::date
      UNION ALL
-     SELECT d.id, d.doc_date, d.doc_type,
+     SELECT d.id::text, d.doc_date, d.doc_type,
             COALESCE(d.document_no, 'Draft'),
             CONCAT('Credit note for ', COALESCE(d.original_document_no, '')),
             '0', d.gross_poisha::text, 2
        FROM sales_documents d
       WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type = 'CREDIT_NOTE'
-        AND d.status = 'POSTED' AND d.doc_date BETWEEN $3::date AND $4::date
+        AND d.status IN ('POSTED', 'REVERSED') AND d.doc_date BETWEEN $3::date AND $4::date
      UNION ALL
-     SELECT r.id, r.receipt_date, 'RECEIPT', r.receipt_number,
+     SELECT r.id::text, r.receipt_date, 'RECEIPT', r.receipt_number,
             CONCAT('Customer receipt', CASE WHEN r.reference IS NULL THEN '' ELSE CONCAT(' · ', r.reference) END),
             '0', (r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))::text, 3
        FROM sales_receipts r
-      WHERE r.company_id = $1 AND r.party_id = $2 AND r.status = 'POSTED'
+      WHERE r.company_id = $1 AND r.party_id = $2 AND r.status IN ('POSTED', 'REVERSED')
         AND r.receipt_date BETWEEN $3::date AND $4::date
      UNION ALL
-     SELECT r.id, r.receipt_date, 'WRITE_OFF', r.receipt_number,
+     SELECT CONCAT(r.id::text, ':write-off'), r.receipt_date, 'WRITE_OFF', r.receipt_number,
             CONCAT('Receivable write-off on ', r.receipt_number),
             '0', sum(al.write_off_poisha)::text, 4
        FROM sales_receipts r
        JOIN sales_receipt_allocations al ON al.company_id = r.company_id AND al.receipt_id = r.id
-      WHERE r.company_id = $1 AND r.party_id = $2 AND r.status = 'POSTED'
+      WHERE r.company_id = $1 AND r.party_id = $2 AND r.status IN ('POSTED', 'REVERSED')
         AND r.receipt_date BETWEEN $3::date AND $4::date
       GROUP BY r.id
      HAVING sum(al.write_off_poisha) > 0
      UNION ALL
-     SELECT caa.id, caa.allocation_date, 'ADVANCE_ALLOCATION', ca.advance_number,
+     SELECT caa.id::text, caa.allocation_date, 'ADVANCE_ALLOCATION', ca.advance_number,
             CONCAT('Customer advance applied to ', COALESCE(d.document_no, 'invoice')),
             '0', caa.amount_poisha::text, 5
        FROM customer_advance_allocations caa
        JOIN customer_advances ca ON ca.company_id = caa.company_id AND ca.id = caa.advance_id
        LEFT JOIN sales_documents d ON d.company_id = caa.company_id AND d.id = caa.document_id
-      WHERE caa.company_id = $1 AND ca.party_id = $2
+      WHERE caa.company_id = $1 AND ca.party_id = $2 AND ca.status <> 'REVERSED'
         AND caa.allocation_date BETWEEN $3::date AND $4::date
+     UNION ALL
+     SELECT rev_j.id::text, rev_j.posting_date,
+            CASE WHEN d.doc_type = 'DEBIT_NOTE' THEN 'DEBIT_NOTE_REVERSAL' ELSE 'SALES_INVOICE_REVERSAL' END,
+            COALESCE(d.document_no, 'Draft'),
+            CONCAT('Reversal of ', CASE WHEN d.doc_type = 'DEBIT_NOTE' THEN 'debit note ' ELSE 'invoice ' END, COALESCE(d.document_no, '')),
+            '0', d.gross_poisha::text, 6
+       FROM sales_documents d
+       JOIN journals rev_j ON rev_j.company_id = d.company_id AND rev_j.id = d.reversal_journal_id
+      WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
+        AND d.status = 'REVERSED' AND rev_j.posting_date BETWEEN $3::date AND $4::date
+     UNION ALL
+     SELECT rev_j.id::text, rev_j.posting_date, 'CREDIT_NOTE_REVERSAL',
+            COALESCE(d.document_no, 'Draft'),
+            CONCAT('Reversal of credit note ', COALESCE(d.document_no, '')),
+            d.gross_poisha::text, '0', 7
+       FROM sales_documents d
+       JOIN journals rev_j ON rev_j.company_id = d.company_id AND rev_j.id = d.reversal_journal_id
+      WHERE d.company_id = $1 AND d.party_id = $2 AND d.doc_type = 'CREDIT_NOTE'
+        AND d.status = 'REVERSED' AND rev_j.posting_date BETWEEN $3::date AND $4::date
+     UNION ALL
+     SELECT rev_j.id::text, rev_j.posting_date, 'RECEIPT_REVERSAL', r.receipt_number,
+            CONCAT('Reversal of customer receipt ', r.receipt_number),
+            (r.amount_poisha + COALESCE(r.tds_deducted_poisha, 0) + COALESCE(r.vds_deducted_poisha, 0))::text, '0', 8
+       FROM sales_receipts r
+       JOIN journals rev_j ON rev_j.company_id = r.company_id AND rev_j.id = r.reversal_journal_id
+      WHERE r.company_id = $1 AND r.party_id = $2 AND r.status = 'REVERSED'
+        AND rev_j.posting_date BETWEEN $3::date AND $4::date
+     UNION ALL
+     SELECT CONCAT(rev_j.id::text, ':write-off'), rev_j.posting_date, 'WRITE_OFF_REVERSAL', r.receipt_number,
+            CONCAT('Reversal of receivable write-off on ', r.receipt_number),
+            sum(al.write_off_poisha)::text, '0', 9
+       FROM sales_receipts r
+       JOIN journals rev_j ON rev_j.company_id = r.company_id AND rev_j.id = r.reversal_journal_id
+       JOIN sales_receipt_allocations al ON al.company_id = r.company_id AND al.receipt_id = r.id
+      WHERE r.company_id = $1 AND r.party_id = $2 AND r.status = 'REVERSED'
+        AND rev_j.posting_date BETWEEN $3::date AND $4::date
+      GROUP BY r.id, rev_j.id, rev_j.posting_date
+     HAVING sum(al.write_off_poisha) > 0
       ORDER BY entry_date ASC, sort_order ASC, reference ASC`,
     [companyId, partyId, from, to],
   );
@@ -1701,34 +1928,13 @@ export async function listOpenInvoices(
 ): Promise<OpenInvoiceDto[]> {
   const asOf = filters.asOf ?? new Date().toISOString().slice(0, 10);
   if (!isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real open-item date.');
-  const params: unknown[] = [companyId, asOf];
-  let partyFilter = '';
-  if (filters.partyId) {
-    params.push(filters.partyId);
-    partyFilter = ` AND o.party_id = $${params.length}`;
-  }
-  const result = await database.query<{
-    document_id: string;
-    document_no: string | null;
-    statutory_serial: string | null;
-    party_id: string;
-    party_code: string;
-    party_name_en: string;
-    doc_date: Date;
-    due_date: Date;
-    gross_poisha: string;
-    outstanding_poisha: string;
-  }>(
-    `SELECT o.document_id, o.document_no, o.statutory_serial, o.party_id,
-            p.code AS party_code, p.name_en AS party_name_en, o.doc_date, o.due_date,
-            o.gross_poisha::text AS gross_poisha, o.outstanding_poisha::text AS outstanding_poisha
-       FROM sales_ar_open_items o
-       JOIN parties p ON p.company_id = o.company_id AND p.id = o.party_id
-      WHERE o.company_id = $1 AND o.doc_date <= $2::date AND o.outstanding_poisha > 0${partyFilter}
-      ORDER BY o.due_date ASC, o.document_no ASC`,
-    params,
-  );
-  return result.rows.map((row) => ({
+  const rows = await queryDatedOpenInvoices(database, companyId, asOf, {
+    ...(filters.partyId ? { partyId: filters.partyId } : {}),
+    includeDebitNotes: false,
+    includeNegativeOutstanding: false,
+    orderBy: 'DUE_DATE',
+  });
+  return rows.map((row) => ({
     documentId: row.document_id,
     documentNo: row.document_no,
     statutorySerial: row.statutory_serial,

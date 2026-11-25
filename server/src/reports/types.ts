@@ -486,6 +486,10 @@ export interface WithholdingRegisterRowDto {
   challanNumber: string | null;
   depositDate: string | null;
   reversedAt: string | null;
+  currentStatus?: string;
+  effectiveReversalDate?: string | null;
+  branchId?: string | null;
+  branchCode?: string | null;
 }
 
 export interface WithholdingRegisterDto extends ReportEnvelope {

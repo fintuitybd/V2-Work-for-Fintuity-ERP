@@ -608,4 +608,410 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
     expect(sourceDoc.documentType).toBe('PURCHASE_BILL');
     expect(sourceDoc.mushak63Serial).toBeTruthy();
   });
+
+  it('preserves historical June TDS liabilities reversed in July when generating June Section 177 while excluding June reversals (FIN-07)', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const coRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/organisations/${fixture.organisationId}/companies`,
+      {
+        legalName: `Sec177 Rev Scope ${suffix}`,
+        ...COMPANY_PROFILE,
+      },
+    );
+    expect(coRes.statusCode, coRes.body).toBe(201);
+    const coId = coRes.json().company.id as string;
+
+    const fyRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+      startDate: '2025-07-01',
+      endDate: '2026-06-30',
+    });
+    expect(fyRes.statusCode, fyRes.body).toBe(201);
+    const periods = fyRes.json().fiscalYear.periods as Array<{ id: string; code: string }>;
+    const junePeriod = periods.find((p) => p.code === '2026-06')!;
+
+    const fyNextRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+      startDate: '2026-07-01',
+      endDate: '2027-06-30',
+    });
+    expect(fyNextRes.statusCode, fyNextRes.body).toBe(201);
+    const julyPeriod = (fyNextRes.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+      (p) => p.code === '2026-07',
+    )!;
+
+    const accIds: Record<string, string> = {};
+    for (const account of ACCOUNTS) {
+      const accRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: account.code,
+        nameEn: account.nameEn,
+        accountType: account.accountType,
+        subCategory: account.subCategory,
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: account.controlSubledger,
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(accRes.statusCode, accRes.body).toBe(201);
+      accIds[account.key] = accRes.json().account.id as string;
+    }
+
+    const supRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/parties`, {
+      code: 'SUP-S177-REV',
+      nameEn: 'Historical Reversal Supplier',
+      type: 'SUPPLIER',
+      bin: '1234567890123',
+      tin: '123456789012',
+      creditDays: 30,
+      creditLimit: '1000000.00',
+      isWithholdingBuyer: false,
+      isGovernment: false,
+    });
+    expect(supRes.statusCode, supRes.body).toBe(201);
+    const supId = supRes.json().party.id as string;
+
+    const userRes = await database.pool.query<{ id: string }>(
+      `SELECT id FROM users ORDER BY created_at ASC LIMIT 1`,
+    );
+    const actorId = userRes.rows[0]!.id;
+
+    const bankId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO bank_accounts (id, company_id, name, kind, provider, masked_number, branch, gl_account_id, opening_poisha, status, is_principal, created_by)
+       VALUES ($1, $2, 'Sec177 Rev Bank', 'BANK', 'Test Bank', '****8888', 'Dhaka', $3, 0, 'ACTIVE', true, $4)`,
+      [bankId, coId, accIds.bank!, actorId],
+    );
+
+    const seedReversedTdsLiability = async (opts: {
+      amountPoisha: bigint;
+      origDate: string;
+      origPeriodId: string;
+      revDate: string;
+      revPeriodId: string;
+      tag: string;
+    }) => {
+      const origJId = randomUUID();
+      const revJId = randomUUID();
+      const billId = randomUUID();
+      const payId = randomUUID();
+      const allocId = randomUUID();
+      const liabId = randomUUID();
+      const basePoisha = opts.amountPoisha * 10n;
+      const netCashPoisha = basePoisha - opts.amountPoisha;
+      await database.pool.query(
+        `INSERT INTO journals (
+           id, company_id, period_id, document_date, posting_date, source_module,
+           narration_en, currency, status, created_by
+         ) VALUES ($1,$2,$3,$4,$4,'PURCHASES',$5,'BDT','DRAFT',$6)`,
+        [origJId, coId, opts.origPeriodId, opts.origDate, `Orig ${opts.tag}`, actorId],
+      );
+      await database.pool.query(
+        `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+         VALUES ($1,$2,1,$3,$4,0), ($1,$2,2,$5,0,$4)`,
+        [coId, origJId, accIds.serviceExpense!, opts.amountPoisha.toString(), accIds.tdsPayable!],
+      );
+      await database.pool.query(
+        `UPDATE journals SET status = 'POSTED', journal_number = $4, posted_at = now(), posted_by = $3
+          WHERE company_id = $1 AND id = $2`,
+        [coId, origJId, actorId, `JE-ORIG-${opts.tag}`],
+      );
+      await database.pool.query(
+        `INSERT INTO journals (
+           id, company_id, period_id, document_date, posting_date, source_module,
+           narration_en, currency, status, reversal_of_journal_id, reversal_reason, created_by
+         ) VALUES ($1,$2,$3,$4,$4,'REVERSAL',$5,'BDT','DRAFT',$6,$5,$7)`,
+        [revJId, coId, opts.revPeriodId, opts.revDate, `Rev ${opts.tag}`, origJId, actorId],
+      );
+      await database.pool.query(
+        `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+         VALUES ($1,$2,1,$3,0,$4), ($1,$2,2,$5,$4,0)`,
+        [coId, revJId, accIds.serviceExpense!, opts.amountPoisha.toString(), accIds.tdsPayable!],
+      );
+      await database.pool.query(
+        `UPDATE journals SET status = 'POSTED', journal_number = $4, posted_at = now(), posted_by = $3
+          WHERE company_id = $1 AND id = $2`,
+        [coId, revJId, actorId, `JE-REV-${opts.tag}`],
+      );
+      await database.pool.query(
+        `UPDATE journals
+            SET status = 'REVERSED', reversed_by_journal_id = $3, reversed_at = $4::timestamptz,
+                reversed_by = $5, reversal_reason = $6
+          WHERE company_id = $1 AND id = $2`,
+        [coId, origJId, revJId, `${opts.revDate}T10:00:00Z`, actorId, `Rev ${opts.tag}`],
+      );
+      await database.pool.query(
+        `INSERT INTO purchase_documents (
+           id, company_id, doc_type, status, document_no, supplier_invoice_no, supplier_invoice_date,
+           party_id, doc_date, due_date, narration_en, subtotal_poisha, cost_poisha, gross_poisha,
+           vds_poisha, tds_poisha, net_payable_poisha, tax_pack_version, tax_decision_state,
+           posted_at, posted_by, created_by
+         ) VALUES ($1,$2,'PURCHASE_BILL','POSTED',$3,$4,$5,$6,$5,$5,$7,$8,$8,$8,0,$9,$10,'bd-2026-v1','SUPPORTED',now(),$11,$11)`,
+        [
+          billId,
+          coId,
+          `PB-${opts.tag}`,
+          `SI-${opts.tag}`,
+          opts.origDate,
+          supId,
+          `Bill ${opts.tag}`,
+          basePoisha.toString(),
+          opts.amountPoisha.toString(),
+          netCashPoisha.toString(),
+          actorId,
+        ],
+      );
+      await database.pool.query(
+        `INSERT INTO purchase_payments (
+           id, company_id, status, payment_number, payment_date, party_id, bank_account_id,
+           amount_poisha, vds_poisha, tds_poisha, allocated_poisha, journal_id, idempotency_key,
+           created_by, reversed_at, reversed_by, reversal_journal_id
+         ) VALUES ($1,$2,'REVERSED',$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12,$13::timestamptz,$12,$14)`,
+        [
+          payId,
+          coId,
+          `PAY-${opts.tag}`,
+          opts.origDate,
+          supId,
+          bankId,
+          netCashPoisha.toString(),
+          opts.amountPoisha.toString(),
+          basePoisha.toString(),
+          origJId,
+          `pay-${opts.tag}`,
+          actorId,
+          `${opts.revDate}T10:00:00Z`,
+          revJId,
+        ],
+      );
+      await database.pool.query(
+        `INSERT INTO purchase_payment_allocations (
+           id, company_id, payment_id, document_id, amount_poisha, base_poisha, vds_poisha, tds_poisha, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$5,0,$6,$7)`,
+        [allocId, coId, payId, billId, basePoisha.toString(), opts.amountPoisha.toString(), actorId],
+      );
+      await database.pool.query(
+        `INSERT INTO purchase_withholding_liabilities (
+           id, company_id, source_type, bill_id, payment_id, allocation_id, party_id, tax_type, tax_period,
+           base_poisha, rate_bps, amount_poisha, status, journal_id, created_by, reversed_at, reversed_by
+         ) VALUES ($1,$2,'PAYMENT',$3,$4,$5,$6,'TDS','2026-06',$7,1000,$8,'REVERSED',$9,$10,$11::timestamptz,$10)`,
+        [
+          liabId,
+          coId,
+          billId,
+          payId,
+          allocId,
+          supId,
+          basePoisha.toString(),
+          opts.amountPoisha.toString(),
+          origJId,
+          actorId,
+          `${opts.revDate}T10:00:00Z`,
+        ],
+      );
+      return billId;
+    };
+
+    const billJulyRevId = await seedReversedTdsLiability({
+      amountPoisha: 40_000n,
+      origDate: '2026-06-25',
+      origPeriodId: junePeriod.id,
+      revDate: '2026-07-02',
+      revPeriodId: julyPeriod.id,
+      tag: `JUL-${suffix}`,
+    });
+    const billJuneRevId = await seedReversedTdsLiability({
+      amountPoisha: 15_000n,
+      origDate: '2026-06-20',
+      origPeriodId: junePeriod.id,
+      revDate: '2026-06-28',
+      revPeriodId: junePeriod.id,
+      tag: `JUN-${suffix}`,
+    });
+
+    const genJune = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/generate`,
+      {
+        taxYear: '2025-2026',
+        taxPeriod: '2026-06',
+      },
+    );
+    expect(genJune.statusCode, genJune.body).toBe(201);
+    const juneReturn = genJune.json().return as {
+      totalDeductedPoisha: string;
+      lines: Array<{ liabilityId: string | null; tdsAmountPoisha: string }>;
+    };
+    expect(juneReturn.totalDeductedPoisha).toBe('40000');
+    expect(juneReturn.lines.some((l) => l.liabilityId === billJulyRevId && l.tdsAmountPoisha === '40000')).toBe(true);
+    expect(juneReturn.lines.some((l) => l.liabilityId === billJuneRevId)).toBe(false);
+  });
+
+  it('records immutable issued evidence on Section 177 submit and reproduces the submitted workbook (Card 11)', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const coRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/organisations/${fixture.organisationId}/companies`,
+      {
+        legalName: `Card 11 Sec177 ${suffix} Ltd`,
+        ...COMPANY_PROFILE,
+        email: `s177-c11-${suffix}@example.test`,
+      },
+    );
+    expect(coRes.statusCode, coRes.body).toBe(201);
+    const coId = coRes.json().company.id as string;
+
+    const fyRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+      startDate: '2026-07-01',
+      endDate: '2027-06-30',
+    });
+    expect(fyRes.statusCode, fyRes.body).toBe(201);
+    const sepPeriod = (fyRes.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+      (p) => p.code === '2026-09',
+    )!;
+
+    const controllerMembershipRes = await database.pool.query<{ id: string }>(
+      `SELECT id FROM memberships WHERE organisation_id = $1 AND role = 'CONTROLLER' LIMIT 1`,
+      [fixture.organisationId],
+    );
+    if (controllerMembershipRes.rows[0]) {
+      await seedCompanyMembership(database.pool, fixture.organisationId, coId, controllerMembershipRes.rows[0].id);
+    }
+
+    const actorRes = await database.pool.query<{ id: string }>(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`);
+    const actorId = actorRes.rows[0]!.id;
+
+    const expId = randomUUID();
+    const tdsId = randomUUID();
+    const apId = randomUUID();
+    const bankGlId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO accounts (id, company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger, is_active)
+       VALUES ($1,$2,'5200','Expense','EXPENSE','OPERATING_EXPENSE','OPERATING','NONE',true),
+              ($3,$2,'2140','TDS Payable','LIABILITY','CURRENT_LIABILITY','OPERATING','TDS_PAYABLE',true),
+              ($4,$2,'2110','Trade AP','LIABILITY','CURRENT_LIABILITY','OPERATING','AP',true),
+              ($5,$2,'1010','Operating Bank','ASSET','CURRENT_ASSET','OPERATING','BANK_MFS',true)`,
+      [expId, coId, tdsId, apId, bankGlId],
+    );
+    const bankId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO bank_accounts (id, company_id, name, kind, provider, masked_number, branch, gl_account_id, opening_poisha, status, is_principal, created_by)
+       VALUES ($1,$2,'Sec177 Bank','BANK','Test Bank','****1177','Dhaka',$3,0,'ACTIVE',true,$4)`,
+      [bankId, coId, bankGlId, actorId],
+    );
+    const supId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO parties (id, company_id, type, code, name_en, tin, status)
+       VALUES ($1,$2,'SUPPLIER',$3,'Card 11 Supplier','123456789012','ACTIVE')`,
+      [supId, coId, `SUP-${suffix}`],
+    );
+    const journalId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO journals (
+         id, company_id, period_id, document_date, posting_date, source_module,
+         narration_en, currency, status, created_by
+       ) VALUES ($1,$2,$3,'2026-09-15','2026-09-15','PURCHASES',$4,'BDT','DRAFT',$5)`,
+      [journalId, coId, sepPeriod.id, `Card 11 Sec177 ${suffix}`, actorId],
+    );
+    await database.pool.query(
+      `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+       VALUES ($1,$2,1,$3,50000,0), ($1,$2,2,$4,0,50000)`,
+      [coId, journalId, expId, tdsId],
+    );
+    await database.pool.query(
+      `UPDATE journals SET status = 'POSTED', journal_number = $3, posted_at = now(), posted_by = $4
+        WHERE company_id = $1 AND id = $2`,
+      [coId, journalId, `JE-S177-${suffix}`, actorId],
+    );
+    const billId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO purchase_documents (
+         id, company_id, doc_type, status, document_no, supplier_invoice_no, supplier_invoice_date,
+         party_id, doc_date, due_date, narration_en, subtotal_poisha, cost_poisha, gross_poisha,
+         vds_poisha, tds_poisha, net_payable_poisha, tax_pack_version, tax_decision_state,
+         posted_at, posted_by, created_by
+       ) VALUES ($1,$2,'PURCHASE_BILL','POSTED',$3,$4,'2026-09-15',$5,'2026-09-15','2026-09-15',$6,500000,500000,500000,0,50000,450000,'bd-2026-v1','SUPPORTED',now(),$7,$7)`,
+      [billId, coId, `PB-${suffix}`, `SI-${suffix}`, supId, `Bill ${suffix}`, actorId],
+    );
+    const payId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO purchase_payments (
+         id, company_id, status, payment_number, payment_date, party_id, bank_account_id,
+         amount_poisha, vds_poisha, tds_poisha, allocated_poisha, journal_id, idempotency_key, created_by
+       ) VALUES ($1,$2,'POSTED',$3,'2026-09-15',$4,$5,450000,0,50000,500000,$6,$7,$8)`,
+      [payId, coId, `PAY-${suffix}`, supId, bankId, journalId, `pay-${suffix}`, actorId],
+    );
+    const allocId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO purchase_payment_allocations (
+         id, company_id, payment_id, document_id, amount_poisha, base_poisha, vds_poisha, tds_poisha, created_by
+       ) VALUES ($1,$2,$3,$4,500000,500000,0,50000,$5)`,
+      [allocId, coId, payId, billId, actorId],
+    );
+    await database.pool.query(
+      `INSERT INTO purchase_withholding_liabilities (
+         id, company_id, source_type, bill_id, payment_id, allocation_id, party_id, tax_type, tax_period,
+         base_poisha, rate_bps, amount_poisha, status, journal_id, created_by
+       ) VALUES ($1,$2,'PAYMENT',$3,$4,$5,$6,'TDS','2026-09',500000,1000,50000,'PENDING',$7,$8)`,
+      [randomUUID(), coId, billId, payId, allocId, supId, journalId, actorId],
+    );
+
+    const genRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/generate`,
+      { taxYear: '2026-2027', taxPeriod: '2026-09' },
+    );
+    expect(genRes.statusCode, genRes.body).toBe(201);
+    const returnId = genRes.json().return.id as string;
+
+    const verifyRes = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/${returnId}/verify`,
+    );
+    expect(verifyRes.statusCode, verifyRes.body).toBe(200);
+
+    const submitRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/${returnId}/submit`,
+      { submissionAckNumber: `ACK-${suffix}` },
+    );
+    expect(submitRes.statusCode, submitRes.body).toBe(200);
+    const issued = submitRes.json().issuedVersion as {
+      versionId: string;
+      versionNumber: number;
+      templateVersion: string;
+      reviewStatus: string;
+      snapshotSha256: string;
+    };
+    expect(issued.versionNumber).toBe(1);
+    expect(issued.templateVersion).toBe('bd-section-177-internal-v2');
+    expect(issued.reviewStatus).toBe('PENDING_TAX_COUNSEL');
+
+    const dlRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'GET',
+      `/api/v1/companies/${coId}/reports/issued/${issued.versionId}/download`,
+    );
+    expect(dlRes.statusCode, dlRes.body).toBe(200);
+    expect(dlRes.headers['x-report-snapshot-sha256']).toBe(issued.snapshotSha256);
+
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(dlRes.rawPayload as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const summaryText = JSON.stringify(wb.getWorksheet('Summary')?.getSheetValues() ?? []);
+    expect(summaryText).toContain('bd-section-177-internal-v2');
+    expect(summaryText).toContain('500');
+    expect(sepPeriod.code).toBe('2026-09');
+  });
 });

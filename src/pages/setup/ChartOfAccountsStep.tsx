@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
 import {
   Check,
   CheckCircle2,
@@ -31,6 +40,7 @@ import {
   type SmartCoaImportResult,
 } from '../../setup/api';
 import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice } from './setupUi';
+import type { SetupStepHandle } from './setupExit';
 
 const MAX_IMPORT_BYTES = 1_000_000;
 const MAX_IMPORT_ROWS = 1_000;
@@ -128,22 +138,31 @@ function toBatchRow(row: SheetAccountRow, locale: Locale): BatchAccountRowInput 
   };
 }
 
-export function ChartOfAccountsStep({
-  companyId,
-  accounts,
-  canManage,
-  onChanged,
-  initialSearch = '',
-}: {
-  companyId: string;
-  accounts: SetupAccount[];
-  canManage: boolean;
-  onChanged: () => Promise<void>;
-  initialSearch?: string;
-}) {
+export const ChartOfAccountsStep = forwardRef<
+  SetupStepHandle,
+  {
+    companyId: string;
+    accounts: SetupAccount[];
+    canManage: boolean;
+    onChanged: () => Promise<void>;
+    initialSearch?: string;
+    onDirtyChange?: (dirty: boolean) => void;
+  }
+>(function ChartOfAccountsStep(
+  {
+    companyId,
+    accounts,
+    canManage,
+    onChanged,
+    initialSearch = '',
+    onDirtyChange,
+  },
+  ref,
+) {
   const { locale, numeralScript } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
 
   const [rows, setRows] = useState<SheetAccountRow[]>(() => accounts.map(rowFromAccount));
   const [dirtyKeys, setDirtyKeys] = useState<Set<string>>(() => new Set());
@@ -328,12 +347,21 @@ export function ChartOfAccountsStep({
     },
   });
 
-  const saveBatch = async () => {
-    if (!canManage) return;
+  const hasPendingDirtyRows = useMemo(
+    () => canManage && rows.some((r) => dirtyKeys.has(r.rowKey) && (r.code.trim().length > 0 || r.nameEn.trim().length > 0)),
+    [canManage, dirtyKeys, rows],
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(hasPendingDirtyRows);
+  }, [hasPendingDirtyRows, onDirtyChange]);
+
+  const saveBatch = useCallback(async (): Promise<boolean> => {
+    if (!canManage) return true;
     const toSave = rows.filter((r) => dirtyKeys.has(r.rowKey) && (r.code.trim() || r.nameEn.trim()));
     if (toSave.length === 0) {
       setNotice(L('No modified accounts to save.', 'সংরক্ষণের জন্য কোনো পরিবর্তিত হিসাব নেই।'));
-      return;
+      return true;
     }
     setSavingBatch(true);
     setError(null);
@@ -350,13 +378,27 @@ export function ChartOfAccountsStep({
         ),
       );
       await onChanged();
+      return true;
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => errorBannerRef.current?.focus(), 0);
+      }
+      return false;
     } finally {
       setSavingBatch(false);
     }
-  };
+  }, [L, canManage, companyId, dirtyKeys, locale, numeralScript, onChanged, rows]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      isDirty: () => hasPendingDirtyRows,
+      save: saveBatch,
+    }),
+    [hasPendingDirtyRows, saveBatch],
+  );
 
   const handlePreload = async () => {
     if (!canManage) return;
@@ -647,7 +689,15 @@ export function ChartOfAccountsStep({
         aria-label={L('Upload chart of accounts file', 'চার্ট অব অ্যাকাউন্টস ফাইল আপলোড')}
       />
 
-      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
+      {error ? (
+        <div
+          ref={errorBannerRef}
+          tabIndex={-1}
+          className="rounded-ql outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ErrorBanner message={error} details={details} locale={locale} />
+        </div>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       {/* Flexible Custom COA Importer (File upload + Excel paste + Column alias preview) */}
@@ -1043,4 +1093,4 @@ export function ChartOfAccountsStep({
       />
     </div>
   );
-}
+});

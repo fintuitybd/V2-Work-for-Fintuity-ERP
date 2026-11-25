@@ -99,6 +99,204 @@ export function computeCashPosition(
   return { totalPoisha, entries };
 }
 
+export type QueueSourceState = 'loaded' | 'failed' | 'inaccessible' | 'not_applicable';
+
+export type QueueSourceKey =
+  | 'periods'
+  | 'fiscalYears'
+  | 'salesDrafts'
+  | 'purchaseDrafts'
+  | 'salesRecent'
+  | 'purchaseRecent'
+  | 'receivables'
+  | 'payables'
+  | 'vat'
+  | 'pnl'
+  | 'balanceSheet'
+  | 'pendingTreasury'
+  | 'closeRuns'
+  | 'suspense'
+  | 'bankAccounts'
+  | 'trialBalance'
+  | 'paymentApprovals'
+  | 'submittedJournals'
+  | 'unmatchedBankLines';
+
+export interface SourceStatusEntry {
+  state: QueueSourceState;
+  error?: string;
+  loadedAt?: string;
+}
+
+export type DashboardSourceMap = Record<QueueSourceKey, SourceStatusEntry>;
+
+export const PRIORITY_QUEUE_SOURCES: readonly QueueSourceKey[] = [
+  'periods',
+  'salesDrafts',
+  'purchaseDrafts',
+  'paymentApprovals',
+  'submittedJournals',
+  'closeRuns',
+  'unmatchedBankLines',
+  'suspense',
+  'receivables',
+  'payables',
+  'vat',
+];
+
+export interface ApprovalQueueSummary {
+  applicable: boolean;
+  payments: number | null;
+  journals: number | null;
+  closeRuns: number | null;
+  knownTotal: number;
+  hasUnavailableSource: boolean;
+  unavailableSources: Array<'payments' | 'journals' | 'closeRuns'>;
+  allSourcesLoaded: boolean;
+  exactTotal: number | null;
+}
+
+export interface CloseReadinessSummary {
+  state: 'unavailable' | 'inaccessible' | 'not_started' | 'blocked' | 'ready';
+  passedChecks: number;
+  applicableChecks: number;
+  blockingCount: number | null;
+  percent: number | null;
+}
+
+export function deriveApprovalQueue(input: {
+  canApprove: boolean;
+  canViewReports: boolean;
+  paymentApprovals: { state: QueueSourceState; count: number | null };
+  submittedJournals: { state: QueueSourceState; count: number | null };
+  closeRuns: { state: QueueSourceState; count: number | null };
+}): ApprovalQueueSummary {
+  const applicable = input.canApprove || input.canViewReports;
+  if (!applicable) {
+    return {
+      applicable: false,
+      payments: null,
+      journals: null,
+      closeRuns: null,
+      knownTotal: 0,
+      hasUnavailableSource: false,
+      unavailableSources: [],
+      allSourcesLoaded: true,
+      exactTotal: 0,
+    };
+  }
+
+  const unavailableSources: Array<'payments' | 'journals' | 'closeRuns'> = [];
+  let payments: number | null = null;
+  if (input.canApprove) {
+    if (input.paymentApprovals.state === 'loaded' && input.paymentApprovals.count !== null) {
+      payments = input.paymentApprovals.count;
+    } else if (input.paymentApprovals.state === 'failed') {
+      unavailableSources.push('payments');
+    }
+  }
+
+  let journals: number | null = null;
+  if (input.canViewReports) {
+    if (input.submittedJournals.state === 'loaded' && input.submittedJournals.count !== null) {
+      journals = input.submittedJournals.count;
+    } else if (input.submittedJournals.state === 'failed') {
+      unavailableSources.push('journals');
+    }
+  }
+
+  let closeRuns: number | null = null;
+  if (input.canViewReports) {
+    if (input.closeRuns.state === 'loaded' && input.closeRuns.count !== null) {
+      closeRuns = input.closeRuns.count;
+    } else if (input.closeRuns.state === 'failed') {
+      unavailableSources.push('closeRuns');
+    }
+  }
+
+  const knownTotal = (payments ?? 0) + (journals ?? 0) + (closeRuns ?? 0);
+  const hasUnavailableSource = unavailableSources.length > 0;
+  return {
+    applicable: true,
+    payments,
+    journals,
+    closeRuns,
+    knownTotal,
+    hasUnavailableSource,
+    unavailableSources,
+    allSourcesLoaded: !hasUnavailableSource,
+    exactTotal: hasUnavailableSource ? null : knownTotal,
+  };
+}
+
+export function canShowAllClear(
+  sources: Partial<DashboardSourceMap>,
+  attentionItemCount: number,
+): boolean {
+  if (attentionItemCount > 0) return false;
+  let loadedApplicableCount = 0;
+  for (const key of PRIORITY_QUEUE_SOURCES) {
+    const entry = sources[key];
+    if (!entry) return false;
+    if (entry.state === 'failed') return false;
+    if (entry.state === 'loaded') loadedApplicableCount += 1;
+  }
+  return loadedApplicableCount > 0;
+}
+
+export function getFailedSourceKeys(sources: Partial<DashboardSourceMap>): QueueSourceKey[] {
+  return (Object.entries(sources) as Array<[QueueSourceKey, SourceStatusEntry | undefined]>)
+    .filter(([, entry]) => entry?.state === 'failed')
+    .map(([key]) => key);
+}
+
+export function deriveCloseReadinessSummary(
+  closeSourceState: QueueSourceState,
+  closeRun: {
+    status: string;
+    checks: ReadonlyArray<{ applicable: boolean; blocking: boolean; passed: boolean }>;
+  } | null,
+): CloseReadinessSummary {
+  if (closeSourceState === 'failed') {
+    return {
+      state: 'unavailable',
+      passedChecks: 0,
+      applicableChecks: 0,
+      blockingCount: null,
+      percent: null,
+    };
+  }
+  if (closeSourceState === 'inaccessible') {
+    return {
+      state: 'inaccessible',
+      passedChecks: 0,
+      applicableChecks: 0,
+      blockingCount: null,
+      percent: null,
+    };
+  }
+  if (!closeRun) {
+    return {
+      state: 'not_started',
+      passedChecks: 0,
+      applicableChecks: 0,
+      blockingCount: 0,
+      percent: null,
+    };
+  }
+  const applicable = closeRun.checks.filter((check) => check.applicable);
+  const passedChecks = applicable.filter((check) => check.passed).length;
+  const blockingCount = applicable.filter((check) => check.blocking && !check.passed).length;
+  const percent = applicable.length > 0 ? Math.round((passedChecks / applicable.length) * 100) : null;
+  return {
+    state: blockingCount > 0 ? 'blocked' : 'ready',
+    passedChecks,
+    applicableChecks: applicable.length,
+    blockingCount,
+    percent,
+  };
+}
+
 export function fiscalYearStartFor(
   fiscalYears: readonly { id: string; startDate: string; endDate: string }[],
   period: FiscalPeriod | null,

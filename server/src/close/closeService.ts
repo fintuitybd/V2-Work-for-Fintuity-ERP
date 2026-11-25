@@ -12,8 +12,10 @@ import { getApAgeing } from '../purchases/payablesService.ts';
 import { getCurrentReconciliation } from '../banking/reconciliationService.ts';
 import { getBalanceSheetReport, getTrialBalanceReport } from '../reports/statements.ts';
 import { getVatReturnDraft } from '../reports/registers.ts';
+import { getInventoryControlProof } from '../inventory/inventoryService.ts';
 import { listOpenSuspenseItems, type SuspenseItemDto } from '../suspense/suspenseService.ts';
 import { postSystemJournalWithinTransaction, type JournalLineInput } from '../ledger/ledgerService.ts';
+import { getFixedAssetRollforward } from '../ledger/fixedAssetHistory.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -345,65 +347,90 @@ export async function buildCloseChecks(
     const detailsBn: string[] = [];
     for (const account of bankAccounts) {
       const reconciliation = await getCurrentReconciliation(database, companyId, account.id, period.id);
-      if (reconciliation.proof.statement.lineCount === 0) {
-        // No statement imported: only N/A when the bank GL account also had no movement in the period.
-        const movement = await database.query<{ debit_sum: string; credit_sum: string; line_count: string }>(
-          `SELECT COALESCE(SUM(jl.debit_poisha), 0)::text AS debit_sum,
-                  COALESCE(SUM(jl.credit_poisha), 0)::text AS credit_sum,
-                  count(*)::text AS line_count
-             FROM journal_lines jl
-             JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
-            WHERE jl.company_id = $1
-              AND jl.account_id = $2
-              AND j.status IN ('POSTED', 'REVERSED')
-              AND j.posting_date BETWEEN $3::date AND $4::date`,
-          [companyId, account.glAccountId, formatDatabaseDate(period.start_date), end],
-        );
-        const movementDebit = BigInt(movement.rows[0]?.debit_sum ?? '0');
-        const movementCredit = BigInt(movement.rows[0]?.credit_sum ?? '0');
-        if (movementDebit === 0n && movementCredit === 0n) {
-          evidence.push({ bankAccount: account.name, status: 'NOT_APPLICABLE', reason: 'No imported statement lines' });
+      const glClosing = BigInt(reconciliation.proof.gl.closingBalancePoisha);
+      if (reconciliation.proof.statement.lineCount === 0 && reconciliation.id === null) {
+        // No statement imported and no prepared/confirmed zero-activity reconciliation:
+        // only N/A when the bank GL account had zero movement in the period AND zero carried closing balance.
+        const glDebit = BigInt(reconciliation.proof.gl.debitPoisha);
+        const glCredit = BigInt(reconciliation.proof.gl.creditPoisha);
+        if (glDebit === 0n && glCredit === 0n && glClosing === 0n) {
+          evidence.push({
+            bankAccount: account.name,
+            status: 'NOT_APPLICABLE',
+            reason: 'No activity and zero GL balance',
+          });
           continue;
         }
         applicable = true;
         passed = false;
-        const netMovement = movementDebit - movementCredit;
-        const grossMovement = movementDebit + movementCredit;
-        differences.push(grossMovement.toString());
+        const grossMovement = glDebit + glCredit;
+        const unexplainedMagnitude = grossMovement > 0n ? grossMovement : glClosing < 0n ? -glClosing : glClosing;
+        differences.push(unexplainedMagnitude.toString());
+        const blockerCode = grossMovement > 0n ? 'STATEMENT_NOT_IMPORTED' : 'UNPROVED_CARRIED_BALANCE';
         evidence.push({
           bankAccount: account.name,
-          status: 'STATEMENT_NOT_IMPORTED',
-          glDebitPoisha: movementDebit.toString(),
-          glCreditPoisha: movementCredit.toString(),
-          glNetMovementPoisha: netMovement.toString(),
-          glLineCount: Number(movement.rows[0]?.line_count ?? 0),
-          blockers: ['STATEMENT_NOT_IMPORTED'],
+          status: blockerCode,
+          glDebitPoisha: glDebit.toString(),
+          glCreditPoisha: glCredit.toString(),
+          glClosingBalancePoisha: glClosing.toString(),
+          glNetMovementPoisha: reconciliation.proof.gl.movementPoisha,
+          assuranceLevel: reconciliation.proof.assuranceLevel,
+          closingBalanceSource: reconciliation.proof.statement.closingBalanceSource,
+          satisfiesCloseBalanceGate: false,
+          blockers: [blockerCode],
         });
-        detailsEn.push(
-          `${account.name}: no bank/MFS statement imported, but the GL account moved by ${formatPoishaAsBdt(movementDebit)} BDT debit / ${formatPoishaAsBdt(movementCredit)} BDT credit in the period. Import and reconcile the statement.`,
-        );
-        detailsBn.push(
-          `${account.name}: কোনো ব্যাংক/এমএফএস বিবরণী আমদানি করা হয়নি, কিন্তু এই সময়কালে খতিয়ান হিসাবে ${formatPoishaAsBdt(movementDebit)} টাকা ডেবিট / ${formatPoishaAsBdt(movementCredit)} টাকা ক্রেডিট লেনদেন হয়েছে। বিবরণী আমদানি করে মিলকরণ করুন।`,
-        );
+        if (grossMovement > 0n) {
+          detailsEn.push(
+            `${account.name}: no bank/MFS statement imported, but the GL account moved by ${formatPoishaAsBdt(glDebit)} BDT debit / ${formatPoishaAsBdt(glCredit)} BDT credit in the period. Import and reconcile the statement.`,
+          );
+          detailsBn.push(
+            `${account.name}: কোনো ব্যাংক/এমএফএস বিবরণী আমদানি করা হয়নি, কিন্তু এই সময়কালে খতিয়ান হিসাবে ${formatPoishaAsBdt(glDebit)} টাকা ডেবিট / ${formatPoishaAsBdt(glCredit)} টাকা ক্রেডিট লেনদেন হয়েছে। বিবরণী আমদানি করে মিলকরণ করুন।`,
+          );
+        } else {
+          detailsEn.push(
+            `${account.name}: GL carries an unproved closing balance of ${formatPoishaAsBdt(glClosing)} BDT with no statement or evidenced closing confirmation.`,
+          );
+          detailsBn.push(
+            `${account.name}: কোনো বিবরণী বা প্রমাণিত সমাপনী জের নিশ্চিতকরণ ছাড়াই জিএল হিসাবে ${formatPoishaAsBdt(glClosing)} টাকা সমাপনী জের রয়েছে।`,
+          );
+        }
         continue;
       }
       applicable = true;
       const reviewed = reconciliation.status === 'REVIEWED' || reconciliation.status === 'LOCKED';
+      const provedClosing =
+        reconciliation.proof.assuranceLevel === 'CLOSING_BALANCE_PROVED' &&
+        reconciliation.proof.satisfiesCloseBalanceGate === true;
       const clean = reconciliation.proof.blockers.length === 0 && BigInt(reconciliation.differencePoisha) === 0n;
-      if (!reviewed || !clean) passed = false;
-      differences.push(reconciliation.differencePoisha);
+      if (!reviewed || !provedClosing || !clean) passed = false;
+      const blockerCodes = reconciliation.proof.blockers.map((blocker) => blocker.code);
+      if (reviewed && clean && !provedClosing) {
+        blockerCodes.push('MOVEMENT_ONLY_INSUFFICIENT_FOR_CLOSE');
+      }
+      const gapForEvidence =
+        BigInt(reconciliation.differencePoisha) !== 0n
+          ? reconciliation.differencePoisha
+          : !provedClosing || !reviewed || !clean
+            ? glClosing.toString()
+            : '0';
+      differences.push(gapForEvidence);
       evidence.push({
         bankAccount: account.name,
         reconciliationId: reconciliation.id,
         status: reconciliation.status,
+        assuranceLevel: reconciliation.proof.assuranceLevel,
+        closingBalanceSource: reconciliation.proof.statement.closingBalanceSource,
+        satisfiesCloseBalanceGate: reconciliation.proof.satisfiesCloseBalanceGate,
+        differenceBasis: reconciliation.proof.differenceBasis,
         differencePoisha: reconciliation.differencePoisha,
-        blockers: reconciliation.proof.blockers.map((blocker) => blocker.code),
+        glClosingBalancePoisha: glClosing.toString(),
+        blockers: blockerCodes,
       });
       detailsEn.push(
-        `${account.name}: ${reconciliation.status}, difference ${reconciliation.differencePoisha} poisha, ${reconciliation.proof.statement.lineCount} statement line(s).`,
+        `${account.name}: ${reconciliation.status} (${reconciliation.proof.assuranceLevel}), difference ${reconciliation.differencePoisha} poisha, ${reconciliation.proof.statement.usableLineCount}/${reconciliation.proof.statement.lineCount} usable statement line(s).`,
       );
       detailsBn.push(
-        `${account.name}: ${reconciliation.status}, পার্থক্য ${reconciliation.differencePoisha} পয়সা, ${reconciliation.proof.statement.lineCount}টি বিবরণী লাইন।`,
+        `${account.name}: ${reconciliation.status} (${reconciliation.proof.assuranceLevel}), পার্থক্য ${reconciliation.differencePoisha} পয়সা, ${reconciliation.proof.statement.usableLineCount}/${reconciliation.proof.statement.lineCount}টি কার্যকর বিবরণী লাইন।`,
       );
     }
     if (!applicable) {
@@ -536,6 +563,90 @@ export async function buildCloseChecks(
         },
       }),
     );
+  }
+
+  if (await hasControlAccount(database, companyId, 'INVENTORY')) {
+    const invProof = await getInventoryControlProof(database, companyId, end);
+    const hasActivityOrDrift =
+      invProof.accounts.some(
+        (account) => BigInt(account.stockValuePoisha) !== 0n || BigInt(account.glBalancePoisha) !== 0n,
+      ) || !invProof.subledgerBalancesMatch;
+    if (!hasActivityOrDrift) {
+      checks.push(
+        notApplicable(
+          'INVENTORY_CONTROL',
+          'Inventory subledger agrees to the inventory control accounts',
+          'মজুদ সাবলেজার ইনভেন্টরি নিয়ন্ত্রণ হিসাবের সাথে মেলে',
+          'No inventory balance or GL activity exists as of period end; inventory control is not applicable.',
+          'সময়কাল শেষে কোনো মজুদ জের বা জিএল কার্যক্রম নেই; মজুদ নিয়ন্ত্রণ প্রযোজ্য নয়।',
+        ),
+      );
+    } else {
+      const accountDiff = sumDifference(invProof.differences.map((d) => d.differencePoisha));
+      const subledgerDiff = invProof.subledgerDiscrepancies.reduce((sum, item) => {
+        const delta = BigInt(item.balanceValuePoisha) - BigInt(item.movementValuePoisha);
+        return sum + (delta < 0n ? -delta : delta);
+      }, 0n);
+      const totalDiff = accountDiff > 0n ? accountDiff : subledgerDiff;
+      const passed = invProof.differences.length === 0 && invProof.subledgerBalancesMatch;
+      const totalStock = invProof.accounts.reduce((s, a) => s + BigInt(a.stockValuePoisha), 0n);
+      const totalGl = invProof.accounts.reduce((s, a) => s + BigInt(a.glBalancePoisha), 0n);
+      const driftSuffixEn = invProof.subledgerBalancesMatch
+        ? ''
+        : ` Subledger balance drift on ${invProof.subledgerDriftCount} SKU/warehouse pair(s).`;
+      const driftSuffixBn = invProof.subledgerBalancesMatch
+        ? ''
+        : ` ${invProof.subledgerDriftCount}টি আইটেম/গুদামে সাবলেজার জেরের পার্থক্য রয়েছে।`;
+      checks.push(
+        mapCheck({
+          key: 'INVENTORY_CONTROL',
+          labelEn: 'Inventory subledger agrees to the inventory control accounts',
+          labelBn: 'মজুদ সাবলেজার ইনভেন্টরি নিয়ন্ত্রণ হিসাবের সাথে মেলে',
+          passed,
+          difference: totalDiff,
+          detailEn: `GL ${formatPoishaAsBdt(totalGl)} BDT; stock subledger ${formatPoishaAsBdt(totalStock)} BDT.${driftSuffixEn}`,
+          detailBn: `জিএল ${formatPoishaAsBdt(totalGl)} টাকা; মজুদ সাবলেজার ${formatPoishaAsBdt(totalStock)} টাকা।${driftSuffixBn}`,
+          evidence: {
+            accountCount: invProof.accounts.length,
+            mismatchedAccountCount: invProof.differences.length,
+            subledgerBalancesMatch: invProof.subledgerBalancesMatch,
+            subledgerDriftCount: invProof.subledgerDriftCount,
+          },
+        }),
+      );
+    }
+  } else {
+    checks.push(
+      notApplicable(
+        'INVENTORY_CONTROL',
+        'Inventory subledger agrees to the inventory control accounts',
+        'মজুদ সাবলেজার ইনভেন্টরি নিয়ন্ত্রণ হিসাবের সাথে মেলে',
+        'No active inventory control account is configured; inventory control is not applicable for this company.',
+        'কোনো সক্রিয় ইনভেন্টরি নিয়ন্ত্রণ হিসাব কনফিগার করা নেই; এই কোম্পানির জন্য মজুদ নিয়ন্ত্রণ প্রযোজ্য নয়।',
+      ),
+    );
+  }
+
+  const assets = await getFixedAssetRollforward(database, companyId, formatDatabaseDate(period.start_date), end);
+  const differences = assets.accounts.filter((row) => row.glPoisha !== row.registerPoisha);
+  const assetLabel = 'Fixed asset register agrees to the general ledger';
+  const assetLabelBn = 'স্থায়ী সম্পদের নিবন্ধন সাধারণ খতিয়ানের সঙ্গে মেলে';
+  if (assets.assets.length || differences.length) {
+    const passed = differences.length === 0 && !assets.missingVouchers && !assets.missingHistory && !!assets.reviewedRunId;
+    checks.push(mapCheck({
+      key: 'FIXED_ASSET_CONTROL', labelEn: assetLabel, labelBn: assetLabelBn, passed,
+      difference: sumDifference(differences.map((row) => (BigInt(row.glPoisha) - BigInt(row.registerPoisha)).toString())),
+      detailEn: passed ? 'Dated asset movements, source vouchers and period depreciation agree to the general ledger.'
+        : 'Review asset vouchers, dated history, depreciation run and GL differences before sign-off.',
+      detailBn: passed ? 'সম্পদের তারিখভিত্তিক হিসাব, ভাউচার ও অবচয় সাধারণ খতিয়ানের সঙ্গে মেলে।'
+        : 'অনুমোদনের আগে সম্পদের ভাউচার, তারিখভিত্তিক হিসাব, অবচয় ও খতিয়ানের পার্থক্য যাচাই করুন।',
+      evidence: { assetCount: assets.assets.length, missingHistory: assets.missingHistory,
+        missingVouchers: assets.missingVouchers, reviewedRunId: assets.reviewedRunId, differences,
+        rollforwardHash: createHash('sha256').update(JSON.stringify(assets)).digest('hex') },
+    }));
+  } else {
+    checks.push(notApplicable('FIXED_ASSET_CONTROL', assetLabel, assetLabelBn,
+      'No fixed asset activity or balance at period end.', 'মেয়াদ শেষে স্থায়ী সম্পদের কোনো লেনদেন বা জের নেই।'));
   }
 
   for (const check of checks) {
@@ -975,6 +1086,186 @@ export async function submitCloseRun(
   });
 }
 
+export async function lockPeriodThroughClosePolicy(
+  client: PoolClient,
+  input: Omit<CloseAuditContext, 'organisationId' | 'sessionId' | 'ip' | 'requestId'> & {
+    organisationId?: string | null;
+    sessionId?: string | null;
+    ip?: string | null;
+    requestId?: string | null;
+    companyId: string;
+    periodId?: string;
+    runId?: string;
+    reason: string;
+    canApproveClose?: boolean;
+    source?: 'CLOSE_DECIDE' | 'COMPLIANCE_FILING';
+  },
+): Promise<{ closeRunId: string; periodId: string; periodCode: string }> {
+  if (input.canApproveClose === false || !input.actorUserId) {
+    throw new AppError(
+      403,
+      'CLOSE_CHECKER_REQUIRED',
+      'Locking an accounting period requires the APPROVE_CLOSE_CHECKER permission.',
+    );
+  }
+  const reason = input.reason.trim();
+  const runQuery = input.runId
+    ? await client.query<{
+        id: string;
+        status: string;
+        period_id: string;
+        prepared_by: string;
+        submitted_by: string | null;
+      }>(
+        `SELECT id, status, period_id, prepared_by, submitted_by FROM close_runs
+          WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [input.companyId, input.runId],
+      )
+    : input.periodId
+      ? await client.query<{
+          id: string;
+          status: string;
+          period_id: string;
+          prepared_by: string;
+          submitted_by: string | null;
+        }>(
+          `SELECT id, status, period_id, prepared_by, submitted_by FROM close_runs
+            WHERE company_id = $1 AND period_id = $2 AND status = 'SUBMITTED'
+            ORDER BY submitted_at DESC NULLS LAST, created_at DESC
+            LIMIT 1
+            FOR UPDATE`,
+          [input.companyId, input.periodId],
+        )
+      : (() => {
+          throw new AppError(400, 'CLOSE_RUN_OR_PERIOD_REQUIRED', 'Specify either a close run or accounting period.');
+        })();
+
+  const row = runQuery.rows[0];
+  if (!row) {
+    if (input.runId) {
+      throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
+    }
+    if (input.periodId) {
+      const period = await loadPeriodForUpdate(client, input.companyId, input.periodId);
+      if (period.status === 'LOCKED') {
+        throw new AppError(409, 'PERIOD_ALREADY_LOCKED', 'This period is already locked.');
+      }
+    }
+    throw new AppError(
+      409,
+      'CLOSE_WORKFLOW_REQUIRED',
+      'Locking an accounting period requires a submitted close run passing all close controls and checker approval.',
+    );
+  }
+  if (input.periodId && row.period_id !== input.periodId) {
+    throw new AppError(
+      409,
+      'CLOSE_RUN_PERIOD_MISMATCH',
+      'The specified close run does not belong to this accounting period.',
+      { expectedPeriodId: input.periodId, actualPeriodId: row.period_id, closeRunId: row.id },
+    );
+  }
+  if (row.status !== 'SUBMITTED') {
+    throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be approved to lock a period.');
+  }
+  if (input.actorUserId === row.prepared_by || input.actorUserId === row.submitted_by) {
+    throw new AppError(
+      403,
+      'CLOSE_SELF_APPROVAL',
+      'The close maker cannot approve the same close run. A different authorised checker is required.',
+    );
+  }
+
+  const period = await loadPeriodForUpdate(client, input.companyId, row.period_id);
+  if (period.status === 'LOCKED') {
+    throw new AppError(409, 'PERIOD_ALREADY_LOCKED', 'This period is already locked.');
+  }
+
+  const { checks, exceptions } = await buildCloseChecks(client, input.companyId, period);
+  const failed = checks.filter((check) => check.blocking && check.applicable && !check.passed);
+  if (failed.length > 0) {
+    throw new AppError(409, 'CLOSE_CHECKS_FAILED', 'The close cannot be approved while a blocking control fails.', {
+      failedChecks: failed.map((check) => ({
+        key: check.key,
+        detailEn: check.detailEn,
+        differencePoisha: check.differencePoisha,
+      })),
+    });
+  }
+
+  await client.query(
+    `UPDATE close_runs
+        SET status = 'APPROVED', decided_by = $3, decided_at = now(), decision_reason = $4,
+            checklist_json = $5::jsonb, exceptions_json = $6::jsonb, snapshot_hash = $7, updated_at = now()
+      WHERE company_id = $1 AND id = $2`,
+    [
+      input.companyId,
+      row.id,
+      input.actorUserId,
+      reason,
+      JSON.stringify(checks),
+      JSON.stringify(exceptions),
+      snapshotHash(checks, exceptions),
+    ],
+  );
+  await client.query(
+    `UPDATE periods
+        SET status = 'LOCKED', closed_at = COALESCE(closed_at, now()),
+            closed_by = COALESCE(closed_by, $3), locked_at = now(), locked_by = $3,
+            reopened_reason = NULL, reopened_by = NULL, reopened_at = NULL, updated_at = now()
+      WHERE company_id = $1 AND id = $2`,
+    [input.companyId, row.period_id, input.actorUserId],
+  );
+  await writeCloseRunEvent(client, {
+    companyId: input.companyId,
+    runId: row.id,
+    action: 'close.approved',
+    fromStatus: 'SUBMITTED',
+    toStatus: 'APPROVED',
+    actorUserId: input.actorUserId,
+    reason,
+    metadata: { periodStatusAfter: 'LOCKED', source: input.source ?? 'CLOSE_DECIDE' },
+  });
+  await writeAuditEvent(client, {
+    organisationId: input.organisationId ?? null,
+    companyId: input.companyId,
+    actorUserId: input.actorUserId,
+    sessionId: input.sessionId,
+    action: 'close.run_approved',
+    entityType: 'close_run',
+    entityId: row.id,
+    before: { status: 'SUBMITTED', periodStatus: period.status },
+    after: {
+      status: 'APPROVED',
+      periodStatus: 'LOCKED',
+      periodId: period.id,
+      periodCode: period.code,
+      source: input.source ?? 'CLOSE_DECIDE',
+    },
+    reason,
+    ip: input.ip,
+    userAgent: input.userAgent,
+    requestId: input.requestId,
+  });
+  await writeAuditEvent(client, {
+    organisationId: input.organisationId ?? null,
+    companyId: input.companyId,
+    actorUserId: input.actorUserId,
+    sessionId: input.sessionId,
+    action: 'period.locked',
+    entityType: 'period',
+    entityId: period.id,
+    before: { status: period.status },
+    after: { status: 'LOCKED', closeRunId: row.id, source: input.source ?? 'CLOSE_DECIDE' },
+    reason,
+    ip: input.ip,
+    userAgent: input.userAgent,
+    requestId: input.requestId,
+  });
+
+  return { closeRunId: row.id, periodId: period.id, periodCode: period.code };
+}
+
 export async function decideCloseRun(
   pool: Pool,
   input: CloseAuditContext & {
@@ -993,30 +1284,30 @@ export async function decideCloseRun(
     );
   }
   return withTransaction(pool, async (client) => {
-    const run = await client.query<{
-      status: string;
-      period_id: string;
-      prepared_by: string;
-      submitted_by: string | null;
-    }>(
-      `SELECT status, period_id, prepared_by, submitted_by FROM close_runs
-        WHERE company_id = $1 AND id = $2 FOR UPDATE`,
-      [input.companyId, input.runId],
-    );
-    const row = run.rows[0];
-    if (!row) throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
-    if (row.status !== 'SUBMITTED') {
-      throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be decided.');
-    }
-    if (input.actorUserId === row.prepared_by || input.actorUserId === row.submitted_by) {
-      throw new AppError(
-        403,
-        'CLOSE_SELF_APPROVAL',
-        'The close maker cannot approve the same close run. A different authorised checker is required.',
-      );
-    }
-    const period = await loadPeriodForUpdate(client, input.companyId, row.period_id);
     if (input.decision === 'REJECT') {
+      const run = await client.query<{
+        status: string;
+        period_id: string;
+        prepared_by: string;
+        submitted_by: string | null;
+      }>(
+        `SELECT status, period_id, prepared_by, submitted_by FROM close_runs
+          WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [input.companyId, input.runId],
+      );
+      const row = run.rows[0];
+      if (!row) throw new AppError(404, 'CLOSE_RUN_NOT_FOUND', 'Close run not found.');
+      if (row.status !== 'SUBMITTED') {
+        throw new AppError(409, 'CLOSE_RUN_NOT_SUBMITTED', 'Only a submitted close run can be decided.');
+      }
+      if (input.actorUserId === row.prepared_by || input.actorUserId === row.submitted_by) {
+        throw new AppError(
+          403,
+          'CLOSE_SELF_APPROVAL',
+          'The close maker cannot approve the same close run. A different authorised checker is required.',
+        );
+      }
+      const period = await loadPeriodForUpdate(client, input.companyId, row.period_id);
       await client.query(
         `UPDATE close_runs
             SET status = 'REJECTED', decided_by = $3, decided_at = now(), decision_reason = $4, updated_at = now()
@@ -1050,82 +1341,12 @@ export async function decideCloseRun(
       return loadCloseRun(client, input.companyId, input.runId);
     }
 
-    if (period.status === 'LOCKED') {
-      throw new AppError(409, 'PERIOD_ALREADY_LOCKED', 'This period is already locked.');
-    }
-    const { checks, exceptions } = await buildCloseChecks(client, input.companyId, period);
-    const failed = checks.filter((check) => check.blocking && check.applicable && !check.passed);
-    if (failed.length > 0) {
-      throw new AppError(409, 'CLOSE_CHECKS_FAILED', 'The close cannot be approved while a blocking control fails.', {
-        failedChecks: failed.map((check) => ({
-          key: check.key,
-          detailEn: check.detailEn,
-          differencePoisha: check.differencePoisha,
-        })),
-      });
-    }
-    await client.query(
-      `UPDATE close_runs
-          SET status = 'APPROVED', decided_by = $3, decided_at = now(), decision_reason = $4,
-              checklist_json = $5::jsonb, exceptions_json = $6::jsonb, snapshot_hash = $7, updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
-      [
-        input.companyId,
-        input.runId,
-        input.actorUserId,
-        reason,
-        JSON.stringify(checks),
-        JSON.stringify(exceptions),
-        snapshotHash(checks, exceptions),
-      ],
-    );
-    await client.query(
-      `UPDATE periods
-          SET status = 'LOCKED', closed_at = COALESCE(closed_at, now()),
-              closed_by = COALESCE(closed_by, $3), locked_at = now(), locked_by = $3,
-              reopened_reason = NULL, reopened_by = NULL, reopened_at = NULL, updated_at = now()
-        WHERE company_id = $1 AND id = $2`,
-      [input.companyId, row.period_id, input.actorUserId],
-    );
-    await writeCloseRunEvent(client, {
-      companyId: input.companyId,
+    await lockPeriodThroughClosePolicy(client, {
+      ...input,
       runId: input.runId,
-      action: 'close.approved',
-      fromStatus: 'SUBMITTED',
-      toStatus: 'APPROVED',
-      actorUserId: input.actorUserId,
       reason,
-      metadata: { periodStatusAfter: 'LOCKED' },
-    });
-    await writeAuditEvent(client, {
-      organisationId: input.organisationId,
-      companyId: input.companyId,
-      actorUserId: input.actorUserId,
-      sessionId: input.sessionId,
-      action: 'close.run_approved',
-      entityType: 'close_run',
-      entityId: input.runId,
-      before: { status: 'SUBMITTED', periodStatus: period.status },
-      after: { status: 'APPROVED', periodStatus: 'LOCKED', periodId: period.id, periodCode: period.code },
-      reason,
-      ip: input.ip,
-      userAgent: input.userAgent,
-      requestId: input.requestId,
-    });
-    await writeAuditEvent(client, {
-      organisationId: input.organisationId,
-      companyId: input.companyId,
-      actorUserId: input.actorUserId,
-      sessionId: input.sessionId,
-      action: 'period.locked',
-      entityType: 'period',
-      entityId: period.id,
-      before: { status: period.status },
-      after: { status: 'LOCKED', closeRunId: input.runId },
-      reason,
-      ip: input.ip,
-      userAgent: input.userAgent,
-      requestId: input.requestId,
+      canApproveClose: true,
+      source: 'CLOSE_DECIDE',
     });
     return loadCloseRun(client, input.companyId, input.runId);
   });

@@ -1203,4 +1203,320 @@ describe.skipIf(!databaseAvailable)('Phase 8 purchases, bills and payables', () 
       },
     );
   });
+
+  it('enforces strict item and unit matching across PO creation, GRN receipt, 3-way bill posting, and DB triggers (FLOW-004)', async () => {
+    if (!fixture.taxApproved) {
+      await approveTaxPolicy();
+    }
+
+    const itemBRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${fixture.companyId}/items`, {
+      sku: unique('BOX-ITEM'),
+      hsCode: '4819.10',
+      nameEn: 'Corrugated Carton Box',
+      unit: 'box',
+      isStockItem: true,
+      defaultTaxCategory: 'STANDARD_15',
+      inventoryAccountId: fixture.accounts.inventory!.id,
+      expenseAccountId: fixture.accounts.cogs!.id,
+    });
+    expect(itemBRes.statusCode, itemBRes.body).toBe(201);
+    const itemBId = itemBRes.json().item.id as string;
+
+    const badPoUnitRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/orders`,
+      {
+        partyId: fixture.supplierId,
+        branchId: fixture.branchId,
+        orderDate: '2026-11-05',
+        lines: [
+          {
+            itemId: fixture.stockItemId,
+            descriptionEn: 'Rice 5kg',
+            unit: 'box',
+            quantityOrdered: '10.0000',
+            unitPrice: '100.00',
+            vatRateBps: 1500,
+          },
+        ],
+      },
+    );
+    expect(badPoUnitRes.statusCode, badPoUnitRes.body).toBe(422);
+    expect(badPoUnitRes.json().code).toBe('PO_ITEM_UNIT_MISMATCH');
+
+    const poRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/orders`,
+      {
+        partyId: fixture.supplierId,
+        branchId: fixture.branchId,
+        orderDate: '2026-11-05',
+        lines: [
+          {
+            itemId: fixture.stockItemId,
+            descriptionEn: 'Rice 5kg',
+            quantityOrdered: '10.0000',
+            unitPrice: '100.00',
+            vatRateBps: 1500,
+          },
+        ],
+      },
+    );
+    expect(poRes.statusCode, poRes.body).toBe(201);
+    const po = poRes.json().order;
+    const poId = po.id as string;
+    const poLineId = po.lines[0].id as string;
+    expect(po.lines[0].unit).toBe('kg');
+
+    const badGrnExplicitItemRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/grns`,
+      {
+        poId,
+        partyId: fixture.supplierId,
+        warehouseId: fixture.warehouseId,
+        receivedDate: '2026-11-10',
+        lines: [
+          {
+            poLineId,
+            itemId: itemBId,
+            unit: 'box',
+            quantityReceived: '6.0000',
+            quantityAccepted: '6.0000',
+            unitCost: '100.00',
+          },
+        ],
+      },
+    );
+    expect(badGrnExplicitItemRes.statusCode, badGrnExplicitItemRes.body).toBe(422);
+    expect(badGrnExplicitItemRes.json().code).toBe('GRN_PO_ITEM_MISMATCH');
+
+    const badGrnOmittedLineRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/grns`,
+      {
+        poId,
+        partyId: fixture.supplierId,
+        warehouseId: fixture.warehouseId,
+        receivedDate: '2026-11-10',
+        lines: [
+          {
+            itemId: itemBId,
+            unit: 'box',
+            quantityReceived: '6.0000',
+            quantityAccepted: '6.0000',
+            unitCost: '100.00',
+          },
+        ],
+      },
+    );
+    expect(badGrnOmittedLineRes.statusCode, badGrnOmittedLineRes.body).toBe(422);
+    expect(badGrnOmittedLineRes.json().code).toBe('GRN_PO_ITEM_MISMATCH');
+
+    const badGrnUnitRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/grns`,
+      {
+        poId,
+        partyId: fixture.supplierId,
+        warehouseId: fixture.warehouseId,
+        receivedDate: '2026-11-10',
+        lines: [
+          {
+            poLineId,
+            itemId: fixture.stockItemId,
+            unit: 'box',
+            quantityReceived: '6.0000',
+            quantityAccepted: '6.0000',
+            unitCost: '100.00',
+          },
+        ],
+      },
+    );
+    expect(badGrnUnitRes.statusCode, badGrnUnitRes.body).toBe(422);
+    expect(badGrnUnitRes.json().code).toBe('GRN_PO_UNIT_MISMATCH');
+
+    const grn1Res = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/grns`,
+      {
+        poId,
+        partyId: fixture.supplierId,
+        warehouseId: fixture.warehouseId,
+        receivedDate: '2026-11-10',
+        lines: [
+          {
+            poLineId,
+            itemId: fixture.stockItemId,
+            unit: 'kg',
+            quantityReceived: '6.0000',
+            quantityAccepted: '6.0000',
+            unitCost: '100.00',
+          },
+        ],
+      },
+    );
+    expect(grn1Res.statusCode, grn1Res.body).toBe(201);
+    const grn1 = grn1Res.json().grn;
+    expect(grn1.lines[0].poLineId).toBe(poLineId);
+
+    const overGrnRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/grns`,
+      {
+        poId,
+        partyId: fixture.supplierId,
+        warehouseId: fixture.warehouseId,
+        receivedDate: '2026-11-11',
+        lines: [
+          {
+            poLineId,
+            itemId: fixture.stockItemId,
+            unit: 'kg',
+            quantityReceived: '5.0000',
+            quantityAccepted: '5.0000',
+            unitCost: '100.00',
+          },
+        ],
+      },
+    );
+    expect(overGrnRes.statusCode, overGrnRes.body).toBe(422);
+    expect(overGrnRes.json().code).toBe('GRN_EXCEEDS_PO_QUANTITY');
+
+    const grn2Res = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/grns`,
+      {
+        poId,
+        partyId: fixture.supplierId,
+        warehouseId: fixture.warehouseId,
+        receivedDate: '2026-11-12',
+        lines: [
+          {
+            itemId: fixture.stockItemId,
+            unit: 'kg',
+            quantityReceived: '4.0000',
+            quantityAccepted: '4.0000',
+            unitCost: '100.00',
+          },
+        ],
+      },
+    );
+    expect(grn2Res.statusCode, grn2Res.body).toBe(201);
+    expect(grn2Res.json().grn.lines[0].poLineId).toBe(poLineId);
+
+    const badBillWrongItemDraft = await createDraft(
+      billBody({
+        poId,
+        grnId: grn1.id,
+        lines: [
+          {
+            itemId: itemBId,
+            descriptionEn: 'Corrugated Carton Box',
+            quantity: '6.0000',
+            unit: 'box',
+            unitPrice: '100.00',
+            discount: '0.00',
+            taxCategory: 'STANDARD_15',
+            accountId: fixture.accounts.inventory!.id,
+            warehouseId: fixture.warehouseId,
+          },
+        ],
+      }),
+    );
+    expect(badBillWrongItemDraft.statusCode, badBillWrongItemDraft.body).toBe(201);
+    const badBillWrongItemPost = await postDocument(badBillWrongItemDraft.json().document.id);
+    expect(badBillWrongItemPost.statusCode, badBillWrongItemPost.body).toBe(422);
+    expect(badBillWrongItemPost.json().code).toBe('PURCHASE_THREE_WAY_MATCH_FAILED');
+
+    const badBillWrongUnitDraft = await createDraft(
+      billBody({
+        poId,
+        grnId: grn1.id,
+        lines: [
+          {
+            itemId: fixture.stockItemId,
+            descriptionEn: 'Rice 5kg',
+            quantity: '6.0000',
+            unit: 'box',
+            unitPrice: '100.00',
+            discount: '0.00',
+            taxCategory: 'STANDARD_15',
+            accountId: fixture.accounts.inventory!.id,
+            warehouseId: fixture.warehouseId,
+          },
+        ],
+      }),
+    );
+    expect(badBillWrongUnitDraft.statusCode, badBillWrongUnitDraft.body).toBe(201);
+    const badBillWrongUnitPost = await postDocument(badBillWrongUnitDraft.json().document.id);
+    expect(badBillWrongUnitPost.statusCode, badBillWrongUnitPost.body).toBe(422);
+    expect(badBillWrongUnitPost.json().code).toBe('PURCHASE_THREE_WAY_MATCH_FAILED');
+
+    const validBillDraft = await createDraft(
+      billBody({
+        poId,
+        grnId: grn1.id,
+        lines: [
+          {
+            itemId: fixture.stockItemId,
+            descriptionEn: 'Rice 5kg',
+            quantity: '6.0000',
+            unit: 'kg',
+            unitPrice: '100.00',
+            discount: '0.00',
+            taxCategory: 'STANDARD_15',
+            accountId: fixture.accounts.inventory!.id,
+            warehouseId: fixture.warehouseId,
+          },
+        ],
+      }),
+    );
+    expect(validBillDraft.statusCode, validBillDraft.body).toBe(201);
+    const validBillPost = await postDocument(validBillDraft.json().document.id);
+    expect(validBillPost.statusCode, validBillPost.body).toBe(200);
+    expect(validBillPost.json().document.status).toBe('POSTED');
+
+    const grnStatusRes = await database.pool.query<{ status: string }>(
+      `SELECT status FROM goods_received_notes WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, grn1.id],
+    );
+    expect(grnStatusRes.rows[0]?.status).toBe('BILLED');
+
+    await expect(
+      database.pool.query(
+        `INSERT INTO goods_received_note_lines (
+           company_id, grn_id, po_line_id, line_no, item_id, description_en,
+           quantity_received, quantity_accepted, unit, unit_cost_poisha
+         ) VALUES ($1, $2, $3, 99, $4, 'Tampered item', 1, 1, 'kg', 10000)`,
+        [fixture.companyId, grn1.id, poLineId, itemBId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+
+    await expect(
+      database.pool.query(
+        `INSERT INTO goods_received_note_lines (
+           company_id, grn_id, po_line_id, line_no, item_id, description_en,
+           quantity_received, quantity_accepted, unit, unit_cost_poisha
+         ) VALUES ($1, $2, $3, 100, $4, 'Tampered unit', 1, 1, 'box', 10000)`,
+        [fixture.companyId, grn1.id, poLineId, fixture.stockItemId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
 });

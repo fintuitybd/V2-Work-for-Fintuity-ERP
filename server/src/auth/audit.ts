@@ -3,6 +3,8 @@ import type { Pool, PoolClient } from 'pg';
 export interface AuditEventInput {
   organisationId?: string | null;
   companyId?: string | null;
+  /** Optional explicit client audience when companyId is null (e.g., invitations across specific companies). */
+  scopeCompanyIds?: readonly string[];
   actorUserId?: string | null;
   sessionId?: string | null;
   action: string;
@@ -24,11 +26,47 @@ type Queryable = Pick<Pool | PoolClient, 'query'>;
  * raw tokens must never be placed in before/after.
  */
 export async function writeAuditEvent(database: Queryable, event: AuditEventInput): Promise<void> {
+  const uniqueScopeCompanies =
+    event.scopeCompanyIds && event.organisationId ? Array.from(new Set(event.scopeCompanyIds.filter(Boolean))) : [];
+
+  if (uniqueScopeCompanies.length === 0) {
+    await database.query(
+      `INSERT INTO audit_events (
+         organisation_id, company_id, actor_user_id, session_id, action, entity_type, entity_id,
+         before_json, after_json, reason, ip, user_agent, request_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [
+        event.organisationId ?? null,
+        event.companyId ?? null,
+        event.actorUserId ?? null,
+        event.sessionId ?? null,
+        event.action,
+        event.entityType,
+        event.entityId ?? null,
+        event.before ?? null,
+        event.after ?? null,
+        event.reason ?? null,
+        event.ip ?? null,
+        event.userAgent ?? null,
+        event.requestId ?? null,
+      ],
+    );
+    return;
+  }
+
   await database.query(
-    `INSERT INTO audit_events (
-       organisation_id, company_id, actor_user_id, session_id, action, entity_type, entity_id,
-       before_json, after_json, reason, ip, user_agent, request_id
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    `WITH ins AS (
+       INSERT INTO audit_events (
+         organisation_id, company_id, actor_user_id, session_id, action, entity_type, entity_id,
+         before_json, after_json, reason, ip, user_agent, request_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING id
+     )
+     INSERT INTO audit_event_scopes (audit_event_id, organisation_id, company_id, scope_kind)
+     SELECT ins.id, $1::uuid, cid, 'COMPANY'
+       FROM ins
+       CROSS JOIN unnest($14::uuid[]) AS cid
+     ON CONFLICT (audit_event_id, company_id) WHERE company_id IS NOT NULL DO NOTHING`,
     [
       event.organisationId ?? null,
       event.companyId ?? null,
@@ -43,6 +81,7 @@ export async function writeAuditEvent(database: Queryable, event: AuditEventInpu
       event.ip ?? null,
       event.userAgent ?? null,
       event.requestId ?? null,
+      uniqueScopeCompanies,
     ],
   );
 }

@@ -73,6 +73,19 @@ source, inserts a sentinel row, runs `pg_dump --format=custom`, restores into th
 dump and drops both databases afterwards. It refuses to run with `NODE_ENV=production` and never
 touches the application database.
 
+For full populated upgrade, AES-256-GCM encrypted offsite backup/restore onto a separate target
+database with least-privilege runtime role enforcement, local HTTPS + SMTP staging smoke, and scoped
+tenant exit verification, run:
+
+```bash
+npm run drill:staging-recovery
+npm run drill:load-profile
+```
+
+**Proposed recovery targets (not commitments):** Review 06 proposes an initial RPO of **15 minutes**
+and RTO of **4 hours** as negotiation inputs only. Do not publish or contract RPO/RTO SLAs until
+measured on the actual target hosting platform with representative encrypted backups and WAL/PITR.
+
 On Windows, set `PG_DUMP` and `PG_RESTORE` when the client tools are not on `PATH`:
 
 ```powershell
@@ -82,7 +95,35 @@ npm run drill:backup-restore
 ```
 
 Evidence from the Phase 15 run: 12 migrations, 62 tables, a 480,913-byte custom dump, a successful
-restore and an exact row-count comparison. See `docs/RELEASE_CHECKLIST.md`.
+restore and an exact row-count comparison. Card 13 staging/recovery evidence on `cf9bee1` is recorded
+in `docs/superpowers/plans/2026-11-22-release-recovery/CARD_13_EVIDENCE.md`. See `docs/RELEASE_CHECKLIST.md`.
+
+### 4.5 Least-privilege database runtime role & TLS
+
+Production deployments must connect the API (`DATABASE_URL`) using a non-superuser runtime role
+with DML-only privileges (`NOSUPERUSER NOCREATEDB NOCREATEROLE`), separate from the migration admin
+role:
+
+```sql
+CREATE ROLE ledgervault_app LOGIN PASSWORD '<platform-secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT CONNECT ON DATABASE ledgervault TO ledgervault_app;
+GRANT USAGE ON SCHEMA public TO ledgervault_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ledgervault_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ledgervault_app;
+```
+
+Set `DB_SSL=require` and, when using a private or managed RDS/Cloud SQL CA bundle, set
+`DB_SSL_CA_FILE=/path/to/ca-bundle.pem`. Production configuration also enforces `APP_ORIGIN` using
+`https://` (rejecting `http://` and localhost) and requires `SMTP_HOST` when `EMAIL_TRANSPORT=smtp`.
+
+### 4.6 Scoped tenant exit & portable export
+
+Authorized company users holding `EXPORT_DATA` can request a single-snapshot (`REPEATABLE READ READ ONLY`),
+company-scoped portable exit bundle via `GET /api/v1/companies/:companyId/tenant-exit/export`. The
+response includes `x-content-sha256`, company profile, grants, masters, ledger journals and hash chain,
+subledgers, issued report evidence, company-scoped audit events, and trial balance control proofs.
+Payroll PII remains redacted unless the caller holds `VIEW_PAYROLL_PII`. Each export records a
+`tenant.exit_exported` audit event.
 
 ### 4.3 Production restore runbook
 

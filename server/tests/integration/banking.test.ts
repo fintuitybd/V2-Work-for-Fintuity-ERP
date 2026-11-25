@@ -1260,4 +1260,495 @@ describe.skipIf(!databaseAvailable)('Phase 10 banking, MFS and reconciliation', 
     expect(deactivate.statusCode).toBe(409);
     expect(deactivate.json().code).toBe('BANK_ACCOUNT_IN_USE');
   });
+
+  it('rejects excluded-only and unproved zero-movement reconciliations, distinguishes qualified movement-only review, and proves zero-activity, offsets, and timing differences (FIN-01)', async () => {
+    const f = await createFixture();
+    const periodsRes = await database.pool.query<{ id: string; code: string }>(
+      `SELECT id, code FROM periods WHERE company_id = $1 AND code IN ('2026-01', '2026-02', '2026-03', '2026-04', '2026-05') ORDER BY code`,
+      [f.companyId],
+    );
+    const pByCode = Object.fromEntries(periodsRes.rows.map((row) => [row.code, row.id]));
+
+    const postForCo = async (input: {
+      date: string;
+      narration: string;
+      lines: Array<{ accountId: string; debit: string; credit: string }>;
+    }) => {
+      const draft = await authedWithHeaders(f.ownerCookies, 'POST', `/api/v1/companies/${f.companyId}/journals`, input);
+      expect(draft.statusCode, draft.body).toBe(201);
+      const journalId = draft.json().journal.id as string;
+      const posted = await authedWithHeaders(
+        f.ownerCookies,
+        'POST',
+        `/api/v1/companies/${f.companyId}/journals/${journalId}/post`,
+        undefined,
+        { 'idempotency-key': `fin01-j-${journalId}` },
+      );
+      expect(posted.statusCode, posted.body).toBe(200);
+      return posted.json().journal as {
+        id: string;
+        journalNumber: string;
+        lines: Array<{ id: string; accountCode: string; debitPoisha: string; creditPoisha: string }>;
+      };
+    };
+
+    const importForCo = async (bankAccountId: string, csv: string, fileName: string) => {
+      const imp = await authedWithHeaders(
+        f.ownerCookies,
+        'POST',
+        `/api/v1/companies/${f.companyId}/bank-accounts/${bankAccountId}/statements/import`,
+        { content: csv, sourceFileName: fileName, sourceMimeType: 'text/csv' },
+        { 'idempotency-key': `fin01-imp-${randomUUID()}` },
+      );
+      expect(imp.statusCode, imp.body).toBe(201);
+      const lines = await authedWithHeaders(
+        f.ownerCookies,
+        'GET',
+        `/api/v1/companies/${f.companyId}/bank-accounts/${bankAccountId}/bank-lines?limit=500`,
+      );
+      expect(lines.statusCode).toBe(200);
+      return lines.json().entries as Array<{
+        id: string;
+        status: string;
+        reference: string | null;
+        valueDate: string;
+      }>;
+    };
+
+    // 1. Excluded-only statement + zero period movement + BDT 50,000 opening GL error
+    await postForCo({
+      date: '2026-01-10',
+      narration: 'Inherited BDT 50,000 opening bank balance discrepancy',
+      lines: [
+        { accountId: f.accounts.bankMain!.id, debit: '50000.00', credit: '0' },
+        { accountId: f.accounts.equity!.id, debit: '0', credit: '50000.00' },
+      ],
+    });
+    const excludedLines = await importForCo(
+      f.bankAccounts.main!.id,
+      ['date,description,reference,debit,credit', '2026-02-05,Duplicate feed noise,NOISE-001,,150.00'].join('\n'),
+      'excluded-only.csv',
+    );
+    const excludeRes = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${excludedLines[0]!.id}/exclude`,
+      { reason: 'Duplicate statement row with zero cash impact.' },
+    );
+    expect(excludeRes.statusCode, excludeRes.body).toBe(200);
+
+    const excludedPrep = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId: f.bankAccounts.main!.id, periodId: pByCode['2026-02']! },
+    );
+    expect(excludedPrep.statusCode, excludedPrep.body).toBe(200);
+    expect(excludedPrep.json().reconciliation.status).toBe('DRAFT');
+    expect(excludedPrep.json().reconciliation.assuranceLevel).toBe('UNPROVED');
+    expect(excludedPrep.json().reconciliation.satisfiesCloseBalanceGate).toBe(false);
+    expect(excludedPrep.json().reconciliation.proof.blockers.map((b: any) => b.code)).toContain(
+      'BANK_RECONCILIATION_NO_USABLE_STATEMENT',
+    );
+    const excludedRecId = excludedPrep.json().reconciliation.id as string;
+
+    const excludedReview = await authedWithHeaders(
+      f.controllerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${excludedRecId}/review`,
+      { note: 'Cannot approve excluded-only statement.' },
+    );
+    expect(excludedReview.statusCode).toBe(409);
+    expect(excludedReview.json().code).toBe('BANK_RECONCILIATION_NOT_PREPARED');
+
+    // Confirming an actual BDT 0.00 bank balance exposes the BDT 50,000.00 opening error
+    const excludedWithZeroClosing = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.main!.id,
+        periodId: pByCode['2026-02']!,
+        statementClosingBalance: '0.00',
+        statementEvidenceReference: 'STMT-MAIN-2026-02-ZERO',
+      },
+    );
+    expect(excludedWithZeroClosing.statusCode, excludedWithZeroClosing.body).toBe(200);
+    expect(excludedWithZeroClosing.json().reconciliation.status).toBe('DRAFT');
+    expect(excludedWithZeroClosing.json().reconciliation.proof.differencePoisha).toBe('5000000');
+    expect(excludedWithZeroClosing.json().reconciliation.proof.blockers.map((b: any) => b.code)).toContain(
+      'BANK_RECONCILIATION_DIFFERENCE',
+    );
+
+    // 2. Qualified movement-only review (usable matched line, no closing balance, persistent 50,000 opening error)
+    const marJournal = await postForCo({
+      date: '2026-03-10',
+      narration: 'March inflow with balance-less statement',
+      lines: [
+        { accountId: f.accounts.bankMain!.id, debit: '1000.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '1000.00' },
+      ],
+    });
+    const marGlLine = marJournal.lines.find((l) => l.accountCode === '1010')!;
+    const marLines = await importForCo(
+      f.bankAccounts.main!.id,
+      ['date,description,reference,debit,credit', '2026-03-10,March deposit no bal,MAR-001,,1000.00'].join('\n'),
+      'mar-movement-only.csv',
+    );
+    const marMatch = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${marLines.find((l) => l.reference === 'MAR-001')!.id}/match`,
+      {
+        allocations: [{ journalId: marJournal.id, journalLineId: marGlLine.id, amount: '1000.00' }],
+        reason: 'Matched March movement.',
+      },
+    );
+    expect(marMatch.statusCode, marMatch.body).toBe(200);
+
+    const movPrep = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId: f.bankAccounts.main!.id, periodId: pByCode['2026-03']! },
+    );
+    expect(movPrep.statusCode, movPrep.body).toBe(200);
+    expect(movPrep.json().reconciliation.status).toBe('PREPARED');
+    expect(movPrep.json().reconciliation.proof.differenceBasis).toBe('PERIOD_MOVEMENT');
+    expect(movPrep.json().reconciliation.assuranceLevel).toBe('MOVEMENT_ONLY_QUALIFIED');
+    expect(movPrep.json().reconciliation.satisfiesCloseBalanceGate).toBe(false);
+
+    const movReview = await authedWithHeaders(
+      f.controllerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${movPrep.json().reconciliation.id}/review`,
+      { note: 'Qualified movement-only sign-off without closing statement balance.' },
+    );
+    expect(movReview.statusCode, movReview.body).toBe(200);
+    expect(movReview.json().reconciliation.status).toBe('REVIEWED');
+    expect(movReview.json().reconciliation.assuranceLevel).toBe('MOVEMENT_ONLY_QUALIFIED');
+    expect(movReview.json().reconciliation.satisfiesCloseBalanceGate).toBe(false);
+
+    // Qualified movement-only review without an explicit >= 3 char note must fail loudly
+    const aprJournal = await postForCo({
+      date: '2026-04-08',
+      narration: 'April inflow requiring qualified note',
+      lines: [
+        { accountId: f.accounts.bankMain!.id, debit: '750.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '750.00' },
+      ],
+    });
+    const aprGlLine = aprJournal.lines.find((l) => l.accountCode === '1010')!;
+    const aprLines = await importForCo(
+      f.bankAccounts.main!.id,
+      ['date,description,reference,debit,credit', '2026-04-08,April deposit no bal,APR-001,,750.00'].join('\n'),
+      'apr-movement-only.csv',
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${aprLines.find((l) => l.reference === 'APR-001')!.id}/match`,
+      {
+        allocations: [{ journalId: aprJournal.id, journalLineId: aprGlLine.id, amount: '750.00' }],
+        reason: 'Matched April movement.',
+      },
+    );
+    const aprMovPrep = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId: f.bankAccounts.main!.id, periodId: pByCode['2026-04']! },
+    );
+    expect(aprMovPrep.statusCode, aprMovPrep.body).toBe(200);
+    expect(aprMovPrep.json().reconciliation.assuranceLevel).toBe('MOVEMENT_ONLY_QUALIFIED');
+    const aprMissingNote = await authedWithHeaders(
+      f.controllerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${aprMovPrep.json().reconciliation.id}/review`,
+      { note: 'ok' },
+    );
+    expect(aprMissingNote.statusCode).toBe(400);
+    expect(aprMissingNote.json().code).toBe('BANK_RECONCILIATION_QUALIFIED_NOTE_REQUIRED');
+
+    // 3. Evidenced zero activity on clean account (`recon`) carrying BDT 10,000.00
+    const janClean = await postForCo({
+      date: '2026-01-20',
+      narration: 'Clean account Jan deposit',
+      lines: [
+        { accountId: f.accounts.bankRecon!.id, debit: '10000.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '10000.00' },
+      ],
+    });
+    const janCleanGlLine = janClean.lines.find((l) => l.accountCode === '1050')!;
+    const janCleanLines = await importForCo(
+      f.bankAccounts.recon!.id,
+      ['date,description,reference,debit,credit,balance', '2026-01-20,Clean deposit,CLN-001,,10000.00,10000.00'].join(
+        '\n',
+      ),
+      'clean-jan.csv',
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${janCleanLines[0]!.id}/match`,
+      {
+        allocations: [{ journalId: janClean.id, journalLineId: janCleanGlLine.id, amount: '10000.00' }],
+        reason: 'Jan clean match.',
+      },
+    );
+
+    const zeroMissingEv = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-02']!,
+        statementClosingBalance: '10000.00',
+      },
+    );
+    expect(zeroMissingEv.statusCode).toBe(400);
+    expect(zeroMissingEv.json().code).toBe('BANK_RECONCILIATION_EVIDENCE_REQUIRED');
+
+    const zeroEvidenced = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-02']!,
+        statementClosingBalance: '10000.00',
+        statementEvidenceReference: 'BRAC-ZERO-ACTIVITY-2026-02.pdf',
+      },
+    );
+    expect(zeroEvidenced.statusCode, zeroEvidenced.body).toBe(200);
+    expect(zeroEvidenced.json().reconciliation.status).toBe('PREPARED');
+    expect(zeroEvidenced.json().reconciliation.assuranceLevel).toBe('CLOSING_BALANCE_PROVED');
+    expect(zeroEvidenced.json().reconciliation.closingBalanceSource).toBe('EXPLICIT_CONFIRMATION');
+    expect(zeroEvidenced.json().reconciliation.satisfiesCloseBalanceGate).toBe(true);
+
+    // Clearing the evidence input while sending a closing balance must fail rather than reusing prior DB evidence
+    const zeroClearedEv = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-02']!,
+        statementClosingBalance: '10000.00',
+        statementEvidenceReference: null,
+      },
+    );
+    expect(zeroClearedEv.statusCode).toBe(400);
+    expect(zeroClearedEv.json().code).toBe('BANK_RECONCILIATION_EVIDENCE_REQUIRED');
+
+    const zeroReview = await authedWithHeaders(
+      f.controllerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${zeroEvidenced.json().reconciliation.id}/review`,
+      {
+        note: 'Verified nil-movement bank PDF showing BDT 10,000.00 closing balance.',
+        evidenceReference: 'BRAC-ZERO-ACTIVITY-2026-02.pdf',
+      },
+    );
+    expect(zeroReview.statusCode, zeroReview.body).toBe(200);
+    expect(zeroReview.json().reconciliation.status).toBe('REVIEWED');
+    expect(zeroReview.json().reconciliation.satisfiesCloseBalanceGate).toBe(true);
+
+    // 4. Offsetting entries (+5,000.00 / -5,000.00 in March on `recon`):
+    //    must block until both sides are imported and matched
+    const offIn = await postForCo({
+      date: '2026-03-05',
+      narration: 'Offsetting deposit',
+      lines: [
+        { accountId: f.accounts.bankRecon!.id, debit: '5000.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '5000.00' },
+      ],
+    });
+    const offOut = await postForCo({
+      date: '2026-03-06',
+      narration: 'Offsetting withdrawal',
+      lines: [
+        { accountId: f.accounts.expense!.id, debit: '5000.00', credit: '0' },
+        { accountId: f.accounts.bankRecon!.id, debit: '0', credit: '5000.00' },
+      ],
+    });
+    const offUnexplained = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-03']!,
+        statementClosingBalance: '10000.00',
+        statementEvidenceReference: 'NO-STMT-OFFSETS',
+      },
+    );
+    expect(offUnexplained.statusCode, offUnexplained.body).toBe(200);
+    expect(offUnexplained.json().reconciliation.status).toBe('DRAFT');
+    expect(offUnexplained.json().reconciliation.proof.blockers.map((b: any) => b.code)).toContain(
+      'BANK_RECONCILIATION_UNEXPLAINED_GL_ACTIVITY',
+    );
+
+    const offLines = await importForCo(
+      f.bankAccounts.recon!.id,
+      [
+        'date,description,reference,debit,credit,balance',
+        '2026-03-05,Offsetting deposit,OFF-IN,,5000.00,15000.00',
+        '2026-03-06,Offsetting withdrawal,OFF-OUT,5000.00,,10000.00',
+      ].join('\n'),
+      'offsetting-mar.csv',
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${offLines.find((l) => l.reference === 'OFF-IN')!.id}/match`,
+      {
+        allocations: [
+          {
+            journalId: offIn.id,
+            journalLineId: offIn.lines.find((l) => l.accountCode === '1050')!.id,
+            amount: '5000.00',
+          },
+        ],
+        reason: 'Match offsetting deposit.',
+      },
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${offLines.find((l) => l.reference === 'OFF-OUT')!.id}/match`,
+      {
+        allocations: [
+          {
+            journalId: offOut.id,
+            journalLineId: offOut.lines.find((l) => l.accountCode === '1050')!.id,
+            amount: '5000.00',
+          },
+        ],
+        reason: 'Match offsetting withdrawal.',
+      },
+    );
+    const offConflict = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-03']!,
+        statementClosingBalance: '12500.00',
+        statementEvidenceReference: 'CONFLICTING-BANK-PDF',
+      },
+    );
+    expect(offConflict.statusCode, offConflict.body).toBe(200);
+    expect(offConflict.json().reconciliation.status).toBe('DRAFT');
+    expect(offConflict.json().reconciliation.assuranceLevel).toBe('UNPROVED');
+    expect(offConflict.json().reconciliation.proof.blockers.map((b: any) => b.code)).toContain(
+      'BANK_RECONCILIATION_CLOSING_BALANCE_CONFLICT',
+    );
+
+    const offPrep = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      {
+        bankAccountId: f.bankAccounts.recon!.id,
+        periodId: pByCode['2026-03']!,
+        clearConfirmedClosingBalance: true,
+      },
+    );
+    expect(offPrep.statusCode, offPrep.body).toBe(200);
+    expect(offPrep.json().reconciliation.status).toBe('PREPARED');
+    expect(offPrep.json().reconciliation.assuranceLevel).toBe('CLOSING_BALANCE_PROVED');
+    expect(offPrep.json().reconciliation.proof.statement.closingBalanceSource).toBe('STATEMENT_LINES');
+    expect(offPrep.json().reconciliation.satisfiesCloseBalanceGate).toBe(true);
+
+    // 5. Documented cross-period timing difference on Jan `2026-01` (`target` account)
+    const tJanMatched = await postForCo({
+      date: '2026-01-15',
+      narration: 'Target Jan settled inflow',
+      lines: [
+        { accountId: f.accounts.bankTransferTarget!.id, debit: '10000.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '10000.00' },
+      ],
+    });
+    const tJanTransit = await postForCo({
+      date: '2026-01-31',
+      narration: 'Deposit in transit cleared Feb 2',
+      lines: [
+        { accountId: f.accounts.bankTransferTarget!.id, debit: '2500.00', credit: '0' },
+        { accountId: f.accounts.revenue!.id, debit: '0', credit: '2500.00' },
+      ],
+    });
+    const tLines = await importForCo(
+      f.bankAccounts.target!.id,
+      [
+        'date,description,reference,debit,credit,balance',
+        '2026-01-15,Target Jan cleared,TGT-JAN-1,,10000.00,10000.00',
+        '2026-02-02,Transit deposit cleared,TGT-FEB-TRANSIT,,2500.00,12500.00',
+      ].join('\n'),
+      'target-timing.csv',
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${tLines.find((l) => l.reference === 'TGT-JAN-1')!.id}/match`,
+      {
+        allocations: [
+          {
+            journalId: tJanMatched.id,
+            journalLineId: tJanMatched.lines.find((l) => l.accountCode === '1060')!.id,
+            amount: '10000.00',
+          },
+        ],
+        reason: 'Matched Jan cleared receipt.',
+      },
+    );
+    await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-lines/${tLines.find((l) => l.reference === 'TGT-FEB-TRANSIT')!.id}/match`,
+      {
+        allocations: [
+          {
+            journalId: tJanTransit.id,
+            journalLineId: tJanTransit.lines.find((l) => l.accountCode === '1060')!.id,
+            amount: '2500.00',
+          },
+        ],
+        reason: 'Matched deposit in transit cleared Feb 2.',
+      },
+    );
+    const timingPrep = await authedWithHeaders(
+      f.ownerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/prepare`,
+      { bankAccountId: f.bankAccounts.target!.id, periodId: pByCode['2026-01']! },
+    );
+    expect(timingPrep.statusCode, timingPrep.body).toBe(200);
+    expect(timingPrep.json().reconciliation.status).toBe('PREPARED');
+    expect(timingPrep.json().reconciliation.proof.gl.closingBalancePoisha).toBe('1250000');
+    expect(timingPrep.json().reconciliation.proof.statement.closingBalancePoisha).toBe('1000000');
+    expect(timingPrep.json().reconciliation.proof.timingDifferencePoisha).toBe('250000');
+    expect(timingPrep.json().reconciliation.proof.differencePoisha).toBe('0');
+    expect(timingPrep.json().reconciliation.assuranceLevel).toBe('CLOSING_BALANCE_PROVED');
+    expect(timingPrep.json().reconciliation.satisfiesCloseBalanceGate).toBe(true);
+
+    const timingReview = await authedWithHeaders(
+      f.controllerCookies,
+      'POST',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${timingPrep.json().reconciliation.id}/review`,
+      { note: 'Approved with BDT 2,500.00 documented deposit in transit cleared Feb 2.' },
+    );
+    expect(timingReview.statusCode, timingReview.body).toBe(200);
+    expect(timingReview.json().reconciliation.status).toBe('REVIEWED');
+    const timingCsv = await authedWithHeaders(
+      f.ownerCookies,
+      'GET',
+      `/api/v1/companies/${f.companyId}/bank-reconciliations/${timingPrep.json().reconciliation.id}/report`,
+    );
+    expect(timingCsv.statusCode, timingCsv.body).toBe(200);
+    expect(timingCsv.json().content).toContain('Assurance level,CLOSING_BALANCE_PROVED');
+    expect(timingCsv.json().content).toContain('Documented timing difference,2500.00');
+  });
 });

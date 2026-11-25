@@ -11,7 +11,13 @@ import {
 import { Link } from 'react-router-dom';
 import { CheckCircle2, CircleAlert, Contrast, Globe2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { BRAND_NAME, FintuityLogo, FintuityMark } from '../../components/brand/FintuityBrand';
-import { loadStoredPreferences, saveStoredPreferences } from '../../core/storage/preferences';
+import {
+  loadPreferredLocale,
+  loadStoredPreferences,
+  MARKETING_LOCALE_KEY,
+  savePreferredLocale,
+  saveStoredPreferences,
+} from '../../core/storage/preferences';
 import { localized } from '../../core/i18n';
 import type { AppSettings } from '../../core/types';
 
@@ -28,7 +34,7 @@ const THEME_SEQUENCE: readonly AppSettings['theme'][] = ['LIGHT', 'DARK', 'CONTR
 
 export function useAuthUi(): AuthUiState {
   const stored = loadStoredPreferences();
-  const [locale, setLocaleState] = useState<AppSettings['locale']>(stored.locale ?? 'en-BD');
+  const [locale, setLocaleState] = useState<AppSettings['locale']>(loadPreferredLocale);
   const [theme, setThemeState] = useState<AppSettings['theme']>(stored.theme ?? 'LIGHT');
 
   useEffect(() => {
@@ -47,9 +53,17 @@ export function useAuthUi(): AuthUiState {
       );
     }
     saveStoredPreferences({ ...loadStoredPreferences(), locale, theme });
+    try {
+      window.localStorage.setItem(MARKETING_LOCALE_KEY, locale);
+    } catch {
+      // Ignore blocked storage.
+    }
   }, [locale, theme]);
 
-  const setLocale = useCallback((next: AppSettings['locale']) => setLocaleState(next), []);
+  const setLocale = useCallback((next: AppSettings['locale']) => {
+    savePreferredLocale(next);
+    setLocaleState(next);
+  }, []);
   const setTheme = useCallback((next: AppSettings['theme']) => setThemeState(next), []);
   const toggleTheme = useCallback(
     () =>
@@ -273,8 +287,8 @@ export function AuthLayout({
           <span>{ui.L('Bangladesh · BDT · Asia/Dhaka', 'বাংলাদেশ · বিডিটি · এশিয়া/ঢাকা')}</span>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>{ui.L('Need access? Ask your organisation owner.', 'প্রবেশ দরকার? প্রতিষ্ঠানের মালিককে বলুন।')}</span>
-            <a href="/#contact" className="ql-link text-[13px]">
-              {ui.L('Contact', 'যোগাযোগ')}
+            <a href="/contact" className="ql-link text-[13px]">
+              {ui.L('Contact Fintuity', 'ফিনটুইটির সঙ্গে যোগাযোগ করুন')}
             </a>
           </span>
         </footer>

@@ -1068,4 +1068,667 @@ describe.skipIf(!databaseAvailable)('Phase 6 master data and inventory', () => {
     );
     expect(operatorViewProof.statusCode).toBe(403);
   });
+
+  it('FLOW-001: reconciles dated physical stock counts at effective cutoff, preserves subsequent receipts, and guards negative live balances', async () => {
+    const fixture = await createFixture('DatedCount');
+    const secondItemRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/items`,
+      {
+        sku: 'SUGAR-1KG',
+        nameEn: 'Sugar 1kg',
+        unit: 'kg',
+        isStockItem: true,
+        defaultTaxCategory: 'STANDARD_15',
+        inventoryAccountId: fixture.accounts.inventory!.id,
+        expenseAccountId: fixture.accounts.cogs!.id,
+      },
+    );
+    expect(secondItemRes.statusCode, secondItemRes.body).toBe(201);
+    const secondItemId = secondItemRes.json().item.id as string;
+
+    // Nov 10: Opening 100 @ BDT 50.00 = 500,000 poisha
+    const openNov10 = await stockCommand(
+      fixture,
+      {
+        type: 'OPENING',
+        date: '2025-11-10',
+        itemId: fixture.itemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '100',
+        unitCost: '50.00',
+        offsetAccountId: fixture.accounts.capital!.id,
+      },
+      fixture.accountantCookies,
+      'flow001-open-nov10',
+    );
+    expect(openNov10.statusCode, openNov10.body).toBe(201);
+
+    // Nov 11: Receive +20 @ BDT 50.00 = 100,000 poisha -> live balance becomes 120
+    const grnNov11 = await stockCommand(
+      fixture,
+      {
+        type: 'GRN',
+        date: '2025-11-11',
+        itemId: fixture.itemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '20',
+        unitCost: '50.00',
+        offsetAccountId: fixture.accounts.ap!.id,
+      },
+      fixture.accountantCookies,
+      'flow001-grn-nov11',
+    );
+    expect(grnNov11.statusCode, grnNov11.body).toBe(201);
+
+    // Dated balance asOf 2025-11-10 returns 100.0000 while live balance is 120.0000
+    const asOfRes = await authed(
+      app,
+      fixture.auditorCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/inventory/balances?asOf=2025-11-10&includeZero=true&pageSize=100`,
+    );
+    expect(asOfRes.statusCode, asOfRes.body).toBe(200);
+    const datedItemA = (asOfRes.json().balances as any[]).find(
+      (b) => b.itemId === fixture.itemId && b.warehouseId === fixture.warehouseAId,
+    );
+    expect(datedItemA?.quantity).toBe('100.0000');
+    expect(datedItemA?.valuePoisha).toBe('500000');
+
+    // Nov 12: Enter physical count as of 2025-11-10 = 100 -> zero variance, no false BDT 1,000 expense, closing stays 120
+    const zeroCountRes = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        notes: 'Nov 10 count entered Nov 12',
+        lines: [{ itemId: fixture.itemId, countedQty: '100' }],
+      },
+      { 'idempotency-key': 'flow001-zero-count' },
+    );
+    expect(zeroCountRes.statusCode, zeroCountRes.body).toBe(201);
+    expect(zeroCountRes.json().replayed).toBe(false);
+    expect(zeroCountRes.json().session.totalSurplusPoisha).toBe('0');
+    expect(zeroCountRes.json().session.totalShortagePoisha).toBe('0');
+    expect(zeroCountRes.json().session.journalId).toBeNull();
+    expect(zeroCountRes.json().session.commandId).toBeNull();
+    expect(zeroCountRes.json().session.lines[0].systemQty).toBe('100.0000');
+    expect(zeroCountRes.json().session.lines[0].varianceQty).toBe('0.0000');
+
+    // Verify closing live balance remained 120.0000 (600,000 poisha)
+    let liveRows = await balances(fixture, fixture.auditorCookies);
+    let liveMain = liveRows.find((r) => r.itemId === fixture.itemId && r.warehouseId === fixture.warehouseAId);
+    expect(liveMain?.quantity).toBe('120.0000');
+    expect(liveMain?.valuePoisha).toBe('600000');
+
+    // Replay with same key returns 200 replayed:true; same key + different qty returns 409 IDEMPOTENCY_KEY_CONFLICT
+    const zeroReplay = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '100' }],
+      },
+      { 'idempotency-key': 'flow001-zero-count' },
+    );
+    expect(zeroReplay.statusCode).toBe(200);
+    expect(zeroReplay.json().replayed).toBe(true);
+    expect(zeroReplay.json().session.id).toBe(zeroCountRes.json().session.id);
+
+    const conflictReplay = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '99' }],
+      },
+      { 'idempotency-key': 'flow001-zero-count' },
+    );
+    expect(conflictReplay.statusCode).toBe(409);
+    expect(conflictReplay.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+    // True backdated shortage (-5 on Nov 10 -> 95 counted) preserves the +20 Nov 11 receipt (live closes at 115)
+    const shortageRes = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '95' }],
+      },
+      { 'idempotency-key': 'flow001-shortage-5' },
+    );
+    expect(shortageRes.statusCode, shortageRes.body).toBe(201);
+    expect(shortageRes.json().session.totalShortagePoisha).toBe('25000');
+    expect(shortageRes.json().session.lines[0].varianceQty).toBe('-5.0000');
+
+    liveRows = await balances(fixture, fixture.auditorCookies);
+    liveMain = liveRows.find((r) => r.itemId === fixture.itemId && r.warehouseId === fixture.warehouseAId);
+    expect(liveMain?.quantity).toBe('115.0000');
+    expect(liveMain?.valuePoisha).toBe('575000');
+
+    for (const checkDate of ['2025-11-10', '2025-11-12']) {
+      const proofRes = await authed(
+        app,
+        fixture.auditorCookies,
+        'GET',
+        `/api/v1/companies/${fixture.companyId}/inventory/control-proof?asOf=${checkDate}`,
+      );
+      expect(proofRes.statusCode, proofRes.body).toBe(200);
+      expect(proofRes.json().proof.differences).toEqual([]);
+      expect(proofRes.json().proof.subledgerBalancesMatch).toBe(true);
+    }
+
+    // Intraday cutoffAt excludes a same-day later receipt
+    const sameDayOpen = await stockCommand(
+      fixture,
+      {
+        type: 'OPENING',
+        date: '2025-11-12',
+        itemId: secondItemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '10',
+        unitCost: '20.00',
+        offsetAccountId: fixture.accounts.capital!.id,
+      },
+      fixture.accountantCookies,
+      'flow001-intraday-1',
+    );
+    expect(sameDayOpen.statusCode, sameDayOpen.body).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const cutoffTs = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const sameDayLaterGrn = await stockCommand(
+      fixture,
+      {
+        type: 'GRN',
+        date: '2025-11-12',
+        itemId: secondItemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '5',
+        unitCost: '20.00',
+        offsetAccountId: fixture.accounts.ap!.id,
+      },
+      fixture.accountantCookies,
+      'flow001-intraday-2',
+    );
+    expect(sameDayLaterGrn.statusCode, sameDayLaterGrn.body).toBe(201);
+
+    const intradayCount = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-12',
+        cutoffAt: cutoffTs,
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: secondItemId, countedQty: '10' }],
+      },
+      { 'idempotency-key': 'flow001-intraday-count' },
+    );
+    expect(intradayCount.statusCode, intradayCount.body).toBe(201);
+    expect(intradayCount.json().session.cutoffAt).toBeTruthy();
+    expect(intradayCount.json().session.lines[0].systemQty).toBe('10.0000');
+    expect(intradayCount.json().session.lines[0].varianceQty).toBe('0.0000');
+
+    // Later issue leaves 5.0000 live stock on itemId -> backdated shortage of -10 fails negative live guard
+    const issueNov13 = await stockCommand(
+      fixture,
+      {
+        type: 'ISSUE',
+        date: '2025-11-13',
+        itemId: fixture.itemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '110',
+      },
+      fixture.accountantCookies,
+      'flow001-issue-110',
+    );
+    expect(issueNov13.statusCode, issueNov13.body).toBe(201);
+
+    const negativeLiveRejected = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '85' }],
+      },
+      { 'idempotency-key': 'flow001-neg-live-guard' },
+    );
+    expect(negativeLiveRejected.statusCode).toBe(409);
+    expect(negativeLiveRejected.json().code).toBe('STOCK_COUNT_NEGATIVE_LIVE_BALANCE');
+  });
+
+  it('enforces GL tie-out before stock count, blocks locked cutoff periods, and reverses multi-item counts atomically', async () => {
+    const fixture = await createFixture('CountControls');
+    const secondItemRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/items`,
+      {
+        sku: 'LENTIL-1KG',
+        nameEn: 'Lentil 1kg',
+        unit: 'kg',
+        isStockItem: true,
+        defaultTaxCategory: 'STANDARD_15',
+        inventoryAccountId: fixture.accounts.inventory!.id,
+        expenseAccountId: fixture.accounts.cogs!.id,
+      },
+    );
+    expect(secondItemRes.statusCode, secondItemRes.body).toBe(201);
+    const secondItemId = secondItemRes.json().item.id as string;
+
+    // Seed October opening stock for itemId
+    const openOct = await stockCommand(
+      fixture,
+      {
+        type: 'OPENING',
+        date: '2025-10-15',
+        itemId: fixture.itemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '10',
+        unitCost: '100.00',
+        offsetAccountId: fixture.accounts.capital!.id,
+      },
+      fixture.accountantCookies,
+      'ctrl-open-oct',
+    );
+    expect(openOct.statusCode, openOct.body).toBe(201);
+
+    const periodsRes = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/fiscal-years`,
+    );
+    expect(periodsRes.statusCode, periodsRes.body).toBe(200);
+    const periodsList = periodsRes.json().fiscalYears[0].periods as Array<{ id: string; code: string }>;
+    const octPeriod = periodsList.find((p) => p.code === '2025-10')!;
+    const decPeriod = periodsList.find((p) => p.code === '2025-12')!;
+
+    async function lockPeriod(periodId: string, label: string) {
+      const createClose = await authed(
+        app,
+        fixture.accountantCookies,
+        'POST',
+        `/api/v1/companies/${fixture.companyId}/close-runs`,
+        { periodId },
+      );
+      expect(createClose.statusCode, createClose.body).toBe(201);
+      const runId = createClose.json().closeRun.id as string;
+      const submitClose = await authed(
+        app,
+        fixture.accountantCookies,
+        'POST',
+        `/api/v1/companies/${fixture.companyId}/close-runs/${runId}/submit`,
+        { evidenceReference: `CLOSE-${label}`, evidenceNote: 'Inventory control tie-out check' },
+      );
+      expect(submitClose.statusCode, submitClose.body).toBe(200);
+      const decideClose = await authed(
+        app,
+        fixture.controllerCookies,
+        'POST',
+        `/api/v1/companies/${fixture.companyId}/close-runs/${runId}/decide`,
+        { decision: 'APPROVE', reason: 'All controls agreed for lock' },
+      );
+      expect(decideClose.statusCode, decideClose.body).toBe(200);
+      expect(decideClose.json().closeRun.periodStatus).toBe('LOCKED');
+    }
+
+    await lockPeriod(octPeriod.id, 'OCT');
+
+    // Locked period rejects BOTH zero-variance and non-zero-variance stock counts
+    const lockedZeroCount = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-10-31',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '10' }],
+      },
+      { 'idempotency-key': 'locked-oct-zero' },
+    );
+    expect(lockedZeroCount.statusCode).toBe(409);
+    expect(lockedZeroCount.json().code).toBe('PERIOD_NOT_OPEN');
+
+    const lockedNonZeroCount = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-10-31',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '8' }],
+      },
+      { 'idempotency-key': 'locked-oct-diff' },
+    );
+    expect(lockedNonZeroCount.statusCode).toBe(409);
+    expect(lockedNonZeroCount.json().code).toBe('PERIOD_NOT_OPEN');
+
+    // Nov 5: seed secondItemId in OPEN period
+    const openNov = await stockCommand(
+      fixture,
+      {
+        type: 'OPENING',
+        date: '2025-11-05',
+        itemId: secondItemId,
+        warehouseId: fixture.warehouseAId,
+        quantity: '20',
+        unitCost: '50.00',
+        offsetAccountId: fixture.accounts.capital!.id,
+      },
+      fixture.accountantCookies,
+      'ctrl-open-nov',
+    );
+    expect(openNov.statusCode, openNov.body).toBe(201);
+
+    // Post rogue manual GL journal directly to 1310 Inventory Control -> breaks GL/subledger tie-out
+    const rogueDraft = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals`,
+      {
+        date: '2025-11-06',
+        narration: 'Rogue manual GL entry on 1310 inventory',
+        lines: [
+          { accountId: fixture.accounts.inventory!.id, debit: '500.00', credit: '0' },
+          { accountId: fixture.accounts.capital!.id, debit: '0', credit: '500.00' },
+        ],
+      },
+    );
+    expect(rogueDraft.statusCode, rogueDraft.body).toBe(201);
+    const rogueJournalId = rogueDraft.json().journal.id as string;
+    expect(
+      (
+        await authed(
+          app,
+          fixture.accountantCookies,
+          'POST',
+          `/api/v1/companies/${fixture.companyId}/journals/${rogueJournalId}/submit`,
+        )
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await authedWithHeaders(
+          fixture.accountantCookies,
+          'POST',
+          `/api/v1/companies/${fixture.companyId}/journals/${rogueJournalId}/post`,
+          undefined,
+          { 'idempotency-key': 'rogue-gl-1310' },
+        )
+      ).statusCode,
+    ).toBe(200);
+
+    // Stock count refuses to proceed while inventory subledger disagrees with GL
+    const outOfSyncCount = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '10' }],
+      },
+      { 'idempotency-key': 'gl-out-of-sync-count' },
+    );
+    expect(outOfSyncCount.statusCode).toBe(409);
+    expect(outOfSyncCount.json().code).toBe('INVENTORY_GL_OUT_OF_SYNC');
+
+    // INVENTORY_CONTROL close check also detects the discrepancy
+    const novPeriod = periodsList.find((p) => p.code === '2025-11')!;
+    const badClose = await authed(
+      app,
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/close-runs`,
+      { periodId: novPeriod.id },
+    );
+    expect(badClose.statusCode, badClose.body).toBe(201);
+    const invCheck = badClose.json().closeRun.checks.find((c: any) => c.key === 'INVENTORY_CONTROL');
+    expect(invCheck.passed).toBe(false);
+    expect(badClose.json().closeRun.exceptions.some((e: any) => e.code === 'CLOSE_INVENTORY_CONTROL')).toBe(true);
+
+    // Reverse the rogue journal so GL and subledger tie out again
+    const revRogue = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/journals/${rogueJournalId}/reverse`,
+      { date: '2025-11-06', reason: 'Remove unlinked manual inventory adjustment' },
+      { 'idempotency-key': 'reverse-rogue-gl-1310' },
+    );
+    expect(revRogue.statusCode, revRogue.body).toBe(200);
+
+    // Multi-item stock count S1 (itemId: 10->8 = -2 shortage; secondItemId: 20->25 = +5 surplus)
+    const countS1Res = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-10',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [
+          { itemId: fixture.itemId, countedQty: '8' },
+          { itemId: secondItemId, countedQty: '25' },
+        ],
+      },
+      { 'idempotency-key': 'multi-item-count-s1' },
+    );
+    expect(countS1Res.statusCode, countS1Res.body).toBe(201);
+    const s1 = countS1Res.json().session;
+    expect(s1.journalId).toBeTruthy();
+    expect(s1.commandId).toBeTruthy();
+    expect(s1.totalShortagePoisha).toBe('20000');
+    expect(s1.totalSurplusPoisha).toBe('25000');
+
+    // Post S2 (2-item count on 2025-11-15) while 2025-12 is still open; itemId 8->9 (+1), secondItemId 25->22 (-3)
+    const countS2Res = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-15',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [
+          { itemId: fixture.itemId, countedQty: '9' },
+          { itemId: secondItemId, countedQty: '22' },
+        ],
+      },
+      { 'idempotency-key': 'multi-item-count-s2' },
+    );
+    expect(countS2Res.statusCode, countS2Res.body).toBe(201);
+    const s2 = countS2Res.json().session;
+
+    // Permission check: ACCOUNTANT lacks REVERSE_POSTED_JOURNAL -> 403
+    const accRevAttempt = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
+      { date: '2025-11-12', reason: 'Attempt without reversal permission' },
+      { 'idempotency-key': 'rev-s1-forbidden' },
+    );
+    expect(accRevAttempt.statusCode).toBe(403);
+
+    // Reversal date before countDate -> 400 REVERSAL_DATE_BEFORE_COUNT
+    const earlyRevAttempt = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
+      { date: '2025-11-09', reason: 'Reversal before count date' },
+      { 'idempotency-key': 'rev-s1-early' },
+    );
+    expect(earlyRevAttempt.statusCode).toBe(400);
+    expect(earlyRevAttempt.json().code).toBe('REVERSAL_DATE_BEFORE_COUNT');
+
+    // Controller reverses S1 on 2025-11-12 via stock-counts/:sessionId/reverse -> 201
+    const revS1 = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
+      { date: '2025-11-12', reason: 'Wrong physical count sheet entered' },
+      { 'idempotency-key': 'rev-s1-ok' },
+    );
+    expect(revS1.statusCode, revS1.body).toBe(201);
+    expect(revS1.json().replayed).toBe(false);
+    expect(revS1.json().session.status).toBe('REVERSED');
+    expect(revS1.json().session.reversalJournalId).toBeTruthy();
+
+    // Original GL journal marked REVERSED
+    const origJournalCheck = await authed(
+      app,
+      fixture.auditorCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/journals/${s1.journalId}`,
+    );
+    expect(origJournalCheck.statusCode).toBe(200);
+    expect(origJournalCheck.json().journal.status).toBe('REVERSED');
+
+    // Idempotent replay -> 200, conflict payload -> 409, second key -> 409 STOCK_COUNT_ALREADY_REVERSED
+    const revS1Replay = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
+      { date: '2025-11-12', reason: 'Wrong physical count sheet entered' },
+      { 'idempotency-key': 'rev-s1-ok' },
+    );
+    expect(revS1Replay.statusCode).toBe(200);
+    expect(revS1Replay.json().replayed).toBe(true);
+
+    const revS1Conflict = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
+      { date: '2025-11-12', reason: 'Different reversal reason' },
+      { 'idempotency-key': 'rev-s1-ok' },
+    );
+    expect(revS1Conflict.statusCode).toBe(409);
+    expect(revS1Conflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+    const revS1Double = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s1.id}/reverse`,
+      { date: '2025-11-12', reason: 'Second reversal attempt' },
+      { 'idempotency-key': 'rev-s1-second' },
+    );
+    expect(revS1Double.statusCode).toBe(409);
+    expect(revS1Double.json().code).toBe('STOCK_COUNT_ALREADY_REVERSED');
+
+    // Also reverse S2 via generic POST /inventory/commands/:commandId/reverse
+    const revS2ViaCmd = await reverseCommand(
+      fixture,
+      s2.commandId,
+      fixture.controllerCookies,
+      { date: '2025-11-16', reason: 'Reversing multi-item count via command endpoint' },
+      'rev-s2-via-cmd',
+    );
+    expect(revS2ViaCmd.statusCode, revS2ViaCmd.body).toBe(201);
+    expect(revS2ViaCmd.json().movements).toHaveLength(2);
+
+    // After reversing both S1 and S2, original balances (10.0000 and 20.0000) are restored
+    const postRevBalances = await balances(fixture, fixture.auditorCookies);
+    expect(postRevBalances.find((b) => b.itemId === fixture.itemId)?.quantity).toBe('10.0000');
+    expect(postRevBalances.find((b) => b.itemId === secondItemId)?.quantity).toBe('20.0000');
+
+    const sessionsAfter = await authed(
+      app,
+      fixture.auditorCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+    );
+    expect(sessionsAfter.statusCode).toBe(200);
+    const s2Reloaded = (sessionsAfter.json().sessions as any[]).find((s) => s.id === s2.id);
+    expect(s2Reloaded?.status).toBe('REVERSED');
+
+    const proofAfterRev = await authed(
+      app,
+      fixture.auditorCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/inventory/control-proof?asOf=2025-11-30`,
+    );
+    expect(proofAfterRev.statusCode).toBe(200);
+    expect(proofAfterRev.json().proof.differences).toEqual([]);
+    expect(proofAfterRev.json().proof.subledgerBalancesMatch).toBe(true);
+
+    // Post count S3 on 2025-11-20, then lock 2025-12 -> blocks backdated count adjustments AND backdated reversals in November
+    const countS3Res = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-20',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '9' }],
+      },
+      { 'idempotency-key': 'count-s3-before-dec-lock' },
+    );
+    expect(countS3Res.statusCode, countS3Res.body).toBe(201);
+    const s3 = countS3Res.json().session;
+
+    await lockPeriod(decPeriod.id, 'DEC');
+
+    const subsequentLockedAttempt = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts`,
+      {
+        countDate: '2025-11-18',
+        warehouseId: fixture.warehouseAId,
+        varianceAccountId: fixture.accounts.adjustment!.id,
+        lines: [{ itemId: fixture.itemId, countedQty: '7' }],
+      },
+      { 'idempotency-key': 'blocked-by-locked-dec' },
+    );
+    expect(subsequentLockedAttempt.statusCode).toBe(409);
+    expect(subsequentLockedAttempt.json().code).toBe('STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED');
+
+    // Reversal into locked 2025-12 -> 409 PERIOD_NOT_OPEN
+    const lockedRevAttempt = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s3.id}/reverse`,
+      { date: '2025-12-01', reason: 'Attempt into locked December period' },
+      { 'idempotency-key': 'rev-s3-locked-dec' },
+    );
+    expect(lockedRevAttempt.statusCode).toBe(409);
+    expect(lockedRevAttempt.json().code).toBe('PERIOD_NOT_OPEN');
+
+    // Reversal dated in open November while subsequent 2025-12 is LOCKED -> 409 STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED
+    const subsequentLockedRevAttempt = await authedWithHeaders(
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/inventory/stock-counts/${s3.id}/reverse`,
+      { date: '2025-11-22', reason: 'Attempt backdated reversal while subsequent period locked' },
+      { 'idempotency-key': 'rev-s3-subsequent-locked' },
+    );
+    expect(subsequentLockedRevAttempt.statusCode).toBe(409);
+    expect(subsequentLockedRevAttempt.json().code).toBe('STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED');
+  });
 });
