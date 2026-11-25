@@ -63,6 +63,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0034_p06_payroll_eligibility_snapshots_and_settlement',
       '0035_p07_dated_stock_count_and_production_variance',
+      '0036_p07b_fixed_asset_history',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -190,7 +191,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(35);
+    expect(second.alreadyApplied).toBe(36);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -523,8 +524,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 35 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 36 });
     expect(down.rolledBack).toEqual([
+      '0036_p07b_fixed_asset_history',
       '0035_p07_dated_stock_count_and_production_variance',
       '0034_p06_payroll_eligibility_snapshots_and_settlement',
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
@@ -605,6 +607,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0033_p05_mfs_suspense_po_grn_and_dated_ar',
       '0034_p06_payroll_eligibility_snapshots_and_settlement',
       '0035_p07_dated_stock_count_and_production_variance',
+      '0036_p07b_fixed_asset_history',
     ]);
   }, 90_000);
 
@@ -614,16 +617,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(35);
+      expect(cleanFirst.applied).toHaveLength(36);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(35);
+      expect(cleanStatus).toHaveLength(36);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(35);
+      expect(cleanRerun.alreadyApplied).toBe(36);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -1000,16 +1003,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0033_p05_mfs_suspense_po_grn_and_dated_ar',
         '0034_p06_payroll_eligibility_snapshots_and_settlement',
         '0035_p07_dated_stock_count_and_production_variance',
+        '0036_p07b_fixed_asset_history',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(35);
+      expect(upgradeStatus).toHaveLength(36);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(35);
+      expect(upgradeRerun.alreadyApplied).toBe(36);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
@@ -1596,7 +1600,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         [companyId, batchId, rawARes.rows[0]!.id, rawBRes.rows[0]!.id, whRes.rows[0]!.id, userId],
       );
 
-      const upgrade0035 = await migrateUp({ pool, nodeEnv: 'test' });
+      const upgrade0035 = await migrateUp({ pool, nodeEnv: 'test', to: '0035_p07_dated_stock_count_and_production_variance' });
       expect(upgrade0035.applied).toEqual(['0035_p07_dated_stock_count_and_production_variance']);
 
       const upgradedSession = await pool.query<{ journal_id: string | null }>(

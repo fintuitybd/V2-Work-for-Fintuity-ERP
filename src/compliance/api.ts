@@ -1,4 +1,4 @@
-import { apiRequest } from '../auth/api';
+import { API_BASE, ApiError, apiRequest } from '../auth/api';
 
 export type StatutoryBody = 'NBR_VAT' | 'NBR_TAX' | 'RJSC' | 'MOLE';
 export type ComplianceCategory =
@@ -10,6 +10,17 @@ export type ComplianceCategory =
   | 'ANNUAL_TAX'
   | 'RJSC_ANNUAL';
 export type ComplianceStatus = 'PENDING' | 'PREPARED' | 'FILED' | 'OVERDUE';
+
+export interface ComplianceLiabilityWindow {
+  from: string;
+  to: string;
+  basis: 'PERIOD_NET' | 'QUARTER_NET' | 'FISCAL_YEAR_NET' | 'FILED_SNAPSHOT';
+  accruedPoisha: string;
+  depositedPoisha: string;
+  netPoisha: string;
+  accountCodes: string[];
+  frozenAtFiling: boolean;
+}
 
 export interface ComplianceCalendarEvent {
   id: string;
@@ -24,6 +35,7 @@ export interface ComplianceCalendarEvent {
   statutoryDeadline: string; // YYYY-MM-DD
   adjustedDeadline: string; // YYYY-MM-DD
   estimatedLiabilityPoisha: string;
+  liabilityWindow?: ComplianceLiabilityWindow;
   status: ComplianceStatus;
   autoLockPeriodOnExpiry: boolean;
   filedAt: string | null;
@@ -109,6 +121,32 @@ export const complianceApi = {
     apiRequest<{ events: ComplianceCalendarEvent[] }>(
       `/companies/${companyId}/compliance/events${queryString(query as Record<string, string | number | undefined>)}`,
     ),
+
+  exportEventsCsv: async (
+    companyId: string,
+    query: ComplianceEventsQuery = {},
+  ): Promise<{ text: string; filename: string | null }> => {
+    const response = await fetch(
+      `${API_BASE}/companies/${companyId}/compliance/events/export${queryString(query as Record<string, string | number | undefined>)}`,
+      {
+        credentials: 'include',
+        headers: { accept: 'text/csv' },
+      },
+    );
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new ApiError(
+        response.status,
+        typeof payload?.code === 'string' ? payload.code : 'COMPLIANCE_EXPORT_FAILED',
+        typeof payload?.message === 'string' ? payload.message : 'The compliance schedule CSV could not be exported.',
+        { details: payload?.details },
+      );
+    }
+    return {
+      text: await response.text(),
+      filename: response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] ?? null,
+    };
+  },
 
   generateSchedule: (companyId: string, fiscalYearId?: string) =>
     apiRequest<{ generatedCount: number; events: ComplianceCalendarEvent[] }>(

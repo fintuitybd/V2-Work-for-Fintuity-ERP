@@ -1,15 +1,28 @@
+import { createHash } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
+import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
+import { withReadOnlySnapshot } from '../db/transaction.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
+import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
 import { loadFiscalYear } from '../reports/common.ts';
 import { REPORT_DEFINITIONS } from '../reports/definitions.ts';
 import { getReportCatalog, reportReviewStatusFor } from '../reports/catalog.ts';
-import { exportReportCsv, generateNineTabAuditPackBuffer } from '../reports/export.ts';
+import { type CsvExportProvenanceContext, exportReportCsv, generateNineTabAuditPack } from '../reports/export.ts';
+import {
+  buildCsvScopeKey,
+  getIssuedReportVersion,
+  getNextIssuedVersionLineage,
+  listIssuedReportVersions,
+  recordIssuedReportVersion,
+  reproduceIssuedReportArtifact,
+} from '../reports/issuedEvidenceService.ts';
+import { REPORT_TEMPLATES } from '../reports/templates.ts';
 import { JOURNAL_SOURCE_MODULES, JOURNAL_STATUSES } from '../ledger/constants.ts';
 import {
   createMushak65Transfer,
@@ -49,9 +62,21 @@ import type { JournalListingDto, ReportEnvelope, VatRegisterReportDto } from '..
 const companyParams = z.object({ companyId: z.string().uuid() });
 const auditPackParams = z.object({ companyId: z.string().uuid(), fiscalYearId: z.string().uuid() });
 const ledgerParams = z.object({ companyId: z.string().uuid(), accountId: z.string().uuid() });
+const issuedVersionParams = z.object({ companyId: z.string().uuid(), versionId: z.string().uuid() });
 const exportParams = z.object({
   companyId: z.string().uuid(),
   reportKey: z.enum(REPORT_DEFINITIONS),
+});
+
+const amendmentQuery = z.object({
+  amendmentReason: z.string().trim().min(1).max(300).optional(),
+});
+
+const issuedListQuery = z.object({
+  reportKind: z.enum(['AUDIT_PACK', 'CSV', 'SECTION_177_RETURN']).optional(),
+  fiscalYearId: z.string().uuid().optional(),
+  periodCode: z.string().min(4).max(20).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
 });
 
 const branchSchema = z.union([z.string().uuid(), z.literal('UNASSIGNED')]).optional();
@@ -172,7 +197,51 @@ const mushak65CreateSchema = z.object({
   quantity: z.string().trim().min(1).max(40).optional().nullable(),
 });
 
+const exportScopeQuery = scopeQuery.extend({
+  amendmentReason: z.string().trim().min(1).max(300).optional(),
+});
+
 type ScopeQuery = z.infer<typeof scopeQuery>;
+type Queryable = Pick<Pool | PoolClient, 'query'>;
+
+function formatIssuerLabel(auth: ReturnType<typeof getAuth>): string {
+  const name = auth.user.name?.trim() || auth.user.email;
+  const roleSuffix = auth.role ? ` (${auth.role})` : '';
+  return `${name} <${auth.user.email}>${roleSuffix}`;
+}
+
+async function loadHeadJournalAnchor(database: Queryable, companyId: string) {
+  const headRes = await database.query<{
+    id: string;
+    journal_number: string | null;
+    posting_date: Date;
+    entry_hash: string | null;
+    hash_version: number | null;
+  }>(
+    `SELECT id, journal_number, posting_date, entry_hash, hash_version
+       FROM journals
+      WHERE company_id = $1 AND status IN ('POSTED', 'REVERSED')
+      ORDER BY hash_seq DESC NULLS LAST, posted_at DESC NULLS LAST, id DESC
+      LIMIT 1`,
+    [companyId],
+  );
+  const row = headRes.rows[0];
+  return row
+    ? {
+        journalId: row.id,
+        journalNumber: row.journal_number,
+        postingDate: formatDatabaseDate(row.posting_date),
+        entryHash: row.entry_hash,
+        hashVersion: row.hash_version,
+      }
+    : {
+        journalId: null,
+        journalNumber: null,
+        postingDate: null,
+        entryHash: null,
+        hashVersion: null,
+      };
+}
 
 function auditBase(request: Parameters<typeof getAuth>[0]) {
   const auth = getAuth(request);
@@ -203,7 +272,7 @@ function scopedInput(query: ScopeQuery) {
 }
 
 async function runReport(
-  app: Parameters<FastifyPluginAsync>[0],
+  db: Queryable,
   companyId: string,
   reportKey: (typeof REPORT_DEFINITIONS)[number],
   query: ScopeQuery,
@@ -212,53 +281,53 @@ async function runReport(
   const input = scopedInput(query);
   switch (reportKey) {
     case 'TRIAL_BALANCE':
-      return getTrialBalanceReport(app.db, companyId, input);
+      return getTrialBalanceReport(db, companyId, input);
     case 'GENERAL_LEDGER':
       if (!accountId && !query.accountId) {
         throw new AppError(400, 'REPORT_ACCOUNT_REQUIRED', 'Choose an account for the general-ledger report.');
       }
-      return getGeneralLedgerReport(app.db, companyId, accountId ?? query.accountId!, input);
+      return getGeneralLedgerReport(db, companyId, accountId ?? query.accountId!, input);
     case 'PROFIT_AND_LOSS':
-      return getProfitAndLossReport(app.db, companyId, input);
+      return getProfitAndLossReport(db, companyId, input);
     case 'BALANCE_SHEET':
-      return getBalanceSheetReport(app.db, companyId, input);
+      return getBalanceSheetReport(db, companyId, input);
     case 'CASH_FLOW':
-      return getCashFlowReport(app.db, companyId, input);
+      return getCashFlowReport(db, companyId, input);
     case 'CHANGES_IN_EQUITY':
-      return getChangesInEquityReport(app.db, companyId, input);
+      return getChangesInEquityReport(db, companyId, input);
     case 'AR_AGEING':
-      return getArAgeingReport(app.db, companyId, { ...input, ...(query.partyId ? { partyId: query.partyId } : {}) });
+      return getArAgeingReport(db, companyId, { ...input, ...(query.partyId ? { partyId: query.partyId } : {}) });
     case 'AP_AGEING':
-      return getApAgeingReport(app.db, companyId, { ...input, ...(query.partyId ? { partyId: query.partyId } : {}) });
+      return getApAgeingReport(db, companyId, { ...input, ...(query.partyId ? { partyId: query.partyId } : {}) });
     case 'STOCK_VALUATION':
-      return getStockValuationReport(app.db, companyId, input);
+      return getStockValuationReport(db, companyId, input);
     case 'VAT_SALES_REGISTER':
-      return getSalesVatRegisterReport(app.db, companyId, {
+      return getSalesVatRegisterReport(db, companyId, {
         ...input,
         ...(query.page ? { page: query.page } : {}),
         ...(query.pageSize ? { pageSize: query.pageSize } : {}),
       });
     case 'VAT_PURCHASE_REGISTER':
-      return getPurchaseVatRegisterReport(app.db, companyId, {
+      return getPurchaseVatRegisterReport(db, companyId, {
         ...input,
         ...(query.page ? { page: query.page } : {}),
         ...(query.pageSize ? { pageSize: query.pageSize } : {}),
       });
     case 'VAT_RETURN_DRAFT':
-      return getVatReturnDraft(app.db, companyId, input);
+      return getVatReturnDraft(db, companyId, input);
     case 'MUSHAK_6_5':
-      return getMushak65Report(app.db, companyId, input);
+      return getMushak65Report(db, companyId, input);
     case 'MUSHAK_6_2_1':
-      return getMushak621Report(app.db, companyId, input);
+      return getMushak621Report(db, companyId, input);
     case 'MUSHAK_6_8':
-      return getMushak68Report(app.db, companyId, input);
+      return getMushak68Report(db, companyId, input);
     case 'MUSHAK_6_10':
-      return getMushak610Report(app.db, companyId, input);
+      return getMushak610Report(db, companyId, input);
     case 'WITHHOLDING_REGISTER':
-      return getWithholdingRegisterReport(app.db, companyId, input);
+      return getWithholdingRegisterReport(db, companyId, input);
     case 'JOURNAL_LISTING':
       return getJournalListingReport(
-        app.db,
+        db,
         companyId,
         {
           ...(query.from ? { from: query.from } : {}),
@@ -278,16 +347,17 @@ async function runReport(
 
 /**
  * Export is not limited to the screen's current page. Register and journal exports are assembled
- * from bounded 500/200-row pages so a large ledger can be exported without an unbounded query.
+ * from bounded 500/200-row pages inside one consistent snapshot so concurrent postings cannot
+ * tear pagination across pages.
  */
 async function runExportReport(
-  app: Parameters<FastifyPluginAsync>[0],
+  db: Queryable,
   companyId: string,
   reportKey: (typeof REPORT_DEFINITIONS)[number],
   query: ScopeQuery,
   accountId?: string,
 ) {
-  const first = await runReport(app, companyId, reportKey, query, accountId);
+  const first = await runReport(db, companyId, reportKey, query, accountId);
   if (reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER') {
     const combined = first as VatRegisterReportDto;
     const maxRows = 20_000;
@@ -304,7 +374,7 @@ async function runExportReport(
     let page = 1;
     for (;;) {
       const pageReport = (await runReport(
-        app,
+        db,
         companyId,
         reportKey,
         {
@@ -336,7 +406,7 @@ async function runExportReport(
     let offset = 0;
     for (;;) {
       const pageReport = (await runReport(
-        app,
+        db,
         companyId,
         reportKey,
         {
@@ -390,7 +460,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'TRIAL_BALANCE', query) };
+      return { report: await runReport(app.db, companyId, 'TRIAL_BALANCE', query) };
     },
   );
 
@@ -400,7 +470,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const params = parseInput(ledgerParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, params.companyId, 'GENERAL_LEDGER', query, params.accountId) };
+      return { report: await runReport(app.db, params.companyId, 'GENERAL_LEDGER', query, params.accountId) };
     },
   );
 
@@ -410,7 +480,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'PROFIT_AND_LOSS', query) };
+      return { report: await runReport(app.db, companyId, 'PROFIT_AND_LOSS', query) };
     },
   );
 
@@ -420,7 +490,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'BALANCE_SHEET', query) };
+      return { report: await runReport(app.db, companyId, 'BALANCE_SHEET', query) };
     },
   );
 
@@ -430,7 +500,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'CASH_FLOW', query) };
+      return { report: await runReport(app.db, companyId, 'CASH_FLOW', query) };
     },
   );
 
@@ -440,7 +510,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'CHANGES_IN_EQUITY', query) };
+      return { report: await runReport(app.db, companyId, 'CHANGES_IN_EQUITY', query) };
     },
   );
 
@@ -450,7 +520,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'AR_AGEING', query) };
+      return { report: await runReport(app.db, companyId, 'AR_AGEING', query) };
     },
   );
 
@@ -460,7 +530,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'AP_AGEING', query) };
+      return { report: await runReport(app.db, companyId, 'AP_AGEING', query) };
     },
   );
 
@@ -470,7 +540,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'STOCK_VALUATION', query) };
+      return { report: await runReport(app.db, companyId, 'STOCK_VALUATION', query) };
     },
   );
 
@@ -480,7 +550,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'VAT_SALES_REGISTER', query) };
+      return { report: await runReport(app.db, companyId, 'VAT_SALES_REGISTER', query) };
     },
   );
 
@@ -490,7 +560,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'VAT_PURCHASE_REGISTER', query) };
+      return { report: await runReport(app.db, companyId, 'VAT_PURCHASE_REGISTER', query) };
     },
   );
 
@@ -500,7 +570,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'VAT_RETURN_DRAFT', query) };
+      return { report: await runReport(app.db, companyId, 'VAT_RETURN_DRAFT', query) };
     },
   );
 
@@ -510,7 +580,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'WITHHOLDING_REGISTER', query) };
+      return { report: await runReport(app.db, companyId, 'WITHHOLDING_REGISTER', query) };
     },
   );
 
@@ -520,7 +590,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(scopeQuery, request.query);
-      return { report: await runReport(app, companyId, 'JOURNAL_LISTING', query) };
+      return { report: await runReport(app.db, companyId, 'JOURNAL_LISTING', query) };
     },
   );
 
@@ -528,11 +598,84 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/reports/export/:reportKey',
     { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
+      const auth = getAuth(request);
       const params = parseInput(exportParams, request.params);
-      const query = parseInput(scopeQuery, request.query);
-      const report = await runExportReport(app, params.companyId, params.reportKey, query, query.accountId);
-      assertExportable(report);
-      const csv = exportReportCsv(params.reportKey, report);
+      const query = parseInput(exportScopeQuery, request.query);
+      const snap = await withReadOnlySnapshot(app.db, async (client) => {
+        const snapTimeRes = await client.query<{ snapshot_at: Date }>('SELECT now() AS snapshot_at');
+        const snapshotAt = (snapTimeRes.rows[0]?.snapshot_at ?? new Date()).toISOString();
+        const report = await runExportReport(client, params.companyId, params.reportKey, query, query.accountId);
+        assertExportable(report);
+        const chainCheck = await verifyCompanyJournalHashChain(client, params.companyId);
+        const headJournal = await loadHeadJournalAnchor(client, params.companyId);
+        return { report, snapshotAt, chainCheck, headJournal };
+      });
+      const { report, snapshotAt, chainCheck, headJournal } = snap;
+      const scopeKey = buildCsvScopeKey(params.reportKey, report.scope, query.accountId);
+      const lineage = await getNextIssuedVersionLineage(app.db, params.companyId, 'CSV', scopeKey);
+      const issuerLabel = formatIssuerLabel(auth);
+      const headJournalLabel = headJournal.journalNumber
+        ? `${headJournal.journalNumber} (${headJournal.entryHash ? headJournal.entryHash.slice(0, 12) : 'NO_HASH'})`
+        : 'NONE';
+      const exportContext: CsvExportProvenanceContext = {
+        companyBin: report.scope.companyBin,
+        branchScope: report.scope.branchScope,
+        basis: report.basis,
+        templateSource: report.template.source,
+        templateLabel: report.template.labelEn,
+        filingClaim: report.template.filingClaim,
+        issuerLabel,
+        snapshotAt,
+        versionNumber: lineage.versionNumber,
+        supersedesVersionId: lineage.supersedesVersionId,
+        amendmentReason: query.amendmentReason ?? null,
+        headJournalLabel,
+        digestCoverage: chainCheck.digestCoverage ?? 'UNSPECIFIED',
+      };
+      const csv = exportReportCsv(params.reportKey, report, exportContext);
+      const date = snapshotAt.slice(0, 10);
+      const filename = `${params.reportKey.toLowerCase()}-${date}.csv`;
+      const artifactSha256 = createHash('sha256').update(Buffer.from(csv, 'utf8')).digest('hex');
+      const snapshotSha256 = createHash('sha256')
+        .update(JSON.stringify({ report, snapshotAt, headJournal, versionNumber: lineage.versionNumber }))
+        .digest('hex');
+
+      const issued = await recordIssuedReportVersion(app.db, auditBase(request), {
+        versionNumber: lineage.versionNumber,
+        supersedesVersionId: lineage.supersedesVersionId,
+        amendmentReason: query.amendmentReason ?? null,
+        reportKind: 'CSV',
+        reportKey: params.reportKey,
+        scopeKey,
+        format: 'CSV',
+        scope: {
+          fiscalYearId: null,
+          periodId: report.scope.periodId,
+          periodCode: report.scope.periodCode,
+          from: report.scope.from,
+          to: report.scope.to,
+          asOf: report.scope.asOf,
+          branchId: report.scope.branchId,
+          branchScope: report.scope.branchScope,
+        },
+        issuerLabel,
+        templateVersion: report.template.version,
+        ruleVersion: report.template.version,
+        reviewStatus: report.reviewStatus,
+        sourceJournalAnchor: {
+          ...headJournal,
+          digestCoverage: chainCheck.digestCoverage ?? null,
+        },
+        snapshotAt,
+        snapshotSha256,
+        artifactSha256,
+        payload: {
+          kind: 'CSV',
+          csvText: csv,
+          filename,
+        },
+      });
+
       await writeAuditEvent(app.db, {
         ...auditBase(request),
         action: 'report.exported',
@@ -551,12 +694,23 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
           branchScope: report.scope.branchScope,
           checksPassed: report.checks.filter((check) => check.passed).length,
           checksFailed: report.checks.filter((check) => !check.passed).length,
+          versionId: issued.versionId,
+          versionNumber: issued.versionNumber,
+          snapshotAt,
+          snapshotSha256,
+          artifactSha256,
         },
         reason: 'Authorised report export.',
       });
-      const date = new Date().toISOString().slice(0, 10);
+
       reply.header('content-type', 'text/csv; charset=utf-8');
-      reply.header('content-disposition', `attachment; filename="${params.reportKey.toLowerCase()}-${date}.csv"`);
+      reply.header('content-disposition', `attachment; filename="${filename}"`);
+      reply.header('x-report-version-id', issued.versionId);
+      reply.header('x-report-version-number', String(issued.versionNumber));
+      reply.header('x-report-template-version', report.template.version);
+      reply.header('x-report-snapshot-sha256', snapshotSha256);
+      reply.header('x-report-artifact-sha256', artifactSha256);
+      reply.header('x-report-snapshot-at', snapshotAt);
       return reply.send(csv);
     },
   );
@@ -566,22 +720,62 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
     async (request, reply) => {
       const { companyId, fiscalYearId } = parseInput(auditPackParams, request.params);
+      const query = parseInput(amendmentQuery, request.query);
       const fy = await loadFiscalYear(app.db, companyId, fiscalYearId);
       if (!fy) {
         throw new AppError(404, 'FISCAL_YEAR_NOT_FOUND', 'Fiscal year not found.');
       }
-      const from = formatDatabaseDate(fy.start_date);
-      const to = formatDatabaseDate(fy.end_date);
-      const [tbReport, bsReport] = await Promise.all([
-        getTrialBalanceReport(app.db, companyId, { from, to }),
-        getBalanceSheetReport(app.db, companyId, { asOf: to }),
-      ]);
-      assertExportable(tbReport);
-      assertExportable(bsReport);
       const auth = getAuth(request);
-      const buffer = await generateNineTabAuditPackBuffer(companyId, fiscalYearId, app.db, {
+      const issuerLabel = formatIssuerLabel(auth);
+      const lineage = await getNextIssuedVersionLineage(app.db, companyId, 'AUDIT_PACK', fiscalYearId);
+      const pack = await generateNineTabAuditPack(companyId, fiscalYearId, app.db, {
         includePayrollPii: auth.permissions.includes('VIEW_PAYROLL_PII'),
+        validateExportable: true,
+        issuerLabel,
+        versionNumber: lineage.versionNumber,
+        supersedesVersionId: lineage.supersedesVersionId,
+        amendmentReason: query.amendmentReason ?? null,
       });
+
+      const issued = await recordIssuedReportVersion(app.db, auditBase(request), {
+        versionNumber: lineage.versionNumber,
+        supersedesVersionId: lineage.supersedesVersionId,
+        amendmentReason: query.amendmentReason ?? null,
+        reportKind: 'AUDIT_PACK',
+        reportKey: 'AUDIT_PACK',
+        scopeKey: fiscalYearId,
+        format: 'XLSX',
+        scope: {
+          fiscalYearId,
+          periodId: null,
+          periodCode: fy.label,
+          from: pack.snapshot.fromDate,
+          to: pack.snapshot.toDate,
+          asOf: pack.snapshot.toDate,
+          branchId: null,
+          branchScope: 'ALL',
+        },
+        issuerLabel,
+        templateVersion: pack.snapshot.templateVersion,
+        ruleVersion: pack.snapshot.templateVersion,
+        reviewStatus: pack.snapshot.reviewStatus,
+        sourceJournalAnchor: {
+          journalId: pack.snapshot.headJournal.id,
+          journalNumber: pack.snapshot.headJournal.journalNumber,
+          postingDate: pack.snapshot.headJournal.postingDate,
+          entryHash: pack.snapshot.headJournal.entryHash,
+          hashVersion: pack.snapshot.headJournal.hashVersion,
+          digestCoverage: pack.snapshot.chainCheck?.digestCoverage ?? null,
+        },
+        snapshotAt: pack.snapshot.snapshotAt,
+        snapshotSha256: pack.snapshotSha256,
+        artifactSha256: pack.artifactSha256,
+        payload: {
+          kind: 'AUDIT_PACK',
+          snapshot: pack.snapshot,
+        },
+      });
+
       await writeAuditEvent(app.db, {
         ...auditBase(request),
         action: 'report.audit_pack_exported',
@@ -590,15 +784,31 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         after: {
           fiscalYearId,
           label: fy.label,
-          from,
-          to,
+          from: pack.snapshot.fromDate,
+          to: pack.snapshot.toDate,
+          versionId: issued.versionId,
+          versionNumber: issued.versionNumber,
+          supersedesVersionId: issued.supersedesVersionId,
+          amendmentReason: issued.amendmentReason,
+          snapshotAt: pack.snapshot.snapshotAt,
+          snapshotSha256: pack.snapshotSha256,
+          artifactSha256: pack.artifactSha256,
+          headJournalNumber: pack.snapshot.headJournal.journalNumber,
+          headJournalHash: pack.snapshot.headJournal.entryHash,
+          digestCoverage: pack.snapshot.chainCheck?.digestCoverage ?? null,
         },
         reason: 'Authorised 9-tab audit pack export.',
       });
       const safeFy = fiscalYearId.replace(/[^a-zA-Z0-9_-]/g, '');
       reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       reply.header('content-disposition', `attachment; filename="audit-pack-${safeFy}.xlsx"`);
-      return reply.send(buffer);
+      reply.header('x-report-version-id', issued.versionId);
+      reply.header('x-report-version-number', String(issued.versionNumber));
+      reply.header('x-report-template-version', pack.snapshot.templateVersion);
+      reply.header('x-report-snapshot-sha256', pack.snapshotSha256);
+      reply.header('x-report-artifact-sha256', pack.artifactSha256);
+      reply.header('x-report-snapshot-at', pack.snapshot.snapshotAt);
+      return reply.send(pack.buffer);
     },
   );
 
@@ -620,7 +830,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         ...(body.branchId ? { branchId: body.branchId } : {}),
         ...(body.accountId ? { accountId: body.accountId } : {}),
       };
-      const report = await runReport(app, companyId, body.reportKey, query, body.accountId ?? undefined);
+      const report = await runReport(app.db, companyId, body.reportKey, query, body.accountId ?? undefined);
       assertExportable(report);
       await writeAuditEvent(app.db, {
         ...auditBase(request),
@@ -744,6 +954,61 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
         auth.user.id,
         ackNumber,
       );
+      const issuerLabel = formatIssuerLabel(auth);
+      const lineage = await getNextIssuedVersionLineage(app.db, params.companyId, 'SECTION_177_RETURN', submitted.id);
+      const snapshotAt = submitted.submittedAt ?? new Date().toISOString();
+      const provenance = {
+        issuerLabel,
+        versionNumber: lineage.versionNumber,
+        templateVersion: REPORT_TEMPLATES.section177.version,
+        reviewStatus: REPORT_TEMPLATES.section177.reviewStatus,
+        source: REPORT_TEMPLATES.section177.source,
+        snapshotAt,
+      };
+      const redactedReturn = redactSection177SalaryPii(submitted);
+      const redactedBuffer = await exportSection177Excel(redactedReturn, provenance);
+      const artifactSha256 = createHash('sha256').update(redactedBuffer).digest('hex');
+      const snapshotSha256 = createHash('sha256').update(JSON.stringify({ redactedReturn, provenance })).digest('hex');
+      const [headJournal, chainCheck] = await Promise.all([
+        loadHeadJournalAnchor(app.db, params.companyId),
+        verifyCompanyJournalHashChain(app.db, params.companyId),
+      ]);
+      const issuedVersion = await recordIssuedReportVersion(app.db, auditBase(request), {
+        versionNumber: lineage.versionNumber,
+        supersedesVersionId: lineage.supersedesVersionId,
+        amendmentReason: null,
+        reportKind: 'SECTION_177_RETURN',
+        reportKey: 'SECTION_177_RETURN',
+        scopeKey: submitted.id,
+        format: 'XLSX',
+        scope: {
+          fiscalYearId: null,
+          periodId: null,
+          periodCode: submitted.taxPeriod,
+          from: `${submitted.taxPeriod}-01`,
+          to: null,
+          asOf: null,
+          branchId: null,
+          branchScope: 'ALL',
+        },
+        issuerLabel,
+        templateVersion: REPORT_TEMPLATES.section177.version,
+        ruleVersion: REPORT_TEMPLATES.section177.version,
+        reviewStatus: REPORT_TEMPLATES.section177.reviewStatus,
+        sourceJournalAnchor: {
+          ...headJournal,
+          digestCoverage: chainCheck.digestCoverage ?? null,
+        },
+        snapshotAt,
+        snapshotSha256,
+        artifactSha256,
+        payload: {
+          kind: 'SECTION_177',
+          returnId: submitted.id,
+          redactedReturn,
+          provenance,
+        },
+      });
       await writeAuditEvent(app.db, {
         ...auditBase(request),
         action: 'withholding_return.submitted',
@@ -753,10 +1018,14 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
           taxPeriod: submitted.taxPeriod,
           status: submitted.status,
           submissionAckNumber: ackNumber,
+          versionId: issuedVersion.versionId,
+          versionNumber: issuedVersion.versionNumber,
+          snapshotSha256,
+          artifactSha256,
         },
         reason: 'Submitted Section 177 withholding tax return.',
       });
-      return { return: projectSection177Return(auth, submitted) };
+      return { return: projectSection177Return(auth, submitted), issuedVersion };
     },
   );
 
@@ -768,11 +1037,62 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
       const params = parseInput(section177ReturnParams, request.params);
       const rawReturn = await getSection177Return(app.db, params.companyId, params.returnId);
       const returnData = projectSection177Return(auth, rawReturn);
-      const buffer = await exportSection177Excel(returnData);
+      const buffer = await exportSection177Excel(returnData, {
+        issuerLabel: formatIssuerLabel(auth),
+        templateVersion: REPORT_TEMPLATES.section177.version,
+        reviewStatus: REPORT_TEMPLATES.section177.reviewStatus,
+        source: REPORT_TEMPLATES.section177.source,
+        snapshotAt: returnData.updatedAt,
+      });
+      const artifactSha256 = createHash('sha256').update(buffer).digest('hex');
       reply
         .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         .header('Content-Disposition', `attachment; filename="Section177_${returnData.taxPeriod}.xlsx"`)
+        .header('x-report-template-version', REPORT_TEMPLATES.section177.version)
+        .header('x-report-artifact-sha256', artifactSha256)
         .send(buffer);
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/issued',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(issuedListQuery, request.query);
+      return { versions: await listIssuedReportVersions(app.db, companyId, query) };
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/issued/:versionId',
+    { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
+    async (request) => {
+      const { companyId, versionId } = parseInput(issuedVersionParams, request.params);
+      return getIssuedReportVersion(app.db, companyId, versionId);
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/reports/issued/:versionId/download',
+    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const { companyId, versionId } = parseInput(issuedVersionParams, request.params);
+      const reproduced = await reproduceIssuedReportArtifact(app.db, companyId, versionId, {
+        includePayrollPii: auth.permissions.includes('VIEW_PAYROLL_PII'),
+      });
+      reply
+        .header('content-type', reproduced.contentType)
+        .header('content-disposition', `attachment; filename="${reproduced.filename}"`)
+        .header('x-report-version-id', reproduced.version.versionId)
+        .header('x-report-version-number', String(reproduced.version.versionNumber))
+        .header('x-report-template-version', reproduced.version.templateVersion)
+        .header('x-report-snapshot-sha256', reproduced.version.snapshotSha256)
+        .header('x-report-artifact-sha256', reproduced.reproducedArtifactSha256)
+        .header('x-report-original-artifact-sha256', reproduced.version.artifactSha256)
+        .header('x-report-snapshot-at', reproduced.version.snapshotAt)
+        .send(reproduced.buffer);
     },
   );
 

@@ -872,6 +872,7 @@ export default function LedgerPage() {
 
       {tab === 'FIXED_ASSETS' ? (
         <FixedAssetsPanel
+          key={companyId}
           companyId={companyId}
           accounts={accounts}
           periods={periods}

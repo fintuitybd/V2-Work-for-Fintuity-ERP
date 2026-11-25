@@ -128,12 +128,19 @@ export default function CorporateTaxItaPanel({
       ],
     },
   ];
+  const scopeLabel = L(
+    schedule.scopeLabelEn ?? 'Company-wide consolidated (all branches)',
+    schedule.scopeLabelBn ?? 'কোম্পানি-ব্যাপী একীভূত (সব শাখা)',
+  );
   return (
     <div className="space-y-4" data-testid="corporate-tax-schedule-view">
-      <p className="text-[12px] text-ql-ink-muted">
-        {L('Corporate tax rate applied', 'প্রয়োগকৃত কর্পোরেট করহার')}{' '}
-        <span className="ql-num font-semibold">{rateLabel(schedule.corporateTaxRateBps)}</span>
-      </p>
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-ql-ink-muted">
+        <span className="ql-badge ql-badge-neutral">{scopeLabel}</span>
+        <span>
+          {L('Corporate tax rate applied', 'প্রয়োগকৃত কর্পোরেট করহার')}{' '}
+          <span className="ql-num font-semibold text-ql-ink">{rateLabel(schedule.corporateTaxRateBps)}</span>
+        </span>
+      </div>
       <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {overview.map(([label, value]) => (
           <div key={label} className="ql-card p-4">

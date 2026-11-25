@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { BankAccount, FiscalPeriod } from '../src/setup/api';
 import type { TrialBalance } from '../src/ledger/api';
 import {
+  canShowAllClear,
   computeCashPosition,
   computeOverdue,
+  deriveApprovalQueue,
+  deriveCloseReadinessSummary,
   fiscalYearStartFor,
+  getFailedSourceKeys,
   pickCurrentPeriod,
+  PRIORITY_QUEUE_SOURCES,
+  type DashboardSourceMap,
 } from '../src/pages/dashboard/dashboardData';
 
 function period(code: string, startDate: string, endDate: string, fiscalYearId = 'fy-1'): FiscalPeriod {
@@ -121,5 +127,85 @@ describe('dashboard derivations', () => {
     );
     expect(fiscalYearStartFor(years, null, '2026-02-01')).toBe('2025-07-01');
     expect(fiscalYearStartFor([], null, '2026-02-01')).toBeNull();
+  });
+
+  it('keeps failed approval sources explicitly unavailable instead of collapsing to zero', () => {
+    const failedPayments = deriveApprovalQueue({
+      canApprove: true,
+      canViewReports: true,
+      paymentApprovals: { state: 'failed', count: null },
+      submittedJournals: { state: 'loaded', count: 2 },
+      closeRuns: { state: 'loaded', count: 0 },
+    });
+    expect(failedPayments.applicable).toBe(true);
+    expect(failedPayments.payments).toBeNull();
+    expect(failedPayments.journals).toBe(2);
+    expect(failedPayments.closeRuns).toBe(0);
+    expect(failedPayments.knownTotal).toBe(2);
+    expect(failedPayments.exactTotal).toBeNull();
+    expect(failedPayments.hasUnavailableSource).toBe(true);
+    expect(failedPayments.unavailableSources).toEqual(['payments']);
+
+    const recovered = deriveApprovalQueue({
+      canApprove: true,
+      canViewReports: true,
+      paymentApprovals: { state: 'loaded', count: 1 },
+      submittedJournals: { state: 'loaded', count: 0 },
+      closeRuns: { state: 'loaded', count: 0 },
+    });
+    expect(recovered.hasUnavailableSource).toBe(false);
+    expect(recovered.exactTotal).toBe(1);
+    expect(recovered.payments).toBe(1);
+  });
+
+  it('gates all-clear on successful loads of applicable priority sources and isolates failed keys', () => {
+    const baseSources = Object.fromEntries(
+      PRIORITY_QUEUE_SOURCES.map((key) => [key, { state: 'loaded' as const }]),
+    ) as DashboardSourceMap;
+
+    expect(canShowAllClear(baseSources, 0)).toBe(true);
+    expect(canShowAllClear(baseSources, 1)).toBe(false);
+
+    const partialFailure: DashboardSourceMap = {
+      ...baseSources,
+      paymentApprovals: { state: 'failed', error: '503 Service Unavailable' },
+    };
+    expect(canShowAllClear(partialFailure, 0)).toBe(false);
+    expect(getFailedSourceKeys(partialFailure)).toEqual(['paymentApprovals']);
+
+    const operatorSources: DashboardSourceMap = {
+      ...baseSources,
+      paymentApprovals: { state: 'inaccessible' },
+      closeRuns: { state: 'inaccessible' },
+      receivables: { state: 'inaccessible' },
+      payables: { state: 'inaccessible' },
+      vat: { state: 'inaccessible' },
+    };
+    expect(canShowAllClear(operatorSources, 0)).toBe(true);
+  });
+
+  it('keeps close readiness independent of trial balance and marks failed close source unavailable', () => {
+    expect(deriveCloseReadinessSummary('failed', null).state).toBe('unavailable');
+    expect(deriveCloseReadinessSummary('inaccessible', null).state).toBe('inaccessible');
+    expect(deriveCloseReadinessSummary('loaded', null).state).toBe('not_started');
+
+    const blocked = deriveCloseReadinessSummary('loaded', {
+      status: 'OPEN',
+      checks: [
+        { applicable: true, blocking: true, passed: false },
+        { applicable: true, blocking: true, passed: true },
+      ],
+    });
+    expect(blocked.state).toBe('blocked');
+    expect(blocked.blockingCount).toBe(1);
+    expect(blocked.percent).toBe(50);
+
+    const ready = deriveCloseReadinessSummary('loaded', {
+      status: 'SUBMITTED',
+      checks: [{ applicable: true, blocking: true, passed: true }],
+    });
+    expect(ready.state).toBe('ready');
+    expect(ready.blockingCount).toBe(0);
+    expect(ready.percent).toBe(100);
   });
 });

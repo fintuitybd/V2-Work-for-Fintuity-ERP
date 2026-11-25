@@ -230,8 +230,8 @@ export type FixedAssetCategory =
   | 'VEHICLES'
   | 'COMPUTERS';
 
-export type DepreciationMethod = 'STRAIGHT_LINE' | 'REDUCING_BALANCE';
-export type FixedAssetStatus = 'ACTIVE' | 'DISPOSED' | 'WRITTEN_OFF';
+export type DepreciationMethod = 'STRAIGHT_LINE' | 'REDUCING_BALANCE' | 'WRITTEN_DOWN_VALUE';
+export type FixedAssetStatus = 'ACTIVE' | 'FULLY_DEPRECIATED' | 'DISPOSED' | 'WRITTEN_OFF';
 
 export interface FixedAsset {
   id: string;
@@ -281,10 +281,21 @@ export interface FixedAssetSummary {
   temporaryDifferencePoisha: string;
   temporaryDifferenceBdt: string;
   activeAssetCount: number;
+  fullyDepreciatedAssetCount: number;
   disposedAssetCount: number;
+  writtenOffAssetCount: number;
+}
+
+export interface FixedAssetTaxRatePolicy {
+  effectiveFrom: string;
+  source: string;
+  ratesBps: Record<FixedAssetCategory, number>;
 }
 
 export interface CreateFixedAssetInput {
+  importRow?: true;
+  voucherJournalId?: string;
+  opening?: { accumulatedBdt: string; taxWdvBdt: string; monthsDepreciated: number };
   assetCode: string;
   nameEn: string;
   nameBn?: string | null;
@@ -305,6 +316,30 @@ export interface CreateFixedAssetInput {
 export interface DepreciationRunInput {
   periodId: string;
   runDate?: string;
+  previewToken?: string;
+}
+
+export interface DepreciationPreview {
+  periodId: string;
+  postingDate: string;
+  previewToken: string;
+  journalBatchCount: number;
+  totalDeprPoisha: string;
+  totalTaxDeprPoisha: string;
+  temporaryDifferenceMovementPoisha: string;
+  list: {
+    id: string;
+    assetCode: string;
+    name: string;
+    currentCarrying: string;
+    newCarrying: string;
+    currentTaxWdv: string;
+    newTaxWdv: string;
+    bookDepr: string;
+    taxDepr: string;
+    isFinalMonthAbsorbed: boolean;
+  }[];
+  journalLines: { accountId: string; code: string; name: string; debit: string; credit: string }[];
 }
 
 export interface DepreciationRunResult {
@@ -316,10 +351,11 @@ export interface DepreciationRunResult {
     totalDepreciationPoisha: string;
     totalDepreciationBdt: string;
     journalId: string | null;
-    status: 'POSTED' | 'REVERSED';
+    status: 'POSTED' | 'REVERSED' | 'NO_ACTIVITY';
   };
   journalId?: string | null;
   journalNumber?: string | null;
+  journalIds: string[];
   totalDepreciationPoisha: string;
   totalDepreciationBdt: string;
   assetsProcessed: number;
@@ -470,11 +506,16 @@ export const ledgerApi = {
       `/companies/${companyId}/trial-balance/${accountId}${queryString(range)}`,
     ),
   fixedAssets: (companyId: string) =>
-    apiRequest<{ assets: FixedAsset[]; summary: FixedAssetSummary }>(
+    apiRequest<{ assets: FixedAsset[]; summary: FixedAssetSummary; taxRatePolicy: FixedAssetTaxRatePolicy }>(
       `/companies/${companyId}/fixed-assets`,
     ),
   createFixedAsset: (companyId: string, input: CreateFixedAssetInput) =>
-    apiRequest<{ asset: FixedAsset }>(`/companies/${companyId}/fixed-assets`, {
+    apiRequest<{ asset: FixedAsset; replayed?: true }>(`/companies/${companyId}/fixed-assets`, {
+      method: 'POST',
+      body: input,
+    }),
+  previewDepreciation: (companyId: string, input: DepreciationRunInput) =>
+    apiRequest<DepreciationPreview>(`/companies/${companyId}/fixed-assets/depreciation-preview`, {
       method: 'POST',
       body: input,
     }),

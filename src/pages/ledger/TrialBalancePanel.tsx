@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, RefreshCw, Scale } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, RefreshCw, Scale } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import type { FiscalPeriod } from '../../setup/api';
@@ -8,6 +9,7 @@ import { DataTableContainer } from '../../components/ui/DataTable';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { formatDate, poishaToBdtString } from './ledgerUi';
+import { formatTrialBalanceVerification } from './trialBalanceProof';
 
 function Amount({ value }: { value: string }) {
   const poisha = BigInt(value);
@@ -26,8 +28,8 @@ export function TrialBalancePanel({
   refreshToken: number;
   onOpenJournal: (journalId: string) => void;
 }) {
-  const { locale } = usePreferences();
-  const L = (en: string, bn: string): string => localized(locale, en, bn);
+  const { locale, money } = usePreferences();
+  const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
   const defaultPeriod = periods.find((period) => period.status === 'OPEN') ?? periods[0];
   const [periodId, setPeriodId] = useState(defaultPeriod?.id ?? '');
   const [trialBalance, setTrialBalance] = useState<TrialBalance | null>(null);
@@ -35,28 +37,41 @@ export function TrialBalancePanel({
   const [drillAccountId, setDrillAccountId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!periodId && defaultPeriod?.id) setPeriodId(defaultPeriod.id);
-  }, [defaultPeriod?.id, periodId]);
+    setPeriodId(defaultPeriod?.id ?? '');
+    setTrialBalance(null);
+    setDrill(null);
+    setDrillAccountId(null);
+    setError(null);
+  }, [companyId, defaultPeriod?.id]);
 
   const load = useCallback(async () => {
     if (!periodId) return;
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const response = await ledgerApi.trialBalance(companyId, { periodId });
+      if (requestSeqRef.current !== seq) return;
       setTrialBalance(response.trialBalance);
       if (drillAccountId) {
         const selectedDrill = await ledgerApi.trialBalanceAccount(companyId, drillAccountId, { periodId });
+        if (requestSeqRef.current !== seq) return;
         setDrill(selectedDrill);
       }
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      if (requestSeqRef.current !== seq) return;
+      setTrialBalance(null);
+      setDrill(null);
+      setError(apiErrorMessage(caught, locale));
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [companyId, drillAccountId, periodId]);
+  }, [companyId, drillAccountId, locale, periodId]);
 
   useEffect(() => {
     void load();
@@ -64,6 +79,19 @@ export function TrialBalancePanel({
 
   const totals = trialBalance?.totals;
   const selectedPeriod = useMemo(() => periods.find((period) => period.id === periodId), [periodId, periods]);
+  const verification = useMemo(
+    () =>
+      trialBalance && totals && !error
+        ? formatTrialBalanceVerification({
+            generatedAt: trialBalance.generatedAt,
+            differencePoisha: totals.differencePoisha,
+            balanced: trialBalance.balanced,
+            locale,
+            money,
+          })
+        : null,
+    [error, locale, money, totals, trialBalance],
+  );
 
   const openDrill = async (accountId: string): Promise<void> => {
     setDrillAccountId(accountId);
@@ -71,7 +99,7 @@ export function TrialBalancePanel({
     try {
       setDrill(await ledgerApi.trialBalanceAccount(companyId, accountId, { periodId }));
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
     }
   };
 
@@ -106,7 +134,7 @@ export function TrialBalancePanel({
         </div>
       </div>
 
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ErrorBanner message={error} locale={locale} /> : null}
       {loading && !trialBalance ? (
         <div className="ql-apple-card p-5 space-y-3" role="status" aria-label={L('Loading trial balance', 'রেওয়ামিল লোড হচ্ছে')}>
           <div className="ql-skeleton h-6 w-52" />
@@ -119,23 +147,36 @@ export function TrialBalancePanel({
         <Notice message={L('Choose a period to load the trial balance.', 'রেওয়ামিল দেখতে একটি হিসাবকাল নির্বাচন করুন।')} />
       ) : null}
 
-      {trialBalance && totals ? (
+      {trialBalance && totals && verification ? (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`ql-badge ${trialBalance.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
-              <Scale size={12} aria-hidden />
-              {trialBalance.balanced
-                ? L('Debits equal credits', 'ডেবিট ও ক্রেডিট সমান')
-                : L('Out of balance', 'অসামঞ্জস্য')}
-            </span>
-            <span className="ql-badge ql-badge-neutral">
-              {selectedPeriod ? selectedPeriod.label : `${formatDate(trialBalance.from, locale)} – ${formatDate(trialBalance.to, locale)}`}
-            </span>
-            {!trialBalance.balanced ? (
-              <span className="ql-num text-[12px] font-semibold text-ql-danger">
-                {L('Difference', 'পার্থক্য')}: {poishaToBdtString(BigInt(totals.differencePoisha))}
-              </span>
-            ) : null}
+          <div className="rounded-ql border border-ql-border bg-ql-surface p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`ql-badge ${verification.balanced ? 'ql-badge-success' : 'ql-badge-danger'}`}>
+                  {verification.balanced ? <CheckCircle2 size={12} aria-hidden /> : <AlertTriangle size={12} aria-hidden />}
+                  {verification.balanced
+                    ? L('Debits equal credits', 'ডেবিট ও ক্রেডিট সমান')
+                    : L('Out of balance', 'অসামঞ্জস্য')}
+                </span>
+                <span className="ql-badge ql-badge-neutral">
+                  <Scale size={12} aria-hidden />
+                  {selectedPeriod ? selectedPeriod.label : `${formatDate(trialBalance.from, locale)} – ${formatDate(trialBalance.to, locale)}`}
+                </span>
+              </div>
+              <Link
+                to="/app/close"
+                className="text-[12px] font-semibold text-ql-brand hover:text-ql-accent hover:underline"
+              >
+                {L('Check close readiness separately', 'সমাপনী প্রস্তুতি আলাদাভাবে দেখুন')}
+              </Link>
+            </div>
+            <p className="ql-num text-[13px] font-medium text-ql-ink">{verification.sentence}</p>
+            <p className="text-[12px] text-ql-ink-muted">
+              {L(
+                'Trial balance equality applies only to the selected period above. Period close readiness is evaluated separately in Close & controls.',
+                'রেওয়ামিলের সমতা শুধুমাত্র নির্বাচিত হিসাবকালের জন্য প্রযোজ্য। হিসাবকাল সমাপনের প্রস্তুতি সমাপনী ও নিয়ন্ত্রণ অংশে আলাদাভাবে যাচাই করা হয়।',
+              )}
+            </p>
           </div>
 
           <DataTableContainer>
@@ -165,7 +206,7 @@ export function TrialBalancePanel({
                       <td className="ql-num font-medium text-ql-ink-muted">{row.accountCode}</td>
                       <td>
                         <button type="button" onClick={() => void openDrill(row.accountId)} className="text-left font-medium text-ql-ink hover:text-ql-accent hover:underline">
-                          {row.accountNameEn}
+                          {localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}
                         </button>
                         <span className="ml-2 text-[12px] text-ql-ink-subtle">{humanizeEnumLabel(row.accountType, locale)}</span>
                       </td>

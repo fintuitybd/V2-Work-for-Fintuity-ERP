@@ -1,4 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { Loader2, Save } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
@@ -23,88 +32,140 @@ import {
   setupApi,
   type CompanyProfile,
 } from '../../setup/api';
+import {
+  isCompanyProfileDirty,
+  profileToFormState,
+  validateCompanyProfileForm,
+  type CompanyProfileFieldKey,
+  type CompanyProfileFormState,
+  type SetupStepHandle,
+} from './setupExit';
 
-export default function CompanyProfileStep({
-  profile,
-  canManage,
-  onSaved,
-}: {
-  profile: CompanyProfile;
-  canManage: boolean;
-  onSaved: () => Promise<void>;
-}) {
+const CompanyProfileStep = forwardRef<
+  SetupStepHandle,
+  {
+    profile: CompanyProfile;
+    canManage: boolean;
+    onSaved: () => Promise<void>;
+    onDirtyChange?: (dirty: boolean) => void;
+  }
+>(function CompanyProfileStep({ profile, canManage, onSaved, onDirtyChange }, ref) {
   const { locale } = usePreferences();
-  const L = (en: string, bn: string): string => localized(locale, en, bn);
+  const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
 
-  const [form, setForm] = useState({
-    legalName: profile.legalName,
-    tradeName: profile.tradeName ?? '',
-    entityType: profile.entityType ?? 'PRIVATE_LIMITED',
-    industry: profile.industry ?? 'TRADING_DISTRIBUTION',
-    reportingFramework: profile.reportingFramework ?? 'IFRS_FOR_SMES_BFRS',
-    tin: profile.tin ?? '',
-    bin: profile.bin ?? '',
-    rjscNo: profile.rjscNo ?? '',
-    address: profile.address ?? '',
-    phone: profile.phone ?? '',
-    email: profile.email ?? '',
-  });
+  const [form, setForm] = useState<CompanyProfileFormState>(() => profileToFormState(profile));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<CompanyProfileFieldKey, string>>>({});
   const [details, setDetails] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const errorBannerRef = useRef<HTMLDivElement>(null);
+  const legalNameRef = useRef<HTMLInputElement>(null);
+  const addressRef = useRef<HTMLTextAreaElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
-    setForm({
-      legalName: profile.legalName,
-      tradeName: profile.tradeName ?? '',
-      entityType: profile.entityType ?? 'PRIVATE_LIMITED',
-      industry: profile.industry ?? 'TRADING_DISTRIBUTION',
-      reportingFramework: profile.reportingFramework ?? 'IFRS_FOR_SMES_BFRS',
-      tin: profile.tin ?? '',
-      bin: profile.bin ?? '',
-      rjscNo: profile.rjscNo ?? '',
-      address: profile.address ?? '',
-      phone: profile.phone ?? '',
-      email: profile.email ?? '',
-    });
+    setForm(profileToFormState(profile));
+    setFieldErrors({});
   }, [profile]);
 
-  const set = (key: keyof typeof form, value: string): void => setForm((current) => ({ ...current, [key]: value }));
+  const isDirty = useMemo(
+    () => canManage && isCompanyProfileDirty(profile, form),
+    [canManage, form, profile],
+  );
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    if (!canManage) return;
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  const set = (key: keyof CompanyProfileFormState, value: string): void => {
+    setForm((current) => ({ ...current, [key]: value }));
+    if (key === 'legalName' || key === 'address' || key === 'phone' || key === 'email') {
+      setFieldErrors((current) => {
+        if (!current[key] && !(key === 'email' && current.phone)) return current;
+        const next = { ...current };
+        delete next[key];
+        if ((key === 'phone' || key === 'email') && current.phone) {
+          delete next.phone;
+        }
+        return next;
+      });
+    }
+  };
+
+  const focusInvalidField = useCallback((field: CompanyProfileFieldKey | null): void => {
+    if (typeof window === 'undefined') return;
+    window.setTimeout(() => {
+      if (field === 'legalName') legalNameRef.current?.focus();
+      else if (field === 'address') addressRef.current?.focus();
+      else if (field === 'phone') phoneRef.current?.focus();
+      else if (field === 'email') emailRef.current?.focus();
+      else errorBannerRef.current?.focus();
+    }, 0);
+  }, []);
+
+  const persist = useCallback(async (): Promise<boolean> => {
+    if (!canManage) return true;
+    const validation = validateCompanyProfileForm(form, locale);
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      setError(validation.summary);
+      setDetails(undefined);
+      setNotice(null);
+      focusInvalidField(validation.firstInvalidField);
+      return false;
+    }
+
     setSaving(true);
     setError(null);
+    setFieldErrors({});
     setDetails(undefined);
     setNotice(null);
     try {
       await setupApi.updateProfile(profile.id, {
-        legalName: form.legalName,
-        tradeName: form.tradeName || null,
+        legalName: form.legalName.trim(),
+        tradeName: form.tradeName.trim() || null,
         entityType: form.entityType,
         industry: form.industry,
         reportingFramework: form.reportingFramework,
-        tin: form.tin || null,
-        bin: form.bin || null,
-        rjscNo: form.rjscNo || null,
-        address: form.address,
-        phone: form.phone || null,
-        email: form.email || null,
+        tin: form.tin.trim() || null,
+        bin: form.bin.trim() || null,
+        rjscNo: form.rjscNo.trim() || null,
+        address: form.address.trim(),
+        phone: form.phone.trim() || null,
+        email: form.email.trim() || null,
       });
-      setNotice(L('Company profile saved cleanly.', 'কোম্পানি প্রোফাইল সংরক্ষিত হয়েছে।'));
+      setNotice(L('Company profile saved.', 'কোম্পানির তথ্য সংরক্ষিত হয়েছে।'));
       await onSaved();
+      return true;
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       setDetails((caught as { details?: unknown }).details);
+      focusInvalidField(null);
+      return false;
     } finally {
       setSaving(false);
     }
+  }, [L, canManage, focusInvalidField, form, locale, onSaved, profile.id]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      isDirty: () => isDirty,
+      save: persist,
+    }),
+    [isDirty, persist],
+  );
+
+  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    await persist();
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} noValidate className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-ql-ink">
@@ -125,12 +186,20 @@ export default function CompanyProfileStep({
         ) : null}
       </div>
 
-      {error ? <ErrorBanner message={error} details={details} locale={locale} /> : null}
+      {error ? (
+        <div
+          ref={errorBannerRef}
+          tabIndex={-1}
+          className="rounded-ql outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ErrorBanner message={error} details={details} locale={locale} />
+        </div>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Field label={L('Legal name', 'আইনি নাম')} required>
-          <input className={INPUT_CLASS} value={form.legalName} onChange={(event) => set('legalName', event.target.value)} required disabled={!canManage || saving} maxLength={200} />
+        <Field label={L('Legal name', 'আইনি নাম')} error={fieldErrors.legalName} required>
+          <input ref={legalNameRef} className={INPUT_CLASS} value={form.legalName} onChange={(event) => set('legalName', event.target.value)} required disabled={!canManage || saving} maxLength={200} />
         </Field>
         <Field label={L('Trade name', 'বাণিজ্যিক নাম')}>
           <input className={INPUT_CLASS} value={form.tradeName} onChange={(event) => set('tradeName', event.target.value)} disabled={!canManage || saving} maxLength={200} />
@@ -180,18 +249,19 @@ export default function CompanyProfileStep({
         >
           <input className={INPUT_CLASS} value={form.bin} onChange={(event) => set('bin', event.target.value)} disabled={!canManage || saving} maxLength={32} />
         </Field>
-        <Field label={L('Registered address', 'নিবন্ধিত ঠিকানা')} required>
-          <textarea className={TEXTAREA_CLASS} value={form.address} onChange={(event) => set('address', event.target.value)} required disabled={!canManage || saving} maxLength={500} />
+        <Field label={L('Registered address', 'নিবন্ধিত ঠিকানা')} error={fieldErrors.address} required>
+          <textarea ref={addressRef} className={TEXTAREA_CLASS} value={form.address} onChange={(event) => set('address', event.target.value)} required disabled={!canManage || saving} maxLength={500} />
         </Field>
         <div className="grid gap-4">
           <Field
             label={L('Contact phone', 'যোগাযোগের ফোন')}
             hint={L('At least one of phone or email is required.', 'ফোন বা ইমেইলের অন্তত একটি আবশ্যক।')}
+            error={fieldErrors.phone}
           >
-            <input className={INPUT_CLASS} value={form.phone} onChange={(event) => set('phone', event.target.value)} disabled={!canManage || saving} maxLength={32} />
+            <input ref={phoneRef} className={INPUT_CLASS} value={form.phone} onChange={(event) => set('phone', event.target.value)} disabled={!canManage || saving} maxLength={32} />
           </Field>
-          <Field label={L('Contact email', 'যোগাযোগের ইমেইল')}>
-            <input className={INPUT_CLASS} type="email" value={form.email} onChange={(event) => set('email', event.target.value)} disabled={!canManage || saving} maxLength={320} />
+          <Field label={L('Contact email', 'যোগাযোগের ইমেইল')} error={fieldErrors.email}>
+            <input ref={emailRef} className={INPUT_CLASS} type="email" value={form.email} onChange={(event) => set('email', event.target.value)} disabled={!canManage || saving} maxLength={320} />
           </Field>
         </div>
       </div>
@@ -219,4 +289,6 @@ export default function CompanyProfileStep({
       ) : null}
     </form>
   );
-}
+});
+
+export default CompanyProfileStep;

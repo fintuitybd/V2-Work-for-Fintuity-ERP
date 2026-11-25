@@ -15,6 +15,7 @@ import { getVatReturnDraft } from '../reports/registers.ts';
 import { getInventoryControlProof } from '../inventory/inventoryService.ts';
 import { listOpenSuspenseItems, type SuspenseItemDto } from '../suspense/suspenseService.ts';
 import { postSystemJournalWithinTransaction, type JournalLineInput } from '../ledger/ledgerService.ts';
+import { getFixedAssetRollforward } from '../ledger/fixedAssetHistory.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -624,6 +625,28 @@ export async function buildCloseChecks(
         'কোনো সক্রিয় ইনভেন্টরি নিয়ন্ত্রণ হিসাব কনফিগার করা নেই; এই কোম্পানির জন্য মজুদ নিয়ন্ত্রণ প্রযোজ্য নয়।',
       ),
     );
+  }
+
+  const assets = await getFixedAssetRollforward(database, companyId, formatDatabaseDate(period.start_date), end);
+  const differences = assets.accounts.filter((row) => row.glPoisha !== row.registerPoisha);
+  const assetLabel = 'Fixed asset register agrees to the general ledger';
+  const assetLabelBn = 'স্থায়ী সম্পদের নিবন্ধন সাধারণ খতিয়ানের সঙ্গে মেলে';
+  if (assets.assets.length || differences.length) {
+    const passed = differences.length === 0 && !assets.missingVouchers && !assets.missingHistory && !!assets.reviewedRunId;
+    checks.push(mapCheck({
+      key: 'FIXED_ASSET_CONTROL', labelEn: assetLabel, labelBn: assetLabelBn, passed,
+      difference: sumDifference(differences.map((row) => (BigInt(row.glPoisha) - BigInt(row.registerPoisha)).toString())),
+      detailEn: passed ? 'Dated asset movements, source vouchers and period depreciation agree to the general ledger.'
+        : 'Review asset vouchers, dated history, depreciation run and GL differences before sign-off.',
+      detailBn: passed ? 'সম্পদের তারিখভিত্তিক হিসাব, ভাউচার ও অবচয় সাধারণ খতিয়ানের সঙ্গে মেলে।'
+        : 'অনুমোদনের আগে সম্পদের ভাউচার, তারিখভিত্তিক হিসাব, অবচয় ও খতিয়ানের পার্থক্য যাচাই করুন।',
+      evidence: { assetCount: assets.assets.length, missingHistory: assets.missingHistory,
+        missingVouchers: assets.missingVouchers, reviewedRunId: assets.reviewedRunId, differences,
+        rollforwardHash: createHash('sha256').update(JSON.stringify(assets)).digest('hex') },
+    }));
+  } else {
+    checks.push(notApplicable('FIXED_ASSET_CONTROL', assetLabel, assetLabelBn,
+      'No fixed asset activity or balance at period end.', 'মেয়াদ শেষে স্থায়ী সম্পদের কোনো লেনদেন বা জের নেই।'));
   }
 
   for (const check of checks) {

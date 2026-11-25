@@ -19,3 +19,32 @@ export async function withTransaction<T>(pool: Pool, operation: (client: PoolCli
     client.release();
   }
 }
+
+function isPoolClient(database: Pool | PoolClient): database is PoolClient {
+  return typeof (database as PoolClient).release === 'function';
+}
+
+/**
+ * Run multi-query read operations inside one PostgreSQL REPEATABLE READ READ ONLY snapshot
+ * so concurrent postings cannot split report totals or workbook tabs across different cutoffs.
+ */
+export async function withReadOnlySnapshot<T>(
+  database: Pool | PoolClient,
+  operation: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  if (isPoolClient(database)) {
+    return operation(database);
+  }
+  const client = await database.connect();
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const result = await operation(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}

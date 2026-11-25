@@ -8,6 +8,7 @@ import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import { formatPoisha } from '../src/core/money';
 import type { Challan, CommercialDoc, VdsCertificate } from '../src/core/types';
 import ReportsPage from '../src/pages/reports/ReportsPage';
+import { ReportPrintPreviewSheet } from '../src/pages/reports/ReportPrintModal';
 import VatMushakRegistersPanel from '../src/pages/reports/VatMushakRegistersPanel';
 import CorporateTaxItaPanel from '../src/pages/reports/CorporateTaxItaPanel';
 import { WithholdingReturnPage } from '../src/pages/reports/WithholdingReturnPage';
@@ -16,6 +17,7 @@ import type { MeResponse } from '../src/auth/types';
 import type {
   CorporateTaxScheduleDto,
   ItaSection30AuditDto,
+  ProfitAndLossReport,
   VatReturnDraft,
   WithholdingReturn,
 } from '../src/reports/api';
@@ -829,5 +831,93 @@ describe('reports screen render smoke', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it('renders ReportPrintModal with draft/partial scope disclosures, missing BIN notice, and exact signed 9,007,199,254,740,993 poisha (REP-002/REP-003)', () => {
+    const pnlReport: ProfitAndLossReport = {
+      reportKey: 'PROFIT_AND_LOSS',
+      titleEn: 'Statement of profit or loss',
+      titleBn: 'মুনাফা বা ক্ষতির বিবরণী',
+      scope: {
+        companyId: 'comp-1',
+        companyName: 'Unregistered Test Ltd.',
+        companyBin: null,
+        branchId: null,
+        branchCode: null,
+        branchName: null,
+        branchScope: 'UNASSIGNED',
+        periodId: null,
+        periodCode: null,
+        from: '2025-07-01',
+        to: '2026-06-30',
+        asOf: null,
+        comparativeFrom: null,
+        comparativeTo: null,
+        comparativeAsOf: null,
+        labelEn: 'for the year ended 30 June 2026',
+        labelBn: '৩০ জুন ২০২৬',
+        comparativeLabelEn: null,
+        comparativeLabelBn: null,
+      },
+      basis: 'POSTED_JOURNALS',
+      reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+      template: {
+        key: 'PROFIT_AND_LOSS',
+        version: 'bd-management-accounts-v1',
+        reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+        source: 'Internal management-accounts mapping',
+        labelEn: 'Management accounts — unaudited',
+        labelBn: 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়',
+        filingClaim: false,
+      },
+      checks: [],
+      canExport: true,
+      generatedAt: '2026-06-30T12:00:00Z',
+      sections: [
+        {
+          key: 'revenue',
+          titleEn: 'Revenue',
+          titleBn: 'রাজস্ব',
+          lines: [
+            {
+              accountId: 'acc-1',
+              accountCode: '4010',
+              accountNameEn: 'Service Revenue',
+              accountNameBn: 'সেবা রাজস্ব',
+              amountPoisha: '9007199254740993',
+              comparativePoisha: '0',
+              kind: 'ACCOUNT',
+              note: null,
+            },
+          ],
+          totalPoisha: '9007199254740993',
+          comparativeTotalPoisha: '0',
+        },
+      ],
+      totals: {
+        revenuePoisha: '9007199254740993',
+        costOfSalesPoisha: '0',
+        grossProfitPoisha: '9007199254740993',
+        operatingProfitPoisha: '-9007199254740993',
+        profitBeforeTaxPoisha: '-9007199254740993',
+        taxExpensePoisha: '0',
+        profitForPeriodPoisha: '-9007199254740993',
+      },
+    };
+    const html = renderToString(
+      createElement(ReportPrintPreviewSheet, {
+        report: pnlReport,
+        reportKey: 'PROFIT_AND_LOSS',
+        locale: 'en-BD',
+        money: moneyFor('en-BD'),
+      }),
+    );
+    expect(html).toContain('Not recorded (unregistered / missing)');
+    expect(html).toContain('Unassigned branch entries only (partial scope)');
+    expect(html).toContain('Draft / Partial Scope Disclosure');
+    expect(html).toContain('None (unaudited)');
+    expect(html).toContain('9,00,71,99,25,47,409.93');
+    expect(html).toContain('−৳ 9,00,71,99,25,47,409.93');
+    expect(html).not.toContain('.94');
   });
 });

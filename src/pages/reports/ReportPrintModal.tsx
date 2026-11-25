@@ -108,10 +108,6 @@ export function ReportPrintModal({
   onPrint: (format: 'PDF' | 'PRINT') => Promise<boolean>;
 }) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
-  const isVatDraft = reportKey === 'VAT_RETURN_DRAFT';
-  const statement = ['PROFIT_AND_LOSS', 'BALANCE_SHEET', 'CASH_FLOW'].includes(reportKey);
-  const isPaginated = ['VAT_SALES_REGISTER', 'VAT_PURCHASE_REGISTER', 'JOURNAL_LISTING'].includes(reportKey);
-  const rawReport = report as unknown as Record<string, unknown>;
 
   return (
     <Dialog
@@ -141,26 +137,116 @@ export function ReportPrintModal({
           <Printer size={14} aria-hidden /> {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
         </button>
       </div>
+      <ReportPrintPreviewSheet report={report} reportKey={reportKey} locale={locale} money={money} />
+    </Dialog>
+  );
+}
+
+/**
+ * Printable A4 report sheet, exported separately from the portal Dialog so server-rendered
+ * verification can inspect its disclosures and large signed poisha formatting directly.
+ */
+export function ReportPrintPreviewSheet({
+  report,
+  reportKey,
+  locale,
+  money,
+}: {
+  report: ReportEnvelope;
+  reportKey: ReportKey | string;
+  locale: Locale;
+  money: MoneyFn;
+}) {
+  const L = (en: string, bn: string) => localized(locale, en, bn);
+  const isVatDraft = reportKey === 'VAT_RETURN_DRAFT';
+  const statement = ['PROFIT_AND_LOSS', 'BALANCE_SHEET', 'CASH_FLOW'].includes(reportKey);
+  const isPaginated = ['VAT_SALES_REGISTER', 'VAT_PURCHASE_REGISTER', 'JOURNAL_LISTING'].includes(reportKey);
+  const rawReport = report as unknown as Record<string, unknown>;
+  const hasBin = Boolean(report.scope.companyBin?.trim());
+  const isPartialBranch = report.scope.branchScope !== 'ALL';
+  const branchScopeText =
+    report.scope.branchScope === 'UNASSIGNED'
+      ? L('Unassigned branch entries only (partial scope)', 'শুধু অনির্ধারিত শাখার এন্ট্রি (আংশিক পরিসর)')
+      : report.scope.branchScope === 'BRANCH'
+        ? L(
+            `Branch: ${report.scope.branchName ?? report.scope.branchCode ?? 'Selected branch'} (partial scope)`,
+            `শাখা: ${report.scope.branchName ?? report.scope.branchCode ?? 'নির্বাচিত শাখা'} (আংশিক পরিসর)`,
+          )
+        : L('Company-wide (all branches)', 'কোম্পানি-ব্যাপী (সকল শাখা)');
+
+  let shownRowCount: number | null = null;
+  let totalRowCount: number | null = null;
+  if (reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER') {
+    const reg = report as VatRegisterReport;
+    shownRowCount = reg.rows.length;
+    totalRowCount = reg.lineCount;
+  } else if (reportKey === 'JOURNAL_LISTING') {
+    const listing = report as JournalListingReport;
+    shownRowCount = listing.entries.length;
+    totalRowCount = listing.total;
+  }
+  const isTruncatedView = shownRowCount !== null && totalRowCount !== null && shownRowCount < totalRowCount;
+  const showDraftOrPartialBanner =
+    report.reviewStatus !== 'APPROVED' || isPartialBranch || isVatDraft || isPaginated || !hasBin;
+
+  return (
       <div className="ql-report-print-scroll overflow-x-auto rounded-ql bg-ql-surface-muted/70 p-2 sm:p-4">
         <div className="ql-report-print-sheet mx-auto min-h-[297mm] w-full max-w-[210mm] border border-black/20 bg-white p-8 text-black shadow-2xl">
           <header className="border-b-2 border-black pb-3">
-            <p className="text-[9pt] font-bold uppercase tracking-[0.14em]">{report.scope.companyName}</p>
+            <p className={`text-[9pt] font-bold ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.14em]'}`}>
+              {report.scope.companyName}
+            </p>
             <h1 className="mt-1 text-[15pt] font-bold leading-tight">{localized(locale, report.titleEn, report.titleBn)}</h1>
             <p className="mt-1 text-[9pt]">
-              {localized(locale, report.scope.labelEn, report.scope.labelBn)}
-              {report.scope.branchName ? ` · ${report.scope.branchName}` : ''}
+              {localized(locale, report.scope.labelEn, report.scope.labelBn)} · {branchScopeText}
             </p>
             <p className="mt-0.5 text-[9pt]">
-              {L('BIN', 'বিআইএন')}: {report.scope.companyBin ?? L('Not configured', 'নির্ধারিত নয়')} · {L('Template', 'টেমপ্লেট')}: {report.template.version}
+              {L('BIN', 'বিআইএন')}:{' '}
+              {hasBin
+                ? `${report.scope.companyBin} (${L('Company-recorded, unverified', 'কোম্পানির রেকর্ডকৃত, যাচাইবিহীন')})`
+                : L('Not recorded (unregistered / missing)', 'রেকর্ডকৃত নয় (অনিবন্ধিত / অনুপস্থিত)')}{' '}
+              · {L('Template', 'টেমপ্লেট')}: <span className="ql-num">{report.template.version}</span>
             </p>
-            <p className="mt-1 text-[9pt] font-bold uppercase tracking-[0.08em]">
+            <p className={`mt-1 text-[9pt] font-bold ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'}`}>
               {isVatDraft
-                ? localized(locale, 'Internal Draft — Prepared for Review', 'অভ্যন্তরীণ খসড়া — পর্যালোচনার জন্য প্রস্তুত')
+                ? localized(locale, 'Internal Draft — Prepared for Review (Not Filed)', 'অভ্যন্তরীণ খসড়া — পর্যালোচনার জন্য প্রস্তুত (দাখিলকৃত নয়)')
                 : statement
                   ? L('Management accounts — unaudited', 'ব্যবস্থাপনা হিসাব — নিরীক্ষিত নয়')
                   : L(report.template.labelEn, report.template.labelBn)}
             </p>
           </header>
+
+          {showDraftOrPartialBanner ? (
+            <section
+              aria-label={L('Draft and scope disclosure', 'খসড়া ও পরিসর ঘোষণা')}
+              className="mt-3 border border-black bg-black/[0.04] p-2.5 text-[9pt] leading-snug"
+            >
+              <p className="font-bold">
+                {L('Draft / Partial Scope Disclosure', 'খসড়া ও আংশিক পরিসর ঘোষণা')} · {reportReviewLabel(report.reviewStatus, locale)}
+              </p>
+              <p className="mt-1">
+                {L('Source', 'উৎস')}: {report.template.source} · {L('Filing claim', 'দাখিল দাবি')}: {L('None (unaudited)', 'নেই (নিরীক্ষাবিহীন)')}
+              </p>
+              {isPartialBranch ? (
+                <p className="mt-0.5 font-semibold">
+                  {L('Partial branch scope active:', 'আংশিক শাখা পরিসর সক্রিয়:')} {branchScopeText}
+                </p>
+              ) : null}
+              {isPaginated ? (
+                <p className="mt-0.5 font-semibold">
+                  {isTruncatedView
+                    ? L(
+                        `Partial page print (${shownRowCount} of ${totalRowCount} rows shown). Export CSV/XLSX for the complete dataset.`,
+                        `আংশিক পৃষ্ঠা প্রিন্ট (${totalRowCount} সারির মধ্যে ${shownRowCount}টি প্রদর্শিত)। সম্পূর্ণ ডেটার জন্য CSV/XLSX রপ্তানি করুন।`,
+                      )
+                    : L(
+                        'Paginated print view. Export CSV/XLSX for the complete immutable register.',
+                        'পৃষ্ঠাভিত্তিক প্রিন্ট ভিউ। সম্পূর্ণ অপরিবর্তনীয় রেজিস্টারের জন্য CSV/XLSX রপ্তানি করুন।',
+                      )}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="mt-3 border border-black/40 p-2 text-[8.5pt]">
             <p className="font-bold">{L('Control checks', 'নিয়ন্ত্রণ পরীক্ষা')}</p>
@@ -825,6 +911,5 @@ export function ReportPrintModal({
           </footer>
         </div>
       </div>
-    </Dialog>
   );
 }

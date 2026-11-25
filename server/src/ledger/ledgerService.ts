@@ -10,7 +10,7 @@ import { formatJournalNumber } from './journalNumber.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
-const MAX_JOURNAL_LINES = 2_000;
+export const MAX_JOURNAL_LINES = 2_000;
 const MAX_POSTING_POISHA = 9_000_000_000_000_000_000n;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

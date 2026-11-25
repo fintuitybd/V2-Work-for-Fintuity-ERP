@@ -1013,8 +1013,13 @@ function escapeXml(val: unknown): string {
     .replace(/'/g, '&apos;');
 }
 
+function isPureSignedNumericLiteral(raw: string): boolean {
+  return /^-(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(raw);
+}
+
 function sanitizeCellFormula(val: unknown): unknown {
   if (typeof val === 'string') {
+    if (isPureSignedNumericLiteral(val)) return val;
     if (val.startsWith('=') || val.startsWith('+') || val.startsWith('-') || val.startsWith('@')) {
       return `'${val}`;
     }
@@ -1094,7 +1099,7 @@ export function buildCsv(rows: Array<Array<unknown>>): string {
           .map((val) => {
             if (val === null || val === undefined) return '';
             let text = String(val);
-            if (text.startsWith('=') || text.startsWith('+') || text.startsWith('-') || text.startsWith('@')) {
+            if (!isPureSignedNumericLiteral(text) && (text.startsWith('=') || text.startsWith('+') || text.startsWith('-') || text.startsWith('@'))) {
               text = `'${text}`;
             }
             return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;

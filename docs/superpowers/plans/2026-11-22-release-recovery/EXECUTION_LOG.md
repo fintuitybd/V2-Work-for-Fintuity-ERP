@@ -268,3 +268,194 @@
   - `stock_count_sessions` posts one consolidated journal (`journal_id`) per count session (`operation: 'STOCK_COUNT'`) and reverses via `POST /companies/:companyId/inventory/stock-counts/:sessionId/reverse` (or `POST /companies/:companyId/inventory/commands/:commandId/reverse`); backdated count adjustments and reversals are blocked with `409 STOCK_COUNT_SUBSEQUENT_PERIOD_LOCKED` if any subsequent period (`start_date > effectiveDate`) is not `OPEN`.
   - `production_batches` persists immutable per-ingredient Rule 21 variance snapshots in `production_batch_ingredients` (`guard_production_batch_ingredients_immutability` raises PostgreSQL `55000` on `UPDATE`/`DELETE`).
 - **Next Eligible Cards:** `08 · Asset disposal, preview and accounts`, `09 · Asset history, openings and batch recovery`, `10 · Monthly liabilities and branch scope`.
+
+## Card 08 — Fixed asset disposal settlement and gain/loss (edit checkpoint)
+
+- **Status:** `PARTIAL`. Base SHA `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`. Initial working tree clean. Card 03 PASS receipt covers the AST-008 collision contract.
+- **Changed paths:** `src/pages/ledger/FixedAssetsPanel.tsx`, `server/src/ledger/fixedAssetService.ts`, `server/tests/integration/ledger.test.ts`, and this execution log.
+- **Changes:** Use the bank master selected on the form and resolve its active BANK_MFS GL mapping on the server. Require an explicit active revenue account for gains and a separate active expense account for losses. The form explains the existing bank-master requirement for zero proceeds. Added a ledger regression covering distinct IDs, invalid/missing roles, Review 03 gain/loss journals, zero proceeds, and the audit event.
+- **Checks so far:** The focused Vitest case reached the database setup before and after one local PostgreSQL startup retry. Both attempts reported `connect EACCES 127.0.0.1:55483` before executing the assertions. The disposable PostgreSQL 17 cluster started on retry and was stopped.
+- **Resume point:** Run focused source checks. In a session with disposable PostgreSQL access, run the new disposal regression and the full `server/tests/integration/ledger.test.ts` selector. Verify the disposal form against the same distinct-ID fixtures. Then implement the remaining Card 08 depreciation, register and account-mapping evidence.
+
+## Card 08 — Fixed asset disposal settlement and gain/loss (verification checkpoint)
+
+- **Status:** `PARTIAL`. Base SHA `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`.
+- **Changed paths:** `src/pages/ledger/FixedAssetsPanel.tsx`, `server/src/ledger/fixedAssetService.ts`, `server/tests/integration/ledger.test.ts`, and this execution log. Edits are local.
+- **Focused verification:** `node --experimental-test-module-mocks --test <temporary disposal probe>` passed 8/8 using the actual disposal service with mocked database and journal boundaries. Confirmed bank-master resolution to the distinct GL ID, exact gain/loss/zero-proceeds journal inputs, audit invocation, and rollback for invalid or missing roles. An initial probe used a string for a database date and was corrected to use a Date. `npm.cmd run typecheck`, scoped ESLint on the three changed source/test paths, the UI detector (`[]`), and `git diff --check` exited 0.
+- **Database and UI evidence pending:** `npx.cmd --no-install vitest run server/tests/integration/ledger.test.ts -t "posts fixed asset disposal gain and loss"` failed in setup on both attempts with `connect EACCES 127.0.0.1:55483`. On the one targeted retry, disposable PostgreSQL 17 started and was stopped cleanly after the run. The unfiltered Card 08 ledger selector was skipped after the same connection denial. The disposal form was not exercised in a browser. Full release suites were reserved.
+- **Exact resume point:** Run `npx.cmd --no-install vitest run server/tests/integration/ledger.test.ts` with a reachable disposable PostgreSQL instance and exercise the disposal form using the fixture with distinct bank-master and GL IDs. Continue from `fixedAssetService.ts:runFixedAssetDepreciation` and `FixedAssetsPanel.tsx:deprPreview` for dated server preview/post parity, final-month WDV, future-acquisition exclusion and the straight-line residual. Wire the server summary into the register to prove fully depreciated holdings remain in totals. Finish fixed-asset cost/contra/expense mappings and the reviewed effective-dated rate source.
+
+## Card 08 - Depreciation preview, register, account roles and rate policy (edit checkpoint)
+
+- **Status:** `PARTIAL` pending acceptance verification. Base SHA `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`. Preserved the prior local disposal changes and both receipts.
+- **Changed paths:** `server/src/ledger/fixedAssetService.ts`, `server/src/routes/fixedAssets.ts`, `src/ledger/api.ts`, `src/pages/ledger/FixedAssetsPanel.tsx`, `src/pages/ledger/LedgerPage.tsx`, `server/tests/integration/ledger.test.ts`, `server/tests/unit/fixedAssetDepreciation.test.ts`, and this log.
+- **Changes:** Preview and posting share date, eligibility, calculation, and journal building. The form submits the preview token, and a changed plan is rejected before any asset mutation. The register consumes server totals and distinguishes each asset status. Registration, posting, and disposal validate cost, contra and expense roles. Single and batch registration require explicit mappings.
+- **Rate source:** General class rates use the [Income Tax Act, 2023, Third Schedule, Part 1, paragraph 4](https://nbr.gov.bd/uploads/acts/Income_tax_act_2023.pdf), effective 2023-06-22 per the original gazette. Historical acquisitions outside that policy and special classes need an explicit override. Existing asset rates remain stored per asset. The run reports movement in carrying value minus tax WDV as tax depreciation less book depreciation.
+- **Resume point:** Read the verification checkpoint below. Use the Card 08 ledger selector with a disposable PostgreSQL connection from the test process to verify actual journals, audit rows, and balances.
+
+## Card 08 - Depreciation preview, register, account roles and rate policy (verification checkpoint)
+
+- **Status:** `PARTIAL`. Implementation is local and the remaining acceptance evidence requires a working disposable PostgreSQL connection and browser fixture access. Base SHA `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`.
+- **Changed paths:** `server/src/ledger/fixedAssetService.ts`, `server/src/routes/fixedAssets.ts`, `src/ledger/api.ts`, `src/pages/ledger/FixedAssetsPanel.tsx`, `src/pages/ledger/LedgerPage.tsx`, `server/tests/integration/ledger.test.ts`, `server/tests/unit/fixedAssetDepreciation.test.ts`, and this log.
+- **Passed:** `npx.cmd --no-install vitest run server/tests/unit/fixedAssetDepreciation.test.ts` (8/8, mocked database/journal boundaries). Covered dated preview/post parity, final-month WDV of BDT 100, straight-line final charge BDT 128.58 and residual BDT 100, zero rates, tiny-cost rounding, future acquisitions, stale preview rejection, retained totals, distinct settlement IDs, gain/loss and zero proceeds. `npm.cmd run typecheck`, changed-file ESLint, the fixed asset UI detector (`[]`), and `git diff --check` exited 0.
+- **Blocked:** `npx.cmd --no-install vitest run server/tests/integration/ledger.test.ts` collected 17 tests but executed zero. PostgreSQL 17 started on the disposable cluster, the runner returned `connect EACCES 127.0.0.1:55483` in setup, and the cluster stopped cleanly. The browser rejected opening the offline fixture under its local-file URL policy. Full release suites were reserved.
+- **Exact resume point:** In an environment with disposable PostgreSQL access, rerun `npx.cmd --no-install vitest run server/tests/integration/ledger.test.ts` and confirm the two Card 08 integration cases, including actual journals, audit rows, and balances. Exercise the fixed-asset form in a reachable test app with separate bank-master and GL IDs. Record the evidence before marking Card 08 PASS or starting its dependent card. Tax-only movements after book exhaustion remain within Card 09.
+
+## Card 09 - Interrupted asset import (edit checkpoint)
+
+- **Status:** PARTIAL. Base SHA e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46. Local commands and writes confirmed. No prior Card 09 receipt. Card 08 is PARTIAL with database and browser evidence pending.
+- **Changed paths:** server/src/ledger/fixedAssetService.ts, server/src/routes/fixedAssets.ts, server/tests/integration/ledger.test.ts, src/ledger/api.ts, src/pages/ledger/FixedAssetsPanel.tsx, and this log. Preserved existing local Card 08 work.
+- **Changes:** Batch registration uses the existing tenant-unique asset code and an audited, versioned payload fingerprint. An identical retry returns the original asset ID without inserting a second registration. A changed row returns a conflict. The sheet preflights pasted values before sending and reports committed, rejected or unconfirmed, and pending rows.
+- **Verification so far:** The regression's pre-edit run reached PostgreSQL setup and failed with connect EACCES 127.0.0.1:55489 before executing test assertions. The disposable instance stopped cleanly.
+- **Resume:** Run focused checks and the full Card 09 selector on the one targeted PostgreSQL retry. Assess remaining independent work after checkpointing. Card 08 database evidence gates changes that depend on verified depreciation/disposal postings. Custody is separate.
+
+## Card 09 - Interrupted asset import (verification checkpoint)
+
+- **Status:** PARTIAL. Base SHA e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46. Interrupted-import implementation and focused checks are complete. Card 09 acceptance remains open.
+- **Changed paths:** server/src/ledger/fixedAssetService.ts, server/src/routes/fixedAssets.ts, server/tests/integration/ledger.test.ts, server/tests/unit/fixedAssetImport.test.ts, src/ledger/api.ts, src/pages/ledger/FixedAssetsPanel.tsx, and this execution log.
+- **Focused verification:** npx.cmd --no-install vitest run server/tests/unit/fixedAssetImport.test.ts server/tests/unit/fixedAssetDepreciation.test.ts passed 9/9 with mocked database boundaries. The import test verified canonical money replay, original asset ID recovery, conflicting payload rejection, and one registration/audit write. npm.cmd run typecheck, changed-file ESLint, fixed-asset UI detector ([]), and git diff --check passed. The import sheet was not exercised in a browser.
+- **Database blocker:** The one targeted retry ran npx.cmd --no-install vitest run server/tests/integration/ledger.test.ts server/tests/integration/close.test.ts server/tests/integration/reports.test.ts. Disposable PostgreSQL 17 started and stopped cleanly. Socket connection was denied (connect EACCES 127.0.0.1:55490), so 0 of 41 tests ran. Full release suites were reserved.
+- **Ruling:** The existing tenant-unique asset code is the import row identity. The existing registration audit event stores the versioned fingerprint in the same transaction. A retry from a new session must reuse the same asset code and payload. Rows from legacy or single-entry registrations intentionally cannot be claimed as an import replay.
+- **Exact resume point:** Restore disposable PostgreSQL connectivity. Verify Card 08 journal, audit, balance, and distinct-ID browser evidence, then rerun the Card 09 selector and the import sheet's lost-response flow. Continue in server/src/ledger/fixedAssetService.ts at createFixedAsset, prepareDepreciation, runFixedAssetDepreciation, and disposeFixedAsset with dated opening/voucher and movement evidence, chronology/correction, register-to-GL tie and close review, and bounded 1,001-asset posting and recovery. Switch server/src/reports/incomeTaxService.ts to dated history once movement data exists and prove January re-export and tax-only depreciation. These posting and reporting slices depend on the pending Card 08 posting evidence. AST-010 custody remains separately selectable and requires its own UAT.
+
+## Card 09 - Dated asset history, GL reconciliation and batch recovery (edit checkpoint)
+
+- **Status:** PARTIAL pending verification. Base SHA e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46. The Card 08 verification gap is recorded separately from implementation, so this work uses the existing local Card 08 source.
+- **Changed paths:** server/migrations/0036_p07b_fixed_asset_history.{up,down}.sql, server/src/db/schema.ts, server/src/ledger/{fixedAssetHistory,fixedAssetService,ledgerService}.ts, server/src/close/closeService.ts, server/src/reports/incomeTaxService.ts, server/src/routes/fixedAssets.ts, server/tests/{integration/ledger,integration/migrations,unit/fixedAssetDepreciation}.test.ts, src/ledger/api.ts, src/pages/ledger/FixedAssetsPanel.tsx, and this log.
+- **Work:** Dated opening, acquisition, depreciation, disposal and correction evidence. Source voucher allocation guards, per-account and branch rollforward, audited close check, historical tax cutoff, independent book/tax eligibility, no-activity certificates, and atomic journal batches with stable replay. Custody is separate.
+- **Verification so far:** PostgreSQL 17 single-user mode applied the forward migrations and queried the new dated balance function without socket access. Read the verification checkpoint for final results and remaining acceptance evidence.
+
+## Card 10 - Monthly liabilities, branch scope and historical reversals (edit checkpoint)
+
+- **Status:** PARTIAL pending post-edit verification. Base SHA `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`. Card 03 is PASS; upstream Card 09 remains PARTIAL locally, so Card 10 preserves all existing Card 08/09 edits (including `0036_*`, `fixedAsset*`, `schema.ts`, `closeService.ts`, `ledgerService.ts`, `FixedAssetsPanel.tsx`, `LedgerPage.tsx`, `migrations.test.ts`, `ledger.test.ts`, and `incomeTaxService.ts` `fixed_asset_balance_at` block) and keeps asset-based tax outputs gated on Card 09 PASS.
+- **Changed paths (Card 10):** `server/src/compliance/calendarService.ts`, `server/src/routes/compliance.ts`, `server/src/reports/{types,registers,withholdingService,export,incomeTaxService}.ts`, `src/compliance/api.ts`, `src/pages/compliance/ComplianceCalendarPage.tsx`, `src/reports/api.ts`, `src/pages/reports/{ReportsPage,CorporateTaxItaPanel}.tsx`, `server/tests/integration/{complianceCalendar,reports,withholdingSection177}.test.ts`, and this log.
+- **Work:**
+  - FIN-04: Period-bounded monthly liability computation (`resolveEventWindow`, `computeWindowLiabilities`) across GL + period-attributed `purchase_withholding_liabilities`/`treasury_challan_items`, `FILED_SNAPSHOT` freeze preservation in `recordFilingAndAck`, `GET /companies/:companyId/compliance/events/export` CSV endpoint, Compliance Calendar CSV export & frozen-snapshot UI, and July 100,000 / August 200,000 poisha isolation test.
+  - FIN-05 & FIN-06: Fixed `UNASSIGNED` branch scope resolution via `branchScopeTarget` and `addBranchExprFilter` across registers (`VAT_SALES_REGISTER`, `VAT_PURCHASE_REGISTER`, `WITHHOLDING_REGISTER`, AR/AP ageing, Mushak 6.5/6.8/6.10/6.2.1), itemized/unitemized treasury deposit attribution, blocked non-`ALL` branch scopes with `400 REPORT_BRANCH_SCOPE_UNSUPPORTED` on `VAT_RETURN_DRAFT`, `corporate-tax`, and `ita-section30-audit`, disabled branch controls on `COMPANY_ONLY_TABS` (`VAT_RETURN_DRAFT`, `CORPORATE_TAX`) in UI, consolidated badge on `CorporateTaxItaPanel`, and bounded `cash_bills_amount`/`cash_bills_count` by `pp.payment_date <= $3::date` + reversal cutoff.
+  - FIN-07: Preserved historical withholding liabilities reversed after period cutoff across `WITHHOLDING_REGISTER`, CSV export, `generateSection177Return`, and Audit Pack Tab 7 (`Section 177 WHT Schedule`), and replaced hardcoded Tab 7 reconciliation with register + GL control (`2130`/`2140`/`2141`/tax policy) proof emitting `'RECONCILED'`, `'UNRECONCILED — CONTROL ACCOUNTS UNMAPPED'`, or `'UNRECONCILED — CONTROL VARIANCE'`.
+- **Verification so far:** Pre-edit baseline integration suites and Impeccable context check ran prior to final test edits; full post-edit Card 10 test, typecheck, ESLint, Impeccable detect, and `git diff --check` follow next.
+
+## Card 09 - Completeness verification (2026-11-24)
+
+- **Status:** PARTIAL. Base SHA e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46. Verified the existing checkout against the roadmap and Review 03. The checklist remains open. No product code changed.
+- **Fresh pass:** npx.cmd --no-install vitest run server/tests/unit/fixedAssetDepreciation.test.ts server/tests/unit/fixedAssetImport.test.ts passed 12/12. These tests cover arithmetic, independent tax depreciation after book exhaustion, the 1,001-asset split, rollback on a later-journal error at the mocked boundary, and import replay. git diff --check exited 0.
+- **Integration blocked:** npx.cmd --no-install vitest run server/tests/integration/ledger.test.ts server/tests/integration/close.test.ts server/tests/integration/reports.test.ts started against the disposable cluster, but connect EACCES 127.0.0.1:55490 blocked all three setup hooks. Zero of 46 tests ran. PostgreSQL stopped cleanly.
+- **Acceptance gaps:** The current integration sources include historical register replay, BDT 120,000 over six charges and the BDT 2,000 disposal gain, the 1,001-asset run, and import replay. Coverage is still needed for an approved fixed-asset opening voucher through signed close, actual PostgreSQL rollback after a later journal fails, the exact January corporate-tax export after February depreciation and March disposal, and the browser import retry. The BDT 11,000 disposal tax split is also absent from the disposal fixtures. Card 08 is still PARTIAL. AST-010 custody UAT is separately selectable.
+- **Resume:** Fill the listed acceptance coverage, then run the roadmap integration selector with reachable disposable PostgreSQL and exercise the import and disposal flows in a reachable browser fixture. Record the results before closing Card 09.
+- **Typechecks:** Both frontend TypeScript commands exited successfully (the chained npm script advanced to the server step). The direct server TypeScript command exited 0.
+
+## Card 10 - Monthly liabilities, branch scope and historical reversals (verification checkpoint)
+
+- **Status:** PARTIAL. Base SHA `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`. All independent Card 10 (`FIN-04`, `FIN-05`, `FIN-06`, `FIN-07`) backend, export, test, typecheck, ESLint, and static UI checks pass on disposable PostgreSQL; asset-based tax outputs remain gated on upstream Card 09 (`PARTIAL` locally), and live browser UI execution of Compliance Calendar & Reports tabs has not been run yet.
+- **Changed paths (Card 10):** `server/src/compliance/calendarService.ts`, `server/src/routes/compliance.ts`, `server/src/reports/{types,registers,withholdingService,export,incomeTaxService}.ts`, `src/compliance/api.ts`, `src/pages/compliance/ComplianceCalendarPage.tsx`, `src/reports/api.ts`, `src/pages/reports/{ReportsPage,CorporateTaxItaPanel}.tsx`, `server/tests/integration/{complianceCalendar,reports,withholdingSection177}.test.ts`, and this log (Card 08/09 local changes preserved intact).
+- **Commands & results (post-final-edit):**
+  - `npx --no-install vitest run server/tests/integration/complianceCalendar.test.ts server/tests/integration/reports.test.ts server/tests/integration/withholdingSection177.test.ts` -> exit 0, 3 passed (3), 33 passed (33) (`complianceCalendar` 9/9 incl. FIN-04 July 100,000 / August 200,000 poisha + freeze + period challan netting + CSV; `reports` 18/18 incl. FIN-05 `Branch A + Branch B + UNASSIGNED === ALL` + blocked VAT 9.1 + Note 29, FIN-06 blocked branch `corporate-tax`/`ita-section30-audit` + July/August payment cutoff, FIN-07 July-reversed June WHT register/CSV/Audit Pack Tab 7 + `'RECONCILED'` / `'UNRECONCILED — CONTROL VARIANCE'`; `withholdingSection177` 6/6 incl. FIN-07 June TDS reversed in July).
+  - `npx --no-install vitest run server/tests/unit/emailAndExport.test.ts` -> exit 0, 1 passed (1), 18 passed (18).
+  - `npm run typecheck` -> exit 0 (`typecheck:app`, `tsconfig.test.json`, `@ledgervault/server`).
+  - `npx --no-install eslint` on all 15 changed Card 10 files -> exit 0 (0 errors, 0 warnings).
+  - `.\.agent\skills\impeccable\scripts\impeccable.cmd detect --json src/pages/compliance/ComplianceCalendarPage.tsx src/pages/reports/ReportsPage.tsx src/pages/reports/CorporateTaxItaPanel.tsx` -> exit 0, `[]`.
+  - `git diff --check` -> exit 0 (no whitespace errors).
+- **Exact resume point:** Complete Card 09 verification to `PASS` for asset-based tax outputs (`fixed_asset_balance_at` downstream tax schedules), then run a live browser check of Compliance Calendar (July 100,000 / August 200,000 poisha, frozen snapshot badge, CSV export) and Reports (disabled branch controls on `VAT_RETURN_DRAFT` & `CORPORATE_TAX`) before promoting Card 10 to `PASS`.
+
+## Card 11 - Report integrity, snapshot consistency, claims and reproducibility (edit checkpoint)
+- **Card & slice:** Card 11 — Report integrity, snapshot consistency (`REP-001`), honest source/version/IFRS 18/BIN/hash_version provenance (`REP-002`, `FIN-08`), exact signed large poisha precision (`REP-003`), draft/partial disclosure & reproducible issued evidence (`FIN-07`).
+- **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
+- **Changed & added paths (Card 11 scope; preserving Cards 01–06 and uncommitted Card 08/09/10 edits):**
+  - `server/src/db/transaction.ts`
+  - `server/src/reports/templates.ts`
+  - `server/src/reports/export.ts`
+  - `server/src/reports/issuedEvidenceService.ts` (new; uses append-only `audit_events` to avoid colliding with Card 09's uncommitted `0036` migration)
+  - `server/src/reports/withholdingService.ts`
+  - `server/src/routes/reports.ts`
+  - `src/core/money.ts`
+  - `src/core/import-export/xlsxEngine.ts`
+  - `src/pages/reports/ReportPrintModal.tsx`
+  - `server/tests/unit/emailAndExport.test.ts`
+  - `tests/money-invariants.test.ts`
+  - `tests/reports-render-smoke.test.ts`
+  - `server/tests/integration/withholdingSection177.test.ts`
+  - `server/tests/integration/reports.test.ts`
+- **Verification / skip status:** Focused post-edit verification (unit tests, money invariants, SSR render smoke, `reports` + `withholdingSection177` integration suites, `npm run typecheck`, scoped `eslint`, Impeccable detect, and `git diff --check`) pending next step.
+- **Status:** `PARTIAL`
+- **Exact resume point:** Execute Card 11 focused test suites, typecheck, scoped lint, Impeccable check, and `git diff --check`, fix any failures, and append the verification checkpoint.
+
+## Card 11 - Report integrity, snapshot consistency, claims and reproducibility (verification checkpoint)
+- **Card & slice:** Card 11 — Report integrity, snapshot consistency (`REP-001`), honest source/version/IFRS 18/BIN/hash_version provenance (`REP-002`, `FIN-08`), exact signed large poisha precision (`REP-003`), draft/partial disclosure & reproducible issued evidence (`FIN-07`).
+- **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
+- **Changed & added paths (Card 11 scope; preserving Cards 01–06 and uncommitted Card 08/09/10 edits):**
+  - `server/src/db/transaction.ts`
+  - `server/src/reports/templates.ts`
+  - `server/src/reports/export.ts`
+  - `server/src/reports/issuedEvidenceService.ts` (new; uses append-only `audit_events` to avoid colliding with Card 09's uncommitted `0036` migration)
+  - `server/src/reports/withholdingService.ts`
+  - `server/src/routes/reports.ts`
+  - `src/core/money.ts`
+  - `src/core/import-export/xlsxEngine.ts`
+  - `src/pages/reports/ReportPrintModal.tsx`
+  - `server/tests/unit/emailAndExport.test.ts`
+  - `tests/money-invariants.test.ts`
+  - `tests/reports-render-smoke.test.ts`
+  - `server/tests/integration/withholdingSection177.test.ts`
+  - `server/tests/integration/reports.test.ts`
+  - `docs/superpowers/plans/2026-11-22-release-recovery/EXECUTION_LOG.md`
+- **Commands & results (all run after final code/test edits):**
+  - `npx --no-install vitest run server/tests/unit/emailAndExport.test.ts tests/money-invariants.test.ts tests/reports-render-smoke.test.ts` -> exit 0, `3 passed (3)` (`36/36`: `money-invariants` 9/9, `reports-render-smoke` 6/6 including `ReportPrintPreviewSheet` SSR disclosures & signed `±9,007,199,254,740,993` poisha, `emailAndExport` 21/21).
+  - `npx --no-install vitest run server/tests/integration/reports.test.ts server/tests/integration/withholdingSection177.test.ts` -> exit 0, `2 passed (2)` (`29/29` on disposable PG: `reports.test.ts` 22/22 covering `REP-001` concurrent mid-export write exclusion, `REP-002`/`FIN-08` per-sheet Row-2 provenance + missing BIN/TIN + `2027-01-01` IFRS 18 cutoff + `FULL_LINE_IDENTITY_V2` labels, `REP-003` exact `±9,007,199,254,740,993` poisha across API/CSV/XLSX, and `FIN-07` issued version amendment lineage + pre-amendment Audit Pack/CSV reproduction + tenant isolation; `withholdingSection177.test.ts` 7/7 including Card 11 submit reproduction).
+  - `npm run typecheck` -> exit 0 (`typecheck:app` including `tsconfig.test.json`, plus `typecheck:server`).
+  - `npx --no-install eslint` on all 14 Card 11 source/test files -> exit 0 (0 errors, 0 warnings).
+  - `.\.agent\skills\impeccable\scripts\impeccable.cmd detect --json src/pages/reports/ReportPrintModal.tsx` -> exit 0, `[]`.
+  - `git diff --check` -> exit 0 (no whitespace errors).
+- **Status:** `PARTIAL`
+- **Exact resume point:** Promote Card 09 and Card 10 from `PARTIAL` to `PASS` (closing asset-schedule Tab 5 PPE/WDV dependencies), run full release test suite plus `payroll.test.ts` PII redaction check and live browser print-preview inspection of `ReportPrintModal`, and obtain qualified accounting/tax counsel sign-off on report wording before promoting Card 11 to `PASS`.
+
+## Card 12 - Slice 1: Save/exit, unavailable queues and scoped balance assurance (edit checkpoint)
+- **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Slice 1: `UX-01` setup save/exit & unsaved-state integrity, `UX-02` dashboard queue source tracking & missing-section retry, `UX-03` removal of unconditional footer balance assurance & addition of scoped Trial Balance verification.
+- **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
+- **Changed & added paths (Card 12 Slice 1 scope; preserving Cards 01–06 and uncommitted Card 08–11 edits):**
+  - `src/pages/setup/setupExit.ts` (new)
+  - `src/pages/setup/CompanySetupPage.tsx`
+  - `src/pages/setup/CompanyProfileStep.tsx`
+  - `src/pages/setup/CompanySettingsStep.tsx`
+  - `src/pages/setup/ChartOfAccountsStep.tsx`
+  - `src/pages/setup/OpeningBalancesStep.tsx`
+  - `src/pages/setup/BankAccountsStep.tsx`
+  - `src/pages/setup/FiscalYearStep.tsx`
+  - `src/pages/dashboard/dashboardData.ts`
+  - `src/pages/dashboard/DashboardPage.tsx`
+  - `src/shell/ProductionShell.tsx`
+  - `src/pages/ledger/trialBalanceProof.ts` (new)
+  - `src/pages/ledger/TrialBalancePanel.tsx`
+  - `src/pages/reports/ReportsPage.tsx` (strictly `TRIAL_BALANCE` section; Card 10 edits preserved)
+  - `tests/card12-slice1.test.ts` (new)
+  - `tests/dashboard.test.ts`
+  - `tests/shell-render.test.ts`
+- **Verification / skip status:** Post-edit focused Vitest tests, TypeScript check, ESLint on changed files, `selfcheck:render`, Impeccable detector, `git diff --check`, and browser verification pending next step.
+- **Status:** `PARTIAL`
+- **Exact resume point:** Run focused verification suites, static checks, Impeccable detector, and live browser checks (EN/BN, keyboard, 320px/360×800, 200% zoom), fix any findings, and append the verification checkpoint before Card 12 Slice 2 (`UX-04–11`).
+
+## Card 12 - Slice 1: Save/exit, unavailable queues and scoped balance assurance (verification checkpoint)
+- **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Slice 1: `UX-01` setup save/exit & unsaved-state integrity, `UX-02` dashboard queue source tracking & missing-section retry, `UX-03` removal of unconditional footer balance assurance & addition of scoped Trial Balance verification.
+- **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
+- **Changed & added paths (17 Card 12 Slice 1 files; preserving Cards 01–06 and uncommitted Card 08–11 edits):**
+  - `src/pages/setup/setupExit.ts` (new — `SetupStepHandle`, `isCompanyProfileDirty`, `validateCompanyProfileForm`, `coordinateSetupExit`)
+  - `src/pages/setup/CompanySetupPage.tsx` (dirty-state header badge, `beforeunload` guard, `Save changes and exit setup` handler with clean/save/blocked coordination, `Exit without saving` fallback after blocked exit, step-switch Save/Discard/Continue dialog)
+  - `src/pages/setup/CompanyProfileStep.tsx`, `src/pages/setup/CompanySettingsStep.tsx`, `src/pages/setup/ChartOfAccountsStep.tsx`, `src/pages/setup/OpeningBalancesStep.tsx`, `src/pages/setup/BankAccountsStep.tsx`, `src/pages/setup/FiscalYearStep.tsx` (forward `SetupStepHandle`, dirty reporting, inline field validation & focus retention on failure)
+  - `src/pages/dashboard/dashboardData.ts`, `src/pages/dashboard/DashboardPage.tsx` (explicit 19-source status map, `deriveApprovalQueue`, `canShowAllClear`, `getFailedSourceKeys`, `deriveCloseReadinessSummary`, `retryMissingSections`, `activeCompanyIdRef` stale-response guard, Review 04 copy)
+  - `src/shell/ProductionShell.tsx` (removed unconditional `Books balanced in real time · Ready for review` footer claim)
+  - `src/pages/ledger/trialBalanceProof.ts` (new — `formatTrialBalanceVerification` EN/BN scoped verification & signed large-amount formatting)
+  - `src/pages/ledger/TrialBalancePanel.tsx`, `src/pages/reports/ReportsPage.tsx` (`TRIAL_BALANCE` scoped verification banner & independent close-readiness link/note; clears stale trial balance on error/company switch)
+  - `tests/card12-slice1.test.ts` (new), `tests/dashboard.test.ts`, `tests/shell-render.test.ts`
+  - `docs/superpowers/plans/2026-11-22-release-recovery/EXECUTION_LOG.md`
+- **Commands & results (all run after final code/test edits):**
+  - `npx --no-install vitest run tests/card12-slice1.test.ts tests/dashboard.test.ts tests/shell-render.test.ts tests/design-system-purity.test.ts tests/render-smoke.test.ts tests/reports-render-smoke.test.ts` -> exit 0, `6 passed (6)`, `37 passed (37)` (`dashboard` 8/8, `design-system-purity` 2/2, `card12-slice1` 6/6, `shell-render` 2/2, `reports-render-smoke` 6/6, `render-smoke` 13/13; 0 failed, 0 skipped).
+  - `npm run typecheck` -> exit 0 (`typecheck:app` + `tsconfig.test.json` + `@ledgervault/server`).
+  - `npx --no-install eslint` on all 17 changed/added Slice 1 files -> exit 0 (0 errors, 0 warnings).
+  - `npm run selfcheck:render` -> exit 0 (`4/4` PASS: `sign-in entry`, `protected app entry`, `marketing landing`, `authenticated shell`).
+  - `.agent/skills/impeccable/scripts/impeccable.cmd detect --json` on all 11 changed TSX files -> exit 0, `[]`.
+  - `git diff --check` -> exit 0.
+- **Browser check (`http://127.0.0.1:3000`, Vite dev server stopped cleanly after check; backend API offline so authenticated `/app` dashboard/setup/trial-balance routes could not be logged into):**
+  - Host-verified origin `http://127.0.0.1:3000` (`latest_screenshot`: `C:/Users/User/.gemini/antigravity/brain/2efb4e04-020a-4c7d-a184-8e23c0a39e24/browser_evidence/fb89f129-bb7c-4de2-a177-4359d2b898e1/final_step_43.png`).
+  - Checked `/login`, `/app/home` (identity-service fallback), and `/` (`#contact`) in `en-BD` and `bn-BD`, keyboard Tab focus rings & Escape on demo modal, and viewports `360×800`, `320×800`, and `640×800` (200% zoom equivalent): zero uncaught console errors, zero horizontal overflow (`body` width `<= viewport` across all tested widths), and zero `Books balanced in real time` / `Ready for review` / `তাৎক্ষণিক সুষম খতিয়ান` strings.
+  - Gaps/skips: Authenticated `/app/setup`, `/app` dashboard queue-failure/recovery, `/app/ledger?tab=TRIAL_BALANCE`, and live `@media print` emulation (`page.emulateMedia()` unsupported in browser sandbox; active `@media print` A4 rules inspected in loaded stylesheet) require live backend + disposable DB session.
+- **Status:** `PARTIAL`
+- **Exact resume point:** Execute Card 12 Slice 2 (`UX-04` locale continuity & localized root/guard recovery, `UX-05` mobile drawer modal focus containment, `UX-06` partial register print scope header/actions, `UX-07` Bangla accessible names & numerals, `UX-08` plain-language close handoff, `UX-09` demo re-entry, `UX-10` `/contact` footer route, `UX-11` reactive expired-session locale), then run the authenticated 9-journey UAT (including Slice 1 live setup save/exit, dashboard unavailable-queue retry, and trial balance verification) across EN/BN, 320px/360×800, 200% zoom, keyboard, A4 monochrome print, and client switch against a running backend + disposable DB before marking Card 12 `PASS`.

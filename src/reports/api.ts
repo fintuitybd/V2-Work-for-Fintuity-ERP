@@ -314,6 +314,9 @@ export type CorporateTaxEntityProfile =
 
 export interface CorporateTaxScheduleDto {
   companyId: string;
+  branchScope?: 'ALL';
+  scopeLabelEn?: string;
+  scopeLabelBn?: string;
   from: string;
   to: string;
   corporateTaxRateBps: number;
@@ -369,6 +372,9 @@ export interface CorporateTaxScheduleDto {
 
 export interface ItaSection30AuditDto {
   companyId: string;
+  branchScope?: 'ALL';
+  scopeLabelEn?: string;
+  scopeLabelBn?: string;
   from: string;
   to: string;
   cashOver50kPoisha: string;
@@ -781,16 +787,16 @@ function adaptCorporateTaxScheduleToReport(
 
   return {
     reportKey: 'CORPORATE_TAX',
-    titleEn: 'ITA 2023 Corporate Tax & Section 163 Minimum Tax Schedule',
-    titleBn: 'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল',
+    titleEn: 'ITA 2023 Corporate Tax & Section 163 Minimum Tax Schedule (Company-Wide)',
+    titleBn: 'আয়কর আইন ২০২৩ কর্পোরেট কর ও ধারা ১৬৩ ন্যূনতম কর তফসিল (কোম্পানি-ব্যাপী)',
     scope: {
       companyId: schedule.companyId,
       companyName: '',
       companyBin: null,
-      branchId: params.branchId ?? null,
+      branchId: null,
       branchCode: null,
       branchName: null,
-      branchScope: params.branchId === 'UNASSIGNED' ? 'UNASSIGNED' : params.branchId ? 'BRANCH' : 'ALL',
+      branchScope: 'ALL',
       periodId: params.periodId ?? null,
       periodCode: null,
       from: schedule.from,

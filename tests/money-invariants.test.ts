@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyBatchBalanceRules,
+  buildCsv,
   buildJournalsFromSimulation,
+  buildSpreadsheetML,
   parseAndSimulateImport,
   parseSpreadsheetTextToObjects,
+  parseSpreadsheetTextToRows,
   type ImportState,
 } from '../src/core/import-export/xlsxEngine';
 import {
@@ -253,5 +256,36 @@ describe('money invariants (deterministic property cases)', () => {
     expect(takaInWords(oneCroreCrorePoisha, 'bn-BD')).toBe('এক কোটি কোটি টাকা মাত্র');
     expect(takaInWords(largeCrorePoisha, 'en-BD')).not.toContain('undefined');
     expect(takaInWords(largeCrorePoisha, 'bn-BD')).not.toContain('undefined');
+  });
+
+  it('round-trips signed 9,007,199,254,740,993 poisha through UI money formatting, CSV, and SpreadsheetML XLSX (REP-003)', () => {
+    const pos = 9_007_199_254_740_993n;
+    const neg = -9_007_199_254_740_993n;
+
+    const posUi = formatPoisha(pos, { locale: 'en-BD', grouping: 'LAKH_CRORE' });
+    const negUi = formatPoisha(neg, { locale: 'en-BD', grouping: 'LAKH_CRORE' });
+    expect(posUi).toContain('.93');
+    expect(negUi).toContain('.93');
+    expect(bdtToPoisha(posUi)).toBe(pos);
+    expect(bdtToPoisha(negUi)).toBe(neg);
+
+    const csv = buildCsv([
+      ['label', 'poisha', 'bdt'],
+      ['Positive boundary', pos.toString(), '90071992547409.93'],
+      ['Negative boundary', neg.toString(), '-90071992547409.93'],
+      ['Formula injection', '=cmd|calc', '-cmd|calc'],
+    ]);
+    expect(csv).toContain(',9007199254740993,90071992547409.93');
+    expect(csv).toContain(',-9007199254740993,-90071992547409.93');
+    expect(csv).toContain("'=cmd|calc,'-cmd|calc");
+
+    const csvRows = parseSpreadsheetTextToRows(csv);
+    const xml = buildSpreadsheetML([{ name: 'Report', rows: csvRows }]);
+    expect(xml).toContain('<Data ss:Type="String">90071992547409.93</Data>');
+    expect(xml).toContain('<Data ss:Type="String">-90071992547409.93</Data>');
+    expect(xml).not.toContain('90071992547409.94');
+    const parsedXml = parseSpreadsheetTextToRows(xml);
+    expect(parsedXml[1]).toEqual(['Positive boundary', '9007199254740993', '90071992547409.93']);
+    expect(parsedXml[2]).toEqual(['Negative boundary', '-9007199254740993', '-90071992547409.93']);
   });
 });

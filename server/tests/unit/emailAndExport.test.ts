@@ -3,7 +3,16 @@ import ExcelJS from 'exceljs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { formatPoishaExact, sanitizeCellValue, generateNineTabAuditPackBuffer } from '../../src/reports/export.ts';
+import {
+  exportReportCsv,
+  formatPoishaExact,
+  generateNineTabAuditPackBuffer,
+  poishaToNumeric,
+  poishaToSpreadsheetValue,
+  resolveReportingProfile,
+  sanitizeCellValue,
+} from '../../src/reports/export.ts';
+import type { ProfitAndLossDto } from '../../src/reports/types.ts';
 import { resolveNoteRef } from '../../src/reports/statements.ts';
 import { createEmailSender, FileEmailSender, MemoryEmailSender, SmtpEmailSender } from '../../src/auth/email.ts';
 import { loadConfig, type AppConfig } from '../../src/config.ts';
@@ -40,6 +49,131 @@ describe('BigInt Poisha Exact Currency Formatting', () => {
 
   it('handles very large statutory billion-taka values', () => {
     expect(formatPoishaExact(10_000_000_000_000n)).toBe('100000000000.00');
+  });
+
+  it('preserves exact signed 9,007,199,254,740,993 poisha as decimal string while poishaToNumeric loses precision (REP-003)', () => {
+    const pos = 9_007_199_254_740_993n;
+    const neg = -9_007_199_254_740_993n;
+    const adj = 9_007_199_254_740_992n;
+    expect(formatPoishaExact(pos)).toBe('90071992547409.93');
+    expect(formatPoishaExact(neg)).toBe('-90071992547409.93');
+    // Confirm IEEE-754 numeric conversion loses the last poisha (.94 vs .92 gap of 2 poisha for a 1-poisha step)
+    expect(poishaToNumeric(pos).toFixed(2)).toBe('90071992547409.94');
+    expect(poishaToNumeric(adj).toFixed(2)).toBe('90071992547409.92');
+    // Spreadsheet helper preserves exact signed decimal strings beyond 15 significant digits
+    expect(poishaToSpreadsheetValue(pos)).toBe('90071992547409.93');
+    expect(poishaToSpreadsheetValue(neg)).toBe('-90071992547409.93');
+    expect(poishaToSpreadsheetValue(adj)).toBe('90071992547409.92');
+    // Normal amounts within IEEE-754 / Excel 15-digit safe precision remain numbers
+    expect(poishaToSpreadsheetValue(120_001n)).toBe(1200.01);
+    expect(poishaToSpreadsheetValue(-120_001n)).toBe(-1200.01);
+    expect(poishaToSpreadsheetValue(999_999_999_999_999n)).toBe(9999999999999.99);
+  });
+
+  it('preserves signed large poisha and BDT literals in CSV while sanitizing dangerous formulas', () => {
+    const pnl: ProfitAndLossDto = {
+      reportKey: 'PROFIT_AND_LOSS',
+      titleEn: 'Profit & Loss',
+      titleBn: 'লাভ-ক্ষতি',
+      scope: {
+        companyId: '00000000-0000-4000-8000-000000000001',
+        companyName: 'Test Co',
+        companyBin: null,
+        branchId: null,
+        branchCode: null,
+        branchName: null,
+        branchScope: 'ALL',
+        periodId: null,
+        periodCode: null,
+        from: '2025-07-01',
+        to: '2026-06-30',
+        asOf: null,
+        comparativeFrom: null,
+        comparativeTo: null,
+        comparativeAsOf: null,
+        labelEn: 'FY 2025-26',
+        labelBn: 'অর্থবছর',
+        comparativeLabelEn: null,
+        comparativeLabelBn: null,
+      },
+      basis: 'POSTED_JOURNALS',
+      reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+      template: {
+        key: 'PROFIT_AND_LOSS',
+        version: 'bd-management-accounts-v1',
+        reviewStatus: 'PENDING_ACCOUNTANT_REVIEW',
+        source: 'Internal ledger',
+        labelEn: 'Management accounts — unaudited',
+        labelBn: 'ব্যবস্থাপনা হিসাব',
+        filingClaim: false,
+      },
+      checks: [],
+      canExport: true,
+      generatedAt: '2026-06-30T00:00:00.000Z',
+      sections: [
+        {
+          key: 'revenue',
+          titleEn: 'Revenue',
+          titleBn: 'রাজস্ব',
+          lines: [
+            {
+              accountId: 'a1',
+              accountCode: '4010',
+              accountNameEn: '=cmd|calc',
+              accountNameBn: null,
+              amountPoisha: '9007199254740993',
+              comparativePoisha: '-9007199254740993',
+              kind: 'ACCOUNT',
+              note: null,
+            },
+          ],
+          totalPoisha: '9007199254740993',
+          comparativeTotalPoisha: '-9007199254740993',
+        },
+      ],
+      totals: {
+        revenuePoisha: '9007199254740993',
+        costOfSalesPoisha: '0',
+        grossProfitPoisha: '9007199254740993',
+        operatingExpensesPoisha: '18014398509481986',
+        operatingProfitPoisha: '-9007199254740993',
+        investingIncomePoisha: '0',
+        financeCostsPoisha: '0',
+        profitBeforeTaxPoisha: '-9007199254740993',
+        taxExpensePoisha: '0',
+        profitForPeriodPoisha: '-9007199254740993',
+        revenueComparativePoisha: '0',
+        costOfSalesComparativePoisha: '0',
+        grossProfitComparativePoisha: '0',
+        operatingExpensesComparativePoisha: '0',
+        operatingProfitComparativePoisha: '0',
+        investingIncomeComparativePoisha: '0',
+        financeCostsComparativePoisha: '0',
+        profitBeforeTaxComparativePoisha: '0',
+        taxExpenseComparativePoisha: '0',
+        profitForPeriodComparativePoisha: '0',
+      },
+    };
+    const csv = exportReportCsv('PROFIT_AND_LOSS', pnl, { issuerLabel: 'Auditor <aud@test>', versionNumber: 1 });
+    expect(csv).toContain('# company_bin,Not Recorded (Unregistered / Missing)');
+    expect(csv).toContain('# issuer,Auditor <aud@test>');
+    expect(csv).toContain("'=cmd|calc");
+    expect(csv).toContain(',9007199254740993,90071992547409.93,-9007199254740993,-90071992547409.93,');
+    expect(csv).toContain(',-9007199254740993,-90071992547409.93,');
+  });
+
+  it('distinguishes IFRS 18 adoption status before and after 2027-01-01 by reporting profile (REP-002)', () => {
+    const pre2027 = resolveReportingProfile('IFRS_FRC_ADOPTED', '2025-07-01', '2026-06-30');
+    expect(pre2027.ifrs18Status).toBe('PRE_ADOPTION_IAS_1_MANAGEMENT_PREVIEW');
+    expect(pre2027.subtotalStatusLabel).toContain('Pre-IFRS 18');
+
+    const post2027Frc = resolveReportingProfile('IFRS_FRC_ADOPTED', '2027-07-01', '2028-06-30');
+    expect(post2027Frc.ifrs18Status).toBe('POST_2027_IFRS_18_PENDING_REVIEW');
+    expect(post2027Frc.subtotalStatusLabel).toContain('Pending Reviewer Confirmation');
+
+    const post2027Sme = resolveReportingProfile('IFRS_FOR_SMES_BFRS', '2027-07-01', '2028-06-30');
+    expect(post2027Sme.ifrs18Status).toBe('NON_FULL_IFRS_MANAGEMENT_PRESENTATION');
+    expect(post2027Sme.subtotalStatusLabel).toContain('Not Full IFRS 18');
   });
 });
 

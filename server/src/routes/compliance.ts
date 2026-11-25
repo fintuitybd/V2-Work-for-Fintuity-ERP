@@ -5,6 +5,7 @@ import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import {
+  exportComplianceEventsCsv,
   generateComplianceEventsForFiscalYear,
   getComplianceSummary,
   listComplianceEvents,
@@ -14,6 +15,7 @@ import {
   type ComplianceStatus,
   type StatutoryBody,
 } from '../compliance/calendarService.ts';
+import { writeAuditEvent } from '../auth/audit.ts';
 
 const companyParams = z.object({
   companyId: z.string().uuid(),
@@ -114,6 +116,47 @@ export const complianceRoutes: FastifyPluginAsync = async (app) => {
         to: query.to ?? null,
       });
       return { events };
+    },
+  );
+
+  // 2b. Export Compliance Events CSV
+  app.get(
+    '/companies/:companyId/compliance/events/export',
+    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
+    async (request, reply) => {
+      const ctx = context(request);
+      const { companyId } = parseInput(companyParams, request.params);
+      const query = parseInput(eventsQuerySchema, request.query);
+      const events = await listComplianceEvents(app.db, companyId, {
+        fiscalYearId: query.fiscalYearId ?? null,
+        periodId: query.periodId ?? null,
+        category: (query.category as ComplianceCategory) ?? null,
+        status: (query.status as ComplianceStatus) ?? null,
+        statutoryBody: (query.statutoryBody as StatutoryBody) ?? null,
+        from: query.from ?? null,
+        to: query.to ?? null,
+      });
+      const csv = exportComplianceEventsCsv(events);
+      await writeAuditEvent(app.db, {
+        ...ctx.audit,
+        action: 'compliance.calendar_exported',
+        entityType: 'compliance_calendar',
+        entityId: companyId,
+        after: {
+          format: 'CSV',
+          eventCount: events.length,
+          fiscalYearId: query.fiscalYearId ?? null,
+          periodId: query.periodId ?? null,
+          category: query.category ?? null,
+          status: query.status ?? null,
+          statutoryBody: query.statutoryBody ?? null,
+        },
+        reason: 'Authorised compliance calendar CSV export.',
+      });
+      const date = new Date().toISOString().slice(0, 10);
+      reply.header('content-type', 'text/csv; charset=utf-8');
+      reply.header('content-disposition', `attachment; filename="compliance-calendar-${date}.csv"`);
+      return reply.send(csv);
     },
   );
 

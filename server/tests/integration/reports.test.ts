@@ -1,11 +1,16 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
+import { withTransaction } from '../../src/db/transaction.ts';
+import { postSystemJournalWithinTransaction } from '../../src/ledger/ledgerService.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
+import { generateNineTabAuditPack } from '../../src/reports/export.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 import {
   authHeaders,
+  authed,
   login,
   seedCompanyMembership,
   seedMembership,
@@ -534,6 +539,1367 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       purchasesOver200k: [
         expect.objectContaining({ documentNo: 'PB-610-QUALIFIES', valuePoisha: '20000100', vatPoisha: '3000015' }),
       ],
+    });
+  });
+
+  describe('Card 10 · Branch scope, unsupported scope blocking and historical withholding reversals (FIN-05/06/07)', () => {
+    async function setupIsolatedTaxCompany(tag: string) {
+      const suffix = randomUUID().slice(0, 8);
+      const coRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/organisations/${fixture.organisationId}/companies`,
+        {
+          legalName: `Card 10 ${tag} ${suffix} Ltd`,
+          entityType: 'PRIVATE_LIMITED',
+          industry: 'TRADING_DISTRIBUTION',
+          tin: '123456789',
+          bin: '123456789-0101',
+          rjscNo: `C-${suffix}/2026`,
+          address: 'House 12, Road 5, Banani, Dhaka 1213',
+          phone: '+8801700000000',
+          email: `c10-${suffix}@example.test`,
+          reportingFramework: 'IFRS_FOR_SMES_BFRS',
+        },
+      );
+      expect(coRes.statusCode, coRes.body).toBe(201);
+      const coId = coRes.json().company.id as string;
+
+      const fy26Res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2025-07-01',
+        endDate: '2026-06-30',
+      });
+      expect(fy26Res.statusCode, fy26Res.body).toBe(201);
+      const fy26Id = fy26Res.json().fiscalYear.id as string;
+      const junePeriod = (fy26Res.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2026-06',
+      )!;
+
+      const fy27Res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2026-07-01',
+        endDate: '2027-06-30',
+      });
+      expect(fy27Res.statusCode, fy27Res.body).toBe(201);
+      const julyPeriod = (fy27Res.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2026-07',
+      )!;
+
+      const settingsRes = await authed(app, fixture.ownerCookies, 'PATCH', `/api/v1/companies/${coId}/settings`, {
+        tax: { withholdingEntity: true, vatStatus: 'VAT_REGISTERED_15', filingFrequency: 'MONTHLY' },
+      });
+      expect(settingsRes.statusCode, settingsRes.body).toBe(200);
+
+      const accountDefs = [
+        { key: 'bank', code: '1010', nameEn: 'Main Bank', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
+        { key: 'ar', code: '1110', nameEn: 'Trade AR', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'AR' },
+        { key: 'inputVat', code: '1140', nameEn: 'VAT Current Account', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'VAT_CURRENT_ACCOUNT' },
+        { key: 'ap', code: '2110', nameEn: 'Trade AP', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'AP' },
+        { key: 'outputVat', code: '2120', nameEn: 'Output VAT Payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
+        { key: 'vdsPayable', code: '2130', nameEn: 'VDS Withheld Payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'VDS_PAYABLE' },
+        { key: 'tdsPayable', code: '2140', nameEn: 'TDS Withheld Payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'TDS_PAYABLE' },
+        { key: 'reverseChargePayable', code: '2150', nameEn: 'Reverse Charge VAT', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
+        { key: 'revenue', code: '4010', nameEn: 'Service Revenue', accountType: 'REVENUE', subCategory: 'OPERATING_REVENUE', controlSubledger: 'NONE' },
+        { key: 'expense', code: '5200', nameEn: 'Operating Purchases', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
+      ] as const;
+
+      const accounts: Record<string, string> = {};
+      for (const acc of accountDefs) {
+        const res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+          code: acc.code,
+          nameEn: acc.nameEn,
+          accountType: acc.accountType,
+          subCategory: acc.subCategory,
+          ifrsCategory: 'OPERATING',
+          controlSubledger: acc.controlSubledger,
+          taxMapping: {},
+          isActive: true,
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        accounts[acc.key] = res.json().account.id as string;
+      }
+
+      const salesPolicy = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/sales/tax-policy/approval`,
+        {
+          reviewerName: 'External Tax Counsel',
+          reviewerQualification: 'FCA, Bangladesh tax practice',
+          sourceReference: `TAX-${suffix}`,
+          reviewedAt: '2026-06-01',
+          outputVatAccountId: accounts.outputVat!,
+          rulePackVersion: TAX_PACK,
+        },
+      );
+      expect(salesPolicy.statusCode, salesPolicy.body).toBe(200);
+
+      const purchasePolicy = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/purchases/tax-policy/approval`,
+        {
+          reviewerName: 'External Tax Counsel',
+          reviewerQualification: 'FCA, Bangladesh tax practice',
+          sourceReference: `TAX-${suffix}`,
+          reviewedAt: '2026-06-01',
+          inputVatAccountId: accounts.inputVat!,
+          vdsPayableAccountId: accounts.vdsPayable!,
+          tdsPayableAccountId: accounts.tdsPayable!,
+          reverseChargePayableAccountId: accounts.reverseChargePayable!,
+          rulePackVersion: TAX_PACK,
+        },
+      );
+      expect(purchasePolicy.statusCode, purchasePolicy.body).toBe(200);
+
+      const bankRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/bank-accounts`, {
+        name: 'Corporate Operating Bank',
+        kind: 'BANK',
+        provider: 'BRAC Bank',
+        maskedNumber: '****4455',
+        branch: 'Gulshan',
+        glAccountId: accounts.bank!,
+        openingBalance: '0.00',
+        isPrincipal: true,
+      });
+      expect(bankRes.statusCode, bankRes.body).toBe(201);
+      const bankAccountId = bankRes.json().bankAccount.id as string;
+
+      const supRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/parties`, {
+        code: `SUP-${suffix}`,
+        nameEn: `Tax Supplier ${suffix}`,
+        type: 'SUPPLIER',
+        bin: '1234567890123',
+        tin: '123456789012',
+        creditDays: 30,
+        creditLimit: '5000000.00',
+        isWithholdingBuyer: false,
+        isGovernment: false,
+      });
+      expect(supRes.statusCode, supRes.body).toBe(201);
+      const supplierId = supRes.json().party.id as string;
+
+      return { coId, fy26Id, junePeriod, julyPeriod, accounts, bankAccountId, supplierId, suffix };
+    }
+
+    async function postPurchaseBillViaApi(
+      coId: string,
+      opts: {
+        branchId: string | null;
+        partyId: string;
+        expenseAccountId: string;
+        docDate: string;
+        unitPrice: string;
+        taxCategory: 'STANDARD_15' | 'EXEMPT';
+        paymentMethod: 'BANK' | 'CASH';
+        vdsApplicable: boolean;
+        tdsNature: 'SUPPLY_OF_GOODS' | 'NONE';
+        tag: string;
+      },
+    ): Promise<string> {
+      const draftRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/purchases/documents`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: {
+          docType: 'PURCHASE_BILL',
+          branchId: opts.branchId,
+          partyId: opts.partyId,
+          docDate: opts.docDate,
+          dueDate: opts.docDate,
+          paymentTermsDays: 30,
+          supplierInvoiceNo: `PINV-${opts.tag}`,
+          supplierInvoiceDate: opts.docDate,
+          supplierMushak63Serial: `M63-${opts.tag}`,
+          supplierMushak63Date: opts.docDate,
+          narrationEn: `Purchase bill ${opts.tag}`,
+          paymentMethod: opts.paymentMethod,
+          vdsApplicable: opts.vdsApplicable,
+          tdsNature: opts.tdsNature,
+          lines: [
+            {
+              descriptionEn: `Item ${opts.tag}`,
+              quantity: '1.0000',
+              unit: 'lot',
+              unitPrice: opts.unitPrice,
+              discount: '0.00',
+              taxCategory: opts.taxCategory,
+              accountId: opts.expenseAccountId,
+            },
+          ],
+        },
+      });
+      expect(draftRes.statusCode, draftRes.body).toBe(201);
+      const billId = draftRes.json().document.id as string;
+
+      let postRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/purchases/documents/${billId}/post`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+      });
+      if (postRes.statusCode === 409 && postRes.json().code === 'PURCHASE_DOCUMENT_APPROVAL_REQUIRED') {
+        const appRes = await authed(
+          app,
+          fixture.ownerCookies,
+          'POST',
+          `/api/v1/companies/${coId}/purchases/documents/${billId}/approve`,
+          { reason: 'Card 10 test approval' },
+        );
+        expect(appRes.statusCode, appRes.body).toBe(200);
+        postRes = await app.inject({
+          method: 'POST',
+          url: `/api/v1/companies/${coId}/purchases/documents/${billId}/post`,
+          headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        });
+      }
+      expect(postRes.statusCode, postRes.body).toBe(200);
+      return billId;
+    }
+
+    async function postSalesInvoiceViaApi(
+      coId: string,
+      opts: {
+        branchId: string | null;
+        partyId: string;
+        revenueAccountId: string;
+        docDate: string;
+        unitPrice: string;
+        tag: string;
+      },
+    ): Promise<string> {
+      const draftRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/sales/documents`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: {
+          docType: 'SALES_INVOICE',
+          partyId: opts.partyId,
+          branchId: opts.branchId,
+          docDate: opts.docDate,
+          paymentTermsDays: 30,
+          narrationEn: `Sales invoice ${opts.tag}`,
+          lines: [
+            {
+              lineNo: 1,
+              descriptionEn: `Consulting ${opts.tag}`,
+              quantity: '1',
+              unit: 'job',
+              unitPrice: opts.unitPrice,
+              discount: '0.00',
+              taxCategory: 'STANDARD_15',
+              revenueAccountId: opts.revenueAccountId,
+            },
+          ],
+        },
+      });
+      expect(draftRes.statusCode, draftRes.body).toBe(201);
+      const docId = draftRes.json().document.id as string;
+
+      let postRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/sales/documents/${docId}/post`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+      });
+      if (postRes.statusCode === 409 && postRes.json().code === 'SALES_DOCUMENT_APPROVAL_REQUIRED') {
+        const appRes = await authed(
+          app,
+          fixture.ownerCookies,
+          'POST',
+          `/api/v1/companies/${coId}/sales/documents/${docId}/approve`,
+          { reason: 'Card 10 test approval' },
+        );
+        expect(appRes.statusCode, appRes.body).toBe(200);
+        postRes = await app.inject({
+          method: 'POST',
+          url: `/api/v1/companies/${coId}/sales/documents/${docId}/post`,
+          headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        });
+      }
+      expect(postRes.statusCode, postRes.body).toBe(200);
+      return docId;
+    }
+
+    function poishaToDecimal(poisha: string): string {
+      const n = BigInt(poisha);
+      const neg = n < 0n ? '-' : '';
+      const abs = n < 0n ? -n : n;
+      const major = abs / 100n;
+      const minor = (abs % 100n).toString().padStart(2, '0');
+      return `${neg}${major.toString()}.${minor}`;
+    }
+
+    const sumWht = (
+      r: { totals: Array<{ taxType: string; status: string; amountPoisha: string }> },
+      taxType: string,
+      status?: string,
+    ) =>
+      r.totals
+        .filter((t) => t.taxType === taxType && (status ? t.status === status : true))
+        .reduce((acc, t) => acc + BigInt(t.amountPoisha), 0n);
+
+    const sumDep = (r: { deposits: Array<{ totalPoisha: string }> }) =>
+      r.deposits.reduce((acc, d) => acc + BigInt(d.totalPoisha), 0n);
+
+    it('enforces consistent branch + UNASSIGNED partition across VAT/WHT registers and blocks branch-scoped VAT 9.1 (FIN-05)', async () => {
+      const co = await setupIsolatedTaxCompany('FIN05');
+      const brARes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${co.coId}/branches`, {
+        code: 'BRA',
+        nameEn: 'Branch A',
+        isPrincipal: true,
+      });
+      expect(brARes.statusCode, brARes.body).toBe(201);
+      const branchAId = brARes.json().branch.id as string;
+
+      const brBRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${co.coId}/branches`, {
+        code: 'BRB',
+        nameEn: 'Branch B',
+        isPrincipal: false,
+      });
+      expect(brBRes.statusCode, brBRes.body).toBe(201);
+      const branchBId = brBRes.json().branch.id as string;
+
+      const custRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${co.coId}/parties`, {
+        code: `CUST-${co.suffix}`,
+        nameEn: `Withholding Buyer ${co.suffix}`,
+        type: 'CUSTOMER',
+        bin: '5556667778889',
+        tin: '999888777666',
+        creditDays: 30,
+        creditLimit: '5000000.00',
+        isWithholdingBuyer: true,
+        isGovernment: false,
+      });
+      expect(custRes.statusCode, custRes.body).toBe(201);
+      const customerId = custRes.json().party.id as string;
+
+      // Sales invoices across Branch A (100,000 + 15,000 VAT), Branch B (200,000 + 30,000 VAT), UNASSIGNED (50,000 + 7,500 VAT)
+      await postSalesInvoiceViaApi(co.coId, {
+        branchId: branchAId,
+        partyId: customerId,
+        revenueAccountId: co.accounts.revenue!,
+        docDate: '2026-07-15',
+        unitPrice: '1000.00',
+        tag: `SA-${co.suffix}`,
+      });
+      await postSalesInvoiceViaApi(co.coId, {
+        branchId: branchBId,
+        partyId: customerId,
+        revenueAccountId: co.accounts.revenue!,
+        docDate: '2026-07-15',
+        unitPrice: '2000.00',
+        tag: `SB-${co.suffix}`,
+      });
+      await postSalesInvoiceViaApi(co.coId, {
+        branchId: null,
+        partyId: customerId,
+        revenueAccountId: co.accounts.revenue!,
+        docDate: '2026-07-15',
+        unitPrice: '500.00',
+        tag: `SU-${co.suffix}`,
+      });
+
+      // Purchase bills + full payments across Branch A, Branch B, UNASSIGNED
+      const settlePurchase = async (branchId: string | null, unitPrice: string, grossStr: string, tag: string) => {
+        const billId = await postPurchaseBillViaApi(co.coId, {
+          branchId,
+          partyId: co.supplierId,
+          expenseAccountId: co.accounts.expense!,
+          docDate: '2026-07-15',
+          unitPrice,
+          taxCategory: 'STANDARD_15',
+          paymentMethod: 'BANK',
+          vdsApplicable: true,
+          tdsNature: 'SUPPLY_OF_GOODS',
+          tag,
+        });
+        const prev = await authed(
+          app,
+          fixture.ownerCookies,
+          'POST',
+          `/api/v1/companies/${co.coId}/purchases/payments/preview`,
+          {
+            paymentDate: '2026-07-18',
+            partyId: co.supplierId,
+            allocations: [{ documentId: billId, amount: grossStr }],
+          },
+        );
+        expect(prev.statusCode, prev.body).toBe(200);
+        const payRes = await app.inject({
+          method: 'POST',
+          url: `/api/v1/companies/${co.coId}/purchases/payments`,
+          headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+          payload: {
+            paymentDate: '2026-07-18',
+            partyId: co.supplierId,
+            branchId,
+            bankAccountId: co.bankAccountId,
+            amount: poishaToDecimal(prev.json().preview.totalCashPoisha as string),
+            reference: `PAY-${tag}`,
+            narrationEn: `Payment ${tag}`,
+            allocations: [{ documentId: billId, amount: grossStr }],
+          },
+        });
+        expect(payRes.statusCode, payRes.body).toBe(201);
+        return payRes.json().payment.id as string;
+      };
+
+      const payAId = await settlePurchase(branchAId, '1000.00', '1150.00', `PA-${co.suffix}`);
+      const payBId = await settlePurchase(branchBId, '2000.00', '2300.00', `PB-${co.suffix}`);
+      await settlePurchase(null, '500.00', '575.00', `PU-${co.suffix}`);
+
+      // Deposit Branch A VDS (15,000) + Branch B VDS (30,000) in ONE multi-branch treasury challan (45,000)
+      const liabRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/treasury/liabilities?status=PENDING&limit=500`,
+      );
+      expect(liabRes.statusCode, liabRes.body).toBe(200);
+      const vdsA = (liabRes.json().entries as Array<{ id: string; paymentId: string; taxType: string }>).find(
+        (e) => e.paymentId === payAId && e.taxType === 'VDS',
+      )!;
+      const vdsB = (liabRes.json().entries as Array<{ id: string; paymentId: string; taxType: string }>).find(
+        (e) => e.paymentId === payBId && e.taxType === 'VDS',
+      )!;
+      const challanRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/treasury/challans`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: {
+          depositDate: '2026-07-22',
+          bankAccountId: co.bankAccountId,
+          bankBranch: 'Gulshan Branch',
+          depositReference: `CHL-FIN05-${co.suffix}`,
+          evidenceReference: 'evidence/challan-fin05.pdf',
+          items: [
+            { liabilityId: vdsA.id, economicCode: '1/1141/0010/0311' },
+            { liabilityId: vdsB.id, economicCode: '1/1141/0010/0311' },
+          ],
+        },
+      });
+      expect(challanRes.statusCode, challanRes.body).toBe(201);
+
+      // Customer VDS certificate (40,000 poisha) for consolidated Note 29
+      await database.pool.query(
+        `INSERT INTO treasury_certificates (
+           company_id, certificate_type, certificate_number, direction, party_id,
+           certificate_date, base_poisha, tax_poisha, status, created_by
+         ) VALUES ($1, 'VDS', $2, 'RECEIVED', $3, '2026-07-20', 400000, 40000, 'DRAFT', $4)`,
+        [co.coId, `VDS-FIN05-${co.suffix}`, customerId, fixture.ownerId],
+      );
+
+      // 1. VAT 9.1 blocks non-ALL branch scopes across JSON and CSV export
+      for (const path of [
+        `/api/v1/companies/${co.coId}/reports/vat-return?periodId=${co.julyPeriod.id}&branchId=${branchAId}`,
+        `/api/v1/companies/${co.coId}/reports/vat-return?periodId=${co.julyPeriod.id}&branchId=UNASSIGNED`,
+        `/api/v1/companies/${co.coId}/reports/export/VAT_RETURN_DRAFT?periodId=${co.julyPeriod.id}&branchId=${branchAId}`,
+        `/api/v1/companies/${co.coId}/reports/export/VAT_RETURN_DRAFT?periodId=${co.julyPeriod.id}&branchId=UNASSIGNED`,
+      ]) {
+        const blocked = await authed(app, fixture.ownerCookies, 'GET', path);
+        expect(blocked.statusCode, blocked.body).toBe(400);
+        expect(blocked.json().code).toBe('REPORT_BRANCH_SCOPE_UNSUPPORTED');
+      }
+
+      // 2. Consolidated VAT 9.1 counts Note 29 once (40,000) and shows ALL scope
+      const consolidatedVat = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/vat-return?periodId=${co.julyPeriod.id}`,
+      );
+      expect(consolidatedVat.statusCode, consolidatedVat.body).toBe(200);
+      const vatReport = consolidatedVat.json().report;
+      expect(vatReport.scope.branchScope).toBe('ALL');
+      expect(vatReport.glProof.outputVatGlPoisha).toBe('52500');
+      expect(vatReport.glProof.inputVatGlPoisha).toBe('52500');
+      expect(vatReport.parts.find((part: { part: number }) => part.part === 6)?.rows).toContainEqual(
+        expect.objectContaining({ labelEn: expect.stringContaining('Note 29:'), amountPoisha: '40000' }),
+      );
+
+      // 3. Branch A + Branch B + UNASSIGNED === ALL on VAT_SALES_REGISTER, VAT_PURCHASE_REGISTER, and WITHHOLDING_REGISTER
+      const getScoped = async (endpoint: string, scopeQuery: string) => {
+        const res = await authed(
+          app,
+          fixture.ownerCookies,
+          'GET',
+          `/api/v1/companies/${co.coId}/reports/${endpoint}?from=2026-07-01&to=2026-07-31${scopeQuery}`,
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        return res.json().report;
+      };
+
+      for (const endpoint of ['vat-sales-register', 'vat-purchase-register']) {
+        const all = await getScoped(endpoint, '');
+        const a = await getScoped(endpoint, `&branchId=${branchAId}`);
+        const b = await getScoped(endpoint, `&branchId=${branchBId}`);
+        const u = await getScoped(endpoint, '&branchId=UNASSIGNED');
+        expect(a.scope.branchScope).toBe('BRANCH');
+        expect(b.scope.branchScope).toBe('BRANCH');
+        expect(u.scope.branchScope).toBe('UNASSIGNED');
+        expect(BigInt(a.totals.basePoisha) + BigInt(b.totals.basePoisha) + BigInt(u.totals.basePoisha)).toBe(
+          BigInt(all.totals.basePoisha),
+        );
+        expect(BigInt(a.totals.vatPoisha) + BigInt(b.totals.vatPoisha) + BigInt(u.totals.vatPoisha)).toBe(
+          BigInt(all.totals.vatPoisha),
+        );
+        expect(all.totals.basePoisha).toBe('350000');
+        expect(all.totals.vatPoisha).toBe('52500');
+      }
+
+      const wAll = await getScoped('withholding-register', '');
+      const wA = await getScoped('withholding-register', `&branchId=${branchAId}`);
+      const wB = await getScoped('withholding-register', `&branchId=${branchBId}`);
+      const wU = await getScoped('withholding-register', '&branchId=UNASSIGNED');
+      expect(sumWht(wA, 'VDS')).toBe(15000n);
+      expect(sumWht(wB, 'VDS')).toBe(30000n);
+      expect(sumWht(wU, 'VDS')).toBe(7500n);
+      expect(sumWht(wA, 'VDS') + sumWht(wB, 'VDS') + sumWht(wU, 'VDS')).toBe(sumWht(wAll, 'VDS'));
+      expect(sumWht(wA, 'TDS') + sumWht(wB, 'TDS') + sumWht(wU, 'TDS')).toBe(sumWht(wAll, 'TDS'));
+      expect(sumWht(wA, 'VDS', 'DEPOSITED')).toBe(15000n);
+      expect(sumWht(wB, 'VDS', 'DEPOSITED')).toBe(30000n);
+      expect(sumWht(wU, 'VDS', 'DEPOSITED')).toBe(0n);
+      expect(sumDep(wA)).toBe(15000n);
+      expect(sumDep(wB)).toBe(30000n);
+      expect(sumDep(wU)).toBe(0n);
+      expect(wU.deposits).toHaveLength(0);
+      expect(sumDep(wAll)).toBe(45000n);
+    });
+
+    it('blocks branch-scoped corporate-tax and ita-section30-audit and enforces dated cash payment cutoffs (FIN-06)', async () => {
+      const co = await setupIsolatedTaxCompany('FIN06');
+      const brRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${co.coId}/branches`, {
+        code: 'HQ06',
+        nameEn: 'Main Branch',
+        isPrincipal: true,
+      });
+      expect(brRes.statusCode, brRes.body).toBe(201);
+      const branchId = brRes.json().branch.id as string;
+
+      const billId = await postPurchaseBillViaApi(co.coId, {
+        branchId,
+        partyId: co.supplierId,
+        expenseAccountId: co.accounts.expense!,
+        docDate: '2026-07-15',
+        unitPrice: '60000.00',
+        taxCategory: 'EXEMPT',
+        paymentMethod: 'CASH',
+        vdsApplicable: false,
+        tdsNature: 'NONE',
+        tag: `CB-${co.suffix}`,
+      });
+
+      for (const path of [
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2026-07-01&to=2026-07-31&branchId=${branchId}`,
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2026-07-01&to=2026-07-31&branchId=UNASSIGNED`,
+        `/api/v1/companies/${co.coId}/reports/ita-section30-audit?from=2026-07-01&to=2026-07-31&branchId=${branchId}`,
+        `/api/v1/companies/${co.coId}/reports/ita-section30-audit?from=2026-07-01&to=2026-07-31&branchId=UNASSIGNED`,
+      ]) {
+        const blocked = await authed(app, fixture.ownerCookies, 'GET', path);
+        expect(blocked.statusCode, blocked.body).toBe(400);
+        expect(blocked.json().code).toBe('REPORT_BRANCH_SCOPE_UNSUPPORTED');
+      }
+
+      const julyCorpBefore = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2026-07-01&to=2026-07-31`,
+      );
+      expect(julyCorpBefore.statusCode, julyCorpBefore.body).toBe(200);
+      expect(julyCorpBefore.json().schedule.branchScope).toBe('ALL');
+      expect(julyCorpBefore.json().schedule.scopeLabelEn).toContain('Company-wide consolidated (all branches)');
+      expect(julyCorpBefore.json().schedule.section55AddBacks.cashPaymentsOver50kPoisha).toBe('6000000');
+
+      // Allocate an August bank settlement against the July cash-method bill
+      const augPay = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/purchases/payments`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: {
+          paymentDate: '2026-08-05',
+          partyId: co.supplierId,
+          branchId,
+          bankAccountId: co.bankAccountId,
+          amount: '60000.00',
+          reference: `AUG-PAY-${co.suffix}`,
+          narrationEn: 'August settlement after July cutoff',
+          allocations: [{ documentId: billId, amount: '60000.00' }],
+        },
+      });
+      expect(augPay.statusCode, augPay.body).toBe(201);
+
+      const julyCorpAfter = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2026-07-01&to=2026-07-31`,
+      );
+      expect(julyCorpAfter.statusCode, julyCorpAfter.body).toBe(200);
+      expect(julyCorpAfter.json().schedule.section55AddBacks.cashPaymentsOver50kPoisha).toBe('6000000');
+
+      const julyAudit = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/ita-section30-audit?from=2026-07-01&to=2026-07-31`,
+      );
+      expect(julyAudit.statusCode, julyAudit.body).toBe(200);
+      expect(julyAudit.json().audit.branchScope).toBe('ALL');
+      expect(julyAudit.json().audit.scopeLabelEn).toContain('Company-wide consolidated (all branches)');
+      expect(julyAudit.json().audit.cashOver50kPoisha).toBe('6000000');
+    });
+
+    it('preserves July-reversed June withholding liabilities in register/CSV/Tab-7 and reconciles GL control variances (FIN-07)', async () => {
+      const co = await setupIsolatedTaxCompany('FIN07');
+
+      const seedReversedTds = async (opts: {
+        amountPoisha: bigint;
+        origDate: string;
+        origPeriodId: string;
+        revDate: string;
+        revPeriodId: string;
+        tag: string;
+      }) => {
+        const origJId = randomUUID();
+        const revJId = randomUUID();
+        const billId = randomUUID();
+        const payId = randomUUID();
+        const allocId = randomUUID();
+        const liabId = randomUUID();
+        const basePoisha = opts.amountPoisha * 10n;
+        const netCashPoisha = basePoisha - opts.amountPoisha;
+        await database.pool.query(
+          `INSERT INTO journals (
+             id, company_id, period_id, document_date, posting_date, source_module,
+             narration_en, currency, status, created_by
+           ) VALUES ($1,$2,$3,$4,$4,'PURCHASES',$5,'BDT','DRAFT',$6)`,
+          [origJId, co.coId, opts.origPeriodId, opts.origDate, `Orig ${opts.tag}`, fixture.ownerId],
+        );
+        await database.pool.query(
+          `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+           VALUES ($1,$2,1,$3,$4,0), ($1,$2,2,$5,0,$4)`,
+          [co.coId, origJId, co.accounts.expense!, opts.amountPoisha.toString(), co.accounts.tdsPayable!],
+        );
+        await database.pool.query(
+          `UPDATE journals SET status = 'POSTED', journal_number = $4, posted_at = now(), posted_by = $3
+            WHERE company_id = $1 AND id = $2`,
+          [co.coId, origJId, fixture.ownerId, `JE-WHT-O-${opts.tag}`],
+        );
+        await database.pool.query(
+          `INSERT INTO journals (
+             id, company_id, period_id, document_date, posting_date, source_module,
+             narration_en, currency, status, reversal_of_journal_id, reversal_reason, created_by
+           ) VALUES ($1,$2,$3,$4,$4,'REVERSAL',$5,'BDT','DRAFT',$6,$5,$7)`,
+          [revJId, co.coId, opts.revPeriodId, opts.revDate, `Rev ${opts.tag}`, origJId, fixture.ownerId],
+        );
+        await database.pool.query(
+          `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+           VALUES ($1,$2,1,$3,0,$4), ($1,$2,2,$5,$4,0)`,
+          [co.coId, revJId, co.accounts.expense!, opts.amountPoisha.toString(), co.accounts.tdsPayable!],
+        );
+        await database.pool.query(
+          `UPDATE journals SET status = 'POSTED', journal_number = $4, posted_at = now(), posted_by = $3
+            WHERE company_id = $1 AND id = $2`,
+          [co.coId, revJId, fixture.ownerId, `JE-WHT-R-${opts.tag}`],
+        );
+        await database.pool.query(
+          `UPDATE journals
+              SET status = 'REVERSED', reversed_by_journal_id = $3, reversed_at = $4::timestamptz,
+                  reversed_by = $5, reversal_reason = $6
+            WHERE company_id = $1 AND id = $2`,
+          [co.coId, origJId, revJId, `${opts.revDate}T10:00:00Z`, fixture.ownerId, `Rev ${opts.tag}`],
+        );
+        await database.pool.query(
+          `INSERT INTO purchase_documents (
+             id, company_id, doc_type, status, document_no, supplier_invoice_no, supplier_invoice_date,
+             party_id, doc_date, due_date, narration_en, subtotal_poisha, cost_poisha, gross_poisha,
+             vds_poisha, tds_poisha, net_payable_poisha, tax_pack_version, tax_decision_state,
+             posted_at, posted_by, created_by
+           ) VALUES ($1,$2,'PURCHASE_BILL','POSTED',$3,$4,$5,$6,$5,$5,$7,$8,$8,$8,0,$9,$10,'bd-2026-v1','SUPPORTED',now(),$11,$11)`,
+          [
+            billId,
+            co.coId,
+            `PB-${opts.tag}`,
+            `SI-${opts.tag}`,
+            opts.origDate,
+            co.supplierId,
+            `Bill ${opts.tag}`,
+            basePoisha.toString(),
+            opts.amountPoisha.toString(),
+            netCashPoisha.toString(),
+            fixture.ownerId,
+          ],
+        );
+        await database.pool.query(
+          `INSERT INTO purchase_payments (
+             id, company_id, status, payment_number, payment_date, party_id, bank_account_id,
+             amount_poisha, vds_poisha, tds_poisha, allocated_poisha, journal_id, idempotency_key,
+             created_by, reversed_at, reversed_by, reversal_journal_id
+           ) VALUES ($1,$2,'REVERSED',$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12,$13::timestamptz,$12,$14)`,
+          [
+            payId,
+            co.coId,
+            `PAY-${opts.tag}`,
+            opts.origDate,
+            co.supplierId,
+            co.bankAccountId,
+            netCashPoisha.toString(),
+            opts.amountPoisha.toString(),
+            basePoisha.toString(),
+            origJId,
+            `pay-${opts.tag}`,
+            fixture.ownerId,
+            `${opts.revDate}T10:00:00Z`,
+            revJId,
+          ],
+        );
+        await database.pool.query(
+          `INSERT INTO purchase_payment_allocations (
+             id, company_id, payment_id, document_id, amount_poisha, base_poisha, vds_poisha, tds_poisha, created_by
+           ) VALUES ($1,$2,$3,$4,$5,$5,0,$6,$7)`,
+          [allocId, co.coId, payId, billId, basePoisha.toString(), opts.amountPoisha.toString(), fixture.ownerId],
+        );
+        await database.pool.query(
+          `INSERT INTO purchase_withholding_liabilities (
+             id, company_id, source_type, bill_id, payment_id, allocation_id, party_id, tax_type, tax_period,
+             base_poisha, rate_bps, amount_poisha, status, journal_id, created_by, reversed_at, reversed_by
+           ) VALUES ($1,$2,'PAYMENT',$3,$4,$5,$6,'TDS','2026-06',$7,1000,$8,'REVERSED',$9,$10,$11::timestamptz,$10)`,
+          [
+            liabId,
+            co.coId,
+            billId,
+            payId,
+            allocId,
+            co.supplierId,
+            basePoisha.toString(),
+            opts.amountPoisha.toString(),
+            origJId,
+            fixture.ownerId,
+            `${opts.revDate}T10:00:00Z`,
+          ],
+        );
+        return liabId;
+      };
+
+      const julyRevLiabId = await seedReversedTds({
+        amountPoisha: 50_000n,
+        origDate: '2026-06-25',
+        origPeriodId: co.junePeriod.id,
+        revDate: '2026-07-02',
+        revPeriodId: co.julyPeriod.id,
+        tag: `JUL-${co.suffix}`,
+      });
+      const juneRevLiabId = await seedReversedTds({
+        amountPoisha: 20_000n,
+        origDate: '2026-06-18',
+        origPeriodId: co.junePeriod.id,
+        revDate: '2026-06-22',
+        revPeriodId: co.junePeriod.id,
+        tag: `JUN-${co.suffix}`,
+      });
+
+      const regRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/withholding-register?from=2025-07-01&to=2026-06-30`,
+      );
+      expect(regRes.statusCode, regRes.body).toBe(200);
+      const regReport = regRes.json().report as {
+        totals: Array<{ taxType: string; status: string; amountPoisha: string; count: number }>;
+        rows: Array<{
+          liabilityId: string;
+          status: string;
+          currentStatus?: string;
+          effectiveReversalDate?: string | null;
+          amountPoisha: string;
+        }>;
+      };
+      expect(sumWht(regReport, 'TDS')).toBe(50000n);
+      expect(regReport.rows).toContainEqual(
+        expect.objectContaining({
+          liabilityId: juneRevLiabId,
+          status: 'REVERSED',
+          currentStatus: 'REVERSED',
+          effectiveReversalDate: '2026-06-22',
+          amountPoisha: '20000',
+        }),
+      );
+      expect(regReport.rows).toContainEqual(
+        expect.objectContaining({
+          liabilityId: julyRevLiabId,
+          status: 'PENDING',
+          currentStatus: 'REVERSED',
+          effectiveReversalDate: '2026-07-02',
+          amountPoisha: '50000',
+        }),
+      );
+
+      const csvRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/export/WITHHOLDING_REGISTER?from=2025-07-01&to=2026-06-30`,
+      );
+      expect(csvRes.statusCode, csvRes.body).toBe(200);
+      const csvLines = csvRes.body.split(/\r?\n/);
+      expect(
+        csvLines.some((line) => line.includes(`PB-JUL-${co.suffix}`) && line.includes(',PENDING,') && line.includes(',50000,')),
+      ).toBe(true);
+      expect(
+        csvLines.some((line) => line.includes(`PB-JUN-${co.suffix}`) && line.includes(',REVERSED,') && line.includes(',20000,')),
+      ).toBe(true);
+
+      const readTab7Rows = async () => {
+        const packRes = await app.inject({
+          method: 'GET',
+          url: `/api/v1/companies/${co.coId}/reports/audit-pack/${co.fy26Id}`,
+          headers: authHeaders(fixture.ownerCookies),
+        });
+        expect(packRes.statusCode, packRes.body).toBe(200);
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(packRes.rawPayload as unknown as Parameters<ExcelJS.Workbook['xlsx']['load']>[0]);
+        const ws7 = wb.getWorksheet('Section 177 WHT Schedule')!;
+        expect(ws7).toBeTruthy();
+        const rows: unknown[][] = [];
+        ws7.eachRow((row) => {
+          rows.push(Array.isArray(row.values) ? row.values : []);
+        });
+        return rows;
+      };
+
+      const cleanRows = await readTab7Rows();
+      const cleanTot = cleanRows.find((r) => r.includes('TOTAL SCHEDULE AMOUNTS'));
+      const cleanProof = cleanRows.find((r) => r.some((v) => typeof v === 'string' && v.includes('Control proof')));
+      expect(cleanTot).toBeTruthy();
+      expect(cleanTot).toContain(500);
+      expect(cleanTot).toContain('RECONCILED');
+      expect(JSON.stringify(cleanProof)).toContain('GL Control TDS 500.00');
+      expect(JSON.stringify(cleanProof)).toContain('Variance TDS 0.00');
+
+      // Post an unlinked manual journal crediting 2140 TDS control in June by 10,000 poisha (100.00 BDT)
+      const manualJId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO journals (
+           id, company_id, period_id, document_date, posting_date, source_module,
+           narration_en, currency, status, created_by
+         ) VALUES ($1,$2,$3,'2026-06-28','2026-06-28','MANUAL_JOURNAL','Unlinked TDS adjustment','BDT','DRAFT',$4)`,
+        [manualJId, co.coId, co.junePeriod.id, fixture.ownerId],
+      );
+      await database.pool.query(
+        `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+         VALUES ($1,$2,1,$3,10000,0), ($1,$2,2,$4,0,10000)`,
+        [co.coId, manualJId, co.accounts.expense!, co.accounts.tdsPayable!],
+      );
+      await database.pool.query(
+        `UPDATE journals SET status = 'POSTED', journal_number = $4, posted_at = now(), posted_by = $3
+          WHERE company_id = $1 AND id = $2`,
+        [co.coId, manualJId, fixture.ownerId, `JE-MAN-${co.suffix}`],
+      );
+
+      const varianceRows = await readTab7Rows();
+      const varianceTot = varianceRows.find((r) => r.includes('TOTAL SCHEDULE AMOUNTS'));
+      const varianceProof = varianceRows.find((r) =>
+        r.some((v) => typeof v === 'string' && v.includes('Control proof')),
+      );
+      expect(varianceTot).toContain('UNRECONCILED — CONTROL VARIANCE');
+      expect(varianceTot).not.toContain('RECONCILED');
+      expect(JSON.stringify(varianceProof)).toContain('GL Control TDS 600.00');
+      expect(JSON.stringify(varianceProof)).toContain('Variance TDS -100.00');
+    });
+  });
+
+  describe('Card 11 · Report integrity, snapshot consistency, claims, large poisha & issued reproducibility (REP-001/002/003, FIN-07/08)', () => {
+    function sheetText(ws: ExcelJS.Worksheet): string {
+      const lines: string[] = [];
+      ws.eachRow((row) => {
+        const vals = (row.values as unknown[]).slice(1).map((cell) => {
+          if (cell === null || cell === undefined) return '';
+          if (typeof cell === 'object' && 'text' in cell) {
+            return String((cell as { text: unknown }).text ?? '');
+          }
+          return String(cell);
+        });
+        lines.push(vals.join(' | '));
+      });
+      return lines.join('\n');
+    }
+
+    function rowText(ws: ExcelJS.Worksheet, rowNumber: number): string {
+      const vals = (ws.getRow(rowNumber).values as unknown[]).slice(1).map((cell) => (cell == null ? '' : String(cell)));
+      return vals.join(' | ');
+    }
+
+    async function setupCard11Company(
+      tag: string,
+      reportingFramework: 'IFRS_FRC_ADOPTED' | 'IFRS_FOR_SMES_BFRS' = 'IFRS_FRC_ADOPTED',
+    ) {
+      const suffix = `${tag}-${randomUUID().slice(0, 6)}`;
+      const coRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/organisations/${fixture.organisationId}/companies`,
+        {
+          legalName: `Card 11 ${suffix} Ltd`,
+          entityType: 'PRIVATE_LIMITED',
+          industry: 'TRADING_DISTRIBUTION',
+          tin: '123456789',
+          bin: '123456789-0101',
+          rjscNo: `C11-${suffix}/2026`,
+          address: 'House 11, Road 11, Banani, Dhaka 1213',
+          phone: '+8801700000011',
+          email: `c11-${suffix}@example.test`,
+          reportingFramework,
+        },
+      );
+      expect(coRes.statusCode, coRes.body).toBe(201);
+      const coId = coRes.json().company.id as string;
+
+      // Clear BIN and TIN so missing statutory registration state can be verified explicitly
+      await database.pool.query(`UPDATE companies SET bin = NULL, tin = NULL WHERE id = $1`, [coId]);
+
+      const fy26Res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2025-07-01',
+        endDate: '2026-06-30',
+      });
+      expect(fy26Res.statusCode, fy26Res.body).toBe(201);
+      const fy26Id = fy26Res.json().fiscalYear.id as string;
+      const june26Period = (fy26Res.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2026-06',
+      )!;
+
+      const fy28Res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2027-07-01',
+        endDate: '2028-06-30',
+      });
+      expect(fy28Res.statusCode, fy28Res.body).toBe(201);
+      const fy28Id = fy28Res.json().fiscalYear.id as string;
+      const june28Period = (fy28Res.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2028-06',
+      )!;
+
+      const accountDefs = [
+        { key: 'bank', code: '1010', nameEn: 'Operating Bank', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
+        { key: 'revenue', code: '4010', nameEn: 'Service Revenue', accountType: 'REVENUE', subCategory: 'OPERATING_REVENUE', controlSubledger: 'NONE' },
+        { key: 'expense', code: '5200', nameEn: 'Operating Expense', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
+      ] as const;
+
+      const accounts: Record<string, string> = {};
+      for (const acc of accountDefs) {
+        const res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+          code: acc.code,
+          nameEn: acc.nameEn,
+          accountType: acc.accountType,
+          subCategory: acc.subCategory,
+          ifrsCategory: 'OPERATING',
+          controlSubledger: acc.controlSubledger,
+          taxMapping: {},
+          isActive: true,
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        accounts[acc.key] = res.json().account.id as string;
+      }
+
+      return { coId, fy26Id, fy28Id, june26Period, june28Period, accounts };
+    }
+
+    async function postV2Journal(
+      coId: string,
+      input: {
+        date: string;
+        narration: string;
+        lines: Array<{ accountId: string; debit: string; credit: string }>;
+      },
+    ) {
+      const sessionRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [fixture.ownerId],
+      );
+      const sessionId = sessionRes.rows[0]?.id ?? randomUUID();
+      return withTransaction(database.pool, (client) =>
+        postSystemJournalWithinTransaction(client, {
+          organisationId: fixture.organisationId,
+          actorUserId: fixture.ownerId,
+          sessionId,
+          ip: '127.0.0.1',
+          userAgent: 'card11-integration-test',
+          requestId: randomUUID(),
+          companyId: coId,
+          date: input.date,
+          narration: input.narration,
+          sourceModule: 'MANUAL_JOURNAL',
+          lines: input.lines,
+        }),
+      );
+    }
+
+    it('REP-001: holds a single REPEATABLE READ READ ONLY snapshot across all 9 audit-pack tabs under concurrent mid-export posting', async () => {
+      const { coId, fy26Id, accounts } = await setupCard11Company('rep001');
+
+      await postV2Journal(coId, {
+        date: '2026-06-10',
+        narration: 'Initial baseline revenue',
+        lines: [
+          { accountId: accounts.bank!, debit: '5000.00', credit: '0.00' },
+          { accountId: accounts.revenue!, debit: '0.00', credit: '5000.00' },
+        ],
+      });
+
+      const pack = await generateNineTabAuditPack(coId, fy26Id, database.pool, {
+        validateExportable: true,
+        issuerLabel: 'Test Owner',
+        versionNumber: 1,
+        onAfterInitialReads: async () => {
+          // Concurrent write commits on a separate pool connection mid-export
+          await postV2Journal(coId, {
+            date: '2026-06-15',
+            narration: 'Concurrent BDT 1,000 mid-export posting',
+            lines: [
+              { accountId: accounts.bank!, debit: '1000.00', credit: '0.00' },
+              { accountId: accounts.revenue!, debit: '0.00', credit: '1000.00' },
+            ],
+          });
+        },
+      });
+
+      const wbBefore = new ExcelJS.Workbook();
+      await wbBefore.xlsx.load(pack.buffer as unknown as ArrayBuffer);
+      const summaryBefore = sheetText(wbBefore.worksheets[0]!);
+      const plBefore = sheetText(wbBefore.worksheets[1]!);
+      const bsBefore = sheetText(wbBefore.worksheets[2]!);
+      const tbBefore = sheetText(wbBefore.worksheets[7]!);
+      const glAndAuditBefore = sheetText(wbBefore.worksheets[8]!);
+
+      // All tabs consistently reflect the pre-concurrent 5,000.00 snapshot
+      expect(summaryBefore).toContain('5000');
+      expect(plBefore).toContain('5000');
+      expect(bsBefore).toContain('5000');
+      expect(tbBefore).toContain('5000');
+      expect(glAndAuditBefore).toContain('Initial baseline revenue');
+      expect(glAndAuditBefore).not.toContain('Concurrent BDT 1,000 mid-export posting');
+
+      // A subsequent export consistently includes 6,000.00 across every tab
+      const packAfter = await generateNineTabAuditPack(coId, fy26Id, database.pool, {
+        validateExportable: true,
+        issuerLabel: 'Test Owner',
+        versionNumber: 2,
+      });
+      const wbAfter = new ExcelJS.Workbook();
+      await wbAfter.xlsx.load(packAfter.buffer as unknown as ArrayBuffer);
+      expect(sheetText(wbAfter.worksheets[0]!)).toContain('6000');
+      expect(sheetText(wbAfter.worksheets[1]!)).toContain('6000');
+      expect(sheetText(wbAfter.worksheets[2]!)).toContain('6000');
+      expect(sheetText(wbAfter.worksheets[7]!)).toContain('6000');
+      expect(sheetText(wbAfter.worksheets[8]!)).toContain('Concurrent BDT 1,000 mid-export posting');
+    });
+
+    it('REP-002 / FIN-08: emits honest per-sheet provenance, missing BIN status, IFRS 18 cutoff, and v2 digest scope across FY26 and FY28', async () => {
+      const { coId, fy26Id, fy28Id, accounts } = await setupCard11Company('rep002', 'IFRS_FRC_ADOPTED');
+
+      await postV2Journal(coId, {
+        date: '2026-06-10',
+        narration: 'FY26 v2 baseline journal',
+        lines: [
+          { accountId: accounts.bank!, debit: '2500.00', credit: '0.00' },
+          { accountId: accounts.revenue!, debit: '0.00', credit: '2500.00' },
+        ],
+      });
+      await postV2Journal(coId, {
+        date: '2028-06-10',
+        narration: 'FY28 v2 journal',
+        lines: [
+          { accountId: accounts.bank!, debit: '3500.00', credit: '0.00' },
+          { accountId: accounts.revenue!, debit: '0.00', credit: '3500.00' },
+        ],
+      });
+
+      const resFy26 = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fy26Id}`,
+      );
+      expect(resFy26.statusCode, resFy26.body).toBe(200);
+      expect(resFy26.headers['x-report-version-id']).toBeTruthy();
+      expect(resFy26.headers['x-report-template-version']).toBe('bd-audit-pack-v2');
+      expect(resFy26.headers['x-report-snapshot-sha256']).toMatch(/^[a-f0-9]{64}$/);
+      expect(resFy26.headers['x-report-version-number']).toBe('1');
+
+      const wb26 = new ExcelJS.Workbook();
+      await wb26.xlsx.load(resFy26.rawPayload as unknown as ArrayBuffer);
+      expect(wb26.worksheets).toHaveLength(9);
+      for (const ws of wb26.worksheets) {
+        const banner = rowText(ws, 2);
+        expect(banner, `Missing PROVENANCE Row-2 banner on ${ws.name}`).toContain('PROVENANCE |');
+        const allText = sheetText(ws);
+        expect(allText, `Banned claim on ${ws.name}`).not.toContain('Verified Statutory Entity');
+        expect(allText, `Premature IFRS 18 claim on ${ws.name}`).not.toContain('IFRS 18 Mandatory Subtotal');
+      }
+
+      const summary26 = sheetText(wb26.worksheets[0]!);
+      const pl26 = sheetText(wb26.worksheets[1]!);
+      const glAndAudit26 = sheetText(wb26.worksheets[8]!);
+      expect(summary26).toContain('BIN Not Recorded (Unregistered / Missing)');
+      expect(summary26).toContain('FULL_LINE_IDENTITY_V2');
+      expect(pl26).toContain('Pre-IFRS 18');
+      expect(glAndAudit26).toContain('VERIFIED (v2 line-identity)');
+
+      // FY28 (post 2027-01-01 effective date) under IFRS_FRC_ADOPTED -> Pending Reviewer Confirmation
+      const resFy28 = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fy28Id}`,
+      );
+      expect(resFy28.statusCode).toBe(200);
+      const wb28 = new ExcelJS.Workbook();
+      await wb28.xlsx.load(resFy28.rawPayload as unknown as ArrayBuffer);
+      const pl28 = sheetText(wb28.worksheets[1]!);
+      expect(pl28).toContain('POST_2027_IFRS_18_PENDING_REVIEW');
+      expect(pl28).toContain('pending reviewer confirmation');
+      expect(pl28).not.toContain('IFRS 18 Mandatory Subtotal');
+
+      // Switch to IFRS_FOR_SMES_BFRS -> Not Full IFRS 18
+      await database.pool.query(`UPDATE companies SET reporting_framework = 'IFRS_FOR_SMES_BFRS' WHERE id = $1`, [
+        coId,
+      ]);
+      const resSme28 = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fy28Id}`,
+      );
+      expect(resSme28.statusCode).toBe(200);
+      const wbSme28 = new ExcelJS.Workbook();
+      await wbSme28.xlsx.load(resSme28.rawPayload as unknown as ArrayBuffer);
+      const plSme28 = sheetText(wbSme28.worksheets[1]!);
+      expect(plSme28).toContain('NON_FULL_IFRS_MANAGEMENT_PRESENTATION');
+      expect(plSme28).toContain('Subtotal (Management presentation)');
+      expect(plSme28).not.toContain('IFRS 18 Mandatory Subtotal');
+    });
+
+    it('REP-003: preserves exact signed ±9,007,199,254,740,993 poisha across API JSON, CSV export, and Audit Pack XLSX without .94 float collapse', async () => {
+      const { coId, fy26Id, june26Period, accounts } = await setupCard11Company('rep003');
+
+      await postV2Journal(coId, {
+        date: '2026-06-15',
+        narration: 'Large positive poisha revenue (2^53 + 1)',
+        lines: [
+          { accountId: accounts.bank!, debit: '90071992547409.93', credit: '0.00' },
+          { accountId: accounts.revenue!, debit: '0.00', credit: '90071992547409.93' },
+        ],
+      });
+      await postV2Journal(coId, {
+        date: '2026-06-15',
+        narration: 'Large expense yielding exact negative profit -(2^53 + 1) and negative bank',
+        lines: [
+          { accountId: accounts.expense!, debit: '180143985094819.86', credit: '0.00' },
+          { accountId: accounts.bank!, debit: '0.00', credit: '180143985094819.86' },
+        ],
+      });
+
+      const plApi = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/profit-and-loss?periodId=${june26Period.id}`,
+      );
+      expect(plApi.statusCode, plApi.body).toBe(200);
+      expect(plApi.json().report.totals.revenuePoisha).toBe('9007199254740993');
+      expect(plApi.json().report.totals.operatingExpensesPoisha).toBe('18014398509481986');
+      expect(plApi.json().report.totals.profitForPeriodPoisha).toBe('-9007199254740993');
+
+      const bsApi = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/balance-sheet?periodId=${june26Period.id}`,
+      );
+      expect(bsApi.statusCode, bsApi.body).toBe(200);
+      expect(bsApi.json().report.totals.totalAssetsPoisha).toBe('-9007199254740993');
+      expect(bsApi.json().report.totals.imbalancePoisha).toBe('0');
+
+      const tbApi = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/trial-balance?periodId=${june26Period.id}`,
+      );
+      expect(tbApi.statusCode, tbApi.body).toBe(200);
+      expect(JSON.stringify(tbApi.json().report)).toContain('9007199254740993');
+
+      // CSV export check: exact signed decimals, zero .94 drift, zero leading-apostrophe mangling
+      const plCsv = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/export/PROFIT_AND_LOSS?periodId=${june26Period.id}`,
+      );
+      expect(plCsv.statusCode).toBe(200);
+      expect(plCsv.body).toContain('90071992547409.93');
+      expect(plCsv.body).toContain('-90071992547409.93');
+      expect(plCsv.body).toContain('180143985094819.86');
+      expect(plCsv.body).not.toContain('90071992547409.94');
+      expect(plCsv.body).not.toContain("'-90071992547409.93");
+
+      // Audit Pack XLSX check: Tabs 1, 2, 3, 8, 9 preserve exact string digits
+      const packRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fy26Id}`,
+      );
+      expect(packRes.statusCode).toBe(200);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(packRes.rawPayload as unknown as ArrayBuffer);
+      const summaryText = sheetText(wb.worksheets[0]!);
+      const plText = sheetText(wb.worksheets[1]!);
+      const bsText = sheetText(wb.worksheets[2]!);
+      const tbText = sheetText(wb.worksheets[7]!);
+      const glAndAuditText = sheetText(wb.worksheets[8]!);
+
+      expect(summaryText).toContain('90071992547409.93');
+      expect(plText).toContain('90071992547409.93');
+      expect(plText).toContain('-90071992547409.93');
+      expect(bsText).toContain('-90071992547409.93');
+      expect(tbText).toContain('90071992547409.93');
+      expect(glAndAuditText).toContain('90071992547409.93');
+      for (const ws of wb.worksheets) {
+        expect(sheetText(ws), `Float drift in ${ws.name}`).not.toContain('90071992547409.94');
+      }
+    });
+
+    it('FIN-07 / Reproducibility: records immutable issued versions, links amendments, reproduces byte-identical CSV & pre-amendment Audit Pack, and enforces company isolation', async () => {
+      const { coId, fy26Id, june26Period, accounts } = await setupCard11Company('repro');
+
+      await postV2Journal(coId, {
+        date: '2026-06-10',
+        narration: 'Pre-amendment baseline posting',
+        lines: [
+          { accountId: accounts.bank!, debit: '4000.00', credit: '0.00' },
+          { accountId: accounts.revenue!, debit: '0.00', credit: '4000.00' },
+        ],
+      });
+
+      const packV1 = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fy26Id}`,
+      );
+      expect(packV1.statusCode, packV1.body).toBe(200);
+      const v1Id = String(packV1.headers['x-report-version-id']);
+      const v1Sha = String(packV1.headers['x-report-snapshot-sha256']);
+      const v1ArtifactSha = String(packV1.headers['x-report-artifact-sha256']);
+      expect(packV1.headers['x-report-version-number']).toBe('1');
+      expect(packV1.headers['x-report-template-version']).toBe('bd-audit-pack-v2');
+      expect(createHash('sha256').update(packV1.rawPayload).digest('hex')).toBe(v1ArtifactSha);
+
+      const csvV1 = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/export/PROFIT_AND_LOSS?periodId=${june26Period.id}`,
+      );
+      expect(csvV1.statusCode, csvV1.body).toBe(200);
+      const csvV1Id = String(csvV1.headers['x-report-version-id']);
+      const csvV1Sha = String(csvV1.headers['x-report-snapshot-sha256']);
+      const csvV1ArtifactSha = String(csvV1.headers['x-report-artifact-sha256']);
+      expect(createHash('sha256').update(csvV1.rawPayload).digest('hex')).toBe(csvV1ArtifactSha);
+
+      // Mutate ledger and company metadata AFTER v1 issuance
+      await postV2Journal(coId, {
+        date: '2026-06-12',
+        narration: 'Post-close accrual adjustment',
+        lines: [
+          { accountId: accounts.bank!, debit: '500.00', credit: '0.00' },
+          { accountId: accounts.revenue!, debit: '0.00', credit: '500.00' },
+        ],
+      });
+      await database.pool.query(`UPDATE companies SET bin = '123456789-0101', tin = '999888777' WHERE id = $1`, [
+        coId,
+      ]);
+
+      const packV2 = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/audit-pack/${fy26Id}?amendmentReason=Post-close+accrual+adjustment`,
+      );
+      expect(packV2.statusCode, packV2.body).toBe(200);
+      const v2Id = String(packV2.headers['x-report-version-id']);
+      expect(packV2.headers['x-report-version-number']).toBe('2');
+
+      const v2Meta = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/issued/${v2Id}`,
+      );
+      expect(v2Meta.statusCode, v2Meta.body).toBe(200);
+      const versionObj = v2Meta.json().version;
+      expect(versionObj.supersedesVersionId).toBe(v1Id);
+      expect(versionObj.amendmentReason).toBe('Post-close accrual adjustment');
+      expect(versionObj.templateVersion).toBe('bd-audit-pack-v2');
+      expect(versionObj.issuer?.label).toBeTruthy();
+      expect(versionObj.reviewStatus).toBeTruthy();
+      expect(versionObj.sourceJournalAnchor?.postingDate).toBe('2026-06-12');
+
+      const listRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/issued`,
+      );
+      expect(listRes.statusCode).toBe(200);
+      expect((listRes.json().versions as Array<{ versionId: string }>).map((v) => v.versionId)).toEqual(
+        expect.arrayContaining([v1Id, v2Id, csvV1Id]),
+      );
+
+      // Reproducing v1 Audit Pack returns pre-amendment 4000 totals and missing BIN status
+      const v1Repro = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/issued/${v1Id}/download`,
+      );
+      expect(v1Repro.statusCode, v1Repro.body).toBe(200);
+      expect(v1Repro.headers['x-report-snapshot-sha256']).toBe(v1Sha);
+      expect(v1Repro.headers['x-report-template-version']).toBe('bd-audit-pack-v2');
+      const wbRepro = new ExcelJS.Workbook();
+      await wbRepro.xlsx.load(v1Repro.rawPayload as unknown as ArrayBuffer);
+      const reproSummary = sheetText(wbRepro.worksheets[0]!);
+      const reproTb = sheetText(wbRepro.worksheets[7]!);
+      const reproGlAndAudit = sheetText(wbRepro.worksheets[8]!);
+      expect(reproSummary).toContain('BIN Not Recorded (Unregistered / Missing)');
+      expect(reproTb).toContain('4000');
+      expect(reproTb).not.toContain('4500');
+      expect(reproGlAndAudit).toContain('Pre-amendment baseline posting');
+      expect(reproGlAndAudit).not.toContain('Post-close accrual adjustment');
+
+      // Reproducing v1 CSV returns exact SHA-256 byte-for-byte
+      const csvV1Repro = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/issued/${csvV1Id}/download`,
+      );
+      expect(csvV1Repro.statusCode, csvV1Repro.body).toBe(200);
+      expect(createHash('sha256').update(csvV1Repro.rawPayload).digest('hex')).toBe(csvV1ArtifactSha);
+      expect(csvV1Repro.headers['x-report-snapshot-sha256']).toBe(csvV1Sha);
+      expect(csvV1Repro.headers['x-report-artifact-sha256']).toBe(csvV1ArtifactSha);
+
+      // Cross-company isolation: otherCompanyId cannot inspect or download coId issued versions
+      const crossCo = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${fixture.otherCompanyId}/reports/issued/${v1Id}`,
+      );
+      expect(crossCo.statusCode).toBe(404);
     });
   });
 });
@@ -1110,7 +2476,7 @@ async function insertPostedJournal(
   input: {
     id?: string;
     companyId: string;
-    branchId: string;
+    branchId: string | null;
     periodId: string;
     number: string;
     date: string;
@@ -1182,7 +2548,7 @@ async function insertSalesDocument(
   input: {
     id: string;
     companyId: string;
-    branchId: string;
+    branchId: string | null;
     partyId: string;
     type: 'SALES_INVOICE' | 'CREDIT_NOTE';
     status: 'POSTED' | 'REVERSED';
@@ -1298,7 +2664,7 @@ async function insertPurchaseDocument(
   input: {
     id: string;
     companyId: string;
-    branchId: string;
+    branchId: string | null;
     partyId: string;
     status: 'POSTED';
     number: string;

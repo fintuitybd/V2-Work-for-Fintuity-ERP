@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   ArrowUpRight,
   Calculator,
-  CheckCircle2,
   Clock,
   Landmark,
   Plus,
@@ -18,6 +17,7 @@ import {
   bdtToPoisha,
   formatPoisha,
   bpsToPercent,
+  normalizeDigits,
 } from '../../core/money';
 import { Dialog } from '../../components/ui/Dialog';
 import { DataTableContainer } from '../../components/ui/DataTable';
@@ -27,98 +27,64 @@ import {
   SpreadsheetGrid,
   useSpreadsheetNavigation,
 } from '../../components/ui/SpreadsheetGrid';
-import { normalizeNumericPaste } from '../../core/automation/entryAutomation';
+import { API_BASE, ApiError } from '../../auth/api';
 import { formatDate, dateToday } from './ledgerUi';
 import { apiErrorMessage, ErrorBanner, Field, Notice } from '../setup/setupUi';
-import type { FiscalPeriod, SetupAccount } from '../../setup/api';
+import { setupApi, type BankAccount, type FiscalPeriod, type SetupAccount } from '../../setup/api';
 import {
   ledgerApi,
   type CreateFixedAssetInput,
   type DepreciationMethod,
   type FixedAsset,
+  type FixedAssetStatus,
+  type FixedAssetSummary,
+  type FixedAssetTaxRatePolicy,
+  type DepreciationPreview,
   type FixedAssetCategory,
 } from '../../ledger/api';
 
-// Statutory ITA 2023 Third Schedule WDV Rates and Default Useful Life
-const CATEGORY_STATUTORY_DEFAULTS: Record<
+// Register labels and book-life defaults. Tax rates come from the server.
+const CATEGORY_DEFAULTS: Record<
   FixedAssetCategory,
-  { labelEn: string; labelBn: string; taxWdvRateBps: number; usefulLifeMonths: number; codePrefix: string }
+  { labelEn: string; labelBn: string; usefulLifeMonths: number; codePrefix: string }
 > = {
   BUILDING: {
     labelEn: 'Building & Factory Premises',
     labelBn: 'ভবন ও কারখানা প্রাঙ্গণ',
-    taxWdvRateBps: 1000, // 10.00%
     usefulLifeMonths: 240, // 20 years
     codePrefix: 'FA-BLD',
   },
   PLANT_MACHINERY: {
     labelEn: 'Plant & Heavy Machinery',
     labelBn: 'যন্ত্রপাতি ও ভারী সরঞ্জাম',
-    taxWdvRateBps: 2000, // 20.00%
     usefulLifeMonths: 120, // 10 years
     codePrefix: 'FA-PLM',
   },
   OFFICE_EQUIPMENT: {
     labelEn: 'Office Equipment',
     labelBn: 'অফিস সরঞ্জাম',
-    taxWdvRateBps: 1000, // 10.00%
     usefulLifeMonths: 60, // 5 years
     codePrefix: 'FA-OEQ',
   },
   FURNITURE: {
     labelEn: 'Furniture & Fixtures',
     labelBn: 'আসবাবপত্র ও ফিটিংস',
-    taxWdvRateBps: 1000, // 10.00%
     usefulLifeMonths: 60, // 5 years
     codePrefix: 'FA-FUR',
   },
   VEHICLES: {
     labelEn: 'Motor Vehicles & Logistics',
     labelBn: 'মোটরযান ও পরিবহন সরঞ্জাম',
-    taxWdvRateBps: 2000, // 20.00%
     usefulLifeMonths: 60, // 5 years
     codePrefix: 'FA-VEH',
   },
   COMPUTERS: {
     labelEn: 'Computer Hardware & Servers',
     labelBn: 'কম্পিউটার হার্ডওয়্যার ও সার্ভার',
-    taxWdvRateBps: 3000, // 30.00%
     usefulLifeMonths: 36, // 3 years
     codePrefix: 'FA-CMP',
   },
 };
-
-const ASSET_CATEGORY_GL_CODES: Record<FixedAssetCategory, { assetCodes: string[]; keyword: string }> = {
-  BUILDING: { assetCodes: ['1210', '1220', '1610', '1510'], keyword: 'building' },
-  PLANT_MACHINERY: { assetCodes: ['1230', '1220', '1610', '1510'], keyword: 'machinery' },
-  OFFICE_EQUIPMENT: { assetCodes: ['1240', '1230', '1610', '1510'], keyword: 'equipment' },
-  FURNITURE: { assetCodes: ['1250', '1240', '1610', '1510'], keyword: 'furniture' },
-  VEHICLES: { assetCodes: ['1260', '1250', '1610', '1510'], keyword: 'vehicle' },
-  COMPUTERS: { assetCodes: ['1270', '1240', '1610', '1510'], keyword: 'computer' },
-};
-
-function resolveCategoryGlAccounts(
-  category: FixedAssetCategory,
-  accounts: SetupAccount[],
-): { assetAccount: SetupAccount | undefined; accDepAccount: SetupAccount | undefined; depExpAccount: SetupAccount | undefined } {
-  const hint = ASSET_CATEGORY_GL_CODES[category];
-  const active = accounts.filter((a) => !a.isControl || a.accountType === 'ASSET');
-  const assetAccount =
-    hint.assetCodes.map((c) => accounts.find((a) => a.code === c)).find(Boolean) ||
-    accounts.find((a) => a.accountType === 'ASSET' && a.nameEn.toLowerCase().includes(hint.keyword)) ||
-    accounts.find((a) => a.accountType === 'ASSET' && (a.code.startsWith('12') || a.code.startsWith('15') || a.code.startsWith('16'))) ||
-    active[0];
-  const accDepAccount =
-    ['1299', '1619', '1520', '1590'].map((c) => accounts.find((a) => a.code === c)).find(Boolean) ||
-    accounts.find((a) => a.nameEn.toLowerCase().includes('accumulated') || a.nameEn.toLowerCase().includes('acc. dep')) ||
-    assetAccount;
-  const depExpAccount =
-    ['5410', '5400', '5810', '5420'].map((c) => accounts.find((a) => a.code === c)).find(Boolean) ||
-    accounts.find((a) => a.accountType === 'EXPENSE' && a.nameEn.toLowerCase().includes('depreciation')) ||
-    accounts.find((a) => a.accountType === 'EXPENSE') ||
-    accounts[0];
-  return { assetAccount, accDepAccount, depExpAccount };
-}
 
 interface BatchAssetRow {
   localId: string;
@@ -129,10 +95,12 @@ interface BatchAssetRow {
   originalCostBdt: string;
   salvageValueBdt: string;
   method: DepreciationMethod;
+  pastedCategory?: string | undefined;
+  pastedDate?: string | undefined;
 }
 
 function makeEmptyBatchAssetRow(index: number, category: FixedAssetCategory = 'PLANT_MACHINERY'): BatchAssetRow {
-  const prefix = CATEGORY_STATUTORY_DEFAULTS[category].codePrefix;
+  const prefix = CATEGORY_DEFAULTS[category].codePrefix;
   return {
     localId: `asset-row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     assetCode: `${prefix}-${String(101 + index).padStart(3, '0')}`,
@@ -145,48 +113,25 @@ function makeEmptyBatchAssetRow(index: number, category: FixedAssetCategory = 'P
   };
 }
 
-function normalizePastedAssetCategory(raw: string): FixedAssetCategory {
-  const upper = raw.trim().toUpperCase().replace(/[\s-]+/g, '_');
-  if (upper in CATEGORY_STATUTORY_DEFAULTS) return upper as FixedAssetCategory;
-  if (upper.includes('BUILD')) return 'BUILDING';
-  if (upper.includes('VEHIC') || upper.includes('CAR') || upper.includes('TRUCK')) return 'VEHICLES';
-  if (upper.includes('COMP') || upper.includes('SERVER') || upper.includes('LAPTOP')) return 'COMPUTERS';
-  if (upper.includes('FURN')) return 'FURNITURE';
-  if (upper.includes('OFFICE') || upper.includes('EQUIP')) return 'OFFICE_EQUIPMENT';
-  return 'PLANT_MACHINERY';
+function normalizePastedAssetCategory(raw: string): FixedAssetCategory | undefined {
+  const normalize = (text: string) => text.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const upper = normalize(raw);
+  return (Object.keys(CATEGORY_DEFAULTS) as FixedAssetCategory[]).find((category) => {
+    const { labelEn, labelBn } = CATEGORY_DEFAULTS[category];
+    return [category, normalize(labelEn), normalize(labelBn)].includes(upper);
+  });
 }
 
-// Compute deterministic IAS 16 monthly charge with final-month absorption
-function calculateMonthlyBookDepreciationPoisha(asset: FixedAsset): bigint {
-  const carrying = BigInt(asset.carryingAmountPoisha);
-  const salvage = BigInt(asset.salvageValuePoisha);
-  const depreciableRemaining = carrying - salvage;
-  if (depreciableRemaining <= 0n) return 0n;
-
-  const remainingMonths = asset.usefulLifeMonths - asset.monthsDepreciated;
-  if (remainingMonths <= 1) {
-    // Absorb entire remainder in final month
-    return depreciableRemaining;
-  }
-
-  if (asset.depreciationMethod === 'STRAIGHT_LINE') {
-    const cost = BigInt(asset.originalCostPoisha);
-    const totalDepreciable = cost - salvage;
-    const monthlyCharge = totalDepreciable / BigInt(asset.usefulLifeMonths);
-    return monthlyCharge > depreciableRemaining ? depreciableRemaining : monthlyCharge;
-  } else {
-    // REDUCING_BALANCE: (Carrying * Rate) / 120,000 bps
-    const monthlyCharge = (carrying * BigInt(asset.depreciationRateBps)) / 120000n;
-    return monthlyCharge > depreciableRemaining ? depreciableRemaining : monthlyCharge;
-  }
+function isBatchAcquisitionDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-// Compute deterministic ITA 2023 3rd Schedule Tax WDV monthly depreciation
-function calculateMonthlyTaxDepreciationPoisha(asset: FixedAsset): bigint {
-  const taxWdv = BigInt(asset.taxWdvPoisha);
-  if (taxWdv <= 0n) return 0n;
-  const taxDepr = (taxWdv * BigInt(asset.taxWdvRateBps)) / 120000n;
-  return taxDepr > taxWdv ? taxWdv : taxDepr;
+function normalizeBatchAmount(value: string): string {
+  const text = normalizeDigits(value).trim().replace(/^(?:BDT\s*|৳\s*)/i, '');
+  const grouped = /^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$|^\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d{1,2})?$/;
+  return grouped.test(text) ? text.replace(/,/g, '') : text;
 }
 
 export function FixedAssetsPanel({
@@ -212,6 +157,8 @@ export function FixedAssetsPanel({
     formatPoisha(poisha, { locale, numeral: numeralScript, grouping });
 
   const [assets, setAssets] = useState<FixedAsset[]>([]);
+  const [summary, setSummary] = useState<FixedAssetSummary | null>(null);
+  const [taxRatePolicy, setTaxRatePolicy] = useState<FixedAssetTaxRatePolicy | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -220,7 +167,9 @@ export function FixedAssetsPanel({
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISPOSED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | FixedAssetStatus>('ALL');
+  const [rollforwardPeriodId, setRollforwardPeriodId] = useState('');
+  const rollforwardPeriod = periods.find((period) => period.id === rollforwardPeriodId);
 
   // Modals
   const [showRegisterModal, setShowRegisterModal] = useState(false);
@@ -234,11 +183,16 @@ export function FixedAssetsPanel({
   const [regNameBn, setRegNameBn] = useState('');
   const [regAcqDate, setRegAcqDate] = useState(dateToday());
   const [regCostBdt, setRegCostBdt] = useState('1000000.00');
+  const [voucherId, setVoucherId] = useState('');
+  const [openingAsset, setOpeningAsset] = useState(false);
+  const [openingAccumulated, setOpeningAccumulated] = useState('');
+  const [openingTaxWdv, setOpeningTaxWdv] = useState('');
+  const [openingMonths, setOpeningMonths] = useState('');
   const [regSalvageBdt, setRegSalvageBdt] = useState('0.00');
   const [regLifeMonths, setRegLifeMonths] = useState(120);
   const [regMethod, setRegMethod] = useState<DepreciationMethod>('STRAIGHT_LINE');
   const [regDeprRateBps, setRegDeprRateBps] = useState(1000); // 10.00%
-  const [regTaxWdvRateBps, setRegTaxWdvRateBps] = useState(2000); // 20.00%
+  const [taxRateOverride, setTaxRateOverride] = useState('');
   const [regAssetAccountId, setRegAssetAccountId] = useState('');
   const [regAccDepAccountId, setRegAccDepAccountId] = useState('');
   const [regDepExpAccountId, setRegDepExpAccountId] = useState('');
@@ -247,10 +201,14 @@ export function FixedAssetsPanel({
   const openPeriods = useMemo(() => periods.filter((p) => p.status === 'OPEN'), [periods]);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>(openPeriods[0]?.id ?? '');
   const [runDate, setRunDate] = useState<string>(dateToday());
+  const [deprPreview, setDeprPreview] = useState<DepreciationPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   // Modal 3 Form: Asset Disposal
   const [dispDate, setDispDate] = useState(dateToday());
   const [dispProceedsBdt, setDispProceedsBdt] = useState('0.00');
+  const [disposalBankAccounts, setDisposalBankAccounts] = useState<BankAccount[] | null>(null);
+  const [disposalBankError, setDisposalBankError] = useState<string | null>(null);
   const [dispBankAccountId, setDispBankAccountId] = useState('');
   const [dispGainAccountId, setDispGainAccountId] = useState('');
   const [dispLossAccountId, setDispLossAccountId] = useState('');
@@ -263,42 +221,28 @@ export function FixedAssetsPanel({
     makeEmptyBatchAssetRow(1, 'COMPUTERS'),
   ]);
   const [batchSaving, setBatchSaving] = useState(false);
+  const [batchIssues, setBatchIssues] = useState<string[]>([]);
 
-  // Auto-find default accounts
   useEffect(() => {
-    if (accounts.length > 0) {
-      if (!regAssetAccountId) {
-        const found = accounts.find((a) => a.code === '1610' || a.code === '1510') || accounts[0];
-        if (found) setRegAssetAccountId(found.id);
-      }
-      if (!regAccDepAccountId) {
-        const found = accounts.find((a) => a.code === '1619' || a.code === '1520') || accounts[1] || accounts[0];
-        if (found) setRegAccDepAccountId(found.id);
-      }
-      if (!regDepExpAccountId) {
-        const found = accounts.find((a) => a.code === '5400' || a.code === '5810') || accounts[2] || accounts[0];
-        if (found) setRegDepExpAccountId(found.id);
-      }
-      if (!dispBankAccountId) {
-        const found = accounts.find((a) => a.code === '1120' || a.code === '1110' || a.accountType === 'ASSET') || accounts[0];
-        if (found) setDispBankAccountId(found.id);
-      }
-      if (!dispGainAccountId) {
-        const found = accounts.find((a) => a.code === '4250' || a.code === '4100' || a.accountType === 'REVENUE') || accounts[0];
-        if (found) setDispGainAccountId(found.id);
-      }
-      if (!dispLossAccountId) {
-        const found = accounts.find((a) => a.code === '5820' || a.code === '5450' || a.accountType === 'EXPENSE') || accounts[0];
-        if (found) setDispLossAccountId(found.id);
-      }
-    }
-  }, [accounts, regAssetAccountId, regAccDepAccountId, regDepExpAccountId, dispBankAccountId, dispGainAccountId, dispLossAccountId]);
+    if (!disposingAsset || disposingAsset.companyId !== companyId) return;
+    let current = true;
+    void setupApi.bankAccounts(companyId).then(
+      ({ bankAccounts }) => {
+        if (current) setDisposalBankAccounts(bankAccounts);
+      },
+      (err: unknown) => {
+        if (current) setDisposalBankError(apiErrorMessage(err));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [companyId, disposingAsset]);
 
   // Handle category change in New Asset modal
   const handleCategoryChange = (cat: FixedAssetCategory) => {
     setRegCategory(cat);
-    const defaults = CATEGORY_STATUTORY_DEFAULTS[cat];
-    setRegTaxWdvRateBps(defaults.taxWdvRateBps);
+    const defaults = CATEGORY_DEFAULTS[cat];
     setRegLifeMonths(defaults.usefulLifeMonths);
     if (!regCode || regCode.startsWith('FA-')) {
       const randomSeq = String(Math.floor(Math.random() * 900) + 100);
@@ -317,10 +261,14 @@ export function FixedAssetsPanel({
     setError(null);
     try {
       const response = await ledgerApi.fixedAssets(companyId);
-      setAssets(response?.assets ?? []);
+      setAssets(response.assets);
+      setSummary(response.summary);
+      setTaxRatePolicy(response.taxRatePolicy);
     } catch (err) {
       setError(apiErrorMessage(err));
       setAssets([]);
+      setSummary(null);
+      setTaxRatePolicy(null);
     } finally {
       setLoading(false);
     }
@@ -330,44 +278,63 @@ export function FixedAssetsPanel({
     void loadAssets();
   }, [loadAssets, refreshToken]);
 
-  // Compute live KPI Strip values
-  const kpis = useMemo(() => {
-    let grossCostPoisha = 0n;
-    let accumulatedDeprPoisha = 0n;
-    let carryingAmountPoisha = 0n;
-    let taxWdvPoisha = 0n;
-    let activeCount = 0;
-    let disposedCount = 0;
+  const grossCostPoisha = BigInt(summary?.grossCostPoisha ?? 0);
+  const accumulatedDeprPoisha = BigInt(summary?.accumulatedDepreciationPoisha ?? 0);
+  const kpis = {
+    grossCostPoisha,
+    accumulatedDeprPoisha,
+    carryingAmountPoisha: BigInt(summary?.carryingAmountPoisha ?? 0),
+    taxWdvPoisha: BigInt(summary?.taxWdvPoisha ?? 0),
+    tempDiffPoisha: BigInt(summary?.temporaryDifferencePoisha ?? 0),
+    deprPct: (grossCostPoisha > 0n ? Number((accumulatedDeprPoisha * 10000n) / grossCostPoisha) / 100 : 0).toFixed(1),
+    activeCount: summary?.activeAssetCount ?? 0,
+    fullyDepreciatedCount: summary?.fullyDepreciatedAssetCount ?? 0,
+  };
+  const statusLabels: Record<FixedAssetStatus, string> = {
+    ACTIVE: L('Active', 'সক্রিয়'),
+    FULLY_DEPRECIATED: L('Fully depreciated', 'পূর্ণ অবচয় হয়েছে'),
+    DISPOSED: L('Disposed', 'নিষ্পত্তি হয়েছে'),
+    WRITTEN_OFF: L('Written off', 'অবলোপন করা হয়েছে'),
+  };
+  const statusCounts: Record<FixedAssetStatus, number> = {
+    ACTIVE: summary?.activeAssetCount ?? 0,
+    FULLY_DEPRECIATED: summary?.fullyDepreciatedAssetCount ?? 0,
+    DISPOSED: summary?.disposedAssetCount ?? 0,
+    WRITTEN_OFF: summary?.writtenOffAssetCount ?? 0,
+  };
+  const rateFor = (category: FixedAssetCategory, date: string) =>
+    taxRatePolicy && date >= taxRatePolicy.effectiveFrom ? taxRatePolicy.ratesBps[category] : undefined;
+  const registrationRate = rateFor(regCategory, regAcqDate);
 
-    for (const a of assets) {
-      if (a.status === 'ACTIVE') {
-        activeCount++;
-        grossCostPoisha += BigInt(a.originalCostPoisha);
-        accumulatedDeprPoisha += BigInt(a.accumulatedDepreciationPoisha);
-        carryingAmountPoisha += BigInt(a.carryingAmountPoisha);
-        taxWdvPoisha += BigInt(a.taxWdvPoisha);
-      } else {
-        disposedCount++;
-      }
-    }
-
-    const tempDiffPoisha = carryingAmountPoisha - taxWdvPoisha;
-    const deprPct =
-      grossCostPoisha > 0n
-        ? Number((accumulatedDeprPoisha * 10000n) / grossCostPoisha) / 100
-        : 0;
-
-    return {
-      grossCostPoisha,
-      accumulatedDeprPoisha,
-      carryingAmountPoisha,
-      taxWdvPoisha,
-      tempDiffPoisha,
-      deprPct: deprPct.toFixed(1),
-      activeCount,
-      disposedCount,
-    };
-  }, [assets]);
+  const balanceSheetAccounts = accounts.filter((account) =>
+    account.isActive && account.accountType === 'ASSET' && account.subCategory === 'NON_CURRENT_ASSET' &&
+    ['NONE', 'FIXED_ASSETS'].includes(account.controlSubledger));
+  const expenseAccounts = accounts.filter((account) =>
+    account.isActive && account.accountType === 'EXPENSE' && account.controlSubledger === 'NONE');
+  const hasAssetMappings =
+    balanceSheetAccounts.some((account) => account.id === regAssetAccountId) &&
+    balanceSheetAccounts.some((account) => account.id === regAccDepAccountId) &&
+    regAssetAccountId !== regAccDepAccountId &&
+    expenseAccounts.some((account) => account.id === regDepExpAccountId);
+  const assetAccountFields = [
+    { label: L('Asset cost account', 'সম্পদের ক্রয়মূল্যের হিসাব'), options: balanceSheetAccounts,
+      value: regAssetAccountId, setValue: setRegAssetAccountId },
+    { label: L('Accumulated depreciation account', 'সঞ্চিত অবচয়ের হিসাব'),
+      options: balanceSheetAccounts.filter((account) => account.id !== regAssetAccountId),
+      value: regAccDepAccountId, setValue: setRegAccDepAccountId },
+    { label: L('Depreciation expense account', 'অবচয় ব্যয়ের হিসাব'), options: expenseAccounts,
+      value: regDepExpAccountId, setValue: setRegDepExpAccountId },
+  ].map(({ label, options, value, setValue }) => (
+    <Field key={label} label={label} required>
+      <select value={value} onChange={(event) => setValue(event.target.value)}
+        className="ql-select w-full text-[12px]" required disabled={batchSaving || busy}>
+        <option value="">{L('Select an account', 'একটি হিসাব নির্বাচন করুন')}</option>
+        {options.map((account) => (
+          <option key={account.id} value={account.id}>{account.code} - {account.nameEn}</option>
+        ))}
+      </select>
+    </Field>
+  ));
 
   // Filtered asset list
   const filteredAssets = useMemo(() => {
@@ -413,22 +380,26 @@ export function FixedAssetsPanel({
         assetCategory: regCategory,
         acquisitionDate: regAcqDate,
         originalCostBdt: regCostBdt,
+        ...(voucherId.trim() ? { voucherJournalId: voucherId.trim() } : {}),
+        ...(openingAsset ? { opening: { accumulatedBdt: normalizeBatchAmount(openingAccumulated),
+          taxWdvBdt: normalizeBatchAmount(openingTaxWdv), monthsDepreciated: Number(openingMonths) } } : {}),
         salvageValueBdt: regSalvageBdt,
         usefulLifeMonths: regLifeMonths,
         depreciationMethod: regMethod,
         depreciationRateBps: regDeprRateBps,
-        taxWdvRateBps: regTaxWdvRateBps,
+        ...(taxRateOverride.trim() ? { taxWdvRateBps: Number(taxRateOverride) } : {}),
         assetAccountId: regAssetAccountId,
         accumulatedDepreciationAccountId: regAccDepAccountId,
         depreciationExpenseAccountId: regDepExpAccountId,
       };
 
-      const res = await ledgerApi.createFixedAsset(companyId, input);
-      if (res && res.asset) {
-        setAssets((prev) => [res.asset, ...prev]);
-      } else {
-        await loadAssets();
-      }
+      await ledgerApi.createFixedAsset(companyId, input);
+      setVoucherId('');
+      setOpeningAsset(false);
+      setOpeningAccumulated('');
+      setOpeningTaxWdv('');
+      setOpeningMonths('');
+      await loadAssets();
 
       setShowRegisterModal(false);
       setFeedback(L(`Registered fixed asset ${input.assetCode} successfully.`, `স্থায়ী সম্পদ ${input.assetCode} সফলভাবে নিবন্ধিত হয়েছে।`));
@@ -446,8 +417,8 @@ export function FixedAssetsPanel({
         if (rowIdx !== idx) return row;
         const next = { ...row, ...patch };
         if (patch.assetCategory && patch.assetCategory !== row.assetCategory) {
-          const oldPrefix = CATEGORY_STATUTORY_DEFAULTS[row.assetCategory].codePrefix;
-          const newPrefix = CATEGORY_STATUTORY_DEFAULTS[patch.assetCategory].codePrefix;
+          const oldPrefix = CATEGORY_DEFAULTS[row.assetCategory].codePrefix;
+          const newPrefix = CATEGORY_DEFAULTS[patch.assetCategory].codePrefix;
           if (!row.assetCode.trim() || row.assetCode.startsWith(oldPrefix)) {
             next.assetCode = `${newPrefix}-${String(101 + idx).padStart(3, '0')}`;
           }
@@ -463,14 +434,15 @@ export function FixedAssetsPanel({
 
   const batchNav = useSpreadsheetNavigation({
     rowCount: batchRows.length,
-    onAddRow: addBatchRow,
+    onAddRow: () => { if (!batchSaving) addBatchRow(); },
     onFillDownCell: (fromRow, col) => {
+      if (batchSaving) return;
       const src = batchRows[fromRow];
       if (!src) return;
       if (col === 'category') {
-        updateBatchRow(fromRow + 1, { assetCategory: src.assetCategory });
+        updateBatchRow(fromRow + 1, { assetCategory: src.assetCategory, pastedCategory: src.pastedCategory });
       } else if (col === 'acqDate') {
-        updateBatchRow(fromRow + 1, { acquisitionDate: src.acquisitionDate });
+        updateBatchRow(fromRow + 1, { acquisitionDate: src.acquisitionDate, pastedDate: src.pastedDate });
       } else if (col === 'cost') {
         updateBatchRow(fromRow + 1, { originalCostBdt: src.originalCostBdt });
       } else if (col === 'salvage') {
@@ -480,6 +452,7 @@ export function FixedAssetsPanel({
       }
     },
     onPasteRows: (matrix, startRow) => {
+      if (batchSaving) return;
       setBatchRows((prev) => {
         const next = [...prev];
         while (next.length < startRow + matrix.length) {
@@ -488,15 +461,18 @@ export function FixedAssetsPanel({
         matrix.forEach((cols, offset) => {
           const r = next[startRow + offset]!;
           const [code, name, catRaw, acqDate, costRaw, salvageRaw] = cols;
-          const nextCat = catRaw ? normalizePastedAssetCategory(catRaw) : r.assetCategory;
+          const nextCat = catRaw === undefined ? r.assetCategory : normalizePastedAssetCategory(catRaw);
+          const date = acqDate === undefined ? r.acquisitionDate : normalizeDigits(acqDate.trim());
           next[startRow + offset] = {
             ...r,
-            assetCode: code?.trim() || r.assetCode,
-            nameEn: name?.trim() || r.nameEn,
-            assetCategory: nextCat,
-            acquisitionDate: acqDate && /^\d{4}-\d{2}-\d{2}$/.test(acqDate.trim()) ? acqDate.trim() : r.acquisitionDate,
-            originalCostBdt: costRaw ? normalizeNumericPaste(costRaw) : r.originalCostBdt,
-            salvageValueBdt: salvageRaw ? normalizeNumericPaste(salvageRaw) : r.salvageValueBdt,
+            assetCode: code?.trim() ?? r.assetCode,
+            nameEn: name?.trim() ?? r.nameEn,
+            assetCategory: nextCat ?? r.assetCategory,
+            pastedCategory: catRaw === undefined ? r.pastedCategory : nextCat ? undefined : catRaw.trim(),
+            acquisitionDate: isBatchAcquisitionDate(date) ? date : '',
+            pastedDate: acqDate === undefined ? r.pastedDate : isBatchAcquisitionDate(date) ? undefined : date,
+            originalCostBdt: costRaw === undefined ? r.originalCostBdt : normalizeBatchAmount(costRaw),
+            salvageValueBdt: salvageRaw === undefined ? r.salvageValueBdt : normalizeBatchAmount(salvageRaw),
           };
         });
         return next;
@@ -505,146 +481,157 @@ export function FixedAssetsPanel({
   });
 
   const handleSaveBatchAssets = async () => {
-    const partialRow = batchRows.find((r) => Boolean(r.nameEn.trim()) !== Boolean(r.originalCostBdt.trim()));
-    if (partialRow) {
-      setError(L(
-        `Enter both Asset Name and Original Cost for ${partialRow.assetCode || 'row'}.`,
-        `${partialRow.assetCode || 'সারি'}-এর নাম এবং ক্রয়মূল্য উভয়ই লিখুন।`,
-      ));
+    if (batchSaving || !hasAssetMappings) return;
+    setError(null);
+    setFeedback(null);
+    setBatchIssues([]);
+    const amountPattern = /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/;
+    const codes = new Set<string>();
+    const jobs: { row: BatchAssetRow; input: CreateFixedAssetInput }[] = [];
+    const issues: string[] = [];
+    batchRows.forEach((row, index) => {
+      const assetCode = row.assetCode.trim();
+      const nameEn = row.nameEn.trim();
+      const cost = normalizeBatchAmount(row.originalCostBdt);
+      const salvage = normalizeBatchAmount(row.salvageValueBdt) || '0';
+      if (!nameEn && !cost && row.pastedCategory === undefined && row.pastedDate === undefined) return;
+      const prefix = L('Row', 'সারি') + ' ' + (index + 1);
+      const errors: string[] = [];
+      if (!assetCode || assetCode.length > 60 || codes.has(assetCode)) {
+        errors.push(L('Enter a unique asset code (1–60 characters).', 'পৃথক সম্পদ কোড লিখুন (১–৬০ অক্ষর)।'));
+      }
+      codes.add(assetCode);
+      if (!nameEn || nameEn.length > 200) {
+        errors.push(L('Enter an asset name (1–200 characters).', 'সম্পদের নাম লিখুন (১–২০০ অক্ষর)।'));
+      }
+      if (row.pastedCategory !== undefined) {
+        errors.push(L('Select a valid category.', 'সঠিক শ্রেণি নির্বাচন করুন।'));
+      }
+      if (!isBatchAcquisitionDate(row.acquisitionDate) || rateFor(row.assetCategory, row.acquisitionDate) === undefined) {
+        errors.push(L('Enter a valid acquisition date covered by the rate policy.', 'হার নীতির আওতায় পড়ে এমন সঠিক ক্রয়ের তারিখ লিখুন।'));
+      }
+      if (!amountPattern.test(cost) || !amountPattern.test(salvage) || bdtToPoisha(salvage) >= bdtToPoisha(cost)) {
+        errors.push(L('Enter a positive cost and a lower, non-negative salvage value.', 'ধনাত্মক ক্রয়মূল্য ও তার চেয়ে কম, অঋণাত্মক অবশেষ মূল্য লিখুন।'));
+      }
+      if (errors.length > 0) {
+        issues.push(prefix + ' · ' + errors.join(' '));
+        return;
+      }
+      const { usefulLifeMonths } = CATEGORY_DEFAULTS[row.assetCategory];
+      jobs.push({ row, input: {
+        importRow: true,
+        assetCode,
+        nameEn,
+        assetCategory: row.assetCategory,
+        acquisitionDate: row.acquisitionDate,
+        originalCostBdt: cost,
+        salvageValueBdt: salvage,
+        usefulLifeMonths,
+        depreciationMethod: row.method,
+        depreciationRateBps: Math.round(120000 / usefulLifeMonths),
+        assetAccountId: regAssetAccountId,
+        accumulatedDepreciationAccountId: regAccDepAccountId,
+        depreciationExpenseAccountId: regDepExpAccountId,
+      } });
+    });
+    if (issues.length > 0) {
+      setBatchIssues(issues);
       return;
     }
-    const readyRows = batchRows.filter((r) => r.nameEn.trim() && r.originalCostBdt.trim());
-    if (readyRows.length === 0) {
+    if (jobs.length === 0) {
       setError(L('Enter at least one asset name and original cost.', 'কমপক্ষে একটি সম্পদের নাম ও ক্রয়মূল্য লিখুন।'));
       return;
     }
+
     setBatchSaving(true);
-    setError(null);
-    const succeededIds = new Set<string>();
+    const committed = new Set<string>();
     try {
-      for (const row of readyRows) {
-        const costPoisha = bdtToPoisha(row.originalCostBdt);
-        const salvagePoisha = bdtToPoisha(row.salvageValueBdt || '0');
-        if (costPoisha <= 0n) {
-          throw new Error(L(`Invalid cost for ${row.assetCode || row.nameEn}`, `${row.assetCode || row.nameEn}-এর ক্রয়মূল্য সঠিক নয়`));
+      for (const { row, input } of jobs) {
+        try {
+          await ledgerApi.createFixedAsset(companyId, input);
+          committed.add(row.localId);
+        } catch (err) {
+          const rejected = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
+          const pending = jobs.length - committed.size - 1;
+          const state = rejected ? L('rejected', 'প্রত্যাখ্যাত') : L('unconfirmed', 'অনিশ্চিত');
+          setBatchIssues([
+            L(
+              'Committed ' + committed.size + ' · ' + input.assetCode + ' ' + state + ' · Pending ' + pending,
+              'সংরক্ষিত ' + committed.size + ' · ' + input.assetCode + ' ' + state + ' · অপেক্ষমাণ ' + pending,
+            ),
+            apiErrorMessage(err, locale),
+            rejected
+              ? L('Correct the rejected row and retry.', 'প্রত্যাখ্যাত সারি সংশোধন করে আবার চেষ্টা করুন।')
+              : L('Retry with the same asset code and values to recover the result.', 'ফলাফল পেতে একই সম্পদ কোড ও তথ্য দিয়ে আবার চেষ্টা করুন।'),
+          ]);
+          return;
         }
-        if (salvagePoisha > costPoisha) {
-          throw new Error(L(`Salvage exceeds cost for ${row.assetCode}`, `${row.assetCode}-এর অবশেষ মূল্য ক্রয়মূল্যের চেয়ে বেশি`));
-        }
-        const defaults = CATEGORY_STATUTORY_DEFAULTS[row.assetCategory];
-        const gl = resolveCategoryGlAccounts(row.assetCategory, accounts);
-        if (!gl.assetAccount || !gl.accDepAccount || !gl.depExpAccount) {
-          throw new Error(L('Fixed asset GL accounts are missing from Chart of Accounts.', 'চার্ট অব অ্যাকাউন্টসে স্থায়ী সম্পদের খাতা নেই।'));
-        }
-        const annualRateBps = defaults.usefulLifeMonths > 0 ? Math.round(120000 / defaults.usefulLifeMonths) : 1000;
-        const res = await ledgerApi.createFixedAsset(companyId, {
-          assetCode: row.assetCode.trim(),
-          nameEn: row.nameEn.trim(),
-          nameBn: null,
-          assetCategory: row.assetCategory,
-          acquisitionDate: row.acquisitionDate,
-          originalCostBdt: row.originalCostBdt,
-          salvageValueBdt: row.salvageValueBdt || '0.00',
-          usefulLifeMonths: defaults.usefulLifeMonths,
-          depreciationMethod: row.method,
-          depreciationRateBps: annualRateBps,
-          taxWdvRateBps: defaults.taxWdvRateBps,
-          assetAccountId: gl.assetAccount.id,
-          accumulatedDepreciationAccountId: gl.accDepAccount.id,
-          depreciationExpenseAccountId: gl.depExpAccount.id,
-        });
-        if (res?.asset) {
-          setAssets((prev) => [res.asset, ...prev]);
-        }
-        succeededIds.add(row.localId);
       }
-      setBatchRows([makeEmptyBatchAssetRow(assets.length + succeededIds.size)]);
+      setBatchRows([makeEmptyBatchAssetRow(assets.length + committed.size)]);
       setShowBatchSheet(false);
-      await loadAssets();
       const msg = L(
-        `Registered ${succeededIds.size} fixed asset(s) with ITA 2023 tax WDV schedules.`,
-        `আয়কর আইন ২০২৩ কর ডব্লিউডিভিসহ ${succeededIds.size}টি স্থায়ী সম্পদ নিবন্ধিত হয়েছে।`,
+        'Confirmed ' + committed.size + ' fixed asset registrations.',
+        committed.size + 'টি স্থায়ী সম্পদের নিবন্ধন নিশ্চিত হয়েছে।',
       );
       setFeedback(msg);
       onChanged?.(msg);
-    } catch (err) {
-      if (succeededIds.size > 0) {
-        setBatchRows((prev) => prev.filter((r) => !succeededIds.has(r.localId)));
+    } finally {
+      if (committed.size > 0) {
+        setBatchRows((prev) => prev.filter((r) => !committed.has(r.localId)));
         await loadAssets();
       }
-      setError(apiErrorMessage(err));
-    } finally {
       setBatchSaving(false);
     }
   };
 
-  // Preview for Depreciation Run Modal
-  const deprPreview = useMemo(() => {
-    let totalDeprPoisha = 0n;
-    let totalTaxDeprPoisha = 0n;
-
-    const list = assets
-      .filter((a) => a.status === 'ACTIVE')
-      .map((asset) => {
-        const bookDepr = calculateMonthlyBookDepreciationPoisha(asset);
-        const taxDepr = calculateMonthlyTaxDepreciationPoisha(asset);
-        const currentCarrying = BigInt(asset.carryingAmountPoisha);
-        const currentTaxWdv = BigInt(asset.taxWdvPoisha);
-        const newCarrying = currentCarrying - bookDepr;
-        const newTaxWdv = currentTaxWdv - taxDepr;
-        const remainingMonths = asset.usefulLifeMonths - asset.monthsDepreciated;
-        const isFinalMonthAbsorbed = remainingMonths <= 1 && bookDepr > 0n;
-
-        totalDeprPoisha += bookDepr;
-        totalTaxDeprPoisha += taxDepr;
-
-        return {
-          asset,
-          bookDepr,
-          taxDepr,
-          currentCarrying,
-          newCarrying,
-          currentTaxWdv,
-          newTaxWdv,
-          isFinalMonthAbsorbed,
-        };
-      });
-
-    return { list, totalDeprPoisha, totalTaxDeprPoisha };
-  }, [assets]);
-
-  // Action: Execute Depreciation Run
-  const handleExecuteDepreciationRun = async () => {
-    if (!selectedPeriodId && openPeriods.length > 0) {
-      setError(L('Please select an open fiscal period.', 'একটি উন্মুক্ত হিসাবকাল নির্বাচন করুন।'));
-      return;
+  const openDepreciationPeriod = openPeriods.find((period) => period.id === selectedPeriodId);
+  const validRunDate = Boolean(openDepreciationPeriod && runDate === openDepreciationPeriod.endDate);
+  const handlePreviewDepreciation = async () => {
+    if (!validRunDate) return;
+    setError(null);
+    setDeprPreview(null);
+    setPreviewLoading(true);
+    try {
+      setDeprPreview(await ledgerApi.previewDepreciation(companyId, { periodId: selectedPeriodId, runDate }));
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setPreviewLoading(false);
     }
+  };
+
+  const handleExecuteDepreciationRun = async () => {
+    if (!deprPreview || !validRunDate) return;
     setBusy(true);
     setError(null);
     try {
       const res = await ledgerApi.runDepreciation(companyId, {
-        periodId: selectedPeriodId || (openPeriods[0]?.id ?? 'period-01'),
+        periodId: selectedPeriodId,
         runDate,
+        previewToken: deprPreview.previewToken,
       });
 
       setShowDepreciationModal(false);
-      const totalPoisha = res?.totalDepreciationPoisha
-        ? BigInt(res.totalDepreciationPoisha)
-        : deprPreview.totalDeprPoisha;
-      setFeedback(
-        L(
-          `Monthly depreciation run executed: ${formatPoisha(totalPoisha)} posted to GL.`,
-          `মাসিক অবচয় সম্পন্ন হয়েছে: লেজারে ${formatPoisha(totalPoisha)} পোস্ট হয়েছে।`,
-        ),
-      );
-      onChanged?.(L('Monthly depreciation posted to General Ledger', 'সাধারণ লেজারে মাসিক অবচয় পোস্ট হয়েছে'));
+      const totalPoisha = BigInt(res.totalDepreciationPoisha);
+      const message = res.run.status === 'NO_ACTIVITY'
+        ? L('No depreciation activity recorded for this period.', 'এই মেয়াদে অবচয় কার্যক্রম নেই বলে নথিভুক্ত হয়েছে।')
+        : res.journalIds.length === 0
+          ? L('Tax depreciation recorded.', 'কর অবচয় নথিভুক্ত হয়েছে।')
+          : L(`Posted ${formatPoisha(totalPoisha)} to the GL across ${res.journalIds.length} journal(s).`,
+            `${res.journalIds.length}টি জার্নালে ${formatPoisha(totalPoisha)} লেজারে পোস্ট হয়েছে।`);
+      setFeedback(message);
+      onChanged?.(message);
       await loadAssets();
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'DEPRECIATION_PREVIEW_CHANGED') setDeprPreview(null);
       setError(apiErrorMessage(err));
     } finally {
       setBusy(false);
     }
   };
+
+  const normalizedDisposalProceeds = normalizeDigits(dispProceedsBdt).trim();
+  const validDisposalProceeds = /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(normalizedDisposalProceeds);
 
   // Preview for Asset Disposal Modal
   const disposalPreview = useMemo(() => {
@@ -653,7 +640,7 @@ export function FixedAssetsPanel({
     const accumulatedDepr = BigInt(disposingAsset.accumulatedDepreciationPoisha);
     const carryingAmount = originalCost - accumulatedDepr;
     const taxWdv = BigInt(disposingAsset.taxWdvPoisha);
-    const proceeds = bdtToPoisha(dispProceedsBdt || '0');
+    const proceeds = validDisposalProceeds ? bdtToPoisha(normalizedDisposalProceeds) : 0n;
 
     const netDifference = proceeds - carryingAmount;
     const isGain = netDifference >= 0n;
@@ -693,11 +680,35 @@ export function FixedAssetsPanel({
       totalCredits,
       isBalanced,
     };
-  }, [disposingAsset, dispProceedsBdt]);
+  }, [disposingAsset, normalizedDisposalProceeds, validDisposalProceeds]);
+
+  const settlementAccounts = disposalBankAccounts?.filter(
+    (bank) =>
+      bank.status === 'ACTIVE' &&
+      accounts.some(
+        (gl) => gl.id === bank.glAccountId && gl.isActive && gl.accountType === 'ASSET' && gl.controlSubledger === 'BANK_MFS',
+      ),
+  );
+  const selectedSettlement = settlementAccounts?.find((bank) => bank.id === dispBankAccountId);
+  const resultAccounts = accounts.filter(
+    (account) =>
+      account.isActive &&
+      account.controlSubledger === 'NONE' &&
+      account.id !== disposingAsset?.depreciationExpenseAccountId &&
+      account.accountType === (disposalPreview?.isGain ? 'REVENUE' : 'EXPENSE'),
+  );
+  const selectedResultId = disposalPreview?.isGain ? dispGainAccountId : dispLossAccountId;
+  const canConfirmDisposal = Boolean(
+    disposingAsset?.companyId === companyId &&
+      selectedSettlement &&
+      disposalPreview &&
+      validDisposalProceeds &&
+      (disposalPreview.netDifference === 0n || resultAccounts.some((account) => account.id === selectedResultId)),
+  );
 
   // Action: Execute Asset Disposal
   const handleExecuteDisposal = async () => {
-    if (!disposingAsset) return;
+    if (!disposingAsset || !disposalPreview || !selectedSettlement || !canConfirmDisposal) return;
     setBusy(true);
     setError(null);
     try {
@@ -706,20 +717,16 @@ export function FixedAssetsPanel({
         throw new Error(L('Proceeds cannot be negative.', 'বিক্রয়লব্ধ অর্থ ঋণাত্মক হতে পারে না।'));
       }
 
-      const res = await ledgerApi.disposeFixedAsset(companyId, disposingAsset.id, {
+      await ledgerApi.disposeFixedAsset(companyId, disposingAsset.id, {
         disposalDate: dispDate,
-        proceedsBdt: dispProceedsBdt,
-        bankAccountId: dispBankAccountId,
-        gainAccountId: dispGainAccountId,
-        lossAccountId: dispLossAccountId,
+        proceedsBdt: normalizedDisposalProceeds,
+        bankAccountId: selectedSettlement.id,
+        ...(disposalPreview.netDifference > 0n ? { gainAccountId: dispGainAccountId } : {}),
+        ...(disposalPreview.netDifference < 0n ? { lossAccountId: dispLossAccountId } : {}),
         notes: dispNotes,
       });
 
-      if (res?.asset) {
-        setAssets((prev) => prev.map((a) => (a.id === res.asset.id ? res.asset : a)));
-      } else {
-        await loadAssets();
-      }
+      await loadAssets();
 
       setDisposingAsset(null);
       setFeedback(
@@ -769,9 +776,13 @@ export function FixedAssetsPanel({
                   type="button"
                   onClick={() => {
                     setError(null);
+                    setDeprPreview(null);
+                    const period = openPeriods.find((item) => item.id === selectedPeriodId) ?? openPeriods[0];
+                    setSelectedPeriodId(period?.id ?? '');
+                    setRunDate(period?.endDate ?? '');
                     setShowDepreciationModal(true);
                   }}
-                  disabled={loading || busy || kpis.activeCount === 0}
+                  disabled={loading || busy || previewLoading || kpis.activeCount === 0}
                   className="ql-btn ql-btn-secondary ql-btn-sm"
                 >
                   <Calculator size={14} aria-hidden />
@@ -831,7 +842,7 @@ export function FixedAssetsPanel({
               </span>
             </div>
             <p className="mt-2 text-[12px] text-ql-ink-muted">
-              {L(`${kpis.activeCount} active assets registered`, `${kpis.activeCount}টি সক্রিয় সম্পদ নিবন্ধিত`)}
+              {L(`${kpis.activeCount} active / ${kpis.fullyDepreciatedCount} fully depreciated`, `${kpis.activeCount} সক্রিয় / ${kpis.fullyDepreciatedCount} পূর্ণ অবচয় হয়েছে`)}
             </p>
           </div>
 
@@ -905,18 +916,15 @@ export function FixedAssetsPanel({
           locale={locale}
           containerRef={batchNav.containerRef}
           title={L('Batch Fixed Asset Sheet', 'ব্যাচ স্থায়ী সম্পদ শিট')}
-          subtitle={L(
-            'ITA 2023 Third Schedule WDV rates and GL accounts (1210-1270 / 1299 / 5410) auto-fill from Category.',
-            'শ্রেণি নির্বাচন করলে আয়কর ২০২৩ তৃতীয় তফসিল হার ও খাতা স্বয়ংক্রিয়ভাবে পূর্ণ হয়।',
-          )}
-          onAddRow={addBatchRow}
+          subtitle={L('Select the GL accounts for all rows. Keep the same asset codes when retrying.', 'সব সারির জিএল হিসাব নির্বাচন করুন। আবার চেষ্টা করলে একই সম্পদ কোড রাখুন।')}
+          {...(!batchSaving ? { onAddRow: addBatchRow } : {})}
           addRowLabel={L('Add Asset Row', 'নতুন সারি')}
-          onAddMultipleRows={(count) =>
+          {...(!batchSaving ? { onAddMultipleRows: (count: number) => {
             setBatchRows((prev) => [
               ...prev,
               ...Array.from({ length: count }, (_, i) => makeEmptyBatchAssetRow(prev.length + i)),
-            ])
-          }
+            ]);
+          } } : {})}
           pasteHint={L(
             'Paste from Excel: Code | Asset Name | Category | YYYY-MM-DD | Cost | Salvage · Alt+D fills down',
             'এক্সেল পেস্ট: কোড | নাম | শ্রেণি | তারিখ | ক্রয়মূল্য | অবশেষ · Alt+D নিচে কপি',
@@ -925,7 +933,7 @@ export function FixedAssetsPanel({
             <button
               type="button"
               onClick={() => void handleSaveBatchAssets()}
-              disabled={batchSaving || busy}
+              disabled={batchSaving || busy || !hasAssetMappings}
               className="ql-btn ql-btn-primary ql-btn-sm"
             >
               <Save size={14} aria-hidden />
@@ -933,6 +941,13 @@ export function FixedAssetsPanel({
             </button>
           }
         >
+          {batchIssues.length > 0 ? (
+            <div className="space-y-2 p-3">
+              {batchIssues.map((message, index) => <ErrorBanner key={index} message={message} locale={locale} />)}
+            </div>
+          ) : null}
+          <fieldset disabled={batchSaving} className="min-w-0">
+          <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-3">{assetAccountFields}</div>
           <table className="ql-sheet min-w-[980px]">
             <thead>
               <tr>
@@ -944,14 +959,13 @@ export function FixedAssetsPanel({
                 <th className="w-28">{L('Method', 'পদ্ধতি')}</th>
                 <th className="w-32 text-right">{L('Cost (BDT)', 'ক্রয়মূল্য')}</th>
                 <th className="w-28 text-right">{L('Salvage', 'অবশেষ')}</th>
-                <th className="w-36">{L('Auto WDV & GL', 'স্বয়ংক্রিয় হার ও খাতা')}</th>
+                <th className="w-36">{L('Tax WDV rate', 'কর অবচয়ের হার')}</th>
                 <th className="w-10 text-center" />
               </tr>
             </thead>
             <tbody>
               {batchRows.map((row, idx) => {
-                const defaults = CATEGORY_STATUTORY_DEFAULTS[row.assetCategory];
-                const gl = resolveCategoryGlAccounts(row.assetCategory, accounts);
+                const rate = rateFor(row.assetCategory, row.acquisitionDate);
                 return (
                   <tr key={row.localId}>
                     <td className="ql-sheet-rownum">{idx + 1}</td>
@@ -983,14 +997,18 @@ export function FixedAssetsPanel({
                     </td>
                     <td>
                       <select
-                        value={row.assetCategory}
-                        onChange={(e) => updateBatchRow(idx, { assetCategory: e.target.value as FixedAssetCategory })}
+                        value={row.pastedCategory === undefined ? row.assetCategory : ''}
+                        aria-invalid={row.pastedCategory !== undefined}
+                        onChange={(e) => updateBatchRow(idx, { assetCategory: e.target.value as FixedAssetCategory, pastedCategory: undefined })}
                         data-sheet-row={idx}
                         data-sheet-col="category"
                         onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'category', e)}
                         className="ql-sheet-select"
                       >
-                        {Object.entries(CATEGORY_STATUTORY_DEFAULTS).map(([key, meta]) => (
+                        {row.pastedCategory !== undefined ? (
+                          <option value="" disabled>{row.pastedCategory || L('Select a category', 'শ্রেণি নির্বাচন করুন')}</option>
+                        ) : null}
+                        {Object.entries(CATEGORY_DEFAULTS).map(([key, meta]) => (
                           <option key={key} value={key}>
                             {localized(locale, meta.labelEn, meta.labelBn)}
                           </option>
@@ -1001,7 +1019,9 @@ export function FixedAssetsPanel({
                       <input
                         type="date"
                         value={row.acquisitionDate}
-                        onChange={(e) => updateBatchRow(idx, { acquisitionDate: e.target.value })}
+                        aria-invalid={row.pastedDate !== undefined}
+                        title={row.pastedDate}
+                        onChange={(e) => updateBatchRow(idx, { acquisitionDate: e.target.value, pastedDate: undefined })}
                         data-sheet-row={idx}
                         data-sheet-col="acqDate"
                         onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'acqDate', e)}
@@ -1026,7 +1046,7 @@ export function FixedAssetsPanel({
                         type="text"
                         inputMode="decimal"
                         value={row.originalCostBdt}
-                        onChange={(e) => updateBatchRow(idx, { originalCostBdt: normalizeNumericPaste(e.target.value) })}
+                        onChange={(e) => updateBatchRow(idx, { originalCostBdt: e.target.value })}
                         data-sheet-row={idx}
                         data-sheet-col="cost"
                         onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'cost', e)}
@@ -1040,7 +1060,7 @@ export function FixedAssetsPanel({
                         type="text"
                         inputMode="decimal"
                         value={row.salvageValueBdt}
-                        onChange={(e) => updateBatchRow(idx, { salvageValueBdt: normalizeNumericPaste(e.target.value) })}
+                        onChange={(e) => updateBatchRow(idx, { salvageValueBdt: e.target.value })}
                         data-sheet-row={idx}
                         data-sheet-col="salvage"
                         onKeyDown={(e) => batchNav.handleCellKeyDown(idx, 'salvage', e)}
@@ -1051,8 +1071,7 @@ export function FixedAssetsPanel({
                     </td>
                     <td className="ql-sheet-cell-pad text-[12px] text-ql-ink-muted">
                       <SheetAutoChip
-                        label={`WDV ${bpsToPercent(defaults.taxWdvRateBps)} · ${gl.assetAccount?.code ?? '12xx'}`}
-                        title={`Asset ${gl.assetAccount?.code ?? ''} · AccDep ${gl.accDepAccount?.code ?? ''} · Exp ${gl.depExpAccount?.code ?? ''}`}
+                        label={rate === undefined ? L('Rate required', 'হার প্রয়োজন') : bpsToPercent(rate)}
                       />
                     </td>
                     <td className="text-center">
@@ -1067,6 +1086,7 @@ export function FixedAssetsPanel({
               })}
             </tbody>
           </table>
+          </fieldset>
         </SpreadsheetGrid>
       ) : null}
 
@@ -1094,29 +1114,44 @@ export function FixedAssetsPanel({
                   className="ql-select min-h-9 text-[13px]"
                 >
                   <option value="ALL">{L('All Categories', 'সকল শ্রেণি')}</option>
-                  <option value="BUILDING">{L('Building', 'ভবন')}</option>
-                  <option value="PLANT_MACHINERY">{L('Plant & Machinery', 'যন্ত্রপাতি ও কারখানা')}</option>
-                  <option value="OFFICE_EQUIPMENT">{L('Office Equipment', 'অফিস সরঞ্জাম')}</option>
-                  <option value="FURNITURE">{L('Furniture & Fixtures', 'আসবাবপত্র')}</option>
-                  <option value="VEHICLES">{L('Motor Vehicles', 'যানবাহন')}</option>
-                  <option value="COMPUTERS">{L('Computers & Hardware', 'কম্পিউটার ও হার্ডওয়্যার')}</option>
+                  <option value="BUILDING">{L(CATEGORY_DEFAULTS.BUILDING.labelEn, CATEGORY_DEFAULTS.BUILDING.labelBn)}</option>
+                  <option value="PLANT_MACHINERY">{L(CATEGORY_DEFAULTS.PLANT_MACHINERY.labelEn, CATEGORY_DEFAULTS.PLANT_MACHINERY.labelBn)}</option>
+                  <option value="OFFICE_EQUIPMENT">{L(CATEGORY_DEFAULTS.OFFICE_EQUIPMENT.labelEn, CATEGORY_DEFAULTS.OFFICE_EQUIPMENT.labelBn)}</option>
+                  <option value="FURNITURE">{L(CATEGORY_DEFAULTS.FURNITURE.labelEn, CATEGORY_DEFAULTS.FURNITURE.labelBn)}</option>
+                  <option value="VEHICLES">{L(CATEGORY_DEFAULTS.VEHICLES.labelEn, CATEGORY_DEFAULTS.VEHICLES.labelBn)}</option>
+                  <option value="COMPUTERS">{L(CATEGORY_DEFAULTS.COMPUTERS.labelEn, CATEGORY_DEFAULTS.COMPUTERS.labelBn)}</option>
                 </select>
               </label>
               <label className="block">
                 <span className="sr-only">{L('Filter by status', 'অবস্থা অনুযায়ী ফিল্টার')}</span>
                 <select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'DISPOSED')}
+                  onChange={(e) => setStatusFilter(e.target.value as 'ALL' | FixedAssetStatus)}
                   className="ql-select min-h-9 text-[13px]"
                 >
                   <option value="ALL">{L('All Statuses', 'সকল অবস্থা')}</option>
-                  <option value="ACTIVE">{L('Active Only', 'শুধুমাত্র সক্রিয়')}</option>
-                  <option value="DISPOSED">{L('Disposed Only', 'শুধুমাত্র নিষ্পত্তি')}</option>
+                  {Object.entries(statusLabels).map(([status, label]) => (
+                    <option key={status} value={status}>{label} ({statusCounts[status as FixedAssetStatus]})</option>
+                  ))}
                 </select>
               </label>
             </div>
-            <div className="ql-num text-[12px] text-ql-ink-muted">
-              {L(`Showing ${filteredAssets.length} of ${assets.length} assets`, `${assets.length}টির মধ্যে ${filteredAssets.length}টি সম্পদ প্রদর্শিত`)}
+            <div className="flex flex-wrap items-center gap-2">
+              <select className="ql-select min-h-9 text-[13px]" value={rollforwardPeriodId}
+                aria-label={L('Rollforward period', 'সম্পদের জের বিবরণীর মেয়াদ')}
+                onChange={(event) => setRollforwardPeriodId(event.target.value)}>
+                <option value="">{L('Select export period', 'রপ্তানির মেয়াদ নির্বাচন করুন')}</option>
+                {periods.map((period) => <option key={period.id} value={period.id}>{period.code}</option>)}
+              </select>
+              {rollforwardPeriod ? (
+                <a className="ql-btn ql-btn-secondary ql-btn-sm"
+                  href={`${API_BASE}/companies/${companyId}/fixed-assets/rollforward?from=${rollforwardPeriod.startDate}&to=${rollforwardPeriod.endDate}&format=csv`}>
+                  {L('Download Rollforward', 'জের বিবরণী ডাউনলোড করুন')}
+                </a>
+              ) : null}
+              <span className="ql-num text-[12px] text-ql-ink-muted">
+                {L(`Showing ${filteredAssets.length} of ${assets.length} assets`, `${assets.length}টির মধ্যে ${filteredAssets.length}টি সম্পদ প্রদর্শিত`)}
+              </span>
             </div>
           </div>
         }
@@ -1157,11 +1192,11 @@ export function FixedAssetsPanel({
               </tr>
             ) : (
               filteredAssets.map((asset) => {
-                const catMeta = CATEGORY_STATUTORY_DEFAULTS[asset.assetCategory] || {
+                const catMeta = CATEGORY_DEFAULTS[asset.assetCategory] || {
                   labelEn: asset.assetCategory,
                   labelBn: asset.assetCategory,
                 };
-                const isDisposed = asset.status === 'DISPOSED';
+                const canDispose = asset.status === 'ACTIVE' || asset.status === 'FULLY_DEPRECIATED';
 
                 return (
                   <tr key={asset.id}>
@@ -1206,12 +1241,12 @@ export function FixedAssetsPanel({
                       {fmtMoney(BigInt(asset.taxWdvPoisha))}
                     </td>
                     <td className="text-center">
-                      <span className={`ql-badge ${isDisposed ? 'ql-badge-neutral' : 'ql-badge-success'}`}>
-                        {isDisposed ? L('Disposed', 'নিষ্পত্তি') : L('Active', 'সক্রিয়')}
+                      <span className={`ql-badge ${asset.status === 'ACTIVE' ? 'ql-badge-success' : 'ql-badge-neutral'}`}>
+                        {statusLabels[asset.status]}
                       </span>
                     </td>
                     <td className="text-right">
-                      {!isDisposed && canPost ? (
+                      {canDispose && canPost ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -1219,12 +1254,17 @@ export function FixedAssetsPanel({
                             setDisposingAsset(asset);
                             setDispProceedsBdt(asset.carryingAmountBdt || '0.00');
                             setDispDate(dateToday());
+                            setDisposalBankAccounts(null);
+                            setDisposalBankError(null);
+                            setDispBankAccountId('');
+                            setDispGainAccountId('');
+                            setDispLossAccountId('');
                           }}
                           className="ql-btn ql-btn-secondary ql-btn-sm"
                         >
                           {L('Dispose', 'নিষ্পত্তি')}
                         </button>
-                      ) : isDisposed && asset.disposalJournalId ? (
+                      ) : asset.status === 'DISPOSED' && asset.disposalJournalId ? (
                         <button
                           type="button"
                           onClick={() => onOpenJournal(asset.disposalJournalId!)}
@@ -1271,7 +1311,7 @@ export function FixedAssetsPanel({
             <button
               type="submit"
               form="register-fixed-asset-form"
-              disabled={busy}
+              disabled={busy || !hasAssetMappings}
               className="ql-btn ql-btn-primary ql-btn-sm"
             >
               {busy ? L('Registering…', 'নিবন্ধিত হচ্ছে…') : L('Register Fixed Asset', 'সম্পদ নিবন্ধন নিশ্চিত করুন')}
@@ -1287,8 +1327,8 @@ export function FixedAssetsPanel({
             <Field
               label={L('Asset Category (Statutory)', 'সম্পদের শ্রেণি (সংবিধিবদ্ধ)')}
               hint={L(
-                'Selecting category automatically sets the ITA 2023 3rd Schedule Tax WDV rate.',
-                'শ্রেণি নির্বাচন করলে আয়কর আইন ২০২৩ তৃতীয় তফশিলের কর অবচয় হার স্বয়ংক্রিয়ভাবে নির্ধারিত হয়।',
+                'The default depends on the category and acquisition date.',
+                'শ্রেণি ও অধিগ্রহণের তারিখ অনুযায়ী প্রস্তাবিত হার নির্ধারিত হয়।',
               )}
               required
             >
@@ -1297,12 +1337,12 @@ export function FixedAssetsPanel({
                 onChange={(e) => handleCategoryChange(e.target.value as FixedAssetCategory)}
                 className="ql-select w-full text-[13px]"
               >
-                <option value="BUILDING">{L('Building & Factory Premises (Tax WDV: 10%)', 'ভবন ও কারখানা প্রাঙ্গণ (কর ডব্লিউডিভি: ১০%)')}</option>
-                <option value="PLANT_MACHINERY">{L('Plant & Heavy Machinery (Tax WDV: 20%)', 'ভারী যন্ত্রপাতি ও সরঞ্জাম (কর ডব্লিউডিভি: ২০%)')}</option>
-                <option value="OFFICE_EQUIPMENT">{L('Office Equipment (Tax WDV: 10%)', 'অফিস সরঞ্জাম (কর ডব্লিউডিভি: ১০%)')}</option>
-                <option value="FURNITURE">{L('Furniture & Fixtures (Tax WDV: 10%)', 'আসবাবপত্র ও ফিটিংস (কর ডব্লিউডিভি: ১০%)')}</option>
-                <option value="VEHICLES">{L('Motor Vehicles & Logistics (Tax WDV: 20%)', 'মোটরযান ও পরিবহন (কর ডব্লিউডিভি: ২০%)')}</option>
-                <option value="COMPUTERS">{L('Computer Hardware & Servers (Tax WDV: 30%)', 'কম্পিউটার হার্ডওয়্যার ও সার্ভার (কর ডব্লিউডিভি: ৩০%)')}</option>
+                <option value="BUILDING">{L(CATEGORY_DEFAULTS.BUILDING.labelEn, CATEGORY_DEFAULTS.BUILDING.labelBn)}</option>
+                <option value="PLANT_MACHINERY">{L(CATEGORY_DEFAULTS.PLANT_MACHINERY.labelEn, CATEGORY_DEFAULTS.PLANT_MACHINERY.labelBn)}</option>
+                <option value="OFFICE_EQUIPMENT">{L(CATEGORY_DEFAULTS.OFFICE_EQUIPMENT.labelEn, CATEGORY_DEFAULTS.OFFICE_EQUIPMENT.labelBn)}</option>
+                <option value="FURNITURE">{L(CATEGORY_DEFAULTS.FURNITURE.labelEn, CATEGORY_DEFAULTS.FURNITURE.labelBn)}</option>
+                <option value="VEHICLES">{L(CATEGORY_DEFAULTS.VEHICLES.labelEn, CATEGORY_DEFAULTS.VEHICLES.labelBn)}</option>
+                <option value="COMPUTERS">{L(CATEGORY_DEFAULTS.COMPUTERS.labelEn, CATEGORY_DEFAULTS.COMPUTERS.labelBn)}</option>
               </select>
             </Field>
 
@@ -1418,56 +1458,44 @@ export function FixedAssetsPanel({
               </Field>
             </div>
 
-            {/* GL Accounts */}
-            <div className="space-y-3 rounded-ql-control border border-ql-border bg-ql-surface-muted p-3.5">
-              <p className="text-[12px] font-semibold text-ql-ink">
-                {L('General Ledger Account Mappings', 'সাধারণ লেজার হিসাব ম্যাপিং')}
-              </p>
+            <Field
+              label={L('Tax WDV rate override (basis points)', 'কর অবচয়ের বিকল্প হার (বেসিস পয়েন্ট)')}
+              hint={registrationRate === undefined
+                ? L('Enter the applicable rate for this acquisition date.', 'অধিগ্রহণের তারিখ অনুযায়ী প্রযোজ্য হার লিখুন।')
+                : L(`General class default: ${bpsToPercent(registrationRate)}. Enter a different rate for a special class.`,
+                    `সাধারণ শ্রেণির হার: ${bpsToPercent(registrationRate)}। বিশেষ শ্রেণির জন্য প্রযোজ্য হার লিখুন।`)}
+              required={registrationRate === undefined}
+            >
+              <input type="number" min={0} max={10000} step={1} value={taxRateOverride}
+                onChange={(event) => setTaxRateOverride(event.target.value)}
+                className="ql-input ql-num" required={registrationRate === undefined} />
+            </Field>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">{assetAccountFields}</div>
+
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={openingAsset} onChange={(event) => setOpeningAsset(event.target.checked)} />
+              {L('Bring forward an opening balance', 'উদ্বোধনী জের আনুন')}
+            </label>
+            <Field label={L('Posted voucher journal ID', 'পোস্ট করা ভাউচারের জার্নাল আইডি')} required={openingAsset}>
+              <input className="ql-input" value={voucherId} required={openingAsset}
+                onChange={(event) => setVoucherId(event.target.value)} />
+            </Field>
+            {openingAsset ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Field label={L('Asset Cost (Asset)', 'সম্পদ ব্যয় (সম্পদ)')} required>
-                  <select
-                    value={regAssetAccountId}
-                    onChange={(e) => setRegAssetAccountId(e.target.value)}
-                    className="ql-select w-full text-[12px]"
-                    required
-                  >
-                    {accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.code} - {acc.nameEn}
-                      </option>
-                    ))}
-                  </select>
+                <Field label={L('Accumulated depreciation (BDT)', 'পুঞ্জীভূত অবচয় (টাকা)')} required>
+                  <input className="ql-input" inputMode="decimal" required value={openingAccumulated}
+                    onChange={(event) => setOpeningAccumulated(event.target.value)} />
                 </Field>
-                <Field label={L('Accumulated Depr. (Contra-Asset)', 'পুঞ্জীভূত অবচয় (বিপরীত সম্পদ)')} required>
-                  <select
-                    value={regAccDepAccountId}
-                    onChange={(e) => setRegAccDepAccountId(e.target.value)}
-                    className="ql-select w-full text-[12px]"
-                    required
-                  >
-                    {accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.code} - {acc.nameEn}
-                      </option>
-                    ))}
-                  </select>
+                <Field label={L('Tax written-down value (BDT)', 'কর অবচয়ের পর মূল্য (টাকা)')} required>
+                  <input className="ql-input" inputMode="decimal" required value={openingTaxWdv}
+                    onChange={(event) => setOpeningTaxWdv(event.target.value)} />
                 </Field>
-                <Field label={L('Depr. Expense (P&L)', 'অবচয় ব্যয় (লাভ-ক্ষতি)')} required>
-                  <select
-                    value={regDepExpAccountId}
-                    onChange={(e) => setRegDepExpAccountId(e.target.value)}
-                    className="ql-select w-full text-[12px]"
-                    required
-                  >
-                    {accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.code} - {acc.nameEn}
-                      </option>
-                    ))}
-                  </select>
+                <Field label={L('Months already depreciated', 'অবচয় হয়েছে এমন মাস')} required>
+                  <input className="ql-input" type="number" min={0} max={regLifeMonths} step={1} required value={openingMonths}
+                    onChange={(event) => setOpeningMonths(event.target.value)} />
                 </Field>
               </div>
-            </div>
+            ) : null}
 
             {/* Live Preview Strip */}
             <div className="rounded-ql-control border border-ql-info/30 bg-ql-info-soft p-3 text-[12px]">
@@ -1527,13 +1555,24 @@ export function FixedAssetsPanel({
             >
               {L('Cancel', 'বাতিল')}
             </button>
+
+            <button
+              type="button"
+              onClick={() => void handlePreviewDepreciation()}
+              disabled={busy || previewLoading || !validRunDate}
+              className="ql-btn ql-btn-secondary ql-btn-sm"
+            >
+              {previewLoading ? L('Loading preview…', 'পূর্বরূপ লোড হচ্ছে…') : L('Preview depreciation', 'অবচয়ের পূর্বরূপ দেখুন')}
+            </button>
             <button
               type="button"
               onClick={handleExecuteDepreciationRun}
-              disabled={busy || deprPreview.totalDeprPoisha <= 0n}
+              disabled={busy || previewLoading || !validRunDate || !deprPreview}
               className="ql-btn ql-btn-primary ql-btn-sm"
             >
-              {busy ? L('Posting Journal…', 'পোস্ট হচ্ছে…') : L('Execute & Post Depreciation Journal', 'অবচয় জার্নাল পোস্ট করুন')}
+              {busy ? L('Recording…', 'নথিভুক্ত হচ্ছে…') : deprPreview?.list.length === 0
+                ? L('Record No Activity', 'কার্যক্রম নেই নথিভুক্ত করুন')
+                : L('Record Depreciation', 'অবচয় নথিভুক্ত করুন')}
             </button>
           </>
         }
@@ -1545,7 +1584,14 @@ export function FixedAssetsPanel({
             <Field label={L('Target Fiscal Period', 'হিসাবকাল')} required>
               <select
                 value={selectedPeriodId}
-                onChange={(e) => setSelectedPeriodId(e.target.value)}
+                disabled={previewLoading || busy}
+                onChange={(e) => {
+                  const period = openPeriods.find((item) => item.id === e.target.value);
+                  setSelectedPeriodId(e.target.value);
+                  setRunDate(period?.endDate ?? '');
+                  setDeprPreview(null);
+                  setError(null);
+                }}
                 className="ql-select w-full text-[13px]"
               >
                 {openPeriods.length === 0 ? (
@@ -1559,104 +1605,83 @@ export function FixedAssetsPanel({
                 )}
               </select>
             </Field>
-            <Field label={L('Run / Posting Date', 'পোস্টিংয়ের তারিখ')} required>
+            <Field label={L('Period-end posting date', 'মেয়াদ শেষের পোস্টিং তারিখ')} required>
               <input
                 type="date"
                 value={runDate}
-                onChange={(e) => setRunDate(e.target.value)}
+                readOnly
                 className="ql-input text-[13px]"
                 required
               />
             </Field>
           </div>
 
-          {/* Asset Depreciation Run Preview Table */}
-          <DataTableContainer
-            maxHeightClassName="max-h-56"
-            header={
-              <p className="text-[12px] font-semibold text-ql-ink">
-                {L(
-                  `Assets to Depreciate (${deprPreview.list.length} active assets)`,
-                  `অবচয়যোগ্য সম্পদ তালিকা (${deprPreview.list.length}টি সক্রিয় সম্পদ)`,
-                )}
-              </p>
-            }
-          >
-            <table className="ql-table text-[12px]">
-              <caption className="sr-only">
-                {L('Monthly depreciation run preview', 'মাসিক অবচয় পোস্টিং প্রিভিউ')}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">{L('Asset', 'সম্পদ')}</th>
-                  <th scope="col" className="text-right">{L('Current Carrying', 'বর্তমান বহিমূল্য')}</th>
-                  <th scope="col" className="text-right">{L('Monthly Charge', 'মাসিক চার্জ')}</th>
-                  <th scope="col" className="text-right">{L('New Carrying', 'নতুন বহিমূল্য')}</th>
-                  <th scope="col" className="text-right">{L('New Tax WDV', 'নতুন কর ডব্লিউডিভি')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {deprPreview.list.map((item) => (
-                  <tr key={item.asset.id}>
-                    <td>
-                      <span className="ql-num font-medium text-ql-ink">{item.asset.assetCode}</span>
-                      <span className="ml-1.5 text-ql-ink-muted">{item.asset.nameEn}</span>
-                      {item.isFinalMonthAbsorbed ? (
-                        <span className="ml-1.5 ql-badge ql-badge-warn">
-                          {L('Remainder Absorbed', 'অবশিষ্টাংশ সমন্বয়')}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="ql-num">
-                      {fmtMoney(item.currentCarrying)}
-                    </td>
-                    <td className="ql-num font-semibold text-ql-warning">
-                      {fmtMoney(item.bookDepr)}
-                    </td>
-                    <td className="ql-num text-ql-success">
-                      {fmtMoney(item.newCarrying)}
-                    </td>
-                    <td className="ql-num text-ql-info">
-                      {fmtMoney(item.newTaxWdv)}
-                    </td>
-                  </tr>
+          {deprPreview ? (
+            <>
+              <DataTableContainer maxHeightClassName="max-h-56">
+                <table className="ql-table text-[12px]">
+                  <caption className="sr-only">{L('Depreciation preview', 'অবচয়ের পূর্বরূপ')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{L('Asset', 'সম্পদ')}</th>
+                      <th scope="col" className="text-right">{L('Book charge', 'বইয়ের অবচয়')}</th>
+                      <th scope="col" className="text-right">{L('Closing carrying amount', 'সমাপনী বহনমূল্য')}</th>
+                      <th scope="col" className="text-right">{L('Tax charge', 'কর অবচয়')}</th>
+                      <th scope="col" className="text-right">{L('Closing tax WDV', 'সমাপনী কর অবশিষ্ট মূল্য')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deprPreview.list.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.assetCode} · {item.name}</td>
+                        <td className="ql-num text-right">{fmtMoney(BigInt(item.bookDepr))}</td>
+                        <td className="ql-num text-right">{fmtMoney(BigInt(item.newCarrying))}</td>
+                        <td className="ql-num text-right">{fmtMoney(BigInt(item.taxDepr))}</td>
+                        <td className="ql-num text-right">{fmtMoney(BigInt(item.newTaxWdv))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </DataTableContainer>
+              {deprPreview.journalLines.length ? (
+                <DataTableContainer maxHeightClassName="max-h-56">
+                  <table className="ql-table text-[12px]">
+                    <caption className="sr-only">{L('Journal preview', 'জার্নালের পূর্বরূপ')}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">{L('GL account', 'জিএল হিসাব')}</th>
+                        <th scope="col" className="text-right">{L('Debit', 'ডেবিট')}</th>
+                        <th scope="col" className="text-right">{L('Credit', 'ক্রেডিট')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deprPreview.journalLines.map((line, index) => (
+                        <tr key={index}>
+                          <td>{line.code} · {line.name}</td>
+                          <td className="ql-num text-right">{fmtMoney(bdtToPoisha(line.debit))}</td>
+                          <td className="ql-num text-right">{fmtMoney(bdtToPoisha(line.credit))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableContainer>
+              ) : (
+                <p role="status">{L('No book depreciation is due for this date.', 'এই তারিখে বইয়ের অবচয় প্রযোজ্য নয়।')}</p>
+              )}
+              <dl className="grid gap-2 text-[12px] sm:grid-cols-3">
+                {[
+                  [L('Book depreciation', 'বইয়ের অবচয়'), deprPreview.totalDeprPoisha],
+                  [L('Tax depreciation', 'কর অবচয়'), deprPreview.totalTaxDeprPoisha],
+                  [L('Temporary difference movement', 'সাময়িক পার্থক্যের পরিবর্তন'), deprPreview.temporaryDifferenceMovementPoisha],
+                ].map(([label, amount]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd className="ql-num">{fmtMoney(BigInt(amount ?? '0'))}</dd>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </DataTableContainer>
-
-          {/* Balanced Double Entry GL Journal Preview */}
-          <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3.5">
-            <div className="flex items-center justify-between border-b border-ql-border pb-2">
-              <span className="text-[12px] font-semibold text-ql-ink">
-                {L('Balanced General Ledger Journal Preview', 'ভারসাম্যপূর্ণ সাধারণ লেজার জার্নাল প্রিভিউ')}
-              </span>
-              <span className="ql-badge ql-badge-success">
-                <CheckCircle2 size={12} aria-hidden />
-                {L('Balanced Double-Entry', 'সম্পূর্ণ ভারসাম্যপূর্ণ')}
-              </span>
-            </div>
-            <div className="mt-2 space-y-1.5 text-[12px]">
-              <div className="flex items-center justify-between border-b border-ql-border/50 py-1">
-                <div>
-                  <span className="ql-num font-semibold text-ql-ink">DR 5810 / 5400</span>{' '}
-                  <span className="text-ql-ink-muted">{L('Depreciation Expense (P&L)', 'অবচয় ব্যয় (লাভ-ক্ষতি)')}</span>
-                </div>
-                <span className="ql-num font-semibold text-ql-ink">
-                  {fmtMoney(deprPreview.totalDeprPoisha)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1">
-                <div className="pl-4">
-                  <span className="ql-num font-semibold text-ql-ink">CR 1520 / 1619</span>{' '}
-                  <span className="text-ql-ink-muted">{L('Accumulated Depreciation (Balance Sheet)', 'পুঞ্জীভূত অবচয় (ব্যালেন্স শিট)')}</span>
-                </div>
-                <span className="ql-num font-semibold text-ql-ink">
-                  {fmtMoney(deprPreview.totalDeprPoisha)}
-                </span>
-              </div>
-            </div>
-          </div>
+              </dl>
+            </>
+          ) : null}
         </div>
       </Dialog>
 
@@ -1685,7 +1710,7 @@ export function FixedAssetsPanel({
             <button
               type="button"
               onClick={handleExecuteDisposal}
-              disabled={busy}
+              disabled={busy || !canConfirmDisposal}
               className="ql-btn ql-btn-primary ql-btn-sm"
             >
               {busy ? L('Derecognizing…', 'নিষ্পত্তি হচ্ছে…') : L('Confirm & Post Disposal Journal', 'নিষ্পত্তি নিশ্চিত করুন')}
@@ -1739,7 +1764,12 @@ export function FixedAssetsPanel({
               </Field>
               <Field
                 label={L('Gross Disposal Proceeds (BDT)', 'বিক্রয়লব্ধ অর্থ (টাকা)')}
-                hint={L('Cash or receivable amount agreed for disposal.', 'সম্পদ বিক্রয় বাবদ প্রাপ্ত বা প্রাপ্য অর্থ।')}
+                hint={L('Enter the agreed settlement proceeds.', 'সম্মত বিক্রয়মূল্য লিখুন।')}
+                error={
+                  validDisposalProceeds
+                    ? undefined
+                    : L('Enter a non-negative amount with up to two decimal places.', 'শূন্য বা তার বেশি লিখুন, দশমিকের পরে সর্বোচ্চ দুই অঙ্ক।')
+                }
                 required
               >
                 <input
@@ -1753,47 +1783,64 @@ export function FixedAssetsPanel({
               </Field>
             </div>
 
-            {/* Accounts */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field label={L('Settlement Account (Bank/Cash)', 'নিষ্পত্তি হিসাব (ব্যাংক/নগদ)')} required>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field
+                label={L('Settlement account (bank, cash or MFS)', 'নিষ্পত্তির হিসাব (ব্যাংক, নগদ বা এমএফএস)')}
+                hint={
+                  settlementAccounts?.length === 0
+                    ? L('Set up an active settlement account with a bank GL mapping.', 'সক্রিয় নিষ্পত্তির হিসাবে ব্যাংক জিএল সংযোগ দিন।')
+                    : L('Required for every disposal, including zero proceeds.', 'বিক্রয়মূল্য শূন্য হলেও প্রতিটি নিষ্পত্তির জন্য প্রয়োজন।')
+                }
+                error={disposalBankError}
+                required
+              >
                 <select
                   value={dispBankAccountId}
                   onChange={(e) => setDispBankAccountId(e.target.value)}
+                  disabled={!settlementAccounts?.length}
                   className="ql-select w-full text-[12px]"
                 >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} - {acc.nameEn}
+                  <option value="">
+                    {disposalBankAccounts || disposalBankError
+                      ? L('Select a settlement account', 'নিষ্পত্তির হিসাব নির্বাচন করুন')
+                      : L('Loading settlement accounts…', 'নিষ্পত্তির হিসাব লোড হচ্ছে…')}
+                  </option>
+                  {settlementAccounts?.map((bank) => (
+                    <option key={bank.id} value={bank.id}>
+                      {bank.name} ({bank.glAccountCode})
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field label={L('Gain Account (P&L)', 'লাভ হিসাব (লাভ-ক্ষতি)')} required>
-                <select
-                  value={dispGainAccountId}
-                  onChange={(e) => setDispGainAccountId(e.target.value)}
-                  className="ql-select w-full text-[12px]"
+              {disposalPreview.netDifference !== 0n ? (
+                <Field
+                  label={
+                    disposalPreview.isGain
+                      ? L('Disposal gain account', 'নিষ্পত্তির লাভের হিসাব')
+                      : L('Disposal loss account', 'নিষ্পত্তির ক্ষতির হিসাব')
+                  }
+                  hint={
+                    resultAccounts.length === 0
+                      ? L('Set up an active account for this gain or loss in the chart of accounts.', 'হিসাবের তালিকায় এই লাভ বা ক্ষতির জন্য একটি সক্রিয় হিসাব তৈরি করুন।')
+                      : undefined
+                  }
+                  required
                 >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} - {acc.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={L('Loss Account (P&L)', 'ক্ষতি হিসাব (লাভ-ক্ষতি)')} required>
-                <select
-                  value={dispLossAccountId}
-                  onChange={(e) => setDispLossAccountId(e.target.value)}
-                  className="ql-select w-full text-[12px]"
-                >
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} - {acc.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+                  <select
+                    value={selectedResultId}
+                    onChange={(e) => (disposalPreview.isGain ? setDispGainAccountId : setDispLossAccountId)(e.target.value)}
+                    disabled={resultAccounts.length === 0}
+                    className="ql-select w-full text-[12px]"
+                  >
+                    <option value="">{L('Select a P&L account', 'লাভ-ক্ষতির হিসাব নির্বাচন করুন')}</option>
+                    {resultAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.code} - {account.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
             </div>
 
             <Field label={L('Disposal Notes / Reason', 'নিষ্পত্তির কারণ / বিবরণ')}>
@@ -1853,7 +1900,7 @@ export function FixedAssetsPanel({
               <div className="mt-2 space-y-1">
                 {disposalPreview.proceeds > 0n ? (
                   <div className="flex items-center justify-between py-0.5">
-                    <span className="font-semibold text-ql-ink">{L('DR Bank / Receivable', 'ডেবিট ব্যাংক / প্রাপ্য')}</span>
+                    <span className="font-semibold text-ql-ink">{L('DR Settlement account', 'ডেবিট নিষ্পত্তির হিসাব')}</span>
                     <span className="ql-num font-medium text-ql-ink">{fmtMoney(disposalPreview.proceeds)}</span>
                   </div>
                 ) : null}

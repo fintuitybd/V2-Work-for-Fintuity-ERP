@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   FileCheck2,
   Filter,
   Lock,
@@ -68,6 +69,7 @@ export default function ComplianceCalendarPage() {
   const [viewMode, setViewMode] = useState<CalendarViewMode>('TIMELINE');
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [events, setEvents] = useState<ComplianceCalendarEvent[]>([]);
   const [summary, setSummary] = useState<ComplianceSummary | null>(null);
   const [holidays, setHolidays] = useState<GazettedHoliday[]>([]);
@@ -151,6 +153,34 @@ export default function ComplianceCalendarPage() {
       });
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const canExportCsv = auth.hasCompanyPermission('EXPORT_DATA');
+
+  const handleExportCsv = async () => {
+    if (!companyId || !canExportCsv) return;
+    setExporting(true);
+    try {
+      const response = await complianceApi.exportEventsCsv(companyId, {
+        ...(filterBody !== 'ALL' ? { statutoryBody: filterBody } : {}),
+        ...(filterStatus !== 'ALL' && filterStatus !== 'OVERDUE' ? { status: filterStatus } : {}),
+      });
+      const blob = new Blob([response.text], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = response.filename ?? `compliance-calendar-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      publishToast({
+        tone: 'error',
+        title: L('Failed to export compliance schedule', 'সম্মতি তফসিল রপ্তানি ব্যর্থ'),
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -527,6 +557,19 @@ export default function ComplianceCalendarPage() {
               <RefreshCw size={14} className={generating ? 'animate-spin' : ''} aria-hidden />
               <span className="hidden sm:inline">{L('Refresh Schedule', 'তফসিল রিফ্রেশ')}</span>
             </button>
+
+            {canExportCsv ? (
+              <button
+                type="button"
+                onClick={() => void handleExportCsv()}
+                disabled={exporting || loading}
+                aria-label={L('Export statutory compliance schedule CSV', 'সংবিধিবদ্ধ সম্মতি তফসিল সিএসভি রপ্তানি')}
+                className="ql-btn ql-btn-secondary min-h-10 text-[13px]"
+              >
+                <Download size={14} aria-hidden />
+                <span className="hidden sm:inline">{L('Export CSV', 'সিএসভি রপ্তানি')}</span>
+              </button>
+            ) : null}
           </div>
         }
       />
@@ -888,11 +931,18 @@ export default function ComplianceCalendarPage() {
                         </div>
                       </div>
 
-                      {/* Middle: Live GL Estimated Liability */}
+                      {/* Middle: Period-Bounded GL Estimated Liability */}
                       <div className="shrink-0 text-left lg:text-right">
-                        <p className="text-[12px] font-medium text-ql-ink-muted">
-                          {L('Estimated Liability', 'আনুমানিক প্রদেয় দায়')}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+                          <p className="text-[12px] font-medium text-ql-ink-muted">
+                            {L('Estimated Liability', 'আনুমানিক প্রদেয় দায়')}
+                          </p>
+                          {evt.status === 'FILED' ? (
+                            <span className="ql-badge ql-badge-success text-[12px]">
+                              {L('Frozen at filing', 'দাখিলে স্থিরকৃত')}
+                            </span>
+                          ) : null}
+                        </div>
                         <p className="ql-num ql-money text-sm font-bold text-ql-ink">
                           {formatPoisha(BigInt(evt.estimatedLiabilityPoisha), {
                             locale,
@@ -900,6 +950,18 @@ export default function ComplianceCalendarPage() {
                             grouping: 'LAKH_CRORE',
                           })}
                         </p>
+                        {evt.liabilityWindow ? (
+                          <p className="ql-num mt-0.5 text-[12px] text-ql-ink-muted">
+                            {evt.liabilityWindow.from} – {evt.liabilityWindow.to}
+                            {!evt.liabilityWindow.frozenAtFiling && evt.liabilityWindow.depositedPoisha !== '0'
+                              ? ` · ${L('Deposited', 'জমাকৃত')} ${formatPoisha(BigInt(evt.liabilityWindow.depositedPoisha), {
+                                  locale,
+                                  showSymbol: true,
+                                  grouping: 'LAKH_CRORE',
+                                })}`
+                              : ''}
+                          </p>
+                        ) : null}
                       </div>
 
                       {/* Right: Target Action Route & Filing ACK */}
@@ -1104,6 +1166,11 @@ export default function ComplianceCalendarPage() {
                       grouping: 'LAKH_CRORE',
                     })}
                   </strong>
+                  {filingModalEvent.liabilityWindow ? (
+                    <span className="ql-num mt-0.5 block text-[12px] text-ql-ink-muted">
+                      {L('Window:', 'সময়সীমা:')} {filingModalEvent.liabilityWindow.from} – {filingModalEvent.liabilityWindow.to}
+                    </span>
+                  ) : null}
                 </div>
               </div>
               {filingModalEvent.shiftCallout ? (

@@ -7,7 +7,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { Keyboard, Scale } from 'lucide-react';
+import { Keyboard } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { usePreferences } from '../preferences/AppPreferences';
 import { AppPreferencesProvider } from '../preferences/AppPreferences';
@@ -225,13 +225,6 @@ function ProductionShellContent() {
               )}
             </span>
             <span className="flex items-center gap-3">
-              <span className="flex items-center gap-2 text-ql-ink-subtle">
-                <Scale size={14} aria-hidden />
-                {L(
-                  'Books balanced in real time · Ready for review',
-                  'তাৎক্ষণিক সুষম খতিয়ান · পর্যালোচনার জন্য প্রস্তুত',
-                )}
-              </span>
               <button
                 type="button"
                 onClick={() => setShortcutsOpen(true)}

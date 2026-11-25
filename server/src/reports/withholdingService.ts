@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import ExcelJS from 'exceljs';
 import { AppError } from '../errors.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { withReadOnlySnapshot, withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
 import { sanitizeCellValue } from './export.ts';
 import { resolveNoteRef } from './statements.ts';
+import { REPORT_TEMPLATES } from './templates.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -417,12 +418,14 @@ export async function generateSection177Return(
          JOIN parties p ON p.company_id = l.company_id AND p.id = l.party_id
          LEFT JOIN purchase_documents d ON d.company_id = l.company_id AND d.id = l.bill_id
          LEFT JOIN purchase_payments pay ON pay.company_id = l.company_id AND pay.id = l.payment_id
+         LEFT JOIN journals lj ON lj.company_id = l.company_id AND lj.id = l.journal_id
+         LEFT JOIN journals lrj ON lrj.company_id = lj.company_id AND lrj.id = lj.reversed_by_journal_id
          LEFT JOIN treasury_challans c ON c.company_id = l.company_id AND c.id = l.challan_id
          LEFT JOIN bank_accounts b ON b.company_id = c.company_id AND b.id = c.bank_account_id
         WHERE l.company_id = $1 AND l.tax_type = 'TDS' AND l.tax_period = $2
-          AND l.status <> 'REVERSED'
+          AND (l.status <> 'REVERSED' OR COALESCE(lrj.posting_date, l.reversed_at::date) > $3::date)
         ORDER BY COALESCE(pay.payment_date, d.doc_date, l.created_at::date) ASC, l.created_at ASC`,
-      [companyId, input.taxPeriod],
+      [companyId, input.taxPeriod, periodEnd],
     );
 
     const returnId = randomUUID();
@@ -1072,14 +1075,36 @@ export function redactSection177SalaryPii(dto: WithholdingReturnDto): Withholdin
   };
 }
 
-export async function exportSection177Excel(returnData: WithholdingReturnDto): Promise<Buffer> {
+export interface Section177ExportProvenance {
+  issuerLabel?: string;
+  versionNumber?: number;
+  templateVersion?: string;
+  reviewStatus?: string;
+  source?: string;
+  snapshotAt?: string;
+}
+
+export async function exportSection177Excel(
+  returnData: WithholdingReturnDto,
+  provenance: Section177ExportProvenance = {},
+): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Fintuity Accounting Suite v2.1.0';
-  wb.created = new Date();
+  wb.created = provenance.snapshotAt ? new Date(provenance.snapshotAt) : new Date();
+  if (provenance.snapshotAt) {
+    wb.modified = new Date(provenance.snapshotAt);
+  }
+
+  const templateVersion = provenance.templateVersion ?? REPORT_TEMPLATES.section177.version;
+  const reviewStatus = provenance.reviewStatus ?? REPORT_TEMPLATES.section177.reviewStatus;
+  const sourceLabel = provenance.source ?? REPORT_TEMPLATES.section177.source;
+  const issuerLabel = provenance.issuerLabel ?? 'System / Unspecified';
+  const versionSuffix = provenance.versionNumber ? ` | Version: v${provenance.versionNumber}` : '';
+  const provenanceBanner = `Template: ${templateVersion} | Review: ${reviewStatus} | Issuer: ${issuerLabel}${versionSuffix}`;
 
   const addHeader = (ws: ExcelJS.Worksheet, title: string, sub: string) => {
     ws.addRow([sanitizeCellValue(title)]);
-    ws.addRow([sanitizeCellValue(sub)]);
+    ws.addRow([sanitizeCellValue(`${sub} | ${provenanceBanner}`)]);
     ws.addRow([]);
     ws.getRow(1).font = { bold: true, size: 14, color: { argb: 'FF1E293B' } };
     ws.getRow(2).font = { italic: true, size: 10, color: { argb: 'FF64748B' } };
@@ -1130,6 +1155,15 @@ export async function exportSection177Excel(returnData: WithholdingReturnDto): P
   wsSum.addRow([]);
   wsSum.addRow(['Total', '', totalCount, '', returnData.totalDeductedBdt, returnData.anomalyCount]);
   wsSum.getRow(10).font = { bold: true };
+  const provFoot = wsSum.addRow([
+    'Provenance',
+    sanitizeCellValue(sourceLabel),
+    '',
+    'Exact decimal BDT text (zero IEEE-754 float rounding)',
+    provenance.snapshotAt ?? '',
+    reviewStatus,
+  ]);
+  provFoot.font = { italic: true, size: 9, color: { argb: 'FF475569' } };
 
   const populateScheduleSheet = (ws: ExcelJS.Worksheet, schedKey: WithholdingSchedule, title: string) => {
     addHeader(ws, title, `Tax Period: ${returnData.taxPeriod} | Tax Year: ${returnData.taxYear}`);
@@ -1235,125 +1269,125 @@ export async function getStatementDrillDown(
     toDate: string;
   },
 ): Promise<StatementDrillDownDto> {
-  const fromDate = input.fromDate;
-  const toDate = input.toDate;
+  const runInSnapshot = async (db: Queryable): Promise<StatementDrillDownDto> => {
+    const fromDate = input.fromDate;
+    const toDate = input.toDate;
 
-  const accountsQuery = await database.query<{
-    id: string;
-    code: string;
-    name_en: string;
-    sub_category: string;
-    ifrs_category: string;
-    account_type: string;
-  }>(
-    `SELECT id, code, name_en, sub_category, ifrs_category, account_type
-       FROM accounts
-      WHERE company_id = $1 AND is_active = true
-      ORDER BY code ASC`,
-    [companyId],
-  );
-
-  let targetAccounts = accountsQuery.rows;
-  if (input.accountId) {
-    targetAccounts = targetAccounts.filter((a) => a.id === input.accountId);
-  } else if (input.accountCode) {
-    targetAccounts = targetAccounts.filter((a) => a.code.startsWith(input.accountCode!));
-  } else if (input.noteRef) {
-    targetAccounts = targetAccounts.filter((a) => resolveNoteRef(a.code) === input.noteRef);
-  }
-
-  if (targetAccounts.length === 0) {
-    throw new AppError(
-      404,
-      'DRILL_DOWN_ACCOUNT_NOT_FOUND',
-      'No matching accounts found for the specified note/account criteria.',
+    const accountsQuery = await db.query<{
+      id: string;
+      code: string;
+      name_en: string;
+      sub_category: string;
+      ifrs_category: string;
+      account_type: string;
+    }>(
+      `SELECT id, code, name_en, sub_category, ifrs_category, account_type
+         FROM accounts
+        WHERE company_id = $1 AND is_active = true
+        ORDER BY code ASC`,
+      [companyId],
     );
-  }
 
-  const targetAccountIds = targetAccounts.map((a) => a.id);
+    let targetAccounts = accountsQuery.rows;
+    if (input.accountId) {
+      targetAccounts = targetAccounts.filter((a) => a.id === input.accountId);
+    } else if (input.accountCode) {
+      targetAccounts = targetAccounts.filter((a) => a.code.startsWith(input.accountCode!));
+    } else if (input.noteRef) {
+      targetAccounts = targetAccounts.filter((a) => resolveNoteRef(a.code) === input.noteRef);
+    }
 
-  // Level 1: Account Movements
-  const openingQuery = await database.query<{
-    account_id: string;
-    total_debit: string;
-    total_credit: string;
-  }>(
-    `SELECT jl.account_id,
-            COALESCE(sum(jl.debit_poisha), 0)::bigint::text AS total_debit,
-            COALESCE(sum(jl.credit_poisha), 0)::bigint::text AS total_credit
-       FROM journal_lines jl
-       JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
-      WHERE jl.company_id = $1
-        AND jl.account_id = ANY($2::uuid[])
-        AND j.posting_date < $3::date
-        AND j.status IN ('POSTED', 'REVERSED')
-      GROUP BY jl.account_id`,
-    [companyId, targetAccountIds, fromDate],
-  );
-  const openingMap = new Map(
-    openingQuery.rows.map((r) => [r.account_id, { debit: BigInt(r.total_debit), credit: BigInt(r.total_credit) }]),
-  );
+    if (targetAccounts.length === 0) {
+      throw new AppError(
+        404,
+        'DRILL_DOWN_ACCOUNT_NOT_FOUND',
+        'No matching accounts found for the specified note/account criteria.',
+      );
+    }
 
-  const periodQuery = await database.query<{
-    account_id: string;
-    total_debit: string;
-    total_credit: string;
-  }>(
-    `SELECT jl.account_id,
-            COALESCE(sum(jl.debit_poisha), 0)::bigint::text AS total_debit,
-            COALESCE(sum(jl.credit_poisha), 0)::bigint::text AS total_credit
-       FROM journal_lines jl
-       JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
-      WHERE jl.company_id = $1
-        AND jl.account_id = ANY($2::uuid[])
-        AND j.posting_date >= $3::date
-        AND j.posting_date <= $4::date
-        AND j.status IN ('POSTED', 'REVERSED')
-      GROUP BY jl.account_id`,
-    [companyId, targetAccountIds, fromDate, toDate],
-  );
-  const periodMap = new Map(
-    periodQuery.rows.map((r) => [r.account_id, { debit: BigInt(r.total_debit), credit: BigInt(r.total_credit) }]),
-  );
+    const targetAccountIds = targetAccounts.map((a) => a.id);
 
-  let totalOpening = 0n;
-  let totalDebit = 0n;
-  let totalCredit = 0n;
-  let totalClosing = 0n;
+    // Level 1: Account Movements (exact numeric::text prevents bigint overflow on large ledgers)
+    const openingQuery = await db.query<{
+      account_id: string;
+      total_debit: string;
+      total_credit: string;
+    }>(
+      `SELECT jl.account_id,
+              COALESCE(sum(jl.debit_poisha), 0)::text AS total_debit,
+              COALESCE(sum(jl.credit_poisha), 0)::text AS total_credit
+         FROM journal_lines jl
+         JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+        WHERE jl.company_id = $1
+          AND jl.account_id = ANY($2::uuid[])
+          AND j.posting_date < $3::date
+          AND j.status IN ('POSTED', 'REVERSED')
+        GROUP BY jl.account_id`,
+      [companyId, targetAccountIds, fromDate],
+    );
+    const openingMap = new Map(
+      openingQuery.rows.map((r) => [r.account_id, { debit: BigInt(r.total_debit), credit: BigInt(r.total_credit) }]),
+    );
 
-  const level1Accounts: StatementDrillDownLevel1Account[] = targetAccounts.map((acc) => {
-    const op = openingMap.get(acc.id) ?? { debit: 0n, credit: 0n };
-    const cur = periodMap.get(acc.id) ?? { debit: 0n, credit: 0n };
+    const periodQuery = await db.query<{
+      account_id: string;
+      total_debit: string;
+      total_credit: string;
+    }>(
+      `SELECT jl.account_id,
+              COALESCE(sum(jl.debit_poisha), 0)::text AS total_debit,
+              COALESCE(sum(jl.credit_poisha), 0)::text AS total_credit
+         FROM journal_lines jl
+         JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+        WHERE jl.company_id = $1
+          AND jl.account_id = ANY($2::uuid[])
+          AND j.posting_date >= $3::date
+          AND j.posting_date <= $4::date
+          AND j.status IN ('POSTED', 'REVERSED')
+        GROUP BY jl.account_id`,
+      [companyId, targetAccountIds, fromDate, toDate],
+    );
+    const periodMap = new Map(
+      periodQuery.rows.map((r) => [r.account_id, { debit: BigInt(r.total_debit), credit: BigInt(r.total_credit) }]),
+    );
 
-    const isDebitNormal = acc.account_type === 'ASSET' || acc.account_type === 'EXPENSE';
-    const openingNet = isDebitNormal ? op.debit - op.credit : op.credit - op.debit;
-    const closingNet = isDebitNormal ? openingNet + cur.debit - cur.credit : openingNet + cur.credit - cur.debit;
+    let totalOpening = 0n;
+    let totalDebit = 0n;
+    let totalCredit = 0n;
+    let totalClosing = 0n;
 
-    totalOpening += openingNet;
-    totalDebit += cur.debit;
-    totalCredit += cur.credit;
-    totalClosing += closingNet;
+    const level1Accounts: StatementDrillDownLevel1Account[] = targetAccounts.map((acc) => {
+      const op = openingMap.get(acc.id) ?? { debit: 0n, credit: 0n };
+      const cur = periodMap.get(acc.id) ?? { debit: 0n, credit: 0n };
 
-    return {
-      accountId: acc.id,
-      accountCode: acc.code,
-      accountName: acc.name_en,
-      subCategory: acc.sub_category,
-      ifrsCategory: acc.ifrs_category,
-      openingPoisha: openingNet.toString(),
-      openingBdt: formatPoishaAsBdt(openingNet),
-      debitPoisha: cur.debit.toString(),
-      debitBdt: formatPoishaAsBdt(cur.debit),
-      creditPoisha: cur.credit.toString(),
-      creditBdt: formatPoishaAsBdt(cur.credit),
-      closingPoisha: closingNet.toString(),
-      closingBdt: formatPoishaAsBdt(closingNet),
-    };
-  });
+      const isDebitNormal = acc.account_type === 'ASSET' || acc.account_type === 'EXPENSE';
+      const openingNet = isDebitNormal ? op.debit - op.credit : op.credit - op.debit;
+      const closingNet = isDebitNormal ? openingNet + cur.debit - cur.credit : openingNet + cur.credit - cur.debit;
 
-  // Level 2: Underlying Posted/Reversed Journals + authoritative SHA-256 chain check
-  const [journalsQuery, chainVerification] = await Promise.all([
-    database.query<{
+      totalOpening += openingNet;
+      totalDebit += cur.debit;
+      totalCredit += cur.credit;
+      totalClosing += closingNet;
+
+      return {
+        accountId: acc.id,
+        accountCode: acc.code,
+        accountName: acc.name_en,
+        subCategory: acc.sub_category,
+        ifrsCategory: acc.ifrs_category,
+        openingPoisha: openingNet.toString(),
+        openingBdt: formatPoishaAsBdt(openingNet),
+        debitPoisha: cur.debit.toString(),
+        debitBdt: formatPoishaAsBdt(cur.debit),
+        creditPoisha: cur.credit.toString(),
+        creditBdt: formatPoishaAsBdt(cur.credit),
+        closingPoisha: closingNet.toString(),
+        closingBdt: formatPoishaAsBdt(closingNet),
+      };
+    });
+
+    // Level 2: Underlying Posted/Reversed Journals + authoritative SHA-256 chain check
+    const journalsQuery = await db.query<{
       journal_id: string;
       journal_number: string;
       posting_date: Date;
@@ -1383,154 +1417,159 @@ export async function getStatementDrillDown(
         ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC, jl.line_no ASC
         LIMIT 1000`,
       [companyId, targetAccountIds, fromDate, toDate],
-    ),
-    verifyCompanyJournalHashChain(database, companyId),
-  ]);
+    );
+    const chainVerification = await verifyCompanyJournalHashChain(db, companyId);
 
-  const level2Journals: StatementDrillDownLevel2Journal[] = journalsQuery.rows.map((row) => {
-    const postDateStr = formatDatabaseDate(row.posting_date);
+    const level2Journals: StatementDrillDownLevel2Journal[] = journalsQuery.rows.map((row) => {
+      const postDateStr = formatDatabaseDate(row.posting_date);
+      return {
+        journalId: row.journal_id,
+        journalNumber: row.journal_number,
+        postingDate: postDateStr,
+        sourceModule: row.source_module,
+        narration: row.narration_en,
+        accountCode: row.account_code,
+        debitPoisha: row.debit_poisha,
+        debitBdt: formatPoishaAsBdt(row.debit_poisha),
+        creditPoisha: row.credit_poisha,
+        creditBdt: formatPoishaAsBdt(row.credit_poisha),
+        partyReference: row.party_reference,
+        partyName: row.party_name,
+        chainHash: row.entry_hash ?? '',
+        verifiedChain: Boolean(row.entry_hash) && chainVerification.valid,
+      };
+    });
+
+    // Level 3: Source Documents (deduplicated; no Cartesian product across items & certificates)
+    const journalIds = [...new Set(journalsQuery.rows.map((j) => j.journal_id))];
+    const level3Docs: StatementDrillDownLevel3SourceDoc[] = [];
+
+    if (journalIds.length > 0) {
+      const purchaseDocsQuery = await db.query<{
+        journal_id: string;
+        doc_id: string;
+        document_no: string;
+        supplier_invoice_no: string;
+        doc_date: Date;
+        supplier_mushak63_serial: string | null;
+        subtotal_poisha: string;
+        gross_poisha: string;
+        vds_poisha: string | null;
+        tds_poisha: string | null;
+      }>(
+        `SELECT DISTINCT ON (j.id, d.id)
+                j.id AS journal_id, d.id AS doc_id, d.document_no, d.supplier_invoice_no,
+                d.doc_date, d.supplier_mushak63_serial, d.subtotal_poisha::text AS subtotal_poisha,
+                d.gross_poisha::text AS gross_poisha, d.vds_poisha::text AS vds_poisha,
+                d.tds_poisha::text AS tds_poisha
+           FROM journals j
+           JOIN purchase_documents d ON d.company_id = j.company_id AND (d.id = j.source_doc_id OR d.document_no = j.source_doc_ref)
+          WHERE j.company_id = $1 AND j.id = ANY($2::uuid[])
+          ORDER BY j.id, d.id`,
+        [companyId, journalIds],
+      );
+
+      for (const p of purchaseDocsQuery.rows) {
+        level3Docs.push({
+          journalId: p.journal_id,
+          sourceDocId: p.doc_id,
+          sourceDocRef: p.document_no,
+          sourceModule: 'PURCHASES',
+          documentType: 'PURCHASE_BILL',
+          documentNo: p.document_no ?? p.supplier_invoice_no,
+          documentDate: formatDatabaseDate(p.doc_date),
+          mushak63Serial: p.supplier_mushak63_serial,
+          mushak66Certificate: null,
+          challanNumber: null,
+          economicCode: null,
+          basePoisha: p.subtotal_poisha,
+          baseBdt: formatPoishaAsBdt(p.subtotal_poisha),
+          taxPoisha: p.vds_poisha,
+          taxBdt: p.vds_poisha ? formatPoishaAsBdt(p.vds_poisha) : null,
+        });
+      }
+
+      const challansQuery = await db.query<{
+        journal_id: string;
+        challan_id: string;
+        challan_number: string;
+        deposit_date: Date;
+        economic_code: string | null;
+        total_poisha: string;
+        certificate_number: string | null;
+      }>(
+        `SELECT j.id AS journal_id, c.id AS challan_id, c.challan_number, c.deposit_date,
+                (
+                  SELECT MIN(ci.economic_code)
+                    FROM treasury_challan_items ci
+                   WHERE ci.company_id = c.company_id AND ci.challan_id = c.id
+                ) AS economic_code,
+                c.total_poisha::text AS total_poisha,
+                (
+                  SELECT STRING_AGG(DISTINCT cert.certificate_number, ', ' ORDER BY cert.certificate_number)
+                    FROM treasury_certificates cert
+                   WHERE cert.company_id = c.company_id AND cert.challan_id = c.id AND cert.status <> 'CANCELLED'
+                ) AS certificate_number
+           FROM journals j
+           JOIN treasury_challans c ON c.company_id = j.company_id AND (c.id = j.source_doc_id OR c.journal_id = j.id)
+          WHERE j.company_id = $1 AND j.id = ANY($2::uuid[])`,
+        [companyId, journalIds],
+      );
+
+      for (const c of challansQuery.rows) {
+        level3Docs.push({
+          journalId: c.journal_id,
+          sourceDocId: c.challan_id,
+          sourceDocRef: c.challan_number,
+          sourceModule: 'TREASURY',
+          documentType: 'TREASURY_CHALLAN',
+          documentNo: c.challan_number,
+          documentDate: formatDatabaseDate(c.deposit_date),
+          mushak63Serial: null,
+          mushak66Certificate: c.certificate_number,
+          challanNumber: c.challan_number,
+          economicCode: c.economic_code ?? '1/1141/0010/0311',
+          basePoisha: c.total_poisha,
+          baseBdt: formatPoishaAsBdt(c.total_poisha),
+          taxPoisha: c.total_poisha,
+          taxBdt: formatPoishaAsBdt(c.total_poisha),
+        });
+      }
+    }
+
     return {
-      journalId: row.journal_id,
-      journalNumber: row.journal_number,
-      postingDate: postDateStr,
-      sourceModule: row.source_module,
-      narration: row.narration_en,
-      accountCode: row.account_code,
-      debitPoisha: row.debit_poisha,
-      debitBdt: formatPoishaAsBdt(row.debit_poisha),
-      creditPoisha: row.credit_poisha,
-      creditBdt: formatPoishaAsBdt(row.credit_poisha),
-      partyReference: row.party_reference,
-      partyName: row.party_name,
-      chainHash: row.entry_hash ?? '',
-      verifiedChain: Boolean(row.entry_hash) && chainVerification.valid,
+      target: {
+        ...(input.noteRef ? { noteRef: input.noteRef } : {}),
+        ...(input.accountCode ? { accountCode: input.accountCode } : {}),
+        ...(input.accountId ? { accountId: input.accountId } : {}),
+      },
+      period: {
+        fromDate,
+        toDate,
+      },
+      level1: {
+        accounts: level1Accounts,
+        totalOpeningPoisha: totalOpening.toString(),
+        totalDebitPoisha: totalDebit.toString(),
+        totalCreditPoisha: totalCredit.toString(),
+        totalClosingPoisha: totalClosing.toString(),
+      },
+      level2: {
+        journals: level2Journals,
+        count: level2Journals.length,
+        tamperEvidentChainVerified: chainVerification.valid,
+        digestCoverage: chainVerification.digestCoverage ?? 'UNSPECIFIED',
+        assuranceNote: chainVerification.assuranceNote ?? 'SHA-256 ledger chain verification completed.',
+      },
+      level3: {
+        sourceDocuments: level3Docs,
+        count: level3Docs.length,
+      },
     };
-  });
-
-  // Level 3: Source Documents (deduplicated; no Cartesian product across items & certificates)
-  const journalIds = [...new Set(journalsQuery.rows.map((j) => j.journal_id))];
-  const level3Docs: StatementDrillDownLevel3SourceDoc[] = [];
-
-  if (journalIds.length > 0) {
-    const purchaseDocsQuery = await database.query<{
-      journal_id: string;
-      doc_id: string;
-      document_no: string;
-      supplier_invoice_no: string;
-      doc_date: Date;
-      supplier_mushak63_serial: string | null;
-      subtotal_poisha: string;
-      gross_poisha: string;
-      vds_poisha: string | null;
-      tds_poisha: string | null;
-    }>(
-      `SELECT DISTINCT ON (j.id, d.id)
-              j.id AS journal_id, d.id AS doc_id, d.document_no, d.supplier_invoice_no,
-              d.doc_date, d.supplier_mushak63_serial, d.subtotal_poisha::text AS subtotal_poisha,
-              d.gross_poisha::text AS gross_poisha, d.vds_poisha::text AS vds_poisha,
-              d.tds_poisha::text AS tds_poisha
-         FROM journals j
-         JOIN purchase_documents d ON d.company_id = j.company_id AND (d.id = j.source_doc_id OR d.document_no = j.source_doc_ref)
-        WHERE j.company_id = $1 AND j.id = ANY($2::uuid[])
-        ORDER BY j.id, d.id`,
-      [companyId, journalIds],
-    );
-
-    for (const p of purchaseDocsQuery.rows) {
-      level3Docs.push({
-        journalId: p.journal_id,
-        sourceDocId: p.doc_id,
-        sourceDocRef: p.document_no,
-        sourceModule: 'PURCHASES',
-        documentType: 'PURCHASE_BILL',
-        documentNo: p.document_no ?? p.supplier_invoice_no,
-        documentDate: formatDatabaseDate(p.doc_date),
-        mushak63Serial: p.supplier_mushak63_serial,
-        mushak66Certificate: null,
-        challanNumber: null,
-        economicCode: null,
-        basePoisha: p.subtotal_poisha,
-        baseBdt: formatPoishaAsBdt(p.subtotal_poisha),
-        taxPoisha: p.vds_poisha,
-        taxBdt: p.vds_poisha ? formatPoishaAsBdt(p.vds_poisha) : null,
-      });
-    }
-
-    const challansQuery = await database.query<{
-      journal_id: string;
-      challan_id: string;
-      challan_number: string;
-      deposit_date: Date;
-      economic_code: string | null;
-      total_poisha: string;
-      certificate_number: string | null;
-    }>(
-      `SELECT j.id AS journal_id, c.id AS challan_id, c.challan_number, c.deposit_date,
-              (
-                SELECT MIN(ci.economic_code)
-                  FROM treasury_challan_items ci
-                 WHERE ci.company_id = c.company_id AND ci.challan_id = c.id
-              ) AS economic_code,
-              c.total_poisha::text AS total_poisha,
-              (
-                SELECT STRING_AGG(DISTINCT cert.certificate_number, ', ' ORDER BY cert.certificate_number)
-                  FROM treasury_certificates cert
-                 WHERE cert.company_id = c.company_id AND cert.challan_id = c.id AND cert.status <> 'CANCELLED'
-              ) AS certificate_number
-         FROM journals j
-         JOIN treasury_challans c ON c.company_id = j.company_id AND (c.id = j.source_doc_id OR c.journal_id = j.id)
-        WHERE j.company_id = $1 AND j.id = ANY($2::uuid[])`,
-      [companyId, journalIds],
-    );
-
-    for (const c of challansQuery.rows) {
-      level3Docs.push({
-        journalId: c.journal_id,
-        sourceDocId: c.challan_id,
-        sourceDocRef: c.challan_number,
-        sourceModule: 'TREASURY',
-        documentType: 'TREASURY_CHALLAN',
-        documentNo: c.challan_number,
-        documentDate: formatDatabaseDate(c.deposit_date),
-        mushak63Serial: null,
-        mushak66Certificate: c.certificate_number,
-        challanNumber: c.challan_number,
-        economicCode: c.economic_code ?? '1/1141/0010/0311',
-        basePoisha: c.total_poisha,
-        baseBdt: formatPoishaAsBdt(c.total_poisha),
-        taxPoisha: c.total_poisha,
-        taxBdt: formatPoishaAsBdt(c.total_poisha),
-      });
-    }
-  }
-
-  return {
-    target: {
-      ...(input.noteRef ? { noteRef: input.noteRef } : {}),
-      ...(input.accountCode ? { accountCode: input.accountCode } : {}),
-      ...(input.accountId ? { accountId: input.accountId } : {}),
-    },
-    period: {
-      fromDate,
-      toDate,
-    },
-    level1: {
-      accounts: level1Accounts,
-      totalOpeningPoisha: totalOpening.toString(),
-      totalDebitPoisha: totalDebit.toString(),
-      totalCreditPoisha: totalCredit.toString(),
-      totalClosingPoisha: totalClosing.toString(),
-    },
-    level2: {
-      journals: level2Journals,
-      count: level2Journals.length,
-      tamperEvidentChainVerified: chainVerification.valid,
-      digestCoverage: chainVerification.digestCoverage ?? 'UNSPECIFIED',
-      assuranceNote: chainVerification.assuranceNote ?? 'SHA-256 ledger chain verification completed.',
-    },
-    level3: {
-      sourceDocuments: level3Docs,
-      count: level3Docs.length,
-    },
   };
+
+  if ('connect' in database) {
+    return withReadOnlySnapshot(database as Pool, (client) => runInSnapshot(client));
+  }
+  return runInSnapshot(database);
 }
