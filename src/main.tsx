@@ -15,6 +15,8 @@ import '@fontsource/hind-siliguri/700.css';
 import './index.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { loadPreferredLocale } from './core/storage/preferences';
+import { getRootRecoveryCopy } from './core/rootRecovery';
 
 const APP_ROUTE_PREFIXES = [
   '/app',
@@ -52,16 +54,30 @@ entry
     );
   })
   .catch(() => {
+    const locale = loadPreferredLocale();
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+      document.documentElement.dataset.locale = locale;
+    }
+    const copy = getRootRecoveryCopy(locale);
     root.render(
-      <div className="ql-theme flex min-h-screen items-center justify-center px-6">
-        <div className="max-w-md text-center">
-          <h1 className="text-[24px] font-semibold text-ql-ink">Fintuity Accounting Suite could not load</h1>
-          <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">
-            Refresh the page. If the problem continues, contact your organisation administrator.
-          </p>
-          <a href="/" className="ql-btn ql-btn-primary mt-5">
-            Return to the home page
-          </a>
+      <div className="ql-theme flex min-h-screen items-center justify-center bg-ql-paper px-6 text-ql-ink">
+        <div role="alert" className="max-w-md rounded-ql border border-ql-border bg-ql-surface p-6 text-center shadow-ql-card">
+          <h1 className="text-[22px] font-semibold text-ql-ink">{copy.title}</h1>
+          <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">{copy.body}</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              aria-label={copy.retry}
+              className="ql-btn ql-btn-primary min-h-11"
+            >
+              {copy.retry}
+            </button>
+            <a href="/" className="ql-btn ql-btn-secondary min-h-11">
+              {copy.home}
+            </a>
+          </div>
         </div>
       </div>,
     );

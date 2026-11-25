@@ -346,8 +346,8 @@ export function StatutoryPrintModal({
             className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-ql-brand px-3.5 text-xs font-semibold text-ql-brand-ink transition hover:opacity-95 sm:h-9"
           >
             <Printer size={14} />
-            {label('Print / Save as PDF', 'প্রিন্ট / পিডিএফ')}
-            <span className="hidden font-mono text-xs font-normal opacity-75 lg:inline">window.print()</span>
+            {label('Print this page or save it as a PDF', 'এই পৃষ্ঠা প্রিন্ট করুন বা পিডিএফ হিসেবে সংরক্ষণ করুন')}
+            <span className="hidden ql-num text-xs font-normal opacity-75 lg:inline">window.print()</span>
           </button>
           <button
             type="button"

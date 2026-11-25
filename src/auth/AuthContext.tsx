@@ -92,19 +92,27 @@ export function AuthProvider({
   children,
   demoModeOverride,
   initialMe,
+  initialStatus,
 }: {
   children: ReactNode;
   /** Test harness override. Production uses the VITE_DEMO_MODE build flag. */
   demoModeOverride?: boolean;
   initialMe?: MeResponse | null;
+  initialStatus?: AuthStatus;
 }) {
   const demoMode = demoModeOverride ?? DEMO_MODE;
-  const [status, setStatus] = useState<AuthStatus>(demoMode ? 'authenticated' : 'loading');
-  const [me, setMe] = useState<MeResponse | null>(demoMode ? (initialMe ?? createDemoMe()) : null);
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<AuthStatus>(
+    initialStatus ?? (demoMode ? (initialMe === null ? 'unauthenticated' : 'authenticated') : 'loading'),
+  );
+  const [me, setMe] = useState<MeResponse | null>(
+    demoMode ? (initialMe === undefined ? createDemoMe() : initialMe) : null,
+  );
+  const [error, setError] = useState<string | null>(
+    initialStatus === 'error' ? 'Unable to reach the identity service.' : null,
+  );
 
   useEffect(() => {
-    if (demoMode) return;
+    if (demoMode || initialStatus !== undefined) return;
     let cancelled = false;
     const load = async (): Promise<void> => {
       try {
@@ -127,7 +135,7 @@ export function AuthProvider({
     return () => {
       cancelled = true;
     };
-  }, [demoMode]);
+  }, [demoMode, initialStatus]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;

@@ -1,5 +1,6 @@
-import { Printer } from 'lucide-react';
+import { FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import { localized } from '../../core/i18n';
+import { formatCount } from '../../core/money';
 import { Dialog } from '../../components/ui/Dialog';
 import { reportReviewLabel } from './reportUi';
 import type {
@@ -45,15 +46,90 @@ const PRINT_CSS = `
   }
   .ql-report-print-sheet:last-child { page-break-after: auto; break-after: auto; }
   .ql-report-print-sheet table { page-break-inside: auto; }
+  .ql-report-print-sheet thead { display: table-header-group; }
+  .ql-report-print-sheet tfoot { display: table-footer-group; }
   .ql-report-print-sheet tr { page-break-inside: avoid; }
   .ql-report-print-sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 `;
 
+export interface PrintPaginationMeta {
+  isPaginated: boolean;
+  isTruncated: boolean;
+  shownCount: number | null;
+  totalCount: number | null;
+  rowStart: number | null;
+  rowEnd: number | null;
+  scopeLabel: string | null;
+}
+
+export function computePrintPaginationMeta(
+  report: ReportEnvelope,
+  reportKey: ReportKey | string,
+  locale: Locale,
+  numeral: 'latin' | 'bn' = locale === 'bn-BD' ? 'bn' : 'latin',
+): PrintPaginationMeta {
+  const L = (en: string, bn: string) => localized(locale, en, bn);
+  let shownCount: number;
+  let totalCount: number;
+  let rowStart: number;
+  let rowEnd: number;
+
+  if (reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER') {
+    const reg = report as VatRegisterReport;
+    const page = Math.max(1, reg.page || 1);
+    const pageSize = Math.max(1, reg.pageSize || 100);
+    shownCount = reg.rows.length;
+    totalCount = reg.lineCount;
+    rowStart = shownCount > 0 ? (page - 1) * pageSize + 1 : 0;
+    rowEnd = shownCount > 0 ? rowStart + shownCount - 1 : 0;
+  } else if (reportKey === 'JOURNAL_LISTING') {
+    const listing = report as JournalListingReport;
+    shownCount = listing.entries.length;
+    totalCount = listing.total;
+    rowStart = shownCount > 0 ? (listing.offset || 0) + 1 : 0;
+    rowEnd = shownCount > 0 ? (listing.offset || 0) + shownCount : 0;
+  } else {
+    return {
+      isPaginated: false,
+      isTruncated: false,
+      shownCount: null,
+      totalCount: null,
+      rowStart: null,
+      rowEnd: null,
+      scopeLabel: null,
+    };
+  }
+
+  const startText = formatCount(rowStart, numeral);
+  const endText = formatCount(rowEnd, numeral);
+  const totalText = formatCount(totalCount, numeral);
+  const scopeLabel =
+    shownCount === 0
+      ? L(
+          `Current page only · 0 of ${totalText} rows`,
+          `শুধু বর্তমান পৃষ্ঠা · মোট ${totalText} সারির মধ্যে ০টি`,
+        )
+      : L(
+          `Current page only · rows ${startText}–${endText} of ${totalText}`,
+          `শুধু বর্তমান পৃষ্ঠা · সারি ${startText}–${endText} (মোট ${totalText})`,
+        );
+
+  return {
+    isPaginated: true,
+    isTruncated: shownCount < totalCount,
+    shownCount,
+    totalCount,
+    rowStart,
+    rowEnd,
+    scopeLabel,
+  };
+}
+
 function sectionTable(section: ReportSection, money: MoneyFn, locale: Locale): JSX.Element {
   return (
     <div key={section.key} className="mb-4 overflow-x-auto print:overflow-visible">
-      <h3 className="mb-1 border-b border-black pb-1 text-[12px] font-bold uppercase tracking-[0.08em]">
+      <h3 className={`mb-1 border-b border-black pb-1 text-[12px] font-bold ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'}`}>
         {localized(locale, section.titleEn, section.titleBn)}
       </h3>
       <table className="w-full border-collapse text-[9pt]">
@@ -69,7 +145,7 @@ function sectionTable(section: ReportSection, money: MoneyFn, locale: Locale): J
           {section.lines.map((line) => (
             <tr key={`${section.key}:${line.accountId ?? line.accountNameEn}`}>
               <td className="border border-black px-1 py-0.5">
-                {line.accountCode ? <><span className="font-mono">{line.accountCode}</span> — </> : ''}
+                {line.accountCode ? <><span className="ql-num">{line.accountCode}</span> — </> : ''}
                 {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
               </td>
               <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.amountPoisha))}</td>
@@ -95,7 +171,11 @@ export function ReportPrintModal({
   report,
   reportKey,
   locale,
+  numeral,
   money,
+  canExportFull = false,
+  onExportCsv,
+  onExportXlsx,
   onClose,
   onPrint,
 }: {
@@ -103,11 +183,16 @@ export function ReportPrintModal({
   report: ReportEnvelope;
   reportKey: ReportKey | string;
   locale: Locale;
+  numeral?: 'latin' | 'bn';
   money: MoneyFn;
+  canExportFull?: boolean;
+  onExportCsv?: () => void;
+  onExportXlsx?: () => void;
   onClose: () => void;
   onPrint: (format: 'PDF' | 'PRINT') => Promise<boolean>;
 }) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
+  const pagination = computePrintPaginationMeta(report, reportKey, locale, numeral);
 
   return (
     <Dialog
@@ -122,22 +207,49 @@ export function ReportPrintModal({
     >
       <style>{PRINT_CSS}</style>
       <div className="ql-report-print-chrome mb-3 flex flex-wrap items-center justify-between gap-2 rounded-ql border border-ql-border bg-ql-surface-muted/60 px-3 py-2">
-        <p className="text-[12px] text-ql-ink-muted">
-          {localized(locale, report.titleEn, report.titleBn)}
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            void onPrint('PDF').then((ok) => {
-              if (ok) window.print();
-            });
-          }}
-          className="ql-btn ql-btn-primary min-h-10 text-[13px]"
-        >
-          <Printer size={14} aria-hidden /> {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
-        </button>
+        <div className="min-w-0 flex-1">
+          <p className="text-[12px] font-medium text-ql-ink-muted">
+            {localized(locale, report.titleEn, report.titleBn)}
+          </p>
+          {pagination.scopeLabel ? (
+            <p className="ql-num mt-0.5 text-[12px] font-semibold text-ql-ink">
+              {pagination.scopeLabel}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {pagination.isPaginated && canExportFull && onExportCsv ? (
+            <button
+              type="button"
+              onClick={onExportCsv}
+              className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]"
+            >
+              <FileText size={14} aria-hidden="true" /> {L('Export full CSV', 'সম্পূর্ণ সিএসভি রপ্তানি')}
+            </button>
+          ) : null}
+          {pagination.isPaginated && canExportFull && onExportXlsx ? (
+            <button
+              type="button"
+              onClick={onExportXlsx}
+              className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]"
+            >
+              <FileSpreadsheet size={14} aria-hidden="true" /> {L('Export full XLSX', 'সম্পূর্ণ এক্সএলএসএক্স রপ্তানি')}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              void onPrint('PDF').then((ok) => {
+                if (ok) window.print();
+              });
+            }}
+            className="ql-btn ql-btn-primary min-h-10 text-[13px]"
+          >
+            <Printer size={14} aria-hidden="true" /> {L('Print this page or save it as a PDF', 'এই পৃষ্ঠা প্রিন্ট করুন বা পিডিএফ হিসেবে সংরক্ষণ করুন')}
+          </button>
+        </div>
       </div>
-      <ReportPrintPreviewSheet report={report} reportKey={reportKey} locale={locale} money={money} />
+      <ReportPrintPreviewSheet report={report} reportKey={reportKey} locale={locale} numeral={numeral} money={money} />
     </Dialog>
   );
 }
@@ -150,17 +262,18 @@ export function ReportPrintPreviewSheet({
   report,
   reportKey,
   locale,
+  numeral,
   money,
 }: {
   report: ReportEnvelope;
   reportKey: ReportKey | string;
   locale: Locale;
+  numeral?: 'latin' | 'bn';
   money: MoneyFn;
 }) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
   const isVatDraft = reportKey === 'VAT_RETURN_DRAFT';
   const statement = ['PROFIT_AND_LOSS', 'BALANCE_SHEET', 'CASH_FLOW'].includes(reportKey);
-  const isPaginated = ['VAT_SALES_REGISTER', 'VAT_PURCHASE_REGISTER', 'JOURNAL_LISTING'].includes(reportKey);
   const rawReport = report as unknown as Record<string, unknown>;
   const hasBin = Boolean(report.scope.companyBin?.trim());
   const isPartialBranch = report.scope.branchScope !== 'ALL';
@@ -174,18 +287,9 @@ export function ReportPrintPreviewSheet({
           )
         : L('Company-wide (all branches)', 'কোম্পানি-ব্যাপী (সকল শাখা)');
 
-  let shownRowCount: number | null = null;
-  let totalRowCount: number | null = null;
-  if (reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER') {
-    const reg = report as VatRegisterReport;
-    shownRowCount = reg.rows.length;
-    totalRowCount = reg.lineCount;
-  } else if (reportKey === 'JOURNAL_LISTING') {
-    const listing = report as JournalListingReport;
-    shownRowCount = listing.entries.length;
-    totalRowCount = listing.total;
-  }
-  const isTruncatedView = shownRowCount !== null && totalRowCount !== null && shownRowCount < totalRowCount;
+  const pagination = computePrintPaginationMeta(report, reportKey, locale, numeral);
+  const isPaginated = pagination.isPaginated;
+  const isTruncatedView = pagination.isTruncated;
   const showDraftOrPartialBanner =
     report.reviewStatus !== 'APPROVED' || isPartialBranch || isVatDraft || isPaginated || !hasBin;
 
@@ -207,6 +311,11 @@ export function ReportPrintPreviewSheet({
                 : L('Not recorded (unregistered / missing)', 'রেকর্ডকৃত নয় (অনিবন্ধিত / অনুপস্থিত)')}{' '}
               · {L('Template', 'টেমপ্লেট')}: <span className="ql-num">{report.template.version}</span>
             </p>
+            {pagination.scopeLabel ? (
+              <p className="ql-num mt-1 inline-block border border-black bg-black/[0.05] px-2 py-0.5 text-[8.5pt] font-bold">
+                {pagination.scopeLabel}
+              </p>
+            ) : null}
             <p className={`mt-1 text-[9pt] font-bold ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.08em]'}`}>
               {isVatDraft
                 ? localized(locale, 'Internal Draft — Prepared for Review (Not Filed)', 'অভ্যন্তরীণ খসড়া — পর্যালোচনার জন্য প্রস্তুত (দাখিলকৃত নয়)')
@@ -236,12 +345,12 @@ export function ReportPrintPreviewSheet({
                 <p className="mt-0.5 font-semibold">
                   {isTruncatedView
                     ? L(
-                        `Partial page print (${shownRowCount} of ${totalRowCount} rows shown). Export CSV/XLSX for the complete dataset.`,
-                        `আংশিক পৃষ্ঠা প্রিন্ট (${totalRowCount} সারির মধ্যে ${shownRowCount}টি প্রদর্শিত)। সম্পূর্ণ ডেটার জন্য CSV/XLSX রপ্তানি করুন।`,
+                        `${pagination.scopeLabel}. Export CSV/XLSX for the complete dataset.`,
+                        `${pagination.scopeLabel}। সম্পূর্ণ ডেটার জন্য CSV/XLSX রপ্তানি করুন।`,
                       )
                     : L(
-                        'Paginated print view. Export CSV/XLSX for the complete immutable register.',
-                        'পৃষ্ঠাভিত্তিক প্রিন্ট ভিউ। সম্পূর্ণ অপরিবর্তনীয় রেজিস্টারের জন্য CSV/XLSX রপ্তানি করুন।',
+                        `${pagination.scopeLabel}. Export CSV/XLSX for the complete immutable register.`,
+                        `${pagination.scopeLabel}। সম্পূর্ণ অপরিবর্তনীয় রেজিস্টারের জন্য CSV/XLSX রপ্তানি করুন।`,
                       )}
                 </p>
               ) : null}
@@ -254,7 +363,9 @@ export function ReportPrintPreviewSheet({
               {report.checks.map((check) => (
                 <li key={check.key}>
                   {check.passed ? L('PASS', 'উত্তীর্ণ') : L('FAIL', 'ব্যর্থ')} — {localized(locale, check.labelEn, check.labelBn)}
-                  {check.differencePoisha && check.differencePoisha !== '0' ? ` (${L('difference', 'পার্থক্য')} ${check.differencePoisha} poisha)` : ''}
+                  {check.differencePoisha && check.differencePoisha !== '0'
+                    ? ` (${L('difference', 'পার্থক্য')}: ${money(BigInt(check.differencePoisha))})`
+                    : ''}
                 </li>
               ))}
             </ul>
@@ -362,7 +473,7 @@ export function ReportPrintPreviewSheet({
                 <tbody>
                   {(report as TrialBalanceReport).trialBalance.rows.map((row) => (
                     <tr key={row.accountId}>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.accountCode}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.accountCode}</td>
                       <td className="border border-black px-1 py-0.5">{localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.openingDebitPoisha))}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.openingCreditPoisha))}</td>
@@ -394,7 +505,7 @@ export function ReportPrintPreviewSheet({
                   {(report as GeneralLedgerReport).lines.map((line) => (
                     <tr key={`${line.journalId}-${line.lineNo}`}>
                       <td className="ql-num border border-black px-1 py-0.5">{line.postingDate}</td>
-                      <td className="border border-black px-1 py-0.5 font-mono">{line.journalNumber ?? ''}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{line.journalNumber ?? ''}</td>
                       <td className="border border-black px-1 py-0.5">{line.narration}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.debitPoisha))}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(line.creditPoisha))}</td>
@@ -420,7 +531,7 @@ export function ReportPrintPreviewSheet({
                 <tbody>
                   {((report as AgeingReport).ageing.rows as Array<Record<string, unknown>>).map((row) => (
                     <tr key={String(row.documentId)}>
-                      <td className="border border-black px-1 py-0.5 font-mono">{String(row.documentNo ?? row.supplierInvoiceNo ?? '')}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{String(row.documentNo ?? row.supplierInvoiceNo ?? '')}</td>
                       <td className="border border-black px-1 py-0.5">{String(row.partyNameEn ?? '')}</td>
                       <td className="ql-num border border-black px-1 py-0.5">{String(row.dueDate ?? '')}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(String(row.outstandingPoisha ?? '0')))}</td>
@@ -447,7 +558,7 @@ export function ReportPrintPreviewSheet({
                 <tbody>
                   {(report as StockValuation).rows.map((row) => (
                     <tr key={`${row.itemId}-${row.warehouseId}`}>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.sku}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.sku}</td>
                       <td className="border border-black px-1 py-0.5">{localized(locale, row.itemNameEn, row.itemNameBn ?? row.itemNameEn)}</td>
                       <td className="border border-black px-1 py-0.5">{row.warehouseCode}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{row.quantity}</td>
@@ -459,7 +570,16 @@ export function ReportPrintPreviewSheet({
               </div>
             ) : null}
 
-            {reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER' ? (
+            {reportKey === 'VAT_SALES_REGISTER' || reportKey === 'VAT_PURCHASE_REGISTER' ? (() => {
+              const reg = report as VatRegisterReport;
+              const pageBasePoisha = reg.rows.reduce((sum, row) => sum + BigInt(row.basePoisha ?? '0'), 0n);
+              const pageVatPoisha = reg.rows.reduce((sum, row) => sum + BigInt(row.vatPoisha ?? '0'), 0n);
+              const totalBasePoisha = BigInt(reg.totals?.basePoisha ?? '0');
+              const totalVatPoisha = BigInt(reg.totals?.vatPoisha ?? '0');
+              const startText = formatCount(pagination.rowStart ?? 0, numeral);
+              const endText = formatCount(pagination.rowEnd ?? 0, numeral);
+              const totalRowsText = formatCount(pagination.totalCount ?? reg.rows.length, numeral);
+              return (
               <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-collapse text-[8.5pt]">
                 <caption className="sr-only">{L('VAT register', 'মূসক রেজিস্টার')}</caption>
@@ -475,21 +595,44 @@ export function ReportPrintPreviewSheet({
                   </tr>
                 </thead>
                 <tbody>
-                  {(report as VatRegisterReport).rows.map((row) => (
+                  {reg.rows.map((row) => (
                     <tr key={`${row.documentId}-${row.lineNo}`}>
                       <td className="ql-num border border-black px-1 py-0.5">{row.documentDate}</td>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.documentNo ?? ''}</td>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.statutorySerial ?? ''}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.documentNo ?? ''}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.statutorySerial ?? ''}</td>
                       <td className="border border-black px-1 py-0.5">{row.partyNameEn}</td>
                       <td className="border border-black px-1 py-0.5">{row.taxCategory}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.basePoisha))}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{money(BigInt(row.vatPoisha))}</td>
                     </tr>
                   ))}
+                  <tr className="bg-black/[0.03] font-semibold">
+                    <td colSpan={5} className="ql-num border border-black px-1 py-0.5 text-right">
+                      {reg.rows.length > 0
+                        ? L(
+                            `Current page subtotal (rows ${startText}–${endText})`,
+                            `বর্তমান পৃষ্ঠার উপমোট (সারি ${startText}–${endText})`,
+                          )
+                        : L('Current page subtotal', 'বর্তমান পৃষ্ঠার উপমোট')}
+                    </td>
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">{money(pageBasePoisha)}</td>
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">{money(pageVatPoisha)}</td>
+                  </tr>
+                  <tr className="bg-black/[0.06] font-bold">
+                    <td colSpan={5} className="ql-num border border-black px-1 py-0.5 text-right">
+                      {L(
+                        `Full register total (${totalRowsText} rows)`,
+                        `সম্পূর্ণ রেজিস্টার মোট (${totalRowsText} সারি)`,
+                      )}
+                    </td>
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">{money(totalBasePoisha)}</td>
+                    <td className="ql-num border border-black px-1 py-0.5 text-right">{money(totalVatPoisha)}</td>
+                  </tr>
                 </tbody>
               </table>
               </div>
-            ) : null}
+              );
+            })() : null}
 
             {reportKey === 'VAT_RETURN_DRAFT' ? (
               <div className="space-y-3">
@@ -560,7 +703,7 @@ export function ReportPrintPreviewSheet({
                 <tbody>
                   {(report as JournalListingReport).entries.map((entry) => (
                     <tr key={entry.id}>
-                      <td className="border border-black px-1 py-0.5 font-mono">{entry.journalNumber ?? ''}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{entry.journalNumber ?? ''}</td>
                       <td className="ql-num border border-black px-1 py-0.5">{entry.postingDate}</td>
                       <td className="border border-black px-1 py-0.5">{entry.sourceModule}</td>
                       <td className="border border-black px-1 py-0.5">{entry.narrationEn}</td>
@@ -589,7 +732,7 @@ export function ReportPrintPreviewSheet({
                 <tbody>
                   {((report as Mushak65Report).rows ?? []).map((row) => (
                     <tr key={row.id}>
-                      <td className="border border-black px-1 py-0.5 font-mono font-bold">{row.mushak65Serial}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 font-bold">{row.mushak65Serial}</td>
                       <td className="ql-num border border-black px-1 py-0.5">{row.transferDate}</td>
                       <td className="border border-black px-1 py-0.5">
                         {row.sourceWarehouseCode} — {row.sourceWarehouseName}
@@ -597,7 +740,7 @@ export function ReportPrintPreviewSheet({
                       <td className="border border-black px-1 py-0.5">
                         {row.destinationWarehouseCode} — {row.destinationWarehouseName}
                       </td>
-                      <td className="border border-black px-1 py-0.5 font-mono">{row.vehicleNo ?? '—'}</td>
+                      <td className="ql-num border border-black px-1 py-0.5">{row.vehicleNo ?? '—'}</td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">
                         {money(BigInt(row.totalValuePoisha ?? '0'))}
                       </td>
@@ -634,9 +777,9 @@ export function ReportPrintPreviewSheet({
                 <tbody>
                   {((report as Mushak68Report).rows ?? []).map((row) => (
                     <tr key={row.documentId}>
-                      <td className="border border-black px-1 py-0.5 font-mono font-bold">{row.debitNoteSerial}</td>
+                      <td className="ql-num border border-black px-1 py-0.5 font-bold">{row.debitNoteSerial}</td>
                       <td className="ql-num border border-black px-1 py-0.5">{row.returnDate}</td>
-                      <td className="border border-black px-1 py-0.5 font-mono">
+                      <td className="ql-num border border-black px-1 py-0.5">
                         {row.originalMushak63Serial ?? row.originalInvoiceNo}
                       </td>
                       <td className="border border-black px-1 py-0.5">
@@ -691,13 +834,13 @@ export function ReportPrintPreviewSheet({
                     <tbody>
                       {((report as Mushak610Report).purchasesOver200k ?? []).map((row) => (
                         <tr key={`P-${row.documentId}`}>
-                          <td className="border border-black px-1 py-0.5 font-mono">{row.challanSerial ?? row.documentNo ?? ''}</td>
+                          <td className="ql-num border border-black px-1 py-0.5">{row.challanSerial ?? row.documentNo ?? ''}</td>
                           <td className="ql-num border border-black px-1 py-0.5">{row.issueDate}</td>
                           <td className="border border-black px-1 py-0.5">
                             {row.counterpartyName}
                             {row.counterpartyAddress ? ` · ${row.counterpartyAddress}` : ''}
                           </td>
-                          <td className="border border-black px-1 py-0.5 font-mono">
+                          <td className="ql-num border border-black px-1 py-0.5">
                             {row.counterpartyBin ?? L('UNREGISTERED', 'অনিবন্ধিত')}
                           </td>
                           <td className="ql-num border border-black px-1 py-0.5 text-right">
@@ -742,13 +885,13 @@ export function ReportPrintPreviewSheet({
                     <tbody>
                       {((report as Mushak610Report).salesOver200k ?? []).map((row) => (
                         <tr key={`S-${row.documentId}`}>
-                          <td className="border border-black px-1 py-0.5 font-mono">{row.challanSerial ?? row.documentNo ?? ''}</td>
+                          <td className="ql-num border border-black px-1 py-0.5">{row.challanSerial ?? row.documentNo ?? ''}</td>
                           <td className="ql-num border border-black px-1 py-0.5">{row.issueDate}</td>
                           <td className="border border-black px-1 py-0.5">
                             {row.counterpartyName}
                             {row.counterpartyAddress ? ` · ${row.counterpartyAddress}` : ''}
                           </td>
-                          <td className="border border-black px-1 py-0.5 font-mono">
+                          <td className="ql-num border border-black px-1 py-0.5">
                             {row.counterpartyBin ?? L('UNREGISTERED', 'অনিবন্ধিত')}
                           </td>
                           <td className="ql-num border border-black px-1 py-0.5 text-right">
@@ -795,7 +938,7 @@ export function ReportPrintPreviewSheet({
                     <tr key={String(row.id ?? `${row.itemId ?? idx}-${idx}`)}>
                       <td className="ql-num border border-black px-1 py-0.5">{String(row.date ?? row.documentDate ?? '—')}</td>
                       <td className="border border-black px-1 py-0.5">
-                        {String(row.sku ?? '') ? <><span className="font-mono">{String(row.sku)}</span> — </> : ''}
+                        {String(row.sku ?? '') ? <><span className="ql-num">{String(row.sku)}</span> — </> : ''}
                         {String(row.itemNameEn ?? row.description ?? '')}
                       </td>
                       <td className="ql-num border border-black px-1 py-0.5 text-right">{String(row.openingQty ?? '0')}</td>
@@ -880,7 +1023,7 @@ export function ReportPrintPreviewSheet({
                     ].map(([label, ref, val], idx) => (
                       <tr key={ref} className={idx === 3 || idx === 7 ? 'bg-black/[0.04] font-bold' : ''}>
                         <td className="border border-black px-1.5 py-1">{label}</td>
-                        <td className="border border-black px-1.5 py-1 font-mono">{ref}</td>
+                        <td className="ql-num border border-black px-1.5 py-1">{ref}</td>
                         <td className="ql-num border border-black px-1.5 py-1 text-right">{money(BigInt(val))}</td>
                       </tr>
                     ))}
@@ -901,10 +1044,10 @@ export function ReportPrintPreviewSheet({
               {L('Generated', 'তৈরি')}: {new Date(report.generatedAt).toISOString()} · {L('Template', 'টেমপ্লেট')}: {report.template.version} · {L('Review status', 'পর্যালোচনা অবস্থা')}: {reportReviewLabel(report.reviewStatus, locale)}
             </p>
             {isPaginated ? (
-              <p className="mt-1 font-semibold">
+              <p className="ql-num mt-1 font-semibold">
                 {L(
-                  'This print view shows the current page. Use CSV/XLSX export for the full register or listing.',
-                  'এই প্রিন্ট ভিউ বর্তমান পৃষ্ঠা দেখায়। সম্পূর্ণ রেজিস্টার বা তালিকার জন্য সিএসভি/এক্সএলএসএক্স রপ্তানি ব্যবহার করুন।',
+                  `${pagination.scopeLabel}. Use CSV/XLSX export for the full register or listing.`,
+                  `${pagination.scopeLabel}। সম্পূর্ণ রেজিস্টার বা তালিকার জন্য সিএসভি/এক্সএলএসএক্স রপ্তানি ব্যবহার করুন।`,
                 )}
               </p>
             ) : null}

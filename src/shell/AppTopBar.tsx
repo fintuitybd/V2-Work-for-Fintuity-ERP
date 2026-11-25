@@ -27,12 +27,13 @@ import { complianceApi, type ComplianceCalendarEvent } from '../compliance/api';
 
 export interface AppTopBarProps {
   currentPath: string;
+  navOpen?: boolean;
   onOpenMenu: () => void;
   onOpenPalette: () => void;
   menuTriggerRef?: RefObject<HTMLButtonElement>;
 }
 
-export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerRef }: AppTopBarProps) {
+export function AppTopBar({ currentPath, navOpen = false, onOpenMenu, onOpenPalette, menuTriggerRef }: AppTopBarProps) {
   const auth = useAuth();
   const navigate = useNavigate();
   const {
@@ -176,6 +177,8 @@ export function AppTopBar({ currentPath, onOpenMenu, onOpenPalette, menuTriggerR
           ref={menuTriggerRef}
           type="button"
           onClick={onOpenMenu}
+          aria-expanded={navOpen}
+          aria-controls="mobile-navigation-drawer"
           className="grid h-10 w-10 shrink-0 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:hidden"
           aria-label={L('Open navigation', 'নেভিগেশন খুলুন')}
         >

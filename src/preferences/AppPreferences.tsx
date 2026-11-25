@@ -20,7 +20,9 @@ import {
 } from 'react';
 import { formatPoisha } from '../core/money';
 import {
+  loadPreferredLocale,
   loadStoredPreferences,
+  MARKETING_LOCALE_KEY,
   saveStoredPreferences,
   type ExperienceMode,
   type StoredPreferences,
@@ -66,7 +68,7 @@ const TOAST_TIMEOUT_MS = 5200;
 function initialState(): AppPreferences {
   const stored: StoredPreferences = loadStoredPreferences();
   return {
-    locale: stored.locale ?? 'en-BD',
+    locale: loadPreferredLocale(),
     numeralScript: stored.numeralScript ?? 'latin',
     grouping: stored.grouping ?? 'LAKH_CRORE',
     mode: 'PRO',
@@ -164,6 +166,13 @@ export function AppPreferencesProvider({
   );
 
   const setLocale = useCallback((locale: Locale) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(MARKETING_LOCALE_KEY, locale);
+      } catch {
+        // Ignore blocked storage.
+      }
+    }
     setState((current) => ({ ...current, locale }));
   }, []);
   const setNumeralScript = useCallback((numeralScript: AppSettings['numeral']) => {

@@ -413,7 +413,7 @@ export function InstitutionalVoucherModal(props: InstitutionalVoucherModalProps)
               data-testid="voucher-print-trigger"
             >
               <Printer size={14} />
-              {L('Print / Save as PDF', 'প্রিন্ট / পিডিএফ সংরক্ষণ')}
+              {L('Print this page or save it as a PDF', 'এই পৃষ্ঠা প্রিন্ট করুন বা পিডিএফ হিসেবে সংরক্ষণ করুন')}
             </button>
           </div>
         </div>

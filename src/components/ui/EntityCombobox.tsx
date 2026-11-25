@@ -35,6 +35,10 @@ export interface EntityComboboxProps {
   onGridKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }
 
+export function shouldForwardComboboxEnterToGrid(open: boolean, hasHighlightedOption: boolean): boolean {
+  return !(open && hasHighlightedOption);
+}
+
 function getOptionKey(opt: EntityComboboxOption): string {
   return opt.id ?? opt.value ?? '';
 }
@@ -228,7 +232,9 @@ export function EntityCombobox({
             } else if (event.key === 'Enter' && open && filtered[highlightIdx]) {
               event.preventDefault();
               selectOption(filtered[highlightIdx]);
-              onGridKeyDown?.(event);
+              if (shouldForwardComboboxEnterToGrid(open, Boolean(filtered[highlightIdx]))) {
+                onGridKeyDown?.(event);
+              }
             } else if (event.key === 'Escape' && open) {
               event.preventDefault();
               setOpen(false);

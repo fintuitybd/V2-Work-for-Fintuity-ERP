@@ -66,8 +66,12 @@ function statusChip(status: CloseRun['status']): string {
   }
 }
 
-export default function ClosePage() {
-  const { locale } = usePreferences();
+export default function ClosePage({
+  initialView,
+}: {
+  initialView?: { periods: FiscalPeriod[]; runs: CloseRun[]; periodId?: string };
+}) {
+  const { locale, money } = usePreferences();
   const auth = useAuth();
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
@@ -79,15 +83,15 @@ export default function ClosePage() {
   const canReopen = auth.hasCompanyPermission('REOPEN_PERIOD');
   const canExport = auth.hasCompanyPermission('EXPORT_DATA');
 
-  const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
+  const [periods, setPeriods] = useState<FiscalPeriod[]>(initialView?.periods ?? []);
   const [fiscalYears, setFiscalYears] = useState<FiscalYear[]>([]);
   const [selectedFiscalYearId, setSelectedFiscalYearId] = useState('');
   const [yearEndReason, setYearEndReason] = useState('');
   const [yearEndConfirmOpen, setYearEndConfirmOpen] = useState(false);
   const [yearEndResult, setYearEndResult] = useState<FiscalYearCloseResult | null>(null);
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
-  const [periodId, setPeriodId] = useState('');
-  const [runs, setRuns] = useState<CloseRun[]>([]);
+  const [periodId, setPeriodId] = useState(initialView?.periodId ?? initialView?.periods[0]?.id ?? '');
+  const [runs, setRuns] = useState<CloseRun[]>(initialView?.runs ?? []);
   const [suspenseItems, setSuspenseItems] = useState<SuspenseItem[]>([]);
   const [suspenseRequests, setSuspenseRequests] = useState<SuspenseResolution[]>([]);
   const [suspenseAccounts, setSuspenseAccounts] = useState<Array<{ id: string; code: string; nameEn: string }>>([]);
@@ -103,7 +107,7 @@ export default function ClosePage() {
   const [resolveAttachment, setResolveAttachment] = useState('');
   const [suspenseDecision, setSuspenseDecision] = useState<{ id: string; action: 'APPROVE' | 'REJECT' } | null>(null);
   const [suspenseDecisionReason, setSuspenseDecisionReason] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialView);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -399,8 +403,8 @@ export default function ClosePage() {
         eyebrow={L('Period Closing & Integrity', 'হিসাবকাল সমাপনী ও অখণ্ডতা')}
         title={L('Month-end close checklist', 'মাস-শেষ সমাপনী চেকলিস্ট')}
         description={L(
-          'Verify readiness checks, attach close evidence, and submit for checker sign-off and period lock.',
-          'প্রস্তুতি যাচাই সম্পন্ন করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং হিসাবকাল লক করতে চেকার অনুমোদনের জন্য জমা দিন।',
+          'Verify readiness checks, attach close evidence, and send the period close to a reviewer for approval and period lock.',
+          'প্রস্তুতি যাচাই সম্পন্ন করুন, সমাপনী প্রমাণ সংযুক্ত করুন এবং অনুমোদন ও হিসাবকাল লক করার জন্য পর্যালোচকের কাছে পাঠান।',
         )}
         meta={
           <>
@@ -456,7 +460,7 @@ export default function ClosePage() {
                 <RefreshCcw size={15} /> {L('Recalculate controls', 'নিয়ন্ত্রণ পুনঃগণনা')}
               </button>
               <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={busy || failedChecks.length > 0 || evidenceReference.trim().length < 3} onClick={() => void submitRun()}>
-                <Send size={15} /> {L('Submit for checker', 'চেকারের জন্য জমা')}
+                <Send size={15} /> {L('Send period close for approval', 'হিসাবকাল সমাপনের জন্য অনুমোদন চান')}
               </button>
             </>
           ) : null}
@@ -482,6 +486,23 @@ export default function ClosePage() {
           ) : null}
         </div>
 
+        {selectedRun?.status === 'SUBMITTED' ? (
+          <div className="mt-4 rounded-xl border border-ql-info/35 bg-ql-info-soft p-3 text-[12.5px] text-ql-ink">
+            <p className="font-semibold">
+              {L(
+                'Waiting for independent reviewer approval',
+                'স্বতন্ত্র পর্যালোচকের অনুমোদনের অপেক্ষায়',
+              )}
+            </p>
+            <p className="mt-1 text-ql-ink-muted">
+              {L(
+                'A different reviewer (Owner or Controller) must approve or return this period. It appears in this Close checklist and on the Home approval queue.',
+                'একজন ভিন্ন পর্যালোচক (মালিক বা কন্ট্রোলার)-কে এই হিসাবকাল অনুমোদন বা ফেরত পাঠাতে হবে। এটি এই সমাপনী চেকলিস্টে এবং হোমের অনুমোদন তালিকায় দেখা যাবে।',
+              )}
+            </p>
+          </div>
+        ) : null}
+
         {selectedRun?.status === 'DRAFT' ? (
           <div className="mt-4 grid gap-3 rounded-xl border border-ql-border bg-ql-surface-muted/60 p-3 md:grid-cols-2">
             <label className="block text-[12px] font-semibold text-ql-ink-muted">
@@ -501,7 +522,7 @@ export default function ClosePage() {
               {decisionOpen === 'APPROVE' ? L('Approve this close and lock the period', 'এই সমাপনী অনুমোদন করে হিসাবকাল লক করুন') : L('Reject this close', 'এই সমাপনী প্রত্যাখ্যান করুন')}
             </p>
             <p className="mt-1 text-[12px] text-ql-ink-muted">
-              {L('The checker must be different from the maker and submitter. The reason is stored in the audit log.', 'চেকার মেকার ও জমাদানকারীর থেকে ভিন্ন হতে হবে। কারণ অডিট লগে সংরক্ষিত হবে।')}
+              {L('The reviewer must be a different person from the preparer and submitter. Your decision reason is saved in the audit log.', 'পর্যালোচক অবশ্যই প্রস্তুতকারী ও জমাদানকারীর চেয়ে ভিন্ন ব্যক্তি হতে হবে। আপনার সিদ্ধান্তের কারণ অডিট লগে সংরক্ষিত হবে।')}
             </p>
             <label className="mt-2 block text-[12px] font-semibold text-ql-ink-muted">
               {L('Decision reason', 'সিদ্ধান্তের কারণ')}
@@ -590,7 +611,7 @@ export default function ClosePage() {
                       </p>
                       {check.differencePoisha && check.differencePoisha !== '0' ? (
                         <p className="ql-num mt-1.5 inline-flex items-center rounded-full bg-ql-warning-soft px-2 py-0.5 text-[12px] font-semibold text-ql-warning">
-                          {L('Difference', 'পার্থক্য')}: {check.differencePoisha} poisha
+                          {L('Difference', 'পার্থক্য')}: {money(BigInt(check.differencePoisha))}
                         </p>
                       ) : null}
                     </div>
@@ -782,14 +803,14 @@ export default function ClosePage() {
         <section className="ql-card overflow-hidden">
           <div className="ql-card-header">
             <div>
-              <h2 className="text-[18px] font-semibold text-ql-ink">{L('Maker, checker and history', 'মেকার, চেকার ও ইতিহাস')}</h2>
+              <h2 className="text-[18px] font-semibold text-ql-ink">{L('Prepared by, reviewed by and activity history', 'প্রস্তুতকারী, পর্যালোচক ও কাজের ইতিহাস')}</h2>
             </div>
             <span className="text-[12px] text-ql-ink-muted">{L('Snapshot', 'স্ন্যাপশট')} <span className="ql-num">{selectedRun.snapshotHash?.slice(0, 12) ?? '—'}</span></span>
           </div>
           <dl className="grid gap-3 border-t border-ql-border px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Maker', 'মেকার')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.preparedByName}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.preparedAt)}</dd></div>
-            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Submitter', 'জমাদানকারী')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.submittedByName ?? '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.submittedAt)}</dd></div>
-            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Checker', 'চেকার')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.decidedByName ?? '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.decidedAt)}</dd></div>
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Prepared by', 'প্রস্তুতকারী')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.preparedByName}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.preparedAt)}</dd></div>
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Sent for approval by', 'অনুমোদনের জন্য পাঠিয়েছেন')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.submittedByName ?? '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.submittedAt)}</dd></div>
+            <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Reviewed by', 'পর্যালোচক')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.decidedByName ?? '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{formatInstant(selectedRun.decidedAt)}</dd></div>
             <div><dt className="text-[12px] font-semibold text-ql-ink-muted">{L('Evidence', 'প্রমাণ')}</dt><dd className="mt-0.5 text-[13px] font-semibold text-ql-ink">{selectedRun.evidenceReference || '—'}</dd><dd className="text-[12px] text-ql-ink-muted">{selectedRun.evidenceNote ?? ''}</dd></div>
           </dl>
           <div className="border-t border-ql-border px-4 py-3">

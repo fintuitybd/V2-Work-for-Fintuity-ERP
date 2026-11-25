@@ -170,7 +170,7 @@ type ReportRequest =
 
 export default function ReportsPage() {
   const auth = useAuth();
-  const { locale, money } = usePreferences();
+  const { locale, numeralScript, money } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const companyId = auth.activeCompany?.id ?? '';
 
@@ -268,6 +268,13 @@ export default function ReportsPage() {
   }
 
   useEffect(() => {
+    setCatalog(null);
+    setAccounts([]);
+    setReportRequest(null);
+    setPrintReport(null);
+    setEvidenceJournalId(null);
+    setDrillDownTarget(null);
+    setFeedback(null);
     if (!companyId) return;
     if (auth.demoMode) {
       setLoadingCatalog(false);
@@ -965,7 +972,11 @@ export default function ReportsPage() {
             report={printReport}
             reportKey={reportKey(tab)}
             locale={locale}
+            numeral={numeralScript}
             money={money}
+            canExportFull={canExport && tab !== 'CORPORATE_TAX'}
+            onExportCsv={() => void exportCsv()}
+            onExportXlsx={() => void exportXlsx()}
             onClose={() => setPrintReport(null)}
             onPrint={auditPrint}
           />

@@ -445,7 +445,7 @@ function DashboardPreview({ isBn }: { isBn: boolean }) {
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 1.1, delay: 0.55, ease: [0.22, 1, 0.36, 1] }}
     >
-      <div className="dashboard-shell" aria-label="Preview of the Fintuity ERP overview dashboard">
+      <div className="dashboard-shell" aria-label={isBn ? 'ফিনটুইটি ইআরপি ওভারভিউ ড্যাশবোর্ডের প্রিভিউ' : 'Preview of the Fintuity ERP overview dashboard'}>
         <aside className="dashboard-sidebar">
           <div className="dashboard-sidebar-brand">
             <span className="sidebar-brand-icon">
@@ -629,7 +629,7 @@ function DashboardPreview({ isBn }: { isBn: boolean }) {
               </span>
               <img
                 src="/marketing/screens/sales-lines.jpg"
-                alt="Illustrative management accounts layout preview"
+                alt={isBn ? 'ব্যবস্থাপনা হিসাব বিন্যাসের নমুনা প্রিভিউ' : 'Illustrative management accounts layout preview'}
                 className="hidden"
                 aria-hidden="true"
               />
@@ -1327,7 +1327,7 @@ function StatutoryMatrixSection({ isBn }: { isBn: boolean }) {
           <div className="max-w-2xl">
             <Reveal className="section-kicker">
               <span className="kicker-dot" />{' '}
-              {isBn ? 'সংবিধিবদ্ধ ম্যাট্রিক্স' : 'BANGLADESH STATUTORY COVERAGE MATRIX'}
+              {isBn ? 'ভ্যাট ও করের ফরম' : 'BANGLADESH VAT AND TAX FORMS'}
             </Reveal>
             <Reveal delay={0.06}>
               <h2
@@ -1792,7 +1792,12 @@ function DemoModal({ onClose, isBn }: { onClose: () => void; isBn: boolean }) {
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <button className="modal-close" type="button" onClick={onClose} aria-label="Close demo form">
+        <button
+          className="modal-close"
+          type="button"
+          onClick={onClose}
+          aria-label={isBn ? 'ডেমো ফর্ম বন্ধ করুন' : 'Close demo form'}
+        >
           <X size={20} />
         </button>
         <div className="modal-mark">
@@ -1971,7 +1976,7 @@ export default function LandingPage() {
     { label: isBn ? 'কেন ফিনটুইটি' : 'Why Fintuity', href: '#why' },
     { label: isBn ? 'প্ল্যাটফর্ম' : 'Platform', href: '#platform' },
     { label: isBn ? 'ওয়ার্কস্টেশন' : 'Workstations', href: '#workflows' },
-    { label: isBn ? 'সংবিধিবদ্ধ ম্যাট্রিক্স' : 'Statutory Matrix', href: '#statutory-matrix' },
+    { label: isBn ? 'ভ্যাট ও করের ফরম' : 'VAT and tax forms', href: '#statutory-matrix' },
     { label: isBn ? 'এনবিআর কমপ্লায়েন্স' : 'Compliance', href: '#compliance' },
     { label: isBn ? 'প্রশ্নোত্তর' : 'FAQs', href: '#faqs' },
   ];
@@ -1987,7 +1992,7 @@ export default function LandingPage() {
       <header className={`site-header ${scrolled ? 'is-scrolled' : ''}`}>
         <div className="nav-inner">
           <Brand onClick={() => setMobileOpen(false)} />
-          <nav className="desktop-nav" aria-label="Main navigation">
+          <nav className="desktop-nav" aria-label={isBn ? 'প্রধান নেভিগেশন' : 'Main navigation'}>
             {navLinks.map((link) => (
               <a key={link.href} href={link.href}>
                 {link.label}
@@ -2013,7 +2018,15 @@ export default function LandingPage() {
             className="mobile-toggle"
             type="button"
             onClick={() => setMobileOpen((open) => !open)}
-            aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+            aria-label={
+              mobileOpen
+                ? isBn
+                  ? 'মেনু বন্ধ করুন'
+                  : 'Close menu'
+                : isBn
+                  ? 'মেনু খুলুন'
+                  : 'Open menu'
+            }
             aria-expanded={mobileOpen}
           >
             {mobileOpen ? <X size={25} /> : <Menu size={25} />}
@@ -2023,7 +2036,7 @@ export default function LandingPage() {
           {mobileOpen && (
             <motion.nav
               className="mobile-menu"
-              aria-label="Mobile navigation"
+              aria-label={isBn ? 'মোবাইল নেভিগেশন' : 'Mobile navigation'}
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
@@ -2236,7 +2249,7 @@ export default function LandingPage() {
                     : 'Powerful tools for every moving part of your business, all working from the same source of truth.'}
                 </p>
               </Reveal>
-              <div className="module-tabs" role="tablist" aria-label="Explore Fintuity modules">
+              <div className="module-tabs" role="tablist" aria-label={isBn ? 'ফিনটুইটি মডিউলসমূহ দেখুন' : 'Explore Fintuity modules'}>
                 {modules.map((module, index) => (
                   <button
                     className={`module-tab ${activeModule === index ? 'is-active' : ''}`}
@@ -2723,7 +2736,7 @@ export default function LandingPage() {
               <a href="#why">{isBn ? 'কেন ফিনটুইটি' : 'Why Fintuity'}</a>
               <a href="#platform">{isBn ? 'প্ল্যাটফর্ম' : 'Platform'}</a>
               <a href="#workflows">{isBn ? 'ওয়ার্কস্টেশন' : 'Workflows'}</a>
-              <a href="#statutory-matrix">{isBn ? 'সংবিধিবদ্ধ ম্যাট্রিক্স' : 'Statutory Matrix'}</a>
+              <a href="#statutory-matrix">{isBn ? 'ভ্যাট ও করের ফরম' : 'VAT and tax forms'}</a>
               <a href="#compliance">{isBn ? 'এনবিআর কমপ্লায়েন্স' : 'NBR Compliance'}</a>
               <a href="#bangladesh">{isBn ? 'বাংলাদেশ' : 'Built for Bangladesh'}</a>
             </div>

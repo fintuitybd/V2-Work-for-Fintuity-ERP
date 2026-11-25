@@ -58,6 +58,7 @@ const ICONS: Record<NavigationIcon, typeof LayoutDashboard> = {
 export interface AppSidebarProps {
   currentPath: string;
   mobileOpen: boolean;
+  isDesktop?: boolean;
   rail: boolean;
   onClose: () => void;
   onToggleRail: () => void;
@@ -65,9 +66,25 @@ export interface AppSidebarProps {
   menuTriggerRef?: RefObject<HTMLButtonElement>;
 }
 
+const SIDEBAR_FOCUSABLE =
+  'a[href], button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function isElementVisible(el: HTMLElement): boolean {
+  if (el.hasAttribute('disabled') || el.getAttribute('aria-hidden') === 'true') return false;
+  if (typeof window === 'undefined') return true;
+  let current: HTMLElement | null = el;
+  while (current) {
+    const style = window.getComputedStyle(current);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    current = current.parentElement;
+  }
+  return true;
+}
+
 export function AppSidebar({
   currentPath,
   mobileOpen,
+  isDesktop: isDesktopProp,
   rail,
   onClose,
   onToggleRail,
@@ -78,7 +95,8 @@ export function AppSidebar({
   const { locale, defaultBranchId, setDefaultBranchId, publishToast } = usePreferences();
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [isDesktop, setIsDesktop] = useState(true);
+  const [localIsDesktop, setLocalIsDesktop] = useState(true);
+  const isDesktop = isDesktopProp ?? localIsDesktop;
   const asideRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const active = resolveNavigationPath(currentPath)?.section.key ?? 'HOME';
@@ -93,24 +111,72 @@ export function AppSidebar({
   );
 
   useEffect(() => {
+    if (isDesktopProp !== undefined) return undefined;
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
     const mql = window.matchMedia('(min-width: 1024px)');
-    setIsDesktop(mql.matches);
-    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+    setLocalIsDesktop(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setLocalIsDesktop(event.matches);
     mql.addEventListener('change', onChange);
     return () => mql.removeEventListener('change', onChange);
-  }, []);
+  }, [isDesktopProp]);
+
+  const dismissDrawer = useCallback(() => {
+    onClose();
+    if (!isDesktop) {
+      window.setTimeout(() => menuTriggerRef?.current?.focus(), 0);
+    }
+  }, [isDesktop, menuTriggerRef, onClose]);
 
   useEffect(() => {
     const asideEl = asideRef.current;
-    if (!asideEl) return;
+    if (!asideEl) return undefined;
     asideEl.inert = !isDesktop && !mobileOpen;
-    if (!isDesktop && mobileOpen) {
-      const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 0);
-      return () => window.clearTimeout(timer);
+    if (isDesktop || !mobileOpen) return undefined;
+
+    const previousOverflow = typeof document !== 'undefined' ? document.body.style.overflow : '';
+    if (typeof document !== 'undefined') {
+      document.body.style.overflow = 'hidden';
     }
-    return undefined;
-  }, [isDesktop, mobileOpen]);
+    const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 0);
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissDrawer();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(asideEl.querySelectorAll<HTMLElement>(SIDEBAR_FOCUSABLE)).filter(isElementVisible);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        closeBtnRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!asideEl.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('keydown', onKeyDown);
+      if (typeof document !== 'undefined') {
+        document.body.style.overflow = previousOverflow;
+      }
+    };
+  }, [dismissDrawer, isDesktop, mobileOpen]);
 
   const changeCompany = async (companyId: string) => {
     if (!companyId || companyId === auth.activeCompany?.id) return;
@@ -150,17 +216,15 @@ export function AppSidebar({
     };
   }, [company?.id]);
 
-  const dismissDrawer = () => {
-    onClose();
-    if (!isDesktop) {
-      window.setTimeout(() => menuTriggerRef?.current?.focus(), 0);
-    }
-  };
+  const isMobileModal = !isDesktop && mobileOpen;
 
   return (
     <aside
+      id="mobile-navigation-drawer"
       ref={asideRef}
-      aria-label={L('Main navigation', 'প্রধান নেভিগেশন')}
+      role={isMobileModal ? 'dialog' : undefined}
+      aria-modal={isMobileModal ? true : undefined}
+      aria-label={isMobileModal ? L('Navigation menu', 'নেভিগেশন মেনু') : L('Main navigation', 'প্রধান নেভিগেশন')}
       className={`ql-terra-sidebar-texture fixed inset-y-0 left-0 z-50 flex w-[264px] flex-col border-r border-white/[0.08] text-[#b3c4c8] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
         rail ? 'lg:w-[74px]' : 'lg:w-[264px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}

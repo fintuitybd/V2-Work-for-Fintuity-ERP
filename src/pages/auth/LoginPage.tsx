@@ -11,6 +11,13 @@ function safeReturnTo(value: string | null): string {
   return value;
 }
 
+type LoginErrorState =
+  | { kind: 'expired' }
+  | { kind: 'loginFailed' }
+  | { kind: 'sandboxFailed' }
+  | { kind: 'server'; message: string }
+  | null;
+
 export default function LoginPage() {
   const ui = useAuthUi();
   const auth = useAuth();
@@ -21,9 +28,31 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const passwordId = useId();
-  const [error, setError] = useState<string | null>(params.get('expired') === '1' ? ui.L('Your session expired. Sign in again to continue.', 'আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।') : null);
+  const [errorState, setErrorState] = useState<LoginErrorState>(() =>
+    params.get('expired') === '1' ? { kind: 'expired' } : null,
+  );
   const [pending, setPending] = useState(false);
   const [sandboxPending, setSandboxPending] = useState(false);
+
+  const errorMessage =
+    errorState === null
+      ? null
+      : errorState.kind === 'expired'
+        ? ui.L(
+            'Your session expired. Sign in again to continue.',
+            'আপনার সেশন শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।',
+          )
+        : errorState.kind === 'loginFailed'
+          ? ui.L(
+              'Sign-in could not be completed. Try again.',
+              'সাইন ইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
+            )
+          : errorState.kind === 'sandboxFailed'
+            ? ui.L(
+                'Practice workspace login could not be completed. Try again.',
+                'অনুশীলনের কর্মক্ষেত্রে লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
+              )
+            : errorState.message;
 
   if (auth.status === 'authenticated') {
     return <Navigate to={returnTo} replace />;
@@ -31,16 +60,16 @@ export default function LoginPage() {
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    setError(null);
+    setErrorState(null);
     setPending(true);
     try {
       await auth.login(email.trim(), password);
       navigate(returnTo, { replace: true });
     } catch (caught) {
-      setError(
+      setErrorState(
         caught instanceof ApiError
-          ? caught.message
-          : ui.L('Sign-in could not be completed. Try again.', 'সাইন ইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।'),
+          ? { kind: 'server', message: caught.message }
+          : { kind: 'loginFailed' },
       );
     } finally {
       setPending(false);
@@ -48,19 +77,16 @@ export default function LoginPage() {
   };
 
   const enterSandbox = async (): Promise<void> => {
-    setError(null);
+    setErrorState(null);
     setSandboxPending(true);
     try {
       await auth.sandboxLogin();
       navigate(returnTo, { replace: true });
     } catch (caught) {
-      setError(
+      setErrorState(
         caught instanceof ApiError
-          ? caught.message
-          : ui.L(
-              'Live sandbox login could not be completed. Try again.',
-              'লাইভ স্যান্ডবক্স লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
-            ),
+          ? { kind: 'server', message: caught.message }
+          : { kind: 'sandboxFailed' },
       );
     } finally {
       setSandboxPending(false);
@@ -90,7 +116,7 @@ export default function LoginPage() {
         </div>
       ) : null}
 
-      {error ? <AuthError message={error} /> : null}
+      {errorMessage ? <AuthError message={errorMessage} /> : null}
 
       <form onSubmit={submit} className="space-y-4">
         <Field label={ui.L('Email address', 'ইমেইল ঠিকানা')}>
@@ -161,10 +187,12 @@ export default function LoginPage() {
       {auth.demoMode ? (
         <button
           type="button"
-          onClick={() => navigate('/app', { replace: true })}
+          onClick={() => void enterSandbox()}
+          disabled={pending || sandboxPending}
           className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center text-[14px]"
         >
-          {ui.L('Enter the synthetic demo', 'কৃত্রিম ডেমোতে প্রবেশ করুন')}
+          {sandboxPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
+          {ui.L('Open practice workspace', 'অনুশীলনের কর্মক্ষেত্র খুলুন')}
         </button>
       ) : import.meta.env.DEV || import.meta.env.VITE_ALLOW_SANDBOX_LOGIN === 'true' ? (
         <button
@@ -174,7 +202,7 @@ export default function LoginPage() {
           className="ql-btn ql-btn-secondary mt-3 min-h-11 w-full justify-center text-[14px]"
         >
           {sandboxPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : null}
-          {ui.L('Enter Live Sandbox Workspace', 'লাইভ স্যান্ডবক্স ওয়ার্কস্পেসে প্রবেশ করুন')}
+          {ui.L('Open practice workspace', 'অনুশীলনের কর্মক্ষেত্র খুলুন')}
         </button>
       ) : null}
     </AuthLayout>
