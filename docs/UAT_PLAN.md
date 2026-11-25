@@ -91,3 +91,5 @@ UAT is complete only when:
 | Release approved              | ____________________ | ☐ Go ☐ No-go      | __________ |
 
 **Current sign-off: none. Release remains NO-GO.**
+
+> **Card 14 Binding Record:** The scoped Service-SME pilot decision package, exclusion register (`EXC-01..08`), automated pre-qualification workbook (`server/tests/integration/card14SmePilotWorkbook.test.ts`), open defect dispositions (`RCPT-IDEM-01`, `SCOPE-ENF-01`, `PERF-SME-01`, `INFRA-01`), parallel-books protocol, and 5-party unsigned stakeholder matrix are assembled in `docs/superpowers/plans/2026-11-22-release-recovery/CARD_14_SME_PILOT_DECISION.md` (**Decision: `HOLD`**).

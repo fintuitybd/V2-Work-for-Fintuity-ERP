@@ -44,18 +44,18 @@ evidence, not an intention. The release is **not approved** while any mandatory 
 
 ## C. Localization and accessibility gates
 
-| Gate                                           | Evidence required            | Phase 15 status                                                                          |
-| ---------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------- |
-| English/Bangla key parity                      | `tests/localization.test.ts` | PASS — complete, non-empty, placeholders match                                           |
-| Number/date/currency formatting                | `tests/localization.test.ts` | PASS                                                                                     |
-| No hard-coded English in Bangla session        | screen audit                 | **FAIL** — setup step bodies and some deep panels remain English-only                    |
-| Native accountant terminology review           | signed review record         | **NOT AVAILABLE** — external reviewer required                                           |
-| Report/PDF/Excel labels in both languages      | review evidence              | PARTIAL — server templates are English; statutory review pending                         |
-| Self-hosted fonts                              | no Google Fonts request      | PASS                                                                                     |
-| No working text below 12px in production pages | DOM/source audit             | PASS for reviewed production pages; demo remains legacy                                  |
-| Keyboard/focus/skip link                       | browser checks               | PASS in Phase 14 evidence; 200% zoom not re-run                                          |
-| Screen-reader pass in Bangla                   | manual evidence              | NOT RUN                                                                                  |
-| 360/768/1440 screenshots                       | evidence pack                | PARTIAL — 360/768 not available in the current browser; Phase 13 checked the public site |
+| Gate                                           | Evidence required            | Current status (`7a07c7d` + Card 14 review)                                                                       |
+| ---------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| English/Bangla key parity                      | `tests/localization.test.ts` | PASS — complete, non-empty, placeholders match                                                                    |
+| Number/date/currency formatting                | `tests/localization.test.ts` | PASS                                                                                                              |
+| No hard-coded English in Bangla session        | screen audit                 | PARTIAL — Card 12 (`7a07c7d`) fixed setup/dashboard/auth/close/print UX; deep excluded panels remain English-only |
+| Native accountant terminology review           | signed review record         | **NOT AVAILABLE** — Card 12 human sign-off #1 (Bangladesh accounts team) OPEN                                     |
+| Report/PDF/Excel labels in both languages      | review evidence              | PARTIAL — Chrome CDP A4 EN/BN PDFs verified (`7a07c7d`); physical paper print & statutory review OPEN             |
+| Self-hosted fonts                              | no Google Fonts request      | PASS                                                                                                              |
+| No working text below 12px in production pages | DOM/source audit             | PASS for reviewed production pages; demo remains legacy                                                           |
+| Keyboard/focus/skip link                       | browser checks               | PASS in Card 12 Chrome CDP checks (drawer focus trap, Escape, Tab); physical AT pending                           |
+| Screen-reader pass in Bangla                   | manual evidence              | **NOT RUN** — Card 12 human sign-off #3 (`NVDA` / `VoiceOver`) OPEN                                               |
+| 360/768/1440 screenshots                       | evidence pack                | PASS in Card 12 CDP (`320`, `360×800`, `640`, `800`, `1280×800`)                                                  |
 
 ## D. Performance gates
 
@@ -70,24 +70,29 @@ evidence, not an intention. The release is **not approved** while any mandatory 
 
 ## E. Release operations gates
 
-| Gate                           | Evidence required                  | Current status (`cf9bee1` + Card 13 rehearsal)                                                 |
-| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Staging deployment             | staging URL + smoke evidence       | **PARTIAL** — local HTTPS + SMTP synthetic staging passed; external cloud origin pending       |
-| Migration rehearsal on staging | command output on staging          | PASS on disposable PG 17.11 (`0028->0036`); external PG 16.15 pending                          |
-| Accountant UAT (2–3 users)     | signed scenario results            | **NOT AVAILABLE** (Cards 08–12 PASS + Card 14 UAT pending)                                     |
-| Tax-counsel/rule-pack approval | named reviewer + source references | **NOT AVAILABLE** — pack remains `PENDING_TAX_COUNSEL`                                         |
-| Legal/privacy/terms review     | approved documents                 | **NOT AVAILABLE** — formal terms & retention pending legal review                              |
-| Rollback plan                  | tested restore/rollback evidence   | PARTIAL — encrypted offsite restore & reconciliation rehearsed locally; external infra pending |
-| Monitoring/alerts live         | alert test evidence                | **NOT RUN** — vendor/host decision outstanding                                                 |
-| Support playbook               | this repository                    | PASS — `docs/SUPPORT_PLAYBOOK.md` (named owners still OPEN)                                    |
-| Admin/accountant guides        | this repository                    | PASS — drafts, native review required                                                          |
-| Human release sign-off         | named approver and date            | **NOT PROVIDED**                                                                               |
+| Gate                           | Evidence required                      | Current status (`7a07c7d` + Card 13/14 package)                                                        |
+| ------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Staging deployment             | staging URL + smoke evidence           | **PARTIAL** — local HTTPS + SMTP synthetic staging passed; external cloud origin pending               |
+| Migration rehearsal on staging | command output on staging              | PASS on disposable PG 17.11 (`0028->0036`); external PG 16.15 pending                                  |
+| Pilot exclusion enforcement    | server route gate for excluded modules | **OPEN (`SCOPE-ENF-01`)** — excluded routes still registered in `server/src/app.ts`                    |
+| Accountant UAT (2–3 users)     | signed scenario results                | **NOT AVAILABLE** — Card 14 automated SME workbook passed (`PG 17.11`), human staging UAT NOT EXECUTED |
+| Tax-counsel/rule-pack approval | named reviewer + source references     | **NOT AVAILABLE** — pack remains `PENDING_TAX_COUNSEL`                                                 |
+| Legal/privacy/terms review     | approved documents                     | **NOT AVAILABLE** — formal terms & retention pending legal review                                      |
+| Rollback plan                  | tested restore/rollback evidence       | PARTIAL — encrypted offsite restore & reconciliation rehearsed locally; external infra pending         |
+| Monitoring/alerts live         | alert test evidence                    | **NOT RUN** — vendor/host decision outstanding                                                         |
+| Support playbook               | this repository                        | PASS — `docs/SUPPORT_PLAYBOOK.md` (named owners still OPEN)                                            |
+| Admin/accountant guides        | this repository                        | PASS — drafts, native review required                                                                  |
+| Human release sign-off         | named approver and date                | **NOT PROVIDED** — 5/5 Card 14 named signers UNSIGNED (`CARD_14_SME_PILOT_DECISION.md`)                |
 
 ## Go/no-go
 
-**Current decision: NO-GO.** Local synthetic staging, encrypted restore, least-privilege DB role,
-scoped tenant exit, and Review-06 load profiles passed on disposable PG 17.11, and high-severity
-production `npm audit` findings are 0. Mandatory external/human gates remain open: live HTTPS
-infrastructure + SMTP + monitoring/alerts, GitHub CI `postgres:16.15-alpine` + container image scan,
-upstream Cards 08–12 `PASS` sign-off, native localization/accountant UAT, tax-counsel approval,
-legal/privacy/retention review, and human sign-off.
+**Current decision: NO-GO (`HOLD`).** Automated Service-SME workbook (`card14SmePilotWorkbook.test.ts`),
+Card 12 Chrome CDP fault-injection/A4-PDF UAT (`7a07c7d`), local synthetic staging, encrypted restore,
+least-privilege DB role, scoped tenant exit, and Review-06 load profiles passed on disposable PG 17.11,
+and high-severity production `npm audit` findings are 0. Card 14 SME pilot remains **HOLD** pending:
+`RCPT-IDEM-01` (Card 05 receipt idempotency conflict check), `SCOPE-ENF-01` (server route exclusion gate),
+`PERF-SME-01` (Profile 1 SME cold-read `p95` `26.00 s` remediation), `INFRA-01` (live cloud HTTPS staging
+
+- SMTP + monitoring/alerts + GitHub CI `postgres:16.15-alpine` + container image scan), Cards 08–11 formal
+  `PASS` closure, Card 12's 3 human sign-offs, human staging UAT + parallel-books match, tax-counsel approval,
+  legal/privacy/retention review, and all 5 named stakeholder signatures in `CARD_14_SME_PILOT_DECISION.md`.
