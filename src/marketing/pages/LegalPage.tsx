@@ -79,6 +79,24 @@ export default function LegalPage() {
           )}
         </p>
 
+        <h2>{t(l('Data portability, governance and recovery boundaries', 'ডেটা পোর্টেবিলিটি, পরিচালনা ও পুনরুদ্ধার সীমা'))}</h2>
+        <p>
+          {t(
+            l(
+              'Authorised company users with data-export permission can download a scoped portable JSON exit bundle containing their company profile, grants, chart of accounts, journals, subledgers, control proofs, issued report evidence and company-scoped audit events. Payroll personal identifiers remain redacted unless the caller holds payroll privacy permission.',
+              'ডেটা এক্সপোর্ট অনুমতিপ্রাপ্ত অনুমোদিত কোম্পানি ব্যবহারকারীরা কোম্পানির প্রোফাইল, অনুমতি, হিসাবের তালিকা, জার্নাল, সাব-লেজার, নিয়ন্ত্রণ প্রমাণ, ইস্যুকৃত রিপোর্ট প্রমাণ এবং কোম্পানি-সীমাবদ্ধ অডিট ইভেন্টসহ একটি পোর্টেবল JSON এক্সিট বান্ডেল ডাউনলোড করতে পারেন। পে-রোল গোপনীয়তা অনুমতি না থাকলে ব্যক্তিগত শনাক্তকরণ তথ্য গোপন থাকে।',
+            ),
+          )}
+        </p>
+        <p>
+          {t(
+            l(
+              'Privacy request ownership, statutory accounting retention schedules, hosting region selection, encrypted backup retention and recovery objectives (RPO/RTO) are formalised in a signed deployment or design-partner agreement prior to any live customer data onboarding. No service-level or recovery guarantee is implied by preview documentation.',
+              'গোপনীয়তা অনুরোধের মালিকানা, সংবিধিবদ্ধ হিসাব সংরক্ষণ সময়সূচি, হোস্টিং অঞ্চল নির্বাচন, এনক্রিপ্টেড ব্যাকআপ সংরক্ষণ ও পুনরুদ্ধার লক্ষ্যমাত্রা (RPO/RTO) বাস্তব গ্রাহক ডেটা গ্রহণের আগে স্বাক্ষরিত চুক্তিতে নির্ধারিত হয়। প্রাক-মূল্যায়ন নথি থেকে কোনো সেবা-স্তর বা পুনরুদ্ধার নিশ্চয়তা প্রযোজ্য হয় না।',
+            ),
+          )}
+        </p>
+
         <h2>{t(l('Company details', 'কোম্পানির বিবরণ'))}</h2>
         <p>
           {t(

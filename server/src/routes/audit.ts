@@ -11,6 +11,7 @@ import {
   listAuditEvents,
   listOrganisationAuditEvents,
 } from '../audit/auditQueryService.ts';
+import { generateScopedTenantExitBundle } from '../audit/tenantExitService.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const organisationParams = z.object({ organisationId: z.string().uuid() });
@@ -151,6 +152,26 @@ export const auditRoutes: FastifyPluginAsync = async (app) => {
       reply.header('content-type', 'text/csv; charset=utf-8');
       reply.header('content-disposition', `attachment; filename="${exported.filename}"`);
       return exported.csv;
+    },
+  );
+
+  app.get(
+    '/companies/:companyId/tenant-exit/export',
+    { config: { auth: { mode: 'company', permission: 'EXPORT_DATA' } } },
+    async (request, reply) => {
+      const context = companyContext(request);
+      const { companyId } = parseInput(companyParams, request.params);
+      const includeSensitivePayrollPii = context.auth.permissions.includes('VIEW_PAYROLL_PII');
+      const result = await generateScopedTenantExitBundle(
+        app.db,
+        companyId,
+        { includeSensitivePayrollPii },
+        context.audit,
+      );
+      reply.header('content-type', 'application/json; charset=utf-8');
+      reply.header('content-disposition', `attachment; filename="${result.filename}"`);
+      reply.header('x-content-sha256', result.manifest.bundleSha256);
+      return result.bundleJson;
     },
   );
 };

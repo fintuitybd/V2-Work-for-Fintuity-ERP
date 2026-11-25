@@ -55,6 +55,7 @@ const environmentSchema = z.object({
     .optional()
     .transform((value) => value === 'true'),
   DB_SSL: z.enum(['disable', 'require']).default('disable'),
+  DB_SSL_CA_FILE: z.string().min(1).optional(),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
   DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(0).default(30_000),
   DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1_000).default(5_000),
@@ -132,6 +133,7 @@ export interface AppConfig {
   logLevel: LogLevel;
   trustProxy: boolean;
   dbSsl: 'disable' | 'require';
+  dbSslCaFile?: string;
   dbPoolMax: number;
   dbIdleTimeoutMs: number;
   dbConnectionTimeoutMs: number;
@@ -187,12 +189,19 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const env = parsed.data;
+  const emailMode = (env.EMAIL_MODE ?? env.EMAIL_TRANSPORT) as EmailTransportName;
   if (env.NODE_ENV === 'production') {
     const origin = new URL(env.APP_ORIGIN);
     if (origin.hostname === 'localhost' || origin.hostname === '127.0.0.1' || origin.hostname === '[::1]') {
       throw new ConfigurationError([
         'APP_ORIGIN must be the public application origin in production, not a localhost address.',
       ]);
+    }
+    if (origin.protocol !== 'https:') {
+      throw new ConfigurationError(['APP_ORIGIN must use https:// in production.']);
+    }
+    if (emailMode === 'smtp' && !env.SMTP_HOST?.trim()) {
+      throw new ConfigurationError(['SMTP_HOST is required when EMAIL_TRANSPORT=smtp in production.']);
     }
   }
 
@@ -204,6 +213,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     logLevel: env.LOG_LEVEL,
     trustProxy: env.TRUST_PROXY,
     dbSsl: env.DB_SSL,
+    ...(env.DB_SSL_CA_FILE?.trim() ? { dbSslCaFile: env.DB_SSL_CA_FILE.trim() } : {}),
     dbPoolMax: env.DB_POOL_MAX,
     dbIdleTimeoutMs: env.DB_IDLE_TIMEOUT_MS,
     dbConnectionTimeoutMs: env.DB_CONNECTION_TIMEOUT_MS,

@@ -82,11 +82,31 @@ jobs:
       - name: Smoke test server rendering
         run: npm run selfcheck:render
 
+      - name: Install PostgreSQL 16 client tools for backup-restore parity
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-16
+
       - name: Backup and restore drill
+        env:
+          PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
+          PG_RESTORE: /usr/lib/postgresql/16/bin/pg_restore
         run: npm run drill:backup-restore
 
+      - name: Dependency vulnerability audit (production dependencies, high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Frontend production build
-        run: npm run build
+        env:
+          VITE_PUBLIC_SITE_URL: ${{ vars.VITE_PUBLIC_SITE_URL || 'https://staging.fintuity.example' }}
+        run: |
+          npm run build
+          if grep -q 'http://localhost' dist/index.html; then
+            echo "FAIL dist/index.html contains localhost canonical/OG URL"
+            exit 1
+          fi
 
       - name: Bundle performance budgets
         run: npm run check:bundle
@@ -97,12 +117,19 @@ jobs:
       - name: Server production build
         run: npm run build:server
 
+      - name: Record artifact SHA-256 digests
+        run: |
+          mkdir -p .tmp
+          sha256sum package-lock.json dist/index.html server/dist/index.js > .tmp/artifact-digests.sha256
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: build-artifacts
+          if-no-files-found: warn
           path: |
             dist/
             server/dist/
+            .tmp/artifact-digests.sha256
             scripts/LedgerVault-Audit-Pack-*.xlsx
           retention-days: 7

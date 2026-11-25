@@ -62,4 +62,36 @@ describe('server configuration', () => {
     expect(() => loadConfig({ ...validEnvironment, PORT: '70000' })).toThrowError(ConfigurationError);
     expect(() => loadConfig({ ...validEnvironment, DB_SSL: 'sometimes' })).toThrowError(ConfigurationError);
   });
+
+  it('rejects non-https APP_ORIGIN and missing SMTP_HOST for smtp transport in production', () => {
+    expect(() =>
+      loadConfig({
+        ...validEnvironment,
+        NODE_ENV: 'production',
+        APP_ORIGIN: 'http://app.example.test',
+      }),
+    ).toThrowError(ConfigurationError);
+
+    expect(() =>
+      loadConfig({
+        ...validEnvironment,
+        NODE_ENV: 'production',
+        APP_ORIGIN: 'https://app.example.test',
+        EMAIL_TRANSPORT: 'smtp',
+      }),
+    ).toThrowError(ConfigurationError);
+
+    const validProd = loadConfig({
+      ...validEnvironment,
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://app.example.test',
+      EMAIL_TRANSPORT: 'smtp',
+      SMTP_HOST: 'smtp.example.test',
+      DB_SSL: 'require',
+      DB_SSL_CA_FILE: '/etc/ssl/certs/rds-ca.pem',
+    });
+    expect(validProd.dbSsl).toBe('require');
+    expect(validProd.dbSslCaFile).toBe('/etc/ssl/certs/rds-ca.pem');
+    expect(validProd.email.host).toBe('smtp.example.test');
+  });
 });

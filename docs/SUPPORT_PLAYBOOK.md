@@ -86,7 +86,25 @@ checker. Reopen requires the `REOPEN_PERIOD` permission and a reason.
 Follow `docs/OPERATIONS.md`. Support must not restore over the live database. A restore is a controlled
 incident action with an approver and a data-loss window.
 
-## 4. Escalation
+### Scoped tenant exit & data requests
+
+- **Portable company exit:** Direct authorized company `OWNER` / `CONTROLLER` / `ACCOUNTANT` / `AUDITOR`
+  users (`EXPORT_DATA` permission) to `GET /api/v1/companies/:companyId/tenant-exit/export`. Verify the
+  `x-content-sha256` digest matches the downloaded bundle `manifest.bundleSha256` and confirm whether
+  `payrollPiiRedacted` matches the requester's role (`VIEW_PAYROLL_PII` required for payroll personal fields).
+- **Privacy / deletion requests (`/contact` "Data request"):** Acknowledge receipt, record the `DR-*`
+  reference and timestamp, and route to the assigned privacy/data-protection owner. Support must never
+  delete posted accounting journals or append-only `audit_events`; statutory retention vs. erasure
+  exceptions require written legal/management sign-off.
+
+## 4. Escalation & Ownership Matrix
+
+| Responsibility                                          | Named Owner Status                                | Target / Action                                                    |
+| ------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------ |
+| Incident Command & Production Cutover/Rollback Approver | **OPEN — management assignment required**         | Authorize maintenance mode, restore target cutover, or rollback    |
+| Privacy & Data Request Owner (`TEN-005`)                | **OPEN — management / legal assignment required** | Triage `"Data request"` tickets and statutory retention rules      |
+| Infrastructure / PostgreSQL & Offsite Backup Operations | **OPEN — operations lead assignment required**    | Maintain `DB_SSL`, PITR/WAL, encrypted backups, and alert routing  |
+| Accounting / Tax Statutory Sign-off                     | **OPEN — qualified CA / tax reviewer required**   | Approve rule packs (`PENDING_TAX_COUNSEL`) and statutory templates |
 
 | Severity | Example                                                                         | Target response                             |
 | -------- | ------------------------------------------------------------------------------- | ------------------------------------------- |

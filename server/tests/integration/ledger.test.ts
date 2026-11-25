@@ -1808,7 +1808,7 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     await database.pool.query(
       `WITH seeded AS (
          INSERT INTO fixed_assets (company_id, asset_code, name_en, category, acquisition_date, cost_poisha,
-           useful_life_months, tax_wdw_poisha, asset_account_id, accumulated_depr_account_id, depr_expense_account_id, created_by)
+           useful_life_months, tax_wdv_poisha, asset_account_id, accumulated_depr_account_id, depr_expense_account_id, created_by)
          SELECT $1, 'LARGE-' || n, 'Batch asset', 'BUILDING', '2025-01-01', 120000,
            60, 120000, $2, $3, $4, $5 FROM generate_series(1,1001) n RETURNING id, company_id, created_by
        )
