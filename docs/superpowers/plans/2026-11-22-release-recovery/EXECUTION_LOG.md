@@ -28,29 +28,29 @@
   - `npx --no-install prettier --check server/tests/helpers/baselineFixture.ts server/tests/integration/migrations.test.ts` -> `EXIT=0` (coordinator-verified).
   - `npm run lint` -> `EXIT=0` (coordinator-verified).
   - `npm run typecheck` -> `EXIT=0` (coordinator-verified).
-  - `npm run test:server` (worker post-edit re-run) -> `EXIT=0`, `141.71s`, `38/38` files, `274/274` passed, `0` failed, `0` skipped. *(Note: an earlier concurrent run hit 1 intermittent `pg-pool` `57P01` teardown error on `complianceCalendar.test.ts` during `DROP DATABASE ... WITH (FORCE)`; standalone `complianceCalendar.test.ts` passed `8/8` and the clean re-run passed `38/38` with `0` errors.)*
+  - `npm run test:server` (worker post-edit re-run) -> `EXIT=0`, `141.71s`, `38/38` files, `274/274` passed, `0` failed, `0` skipped. _(Note: an earlier concurrent run hit 1 intermittent `pg-pool` `57P01` teardown error on `complianceCalendar.test.ts` during `DROP DATABASE ... WITH (FORCE)`; standalone `complianceCalendar.test.ts` passed `8/8` and the clean re-run passed `38/38` with `0` errors.)_
   - `npm run check:secrets` (worker post-commit) -> `EXIT=0` (`PASS no high-confidence secrets in tracked files.`).
 - **Exact-Commit `69b20bf` Baseline Run (`npm ci` + 15 Review-06 Commands):**
 
-| Gate / Script | Exit | Seconds | Pass / Fail / Skip & Evidence |
-|---|---:|---:|---|
-| `npm ci` (isolated `%TEMP%\fintuity-npm-ci-check`) | 0 | 177.73 | Added 599 packages, audited 601; temp directory deleted afterwards. |
-| `npm run check:secrets` | 0 | 4.51 | `PASS no high-confidence secrets in tracked files.` |
-| `npm run typecheck` | 0 | 180.64 | `typecheck:app` + `typecheck:server` compiled with 0 errors. |
-| `npm run lint` | 0 | 46.46 | `eslint .` passed with 0 diagnostics. |
-| `npm run format:check` | 1 | 18.76 | 8 Prettier warnings solely on untracked `GEMINI.md` and `docs/reviews/69b20bf/00..06*.md`; 0 tracked failures. |
-| `npm test` | 0 | 33.68 | `37/37` files, `236/236` passed, `0` skipped. |
-| `npm run test:server` | 0 | 93.48 | `38/38` files, `271/271` passed, `0` skipped (all 19 DB integration files passed on disposable PG `17.11` DBs; resolves review-06's 19 setup failures / 139 skips caused by sandbox loopback EACCES). |
-| `npm run migrate` (clean disposable DB) | 0 | 7.01 | `Applied 29 migration(s); 0 already recorded.` |
-| `npm run migrate` (rerun idempotency) | 0 | 3.63 | `Applied 0 migration(s); 29 already recorded.` |
-| `npm run migrate:status` | 0 | 3.90 | `29/29 APPLIED`; all 29 `schema_migrations` checksums verified; disposable DB dropped. |
-| `npm run selfcheck` | 0 | 9.46 | `ALL CHECKS PASSED` (25/25 tax vectors; generated audit pack cleaned). |
-| `npm run selfcheck:render` | 0 | 6.52 | `4/4` SSR entries passed (`sign-in`, `protected app`, `marketing landing`, `authenticated shell`). |
-| `npm run drill:backup-restore` | 0 | 21.65 | PG `17.11` `pg_dump`/`pg_restore`: 29 migrations, 94 tables, sentinel restored, disposable DBs dropped. |
-| `npm run build` | 0 | 110.09 | `tsc --noEmit && vite build` succeeded; emitted warning that `VITE_PUBLIC_SITE_URL` is `http://localhost:3000` from `.env`. |
-| `npm run check:bundle` | 0 | 2.13 | `Bundle budgets met for 120 chunk(s).` |
-| `npm run check:built-security` | 0 | 1.49 | `13/13` static CSP/security checks passed. |
-| `npm run build:server` | 0 | 21.77 | `tsc -p tsconfig.build.json` succeeded. |
+| Gate / Script                                      | Exit | Seconds | Pass / Fail / Skip & Evidence                                                                                                                                                                         |
+| -------------------------------------------------- | ---: | ------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm ci` (isolated `%TEMP%\fintuity-npm-ci-check`) |    0 |  177.73 | Added 599 packages, audited 601; temp directory deleted afterwards.                                                                                                                                   |
+| `npm run check:secrets`                            |    0 |    4.51 | `PASS no high-confidence secrets in tracked files.`                                                                                                                                                   |
+| `npm run typecheck`                                |    0 |  180.64 | `typecheck:app` + `typecheck:server` compiled with 0 errors.                                                                                                                                          |
+| `npm run lint`                                     |    0 |   46.46 | `eslint .` passed with 0 diagnostics.                                                                                                                                                                 |
+| `npm run format:check`                             |    1 |   18.76 | 8 Prettier warnings solely on untracked `GEMINI.md` and `docs/reviews/69b20bf/00..06*.md`; 0 tracked failures.                                                                                        |
+| `npm test`                                         |    0 |   33.68 | `37/37` files, `236/236` passed, `0` skipped.                                                                                                                                                         |
+| `npm run test:server`                              |    0 |   93.48 | `38/38` files, `271/271` passed, `0` skipped (all 19 DB integration files passed on disposable PG `17.11` DBs; resolves review-06's 19 setup failures / 139 skips caused by sandbox loopback EACCES). |
+| `npm run migrate` (clean disposable DB)            |    0 |    7.01 | `Applied 29 migration(s); 0 already recorded.`                                                                                                                                                        |
+| `npm run migrate` (rerun idempotency)              |    0 |    3.63 | `Applied 0 migration(s); 29 already recorded.`                                                                                                                                                        |
+| `npm run migrate:status`                           |    0 |    3.90 | `29/29 APPLIED`; all 29 `schema_migrations` checksums verified; disposable DB dropped.                                                                                                                |
+| `npm run selfcheck`                                |    0 |    9.46 | `ALL CHECKS PASSED` (25/25 tax vectors; generated audit pack cleaned).                                                                                                                                |
+| `npm run selfcheck:render`                         |    0 |    6.52 | `4/4` SSR entries passed (`sign-in`, `protected app`, `marketing landing`, `authenticated shell`).                                                                                                    |
+| `npm run drill:backup-restore`                     |    0 |   21.65 | PG `17.11` `pg_dump`/`pg_restore`: 29 migrations, 94 tables, sentinel restored, disposable DBs dropped.                                                                                               |
+| `npm run build`                                    |    0 |  110.09 | `tsc --noEmit && vite build` succeeded; emitted warning that `VITE_PUBLIC_SITE_URL` is `http://localhost:3000` from `.env`.                                                                           |
+| `npm run check:bundle`                             |    0 |    2.13 | `Bundle budgets met for 120 chunk(s).`                                                                                                                                                                |
+| `npm run check:built-security`                     |    0 |    1.49 | `13/13` static CSP/security checks passed.                                                                                                                                                            |
+| `npm run build:server`                             |    0 |   21.77 | `tsc -p tsconfig.build.json` succeeded.                                                                                                                                                               |
 
 - **CI Prerequisite Gaps (`.github/workflows/ci.yml`, left unmodified):**
   1. CI targets `postgres:16.15-alpine` while `ubuntu-latest` does not explicitly pin `postgresql-client-16` required by `scripts/backup-restore-drill.mjs` major-version match check.
@@ -58,33 +58,33 @@
   3. Local parity was verified on `PostgreSQL 17.11`, not `16.15`.
 - **Historical Top-25 Triage Register (`UHR-P0 01..25` from Review 02 & Review Crosswalk):**
 
-| # | Historical UHR-P0 | Disposition | Owning Card | Required Regression / Evidence |
-|---:|---|---|---|---|
-| 01 | Journal posting trigger | Changed (`0029:58-105,141-171`) | `03` | Reject direct `POSTED`, sequence `hash_seq`, protect hash columns across concurrent retries. |
-| 02 | Verifier returns false success | Changed (`ledgerService.ts:2222-2295`) | `03` | Document/version digest scope; prove changed account with equal totals behavior (`FIN-08`). |
-| 03 | Six services inflate money | Partial (`transfer`, `fee`, `pettyCash`, `pdc`, `payroll`) | `03`/`04`/`06` | Round-trip integer-poisha regression for every matching, variance, and reversal input path. |
-| 04 | VAT draft references absent fields | Changed (`registers.ts:623-633`) | `10` | Branch scope and period bounds on VAT registers (`FIN-05`). |
-| 05 | Fiscal-year close source rejected | Changed (`constants.ts:33-35`, `closeService.ts`) | `03` | Execute locked final-period close and verify `CLOSING`/`CLOSE`/`WPPF` across all callers. |
-| 06 | Fabricated nine-tab workbook | Partial (`export.ts`) | `11` | Single-snapshot multi-sheet consistency and cutoff/assurance disclosure (`FIN-07`). |
-| 07 | Drill-down manufactures hash | Changed (`withholdingService.ts:1285-1323,1444`) | `03`/`11` | Bind exported proof hash to stored chain & documented `FIN-08` assurance scope. |
-| 08 | MFS self-signing/actor | Partial (`mfsWebhookService.ts`) | `05` | End-to-end actor/signature, idempotent suspense receipt, fee/gross/net, reviewed clearance. |
-| 09 | Payroll unguarded, collision, no disbursement GL | Partial (`routes/payroll.ts`, `payrollService.ts`) | `06` | Eligibility, immutable approved payee snapshot, dated split bank/wallet settlement (`FIN-02`/`03`). |
-| 10 | Tax schedule setting rejected/automatic approval | Partial (`0028:170-181`, `taxRateService.ts:408-440`) | `10`/`11` | Verify separation/authorization on all onboarding/import paths + rule version provenance. |
-| 11 | Every subledger reversal blocked | Changed at central guard (`ledgerService.ts:1632-1638`) | `03` | Execute reversal & rollback paths across every subledger under shared posting contract. |
-| 12 | PO/GRN all endpoints fail | Partial (`purchaseService.ts:3817,3878,3971`) | `05` | End-to-end PO -> GRN -> bill matching with line item identity & quantity rejection. |
-| 13 | Stock-count invalid columns | Partial (`stockCountService.ts:382-398,717,756`) | `07` | Full stock-count execution with effective cutoff & intervening stock movements. |
-| 14 | Petty cash/PDC invalid account column | Changed in selected reads (`pettyCashService`, `pdcService`) | `04` | Verify end-to-end petty cash/PDC & bank reconciliation evidence gates. |
-| 15 | Corporate-tax SQL/API fracture | Partial (`incomeTaxService.ts`, `routes/reports.ts`) | `10` | Dated asset/liability scope, branch attribution, UI/export parity (`FIN-06`). |
-| 16 | Mushak 6.10 / 6.2.1 nonexistent columns | Changed in named queries (`registers.ts`) | `10` | Execute Mushak register queries against real DB with branch/period bounds. |
-| 17 | Systemic reversal asymmetry | Partial (`reconciliationService.ts`, `closeService.ts`) | `05`/`10` | Dated AR open-items with post-cutoff reversals; dated withholding after reversal (`FIN-07`). |
-| 18 | Issued 6.6 blocks deposit | Changed at certificate attach path (`treasuryService.ts`) | `10` | Test concurrency, certificate attach/cancellation, and dated deposit scope. |
-| 19 | Supplier payments ignore advances | Partial (`payablesService.ts`) | `05` | Execute multi-company supplier advance allocation and payment settlement. |
-| 20 | Import BoE, supplementary duty and debit-note constraints | Changed (`0028:184-241`) | `05` | Execute populated upgrade and live posting path for import BoE / SD / debit note. |
-| 21 | PSR uplift discarded | Partial (`purchaseService.ts:2489`) | `05`/`10` | Verify effective date, preview/post parity, and qualified rule applicability. |
-| 22 | AR ageing omits AIT/VDS and advances | Partial (`receivablesService.ts`, `0028:243-284`) | `05` | Dated AR cutoff, partial receipts, AIT/VDS deductions, and advance lifecycle. |
-| 23 | Multi-item inventory reversal/manufacturing mapping | Uninspected end to end | `07` | Execute multi-item reversal & Mushak 4.3 ingredient variance persistence on replay. |
-| 24 | Frontend API/COA anomalies | Uninspected in register | `08`/`12` | Verify fixed-asset form/API ID & account-role checks (`08`) and operator UI journeys (`12`). |
-| 25 | CI and frozen migration fixture | Local `58ec0d3` PASS; CI PG `16.15` pending | `01`/`13` | Card `01` proved clean/`0028→0029`/backup parity on PG `17.11`; Card `13` proves CI/staging PG `16.15`. |
+|   # | Historical UHR-P0                                         | Disposition                                                  | Owning Card    | Required Regression / Evidence                                                                          |
+| --: | --------------------------------------------------------- | ------------------------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------- |
+|  01 | Journal posting trigger                                   | Changed (`0029:58-105,141-171`)                              | `03`           | Reject direct `POSTED`, sequence `hash_seq`, protect hash columns across concurrent retries.            |
+|  02 | Verifier returns false success                            | Changed (`ledgerService.ts:2222-2295`)                       | `03`           | Document/version digest scope; prove changed account with equal totals behavior (`FIN-08`).             |
+|  03 | Six services inflate money                                | Partial (`transfer`, `fee`, `pettyCash`, `pdc`, `payroll`)   | `03`/`04`/`06` | Round-trip integer-poisha regression for every matching, variance, and reversal input path.             |
+|  04 | VAT draft references absent fields                        | Changed (`registers.ts:623-633`)                             | `10`           | Branch scope and period bounds on VAT registers (`FIN-05`).                                             |
+|  05 | Fiscal-year close source rejected                         | Changed (`constants.ts:33-35`, `closeService.ts`)            | `03`           | Execute locked final-period close and verify `CLOSING`/`CLOSE`/`WPPF` across all callers.               |
+|  06 | Fabricated nine-tab workbook                              | Partial (`export.ts`)                                        | `11`           | Single-snapshot multi-sheet consistency and cutoff/assurance disclosure (`FIN-07`).                     |
+|  07 | Drill-down manufactures hash                              | Changed (`withholdingService.ts:1285-1323,1444`)             | `03`/`11`      | Bind exported proof hash to stored chain & documented `FIN-08` assurance scope.                         |
+|  08 | MFS self-signing/actor                                    | Partial (`mfsWebhookService.ts`)                             | `05`           | End-to-end actor/signature, idempotent suspense receipt, fee/gross/net, reviewed clearance.             |
+|  09 | Payroll unguarded, collision, no disbursement GL          | Partial (`routes/payroll.ts`, `payrollService.ts`)           | `06`           | Eligibility, immutable approved payee snapshot, dated split bank/wallet settlement (`FIN-02`/`03`).     |
+|  10 | Tax schedule setting rejected/automatic approval          | Partial (`0028:170-181`, `taxRateService.ts:408-440`)        | `10`/`11`      | Verify separation/authorization on all onboarding/import paths + rule version provenance.               |
+|  11 | Every subledger reversal blocked                          | Changed at central guard (`ledgerService.ts:1632-1638`)      | `03`           | Execute reversal & rollback paths across every subledger under shared posting contract.                 |
+|  12 | PO/GRN all endpoints fail                                 | Partial (`purchaseService.ts:3817,3878,3971`)                | `05`           | End-to-end PO -> GRN -> bill matching with line item identity & quantity rejection.                     |
+|  13 | Stock-count invalid columns                               | Partial (`stockCountService.ts:382-398,717,756`)             | `07`           | Full stock-count execution with effective cutoff & intervening stock movements.                         |
+|  14 | Petty cash/PDC invalid account column                     | Changed in selected reads (`pettyCashService`, `pdcService`) | `04`           | Verify end-to-end petty cash/PDC & bank reconciliation evidence gates.                                  |
+|  15 | Corporate-tax SQL/API fracture                            | Partial (`incomeTaxService.ts`, `routes/reports.ts`)         | `10`           | Dated asset/liability scope, branch attribution, UI/export parity (`FIN-06`).                           |
+|  16 | Mushak 6.10 / 6.2.1 nonexistent columns                   | Changed in named queries (`registers.ts`)                    | `10`           | Execute Mushak register queries against real DB with branch/period bounds.                              |
+|  17 | Systemic reversal asymmetry                               | Partial (`reconciliationService.ts`, `closeService.ts`)      | `05`/`10`      | Dated AR open-items with post-cutoff reversals; dated withholding after reversal (`FIN-07`).            |
+|  18 | Issued 6.6 blocks deposit                                 | Changed at certificate attach path (`treasuryService.ts`)    | `10`           | Test concurrency, certificate attach/cancellation, and dated deposit scope.                             |
+|  19 | Supplier payments ignore advances                         | Partial (`payablesService.ts`)                               | `05`           | Execute multi-company supplier advance allocation and payment settlement.                               |
+|  20 | Import BoE, supplementary duty and debit-note constraints | Changed (`0028:184-241`)                                     | `05`           | Execute populated upgrade and live posting path for import BoE / SD / debit note.                       |
+|  21 | PSR uplift discarded                                      | Partial (`purchaseService.ts:2489`)                          | `05`/`10`      | Verify effective date, preview/post parity, and qualified rule applicability.                           |
+|  22 | AR ageing omits AIT/VDS and advances                      | Partial (`receivablesService.ts`, `0028:243-284`)            | `05`           | Dated AR cutoff, partial receipts, AIT/VDS deductions, and advance lifecycle.                           |
+|  23 | Multi-item inventory reversal/manufacturing mapping       | Uninspected end to end                                       | `07`           | Execute multi-item reversal & Mushak 4.3 ingredient variance persistence on replay.                     |
+|  24 | Frontend API/COA anomalies                                | Uninspected in register                                      | `08`/`12`      | Verify fixed-asset form/API ID & account-role checks (`08`) and operator UI journeys (`12`).            |
+|  25 | CI and frozen migration fixture                           | Local `58ec0d3` PASS; CI PG `16.15` pending                  | `01`/`13`      | Card `01` proved clean/`0028→0029`/backup parity on PG `17.11`; Card `13` proves CI/staging PG `16.15`. |
 
 - **Open Prerequisites / Decisions + Owners:**
   1. Run CI/staging gates on `PostgreSQL 16.15` + pin `postgresql-client-16` and production `VITE_PUBLIC_SITE_URL` in `.github/workflows/ci.yml` — **Owner:** CI / Platform lead (`Card 13`).
@@ -183,7 +183,6 @@
   - `bank_reconciliations` exposes `assuranceLevel` (`'CLOSING_BALANCE_PROVED' | 'MOVEMENT_ONLY_QUALIFIED' | 'UNPROVED'`), `closingBalanceSource` (`'STATEMENT_LINES' | 'EXPLICIT_CONFIRMATION' | 'NONE'`), `statementEvidenceReference`, and `satisfiesCloseBalanceGate`; period close requires `CLOSING_BALANCE_PROVED` + `satisfiesCloseBalanceGate === true` unless `reconciliation.id === null`, `lineCount === 0`, `glDebit === 0n && glCredit === 0n && glClosing === 0n`.
   - Out-of-scope polish observations recorded for Card `12`: `InstitutionalVoucherMetaItem` lacks `valueBn` for live modal print-locale toggle; `Statement Matching` BRS modal value is English-only.
 - **Next Eligible Cards:** `05 · Sales, purchase matching and collections`, `06 · Payroll eligibility and settlement`, `07 · Dated stock and production variance`, `08 · Asset disposal, preview and accounts`, `09 · Asset history, openings and batch recovery`, `10 · Monthly liabilities and branch scope`.
-
 
 ---
 
@@ -358,6 +357,7 @@
 - **Exact resume point:** Complete Card 09 verification to `PASS` for asset-based tax outputs (`fixed_asset_balance_at` downstream tax schedules), then run a live browser check of Compliance Calendar (July 100,000 / August 200,000 poisha, frozen snapshot badge, CSV export) and Reports (disabled branch controls on `VAT_RETURN_DRAFT` & `CORPORATE_TAX`) before promoting Card 10 to `PASS`.
 
 ## Card 11 - Report integrity, snapshot consistency, claims and reproducibility (edit checkpoint)
+
 - **Card & slice:** Card 11 — Report integrity, snapshot consistency (`REP-001`), honest source/version/IFRS 18/BIN/hash_version provenance (`REP-002`, `FIN-08`), exact signed large poisha precision (`REP-003`), draft/partial disclosure & reproducible issued evidence (`FIN-07`).
 - **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
 - **Changed & added paths (Card 11 scope; preserving Cards 01–06 and uncommitted Card 08/09/10 edits):**
@@ -380,6 +380,7 @@
 - **Exact resume point:** Execute Card 11 focused test suites, typecheck, scoped lint, Impeccable check, and `git diff --check`, fix any failures, and append the verification checkpoint.
 
 ## Card 11 - Report integrity, snapshot consistency, claims and reproducibility (verification checkpoint)
+
 - **Card & slice:** Card 11 — Report integrity, snapshot consistency (`REP-001`), honest source/version/IFRS 18/BIN/hash_version provenance (`REP-002`, `FIN-08`), exact signed large poisha precision (`REP-003`), draft/partial disclosure & reproducible issued evidence (`FIN-07`).
 - **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
 - **Changed & added paths (Card 11 scope; preserving Cards 01–06 and uncommitted Card 08/09/10 edits):**
@@ -409,6 +410,7 @@
 - **Exact resume point:** Promote Card 09 and Card 10 from `PARTIAL` to `PASS` (closing asset-schedule Tab 5 PPE/WDV dependencies), run full release test suite plus `payroll.test.ts` PII redaction check and live browser print-preview inspection of `ReportPrintModal`, and obtain qualified accounting/tax counsel sign-off on report wording before promoting Card 11 to `PASS`.
 
 ## Card 12 - Slice 1: Save/exit, unavailable queues and scoped balance assurance (edit checkpoint)
+
 - **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Slice 1: `UX-01` setup save/exit & unsaved-state integrity, `UX-02` dashboard queue source tracking & missing-section retry, `UX-03` removal of unconditional footer balance assurance & addition of scoped Trial Balance verification.
 - **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
 - **Changed & added paths (Card 12 Slice 1 scope; preserving Cards 01–06 and uncommitted Card 08–11 edits):**
@@ -434,6 +436,7 @@
 - **Exact resume point:** Run focused verification suites, static checks, Impeccable detector, and live browser checks (EN/BN, keyboard, 320px/360×800, 200% zoom), fix any findings, and append the verification checkpoint before Card 12 Slice 2 (`UX-04–11`).
 
 ## Card 12 - Slice 1: Save/exit, unavailable queues and scoped balance assurance (verification checkpoint)
+
 - **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Slice 1: `UX-01` setup save/exit & unsaved-state integrity, `UX-02` dashboard queue source tracking & missing-section retry, `UX-03` removal of unconditional footer balance assurance & addition of scoped Trial Balance verification.
 - **Base SHA:** `e966a2e9f0dd7dcf8dab63837b1b9bf761cc0a46`
 - **Changed & added paths (17 Card 12 Slice 1 files; preserving Cards 01–06 and uncommitted Card 08–11 edits):**
@@ -523,6 +526,7 @@
 ---
 
 ## Card 12 - Slice 2: Bilingual continuity, accessible print/handoff, auth UX & browser UAT
+
 - **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Slice 2 (`UX-04` locale continuity & localized root/guard recovery, `UX-05` mobile drawer focus containment & sibling `inert`, `UX-06` partial register print scope header & full-export actions, `UX-07` Bangla accessible names/numerals & Review 04 copy table alignment, `UX-08` plain-language close handoff, `UX-09` synthetic demo re-entry, `UX-10` `/contact` footer link, `UX-11` reactive expired-session locale, plus `ReportsPage` client-switch reset) & Live Authenticated Browser UAT.
 - **Base SHA:** `b56da38c19db01fd7bd519e7915b89c506635171` (`release-recovery/2026-11-22`)
 - **Changed & added paths (21 Card 12 Slice 2 files; preserving uncommitted `docs/RELEASE_CHECKLIST.md`, `CARD_13_EVIDENCE.md`, and prior `EXECUTION_LOG.md` entries):**
@@ -566,6 +570,7 @@
   > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules."
 
 ## Card 12 - Slice 2 Polish, Chrome CDP Fault-Injection & A4 Monochrome Print UAT (final verification checkpoint)
+
 - **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Final UI polish (`EntityCombobox` `Enter` row-append guard, `LandingPage` Bangla aria-labels & `1280×800` desktop nav, `TopBar` narrow-viewport spacing) + Live Headless Chrome CDP Fault-Injection, Stale Client-Switch & `@media print` A4 Monochrome PDF UAT.
 - **Commit SHA:** `5461292f240ba6e6b28a26f9f96a6f745f17ad61` (base `b56da38c19db01fd7bd519e7915b89c506635171` on `release-recovery/2026-11-22`; `24` Card 12 files changed; uncommitted `docs/RELEASE_CHECKLIST.md` and `CARD_13_EVIDENCE.md` preserved untouched).
 - **Changed & added paths (Card 12 total across `b56da38..5461292`, 24 files):**
@@ -597,6 +602,7 @@
   > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules (collect the 3 remaining human sign-offs on Bangla terminology, physical A4 print, and native NVDA/VoiceOver AT before marking Card 12 PASS, or proceed to card 08/09/10/11/13 as directed)."
 
 ## Card 12 - Independent Review & Rework Verification (final engineering checkpoint)
+
 - **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Independent `code-reviewer` audit of Slice 1 (`cf9bee1`) + Slice 2 (`5461292`), surgical rework patch, and `re-reviewer` verification.
 - **Independent Review:** `code-reviewer` `REWORK` on `5461292` (0 Critical, 2 Important, 3 Minor) -> `re-reviewer` `PASS` on `7a07c7db482063758b98a675c257bb7d7fa89f19` (`5/5` findings `ADDRESSED`, zero new breakage; `tests/card12-slice2.test.ts` `13/13` passed).
 - **Commit SHA:** `7a07c7db482063758b98a675c257bb7d7fa89f19` (7 Card 12 files: `src/pages/close/ClosePage.tsx`, `src/pages/reports/reportUi.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/pages/reports/ReportPrintModal.tsx`, `src/pages/setup/FiscalYearStep.tsx`, `src/components/signature/StatutoryPrintModal.tsx`, `tests/card12-slice2.test.ts`).
@@ -624,6 +630,7 @@
   > "Read AGENT_PROMPTS.md and the relevant EXECUTION_LOG.md receipt in docs/superpowers/plans/2026-11-22-release-recovery/. Run only card 12 using the launch rules."
 
 ## Card 12 - Human Sign-Off Gate Check (BLOCKED)
+
 - **Card & slice:** Card 12 (`P09 · 04 UX-01–11`) — Resume gate check on `643cc198f03d168e99651673fade90c9bef83e86` (code SHA `7a07c7db482063758b98a675c257bb7d7fa89f19`).
 - **Changed paths:** `docs/superpowers/plans/2026-11-22-release-recovery/EXECUTION_LOG.md` only (zero code edits; working tree clean at `643cc19`).
 - **Verification / Evidence:** Confirmed `7a07c7d` independent `re-reviewer` `PASS` (`5/5` addressed), clean worktree, and presence of both A4 PDF artifacts (`test7-vat-page2-en-a4.pdf`, `test7-vat-page2-bn-a4.pdf`) under `C:\Users\User\.gemini\antigravity\brain\cba2e3fb-6d1e-4741-ae64-bdecfe96476c\scratch\card12-uat\`. No code changed since `7a07c7d`, so unchanged suites were not re-run.
@@ -666,3 +673,26 @@
   5. **Cards 08–11 Formal Closure (where exposed/reopened):** Resolve Cards 08–11 `PARTIAL` items if any asset/statutory workflow is brought into scope — **Owner:** Assets / Reporting leads.
   6. **Human Staging UAT, Parallel-Books Reconciliation & Governance:** Execute `docs/UAT_PLAN.md` on cloud staging, record commercial/support discovery separately, finalize legal terms/privacy/retention/support ownership (`docs/SUPPORT_PLAYBOOK.md` §4), and collect all **5 named stakeholder signatures** (`Finance / Controller`, `IT / Operations`, `Product Owner`, `Pilot Sponsor`, `Qualified Tax Reviewer / CA`) — **Owner:** Release lead + Pilot sponsor.
 - **Resume / Next Handoff Condition:** Do not run Card 14 again until engineering blockers (`RCPT-IDEM-01`, `SCOPE-ENF-01`, `PERF-SME-01`, `INFRA-01`) are repaired/deployed or Card 15 (Practice edition) is separately requested.
+
+---
+
+## Card 14 · Code Blocker Remediation (`RCPT-IDEM-01`, `SCOPE-ENF-01`, `PERF-SME-01`) & Refreshed Decision Package (`BLOCKED / HOLD`)
+
+- **Status:** `BLOCKED` (**Decision: `HOLD` / `NO-GO`** for real-book single-company SME pilot; code-side blockers `RCPT-IDEM-01`, `SCOPE-ENF-01`, and `PERF-SME-01` are **FIXED & VERIFIED** at code SHA `8487688`, while `INFRA-01`, Card 12's 3 human sign-offs, human staging UAT, parallel-books proof, and all 5 named stakeholder signatures remain **OPEN / UNSIGNED**)
+- **Evaluated Code SHA:** `84876886a02d90d605cbbf76a829f391d7af452a` (branch `release-recovery/2026-11-22`; base `e0cc946f26e739ec23bc9239c9f5c82b78dfc648`)
+- **Code Changes (`8487688`, 30 files):**
+  - **`RCPT-IDEM-01` (Reopened Card 05):** `server/src/sales/receivablesService.ts` now computes canonical SHA-256 payload fingerprints on `postSalesReceipt` and `createCustomerAdvance` and validates `advance_id`/`document_id`/`allocation_date`/`amount_poisha` on `allocateCustomerAdvanceToInvoice`, rejecting mismatched `Idempotency-Key` replays with `409 IDEMPOTENCY_KEY_CONFLICT`.
+  - **`SCOPE-ENF-01`:** Added `PILOT_SCOPE_PROFILE` (`full` | `service_sme`, default `full`) in `server/src/config.ts`, `server/src/auth/pilotScope.ts`, `server/src/auth/context.ts` (fail-closed `403 MODULE_EXCLUDED_IN_PILOT_SCOPE` across `EXC-01..06` including public MFS webhooks while preserving cross-tenant `404`), `server/src/routes/masters.ts` (`isStockItem: true` blocked), `server/src/reports/catalog.ts` & `server/src/routes/reports.ts`, `server/src/auth/access.ts` + `routes/auth.ts` (`/auth/me` `pilotScopeProfile` & `excludedSections`), and UI guards in `src/auth/`, `src/shell/`, and `src/pages/` (`DashboardPage`, `SalesPage`, `LedgerPage`, `BankingPage`, `ReportsPage`, `MasterDataPage`).
+  - **`PERF-SME-01`:** Rewrote `listJournals` (CTE page selection before `journal_lines` aggregation), `loadJournal` (single-journal line aggregation), `queryTrialBalanceRows`, and `loadAccountBalances` (`posting_date <= $3` pruning + pre-aggregated `account_id` subqueries) in `server/src/ledger/ledgerService.ts` & `server/src/reports/common.ts`, and instrumented per-endpoint latencies in `scripts/staging-load-profile.mjs`.
+- **Verification on `8487688` (all `EXIT=0`, `0` skipped, disposable PostgreSQL `17.11`):**
+  - `npm run lint` -> `EXIT=0`
+  - `npm run typecheck` -> `EXIT=0`
+  - `npm test` -> `EXIT=0`, `42/42` files, `283/283` passed (`15.65 s`)
+  - `npm --workspace @ledgervault/server run test -- --fileParallelism=false` -> `EXIT=0`, `42/42` files, `335/335` passed (`279.54 s`; `card14SmePilotWorkbook.test.ts` `2/2` passed, `sales.test.ts` `14/14` passed)
+  - `npm run build` (`15.83 s`) & `npm run build:server` -> `EXIT=0`
+  - `npm run drill:load-profile` -> `EXIT=0` — Profile 1 (SME: 5 VU, 10k journals, 300 assets): `150` requests, `0` errors, `p50=30.21 ms`, `p95=69.10 ms`, `max=239.92 ms`, `wallTimeMs=1,133 ms`, `under2sBudget: true`; Profile 2 (Practice: 25 VU, 50 clients, 1,001 assets): `100` requests, `0` errors, `p95=477.24 ms`, `1001-batch=4,044 ms` (`replay=9 ms`, `runs=1`).
+  - `npm run check:secrets` & `git diff --check` -> `EXIT=0`
+- **Remaining Blockers Before `CONDITIONAL PILOT GO`:**
+  1. `INFRA-01` (cloud HTTPS staging + `DB_SSL=require` + `PILOT_SCOPE_PROFILE=service_sme` + GitHub CI `postgres:16.15-alpine` + container scan + live SMTP + live monitoring/alerts).
+  2. Card 12's 3 human sign-offs (Bangla terminology, physical A4 monochrome paper print, `NVDA`/`VoiceOver` AT UAT).
+  3. Human staging UAT (`docs/UAT_PLAN.md`), parallel-books reconciliation, legal/privacy/retention/support ownership, and all **5 named stakeholder signatures** in `CARD_14_SME_PILOT_DECISION.md` §9.

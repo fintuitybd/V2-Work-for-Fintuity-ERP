@@ -116,6 +116,12 @@ Set `DB_SSL=require` and, when using a private or managed RDS/Cloud SQL CA bundl
 `DB_SSL_CA_FILE=/path/to/ca-bundle.pem`. Production configuration also enforces `APP_ORIGIN` using
 `https://` (rejecting `http://` and localhost) and requires `SMTP_HOST` when `EMAIL_TRANSPORT=smtp`.
 
+For a scoped single-company Service-SME pilot deployment, set `PILOT_SCOPE_PROFILE=service_sme`
+(default is `full`). This enforces fail-closed `403 MODULE_EXCLUDED_IN_PILOT_SCOPE` responses across
+excluded `EXC-01..06` endpoints (payroll, fixed assets, inventory/warehouses, purchases/treasury,
+statutory compliance/returns, and MFS webhooks), rejects stock items (`isStockItem: true`), filters
+`/reports/catalog`, and advertises `excludedSections` via `/auth/me` so the UI hides excluded modules.
+
 ### 4.6 Scoped tenant exit & portable export
 
 Authorized company users holding `EXPORT_DATA` can request a single-snapshot (`REPEATABLE READ READ ONLY`),
