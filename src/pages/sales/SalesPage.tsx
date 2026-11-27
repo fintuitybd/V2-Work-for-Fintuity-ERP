@@ -298,7 +298,9 @@ export default function SalesPage() {
         masterApi.parties(companyId, { type: 'CUSTOMER', pageSize: 100 }),
         masterApi.items(companyId, { includeInactive: false, pageSize: 100 }),
         masterApi.branches(companyId, false),
-        masterApi.warehouses(companyId, { includeInactive: false }),
+        auth.pilotScopeProfile === 'service_sme'
+          ? Promise.resolve({ warehouses: [] })
+          : masterApi.warehouses(companyId, { includeInactive: false }),
         setupApi.accounts(companyId),
         setupApi.bankAccounts(companyId),
         salesApi.taxPolicy(companyId),
@@ -317,7 +319,7 @@ export default function SalesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId]);
+  }, [auth.pilotScopeProfile, companyId]);
 
   useEffect(() => {
     void loadRefs();

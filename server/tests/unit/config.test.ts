@@ -93,5 +93,18 @@ describe('server configuration', () => {
     expect(validProd.dbSsl).toBe('require');
     expect(validProd.dbSslCaFile).toBe('/etc/ssl/certs/rds-ca.pem');
     expect(validProd.email.host).toBe('smtp.example.test');
+    expect(validProd.pilotScopeProfile).toBe('full');
+  });
+
+  it('defaults PILOT_SCOPE_PROFILE to full, accepts service_sme, and rejects invalid profiles', () => {
+    const defaultCfg = loadConfig({ ...validEnvironment });
+    expect(defaultCfg.pilotScopeProfile).toBe('full');
+
+    const smeCfg = loadConfig({ ...validEnvironment, PILOT_SCOPE_PROFILE: 'service_sme' });
+    expect(smeCfg.pilotScopeProfile).toBe('service_sme');
+
+    expect(() => loadConfig({ ...validEnvironment, PILOT_SCOPE_PROFILE: 'practice_only' })).toThrowError(
+      ConfigurationError,
+    );
   });
 });

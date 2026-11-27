@@ -1686,4 +1686,185 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
       ['2026-10-05', 'WRITE_OFF_REVERSAL'],
     ]);
   });
+
+  it('rejects mismatched-payload Idempotency-Key replays across receipts and customer advances (RCPT-IDEM-01)', async () => {
+    if (!fixture.taxApproved) {
+      await approveTaxPolicy();
+    }
+
+    const partyRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${fixture.companyId}/parties`, {
+      code: `IDEM-${randomUUID().slice(0, 6)}`,
+      nameEn: 'Idempotency Customer',
+      type: 'CUSTOMER',
+      creditDays: 30,
+      creditLimit: '500000.00',
+    });
+    expect(partyRes.statusCode, partyRes.body).toBe(201);
+    const idemPartyId = partyRes.json().party.id as string;
+
+    const inv = await createInvoiceAndPost({
+      docType: 'SALES_INVOICE',
+      partyId: idemPartyId,
+      branchId: fixture.branchId,
+      docDate: '2026-11-10',
+      dueDate: '2026-12-10',
+      paymentTermsDays: 30,
+      narrationEn: 'RCPT-IDEM-01 test invoice',
+      lines: [
+        {
+          itemId: fixture.serviceItemId,
+          descriptionEn: 'Advisory work',
+          quantity: '1.0000',
+          unit: 'job',
+          unitPrice: '5000.00',
+          discount: '0.00',
+          taxCategory: 'EXEMPT',
+          revenueAccountId: fixture.accounts.revenue!.id,
+          warehouseId: null,
+        },
+      ],
+    });
+
+    const rcptKey = `rcpt-idem-${randomUUID()}`;
+    const rcptPayload = {
+      receiptDate: '2026-11-12',
+      partyId: idemPartyId,
+      branchId: fixture.branchId,
+      bankAccountId: fixture.bankAccountId,
+      amount: '1500.00',
+      reference: 'RCPT-IDEM-REF',
+      narrationEn: 'Initial receipt',
+      allocations: [{ documentId: inv.id as string, amount: '1500.00' }],
+    };
+
+    const rcptCreate = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+      rcptPayload,
+      { 'idempotency-key': rcptKey },
+    );
+    expect(rcptCreate.statusCode, rcptCreate.body).toBe(201);
+    const createdReceiptId = rcptCreate.json().receipt.id as string;
+
+    // Normalized identical money format ('1500' === '1500.00') replays safely
+    const rcptReplay = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+      { ...rcptPayload, amount: '1500', allocations: [{ documentId: inv.id as string, amount: '1500' }] },
+      { 'idempotency-key': rcptKey },
+    );
+    expect(rcptReplay.statusCode, rcptReplay.body).toBe(200);
+    expect(rcptReplay.json().replayed).toBe(true);
+    expect(rcptReplay.json().receipt.id).toBe(createdReceiptId);
+
+    // Mismatched amount / date / allocation / narration must reject 409 IDEMPOTENCY_KEY_CONFLICT
+    for (const conflictPayload of [
+      { ...rcptPayload, amount: '1400.00', allocations: [{ documentId: inv.id as string, amount: '1400.00' }] },
+      { ...rcptPayload, receiptDate: '2026-11-13' },
+      { ...rcptPayload, allocations: [{ documentId: inv.id as string, amount: '1000.00' }] },
+      { ...rcptPayload, bankAccountId: randomUUID() },
+    ]) {
+      const conflictRes = await authedWithHeaders(
+        fixture.accountantCookies,
+        'POST',
+        `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+        conflictPayload,
+        { 'idempotency-key': rcptKey },
+      );
+      expect(conflictRes.statusCode, conflictRes.body).toBe(409);
+      expect(conflictRes.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+    }
+
+    const rcptCount = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM sales_receipts WHERE company_id = $1 AND idempotency_key = $2`,
+      [fixture.companyId, rcptKey],
+    );
+    expect(rcptCount.rows[0]?.count).toBe('1');
+
+    // Customer advance create + conflict check
+    const advKey = `adv-idem-${randomUUID()}`;
+    const advPayload = {
+      branchId: fixture.branchId,
+      advanceDate: '2026-11-14',
+      partyId: idemPartyId,
+      bankAccountId: fixture.bankAccountId,
+      grossAmount: '1000.00',
+      reference: 'ADV-IDEM-REF',
+      narrationEn: 'Customer advance deposit',
+    };
+    const advCreate = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/advances`,
+      advPayload,
+      { 'idempotency-key': advKey },
+    );
+    expect(advCreate.statusCode, advCreate.body).toBe(201);
+    const advanceId = advCreate.json().advance.id as string;
+
+    const advReplay = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/advances`,
+      { ...advPayload, grossAmount: '1000' },
+      { 'idempotency-key': advKey },
+    );
+    expect(advReplay.statusCode, advReplay.body).toBe(200);
+    expect(advReplay.json().replayed).toBe(true);
+    expect(advReplay.json().advance.id).toBe(advanceId);
+
+    const advConflict = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/advances`,
+      { ...advPayload, grossAmount: '900.00' },
+      { 'idempotency-key': advKey },
+    );
+    expect(advConflict.statusCode, advConflict.body).toBe(409);
+    expect(advConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+    const advCount = await database.pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM customer_advances WHERE company_id = $1 AND idempotency_key = $2`,
+      [fixture.companyId, advKey],
+    );
+    expect(advCount.rows[0]?.count).toBe('1');
+
+    // Customer advance allocation replay + conflict check
+    const allocKey = `adv-alloc-idem-${randomUUID()}`;
+    const allocPayload = {
+      documentId: inv.id as string,
+      allocationDate: '2026-11-15',
+      amount: '400.00',
+    };
+    const allocCreate = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/advances/${advanceId}/allocate`,
+      allocPayload,
+      { 'idempotency-key': allocKey },
+    );
+    expect(allocCreate.statusCode, allocCreate.body).toBe(201);
+
+    const allocReplay = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/advances/${advanceId}/allocate`,
+      { ...allocPayload, amount: '400' },
+      { 'idempotency-key': allocKey },
+    );
+    expect(allocReplay.statusCode, allocReplay.body).toBe(200);
+    expect(allocReplay.json().replayed).toBe(true);
+
+    const allocConflict = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/advances/${advanceId}/allocate`,
+      { ...allocPayload, amount: '350.00' },
+      { 'idempotency-key': allocKey },
+    );
+    expect(allocConflict.statusCode, allocConflict.body).toBe(409);
+    expect(allocConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+  });
 });

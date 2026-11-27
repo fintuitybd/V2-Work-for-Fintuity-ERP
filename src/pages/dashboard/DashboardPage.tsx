@@ -144,6 +144,7 @@ export default function DashboardPage() {
   const canApprove = auth.hasCompanyPermission('APPROVE_HIGH_VALUE');
   const canManageSettings = auth.hasCompanyPermission('MANAGE_COMPANY_SETTINGS');
   const canSubmitClose = auth.hasCompanyPermission('SUBMIT_CLOSE_MAKER');
+  const isServiceSmePilot = auth.pilotScopeProfile === 'service_sme';
 
   const [data, setData] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -252,12 +253,12 @@ export default function DashboardPage() {
         submittedJournalsResponse,
       ] = await Promise.all([
         track('salesDrafts', true, canReadDocs, () => salesApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })),
-        track('purchaseDrafts', true, canReadDocs, () => purchaseApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })),
+        track('purchaseDrafts', !isServiceSmePilot, canReadDocs, () => purchaseApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })),
         track('salesRecent', true, canReadDocs, () => salesApi.documents(targetCompanyId, { limit: 8 })),
-        track('purchaseRecent', true, canReadDocs, () => purchaseApi.documents(targetCompanyId, { limit: 8 })),
+        track('purchaseRecent', !isServiceSmePilot, canReadDocs, () => purchaseApi.documents(targetCompanyId, { limit: 8 })),
         track('receivables', true, canViewReports, () => salesApi.ageing(targetCompanyId, todayIso())),
-        track('payables', true, canViewReports, () => purchaseApi.apAgeing(targetCompanyId, todayIso())),
-        track('vat', Boolean(period), canViewReports, () =>
+        track('payables', !isServiceSmePilot, canViewReports, () => purchaseApi.apAgeing(targetCompanyId, todayIso())),
+        track('vat', Boolean(period) && !isServiceSmePilot, canViewReports, () =>
           reportsApi.run<VatReturnDraft>(targetCompanyId, 'VAT_RETURN_DRAFT', { periodId: period!.id }),
         ),
         track('pnl', Boolean(period), canViewReports, () =>
@@ -269,14 +270,14 @@ export default function DashboardPage() {
         track('balanceSheet', Boolean(period), canViewReports, () =>
           reportsApi.run<BalanceSheetReport>(targetCompanyId, 'BALANCE_SHEET', { asOf: period!.endDate }),
         ),
-        track('pendingTreasury', true, canViewReports, () => treasuryApi.liabilities(targetCompanyId, { status: 'PENDING', limit: 25 })),
+        track('pendingTreasury', !isServiceSmePilot, canViewReports, () => treasuryApi.liabilities(targetCompanyId, { status: 'PENDING', limit: 25 })),
         track('closeRuns', Boolean(period), canViewReports, () => closeApi.list(targetCompanyId, period!.id)),
         track('suspense', true, canViewReports, () => closeApi.suspense(targetCompanyId)),
         track('bankAccounts', true, canViewReports, () => setupApi.bankAccounts(targetCompanyId)),
         track('trialBalance', Boolean(fiscalYearStart), canViewReports, () =>
           ledgerApi.trialBalance(targetCompanyId, { from: fiscalYearStart!, to: todayIso() }),
         ),
-        track('paymentApprovals', true, canApprove, () => purchaseApi.paymentApprovals(targetCompanyId, { status: 'PENDING', limit: 1 })),
+        track('paymentApprovals', !isServiceSmePilot, canApprove, () => purchaseApi.paymentApprovals(targetCompanyId, { status: 'PENDING', limit: 1 })),
         track('submittedJournals', true, canViewReports, () => ledgerApi.journals(targetCompanyId, { status: 'SUBMITTED', limit: 1 })),
       ]);
       if (activeCompanyIdRef.current !== targetCompanyId) return;
@@ -397,7 +398,7 @@ export default function DashboardPage() {
         setLoading(false);
       }
     }
-  }, [L, canApprove, canReadDocs, canViewReports, companyId, sourceLabel]);
+  }, [L, canApprove, canReadDocs, canViewReports, companyId, isServiceSmePilot, sourceLabel]);
 
   const retryMissingSections = useCallback(async (): Promise<void> => {
     if (!companyId || !data || retryingMissing) return;

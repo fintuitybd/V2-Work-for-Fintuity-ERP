@@ -456,9 +456,11 @@ export async function loadAccountBalances(
   assertRange(from, to);
   const values: unknown[] = [companyId, from, to];
   let accountFilter = '';
+  let lineAccountFilter = '';
   if (accountId) {
     values.push(accountId);
     accountFilter = `AND a.id = $${values.length}`;
+    lineAccountFilter = `AND l.account_id = $${values.length}`;
   }
   let branchFilter = '';
   if (branchScope === 'UNASSIGNED') {
@@ -469,21 +471,31 @@ export async function loadAccountBalances(
   }
   const result = await database.query<AccountBalanceQueryRow>(
     `SELECT a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category, a.control_subledger,
-            COALESCE(SUM(CASE WHEN m.posting_date < $2::date THEN m.debit_poisha ELSE 0 END), 0)::text AS opening_debit,
-            COALESCE(SUM(CASE WHEN m.posting_date < $2::date THEN m.credit_poisha ELSE 0 END), 0)::text AS opening_credit,
-            COALESCE(SUM(CASE WHEN m.posting_date >= $2::date AND m.posting_date <= $3::date THEN m.debit_poisha ELSE 0 END), 0)::text AS period_debit,
-            COALESCE(SUM(CASE WHEN m.posting_date >= $2::date AND m.posting_date <= $3::date THEN m.credit_poisha ELSE 0 END), 0)::text AS period_credit,
-            COALESCE(SUM(CASE WHEN m.posting_date <= $3::date THEN m.debit_poisha ELSE 0 END), 0)::text AS closing_debit,
-            COALESCE(SUM(CASE WHEN m.posting_date <= $3::date THEN m.credit_poisha ELSE 0 END), 0)::text AS closing_credit
+            COALESCE(m.opening_debit, 0)::text AS opening_debit,
+            COALESCE(m.opening_credit, 0)::text AS opening_credit,
+            COALESCE(m.period_debit, 0)::text AS period_debit,
+            COALESCE(m.period_credit, 0)::text AS period_credit,
+            COALESCE(m.closing_debit, 0)::text AS closing_debit,
+            COALESCE(m.closing_credit, 0)::text AS closing_credit
        FROM accounts a
        LEFT JOIN (
-         SELECT l.company_id, l.account_id, l.debit_poisha, l.credit_poisha, j.posting_date
+         SELECT l.account_id,
+                SUM(CASE WHEN j.posting_date < $2::date THEN l.debit_poisha ELSE 0 END) AS opening_debit,
+                SUM(CASE WHEN j.posting_date < $2::date THEN l.credit_poisha ELSE 0 END) AS opening_credit,
+                SUM(CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.debit_poisha ELSE 0 END) AS period_debit,
+                SUM(CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.credit_poisha ELSE 0 END) AS period_credit,
+                SUM(l.debit_poisha) AS closing_debit,
+                SUM(l.credit_poisha) AS closing_credit
            FROM journal_lines l
            JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
-          WHERE l.company_id = $1 AND j.status IN ('POSTED', 'REVERSED') ${branchFilter}
-       ) m ON m.company_id = a.company_id AND m.account_id = a.id
+          WHERE l.company_id = $1
+            AND j.status IN ('POSTED', 'REVERSED')
+            AND j.posting_date <= $3::date
+            ${branchFilter}
+            ${lineAccountFilter}
+          GROUP BY l.account_id
+       ) m ON m.account_id = a.id
       WHERE a.company_id = $1 ${accountFilter}
-      GROUP BY a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category, a.control_subledger
       ORDER BY a.code ASC`,
     values,
   );

@@ -76,6 +76,7 @@ export interface NavigationAccess {
   hasCompany: boolean;
   hasCompanyPermission: (permission: ServerPermission) => boolean;
   hasOrganisationPermission: (permission: ServerPermission) => boolean;
+  excludedSections?: readonly string[];
 }
 
 export const NAVIGATION_GROUPS: readonly NavigationGroup[] = [
@@ -272,6 +273,7 @@ export const SECTION_BY_KEY: Readonly<Record<SectionKey, NavigationSection>> = O
 ) as Record<SectionKey, NavigationSection>;
 
 export function canAccessSection(section: NavigationSection, access: NavigationAccess): boolean {
+  if (access.excludedSections?.includes(section.key)) return false;
   const rule = !access.hasCompany && section.permission.noCompany ? section.permission.noCompany : section.permission;
   if (rule.organisationPermission && !access.hasOrganisationPermission(rule.organisationPermission)) return false;
   if (rule.companyAll && !rule.companyAll.every((permission) => access.hasCompanyPermission(permission))) return false;

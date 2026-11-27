@@ -1,3 +1,4 @@
+import type { PilotScopeProfile } from '../config.ts';
 import type { Permission, Role } from './permissions.ts';
 
 export interface UserRow {
@@ -46,6 +47,8 @@ export interface MeResponse {
   memberships: MembershipContext[];
   companies: CompanyAccess[];
   activeCompanyId: string | null;
+  pilotScopeProfile?: PilotScopeProfile;
+  excludedSections?: string[];
   session: {
     id: string;
     idleExpiresAt: string;

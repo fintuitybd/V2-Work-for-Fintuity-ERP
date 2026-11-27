@@ -433,20 +433,15 @@ describe.skipIf(!databaseAvailable)('Card 14 single-company Service-SME pilot wo
     expect(rcptReplay.statusCode).toBe(200);
     expect(rcptReplay.json().receipt.id).toBe(receiptId);
 
-    // TODO(RCPT-IDEM-01 / Reopen Card 05): server/src/sales/receivablesService.ts:695-701
-    // currently checks idempotency_key alone without comparing payload (amount/party/date/allocations),
-    // so replaying rcptKey with amount 1400.00 returns 200 (original 1500.00 receipt) instead of
-    // 409 IDEMPOTENCY_KEY_CONFLICT. Assert safe non-duplication here and log RCPT-IDEM-01 under HOLD.
+    // Replaying the same Idempotency-Key with a different payload must reject with 409 IDEMPOTENCY_KEY_CONFLICT
     const rcptConflict = await activeApp.inject({
       method: 'POST',
       url: `/api/v1/companies/${companyId}/sales/receipts`,
       headers: { ...authHeaders(accountantCookies), 'idempotency-key': rcptKey },
       payload: { ...rcptPayload, amount: '1400.00', allocations: [{ documentId: invoiceId, amount: '1400.00' }] },
     });
-    expect(rcptConflict.statusCode, rcptConflict.body).toBe(200);
-    expect(rcptConflict.json().replayed).toBe(true);
-    expect(rcptConflict.json().receipt.id).toBe(receiptId);
-    expect(rcptConflict.json().receipt.amountPoisha).toBe('150000');
+    expect(rcptConflict.statusCode, rcptConflict.body).toBe(409);
+    expect(rcptConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
 
     const rcptCount = await sourceDb.pool.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM sales_receipts WHERE company_id = $1`,
@@ -819,4 +814,173 @@ describe.skipIf(!databaseAvailable)('Card 14 single-company Service-SME pilot wo
     expect(restoredExit.json().controlProofs.hashChain.valid).toBe(true);
     expect(restoredExit.json().controlProofs.trialBalance.balanced).toBe(true);
   }, 90_000);
+
+  it('enforces SCOPE-ENF-01 fail-closed exclusions under PILOT_SCOPE_PROFILE=service_sme while allowing in-scope Service-SME workflow', async () => {
+    const smeConfig = testConfig(sourceDb.url, {
+      AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000',
+      PILOT_SCOPE_PROFILE: 'service_sme',
+    });
+    const smeApp = await buildApp({ config: smeConfig, pool: sourceDb.pool, logger: createLogger(smeConfig) });
+    try {
+      const suffix = randomUUID().slice(0, 8);
+      const orgId = await seedOrganisation(sourceDb.pool, `Card14 Scope Org ${suffix}`);
+      const siblingOrgId = await seedOrganisation(sourceDb.pool, `Card14 Sibling Org ${suffix}`);
+      const ownerEmail = `scope-owner-${suffix}@example.test`;
+      const siblingEmail = `scope-sibling-${suffix}@example.test`;
+      const ownerId = await seedUser(sourceDb.pool, { email: ownerEmail, name: 'SME Scope Owner' });
+      const siblingUserId = await seedUser(sourceDb.pool, { email: siblingEmail, name: 'Sibling Owner' });
+      await seedMembership(sourceDb.pool, orgId, ownerId, 'OWNER');
+      await seedMembership(sourceDb.pool, siblingOrgId, siblingUserId, 'OWNER');
+
+      const ownerCookies = (await login(smeApp, ownerEmail)).cookies;
+      const siblingCookies = (await login(smeApp, siblingEmail)).cookies;
+
+      const meRes = await authed(smeApp, ownerCookies, 'GET', '/api/v1/auth/me');
+      expect(meRes.statusCode, meRes.body).toBe(200);
+      expect(meRes.json().pilotScopeProfile).toBe('service_sme');
+      expect(meRes.json().excludedSections).toEqual(['PAYROLL', 'PURCHASES', 'TREASURY', 'INVENTORY', 'COMPLIANCE']);
+
+      const companyRes = await authed(smeApp, ownerCookies, 'POST', `/api/v1/organisations/${orgId}/companies`, {
+        legalName: `Scoped SME ${suffix} Ltd`,
+        ...SME_PROFILE,
+      });
+      expect(companyRes.statusCode, companyRes.body).toBe(201);
+      const companyId = companyRes.json().company.id as string;
+
+      const siblingCompanyRes = await authed(
+        smeApp,
+        siblingCookies,
+        'POST',
+        `/api/v1/organisations/${siblingOrgId}/companies`,
+        { legalName: `Sibling Scope ${suffix} Ltd`, ...SME_PROFILE },
+      );
+      expect(siblingCompanyRes.statusCode, siblingCompanyRes.body).toBe(201);
+      const siblingCompanyId = siblingCompanyRes.json().company.id as string;
+
+      const fyRes = await authed(smeApp, ownerCookies, 'POST', `/api/v1/companies/${companyId}/fiscal-years`, {
+        startDate: '2026-07-01',
+        endDate: '2027-06-30',
+      });
+      expect(fyRes.statusCode, fyRes.body).toBe(201);
+      const fiscalYearId = fyRes.json().fiscalYear.id as string;
+      const julPeriodId = (fyRes.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2026-07',
+      )!.id;
+
+      for (const account of SME_ACCOUNTS) {
+        const accRes = await authed(smeApp, ownerCookies, 'POST', `/api/v1/companies/${companyId}/accounts`, {
+          code: account.code,
+          nameEn: account.nameEn,
+          nameBn: account.nameBn,
+          accountType: account.accountType,
+          subCategory: account.subCategory,
+          ifrsCategory: account.ifrsCategory,
+          controlSubledger: account.controlSubledger,
+          taxMapping: {},
+          isActive: true,
+        });
+        expect(accRes.statusCode, accRes.body).toBe(201);
+      }
+
+      // Cross-tenant probe against excluded route still fails closed with 404 COMPANY_NOT_FOUND
+      const crossTenantExcluded = await authed(
+        smeApp,
+        ownerCookies,
+        'GET',
+        `/api/v1/companies/${siblingCompanyId}/payroll/employees`,
+      );
+      expect(crossTenantExcluded.statusCode).toBe(404);
+      expect(crossTenantExcluded.json().code).toBe('COMPANY_NOT_FOUND');
+
+      // Excluded modules EXC-01..06 reject fail-closed with 403 MODULE_EXCLUDED_IN_PILOT_SCOPE
+      const excludedGets: Array<{ url: string; exclusionId: string }> = [
+        { url: `/api/v1/companies/${companyId}/payroll/employees`, exclusionId: 'EXC-01' },
+        { url: `/api/v1/companies/${companyId}/fixed-assets`, exclusionId: 'EXC-02' },
+        { url: `/api/v1/companies/${companyId}/inventory/balances`, exclusionId: 'EXC-03' },
+        { url: `/api/v1/companies/${companyId}/warehouses`, exclusionId: 'EXC-03' },
+        { url: `/api/v1/companies/${companyId}/reports/stock-valuation?asOf=2026-07-31`, exclusionId: 'EXC-03' },
+        { url: `/api/v1/companies/${companyId}/purchases/documents`, exclusionId: 'EXC-04' },
+        { url: `/api/v1/companies/${companyId}/treasury/liabilities`, exclusionId: 'EXC-04' },
+        { url: `/api/v1/companies/${companyId}/reports/ap-ageing?asOf=2026-07-31`, exclusionId: 'EXC-04' },
+        { url: `/api/v1/companies/${companyId}/compliance/summary`, exclusionId: 'EXC-05' },
+        { url: `/api/v1/companies/${companyId}/reports/vat-return?periodId=${julPeriodId}`, exclusionId: 'EXC-05' },
+        { url: `/api/v1/companies/${companyId}/reports/corporate-tax?periodId=${julPeriodId}`, exclusionId: 'EXC-05' },
+        { url: `/api/v1/companies/${companyId}/reports/withholding/section177`, exclusionId: 'EXC-05' },
+        { url: `/api/v1/companies/${companyId}/reports/audit-pack/${fiscalYearId}`, exclusionId: 'EXC-05' },
+        {
+          url: `/api/v1/companies/${companyId}/reports/export/VAT_RETURN_DRAFT?periodId=${julPeriodId}`,
+          exclusionId: 'EXC-05',
+        },
+        { url: `/api/v1/companies/${companyId}/banking/mfs/webhooks`, exclusionId: 'EXC-06' },
+      ];
+      for (const probe of excludedGets) {
+        const res = await authed(smeApp, ownerCookies, 'GET', probe.url);
+        expect(res.statusCode, `${probe.url}: ${res.body}`).toBe(403);
+        expect(res.json().code).toBe('MODULE_EXCLUDED_IN_PILOT_SCOPE');
+        expect(res.json().details.exclusionId).toBe(probe.exclusionId);
+      }
+
+      // Public MFS webhook endpoint (EXC-06) also rejects fail-closed before handler execution
+      const publicWebhook = await smeApp.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${companyId}/mfs/webhooks/bkash`,
+        payload: { trxId: 'TRX-SCOPE-BLOCK' },
+      });
+      expect(publicWebhook.statusCode, publicWebhook.body).toBe(403);
+      expect(publicWebhook.json().code).toBe('MODULE_EXCLUDED_IN_PILOT_SCOPE');
+      expect(publicWebhook.json().details.exclusionId).toBe('EXC-06');
+
+      // Stock item creation is blocked (EXC-03), whereas non-stock service item succeeds (201)
+      const stockItemRes = await authed(smeApp, ownerCookies, 'POST', `/api/v1/companies/${companyId}/items`, {
+        sku: 'STK-BLOCKED',
+        nameEn: 'Blocked Stock Item',
+        unit: 'pcs',
+        isStockItem: true,
+        defaultTaxCategory: 'EXEMPT',
+      });
+      expect(stockItemRes.statusCode, stockItemRes.body).toBe(403);
+      expect(stockItemRes.json().code).toBe('MODULE_EXCLUDED_IN_PILOT_SCOPE');
+      expect(stockItemRes.json().details.exclusionId).toBe('EXC-03');
+
+      const serviceItemRes = await authed(smeApp, ownerCookies, 'POST', `/api/v1/companies/${companyId}/items`, {
+        sku: 'SVC-ALLOWED',
+        nameEn: 'Allowed Advisory Service',
+        unit: 'month',
+        isStockItem: false,
+        defaultTaxCategory: 'EXEMPT',
+      });
+      expect(serviceItemRes.statusCode, serviceItemRes.body).toBe(201);
+
+      // Report catalog excludes statutory/inventory/AP definitions under service_sme
+      const catalogRes = await authed(smeApp, ownerCookies, 'GET', `/api/v1/companies/${companyId}/reports/catalog`);
+      expect(catalogRes.statusCode, catalogRes.body).toBe(200);
+      const defKeys = (catalogRes.json().catalog.definitions as Array<{ key: string }>).map((d) => d.key);
+      expect(defKeys).toEqual([
+        'TRIAL_BALANCE',
+        'GENERAL_LEDGER',
+        'PROFIT_AND_LOSS',
+        'BALANCE_SHEET',
+        'CASH_FLOW',
+        'CHANGES_IN_EQUITY',
+        'AR_AGEING',
+        'JOURNAL_LISTING',
+      ]);
+
+      // In-scope Service-SME endpoints remain operational
+      for (const allowedUrl of [
+        `/api/v1/companies/${companyId}/reports/trial-balance?periodId=${julPeriodId}`,
+        `/api/v1/companies/${companyId}/reports/profit-and-loss?periodId=${julPeriodId}`,
+        `/api/v1/companies/${companyId}/reports/balance-sheet?periodId=${julPeriodId}`,
+        `/api/v1/companies/${companyId}/reports/ar-ageing?asOf=2026-07-31`,
+        `/api/v1/companies/${companyId}/journals?limit=10`,
+        `/api/v1/companies/${companyId}/close-runs`,
+        `/api/v1/companies/${companyId}/tenant-exit/export`,
+      ]) {
+        const res = await authed(smeApp, ownerCookies, 'GET', allowedUrl);
+        expect(res.statusCode, `${allowedUrl}: ${res.body}`).toBe(200);
+      }
+    } finally {
+      await smeApp.close();
+    }
+  }, 60_000);
 });

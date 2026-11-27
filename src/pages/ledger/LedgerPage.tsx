@@ -638,7 +638,12 @@ export default function LedgerPage() {
   }, []);
 
   const visibleTabs = useMemo(
-    () => TAB_META.filter((meta) => !meta.permission || auth.hasCompanyPermission(meta.permission)),
+    () =>
+      TAB_META.filter(
+        (meta) =>
+          !(auth.pilotScopeProfile === 'service_sme' && meta.key === 'FIXED_ASSETS') &&
+          (!meta.permission || auth.hasCompanyPermission(meta.permission)),
+      ),
     [auth],
   );
 

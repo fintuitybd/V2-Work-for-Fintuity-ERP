@@ -138,4 +138,36 @@ describe('role-aware navigation', () => {
     ).toBe(false);
     expect(canAccessSection(setup, accessFor('OWNER'))).toBe(true);
   });
+
+  it('hides excluded sections under service_sme pilot scope while keeping in-scope sections accessible', () => {
+    const permissions = new Set(permissionsForRole('OWNER'));
+    const smeAccess: NavigationAccess = {
+      hasCompany: true,
+      hasCompanyPermission: (permission) => permissions.has(permission as never),
+      hasOrganisationPermission: () => true,
+      excludedSections: ['PAYROLL', 'PURCHASES', 'TREASURY', 'INVENTORY', 'COMPLIANCE'],
+    };
+    const keys = visibleNavigationSections(smeAccess).map((section) => section.key);
+    expect(keys).toEqual([
+      'HOME',
+      'SALES',
+      'BANKING',
+      'LEDGER',
+      'MASTERS',
+      'REPORTS',
+      'CLOSE',
+      'AUDIT',
+      'SETUP',
+      'TEAM',
+      'ACCOUNT',
+    ]);
+    for (const excluded of ['PAYROLL', 'PURCHASES', 'TREASURY', 'INVENTORY', 'COMPLIANCE'] as const) {
+      expect(
+        canAccessSection(
+          NAVIGATION_SECTIONS.find((s) => s.key === excluded)!,
+          smeAccess,
+        ),
+      ).toBe(false);
+    }
+  });
 });

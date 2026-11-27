@@ -136,11 +136,23 @@ export default function BankingPage() {
     () => [
       { key: 'RECONCILE', en: 'Reconcile Feed', bn: 'রিকনসাইল ফিড', icon: ShieldCheck },
       { key: 'ACCOUNTS', en: 'Accounts & Transfers', bn: 'হিসাব ও স্থানান্তর', icon: Landmark },
-      { key: 'MFS_STUDIO', en: 'MFS Studio', bn: 'এমএফএস স্টুডিও', icon: Smartphone },
+      {
+        key: 'MFS_STUDIO',
+        en: 'MFS Studio',
+        bn: 'এমএফএস স্টুডিও',
+        icon: Smartphone,
+        visible: auth.pilotScopeProfile !== 'service_sme',
+      },
       { key: 'INSTRUMENTS', en: 'PDC & Petty Cash', bn: 'পিডিসি ও পেটি ক্যাশ', icon: Wallet, visible: canViewReports },
     ],
-    [canViewReports],
+    [auth.pilotScopeProfile, canViewReports],
   );
+
+  useEffect(() => {
+    if (auth.pilotScopeProfile === 'service_sme' && tab === 'MFS_STUDIO') {
+      setTab('RECONCILE');
+    }
+  }, [auth.pilotScopeProfile, tab]);
 
   const cardBanks = useMemo(() => {
     if (banks.length <= 4) return banks;

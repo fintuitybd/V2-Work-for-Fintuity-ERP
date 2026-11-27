@@ -227,7 +227,7 @@ interface JournalLineRow {
   memo: string | null;
 }
 
-const JOURNAL_SELECT = `
+const JOURNAL_COLUMNS = `
   SELECT j.id, j.company_id, j.branch_id, b.code AS branch_code, b.name_en AS branch_name,
          j.journal_number, j.book_type, j.period_id, p.code AS period_code,
          j.document_date, j.posting_date, j.source_module, j.source_doc_id, j.source_doc_ref,
@@ -243,9 +243,10 @@ const JOURNAL_SELECT = `
          COALESCE(t.total_debit_poisha, 0)::text AS total_debit_poisha,
          COALESCE(t.total_credit_poisha, 0)::text AS total_credit_poisha,
          rj.journal_number AS reversal_journal_number,
-         oj.journal_number AS original_journal_number,
-         COUNT(*) OVER() AS total_count
-    FROM journals j
+         oj.journal_number AS original_journal_number
+`;
+
+const JOURNAL_JOINS = `
     JOIN periods p ON p.company_id = j.company_id AND p.id = j.period_id
     LEFT JOIN branches b ON b.company_id = j.company_id AND b.id = j.branch_id
     JOIN users cu ON cu.id = j.created_by
@@ -255,14 +256,6 @@ const JOURNAL_SELECT = `
     LEFT JOIN users ru ON ru.id = j.reversed_by
     LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
     LEFT JOIN journals oj ON oj.company_id = j.company_id AND oj.id = j.reversal_of_journal_id
-    LEFT JOIN (
-      SELECT journal_id, count(*) AS line_count,
-             sum(debit_poisha) AS total_debit_poisha,
-             sum(credit_poisha) AS total_credit_poisha
-        FROM journal_lines
-       WHERE company_id = $1
-       GROUP BY journal_id
-    ) t ON t.journal_id = j.id
 `;
 
 function mapJournal(row: JournalRow): JournalSummaryDto {
@@ -577,10 +570,21 @@ export async function loadJournal(
   companyId: string,
   journalId: string,
 ): Promise<JournalDetailDto> {
-  const result = await database.query<JournalRow>(`${JOURNAL_SELECT} WHERE j.company_id = $1 AND j.id = $2`, [
-    companyId,
-    journalId,
-  ]);
+  const result = await database.query<JournalRow>(
+    `${JOURNAL_COLUMNS}
+      FROM journals j
+      ${JOURNAL_JOINS}
+      LEFT JOIN (
+        SELECT journal_id, count(*) AS line_count,
+               sum(debit_poisha) AS total_debit_poisha,
+               sum(credit_poisha) AS total_credit_poisha
+          FROM journal_lines
+         WHERE company_id = $1 AND journal_id = $2
+         GROUP BY journal_id
+      ) t ON t.journal_id = j.id
+     WHERE j.company_id = $1 AND j.id = $2`,
+    [companyId, journalId],
+  );
   const row = result.rows[0];
   if (!row) throw new AppError(404, 'JOURNAL_NOT_FOUND', 'Journal not found.');
   return {
@@ -2321,21 +2325,50 @@ export async function listJournals(
       `(j.journal_number ILIKE $${values.length} OR j.narration_en ILIKE $${values.length} OR COALESCE(j.source_doc_ref, '') ILIKE $${values.length})`,
     );
   }
+  const countResult = await database.query<{ total: number }>(
+    `SELECT COUNT(*)::int AS total FROM journals j WHERE ${where.join(' AND ')}`,
+    values,
+  );
+  const total = countResult.rows[0]?.total ?? 0;
+  if (total === 0) {
+    return { entries: [], total: 0, limit, offset };
+  }
+
   values.push(limit);
   const limitIndex = values.length;
   values.push(offset);
   const offsetIndex = values.length;
 
   const result = await database.query<JournalRow>(
-    `${JOURNAL_SELECT}
-      WHERE ${where.join(' AND ')}
-      ORDER BY j.posting_date DESC, j.created_at DESC, j.id DESC
-      LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
+    `WITH paged AS (
+       SELECT j.id,
+              row_number() OVER (ORDER BY j.posting_date DESC, j.created_at DESC, j.id DESC) AS rn
+         FROM journals j
+        WHERE ${where.join(' AND ')}
+        ORDER BY j.posting_date DESC, j.created_at DESC, j.id DESC
+        LIMIT $${limitIndex} OFFSET $${offsetIndex}
+     ),
+     totals AS (
+       SELECT l.journal_id,
+              count(*) AS line_count,
+              sum(l.debit_poisha) AS total_debit_poisha,
+              sum(l.credit_poisha) AS total_credit_poisha
+         FROM journal_lines l
+        WHERE l.company_id = $1
+          AND l.journal_id IN (SELECT id FROM paged)
+        GROUP BY l.journal_id
+     )
+     ${JOURNAL_COLUMNS}
+       FROM paged
+       JOIN journals j ON j.company_id = $1 AND j.id = paged.id
+       ${JOURNAL_JOINS}
+       LEFT JOIN totals t ON t.journal_id = j.id
+      ORDER BY paged.rn ASC`,
     values,
   );
   return {
     entries: result.rows.map(mapJournal),
-    total: Number(result.rows[0]?.total_count ?? 0),
+    total,
     limit,
     offset,
   };
@@ -2444,9 +2477,11 @@ async function queryTrialBalanceRows(
 ): Promise<TrialBalanceQueryRow[]> {
   const values: unknown[] = [companyId, from, to];
   let accountFilter = '';
+  let lineAccountFilter = '';
   if (accountId) {
     values.push(accountId);
     accountFilter = `AND a.id = $${values.length}`;
+    lineAccountFilter = `AND l.account_id = $${values.length}`;
   }
   let branchFilter = '';
   if (branchScope === 'UNASSIGNED') {
@@ -2457,19 +2492,27 @@ async function queryTrialBalanceRows(
   }
   const result = await database.query<TrialBalanceQueryRow>(
     `SELECT a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category,
-            COALESCE(SUM(CASE WHEN m.posting_date < $2::date THEN m.debit_poisha ELSE 0 END), 0)::text AS opening_debit,
-            COALESCE(SUM(CASE WHEN m.posting_date < $2::date THEN m.credit_poisha ELSE 0 END), 0)::text AS opening_credit,
-            COALESCE(SUM(CASE WHEN m.posting_date >= $2::date AND m.posting_date <= $3::date THEN m.debit_poisha ELSE 0 END), 0)::text AS period_debit,
-            COALESCE(SUM(CASE WHEN m.posting_date >= $2::date AND m.posting_date <= $3::date THEN m.credit_poisha ELSE 0 END), 0)::text AS period_credit
+            COALESCE(m.opening_debit, 0)::text AS opening_debit,
+            COALESCE(m.opening_credit, 0)::text AS opening_credit,
+            COALESCE(m.period_debit, 0)::text AS period_debit,
+            COALESCE(m.period_credit, 0)::text AS period_credit
        FROM accounts a
        LEFT JOIN (
-         SELECT l.company_id, l.account_id, l.debit_poisha, l.credit_poisha, j.posting_date
+         SELECT l.account_id,
+                SUM(CASE WHEN j.posting_date < $2::date THEN l.debit_poisha ELSE 0 END) AS opening_debit,
+                SUM(CASE WHEN j.posting_date < $2::date THEN l.credit_poisha ELSE 0 END) AS opening_credit,
+                SUM(CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.debit_poisha ELSE 0 END) AS period_debit,
+                SUM(CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.credit_poisha ELSE 0 END) AS period_credit
            FROM journal_lines l
            JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
-          WHERE l.company_id = $1 AND j.status IN ('POSTED', 'REVERSED') ${branchFilter}
-       ) m ON m.company_id = a.company_id AND m.account_id = a.id
+          WHERE l.company_id = $1
+            AND j.status IN ('POSTED', 'REVERSED')
+            AND j.posting_date <= $3::date
+            ${branchFilter}
+            ${lineAccountFilter}
+          GROUP BY l.account_id
+       ) m ON m.account_id = a.id
       WHERE a.company_id = $1 ${accountFilter}
-      GROUP BY a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category
       ORDER BY a.code ASC`,
     values,
   );

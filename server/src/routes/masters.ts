@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
+import { createPilotExclusionError } from '../auth/pilotScope.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { TAX_CATEGORIES } from '../company/constants.ts';
 import { PARTY_OPENING_DOCUMENT_TYPES, PARTY_TYPES } from '../master/constants.ts';
@@ -309,6 +310,12 @@ export const masterDataRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const { companyId } = parseInput(companyParams, request.params);
       const item = parseInput(itemSchema, request.body);
+      if (app.pilotScopeProfile === 'service_sme' && item.isStockItem) {
+        throw createPilotExclusionError(app.pilotScopeProfile, {
+          exclusionId: 'EXC-03',
+          moduleName: 'Inventory Stock Items',
+        });
+      }
       const created = await createItem(app.db, { ...ctx.audit, companyId, item });
       reply.code(201);
       return { item: created };
@@ -323,6 +330,12 @@ export const masterDataRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(itemParams, request.params);
       const item = parseInput(itemSchema, request.body);
+      if (app.pilotScopeProfile === 'service_sme' && item.isStockItem) {
+        throw createPilotExclusionError(app.pilotScopeProfile, {
+          exclusionId: 'EXC-03',
+          moduleName: 'Inventory Stock Items',
+        });
+      }
       return {
         item: await updateItem(app.db, {
           ...ctx.audit,

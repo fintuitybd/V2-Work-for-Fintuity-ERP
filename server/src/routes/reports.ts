@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
+import { createPilotExclusionError, resolveReportKeyExclusion } from '../auth/pilotScope.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withReadOnlySnapshot } from '../db/transaction.ts';
@@ -450,7 +451,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
-      return { catalog: await getReportCatalog(app.db, companyId) };
+      return { catalog: await getReportCatalog(app.db, companyId, app.pilotScopeProfile) };
     },
   );
 
@@ -818,6 +819,10 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { companyId } = parseInput(companyParams, request.params);
       const body = parseInput(exportAuditSchema, request.body);
+      const exclusion = resolveReportKeyExclusion(app.pilotScopeProfile, body.reportKey);
+      if (exclusion) {
+        throw createPilotExclusionError(app.pilotScopeProfile, exclusion);
+      }
       const query: ScopeQuery = {
         ...(body.periodId ? { periodId: body.periodId } : {}),
         ...(body.from ? { from: body.from } : {}),

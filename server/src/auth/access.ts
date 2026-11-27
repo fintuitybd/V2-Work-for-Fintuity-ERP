@@ -1,6 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
+import type { PilotScopeProfile } from '../config.ts';
 import type { Permission, Role } from './permissions.ts';
 import { effectiveRole, isRole, permissionsForRole } from './permissions.ts';
+import { EXCLUDED_UI_SECTIONS_BY_PROFILE } from './pilotScope.ts';
 import type { CompanyAccess, CompanyMemberSummary, InvitationSummary, MembershipContext, UserRow } from './types.ts';
 
 interface CompanyRow {
@@ -341,6 +343,7 @@ export function buildMeResponse(
   companies: CompanyAccess[],
   session: { id: string; idleExpiresAt: Date; absoluteExpiresAt: Date },
   preferredCompanyId?: string | null,
+  pilotScopeProfile: PilotScopeProfile = 'full',
 ): import('./types.ts').MeResponse {
   const accessibleIds = new Set(companies.map((company) => company.id));
   const activeCompanyId =
@@ -358,6 +361,8 @@ export function buildMeResponse(
     memberships,
     companies,
     activeCompanyId,
+    pilotScopeProfile,
+    excludedSections: [...EXCLUDED_UI_SECTIONS_BY_PROFILE[pilotScopeProfile]],
     session: {
       id: session.id,
       idleExpiresAt: session.idleExpiresAt.toISOString(),

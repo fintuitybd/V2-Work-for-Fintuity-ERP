@@ -124,6 +124,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       result.companies,
       result.issued.session,
       result.activeCompanyId,
+      config.pilotScopeProfile,
     );
   });
 
@@ -223,6 +224,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
       companies,
       issued.session,
       activeCompany?.id ?? null,
+      config.pilotScopeProfile,
     );
   });
 
@@ -243,7 +245,14 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
     const auth = getAuth(request);
     const memberships = await loadMemberships(app.db, auth.user.id);
     const companies = await listAccessibleCompanies(app.db, auth.user.id);
-    const response = buildMeResponse(auth.user, memberships, companies, auth.session, auth.session.activeCompanyId);
+    const response = buildMeResponse(
+      auth.user,
+      memberships,
+      companies,
+      auth.session,
+      auth.session.activeCompanyId,
+      config.pilotScopeProfile,
+    );
     const active = companies.find((company) => company.id === response.activeCompanyId);
     if (active && active.id !== auth.session.activeCompanyId) {
       await setSessionActiveCompany(app.db, auth.session.id, active.organisationId, active.id);

@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiError, authApi, ALL_SERVER_PERMISSIONS } from './api';
-import type { AuthCompany, AuthMembership, AuthUser, MeResponse, ServerPermission } from './types';
+import type { AuthCompany, AuthMembership, AuthUser, MeResponse, PilotScopeProfile, ServerPermission } from './types';
 
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
@@ -75,6 +75,8 @@ interface AuthContextValue {
   activeMembership: AuthMembership | null;
   hasCompany: boolean;
   demoMode: boolean;
+  pilotScopeProfile: PilotScopeProfile;
+  excludedSections: readonly string[];
   login: (email: string, password: string) => Promise<MeResponse>;
   sandboxLogin: () => Promise<MeResponse>;
   logout: () => Promise<void>;
@@ -249,6 +251,9 @@ export function AuthProvider({
     setStatus('unauthenticated');
   }, []);
 
+  const pilotScopeProfile: PilotScopeProfile = me?.pilotScopeProfile ?? 'full';
+  const excludedSections = useMemo<readonly string[]>(() => me?.excludedSections ?? [], [me?.excludedSections]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
@@ -261,6 +266,8 @@ export function AuthProvider({
       activeMembership,
       hasCompany: Boolean(activeCompany),
       demoMode,
+      pilotScopeProfile,
+      excludedSections,
       login,
       sandboxLogin,
       logout,
@@ -280,6 +287,8 @@ export function AuthProvider({
       activeCompany,
       activeMembership,
       demoMode,
+      pilotScopeProfile,
+      excludedSections,
       login,
       sandboxLogin,
       logout,

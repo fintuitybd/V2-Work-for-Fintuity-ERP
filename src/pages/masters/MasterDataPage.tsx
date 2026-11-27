@@ -34,10 +34,17 @@ export default function MasterDataPage() {
   const requestedSearch = searchParams.get('search') ?? '';
   const [tab, setTab] = useState<TabKey>(requestedTab ?? 'PARTIES');
   const company = auth.activeCompany;
+  const visibleTabs = TABS.filter(
+    (entry) => !(auth.pilotScopeProfile === 'service_sme' && entry.key === 'WAREHOUSES'),
+  );
 
   useEffect(() => {
-    if (requestedTab) setTab(requestedTab);
-  }, [requestedTab]);
+    if (requestedTab && visibleTabs.some((entry) => entry.key === requestedTab)) {
+      setTab(requestedTab);
+    } else if (!visibleTabs.some((entry) => entry.key === tab)) {
+      setTab('PARTIES');
+    }
+  }, [requestedTab, tab, visibleTabs]);
 
   const selectTab = (key: TabKey) => {
     setTab(key);
@@ -68,7 +75,7 @@ export default function MasterDataPage() {
         }
       />
       <nav className="ql-card flex flex-wrap items-center gap-1.5 bg-ql-surface-muted/45 p-2" aria-label={L('Master data sections', 'মাস্টার ডেটা বিভাগ')}>
-        {TABS.map((entry) => {
+        {visibleTabs.map((entry) => {
           const Icon = entry.icon;
           const active = tab === entry.key;
           return (

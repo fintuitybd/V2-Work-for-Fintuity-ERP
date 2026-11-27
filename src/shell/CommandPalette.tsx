@@ -205,8 +205,10 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
 
   const actionRows = useMemo<PaletteRow[]>(
     () =>
-      FIXED_ACTIONS.filter((action) =>
-        action.anyPermission ? can(action.permissions) : action.permissions.every((permission) => can([permission])),
+      FIXED_ACTIONS.filter(
+        (action) =>
+          !(auth.excludedSections.includes('PURCHASES') && action.href.startsWith('/app/purchases')) &&
+          (action.anyPermission ? can(action.permissions) : action.permissions.every((permission) => can([permission]))),
       ).map((action) => ({
         id: `action:${action.id}`,
         kind: 'ACTION',
@@ -215,7 +217,7 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
         href: action.href,
         icon: action.icon,
       })),
-    [can, L],
+    [auth.excludedSections, can, L],
   );
 
   useEffect(() => {
@@ -317,20 +319,22 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
             })),
           ),
       );
-      requests.push(
-        purchaseApi
-          .documents(companyId, { search: term, limit: 5 })
-          .then((response) =>
-            response.entries.map((entry) => ({
-              id: `purchase:${entry.id}`,
-              kind: 'ENTITY' as const,
-              label: entry.documentNo ?? entry.supplierInvoiceNo,
-              detail: `${L('Purchase', 'ক্রয়')} · ${entry.partyNameEn} · ${entry.status}`,
-              href: `/app/purchases?document=${encodeURIComponent(entry.id)}`,
-              icon: ShoppingCart,
-            })),
-          ),
-      );
+      if (!auth.excludedSections.includes('PURCHASES')) {
+        requests.push(
+          purchaseApi
+            .documents(companyId, { search: term, limit: 5 })
+            .then((response) =>
+              response.entries.map((entry) => ({
+                id: `purchase:${entry.id}`,
+                kind: 'ENTITY' as const,
+                label: entry.documentNo ?? entry.supplierInvoiceNo,
+                detail: `${L('Purchase', 'ক্রয়')} · ${entry.partyNameEn} · ${entry.status}`,
+                href: `/app/purchases?document=${encodeURIComponent(entry.id)}`,
+                icon: ShoppingCart,
+              })),
+            ),
+        );
+      }
     }
     if (canReadMasters) {
       requests.push(

@@ -65,6 +65,7 @@ export async function buildApp(options: BuildAppOptions) {
 
   app.decorate('db', pool);
   app.decorate('orm', createDatabase(pool));
+  app.decorate('pilotScopeProfile', config.pilotScopeProfile ?? 'full');
 
   app.addHook('onRequest', async (request) => {
     request.log.info(

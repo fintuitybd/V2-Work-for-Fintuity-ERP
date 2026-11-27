@@ -133,6 +133,17 @@ const AS_OF_TABS = new Set<TabKey>(['BALANCE_SHEET', 'AR_AGEING', 'AP_AGEING', '
 const COMPARATIVE_TABS = new Set<TabKey>([...AS_OF_TABS, 'PROFIT_AND_LOSS', 'CASH_FLOW', 'CHANGES_IN_EQUITY']);
 const WORKBENCH_TABS = new Set<TabKey>(['SECTION_177_RETURN', 'QUARTERLY_TAX_RETURN', 'CFO_ANALYTICS']);
 const COMPANY_ONLY_TABS = new Set<TabKey>(['VAT_RETURN_DRAFT', 'CORPORATE_TAX']);
+const SERVICE_SME_REPORT_TABS = new Set<TabKey>([
+  'PROFIT_AND_LOSS',
+  'BALANCE_SHEET',
+  'CASH_FLOW',
+  'CHANGES_IN_EQUITY',
+  'TRIAL_BALANCE',
+  'CFO_ANALYTICS',
+  'GENERAL_LEDGER',
+  'AR_AGEING',
+  'JOURNAL_LISTING',
+]);
 const TAB_KEYS = new Set<TabKey>(TABS.map((entry) => entry.key));
 
 function tabFromQuery(value: string | null): TabKey | null {
@@ -204,12 +215,29 @@ export default function ReportsPage() {
 
   const [taxEntityProfile, setTaxEntityProfile] = useState<CorporateTaxEntityProfile>('NON_PUBLIC_COMPANY');
 
+  const isServiceSmePilot = auth.pilotScopeProfile === 'service_sme';
+  const availableTabs = useMemo(
+    () => (isServiceSmePilot ? TABS.filter((entry) => SERVICE_SME_REPORT_TABS.has(entry.key)) : TABS),
+    [isServiceSmePilot],
+  );
+  const availableSuites = useMemo(
+    () => REPORT_SUITES.filter((suite) => availableTabs.some((entry) => entry.suite === suite.key)),
+    [availableTabs],
+  );
+
   useEffect(() => {
-    if (requestedTab) {
+    if (requestedTab && availableTabs.some((entry) => entry.key === requestedTab)) {
       setTab(requestedTab);
       setPage(1);
     }
-  }, [requestedTab]);
+  }, [availableTabs, requestedTab]);
+
+  useEffect(() => {
+    if (!availableTabs.some((entry) => entry.key === tab)) {
+      setTab(availableTabs[0]?.key ?? 'PROFIT_AND_LOSS');
+      setPage(1);
+    }
+  }, [availableTabs, tab]);
 
   const selectedPeriod = useMemo(
     () => catalog?.periods.find((period) => period.id === periodId) ?? null,
@@ -240,8 +268,8 @@ export default function ReportsPage() {
   const to = preset === 'CUSTOM'
     ? customTo
     : (preset === 'YEAR' ? selectedFiscalYear?.endDate : undefined) ?? selectedPeriod?.endDate ?? '';
-  const activeSuite = TABS.find((entry) => entry.key === tab)?.suite ?? 'STATEMENTS';
-  const suiteTabs = TABS.filter((entry) => entry.suite === activeSuite);
+  const activeSuite = availableTabs.find((entry) => entry.key === tab)?.suite ?? 'STATEMENTS';
+  const suiteTabs = availableTabs.filter((entry) => entry.suite === activeSuite);
 
   function selectPeriod(nextPeriodId: string) {
     const index = orderedPeriods.findIndex((period) => period.id === nextPeriodId);
@@ -636,7 +664,7 @@ export default function ReportsPage() {
       />
 
       <nav className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label={L('Report suites', 'রিপোর্ট বিভাগসমূহ')}>
-        {REPORT_SUITES.map((suite) => {
+        {availableSuites.map((suite) => {
           const Icon = suite.icon;
           const active = activeSuite === suite.key;
           return (
@@ -645,7 +673,7 @@ export default function ReportsPage() {
               type="button"
               aria-pressed={active}
               onClick={() => {
-                const firstTab = TABS.find((entry) => entry.suite === suite.key);
+                const firstTab = availableTabs.find((entry) => entry.suite === suite.key);
                 if (!active && firstTab) {
                   setTab(firstTab.key);
                   setPage(1);

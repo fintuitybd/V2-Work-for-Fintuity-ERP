@@ -6,6 +6,7 @@ import { resolveCompanyAccess, resolveOrganisationMembership } from './access.ts
 import { writeAuditEvent } from './audit.ts';
 import { safeRequestPath } from '../redact.ts';
 import { isPermission } from './permissions.ts';
+import { createPilotExclusionError, resolvePilotRouteExclusion } from './pilotScope.ts';
 import type { AuthRequestContext, AuthRouteConfig } from './routeConfig.ts';
 import { resolveSession, verifyCsrf } from './session.ts';
 import { readCookie, truncateUserAgent } from './tokens.ts';
@@ -101,6 +102,7 @@ export function validateAuthRouteOptions(route: RouteWithAuthConfig): void {
 
 export function createAuthGuard(config: AppConfig, database: Pool) {
   const origins = allowedOrigins(config.appOrigin);
+  const pilotProfile = config.pilotScopeProfile ?? 'full';
 
   return async function authGuard(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
     // Fastify still runs hooks for the not-found handler. There is no route to authorize there;
@@ -111,11 +113,18 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
       throw new AppError(500, 'ROUTE_AUTH_CONFIG_MISSING', 'Route authorization is not configured.');
     }
 
+    const params = request.params as Record<string, string | undefined>;
     const mutating = isMutating(request.method);
     if (mutating) assertSameOrigin(request, origins);
-    if (routeConfig.mode === 'public') return;
+    if (routeConfig.mode === 'public') {
+      const publicExclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
+      if (publicExclusion) {
+        await auditDenied(database, request, undefined, `pilot_scope_excluded:${publicExclusion.exclusionId}`);
+        throw createPilotExclusionError(pilotProfile, publicExclusion);
+      }
+      return;
+    }
 
-    const params = request.params as Record<string, string | undefined>;
     const token = readCookie(request.headers.cookie, config.sessionCookieName);
     if (!token) {
       if (routeConfig.mode === 'optional') return;
@@ -151,6 +160,11 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
     }
 
     if (routeConfig.mode === 'session' || routeConfig.mode === 'optional') {
+      const exclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
+      if (exclusion) {
+        await auditDenied(database, request, auth, `pilot_scope_excluded:${exclusion.exclusionId}`);
+        throw createPilotExclusionError(pilotProfile, exclusion);
+      }
       return;
     }
 
@@ -166,6 +180,11 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
       auth.membership = membership;
       auth.role = membership.role;
       auth.permissions = membership.permissions;
+      const orgExclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
+      if (orgExclusion) {
+        await auditDenied(database, request, auth, `pilot_scope_excluded:${orgExclusion.exclusionId}`);
+        throw createPilotExclusionError(pilotProfile, orgExclusion);
+      }
       if (routeConfig.permission && !auth.permissions.includes(routeConfig.permission)) {
         await auditDenied(database, request, auth, `permission:${routeConfig.permission}`);
         throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
@@ -190,6 +209,11 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
     auth.company = company;
     auth.role = company.role;
     auth.permissions = company.permissions;
+    const companyExclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
+    if (companyExclusion) {
+      await auditDenied(database, request, auth, `pilot_scope_excluded:${companyExclusion.exclusionId}`);
+      throw createPilotExclusionError(pilotProfile, companyExclusion);
+    }
     if (routeConfig.permission && !company.permissions.includes(routeConfig.permission)) {
       await auditDenied(database, request, auth, `permission:${routeConfig.permission}`);
       throw new AppError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');

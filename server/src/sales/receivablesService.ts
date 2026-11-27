@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
@@ -650,6 +650,77 @@ async function receiptById(database: Queryable, companyId: string, receiptId: st
   };
 }
 
+function computeSalesReceiptFingerprint(payload: {
+  receiptDate: string;
+  partyId: string;
+  branchId: string | null;
+  bankAccountId: string;
+  amountPoisha: string;
+  tdsDeductedPoisha: string;
+  vdsDeductedPoisha: string;
+  aitCertificateNo: string | null;
+  aitCertificateDate: string | null;
+  reference: string | null;
+  attachmentReference: string | null;
+  narrationEn: string | null;
+  narrationBn: string | null;
+  allocations: ReadonlyArray<{ documentId: string; amountPoisha: string; writeOffPoisha: string }>;
+}): string {
+  const canonicalAllocations = [...payload.allocations]
+    .sort((a, b) => a.documentId.localeCompare(b.documentId))
+    .map((entry) => ({
+      documentId: entry.documentId,
+      amountPoisha: entry.amountPoisha,
+      writeOffPoisha: entry.writeOffPoisha,
+    }));
+  const canonical = JSON.stringify({
+    receiptDate: payload.receiptDate,
+    partyId: payload.partyId,
+    branchId: payload.branchId ?? null,
+    bankAccountId: payload.bankAccountId,
+    amountPoisha: payload.amountPoisha,
+    tdsDeductedPoisha: payload.tdsDeductedPoisha,
+    vdsDeductedPoisha: payload.vdsDeductedPoisha,
+    aitCertificateNo: payload.aitCertificateNo ?? null,
+    aitCertificateDate: payload.aitCertificateDate ?? null,
+    reference: payload.reference ?? null,
+    attachmentReference: payload.attachmentReference ?? null,
+    narrationEn: payload.narrationEn ?? null,
+    narrationBn: payload.narrationBn ?? null,
+    allocations: canonicalAllocations,
+  });
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function computeCustomerAdvanceFingerprint(payload: {
+  advanceDate: string;
+  partyId: string;
+  branchId: string | null;
+  bankAccountId: string;
+  advanceAccountId: string;
+  grossAmountPoisha: string;
+  aitDeductedPoisha: string;
+  vdsWithheldPoisha: string;
+  reference: string | null;
+  narrationEn: string;
+  narrationBn: string | null;
+}): string {
+  const canonical = JSON.stringify({
+    advanceDate: payload.advanceDate,
+    partyId: payload.partyId,
+    branchId: payload.branchId ?? null,
+    bankAccountId: payload.bankAccountId,
+    advanceAccountId: payload.advanceAccountId,
+    grossAmountPoisha: payload.grossAmountPoisha,
+    aitDeductedPoisha: payload.aitDeductedPoisha,
+    vdsWithheldPoisha: payload.vdsWithheldPoisha,
+    reference: payload.reference ?? null,
+    narrationEn: payload.narrationEn,
+    narrationBn: payload.narrationBn ?? null,
+  });
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
 export async function postSalesReceipt(
   pool: Pool,
   input: SalesAuditContext & {
@@ -687,6 +758,50 @@ export async function postSalesReceipt(
   if (!Array.isArray(input.receipt.allocations) || input.receipt.allocations.length > 500) {
     throw new AppError(400, 'SALES_RECEIPT_ALLOCATIONS_INVALID', 'A receipt may allocate to at most 500 invoices.');
   }
+  const aitCertificateNo = optionalText(input.receipt.aitCertificateNo, 100, 'AIT certificate number');
+  const reference = optionalText(input.receipt.reference, 200, 'Receipt reference');
+  const attachmentReference = optionalText(input.receipt.attachmentReference, 500, 'Receipt attachment reference');
+  const narrationEn = optionalText(input.receipt.narrationEn, 500, 'Receipt narration');
+  const narrationBn = optionalText(input.receipt.narrationBn, 500, 'Bangla receipt narration');
+  const allocationInputs = input.receipt.allocations.map((allocation) => ({
+    documentId: allocation.documentId,
+    amount: parseNonNegativeMoney(allocation.amount, 'Allocation amount'),
+    writeOff: parseNonNegativeMoney(allocation.writeOff, 'Allocation write-off'),
+  }));
+  if (allocationInputs.some((entry) => entry.amount + entry.writeOff <= 0n)) {
+    throw new AppError(400, 'SALES_RECEIPT_ALLOCATION_INVALID', 'Every allocation must clear a positive amount.');
+  }
+  const seenDocumentIds = new Set<string>();
+  for (const entry of allocationInputs) {
+    if (seenDocumentIds.has(entry.documentId)) {
+      throw new AppError(
+        400,
+        'SALES_RECEIPT_DUPLICATE_INVOICE',
+        `Duplicate invoice ${entry.documentId} in receipt allocations. Combine amounts into a single allocation per invoice.`,
+      );
+    }
+    seenDocumentIds.add(entry.documentId);
+  }
+  const incomingHash = computeSalesReceiptFingerprint({
+    receiptDate,
+    partyId: input.receipt.partyId,
+    branchId: input.receipt.branchId ?? null,
+    bankAccountId: input.receipt.bankAccountId,
+    amountPoisha: amount.toString(),
+    tdsDeductedPoisha: tdsDeducted.toString(),
+    vdsDeductedPoisha: vdsDeducted.toString(),
+    aitCertificateNo,
+    aitCertificateDate,
+    reference,
+    attachmentReference,
+    narrationEn,
+    narrationBn,
+    allocations: allocationInputs.map((entry) => ({
+      documentId: entry.documentId,
+      amountPoisha: entry.amount.toString(),
+      writeOffPoisha: entry.writeOff.toString(),
+    })),
+  });
 
   return withTransaction(pool, async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
@@ -697,32 +812,42 @@ export async function postSalesReceipt(
       [input.companyId, input.idempotencyKey],
     );
     if (existing.rows[0]) {
-      return { receipt: await receiptById(client, input.companyId, existing.rows[0].id), replayed: true };
+      const prior = await receiptById(client, input.companyId, existing.rows[0].id);
+      const priorHash = computeSalesReceiptFingerprint({
+        receiptDate: prior.receiptDate,
+        partyId: prior.partyId,
+        branchId: prior.branchId,
+        bankAccountId: prior.bankAccountId,
+        amountPoisha: prior.amountPoisha,
+        tdsDeductedPoisha: prior.tdsDeductedPoisha ?? '0',
+        vdsDeductedPoisha: prior.vdsDeductedPoisha ?? '0',
+        aitCertificateNo: prior.aitCertificateNo ?? null,
+        aitCertificateDate: prior.aitCertificateDate ?? null,
+        reference: prior.reference,
+        attachmentReference: prior.attachmentReference,
+        narrationEn: prior.narrationEn,
+        narrationBn: prior.narrationBn,
+        allocations: prior.allocations.map((entry) => ({
+          documentId: entry.documentId,
+          amountPoisha: entry.amountPoisha,
+          writeOffPoisha: entry.writeOffPoisha,
+        })),
+      });
+      if (incomingHash !== priorHash) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different customer receipt payload.',
+          { receiptId: prior.id, receiptNumber: prior.receiptNumber },
+        );
+      }
+      return { receipt: prior, replayed: true };
     }
 
     const party = await loadParty(client, input.companyId, input.receipt.partyId);
     await assertActiveBranch(client, input.companyId, input.receipt.branchId);
     const bank = await loadBankAccount(client, input.companyId, input.receipt.bankAccountId);
     const arAccount = await loadArControlAccount(client, input.companyId);
-    const allocationInputs = input.receipt.allocations.map((allocation) => ({
-      documentId: allocation.documentId,
-      amount: parseNonNegativeMoney(allocation.amount, 'Allocation amount'),
-      writeOff: parseNonNegativeMoney(allocation.writeOff, 'Allocation write-off'),
-    }));
-    if (allocationInputs.some((entry) => entry.amount + entry.writeOff <= 0n)) {
-      throw new AppError(400, 'SALES_RECEIPT_ALLOCATION_INVALID', 'Every allocation must clear a positive amount.');
-    }
-    const seenDocumentIds = new Set<string>();
-    for (const entry of allocationInputs) {
-      if (seenDocumentIds.has(entry.documentId)) {
-        throw new AppError(
-          400,
-          'SALES_RECEIPT_DUPLICATE_INVOICE',
-          `Duplicate invoice ${entry.documentId} in receipt allocations. Combine amounts into a single allocation per invoice.`,
-        );
-      }
-      seenDocumentIds.add(entry.documentId);
-    }
     const documentIds = [...seenDocumentIds];
     const lockedInvoices = await lockInvoices(client, input.companyId, party.id, documentIds);
     for (const allocation of allocationInputs) {
@@ -884,13 +1009,13 @@ export async function postSalesReceipt(
           amount.toString(),
           tdsDeducted.toString(),
           vdsDeducted.toString(),
-          optionalText(input.receipt.aitCertificateNo, 100, 'AIT certificate number'),
+          optionalText(aitCertificateNo, 100, 'AIT certificate number'),
           aitCertificateDate,
           writeOff.toString(),
-          optionalText(input.receipt.reference, 200, 'Receipt reference'),
-          optionalText(input.receipt.attachmentReference, 500, 'Receipt attachment reference'),
-          optionalText(input.receipt.narrationEn, 500, 'Receipt narration'),
-          optionalText(input.receipt.narrationBn, 500, 'Bangla receipt narration'),
+          reference,
+          attachmentReference,
+          narrationEn,
+          narrationBn,
           journal.id,
           input.idempotencyKey,
           input.actorUserId,
@@ -2231,6 +2356,8 @@ export async function createCustomerAdvance(
   }
   const cashReceivedPoisha = grossPoisha - aitPoisha - vdsPoisha;
   const narrationEn = advance.narrationEn?.trim() || 'Customer advance received';
+  const reference = optionalText(advance.reference, 200, 'Reference');
+  const narrationBn = optionalText(advance.narrationBn, 500, 'Bangla narration');
 
   return withTransaction(pool, async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
@@ -2245,7 +2372,42 @@ export async function createCustomerAdvance(
         `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
         [input.companyId, existing.rows[0].id],
       );
-      return { advance: mapCustomerAdvance(row.rows[0]!), replayed: true };
+      const prior = mapCustomerAdvance(row.rows[0]!);
+      const incomingHash = computeCustomerAdvanceFingerprint({
+        advanceDate: advance.advanceDate,
+        partyId: advance.partyId,
+        branchId: advance.branchId ?? null,
+        bankAccountId: advance.bankAccountId,
+        advanceAccountId: advance.advanceAccountId ?? prior.advanceAccountId,
+        grossAmountPoisha: grossPoisha.toString(),
+        aitDeductedPoisha: aitPoisha.toString(),
+        vdsWithheldPoisha: vdsPoisha.toString(),
+        reference,
+        narrationEn,
+        narrationBn,
+      });
+      const priorHash = computeCustomerAdvanceFingerprint({
+        advanceDate: prior.advanceDate,
+        partyId: prior.partyId,
+        branchId: prior.branchId,
+        bankAccountId: prior.bankAccountId,
+        advanceAccountId: prior.advanceAccountId,
+        grossAmountPoisha: prior.grossAmountPoisha,
+        aitDeductedPoisha: prior.aitDeductedPoisha,
+        vdsWithheldPoisha: prior.vdsWithheldPoisha,
+        reference: prior.reference,
+        narrationEn: prior.narrationEn,
+        narrationBn: prior.narrationBn,
+      });
+      if (incomingHash !== priorHash) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different customer advance payload.',
+          { advanceId: prior.id, advanceNumber: prior.advanceNumber },
+        );
+      }
+      return { advance: prior, replayed: true };
     }
 
     const partyRes = await client.query<{ id: string; code: string; name_en: string; type: string; status: string }>(
@@ -2364,9 +2526,9 @@ export async function createCustomerAdvance(
         aitPoisha.toString(),
         vdsPoisha.toString(),
         cashReceivedPoisha.toString(),
-        optionalText(advance.reference, 200, 'Reference'),
+        reference,
         narrationEn,
-        optionalText(advance.narrationBn, 500, 'Bangla narration'),
+        narrationBn,
         journal.id,
         input.idempotencyKey,
         input.actorUserId,
@@ -2426,26 +2588,40 @@ export async function allocateCustomerAdvanceToInvoice(
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       `customer-adv-alloc:${input.companyId}:${input.idempotencyKey}`,
     ]);
-    const existing = await client.query<{ advance_id: string; journal_id: string }>(
-      `SELECT advance_id, journal_id FROM customer_advance_allocations
+    const existing = await client.query<{
+      advance_id: string;
+      document_id: string;
+      allocation_date: Date;
+      amount_poisha: string;
+      journal_id: string;
+    }>(
+      `SELECT advance_id, document_id, allocation_date, amount_poisha::text AS amount_poisha, journal_id
+         FROM customer_advance_allocations
         WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
       [input.companyId, input.idempotencyKey],
     );
     if (existing.rows[0]) {
-      if (existing.rows[0].advance_id !== input.advanceId) {
+      const priorAlloc = existing.rows[0];
+      if (
+        priorAlloc.advance_id !== input.advanceId ||
+        priorAlloc.document_id !== allocation.documentId ||
+        formatDatabaseDate(priorAlloc.allocation_date) !== allocation.allocationDate ||
+        priorAlloc.amount_poisha !== amountPoisha.toString()
+      ) {
         throw new AppError(
           409,
-          'IDEMPOTENCY_KEY_REUSED',
-          'That Idempotency-Key was already used to allocate a different customer advance.',
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different customer advance allocation payload.',
+          { advanceId: priorAlloc.advance_id },
         );
       }
       const advRow = await client.query<CustomerAdvanceRow>(
         `${CUSTOMER_ADVANCE_SELECT} WHERE ca.company_id = $1 AND ca.id = $2`,
-        [input.companyId, existing.rows[0].advance_id],
+        [input.companyId, priorAlloc.advance_id],
       );
       return {
         advance: mapCustomerAdvance(advRow.rows[0]!),
-        journalId: existing.rows[0].journal_id,
+        journalId: priorAlloc.journal_id,
         replayed: true,
       };
     }

@@ -92,6 +92,9 @@ const environmentSchema = z.object({
   ARGON2_TIME_COST: z.coerce.number().int().min(1).max(10).default(2),
   ARGON2_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1),
 
+  // Pilot scope profile ('full' enables all modules; 'service_sme' enforces EXC-01..06 exclusions fail-closed)
+  PILOT_SCOPE_PROFILE: z.enum(['full', 'service_sme']).default('full'),
+
   // Email delivery configuration (file, memory, or production SMTP / AWS SES)
   EMAIL_MODE: z.enum(['file', 'memory', 'smtp']).optional(),
   EMAIL_TRANSPORT: z.enum(['file', 'memory', 'smtp']).default('file'),
@@ -111,6 +114,7 @@ export type NodeEnvironment = z.infer<typeof environmentSchema>['NODE_ENV'];
 export type LogLevel = z.infer<typeof environmentSchema>['LOG_LEVEL'];
 
 export type EmailTransportName = 'file' | 'memory' | 'smtp';
+export type PilotScopeProfile = 'full' | 'service_sme';
 
 export interface EmailConfig {
   mode: EmailTransportName;
@@ -162,6 +166,7 @@ export interface AppConfig {
   emailOutboxDir: string;
   emailFrom: string;
   email: EmailConfig;
+  pilotScopeProfile: PilotScopeProfile;
 }
 
 export class ConfigurationError extends Error {
@@ -250,5 +255,6 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       from: env.EMAIL_FROM,
       outboxDir: env.EMAIL_OUTBOX_DIR,
     },
+    pilotScopeProfile: env.PILOT_SCOPE_PROFILE,
   };
 }

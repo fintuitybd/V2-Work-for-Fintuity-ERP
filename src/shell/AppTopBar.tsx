@@ -62,7 +62,10 @@ export function AppTopBar({ currentPath, navOpen = false, onOpenMenu, onOpenPale
   const menuId = useId();
 
   useEffect(() => {
-    if (!auth.activeCompany?.id) return;
+    if (!auth.activeCompany?.id || auth.pilotScopeProfile === 'service_sme') {
+      setNextDeadline(null);
+      return;
+    }
     let mounted = true;
     complianceApi
       .getSummary(auth.activeCompany.id)
@@ -77,7 +80,7 @@ export function AppTopBar({ currentPath, navOpen = false, onOpenMenu, onOpenPale
     return () => {
       mounted = false;
     };
-  }, [auth.activeCompany?.id]);
+  }, [auth.activeCompany?.id, auth.pilotScopeProfile]);
 
   const shortObligationLabel = (cat: string) => {
     switch (cat) {
@@ -221,7 +224,7 @@ export function AppTopBar({ currentPath, navOpen = false, onOpenMenu, onOpenPale
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {nextDeadline ? (
+          {nextDeadline && !auth.excludedSections.includes('COMPLIANCE') ? (
             <Link
               to="/app/compliance"
               className={`hidden sm:inline-flex min-h-9 items-center gap-1.5 rounded-ql-control border px-2.5 py-1 text-[12px] font-semibold transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
@@ -263,12 +266,14 @@ export function AppTopBar({ currentPath, navOpen = false, onOpenMenu, onOpenPale
                   >
                     {L('+ Invoice', '+ চালান')}
                   </Link>
-                  <Link
-                    to="/app/purchases?new=1"
-                    className="ql-seg-item whitespace-nowrap hover:bg-ql-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
-                  >
-                    {L('+ Bill', '+ বিল')}
-                  </Link>
+                  {!auth.excludedSections.includes('PURCHASES') ? (
+                    <Link
+                      to="/app/purchases?new=1"
+                      className="ql-seg-item whitespace-nowrap hover:bg-ql-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                    >
+                      {L('+ Bill', '+ বিল')}
+                    </Link>
+                  ) : null}
                 </>
               ) : null}
               {canReconcile ? (

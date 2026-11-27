@@ -61,11 +61,15 @@ export interface AuthCompany {
   explicitScope: boolean;
 }
 
+export type PilotScopeProfile = 'full' | 'service_sme';
+
 export interface MeResponse {
   user: AuthUser;
   memberships: AuthMembership[];
   companies: AuthCompany[];
   activeCompanyId: string | null;
+  pilotScopeProfile?: PilotScopeProfile;
+  excludedSections?: string[];
   session: {
     id: string;
     idleExpiresAt: string;

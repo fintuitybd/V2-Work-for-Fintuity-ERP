@@ -255,26 +255,28 @@ async function main() {
     const smeTbTotals = new Set();
     let smeErrors = 0;
     const smeEndpoints = [
-      `/api/v1/companies/${sme.cid}/reports/trial-balance?from=2026-01-01&to=2026-01-31`,
-      `/api/v1/companies/${sme.cid}/reports/profit-and-loss?from=2026-01-01&to=2026-01-31`,
-      `/api/v1/companies/${sme.cid}/reports/balance-sheet?asOf=2026-01-31`,
-      `/api/v1/companies/${sme.cid}/journals?limit=50`,
-      `/api/v1/companies/${sme.cid}/fixed-assets`,
+      { key: 'trialBalance', url: `/api/v1/companies/${sme.cid}/reports/trial-balance?from=2026-01-01&to=2026-01-31` },
+      { key: 'profitAndLoss', url: `/api/v1/companies/${sme.cid}/reports/profit-and-loss?from=2026-01-01&to=2026-01-31` },
+      { key: 'balanceSheet', url: `/api/v1/companies/${sme.cid}/reports/balance-sheet?asOf=2026-01-31` },
+      { key: 'journals', url: `/api/v1/companies/${sme.cid}/journals?limit=50` },
+      { key: 'fixedAssets', url: `/api/v1/companies/${sme.cid}/fixed-assets` },
     ];
+    const smeByEndpoint = Object.fromEntries(smeEndpoints.map((ep) => [ep.key, []]));
 
     const tSmeRun0 = performance.now();
     await Promise.all(
       smeSessions.map(async (cookies, vu) => {
         for (let round = 0; round < 6; round += 1) {
           for (let e = 0; e < smeEndpoints.length; e += 1) {
-            const url = smeEndpoints[(e + vu) % smeEndpoints.length];
+            const ep = smeEndpoints[(e + vu) % smeEndpoints.length];
             const t0 = performance.now();
-            const res = await app.inject({ method: 'GET', url, headers: authHeaders(cookies) });
+            const res = await app.inject({ method: 'GET', url: ep.url, headers: authHeaders(cookies) });
             const dt = performance.now() - t0;
             smeLatencies.push(dt);
+            smeByEndpoint[ep.key].push(dt);
             if (res.statusCode !== 200) {
               smeErrors += 1;
-            } else if (url.includes('/trial-balance')) {
+            } else if (ep.key === 'trialBalance') {
               const body = res.json();
               const totals = body.report?.totals ?? body.report?.summary ?? body.report;
               smeTbTotals.add(JSON.stringify({ d: totals?.totalDebitPoisha, c: totals?.totalCreditPoisha }));
@@ -285,10 +287,25 @@ async function main() {
     );
     const smeWallMs = Math.round(performance.now() - tSmeRun0);
     const smeSorted = [...smeLatencies].sort((a, b) => a - b);
+    const smeEndpointStats = Object.fromEntries(
+      Object.entries(smeByEndpoint).map(([key, list]) => {
+        const sorted = [...list].sort((a, b) => a - b);
+        return [
+          key,
+          {
+            count: sorted.length,
+            p50Ms: percentile(sorted, 50),
+            p95Ms: percentile(sorted, 95),
+            maxMs: percentile(sorted, 100),
+          },
+        ];
+      }),
+    );
 
     process.stdout.write(
       `PASS Profile 1 (SME: 5 VU, 10,000 journals, 300 assets): requests=${smeLatencies.length}, errors=${smeErrors}, p50=${percentile(smeSorted, 50)}ms, p95=${percentile(smeSorted, 95)}ms, max=${percentile(smeSorted, 100)}ms\n`,
     );
+    process.stdout.write(`PROFILE 1 BY ENDPOINT ${JSON.stringify(smeEndpointStats)}\n`);
 
     // Add 701 more assets + acquisition movements -> 1,001 chargeable assets on Company 0 for Practice Profile
     await pool.query(
@@ -395,6 +412,7 @@ async function main() {
         maxMs: percentile(smeSorted, 100),
         under2sBudget: percentile(smeSorted, 95) < 2000,
         trialBalanceConsistentVariants: smeTbTotals.size,
+        byEndpoint: smeEndpointStats,
       },
       profile2Practice: {
         concurrentVirtualUsers: 25,

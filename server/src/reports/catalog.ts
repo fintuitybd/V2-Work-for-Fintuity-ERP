@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
+import type { PilotScopeProfile } from '../config.ts';
+import { SERVICE_SME_ALLOWED_REPORT_KEYS } from '../auth/pilotScope.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
 import { ALL_TEMPLATES, REPORT_TEMPLATES } from './templates.ts';
 import type { ReportCatalogDto, ReportReviewStatus } from './types.ts';
@@ -156,7 +158,11 @@ export function reportReviewStatusFor(key: string): ReportReviewStatus {
   return DEFINITIONS.find((definition) => definition.key === key)?.reviewStatus ?? 'PENDING_ACCOUNTANT_REVIEW';
 }
 
-export async function getReportCatalog(database: Queryable, companyId: string): Promise<ReportCatalogDto> {
+export async function getReportCatalog(
+  database: Queryable,
+  companyId: string,
+  pilotScopeProfile: PilotScopeProfile = 'full',
+): Promise<ReportCatalogDto> {
   const company = await database.query<{ id: string; legal_name: string; bin: string | null }>(
     `SELECT id, legal_name, bin FROM companies WHERE id = $1`,
     [companyId],
@@ -227,6 +233,9 @@ export async function getReportCatalog(database: Queryable, companyId: string): 
       status: row.status,
     })),
     templates: ALL_TEMPLATES,
-    definitions: DEFINITIONS,
+    definitions:
+      pilotScopeProfile === 'service_sme'
+        ? DEFINITIONS.filter((definition) => SERVICE_SME_ALLOWED_REPORT_KEYS.has(definition.key))
+        : DEFINITIONS,
   };
 }
