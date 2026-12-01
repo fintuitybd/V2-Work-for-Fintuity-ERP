@@ -5,7 +5,12 @@ import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
-import { MAX_JOURNAL_LINES, postSystemJournalWithinTransaction, reverseJournalWithinTransaction, type LedgerAuditContext } from './ledgerService.ts';
+import {
+  MAX_JOURNAL_LINES,
+  postSystemJournalWithinTransaction,
+  reverseJournalWithinTransaction,
+  type LedgerAuditContext,
+} from './ledgerService.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -128,14 +133,16 @@ interface AssetGlAccount {
   control_subledger: string;
 }
 
-async function loadAssetGlAccounts(
-  database: Queryable,
-  companyId: string,
-  mappings: DepreciationAccounts[],
-) {
-  const ids = [...new Set(mappings.flatMap((asset) => [
-    asset.asset_account_id, asset.accumulated_depr_account_id, asset.depr_expense_account_id,
-  ]))];
+async function loadAssetGlAccounts(database: Queryable, companyId: string, mappings: DepreciationAccounts[]) {
+  const ids = [
+    ...new Set(
+      mappings.flatMap((asset) => [
+        asset.asset_account_id,
+        asset.accumulated_depr_account_id,
+        asset.depr_expense_account_id,
+      ]),
+    ),
+  ];
   if (!ids.length) return new Map<string, AssetGlAccount>();
   const { rows } = await database.query<AssetGlAccount>(
     `SELECT id, code, name_en, account_type, sub_category, control_subledger
@@ -145,22 +152,39 @@ async function loadAssetGlAccounts(
   return new Map(rows.map((account) => [account.id, account]));
 }
 
-function validateAssetGlAccounts(accounts: Map<string, AssetGlAccount>, mapping: DepreciationAccounts, assetCode: string) {
+function validateAssetGlAccounts(
+  accounts: Map<string, AssetGlAccount>,
+  mapping: DepreciationAccounts,
+  assetCode: string,
+) {
   const cost = accounts.get(mapping.asset_account_id);
   const contra = accounts.get(mapping.accumulated_depr_account_id);
   const expense = accounts.get(mapping.depr_expense_account_id);
   const isFixedAsset = (account: AssetGlAccount | undefined) =>
-    account?.account_type === 'ASSET' && account.sub_category === 'NON_CURRENT_ASSET' &&
+    account?.account_type === 'ASSET' &&
+    account.sub_category === 'NON_CURRENT_ASSET' &&
     ['NONE', 'FIXED_ASSETS'].includes(account.control_subledger);
 
   if (!cost || !isFixedAsset(cost)) {
-    throw new AppError(400, 'INVALID_FIXED_ASSET_COST_ACCOUNT', `Asset ${assetCode} needs an active non-current asset cost account.`);
+    throw new AppError(
+      400,
+      'INVALID_FIXED_ASSET_COST_ACCOUNT',
+      `Asset ${assetCode} needs an active non-current asset cost account.`,
+    );
   }
   if (!contra || !isFixedAsset(contra) || contra.id === cost.id) {
-    throw new AppError(400, 'INVALID_FIXED_ASSET_CONTRA_ACCOUNT', `Asset ${assetCode} needs a separate active non-current asset account for accumulated depreciation.`);
+    throw new AppError(
+      400,
+      'INVALID_FIXED_ASSET_CONTRA_ACCOUNT',
+      `Asset ${assetCode} needs a separate active non-current asset account for accumulated depreciation.`,
+    );
   }
   if (!expense || expense.account_type !== 'EXPENSE' || expense.control_subledger !== 'NONE') {
-    throw new AppError(400, 'INVALID_FIXED_ASSET_EXPENSE_ACCOUNT', `Asset ${assetCode} needs an active depreciation expense account.`);
+    throw new AppError(
+      400,
+      'INVALID_FIXED_ASSET_EXPENSE_ACCOUNT',
+      `Asset ${assetCode} needs an active depreciation expense account.`,
+    );
   }
   return { contra, expense };
 }
@@ -319,14 +343,23 @@ async function assertPriorDepreciation(client: Queryable, companyId: string, dat
     [companyId, date],
   );
   if (rows[0]) {
-    throw new AppError(409, 'FIXED_ASSET_PRIOR_PERIOD_REQUIRED', `Record depreciation or no activity for ${rows[0].code} first.`);
+    throw new AppError(
+      409,
+      'FIXED_ASSET_PRIOR_PERIOD_REQUIRED',
+      `Record depreciation or no activity for ${rows[0].code} first.`,
+    );
   }
 }
 
 async function recordAssetMovement(
   client: Queryable,
   asset: FixedAssetRow,
-  movement: { type: 'REGISTRATION' | 'ACQUISITION' | 'OPENING' | 'DISPOSAL'; date: string; actor: string; journalId?: string },
+  movement: {
+    type: 'REGISTRATION' | 'ACQUISITION' | 'OPENING' | 'DISPOSAL';
+    date: string;
+    actor: string;
+    journalId?: string;
+  },
 ) {
   const removed = movement.type === 'DISPOSAL';
   await client.query(
@@ -334,11 +367,24 @@ async function recordAssetMovement(
        (company_id, asset_id, effective_date, movement_type, gross_poisha, accumulated_poisha, tax_wdv_poisha,
         months_depreciated, journal_id, actor_user_id, policy)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [asset.company_id, asset.id, movement.date, movement.type, removed ? '0' : asset.cost_poisha,
-      removed ? '0' : asset.accumulated_depreciation_poisha, removed ? '0' : asset.tax_wdv_poisha,
-      asset.months_depreciated, movement.journalId ?? null, movement.actor,
-      { method: asset.depreciation_method, bookRateBps: asset.depreciation_rate_bps,
-        taxRateBps: asset.tax_third_schedule_rate_bps, lifeMonths: asset.useful_life_months }],
+    [
+      asset.company_id,
+      asset.id,
+      movement.date,
+      movement.type,
+      removed ? '0' : asset.cost_poisha,
+      removed ? '0' : asset.accumulated_depreciation_poisha,
+      removed ? '0' : asset.tax_wdv_poisha,
+      asset.months_depreciated,
+      movement.journalId ?? null,
+      movement.actor,
+      {
+        method: asset.depreciation_method,
+        bookRateBps: asset.depreciation_rate_bps,
+        taxRateBps: asset.tax_third_schedule_rate_bps,
+        lifeMonths: asset.useful_life_months,
+      },
+    ],
   );
 }
 
@@ -383,13 +429,17 @@ export async function createFixedAsset(
   if (salvagePoisha === null || salvagePoisha < 0n || salvagePoisha >= costPoisha) {
     throw new AppError(400, 'INVALID_SALVAGE_VALUE', 'Salvage value must be non-negative and less than original cost.');
   }
-  const taxRateBps = input.taxWdvRateBps ?? (
-    input.acquisitionDate >= fixedAssetTaxRatePolicy.effectiveFrom
+  const taxRateBps =
+    input.taxWdvRateBps ??
+    (input.acquisitionDate >= fixedAssetTaxRatePolicy.effectiveFrom
       ? fixedAssetTaxRatePolicy.ratesBps[input.assetCategory]
-      : undefined
-  );
+      : undefined);
   if (taxRateBps === undefined) {
-    throw new AppError(400, 'FIXED_ASSET_TAX_RATE_REQUIRED', 'Specify the tax WDV rate for acquisitions before the available rate policy.');
+    throw new AppError(
+      400,
+      'FIXED_ASSET_TAX_RATE_REQUIRED',
+      'Specify the tax WDV rate for acquisitions before the available rate policy.',
+    );
   }
   const assetCode = input.assetCode.trim();
   const nameEn = input.nameEn.trim();
@@ -398,26 +448,54 @@ export async function createFixedAsset(
   const accumulated = opening ? parseBdtToPoisha(opening.accumulatedBdt) : 0n;
   const taxWdv = opening ? parseBdtToPoisha(opening.taxWdvBdt) : costPoisha;
   const months = opening?.monthsDepreciated ?? 0;
-  if (accumulated === null || accumulated > costPoisha - salvagePoisha ||
-      taxWdv === null || taxWdv > costPoisha || months > input.usefulLifeMonths ||
-      (opening && !input.voucherJournalId)) {
-    throw new AppError(400, 'INVALID_FIXED_ASSET_OPENING', 'Opening balances require a posted opening voucher and valid cost, depreciation, tax WDV and life.');
+  if (
+    accumulated === null ||
+    accumulated > costPoisha - salvagePoisha ||
+    taxWdv === null ||
+    taxWdv > costPoisha ||
+    months > input.usefulLifeMonths ||
+    (opening && !input.voucherJournalId)
+  ) {
+    throw new AppError(
+      400,
+      'INVALID_FIXED_ASSET_OPENING',
+      'Opening balances require a posted opening voucher and valid cost, depreciation, tax WDV and life.',
+    );
   }
   const importFingerprint = input.importRow
-    ? createHash('sha256').update(JSON.stringify([
-      1, assetCode, nameEn, nameBn, input.assetCategory, input.acquisitionDate,
-      costPoisha.toString(), salvagePoisha.toString(), input.usefulLifeMonths,
-      input.depreciationMethod, input.depreciationRateBps, input.taxWdvRateBps ?? null,
-      input.branchId ?? null, input.assetAccountId, input.accumulatedDepreciationAccountId,
-      input.depreciationExpenseAccountId,
-      ...(input.voucherJournalId ? [input.voucherJournalId, accumulated.toString(), taxWdv.toString(), months, Boolean(opening)] : []),
-    ])).digest('hex')
+    ? createHash('sha256')
+        .update(
+          JSON.stringify([
+            1,
+            assetCode,
+            nameEn,
+            nameBn,
+            input.assetCategory,
+            input.acquisitionDate,
+            costPoisha.toString(),
+            salvagePoisha.toString(),
+            input.usefulLifeMonths,
+            input.depreciationMethod,
+            input.depreciationRateBps,
+            input.taxWdvRateBps ?? null,
+            input.branchId ?? null,
+            input.assetAccountId,
+            input.accumulatedDepreciationAccountId,
+            input.depreciationExpenseAccountId,
+            ...(input.voucherJournalId
+              ? [input.voucherJournalId, accumulated.toString(), taxWdv.toString(), months, Boolean(opening)]
+              : []),
+          ]),
+        )
+        .digest('hex')
     : null;
 
   return withTransaction(pool, async (client) => {
     await lockFixedAssetCompany(client, input.companyId);
     const findImportedRow = async () => {
-      const { rows: [existing] } = await client.query<FixedAssetRow & { import_fingerprint: string | null }>(
+      const {
+        rows: [existing],
+      } = await client.query<FixedAssetRow & { import_fingerprint: string | null }>(
         `SELECT fa.*, ae.after_json->>'importFingerprint' AS import_fingerprint
            FROM fixed_assets fa
            LEFT JOIN audit_events ae
@@ -427,7 +505,11 @@ export async function createFixedAsset(
         [input.companyId, assetCode],
       );
       if (existing && existing.import_fingerprint !== importFingerprint) {
-        throw new AppError(409, 'FIXED_ASSET_IMPORT_ROW_CONFLICT', `Asset code ${assetCode} already has a different registration.`);
+        throw new AppError(
+          409,
+          'FIXED_ASSET_IMPORT_ROW_CONFLICT',
+          `Asset code ${assetCode} already has a different registration.`,
+        );
       }
       return existing;
     };
@@ -443,7 +525,9 @@ export async function createFixedAsset(
     validateAssetGlAccounts(await loadAssetGlAccounts(client, input.companyId, [mapping]), mapping, input.assetCode);
     let effectiveDate = input.acquisitionDate;
     if (input.voucherJournalId) {
-      const { rows: [voucher] } = await client.query<{ posting_date: string; source_module: string; cost: string; contra: string }>(
+      const {
+        rows: [voucher],
+      } = await client.query<{ posting_date: string; source_module: string; cost: string; contra: string }>(
         `SELECT j.posting_date::text, j.source_module,
                 coalesce(sum(l.debit_poisha - l.credit_poisha) FILTER (WHERE l.account_id = $3), 0)::text AS cost,
                 coalesce(sum(l.credit_poisha - l.debit_poisha) FILTER (WHERE l.account_id = $4), 0)::text AS contra
@@ -451,21 +535,35 @@ export async function createFixedAsset(
           WHERE j.company_id = $1 AND j.id = $2 AND j.status = 'POSTED'
             AND j.branch_id IS NOT DISTINCT FROM $5::uuid AND j.reversal_of_journal_id IS NULL
           GROUP BY j.posting_date, j.source_module`,
-        [input.companyId, input.voucherJournalId, input.assetAccountId,
-          input.accumulatedDepreciationAccountId, input.branchId ?? null],
+        [
+          input.companyId,
+          input.voucherJournalId,
+          input.assetAccountId,
+          input.accumulatedDepreciationAccountId,
+          input.branchId ?? null,
+        ],
       );
-      const { rows: [used] } = await client.query<{ cost: string; contra: string }>(
+      const {
+        rows: [used],
+      } = await client.query<{ cost: string; contra: string }>(
         `SELECT coalesce(sum(m.gross_poisha) FILTER (WHERE a.asset_account_id = $3), 0)::text AS cost,
                 coalesce(sum(m.accumulated_poisha) FILTER (WHERE a.accumulated_depr_account_id = $4), 0)::text AS contra
            FROM fixed_asset_movements m JOIN fixed_assets a ON a.company_id = m.company_id AND a.id = m.asset_id
           WHERE m.company_id = $1 AND m.journal_id = $2 AND m.movement_type IN ('ACQUISITION','OPENING')`,
         [input.companyId, input.voucherJournalId, input.assetAccountId, input.accumulatedDepreciationAccountId],
       );
-      if (!voucher || (voucher.source_module === 'OPENING_BALANCE') !== Boolean(opening) ||
-          (opening ? voucher.posting_date < input.acquisitionDate : voucher.posting_date !== input.acquisitionDate) ||
-          BigInt(voucher.cost) - BigInt(used?.cost ?? '0') < costPoisha ||
-          BigInt(voucher.contra) - BigInt(used?.contra ?? '0') < accumulated) {
-        throw new AppError(409, 'FIXED_ASSET_VOUCHER_MISMATCH', 'The posted voucher does not cover the unallocated gross cost and accumulated depreciation on the selected accounts and branch.');
+      if (
+        !voucher ||
+        (voucher.source_module === 'OPENING_BALANCE') !== Boolean(opening) ||
+        (opening ? voucher.posting_date < input.acquisitionDate : voucher.posting_date !== input.acquisitionDate) ||
+        BigInt(voucher.cost) - BigInt(used?.cost ?? '0') < costPoisha ||
+        BigInt(voucher.contra) - BigInt(used?.contra ?? '0') < accumulated
+      ) {
+        throw new AppError(
+          409,
+          'FIXED_ASSET_VOUCHER_MISMATCH',
+          'The posted voucher does not cover the unallocated gross cost and accumulated depreciation on the selected accounts and branch.',
+        );
       }
       effectiveDate = voucher.posting_date;
     }
@@ -520,7 +618,8 @@ export async function createFixedAsset(
     if (!row) throw new AppError(500, 'FIXED_ASSET_CREATE_FAILED', 'Could not create fixed asset.');
     await recordAssetMovement(client, row, {
       type: opening ? 'OPENING' : input.voucherJournalId ? 'ACQUISITION' : 'REGISTRATION',
-      date: effectiveDate, actor: input.actorUserId,
+      date: effectiveDate,
+      actor: input.actorUserId,
       ...(input.voucherJournalId ? { journalId: input.voucherJournalId } : {}),
     });
 
@@ -562,10 +661,10 @@ async function prepareDepreciation(
     start_date: Date;
     end_date: Date;
     status: string;
-  }>(`SELECT id, code, start_date, end_date, status FROM periods WHERE company_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, [
-    input.companyId,
-    input.periodId,
-  ]);
+  }>(
+    `SELECT id, code, start_date, end_date, status FROM periods WHERE company_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`,
+    [input.companyId, input.periodId],
+  );
   const period = periodRes.rows[0];
   if (!period) throw new AppError(404, 'PERIOD_NOT_FOUND', 'Accounting period not found.');
   if (period.status !== 'OPEN') {
@@ -601,7 +700,11 @@ async function prepareDepreciation(
     [input.companyId, postingDate],
   );
   if (laterMovement.rows.length) {
-    throw new AppError(409, 'FIXED_ASSET_CHRONOLOGY', 'Later asset movements must be corrected before posting this run.');
+    throw new AppError(
+      409,
+      'FIXED_ASSET_CHRONOLOGY',
+      'Later asset movements must be corrected before posting this run.',
+    );
   }
 
   const existingRun = await client.query<{ id: string; reversed_at: Date | null }>(
@@ -649,8 +752,10 @@ async function prepareDepreciation(
     const currentCarrying = cost - BigInt(asset.accumulated_depreciation_poisha);
     const remaining = currentCarrying - salvage;
     const straightLine = asset.depreciation_method === 'STRAIGHT_LINE';
-    const bookEligible = asset.status === 'ACTIVE' && remaining > 0n && (straightLine || asset.depreciation_rate_bps > 0);
-    const finalStraightLineMonth = bookEligible && straightLine && asset.months_depreciated + 1 >= asset.useful_life_months;
+    const bookEligible =
+      asset.status === 'ACTIVE' && remaining > 0n && (straightLine || asset.depreciation_rate_bps > 0);
+    const finalStraightLineMonth =
+      bookEligible && straightLine && asset.months_depreciated + 1 >= asset.useful_life_months;
     const monthly = straightLine
       ? (cost - salvage) / BigInt(asset.useful_life_months)
       : (currentCarrying * BigInt(asset.depreciation_rate_bps)) / 120000n;
@@ -664,41 +769,74 @@ async function prepareDepreciation(
       const group = groups.get(branch) ?? { assetIds: [], lines: [] };
       group.assetIds.push(asset.id);
       group.lines.push(
-        { accountId: expense.id, code: expense.code, name: expense.name_en,
-          debit: formatPoishaAsBdt(bookDepr), credit: '0', memo: `Depreciation - ${asset.asset_code}` },
-        { accountId: contra.id, code: contra.code, name: contra.name_en,
-          debit: '0', credit: formatPoishaAsBdt(bookDepr), memo: `Accumulated depreciation - ${asset.asset_code}` },
+        {
+          accountId: expense.id,
+          code: expense.code,
+          name: expense.name_en,
+          debit: formatPoishaAsBdt(bookDepr),
+          credit: '0',
+          memo: `Depreciation - ${asset.asset_code}`,
+        },
+        {
+          accountId: contra.id,
+          code: contra.code,
+          name: contra.name_en,
+          debit: '0',
+          credit: formatPoishaAsBdt(bookDepr),
+          memo: `Accumulated depreciation - ${asset.asset_code}`,
+        },
       );
       groups.set(branch, group);
     }
     totalIfrsDepr += bookDepr;
     totalTaxDepr += taxDepr;
-    return [{
-      id: asset.id, assetCode: asset.asset_code, name: asset.name_en,
-      currentCarrying: currentCarrying.toString(), newCarrying: (currentCarrying - bookDepr).toString(),
-      currentTaxWdv: currentTaxWdv.toString(), newTaxWdv: (currentTaxWdv - taxDepr).toString(),
-      bookDepr: bookDepr.toString(), taxDepr: taxDepr.toString(), isFinalMonthAbsorbed: finalStraightLineMonth,
-      nextStatus: asset.status === 'FULLY_DEPRECIATED' || remaining === bookDepr ? 'FULLY_DEPRECIATED' : 'ACTIVE',
-    }];
+    return [
+      {
+        id: asset.id,
+        assetCode: asset.asset_code,
+        name: asset.name_en,
+        currentCarrying: currentCarrying.toString(),
+        newCarrying: (currentCarrying - bookDepr).toString(),
+        currentTaxWdv: currentTaxWdv.toString(),
+        newTaxWdv: (currentTaxWdv - taxDepr).toString(),
+        bookDepr: bookDepr.toString(),
+        taxDepr: taxDepr.toString(),
+        isFinalMonthAbsorbed: finalStraightLineMonth,
+        nextStatus: asset.status === 'FULLY_DEPRECIATED' || remaining === bookDepr ? 'FULLY_DEPRECIATED' : 'ACTIVE',
+      },
+    ];
   });
   const journalBatches = [...groups].flatMap(([branchId, group]) => {
     const batches = [];
     for (let offset = 0; offset < group.lines.length; offset += MAX_JOURNAL_LINES) {
-      batches.push({ branchId, lines: group.lines.slice(offset, offset + MAX_JOURNAL_LINES),
-        assetIds: group.assetIds.slice(offset / 2, (offset + MAX_JOURNAL_LINES) / 2) });
+      batches.push({
+        branchId,
+        lines: group.lines.slice(offset, offset + MAX_JOURNAL_LINES),
+        assetIds: group.assetIds.slice(offset / 2, (offset + MAX_JOURNAL_LINES) / 2),
+      });
     }
     return batches;
   });
   const journalLines = journalBatches.flatMap((batch) => batch.lines);
   const preview = {
-    periodId: input.periodId, postingDate, list, journalLines,
+    periodId: input.periodId,
+    postingDate,
+    list,
+    journalLines,
     totalDeprPoisha: totalIfrsDepr.toString(),
     totalTaxDeprPoisha: totalTaxDepr.toString(),
     temporaryDifferenceMovementPoisha: (totalTaxDepr - totalIfrsDepr).toString(),
   };
-  const previewToken = createHash('sha256').update(JSON.stringify([
-    input.companyId, preview, journalBatches.map(b => [b.branchId, b.assetIds]), existingRun.rows[0]?.id ?? null,
-  ])).digest('hex');
+  const previewToken = createHash('sha256')
+    .update(
+      JSON.stringify([
+        input.companyId,
+        preview,
+        journalBatches.map((b) => [b.branchId, b.assetIds]),
+        existingRun.rows[0]?.id ?? null,
+      ]),
+    )
+    .digest('hex');
   return { period, journalBatches, preview: { ...preview, journalBatchCount: journalBatches.length, previewToken } };
 }
 
@@ -730,42 +868,76 @@ export async function runFixedAssetDepreciation(
 ) {
   return withTransaction(pool, async (client) => {
     await lockFixedAssetCompany(client, input.companyId);
-    const key = input.idempotencyKey?.trim() || (input.previewToken ? 'FA-DEPR:' + input.previewToken
-      : 'FA-DEPR:' + input.companyId + ':' + input.periodId);
-    const { rows: [existing] } = await client.query<{
-      id: string; period_id: string; posting_date: string; asset_count: number; request_key: string;
-      preview_token: string; total_ifrs_depr_poisha: string; total_tax_depr_poisha: string;
-      temporary_difference_poisha: string; journal_id: string | null; journal_number: string | null; reversed_at: Date | null;
+    const key =
+      input.idempotencyKey?.trim() ||
+      (input.previewToken ? 'FA-DEPR:' + input.previewToken : 'FA-DEPR:' + input.companyId + ':' + input.periodId);
+    const {
+      rows: [existing],
+    } = await client.query<{
+      id: string;
+      period_id: string;
+      posting_date: string;
+      asset_count: number;
+      request_key: string;
+      preview_token: string;
+      total_ifrs_depr_poisha: string;
+      total_tax_depr_poisha: string;
+      temporary_difference_poisha: string;
+      journal_id: string | null;
+      journal_number: string | null;
+      reversed_at: Date | null;
     }>(
       'SELECT r.*, r.posting_date::text, j.journal_number FROM fixed_asset_depreciation_runs r ' +
-      'LEFT JOIN journals j ON j.company_id = r.company_id AND j.id = r.journal_id ' +
-      'WHERE r.company_id = $1 AND (r.request_key = $3 OR (r.period_id = $2 AND r.reversed_at IS NULL)) ' +
-      'ORDER BY (r.request_key = $3) DESC NULLS LAST LIMIT 1',
+        'LEFT JOIN journals j ON j.company_id = r.company_id AND j.id = r.journal_id ' +
+        'WHERE r.company_id = $1 AND (r.request_key = $3 OR (r.period_id = $2 AND r.reversed_at IS NULL)) ' +
+        'ORDER BY (r.request_key = $3) DESC NULLS LAST LIMIT 1',
       [input.companyId, input.periodId, key],
     );
     if (existing) {
-      if ((existing.request_key !== key && (input.idempotencyKey || input.previewToken)) || existing.period_id !== input.periodId ||
-          (input.runDate && input.runDate !== existing.posting_date) ||
-          (input.previewToken && input.previewToken !== existing.preview_token)) {
-        throw new AppError(409, 'DEPRECIATION_ALREADY_RUN', 'Depreciation already has a different committed run or request for this period.');
+      if (
+        (existing.request_key !== key && (input.idempotencyKey || input.previewToken)) ||
+        existing.period_id !== input.periodId ||
+        (input.runDate && input.runDate !== existing.posting_date) ||
+        (input.previewToken && input.previewToken !== existing.preview_token)
+      ) {
+        throw new AppError(
+          409,
+          'DEPRECIATION_ALREADY_RUN',
+          'Depreciation already has a different committed run or request for this period.',
+        );
       }
       const journalIds = await listAssetRunJournals(client, input.companyId, existing.id);
-      return depreciationRunResult(input.companyId, input.periodId, existing.id, existing.posting_date,
-        existing.asset_count, existing.total_ifrs_depr_poisha, existing.total_tax_depr_poisha,
-        existing.temporary_difference_poisha, journalIds.length || !existing.journal_id ? journalIds : [existing.journal_id],
-        existing.journal_number, true, Boolean(existing.reversed_at));
+      return depreciationRunResult(
+        input.companyId,
+        input.periodId,
+        existing.id,
+        existing.posting_date,
+        existing.asset_count,
+        existing.total_ifrs_depr_poisha,
+        existing.total_tax_depr_poisha,
+        existing.temporary_difference_poisha,
+        journalIds.length || !existing.journal_id ? journalIds : [existing.journal_id],
+        existing.journal_number,
+        true,
+        Boolean(existing.reversed_at),
+      );
     }
 
     const { period, preview, journalBatches } = await prepareDepreciation(client, input, true);
     if (input.previewToken && preview.previewToken !== input.previewToken) {
-      throw new AppError(409, 'DEPRECIATION_PREVIEW_CHANGED', 'Depreciation has changed. Refresh the preview before posting.');
+      throw new AppError(
+        409,
+        'DEPRECIATION_PREVIEW_CHANGED',
+        'Depreciation has changed. Refresh the preview before posting.',
+      );
     }
     if (!journalBatches.length && input.idempotencyKey) {
-      const used = await client.query(
-        'SELECT 1 FROM journals WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1',
-        [input.companyId, key],
-      );
-      if (used.rows.length) throw new AppError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'This key identifies a different journal posting.');
+      const used = await client.query('SELECT 1 FROM journals WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1', [
+        input.companyId,
+        key,
+      ]);
+      if (used.rows.length)
+        throw new AppError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'This key identifies a different journal posting.');
     }
 
     const journalIds: string[] = [];
@@ -785,7 +957,12 @@ export async function runFixedAssetDepreciation(
         sourceModule: 'FIXED_ASSETS',
         sourceDocId: null,
         sourceDocRef: 'DEPR-' + period.code + (index ? '-' + (index + 1) : ''),
-        idempotencyKey: index ? 'FA-DEPR-BATCH:' + createHash('sha256').update(JSON.stringify([key, index])).digest('hex') : key,
+        idempotencyKey: index
+          ? 'FA-DEPR-BATCH:' +
+            createHash('sha256')
+              .update(JSON.stringify([key, index]))
+              .digest('hex')
+          : key,
         narration: 'Monthly fixed asset depreciation for ' + period.code + (index ? ', journal ' + (index + 1) : ''),
         narrationBn: null,
         branchId: batch.branchId,
@@ -798,38 +975,60 @@ export async function runFixedAssetDepreciation(
 
     const processed = preview.list.length;
     const tempDiff = preview.temporaryDifferenceMovementPoisha;
-    const { rows: [run] } = await client.query<{ id: string }>(
+    const {
+      rows: [run],
+    } = await client.query<{ id: string }>(
       'INSERT INTO fixed_asset_depreciation_runs ' +
-      '(company_id, period_id, posting_date, asset_count, total_ifrs_depr_poisha, total_tax_depr_poisha, ' +
-      'temporary_difference_poisha, journal_id, created_by, request_key, preview_token) ' +
-      'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id',
-      [input.companyId, input.periodId, preview.postingDate, processed, preview.totalDeprPoisha,
-        preview.totalTaxDeprPoisha, tempDiff, journalIds[0] ?? null, input.actorUserId, key, preview.previewToken],
+        '(company_id, period_id, posting_date, asset_count, total_ifrs_depr_poisha, total_tax_depr_poisha, ' +
+        'temporary_difference_poisha, journal_id, created_by, request_key, preview_token) ' +
+        'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id',
+      [
+        input.companyId,
+        input.periodId,
+        preview.postingDate,
+        processed,
+        preview.totalDeprPoisha,
+        preview.totalTaxDeprPoisha,
+        tempDiff,
+        journalIds[0] ?? null,
+        input.actorUserId,
+        key,
+        preview.previewToken,
+      ],
     );
     if (!run) throw new AppError(500, 'FIXED_ASSET_RUN_FAILED', 'The depreciation run could not be saved.');
     if (journalIds.length) {
       await client.query(
         'INSERT INTO fixed_asset_run_journals (company_id, run_id, journal_id, batch_number) ' +
-        'SELECT $1, $2, j.id, j.ordinality FROM unnest($3::uuid[]) WITH ORDINALITY AS j(id, ordinality)',
+          'SELECT $1, $2, j.id, j.ordinality FROM unnest($3::uuid[]) WITH ORDINALITY AS j(id, ordinality)',
         [input.companyId, run.id, journalIds],
       );
     }
     for (const asset of preview.list) {
       await client.query(
         'WITH changed AS (UPDATE fixed_assets ' +
-        'SET accumulated_depreciation_poisha = accumulated_depreciation_poisha + $3::bigint, ' +
-        'tax_wdv_poisha = tax_wdv_poisha - $4::bigint, ' +
-        'months_depreciated = months_depreciated + CASE WHEN $3::bigint > 0 THEN 1 ELSE 0 END, status = $5, updated_at = now() ' +
-        'WHERE company_id = $1 AND id = $2 RETURNING *) ' +
-        'INSERT INTO fixed_asset_movements (company_id, asset_id, effective_date, movement_type, gross_poisha, ' +
-        'accumulated_poisha, tax_wdv_poisha, months_depreciated, book_depreciation_poisha, tax_depreciation_poisha, ' +
-        'journal_id, run_id, actor_user_id, policy) ' +
-        "SELECT company_id, id, $6, 'DEPRECIATION', cost_poisha, accumulated_depreciation_poisha, tax_wdv_poisha, " +
-        'months_depreciated, $3, $4, $7, $8, $9, ' +
-        "jsonb_build_object('method', depreciation_method, 'bookRateBps', depreciation_rate_bps, " +
-        "'taxRateBps', tax_third_schedule_rate_bps, 'lifeMonths', useful_life_months) FROM changed",
-        [input.companyId, asset.id, asset.bookDepr, asset.taxDepr, asset.nextStatus, preview.postingDate,
-          journalByAsset.get(asset.id) ?? null, run.id, input.actorUserId],
+          'SET accumulated_depreciation_poisha = accumulated_depreciation_poisha + $3::bigint, ' +
+          'tax_wdv_poisha = tax_wdv_poisha - $4::bigint, ' +
+          'months_depreciated = months_depreciated + CASE WHEN $3::bigint > 0 THEN 1 ELSE 0 END, status = $5, updated_at = now() ' +
+          'WHERE company_id = $1 AND id = $2 RETURNING *) ' +
+          'INSERT INTO fixed_asset_movements (company_id, asset_id, effective_date, movement_type, gross_poisha, ' +
+          'accumulated_poisha, tax_wdv_poisha, months_depreciated, book_depreciation_poisha, tax_depreciation_poisha, ' +
+          'journal_id, run_id, actor_user_id, policy) ' +
+          "SELECT company_id, id, $6, 'DEPRECIATION', cost_poisha, accumulated_depreciation_poisha, tax_wdv_poisha, " +
+          'months_depreciated, $3, $4, $7, $8, $9, ' +
+          "jsonb_build_object('method', depreciation_method, 'bookRateBps', depreciation_rate_bps, " +
+          "'taxRateBps', tax_third_schedule_rate_bps, 'lifeMonths', useful_life_months) FROM changed",
+        [
+          input.companyId,
+          asset.id,
+          asset.bookDepr,
+          asset.taxDepr,
+          asset.nextStatus,
+          preview.postingDate,
+          journalByAsset.get(asset.id) ?? null,
+          run.id,
+          input.actorUserId,
+        ],
       );
     }
     await writeAuditEvent(client, {
@@ -849,13 +1048,26 @@ export async function runFixedAssetDepreciation(
         totalTaxDeprPoisha: preview.totalTaxDeprPoisha,
         journalIds,
       },
-      reason: processed ? 'Monthly depreciation for ' + period.code : 'Reviewed no depreciation activity for ' + period.code,
+      reason: processed
+        ? 'Monthly depreciation for ' + period.code
+        : 'Reviewed no depreciation activity for ' + period.code,
       ip: input.ip,
       userAgent: input.userAgent,
       requestId: input.requestId,
     });
-    return depreciationRunResult(input.companyId, input.periodId, run.id, preview.postingDate,
-      processed, preview.totalDeprPoisha, preview.totalTaxDeprPoisha, tempDiff, journalIds, journalNumber, false);
+    return depreciationRunResult(
+      input.companyId,
+      input.periodId,
+      run.id,
+      preview.postingDate,
+      processed,
+      preview.totalDeprPoisha,
+      preview.totalTaxDeprPoisha,
+      tempDiff,
+      journalIds,
+      journalNumber,
+      false,
+    );
   });
 }
 
@@ -868,17 +1080,41 @@ async function listAssetRunJournals(client: Queryable, companyId: string, runId:
 }
 
 function depreciationRunResult(
-  companyId: string, periodId: string, id: string, runDate: string, assetsProcessed: number,
-  totalDepreciationPoisha: string, totalTaxDeprPoisha: string, temporaryDifferenceMovementPoisha: string,
-  journalIds: string[], journalNumber: string | null, replayed: boolean, reversed = false,
+  companyId: string,
+  periodId: string,
+  id: string,
+  runDate: string,
+  assetsProcessed: number,
+  totalDepreciationPoisha: string,
+  totalTaxDeprPoisha: string,
+  temporaryDifferenceMovementPoisha: string,
+  journalIds: string[],
+  journalNumber: string | null,
+  replayed: boolean,
+  reversed = false,
 ) {
   const totalDepreciationBdt = formatPoishaAsBdt(totalDepreciationPoisha);
   const journalId = journalIds[0] ?? null;
   return {
-    run: { id, companyId, periodId, runDate, totalDepreciationPoisha, totalDepreciationBdt, journalId,
-      status: reversed ? 'REVERSED' as const : assetsProcessed ? 'POSTED' as const : 'NO_ACTIVITY' as const },
-    journalId, journalNumber, journalIds, totalDepreciationPoisha, totalDepreciationBdt,
-    assetsProcessed, totalTaxDeprPoisha, temporaryDifferenceMovementPoisha, replayed,
+    run: {
+      id,
+      companyId,
+      periodId,
+      runDate,
+      totalDepreciationPoisha,
+      totalDepreciationBdt,
+      journalId,
+      status: reversed ? ('REVERSED' as const) : assetsProcessed ? ('POSTED' as const) : ('NO_ACTIVITY' as const),
+    },
+    journalId,
+    journalNumber,
+    journalIds,
+    totalDepreciationPoisha,
+    totalDepreciationBdt,
+    assetsProcessed,
+    totalTaxDeprPoisha,
+    temporaryDifferenceMovementPoisha,
+    replayed,
   };
 }
 
@@ -894,7 +1130,9 @@ export async function reverseFixedAssetEvent(
   return withTransaction(pool, async (client) => {
     await lockFixedAssetCompany(client, input.companyId);
     const depreciation = input.kind === 'DEPRECIATION';
-    const { rows: [event] } = await client.query<{ date: string; count: number; journal_id: string | null }>(
+    const {
+      rows: [event],
+    } = await client.query<{ date: string; count: number; journal_id: string | null }>(
       depreciation
         ? 'SELECT posting_date::text AS date, asset_count AS count, journal_id FROM fixed_asset_depreciation_runs WHERE company_id = $1 AND id = $2 AND reversed_at IS NULL'
         : "SELECT disposed_at::text AS date, 1 AS count, disposal_journal_id AS journal_id FROM fixed_assets WHERE company_id = $1 AND id = $2 AND status = 'DISPOSED'",
@@ -907,7 +1145,11 @@ export async function reverseFixedAssetEvent(
       [input.companyId, event.date],
     );
     if (periods.rows.some((period) => period.status !== 'OPEN')) {
-      throw new AppError(409, 'FIXED_ASSET_CORRECTION_PERIOD_LOCKED', 'Reopen the source and subsequent signed periods before correcting this event.');
+      throw new AppError(
+        409,
+        'FIXED_ASSET_CORRECTION_PERIOD_LOCKED',
+        'Reopen the source and subsequent signed periods before correcting this event.',
+      );
     }
     const laterRun = await client.query(
       'SELECT 1 FROM fixed_asset_depreciation_runs WHERE company_id = $1 AND posting_date > $2::date AND reversed_at IS NULL LIMIT 1',
@@ -916,7 +1158,12 @@ export async function reverseFixedAssetEvent(
     if (laterRun.rows.length) {
       throw new AppError(409, 'FIXED_ASSET_CORRECTION_ORDER', 'Correct the latest depreciation period first.');
     }
-    const source = await client.query<{ id: string; asset_id: string; journal_id: string | null; previous: string | null }>(
+    const source = await client.query<{
+      id: string;
+      asset_id: string;
+      journal_id: string | null;
+      previous: string | null;
+    }>(
       `SELECT m.id::text, m.asset_id, m.journal_id, prev.id::text AS previous
          FROM fixed_asset_movements m
          LEFT JOIN LATERAL (
@@ -935,14 +1182,24 @@ export async function reverseFixedAssetEvent(
       [input.companyId, depreciation ? input.eventId : event.journal_id, input.kind],
     );
     if (source.rows.length !== event.count || source.rows.some((row) => !row.previous)) {
-      throw new AppError(409, 'FIXED_ASSET_CORRECTION_ORDER', 'Only the latest event with complete movement history can be reversed.');
+      throw new AppError(
+        409,
+        'FIXED_ASSET_CORRECTION_ORDER',
+        'Only the latest event with complete movement history can be reversed.',
+      );
     }
     const reversalJournalIds = new Map<string, string>();
-    const journalIds = depreciation ? await listAssetRunJournals(client, input.companyId, input.eventId)
-      : event.journal_id ? [event.journal_id] : [];
+    const journalIds = depreciation
+      ? await listAssetRunJournals(client, input.companyId, input.eventId)
+      : event.journal_id
+        ? [event.journal_id]
+        : [];
     for (const journalId of journalIds) {
       const { reversal } = await reverseJournalWithinTransaction(client, {
-        ...input, journalId, date: event.date, idempotencyKey: `FA-REVERSE:${journalId}`,
+        ...input,
+        journalId,
+        date: event.date,
+        idempotencyKey: `FA-REVERSE:${journalId}`,
       });
       reversalJournalIds.set(journalId, reversal.id);
     }
@@ -966,19 +1223,30 @@ export async function reverseFixedAssetEvent(
                 p.months_depreciated, -m.book_depreciation_poisha, -m.tax_depreciation_poisha, $6, m.run_id, $7, m.policy
            FROM restored a JOIN fixed_asset_movements m ON m.company_id = $1 AND m.asset_id = a.id AND m.id = $4
            JOIN fixed_asset_movements p ON p.company_id = m.company_id AND p.asset_id = m.asset_id AND p.id = $3`,
-        [input.companyId, row.asset_id, row.previous, row.id, `${input.kind}_REVERSAL`,
-          row.journal_id ? reversalJournalIds.get(row.journal_id) ?? null : null, input.actorUserId],
+        [
+          input.companyId,
+          row.asset_id,
+          row.previous,
+          row.id,
+          `${input.kind}_REVERSAL`,
+          row.journal_id ? (reversalJournalIds.get(row.journal_id) ?? null) : null,
+          input.actorUserId,
+        ],
       );
     }
     if (depreciation) {
-      await client.query('UPDATE fixed_asset_depreciation_runs SET reversed_at = now() WHERE company_id = $1 AND id = $2',
-        [input.companyId, input.eventId]);
+      await client.query(
+        'UPDATE fixed_asset_depreciation_runs SET reversed_at = now() WHERE company_id = $1 AND id = $2',
+        [input.companyId, input.eventId],
+      );
     }
     const reversalIds = [...reversalJournalIds.values()];
     await writeAuditEvent(client, {
-      ...input, action: 'fixed_asset.event_reversed',
+      ...input,
+      action: 'fixed_asset.event_reversed',
       entityType: depreciation ? 'fixed_asset_depreciation_run' : 'fixed_asset',
-      entityId: input.eventId, after: { reversalIds, effectiveDate: event.date, kind: input.kind },
+      entityId: input.eventId,
+      after: { reversalIds, effectiveDate: event.date, kind: input.kind },
     });
     return { eventId: input.eventId, effectiveDate: event.date, reversalIds };
   });
@@ -1040,7 +1308,8 @@ export async function disposeFixedAsset(
       'SELECT 1 FROM fixed_asset_movements WHERE company_id = $1 AND asset_id = $2 AND effective_date > $3::date LIMIT 1',
       [input.companyId, input.assetId, input.disposalDate],
     );
-    if (later.rows.length) throw new AppError(409, 'FIXED_ASSET_CHRONOLOGY', 'Disposal cannot precede an existing asset movement.');
+    if (later.rows.length)
+      throw new AppError(409, 'FIXED_ASSET_CHRONOLOGY', 'Disposal cannot precede an existing asset movement.');
     await assertAssetDate(client, input.companyId, input.disposalDate, true);
     await assertPriorDepreciation(client, input.companyId, input.disposalDate);
 
@@ -1131,7 +1400,9 @@ export async function disposeFixedAsset(
       });
     }
 
-    const { rows: [lastCorrection] } = await client.query<{ id: string }>(
+    const {
+      rows: [lastCorrection],
+    } = await client.query<{ id: string }>(
       `SELECT id::text FROM fixed_asset_movements
         WHERE company_id = $1 AND asset_id = $2 AND movement_type = 'DISPOSAL_REVERSAL' ORDER BY id DESC LIMIT 1`,
       [input.companyId, input.assetId],
@@ -1150,13 +1421,18 @@ export async function disposeFixedAsset(
       sourceModule: 'FIXED_ASSETS',
       sourceDocId: asset.id,
       sourceDocRef: asset.asset_code,
-      idempotencyKey: input.idempotencyKey?.trim() || `FA-DISPOSE:${asset.id}${lastCorrection ? ':' + lastCorrection.id : ''}`,
+      idempotencyKey:
+        input.idempotencyKey?.trim() || `FA-DISPOSE:${asset.id}${lastCorrection ? ':' + lastCorrection.id : ''}`,
       narration: input.notes?.trim() || `Disposal of fixed asset ${asset.asset_code} (${asset.name_en})`,
       narrationBn: null,
       lines,
     });
     if (journal.status === 'REVERSED') {
-      throw new AppError(409, 'FIXED_ASSET_REVERSED_DISPOSAL_REPLAY', 'Use a new request key after reversing an earlier disposal.');
+      throw new AppError(
+        409,
+        'FIXED_ASSET_REVERSED_DISPOSAL_REPLAY',
+        'Use a new request key after reversing an earlier disposal.',
+      );
     }
 
     const updated = await client.query<FixedAssetRow>(
@@ -1182,7 +1458,10 @@ export async function disposeFixedAsset(
 
     const updatedRow = updated.rows[0]!;
     await recordAssetMovement(client, updatedRow, {
-      type: 'DISPOSAL', date: input.disposalDate, actor: input.actorUserId, journalId: journal.id,
+      type: 'DISPOSAL',
+      date: input.disposalDate,
+      actor: input.actorUserId,
+      journalId: journal.id,
     });
     await writeAuditEvent(client, {
       organisationId: input.organisationId,

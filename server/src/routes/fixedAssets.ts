@@ -51,17 +51,22 @@ const createAssetSchema = z.object({
   depreciationExpenseAccountId: z.string().uuid(),
   importRow: z.literal(true).optional(),
   voucherJournalId: z.string().uuid().optional(),
-  opening: z.object({
-    accumulatedBdt: z.string().min(1).max(30),
-    taxWdvBdt: z.string().min(1).max(30),
-    monthsDepreciated: z.number().int().min(0).max(1200),
-  }).optional(),
+  opening: z
+    .object({
+      accumulatedBdt: z.string().min(1).max(30),
+      taxWdvBdt: z.string().min(1).max(30),
+      monthsDepreciated: z.number().int().min(0).max(1200),
+    })
+    .optional(),
 });
 
 const depreciationRunSchema = z.object({
   periodId: z.string().uuid(),
   runDate: z.string().min(10).max(10).optional(),
-  previewToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  previewToken: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 
 const disposeAssetSchema = z.object({
@@ -79,12 +84,18 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request, reply) => {
       const { companyId } = parseInput(companyParams, request.params);
-      const { from, to, format } = parseInput(z.object({
-        from: z.string(), to: z.string(), format: z.enum(['csv']).optional(),
-      }), request.query);
+      const { from, to, format } = parseInput(
+        z.object({
+          from: z.string(),
+          to: z.string(),
+          format: z.enum(['csv']).optional(),
+        }),
+        request.query,
+      );
       const report = await getFixedAssetRollforward(app.db, companyId, from, to);
       if (format === 'csv') {
-        return reply.type('text/csv; charset=utf-8')
+        return reply
+          .type('text/csv; charset=utf-8')
           .header('Content-Disposition', `attachment; filename="fixed-asset-rollforward-${from}-${to}.csv"`)
           .send(fixedAssetRollforwardCsv(report));
       }
@@ -108,10 +119,14 @@ export const fixedAssetRoutes: FastifyPluginAsync = async (app) => {
       const auth = getAuth(request);
       requireVerifiedEmail(auth);
       const { companyId } = parseInput(companyParams, request.params);
-      const body = parseInput(z.object({
-        eventId: z.string().uuid(), kind: z.enum(['DEPRECIATION', 'DISPOSAL']),
-        reason: z.string().trim().min(3).max(500),
-      }), request.body);
+      const body = parseInput(
+        z.object({
+          eventId: z.string().uuid(),
+          kind: z.enum(['DEPRECIATION', 'DISPOSAL']),
+          reason: z.string().trim().min(3).max(500),
+        }),
+        request.body,
+      );
       return reverseFixedAssetEvent(app.db, {
         organisationId: auth.company!.organisationId,
         companyId,

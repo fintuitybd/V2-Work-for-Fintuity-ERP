@@ -96,10 +96,17 @@ function fixture(assetCount?: number) {
     },
   ];
   if (assetCount !== undefined) {
-    assetRows.splice(0, assetRows.length, ...Array.from({ length: assetCount }, (_, index) => ({
-      ...straightLine, id: 'asset-' + index, asset_code: 'ASSET-' + index,
-      accumulated_depreciation_poisha: '0', months_depreciated: 0,
-    })));
+    assetRows.splice(
+      0,
+      assetRows.length,
+      ...Array.from({ length: assetCount }, (_, index) => ({
+        ...straightLine,
+        id: 'asset-' + index,
+        asset_code: 'ASSET-' + index,
+        accumulated_depreciation_poisha: '0',
+        months_depreciated: 0,
+      })),
+    );
   }
   const query = vi.fn(async (sql: string, params: string[] = []) => {
     if (sql.includes('SELECT p.code FROM periods')) return { rows: [] };
@@ -183,8 +190,12 @@ describe('fixed asset depreciation', () => {
     const preview = await previewFixedAssetDepreciation(pool, input);
     expect(preview).toMatchObject({ journalBatchCount: 2, totalDeprPoisha: '12869857' });
     const posting = vi.mocked(postSystemJournalWithinTransaction);
-    posting.mockResolvedValueOnce({ id: 'first', journalNumber: 'J-1' } as Awaited<ReturnType<typeof postSystemJournalWithinTransaction>>);
-    posting.mockResolvedValueOnce({ id: 'second', journalNumber: 'J-2' } as Awaited<ReturnType<typeof postSystemJournalWithinTransaction>>);
+    posting.mockResolvedValueOnce({ id: 'first', journalNumber: 'J-1' } as Awaited<
+      ReturnType<typeof postSystemJournalWithinTransaction>
+    >);
+    posting.mockResolvedValueOnce({ id: 'second', journalNumber: 'J-2' } as Awaited<
+      ReturnType<typeof postSystemJournalWithinTransaction>
+    >);
     const result = await runFixedAssetDepreciation(pool, { ...input, previewToken: preview.previewToken });
     expect(result).toMatchObject({ journalIds: ['first', 'second'], assetsProcessed: 1001 });
     expect(posting.mock.calls.slice(-2).map(([, journal]) => journal.lines.length)).toEqual([2000, 2]);
@@ -193,9 +204,11 @@ describe('fixed asset depreciation', () => {
 
   it('rolls back the run when a later journal fails', async () => {
     const { pool, query } = fixture(1001);
-    vi.mocked(postSystemJournalWithinTransaction).mockResolvedValueOnce(
-      { id: 'first', journalNumber: 'J-1' } as Awaited<ReturnType<typeof postSystemJournalWithinTransaction>>,
-    ).mockRejectedValueOnce(new Error('Second journal failed'));
+    vi.mocked(postSystemJournalWithinTransaction)
+      .mockResolvedValueOnce({ id: 'first', journalNumber: 'J-1' } as Awaited<
+        ReturnType<typeof postSystemJournalWithinTransaction>
+      >)
+      .mockRejectedValueOnce(new Error('Second journal failed'));
     await expect(runFixedAssetDepreciation(pool, input)).rejects.toThrow('Second journal failed');
     expect(query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
     expect(query.mock.calls.some(([sql]) => sql.includes('INSERT INTO fixed_asset_depreciation_runs'))).toBe(false);
@@ -207,8 +220,12 @@ describe('fixed asset depreciation', () => {
     assetRows[0]!.status = 'FULLY_DEPRECIATED';
     assetRows[0]!.accumulated_depreciation_poisha = '90000';
     const result = await runFixedAssetDepreciation(pool, input);
-    expect(result).toMatchObject({ totalDepreciationPoisha: '0', totalTaxDeprPoisha: '416',
-      assetsProcessed: 1, journalIds: [] });
+    expect(result).toMatchObject({
+      totalDepreciationPoisha: '0',
+      totalTaxDeprPoisha: '416',
+      assetsProcessed: 1,
+      journalIds: [],
+    });
     const update = query.mock.calls.find(([sql]) => sql.includes('UPDATE fixed_assets'));
     expect(update?.[1]?.slice(2, 5)).toEqual(['0', '416', 'FULLY_DEPRECIATED']);
   });

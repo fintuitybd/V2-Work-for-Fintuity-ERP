@@ -2808,32 +2808,33 @@ export const fixedAssetDepreciationRuns = pgTable(
   },
   (t) => [
     unique('fixed_asset_depreciation_runs_company_id_unique').on(t.companyId, t.id),
-    uniqueIndex('fixed_asset_active_run_per_period').on(t.companyId, t.periodId).where(sql`${t.reversedAt} is null`),
-    uniqueIndex('fixed_asset_run_request_key').on(t.companyId, t.requestKey).where(sql`${t.requestKey} is not null`),
+    uniqueIndex('fixed_asset_active_run_per_period')
+      .on(t.companyId, t.periodId)
+      .where(sql`${t.reversedAt} is null`),
+    uniqueIndex('fixed_asset_run_request_key')
+      .on(t.companyId, t.requestKey)
+      .where(sql`${t.requestKey} is not null`),
   ],
 );
 
-export const fixedAssetMovements = pgTable(
-  'fixed_asset_movements',
-  {
-    id: bigint('id', { mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
-    companyId: uuid('company_id').notNull(),
-    assetId: uuid('asset_id').notNull(),
-    effectiveDate: date('effective_date').notNull(),
-    movementType: text('movement_type').notNull(),
-    grossPoisha: bigint('gross_poisha', { mode: 'bigint' }).notNull(),
-    accumulatedPoisha: bigint('accumulated_poisha', { mode: 'bigint' }).notNull(),
-    taxWdvPoisha: bigint('tax_wdv_poisha', { mode: 'bigint' }).notNull(),
-    monthsDepreciated: integer('months_depreciated').notNull(),
-    bookDepreciationPoisha: bigint('book_depreciation_poisha', { mode: 'bigint' }).notNull().default(0n),
-    taxDepreciationPoisha: bigint('tax_depreciation_poisha', { mode: 'bigint' }).notNull().default(0n),
-    journalId: uuid('journal_id'),
-    runId: uuid('run_id'),
-    actorUserId: uuid('actor_user_id').notNull(),
-    policy: jsonb('policy').notNull(),
-    recordedAt: timestamp('recorded_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
-  },
-);
+export const fixedAssetMovements = pgTable('fixed_asset_movements', {
+  id: bigint('id', { mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
+  companyId: uuid('company_id').notNull(),
+  assetId: uuid('asset_id').notNull(),
+  effectiveDate: date('effective_date').notNull(),
+  movementType: text('movement_type').notNull(),
+  grossPoisha: bigint('gross_poisha', { mode: 'bigint' }).notNull(),
+  accumulatedPoisha: bigint('accumulated_poisha', { mode: 'bigint' }).notNull(),
+  taxWdvPoisha: bigint('tax_wdv_poisha', { mode: 'bigint' }).notNull(),
+  monthsDepreciated: integer('months_depreciated').notNull(),
+  bookDepreciationPoisha: bigint('book_depreciation_poisha', { mode: 'bigint' }).notNull().default(0n),
+  taxDepreciationPoisha: bigint('tax_depreciation_poisha', { mode: 'bigint' }).notNull().default(0n),
+  journalId: uuid('journal_id'),
+  runId: uuid('run_id'),
+  actorUserId: uuid('actor_user_id').notNull(),
+  policy: jsonb('policy').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
 
 export const fixedAssetRunJournals = pgTable(
   'fixed_asset_run_journals',

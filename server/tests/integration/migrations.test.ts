@@ -1600,7 +1600,11 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         [companyId, batchId, rawARes.rows[0]!.id, rawBRes.rows[0]!.id, whRes.rows[0]!.id, userId],
       );
 
-      const upgrade0035 = await migrateUp({ pool, nodeEnv: 'test', to: '0035_p07_dated_stock_count_and_production_variance' });
+      const upgrade0035 = await migrateUp({
+        pool,
+        nodeEnv: 'test',
+        to: '0035_p07_dated_stock_count_and_production_variance',
+      });
       expect(upgrade0035.applied).toEqual(['0035_p07_dated_stock_count_and_production_variance']);
 
       const upgradedSession = await pool.query<{ journal_id: string | null }>(

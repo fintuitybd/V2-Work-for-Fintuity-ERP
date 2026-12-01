@@ -458,7 +458,11 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
     [companyId, from, to],
   );
   if (depRes.rows[0]?.missing_history) {
-    throw new AppError(409, 'FIXED_ASSET_HISTORY_UNAVAILABLE', 'Historical asset balances are unavailable before the recorded opening or cutover.');
+    throw new AppError(
+      409,
+      'FIXED_ASSET_HISTORY_UNAVAILABLE',
+      'Historical asset balances are unavailable before the recorded opening or cutover.',
+    );
   }
   const accountingDepreciationPoisha = BigInt(depRes.rows[0]?.acct_dep ?? '0');
   const runTaxDep = BigInt(depRes.rows[0]?.run_tax_dep ?? '0');

@@ -484,7 +484,10 @@ async function computeWindowLiabilities(
   };
 }
 
-function breakdownForCategory(summary: WindowLiabilitySummary, category: ComplianceCategory): CategoryLiabilityBreakdown {
+function breakdownForCategory(
+  summary: WindowLiabilitySummary,
+  category: ComplianceCategory,
+): CategoryLiabilityBreakdown {
   switch (category) {
     case 'VAT_91':
       return summary.vat91;
@@ -1076,7 +1079,13 @@ export async function recordFilingAndAck(
       [companyId, event.fiscal_year_id],
     );
     const category = event.category as ComplianceCategory;
-    const window = resolveEventWindow(fyPeriodsRes.rows, event.fy_start_date, event.fy_end_date, event.period_id, category);
+    const window = resolveEventWindow(
+      fyPeriodsRes.rows,
+      event.fy_start_date,
+      event.fy_end_date,
+      event.period_id,
+      category,
+    );
     const windowLiabilities = await computeWindowLiabilities(client, companyId, { from: window.from, to: window.to });
     const breakdown = breakdownForCategory(windowLiabilities, category);
     const frozenLiability =

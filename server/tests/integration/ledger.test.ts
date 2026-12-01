@@ -1669,8 +1669,14 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const url = `/api/v1/companies/${companyId}`;
     const createAccount = async (code: string) => {
       const result = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
-        code, nameEn: `Asset import ${code}`, accountType: 'ASSET', subCategory: 'NON_CURRENT_ASSET',
-        ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+        code,
+        nameEn: `Asset import ${code}`,
+        accountType: 'ASSET',
+        subCategory: 'NON_CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
       });
       expect(result.statusCode, result.body).toBe(201);
       return result.json().account.id as string;
@@ -1679,11 +1685,19 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const contra = await createAccount('1572');
     const importRow = (assetCode: string, overrides: Record<string, unknown> = {}) =>
       authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, {
-        assetCode, nameEn: assetCode, importRow: true, assetCategory: 'BUILDING',
-        acquisitionDate: '2025-01-01', originalCostBdt: '12000.00', usefulLifeMonths: 60,
-        depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 2000,
-        assetAccountId: cost, accumulatedDepreciationAccountId: contra,
-        depreciationExpenseAccountId: accounts.expense!.id, ...overrides,
+        assetCode,
+        nameEn: assetCode,
+        importRow: true,
+        assetCategory: 'BUILDING',
+        acquisitionDate: '2025-01-01',
+        originalCostBdt: '12000.00',
+        usefulLifeMonths: 60,
+        depreciationMethod: 'STRAIGHT_LINE',
+        depreciationRateBps: 2000,
+        assetAccountId: cost,
+        accumulatedDepreciationAccountId: contra,
+        depreciationExpenseAccountId: accounts.expense!.id,
+        ...overrides,
       });
 
     expect((await importRow('IMPORT-1')).statusCode).toBe(201);
@@ -1705,8 +1719,9 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
         WHERE fa.company_id = $1 GROUP BY fa.asset_code ORDER BY fa.asset_code`,
       [companyId],
     );
-    expect(evidence.rows).toEqual(['IMPORT-1', 'IMPORT-2', 'IMPORT-3'].map((asset_code) =>
-      ({ asset_code, registrations: 1 })));
+    expect(evidence.rows).toEqual(
+      ['IMPORT-1', 'IMPORT-2', 'IMPORT-3'].map((asset_code) => ({ asset_code, registrations: 1 })),
+    );
   });
 
   it('re-exports January after a later disposal and reconciles six depreciation charges to the GL', async () => {
@@ -1715,9 +1730,14 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const url = `/api/v1/companies/${companyId}`;
     const createAccount = async (code: string, accountType: string, subCategory: string) => {
       const result = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
-        code, nameEn: `Asset evidence ${code}`, accountType, subCategory,
+        code,
+        nameEn: `Asset evidence ${code}`,
+        accountType,
+        subCategory,
         ifrsCategory: accountType === 'ASSET' ? 'NA_BALANCE_SHEET' : 'OPERATING',
-        controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
       });
       expect(result.statusCode, result.body).toBe(201);
       return result.json().account.id as string;
@@ -1725,35 +1745,67 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const cost = await createAccount('1571', 'ASSET', 'NON_CURRENT_ASSET');
     const contra = await createAccount('1572', 'ASSET', 'NON_CURRENT_ASSET');
     const bank = await authed(app, ownerCookies, 'POST', `${url}/bank-accounts`, {
-      name: 'Settlement Bank', kind: 'BANK', provider: 'BRAC Bank', maskedNumber: '****4312', branch: 'Dhaka',
-      glAccountId: accounts.bank!.id, openingBalance: '0.00',
+      name: 'Settlement Bank',
+      kind: 'BANK',
+      provider: 'BRAC Bank',
+      maskedNumber: '****4312',
+      branch: 'Dhaka',
+      glAccountId: accounts.bank!.id,
+      openingBalance: '0.00',
     });
     expect(bank.statusCode, bank.body).toBe(201);
     const session = await database.pool.query<{ id: string }>(
-      'SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1', [fixture.ownerId],
+      'SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1',
+      [fixture.ownerId],
     );
-    const voucher = await withTransaction(database.pool, (client) => postSystemJournalWithinTransaction(client, {
-      organisationId: fixture.organisationId, companyId, operation: 'FIXED_ASSET_ACQUISITION_FIXTURE',
-      actorUserId: fixture.ownerId, sessionId: session.rows[0]!.id, ip: '127.0.0.1', userAgent: null,
-      requestId: randomUUID(), date: '2025-01-01', sourceModule: 'FIXED_ASSETS', sourceDocId: null,
-      sourceDocRef: 'ACQUISITION', idempotencyKey: randomUUID(), narration: 'Acquisition evidence',
-      lines: [{ accountId: cost, debit: '120000', credit: '0' },
-        { accountId: accounts.capital!.id, debit: '0', credit: '120000' }],
-    }));
+    const voucher = await withTransaction(database.pool, (client) =>
+      postSystemJournalWithinTransaction(client, {
+        organisationId: fixture.organisationId,
+        companyId,
+        operation: 'FIXED_ASSET_ACQUISITION_FIXTURE',
+        actorUserId: fixture.ownerId,
+        sessionId: session.rows[0]!.id,
+        ip: '127.0.0.1',
+        userAgent: null,
+        requestId: randomUUID(),
+        date: '2025-01-01',
+        sourceModule: 'FIXED_ASSETS',
+        sourceDocId: null,
+        sourceDocRef: 'ACQUISITION',
+        idempotencyKey: randomUUID(),
+        narration: 'Acquisition evidence',
+        lines: [
+          { accountId: cost, debit: '120000', credit: '0' },
+          { accountId: accounts.capital!.id, debit: '0', credit: '120000' },
+        ],
+      }),
+    );
     const assetInput = {
-      assetCode: '120K-60', nameEn: 'Sixty month asset', assetCategory: 'BUILDING',
-      acquisitionDate: '2025-01-01', originalCostBdt: '120000', usefulLifeMonths: 60,
-      depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 2000, voucherJournalId: voucher.id,
-      assetAccountId: cost, accumulatedDepreciationAccountId: contra, depreciationExpenseAccountId: accounts.expense!.id,
+      assetCode: '120K-60',
+      nameEn: 'Sixty month asset',
+      assetCategory: 'BUILDING',
+      acquisitionDate: '2025-01-01',
+      originalCostBdt: '120000',
+      usefulLifeMonths: 60,
+      depreciationMethod: 'STRAIGHT_LINE',
+      depreciationRateBps: 2000,
+      voucherJournalId: voucher.id,
+      assetAccountId: cost,
+      accumulatedDepreciationAccountId: contra,
+      depreciationExpenseAccountId: accounts.expense!.id,
     };
     const created = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, assetInput);
     expect(created.statusCode, created.body).toBe(201);
-    const duplicate = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, { ...assetInput, assetCode: 'DUPLICATE' });
+    const duplicate = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, {
+      ...assetInput,
+      assetCode: 'DUPLICATE',
+    });
     expect(duplicate.json().code).toBe('FIXED_ASSET_VOUCHER_MISMATCH');
 
-    const run = (month: number) => authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
-      periodId: fixture.periods[month - 1]!.id,
-    });
+    const run = (month: number) =>
+      authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
+        periodId: fixture.periods[month - 1]!.id,
+      });
     expect((await run(2)).json().code).toBe('FIXED_ASSET_PRIOR_PERIOD_REQUIRED');
     const first = await run(1);
     expect(first.statusCode, first.body).toBe(200);
@@ -1764,31 +1816,43 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
       return result.json();
     };
     const january = await rollforward('2025-01-01', '2025-01-31');
-    expect(january).toMatchObject({ missingVouchers: 0, missingHistory: 0,
-      assets: [{ closing: { grossPoisha: '12000000', accumulatedPoisha: '200000', taxWdvPoisha: '11950000' } }] });
+    expect(january).toMatchObject({
+      missingVouchers: 0,
+      missingHistory: 0,
+      assets: [{ closing: { grossPoisha: '12000000', accumulatedPoisha: '200000', taxWdvPoisha: '11950000' } }],
+    });
     for (let month = 2; month <= 6; month++) {
       const result = await run(month);
       expect(result.statusCode, result.body).toBe(200);
     }
     const june = await rollforward('2025-01-01', '2025-06-30');
     expect(june.assets[0].closing).toMatchObject({ grossPoisha: '12000000', accumulatedPoisha: '1200000' });
-    expect(june.accounts.every((row: { glPoisha: string; registerPoisha: string }) =>
-      row.glPoisha === row.registerPoisha)).toBe(true);
+    expect(
+      june.accounts.every((row: { glPoisha: string; registerPoisha: string }) => row.glPoisha === row.registerPoisha),
+    ).toBe(true);
     const assetId = created.json().asset.id as string;
     const sold = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/${assetId}/dispose`, {
-      disposalDate: '2025-07-01', proceedsBdt: '110000', bankAccountId: bank.json().bankAccount.id,
+      disposalDate: '2025-07-01',
+      proceedsBdt: '110000',
+      bankAccountId: bank.json().bankAccount.id,
       gainAccountId: accounts.revenue!.id,
     });
     expect(sold.statusCode, sold.body).toBe(200);
     expect(sold.json().netDifferencePoisha).toBe('200000');
     expect(await rollforward('2025-01-01', '2025-01-31')).toEqual(january);
     const reversed = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/reverse`, {
-      eventId: assetId, kind: 'DISPOSAL', reason: 'Correct disposal source evidence',
+      eventId: assetId,
+      kind: 'DISPOSAL',
+      reason: 'Correct disposal source evidence',
     });
     expect(reversed.statusCode, reversed.body).toBe(200);
     expect(await rollforward('2025-07-01', '2025-07-31')).toMatchObject({
-      assets: [{ closing: { grossPoisha: '12000000', accumulatedPoisha: '1200000' },
-        movements: [{ type: 'DISPOSAL' }, { type: 'DISPOSAL_REVERSAL' }] }],
+      assets: [
+        {
+          closing: { grossPoisha: '12000000', accumulatedPoisha: '1200000' },
+          movements: [{ type: 'DISPOSAL' }, { type: 'DISPOSAL_REVERSAL' }],
+        },
+      ],
     });
   });
 
@@ -1797,8 +1861,14 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const url = `/api/v1/companies/${companyId}`;
     const createAccount = async (code: string) => {
       const result = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
-        code, nameEn: `Batch asset ${code}`, accountType: 'ASSET', subCategory: 'NON_CURRENT_ASSET',
-        ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+        code,
+        nameEn: `Batch asset ${code}`,
+        accountType: 'ASSET',
+        subCategory: 'NON_CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
       });
       expect(result.statusCode, result.body).toBe(201);
       return result.json().account.id as string;
@@ -1823,7 +1893,10 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const posted = await run();
     expect(posted.statusCode, posted.body).toBe(200);
     expect(posted.json()).toMatchObject({ totalDepreciationPoisha: '2002000', assetsProcessed: 1001 });
-    const { journalIds, run: { id: runId } } = posted.json();
+    const {
+      journalIds,
+      run: { id: runId },
+    } = posted.json();
     expect(journalIds).toHaveLength(2);
     const evidence = await database.pool.query(
       `SELECT journal_id, count(*)::int AS asset_count, sum(book_depreciation_poisha)::text AS book
@@ -1844,8 +1917,14 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const url = `/api/v1/companies/${companyId}`;
     const createAssetAccount = async (code: string, nameEn: string) => {
       const response = await authed(app, ownerCookies, 'POST', `${url}/accounts`, {
-        code, nameEn, accountType: 'ASSET', subCategory: 'NON_CURRENT_ASSET',
-        ifrsCategory: 'NA_BALANCE_SHEET', controlSubledger: 'NONE', taxMapping: {}, isActive: true,
+        code,
+        nameEn,
+        accountType: 'ASSET',
+        subCategory: 'NON_CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
       });
       expect(response.statusCode, response.body).toBe(201);
       return response.json().account.id as string;
@@ -1855,11 +1934,19 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     const expenseId = accounts.expense!.id;
     const register = (assetCode: string, overrides: Record<string, unknown> = {}) =>
       authed(app, ownerCookies, 'POST', `${url}/fixed-assets`, {
-        assetCode, nameEn: assetCode, assetCategory: 'BUILDING', acquisitionDate: '2025-01-01',
-        originalCostBdt: '1000.00', salvageValueBdt: '100.00', usefulLifeMonths: 7,
-        depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 1000,
-        assetAccountId: costId, accumulatedDepreciationAccountId: contraId,
-        depreciationExpenseAccountId: expenseId, ...overrides,
+        assetCode,
+        nameEn: assetCode,
+        assetCategory: 'BUILDING',
+        acquisitionDate: '2025-01-01',
+        originalCostBdt: '1000.00',
+        salvageValueBdt: '100.00',
+        usefulLifeMonths: 7,
+        depreciationMethod: 'STRAIGHT_LINE',
+        depreciationRateBps: 1000,
+        assetAccountId: costId,
+        accumulatedDepreciationAccountId: contraId,
+        depreciationExpenseAccountId: expenseId,
+        ...overrides,
       });
     for (const [overrides, code] of [
       [{ accumulatedDepreciationAccountId: costId }, 'INVALID_FIXED_ASSET_CONTRA_ACCOUNT'],
@@ -1880,8 +1967,12 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
       [straightLineId],
     );
     const wdv = await register('WDV', {
-      originalCostBdt: '10000.00', salvageValueBdt: '0', usefulLifeMonths: 1,
-      depreciationRateBps: 1200, depreciationMethod: 'WRITTEN_DOWN_VALUE', taxWdvRateBps: 0,
+      originalCostBdt: '10000.00',
+      salvageValueBdt: '0',
+      usefulLifeMonths: 1,
+      depreciationRateBps: 1200,
+      depreciationMethod: 'WRITTEN_DOWN_VALUE',
+      taxWdvRateBps: 0,
     });
     expect(wdv.statusCode, wdv.body).toBe(201);
     expect(wdv.json().asset.taxWdvRateBps).toBe(0);
@@ -1893,24 +1984,40 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     expect(previewResponse.statusCode, previewResponse.body).toBe(200);
     const preview = previewResponse.json();
     expect(preview.list).toHaveLength(2);
-    expect(preview.list).toEqual(expect.arrayContaining([
-      expect.objectContaining({ assetCode: 'SL', bookDepr: '12858', newCarrying: '10000', isFinalMonthAbsorbed: true }),
-      expect.objectContaining({ assetCode: 'WDV', bookDepr: '10000', taxDepr: '0', newCarrying: '990000', isFinalMonthAbsorbed: false }),
-    ]));
+    expect(preview.list).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          assetCode: 'SL',
+          bookDepr: '12858',
+          newCarrying: '10000',
+          isFinalMonthAbsorbed: true,
+        }),
+        expect.objectContaining({
+          assetCode: 'WDV',
+          bookDepr: '10000',
+          taxDepr: '0',
+          newCarrying: '990000',
+          isFinalMonthAbsorbed: false,
+        }),
+      ]),
+    );
     expect(preview.totalDeprPoisha).toBe('22858');
     expect(preview.totalTaxDeprPoisha).toBe('416');
     expect(preview.temporaryDifferenceMovementPoisha).toBe('-22442');
     const stale = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
-      ...input, previewToken: '0'.repeat(64),
+      ...input,
+      previewToken: '0'.repeat(64),
     });
     expect(stale.statusCode, stale.body).toBe(409);
     expect(stale.json().code).toBe('DEPRECIATION_PREVIEW_CHANGED');
     const posted = await authed(app, ownerCookies, 'POST', `${url}/fixed-assets/depreciation-run`, {
-      ...input, previewToken: preview.previewToken,
+      ...input,
+      previewToken: preview.previewToken,
     });
     expect(posted.statusCode, posted.body).toBe(200);
     expect(posted.json()).toMatchObject({
-      totalDepreciationPoisha: preview.totalDeprPoisha, totalTaxDeprPoisha: preview.totalTaxDeprPoisha,
+      totalDepreciationPoisha: preview.totalDeprPoisha,
+      totalTaxDeprPoisha: preview.totalTaxDeprPoisha,
       temporaryDifferenceMovementPoisha: preview.temporaryDifferenceMovementPoisha,
     });
     const { rows } = await database.pool.query(
@@ -1919,21 +2026,30 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
         WHERE l.company_id = $1 AND l.journal_id = $2 ORDER BY l.line_no`,
       [companyId, posted.json().journalId],
     );
-    expect(rows).toEqual(preview.journalLines.map((line: { accountId: string; code: string; debit: string; credit: string }) => ({
-      accountId: line.accountId, code: line.code,
-      debit: parseBdtToPoisha(line.debit)?.toString(),
-      credit: parseBdtToPoisha(line.credit)?.toString(),
-    })));
+    expect(rows).toEqual(
+      preview.journalLines.map((line: { accountId: string; code: string; debit: string; credit: string }) => ({
+        accountId: line.accountId,
+        code: line.code,
+        debit: parseBdtToPoisha(line.debit)?.toString(),
+        credit: parseBdtToPoisha(line.credit)?.toString(),
+      })),
+    );
     const registerResponse = await authed(app, ownerCookies, 'GET', `${url}/fixed-assets`);
     expect(registerResponse.statusCode, registerResponse.body).toBe(200);
     expect(registerResponse.json().summary).toMatchObject({
-      grossCostPoisha: '1200000', accumulatedDepreciationPoisha: '100000', carryingAmountPoisha: '1100000',
-      activeAssetCount: 2, fullyDepreciatedAssetCount: 1, disposedAssetCount: 0,
+      grossCostPoisha: '1200000',
+      accumulatedDepreciationPoisha: '100000',
+      carryingAmountPoisha: '1100000',
+      activeAssetCount: 2,
+      fullyDepreciatedAssetCount: 1,
+      disposedAssetCount: 0,
     });
-    expect(registerResponse.json().assets).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: straightLineId, status: 'FULLY_DEPRECIATED', carryingAmountPoisha: '10000' }),
-      expect.objectContaining({ assetCode: 'FUTURE', monthsDepreciated: 0, accumulatedDepreciationPoisha: '0' }),
-    ]));
+    expect(registerResponse.json().assets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: straightLineId, status: 'FULLY_DEPRECIATED', carryingAmountPoisha: '10000' }),
+        expect.objectContaining({ assetCode: 'FUTURE', monthsDepreciated: 0, accumulatedDepreciationPoisha: '0' }),
+      ]),
+    );
   });
 
   it('enforces reversal date >= original posting date and idempotent reversal replay', async () => {

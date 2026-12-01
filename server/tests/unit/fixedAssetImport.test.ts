@@ -18,12 +18,25 @@ const assetRow = {
   updated_at: date,
 };
 const input = {
-  organisationId: 'org', companyId: 'company', actorUserId: 'operator', sessionId: 'session',
-  requestId: 'first-request', ip: '127.0.0.1', userAgent: null, importRow: true,
-  assetCode: 'IMPORT-2', nameEn: 'Machine', assetCategory: 'PLANT_MACHINERY',
-  acquisitionDate: '2025-01-01', originalCostBdt: '12000.00', usefulLifeMonths: 60,
-  depreciationMethod: 'STRAIGHT_LINE', depreciationRateBps: 2000,
-  assetAccountId: 'cost', accumulatedDepreciationAccountId: 'contra', depreciationExpenseAccountId: 'expense',
+  organisationId: 'org',
+  companyId: 'company',
+  actorUserId: 'operator',
+  sessionId: 'session',
+  requestId: 'first-request',
+  ip: '127.0.0.1',
+  userAgent: null,
+  importRow: true,
+  assetCode: 'IMPORT-2',
+  nameEn: 'Machine',
+  assetCategory: 'PLANT_MACHINERY',
+  acquisitionDate: '2025-01-01',
+  originalCostBdt: '12000.00',
+  usefulLifeMonths: 60,
+  depreciationMethod: 'STRAIGHT_LINE',
+  depreciationRateBps: 2000,
+  assetAccountId: 'cost',
+  accumulatedDepreciationAccountId: 'contra',
+  depreciationExpenseAccountId: 'expense',
 } as const;
 
 describe('fixed asset import retry', () => {
@@ -35,11 +48,13 @@ describe('fixed asset import retry', () => {
         return { rows: auditFingerprint ? [{ ...assetRow, import_fingerprint: auditFingerprint }] : [] };
       }
       if (sql.includes('FROM accounts')) {
-        return { rows: [
-          { id: 'cost', account_type: 'ASSET', sub_category: 'NON_CURRENT_ASSET', control_subledger: 'NONE' },
-          { id: 'contra', account_type: 'ASSET', sub_category: 'NON_CURRENT_ASSET', control_subledger: 'NONE' },
-          { id: 'expense', account_type: 'EXPENSE', control_subledger: 'NONE' },
-        ] };
+        return {
+          rows: [
+            { id: 'cost', account_type: 'ASSET', sub_category: 'NON_CURRENT_ASSET', control_subledger: 'NONE' },
+            { id: 'contra', account_type: 'ASSET', sub_category: 'NON_CURRENT_ASSET', control_subledger: 'NONE' },
+            { id: 'expense', account_type: 'EXPENSE', control_subledger: 'NONE' },
+          ],
+        };
       }
       if (sql.includes('INSERT INTO fixed_assets')) return { rows: [assetRow] };
       if (sql.includes('INSERT INTO audit_events')) {
@@ -53,8 +68,9 @@ describe('fixed asset import retry', () => {
     expect(auditFingerprint).toMatch(/^[0-9a-f]{64}$/);
     const recovered = await createFixedAsset(pool, { ...input, originalCostBdt: '12000', requestId: 'retry' });
     expect(recovered).toEqual({ asset: committed.asset, replayed: true });
-    await expect(createFixedAsset(pool, { ...input, originalCostBdt: '12001' }))
-      .rejects.toMatchObject({ code: 'FIXED_ASSET_IMPORT_ROW_CONFLICT' });
+    await expect(createFixedAsset(pool, { ...input, originalCostBdt: '12001' })).rejects.toMatchObject({
+      code: 'FIXED_ASSET_IMPORT_ROW_CONFLICT',
+    });
     expect(query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO fixed_assets'))).toHaveLength(1);
     expect(query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO audit_events'))).toHaveLength(1);
     expect(query.mock.calls.filter(([sql]) => sql === 'ROLLBACK')).toHaveLength(1);

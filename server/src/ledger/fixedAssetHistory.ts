@@ -36,7 +36,9 @@ export async function getFixedAssetRollforward(database: Queryable, companyId: s
   if (!isValidIsoDate(from) || !isValidIsoDate(to) || from > to) {
     throw new AppError(400, 'INVALID_FIXED_ASSET_RANGE', 'Provide a valid fixed asset reporting date range.');
   }
-  const { rows: [proof] } = await database.query<{
+  const {
+    rows: [proof],
+  } = await database.query<{
     assets: AssetRollforwardRow[];
     accounts: { accountId: string; branchId: string | null; registerPoisha: string; glPoisha: string }[];
     missingVouchers: number;
@@ -122,13 +124,29 @@ export async function getFixedAssetRollforward(database: Queryable, companyId: s
 }
 
 export function fixedAssetRollforwardCsv(report: Awaited<ReturnType<typeof getFixedAssetRollforward>>) {
-  const rows = [[
-    'From', 'To', 'Scope', 'Class', 'Asset', 'Branch ID', 'Event', 'Effective date',
-    'Gross poisha', 'Accumulated depreciation poisha', 'Tax WDV poisha',
-    'Book charge poisha', 'Tax charge poisha', 'Voucher or journal ID', 'Run ID', 'Actor ID', 'Policy',
-  ]];
-  const balances = (balance: AssetBalance | null) => balance
-    ? [balance.grossPoisha, balance.accumulatedPoisha, balance.taxWdvPoisha] : ['', '', ''];
+  const rows = [
+    [
+      'From',
+      'To',
+      'Scope',
+      'Class',
+      'Asset',
+      'Branch ID',
+      'Event',
+      'Effective date',
+      'Gross poisha',
+      'Accumulated depreciation poisha',
+      'Tax WDV poisha',
+      'Book charge poisha',
+      'Tax charge poisha',
+      'Voucher or journal ID',
+      'Run ID',
+      'Actor ID',
+      'Policy',
+    ],
+  ];
+  const balances = (balance: AssetBalance | null) =>
+    balance ? [balance.grossPoisha, balance.accumulatedPoisha, balance.taxWdvPoisha] : ['', '', ''];
   const classes = new Map<string, AssetRollforwardRow[]>();
   for (const asset of report.assets) {
     const members = classes.get(asset.category) ?? [];
@@ -151,20 +169,51 @@ export function fixedAssetRollforwardCsv(report: Awaited<ReturnType<typeof getFi
     ...Array.from(classes, ([category, assets]) => ['Class', category, assets] as const),
   ]) {
     const movements = assets.flatMap((asset) => asset.movements);
-    rows.push([report.from, report.to, scope, category, '', '', 'OPENING', report.from, ...balances(total(assets, 'opening'))]);
-    rows.push([report.from, report.to, scope, category, '', '', 'CLOSING', report.to, ...balances(total(assets, 'closing')),
-      charges(movements, 'bookDepreciationPoisha'), charges(movements, 'taxDepreciationPoisha')]);
+    rows.push([
+      report.from,
+      report.to,
+      scope,
+      category,
+      '',
+      '',
+      'OPENING',
+      report.from,
+      ...balances(total(assets, 'opening')),
+    ]);
+    rows.push([
+      report.from,
+      report.to,
+      scope,
+      category,
+      '',
+      '',
+      'CLOSING',
+      report.to,
+      ...balances(total(assets, 'closing')),
+      charges(movements, 'bookDepreciationPoisha'),
+      charges(movements, 'taxDepreciationPoisha'),
+    ]);
   }
   for (const asset of report.assets) {
     const base = [report.from, report.to, 'Asset', asset.category, asset.assetCode, asset.branchId ?? ''];
     rows.push([...base, 'OPENING', report.from, ...balances(asset.opening)]);
     for (const movement of asset.movements) {
-      rows.push([...base, movement.type, movement.effectiveDate, ...balances(movement),
-        movement.bookDepreciationPoisha, movement.taxDepreciationPoisha,
-        movement.journalId ?? '', movement.runId ?? '', movement.actorUserId, JSON.stringify(movement.policy)]);
+      rows.push([
+        ...base,
+        movement.type,
+        movement.effectiveDate,
+        ...balances(movement),
+        movement.bookDepreciationPoisha,
+        movement.taxDepreciationPoisha,
+        movement.journalId ?? '',
+        movement.runId ?? '',
+        movement.actorUserId,
+        JSON.stringify(movement.policy),
+      ]);
     }
     rows.push([...base, 'CLOSING', report.to, ...balances(asset.closing)]);
   }
-  return rows.map((row) => Array.from({ length: rows[0]!.length }, (_, index) =>
-    escapeCsvCell(row[index] ?? '')).join(',')).join('\r\n');
+  return rows
+    .map((row) => Array.from({ length: rows[0]!.length }, (_, index) => escapeCsvCell(row[index] ?? '')).join(','))
+    .join('\r\n');
 }

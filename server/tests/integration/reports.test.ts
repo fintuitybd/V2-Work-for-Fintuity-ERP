@@ -591,16 +591,86 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(settingsRes.statusCode, settingsRes.body).toBe(200);
 
       const accountDefs = [
-        { key: 'bank', code: '1010', nameEn: 'Main Bank', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
-        { key: 'ar', code: '1110', nameEn: 'Trade AR', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'AR' },
-        { key: 'inputVat', code: '1140', nameEn: 'VAT Current Account', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'VAT_CURRENT_ACCOUNT' },
-        { key: 'ap', code: '2110', nameEn: 'Trade AP', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'AP' },
-        { key: 'outputVat', code: '2120', nameEn: 'Output VAT Payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
-        { key: 'vdsPayable', code: '2130', nameEn: 'VDS Withheld Payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'VDS_PAYABLE' },
-        { key: 'tdsPayable', code: '2140', nameEn: 'TDS Withheld Payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'TDS_PAYABLE' },
-        { key: 'reverseChargePayable', code: '2150', nameEn: 'Reverse Charge VAT', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
-        { key: 'revenue', code: '4010', nameEn: 'Service Revenue', accountType: 'REVENUE', subCategory: 'OPERATING_REVENUE', controlSubledger: 'NONE' },
-        { key: 'expense', code: '5200', nameEn: 'Operating Purchases', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
+        {
+          key: 'bank',
+          code: '1010',
+          nameEn: 'Main Bank',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'BANK_MFS',
+        },
+        {
+          key: 'ar',
+          code: '1110',
+          nameEn: 'Trade AR',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'AR',
+        },
+        {
+          key: 'inputVat',
+          code: '1140',
+          nameEn: 'VAT Current Account',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'VAT_CURRENT_ACCOUNT',
+        },
+        {
+          key: 'ap',
+          code: '2110',
+          nameEn: 'Trade AP',
+          accountType: 'LIABILITY',
+          subCategory: 'CURRENT_LIABILITY',
+          controlSubledger: 'AP',
+        },
+        {
+          key: 'outputVat',
+          code: '2120',
+          nameEn: 'Output VAT Payable',
+          accountType: 'LIABILITY',
+          subCategory: 'CURRENT_LIABILITY',
+          controlSubledger: 'NONE',
+        },
+        {
+          key: 'vdsPayable',
+          code: '2130',
+          nameEn: 'VDS Withheld Payable',
+          accountType: 'LIABILITY',
+          subCategory: 'CURRENT_LIABILITY',
+          controlSubledger: 'VDS_PAYABLE',
+        },
+        {
+          key: 'tdsPayable',
+          code: '2140',
+          nameEn: 'TDS Withheld Payable',
+          accountType: 'LIABILITY',
+          subCategory: 'CURRENT_LIABILITY',
+          controlSubledger: 'TDS_PAYABLE',
+        },
+        {
+          key: 'reverseChargePayable',
+          code: '2150',
+          nameEn: 'Reverse Charge VAT',
+          accountType: 'LIABILITY',
+          subCategory: 'CURRENT_LIABILITY',
+          controlSubledger: 'NONE',
+        },
+        {
+          key: 'revenue',
+          code: '4010',
+          nameEn: 'Service Revenue',
+          accountType: 'REVENUE',
+          subCategory: 'OPERATING_REVENUE',
+          controlSubledger: 'NONE',
+        },
+        {
+          key: 'expense',
+          code: '5200',
+          nameEn: 'Operating Purchases',
+          accountType: 'EXPENSE',
+          subCategory: 'OPERATING_EXPENSE',
+          controlSubledger: 'NONE',
+        },
       ] as const;
 
       const accounts: Record<string, string> = {};
@@ -1346,10 +1416,14 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(csvRes.statusCode, csvRes.body).toBe(200);
       const csvLines = csvRes.body.split(/\r?\n/);
       expect(
-        csvLines.some((line) => line.includes(`PB-JUL-${co.suffix}`) && line.includes(',PENDING,') && line.includes(',50000,')),
+        csvLines.some(
+          (line) => line.includes(`PB-JUL-${co.suffix}`) && line.includes(',PENDING,') && line.includes(',50000,'),
+        ),
       ).toBe(true);
       expect(
-        csvLines.some((line) => line.includes(`PB-JUN-${co.suffix}`) && line.includes(',REVERSED,') && line.includes(',20000,')),
+        csvLines.some(
+          (line) => line.includes(`PB-JUN-${co.suffix}`) && line.includes(',REVERSED,') && line.includes(',20000,'),
+        ),
       ).toBe(true);
 
       const readTab7Rows = async () => {
@@ -1428,7 +1502,9 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
     }
 
     function rowText(ws: ExcelJS.Worksheet, rowNumber: number): string {
-      const vals = (ws.getRow(rowNumber).values as unknown[]).slice(1).map((cell) => (cell == null ? '' : String(cell)));
+      const vals = (ws.getRow(rowNumber).values as unknown[])
+        .slice(1)
+        .map((cell) => (cell == null ? '' : String(cell)));
       return vals.join(' | ');
     }
 
@@ -1482,9 +1558,30 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       )!;
 
       const accountDefs = [
-        { key: 'bank', code: '1010', nameEn: 'Operating Bank', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
-        { key: 'revenue', code: '4010', nameEn: 'Service Revenue', accountType: 'REVENUE', subCategory: 'OPERATING_REVENUE', controlSubledger: 'NONE' },
-        { key: 'expense', code: '5200', nameEn: 'Operating Expense', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
+        {
+          key: 'bank',
+          code: '1010',
+          nameEn: 'Operating Bank',
+          accountType: 'ASSET',
+          subCategory: 'CURRENT_ASSET',
+          controlSubledger: 'BANK_MFS',
+        },
+        {
+          key: 'revenue',
+          code: '4010',
+          nameEn: 'Service Revenue',
+          accountType: 'REVENUE',
+          subCategory: 'OPERATING_REVENUE',
+          controlSubledger: 'NONE',
+        },
+        {
+          key: 'expense',
+          code: '5200',
+          nameEn: 'Operating Expense',
+          accountType: 'EXPENSE',
+          subCategory: 'OPERATING_EXPENSE',
+          controlSubledger: 'NONE',
+        },
       ] as const;
 
       const accounts: Record<string, string> = {};
@@ -1819,9 +1916,7 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
           { accountId: accounts.revenue!, debit: '0.00', credit: '500.00' },
         ],
       });
-      await database.pool.query(`UPDATE companies SET bin = '123456789-0101', tin = '999888777' WHERE id = $1`, [
-        coId,
-      ]);
+      await database.pool.query(`UPDATE companies SET bin = '123456789-0101', tin = '999888777' WHERE id = $1`, [coId]);
 
       const packV2 = await authed(
         app,
@@ -1833,12 +1928,7 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       const v2Id = String(packV2.headers['x-report-version-id']);
       expect(packV2.headers['x-report-version-number']).toBe('2');
 
-      const v2Meta = await authed(
-        app,
-        fixture.ownerCookies,
-        'GET',
-        `/api/v1/companies/${coId}/reports/issued/${v2Id}`,
-      );
+      const v2Meta = await authed(app, fixture.ownerCookies, 'GET', `/api/v1/companies/${coId}/reports/issued/${v2Id}`);
       expect(v2Meta.statusCode, v2Meta.body).toBe(200);
       const versionObj = v2Meta.json().version;
       expect(versionObj.supersedesVersionId).toBe(v1Id);
@@ -1848,12 +1938,7 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(versionObj.reviewStatus).toBeTruthy();
       expect(versionObj.sourceJournalAnchor?.postingDate).toBe('2026-06-12');
 
-      const listRes = await authed(
-        app,
-        fixture.ownerCookies,
-        'GET',
-        `/api/v1/companies/${coId}/reports/issued`,
-      );
+      const listRes = await authed(app, fixture.ownerCookies, 'GET', `/api/v1/companies/${coId}/reports/issued`);
       expect(listRes.statusCode).toBe(200);
       expect((listRes.json().versions as Array<{ versionId: string }>).map((v) => v.versionId)).toEqual(
         expect.arrayContaining([v1Id, v2Id, csvV1Id]),

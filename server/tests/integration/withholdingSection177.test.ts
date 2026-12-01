@@ -671,9 +671,7 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
     expect(supRes.statusCode, supRes.body).toBe(201);
     const supId = supRes.json().party.id as string;
 
-    const userRes = await database.pool.query<{ id: string }>(
-      `SELECT id FROM users ORDER BY created_at ASC LIMIT 1`,
-    );
+    const userRes = await database.pool.query<{ id: string }>(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`);
     const actorId = userRes.rows[0]!.id;
 
     const bankId = randomUUID();

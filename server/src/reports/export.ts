@@ -88,7 +88,7 @@ export function poishaToSpreadsheetValue(poisha: bigint | string | number): numb
 
 function formatPercentBigInt(numerator: bigint, denominator: bigint): string {
   if (denominator === 0n) return '—';
-  const negative = (numerator < 0n) !== (denominator < 0n);
+  const negative = numerator < 0n !== denominator < 0n;
   const absNum = numerator < 0n ? -numerator : numerator;
   const absDen = denominator < 0n ? -denominator : denominator;
   const scaled = (absNum * 10000n + absDen / 2n) / absDen;
@@ -128,7 +128,13 @@ export interface CsvExportProvenanceContext {
 
 function metadata(
   reportKey: string,
-  scope: { companyName: string; companyBin?: string | null; branchName: string | null; branchScope?: string; labelEn: string },
+  scope: {
+    companyName: string;
+    companyBin?: string | null;
+    branchName: string | null;
+    branchScope?: string;
+    labelEn: string;
+  },
   templateVersion: string,
   reviewStatus: string,
   generatedAt: string,
@@ -171,7 +177,13 @@ function amountCells(poisha: string): [string, string] {
 function envelopeMetadata(
   report: {
     reportKey: string;
-    scope: { companyName: string; companyBin?: string | null; branchName: string | null; branchScope?: string; labelEn: string };
+    scope: {
+      companyName: string;
+      companyBin?: string | null;
+      branchName: string | null;
+      branchScope?: string;
+      labelEn: string;
+    };
     template: { version: string; source?: string; labelEn?: string; filingClaim?: boolean };
     reviewStatus: string;
     generatedAt: string;
@@ -179,20 +191,13 @@ function envelopeMetadata(
   },
   exportContext: CsvExportProvenanceContext = {},
 ): string[] {
-  return metadata(
-    report.reportKey,
-    report.scope,
-    report.template.version,
-    report.reviewStatus,
-    report.generatedAt,
-    {
-      basis: report.basis,
-      templateSource: report.template.source,
-      templateLabel: report.template.labelEn,
-      filingClaim: report.template.filingClaim,
-      ...exportContext,
-    },
-  );
+  return metadata(report.reportKey, report.scope, report.template.version, report.reviewStatus, report.generatedAt, {
+    basis: report.basis,
+    templateSource: report.template.source,
+    templateLabel: report.template.labelEn,
+    filingClaim: report.template.filingClaim,
+    ...exportContext,
+  });
 }
 
 function statementCsv(
@@ -1080,7 +1085,13 @@ export interface GeneratedNineTabAuditPack {
 export function assertReportExportable(report: {
   reportKey: string;
   canExport: boolean;
-  checks: Array<{ key: string; passed: boolean; blocksExport: boolean; differencePoisha: string | null; detailEn: string }>;
+  checks: Array<{
+    key: string;
+    passed: boolean;
+    blocksExport: boolean;
+    differencePoisha: string | null;
+    detailEn: string;
+  }>;
 }): void {
   if (!report.canExport) {
     const failed = report.checks.filter((check) => check.blocksExport && !check.passed);
@@ -1233,14 +1244,18 @@ export async function renderNineTabAuditPackFromSnapshot(
       '',
       sanitizeCellValue(companyName) as string,
       '',
-      isDbBacked ? 'Company Profile Record (Unverified — Management Accounts, Unaudited)' : 'Template Mode (No Database)',
+      isDbBacked
+        ? 'Company Profile Record (Unverified — Management Accounts, Unaudited)'
+        : 'Template Mode (No Database)',
     ],
     [
       'Business Identification Number (BIN)',
       '',
       sanitizeCellValue(companyBin ?? 'Not Recorded') as string,
       '',
-      companyBin ? 'Company-Recorded BIN (Not Independently Verified with NBR)' : 'BIN Not Recorded (Unregistered / Missing)',
+      companyBin
+        ? 'Company-Recorded BIN (Not Independently Verified with NBR)'
+        : 'BIN Not Recorded (Unregistered / Missing)',
     ],
     [
       'Taxpayer Identification Number (TIN)',
@@ -1269,7 +1284,13 @@ export async function renderNineTabAuditPackFromSnapshot(
       chainCheck?.assuranceNote ?? 'Hash chain not checked (Template Mode)',
     ],
     ['Version & Amendment Lineage', '', versionSummary, '', 'Immutable Audit Pack Issuance Record'],
-    ['Primary Governing Legislation', '', 'ITA 2023 / VAT & SD Act 2012', '', 'Bangladesh Statutory Compliance (Draft Reference)'],
+    [
+      'Primary Governing Legislation',
+      '',
+      'ITA 2023 / VAT & SD Act 2012',
+      '',
+      'Bangladesh Statutory Compliance (Draft Reference)',
+    ],
   ];
   for (const r of metaRows) {
     const added = ws1.addRow(r);
@@ -1348,19 +1369,44 @@ export async function renderNineTabAuditPackFromSnapshot(
       : `BROKEN AT ${chainCheck.brokenAtJournalNumber ?? chainCheck.brokenAtJournalId ?? 'UNKNOWN'}`
     : 'TEMPLATE MODE (NO DATABASE)';
 
-  const grossMarginText = revPoisha !== 0n ? `Gross Margin: ${formatPercentBigInt(gpPoisha, revPoisha)}` : 'Gross Margin: N/A';
+  const grossMarginText =
+    revPoisha !== 0n ? `Gross Margin: ${formatPercentBigInt(gpPoisha, revPoisha)}` : 'Gross Margin: N/A';
 
   const summaryData: Array<[string, string, number | string, number | string, string]> = [
-    ['Net Operating Revenue', 'Note 21', rev, revCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
-    ['Cost of Goods Sold (COGS)', 'Note 22', cogs, cogsCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
+    [
+      'Net Operating Revenue',
+      'Note 21',
+      rev,
+      revCmp,
+      isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode',
+    ],
+    [
+      'Cost of Goods Sold (COGS)',
+      'Note 22',
+      cogs,
+      cogsCmp,
+      isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode',
+    ],
     ['Gross Profit', '', gp, gpCmp, grossMarginText],
     ['Operating Profit (EBIT)', '', op, opCmp, reportingProfile.subtotalStatusLabel],
     ['Profit Before Financing & Income Tax', '', pbfit, pbfitCmp, reportingProfile.subtotalStatusLabel],
     ['Profit Before Income Tax (PBT)', '', pbt, pbtCmp, reportingProfile.subtotalStatusLabel],
     ['Income Tax Expense (Current & Deferred)', 'Note 26', taxExp, taxExpCmp, 'IAS 12 (Draft Working Paper)'],
     ['Net Profit for the Period', '', np, npCmp, 'Profit / (Loss) for Period (Unaudited)'],
-    ['Total Assets (IAS 1)', '', totAssets, totAssetsCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
-    ['Total Equity & Liabilities (IAS 1)', '', totEqLiab, totEqLiabCmp, isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode'],
+    [
+      'Total Assets (IAS 1)',
+      '',
+      totAssets,
+      totAssetsCmp,
+      isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode',
+    ],
+    [
+      'Total Equity & Liabilities (IAS 1)',
+      '',
+      totEqLiab,
+      totEqLiabCmp,
+      isDbBacked ? 'Derived from Posted Ledger (Unaudited)' : 'Template Mode',
+    ],
     [
       'Balance Sheet Equation Delta (Assets - Eq - Liab)',
       '',
@@ -1368,7 +1414,13 @@ export async function renderNineTabAuditPackFromSnapshot(
       0,
       bsDeltaPoisha === 0n ? 'BALANCED (0.00 BDT)' : `OUT OF BALANCE (${formatPoishaExact(bsDeltaPoisha)} BDT)`,
     ],
-    ['Net Cash from Operating Activities (IAS 7)', '', cfOperating, cfOperatingCmp, 'IAS 7 Direct & Indirect (Unaudited)'],
+    [
+      'Net Cash from Operating Activities (IAS 7)',
+      '',
+      cfOperating,
+      cfOperatingCmp,
+      'IAS 7 Direct & Indirect (Unaudited)',
+    ],
     ['Cash Paid for VDS & Net VAT', 'A-Challan 0311', cfVatVds, 0, 'Posted Treasury Outflows'],
     ['Cash Paid for TDS & Advance Income Tax', 'A-Challans 0101-0116', cfTdsAit, 0, 'Posted Treasury Outflows'],
     ['Closing Cash & Cash Equivalents', 'Note 11', cfCloseCash, cfCloseCashCmp, 'Posted Bank/Cash/MFS Ledger'],
@@ -1377,7 +1429,9 @@ export async function renderNineTabAuditPackFromSnapshot(
       '',
       cfReconcileDiff,
       0,
-      cfReconcileDiffPoisha === 0n ? 'EXACT MATCH (0.00 BDT)' : `VARIANCE DETECTED (${formatPoishaExact(cfReconcileDiffPoisha)} BDT)`,
+      cfReconcileDiffPoisha === 0n
+        ? 'EXACT MATCH (0.00 BDT)'
+        : `VARIANCE DETECTED (${formatPoishaExact(cfReconcileDiffPoisha)} BDT)`,
     ],
     ['SHA-256 Ledger Audit Chain Proof', 'Security', chainCheck?.checkedCount ?? 0, 0, hashProofStatus],
   ];
@@ -1468,7 +1522,14 @@ export async function renderNineTabAuditPackFromSnapshot(
       ['', 'Gross Profit', gpPoisha, gpCmpPoisha],
       ...pnlLines('operatingExpenses', -1),
     ];
-    addPlSection('1. OPERATING CATEGORY', operatingLines, 'Operating Profit or Loss (EBIT)', opPoisha, opCmpPoisha, true);
+    addPlSection(
+      '1. OPERATING CATEGORY',
+      operatingLines,
+      'Operating Profit or Loss (EBIT)',
+      opPoisha,
+      opCmpPoisha,
+      true,
+    );
     addPlSection(
       '2. INVESTING CATEGORY',
       pnlLines('investingIncome', 1),
@@ -1850,8 +1911,12 @@ export async function renderNineTabAuditPackFromSnapshot(
   const netTaxPayable = corpTax ? poishaToSpreadsheetValue(corpTax.netTaxPayablePoisha) : 0;
   const ppeCarrying = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.accountingPpeCarryingPoisha) : 0;
   const ppeTaxBase = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.taxBasePpePoisha) : 0;
-  const ppeTempDiff = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.taxableTemporaryDifferencePoisha) : 0;
-  const deferredTaxClosing = corpTax ? poishaToSpreadsheetValue(corpTax.depreciationTiming.deferredTaxLiabilityPoisha) : 0;
+  const ppeTempDiff = corpTax
+    ? poishaToSpreadsheetValue(corpTax.depreciationTiming.taxableTemporaryDifferencePoisha)
+    : 0;
+  const deferredTaxClosing = corpTax
+    ? poishaToSpreadsheetValue(corpTax.depreciationTiming.deferredTaxLiabilityPoisha)
+    : 0;
 
   const taxRows: Array<[string, string, number | string, string]> = [
     ['Accounting Profit Before Tax (PBT)', 'P&L Statement', pbt, 'Derived from P&L statement (unaudited)'],
@@ -1902,7 +1967,12 @@ export async function renderNineTabAuditPackFromSnapshot(
     ],
     ['Less: TDS Deducted by Customers at Source', 'ITA 2023 s.89-91', customerTds, 'Customer receipt & advance AIT'],
     ['Net Tax Payable / (Refund Claimable)', 'Balance Sheet', netTaxPayable, 'Applicable tax less AIT & TDS credits'],
-    ['Accounting Carrying Value of PPE', 'IAS 16', ppeCarrying, 'Dated PPE carrying value (depends on Card 09 verification)'],
+    [
+      'Accounting Carrying Value of PPE',
+      'IAS 16',
+      ppeCarrying,
+      'Dated PPE carrying value (depends on Card 09 verification)',
+    ],
     ['Tax Base of PPE', 'ITA 2023', ppeTaxBase, 'Dated PPE tax WDV (depends on Card 09 verification)'],
     ['Taxable Temporary Difference', 'IAS 12', ppeTempDiff, 'Accounting carrying value minus tax base'],
     [
@@ -2405,7 +2475,14 @@ export async function generateNineTabAuditPack(
       versionNumber: 0,
       supersedesVersionId: null,
       amendmentReason: null,
-      headJournal: { id: null, journalNumber: null, postingDate: null, hashSeq: null, entryHash: null, hashVersion: null },
+      headJournal: {
+        id: null,
+        journalNumber: null,
+        postingDate: null,
+        hashSeq: null,
+        entryHash: null,
+        hashVersion: null,
+      },
       pnl: null,
       bs: null,
       cf: null,
@@ -2426,7 +2503,9 @@ export async function generateNineTabAuditPack(
     return { buffer, artifactSha256, snapshotSha256, snapshot, tb: null, bs: null };
   }
 
-  const collectFromClient = async (client: Queryable): Promise<{
+  const collectFromClient = async (
+    client: Queryable,
+  ): Promise<{
     snapshot: AuditPackSnapshot;
     payrollDetailRows?: AuditPackPayrollDetailRow[];
     tb: TrialBalanceReportDto;
@@ -2620,7 +2699,12 @@ export async function generateNineTabAuditPack(
     const tdsAccountIdSet = new Set<string>();
     const vdsAccountIdSet = new Set<string>();
     for (const acc of controlAccRes.rows) {
-      if (acc.id === tdsMappedId || acc.control_subledger === 'TDS_PAYABLE' || acc.code === '2140' || acc.code === '2141') {
+      if (
+        acc.id === tdsMappedId ||
+        acc.control_subledger === 'TDS_PAYABLE' ||
+        acc.code === '2140' ||
+        acc.code === '2141'
+      ) {
         tdsAccountIdSet.add(acc.id);
       }
       if (acc.id === vdsMappedId || acc.control_subledger === 'VDS_PAYABLE' || acc.code === '2130') {

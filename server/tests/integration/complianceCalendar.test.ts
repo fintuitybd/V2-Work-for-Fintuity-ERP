@@ -520,11 +520,17 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
 
     it('isolates July 100,000 and August 200,000 poisha monthly liabilities at API and CSV export, freezes filed July, and nets period-attributed challan deposits (FIN-04)', async () => {
       const suffix = randomUUID().slice(0, 8);
-      const finCompanyRes = await authed(app, ownerCookies, 'POST', `/api/v1/organisations/${organisationId}/companies`, {
-        legalName: `FIN04 Scope Ltd ${suffix}`,
-        tradeName: `FIN04 ${suffix}`,
-        ...COMPANY_PROFILE,
-      });
+      const finCompanyRes = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/organisations/${organisationId}/companies`,
+        {
+          legalName: `FIN04 Scope Ltd ${suffix}`,
+          tradeName: `FIN04 ${suffix}`,
+          ...COMPANY_PROFILE,
+        },
+      );
       expect(finCompanyRes.statusCode, finCompanyRes.body).toBe(201);
       const finCoId = finCompanyRes.json().company.id as string;
 
@@ -556,7 +562,11 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       });
       expect(genRes.statusCode, genRes.body).toBe(201);
 
-      const postJournal = async (date: string, narration: string, lines: Array<{ accountId: string; debit: string; credit: string }>) => {
+      const postJournal = async (
+        date: string,
+        narration: string,
+        lines: Array<{ accountId: string; debit: string; credit: string }>,
+      ) => {
         const createRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${finCoId}/journals`, {
           date,
           narration,
@@ -783,10 +793,18 @@ describe('Bangladesh Statutory Compliance Calendar Engine (Phase 17)', () => {
       );
       expect(afterRes.statusCode, afterRes.body).toBe(200);
       const afterEvents = afterRes.json().events as typeof events;
-      const julyTdsAfter = afterEvents.find((e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-08-15')!;
-      const augTdsAfter = afterEvents.find((e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-09-15')!;
-      const julyVdsAfter = afterEvents.find((e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-08-15')!;
-      const augVdsAfter = afterEvents.find((e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-09-15')!;
+      const julyTdsAfter = afterEvents.find(
+        (e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-08-15',
+      )!;
+      const augTdsAfter = afterEvents.find(
+        (e) => e.category === 'TDS_MONTHLY' && e.statutoryDeadline === '2026-09-15',
+      )!;
+      const julyVdsAfter = afterEvents.find(
+        (e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-08-15',
+      )!;
+      const augVdsAfter = afterEvents.find(
+        (e) => e.category === 'VDS_DEPOSIT' && e.statutoryDeadline === '2026-09-15',
+      )!;
 
       expect(julyTdsAfter.estimatedLiabilityPoisha).toBe('100000');
       expect(julyTdsAfter.liabilityWindow?.frozenAtFiling).toBe(true);

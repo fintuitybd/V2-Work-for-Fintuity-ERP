@@ -1316,7 +1316,12 @@ export async function getWithholdingRegisterReport(
       challanId = row.as_of_challan_id;
       challanNumber = row.as_of_challan_number;
       depositDate = formatDatabaseDate(row.as_of_deposit_date);
-    } else if (row.status === 'DEPOSITED' && row.challan_id && row.deposit_date && formatDatabaseDate(row.deposit_date) <= to) {
+    } else if (
+      row.status === 'DEPOSITED' &&
+      row.challan_id &&
+      row.deposit_date &&
+      formatDatabaseDate(row.deposit_date) <= to
+    ) {
       asOfStatus = 'DEPOSITED';
       challanId = row.challan_id;
       challanNumber = row.challan_number;
@@ -1581,7 +1586,13 @@ export async function getArAgeingReport(
   input: ReportScopeInput & { partyId?: string; asOf?: string },
 ): Promise<AgeingReportDto> {
   const resolved = await resolveAsOfScope(database, companyId, input);
-  const ageing = await getArAgeing(database, companyId, resolved.asOf!, input.partyId, branchScopeTarget(resolved.scope));
+  const ageing = await getArAgeing(
+    database,
+    companyId,
+    resolved.asOf!,
+    input.partyId,
+    branchScopeTarget(resolved.scope),
+  );
   const check = checkDto({
     key: 'AR_CONTROL_PROOF',
     labelEn: 'Receivables subledger agrees to the control account',
@@ -1612,7 +1623,13 @@ export async function getApAgeingReport(
   input: ReportScopeInput & { partyId?: string; asOf?: string },
 ): Promise<AgeingReportDto> {
   const resolved = await resolveAsOfScope(database, companyId, input);
-  const ageing = await getApAgeing(database, companyId, resolved.asOf!, input.partyId, branchScopeTarget(resolved.scope));
+  const ageing = await getApAgeing(
+    database,
+    companyId,
+    resolved.asOf!,
+    input.partyId,
+    branchScopeTarget(resolved.scope),
+  );
   const check = checkDto({
     key: 'AP_CONTROL_PROOF',
     labelEn: 'Payables subledger agrees to the control account',
