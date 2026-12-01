@@ -1,32 +1,33 @@
-# Fintuity Accounting Suite — Bangladeshi Accounting and Business ERP
+# Fintuity ERP — World-Stage Cloud Financial & Operational ERP
 
-Fintuity Accounting Suite is a React/TypeScript accounting, VAT, treasury and business-management ERP for Bangladesh. It contains a substantial accounting domain (double-entry journals, audit chain, VAT/VDS/TDS rules, financial statements, imports and audit packs) and a Fastify/PostgreSQL backend with real authentication, server-side sessions, organisation/company membership, invitations, server-enforced permissions, Phase 4 company onboarding, the Phase 5 server-authoritative ledger, Phase 6 inventory, Phase 7 sales/receivables, Phase 8 purchases/payables, Phase 9 treasury/withholding certificates, Phase 10 banking/MFS reconciliation, Phase 11 management reports, draft VAT registers and financial statements, and Phase 12 controlled close, approvals, suspense resolution and an append-only audit log. It is **not yet a production accounting system**: payroll, statutory filing, production email and the remaining compliance decisions are still outstanding.
+Fintuity ERP is a TypeScript/React 18 + Fastify 5 + PostgreSQL 16/17 cloud ERP engineered around an immutable, hash-chained integer minor-unit double-entry general ledger.
 
-> **Data warning - do not enter real financial or personal data.** In server-backed mode the shell exposes company setup, the general ledger, master data/inventory, sales/receivables, purchases/payables, treasury/withholding certificates, banking/reconciliation, management reports, controlled close and the audit log. Payroll and the remaining statutory workspaces are still demo-only and are visibly labelled. The explicit demo mode (`VITE_DEMO_MODE=true`) loads synthetic browser data only; it never shares the real identity service or real books. Clearing browser data destroys demo data, not server books. No screen in this repository is certified for real financial records or statutory filing.
+The current repository (`36` SQL migrations, `93+` PostgreSQL tables) ships a real server-backed V2 accounting baseline covering authentication & sessions, organisation/company multi-tenancy, company setup, general ledger & fixed assets, master data & multi-warehouse inventory (including Mushak 4.3 manufacturing batches), sales/receivables, purchases/payables (PO, GRN, 3-way matching, Import BOE), treasury & withholding certificates, banking/MFS reconciliation, PDC cheques & petty cash, Bangladesh Labour Act payroll, IFRS 18 financial statements, period close maker-checker, compliance calendar, and append-only audit logging.
 
-## Purpose
+> **Release Status (`NO-GO / HOLD` for live books):** Do not enter real financial or personal production data yet. The repository is actively executing the **World-Stage ERP Transformation Plan** (starting with Phase 00 security/privacy/CI stabilization, PostgreSQL RLS, and the complete **Fintuity Precision OS V3** frontend redesign). Isolated demo mode (`VITE_DEMO_MODE=true`) uses synthetic data only and is scheduled for retirement in Phase 03C in favor of a server-backed sandbox tenant.
 
-This repository is the working codebase for the productionisation programme described in:
+## Authoritative Architecture & Execution Docs
 
-- [`implementation_plan.md`](implementation_plan.md)
-- [`FINTUITY_ULTIMATE_HYPER_REVIEW.md`](FINTUITY_ULTIMATE_HYPER_REVIEW.md)
-- [`DESIGN.md`](DESIGN.md)
-- [`PRODUCT.md`](PRODUCT.md)
+- **World-Stage Master Roadmap:** [`docs/superpowers/plans/2026-12-02-world-stage-erp/00_MASTER_ROADMAP.md`](docs/superpowers/plans/2026-12-02-world-stage-erp/00_MASTER_ROADMAP.md)
+- **Live Session Checkpoint Ledger:** [`docs/superpowers/plans/2026-12-02-world-stage-erp/EXECUTION_STATE.md`](docs/superpowers/plans/2026-12-02-world-stage-erp/EXECUTION_STATE.md)
+- **Phase-by-Phase Resumable Prompts (`Phase 00` – `Phase 08`):** [`docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/`](docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/)
+- **Executive Index:** [`implementation_plan.md`](implementation_plan.md)
+- **Design System (V3 Redesign):** [`DESIGN.md`](DESIGN.md)
+- **Product Truth & Rules:** [`PRODUCT.md`](PRODUCT.md)
+- **Agent Directives & Workspace Skills:** [`GEMINI.md`](GEMINI.md) · [`.agents/skills/`](.agents/skills/)
+- **One-Call Session Boot:** `npm run preflight` (`scripts/session-preflight.mjs`)
 
 ## Stack
 
-| Layer                     | Technology                                                                                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| UI                        | React 18, TypeScript 5, Vite 5, Tailwind CSS 3                                                               |
-| Domain                    | Pure TypeScript modules under `src/core` (bigint poisha, ledger, tax engine, IFRS statements, import/export) |
-| Demo persistence          | Browser `localStorage` + IndexedDB snapshot, isolated behind `VITE_DEMO_MODE`                                |
-| API                       | Node.js 22.18+, Fastify 5, Zod 4, Pino 10 (`server/`)                                                        |
-| Database                  | PostgreSQL 16, `pg` pool, Drizzle ORM schema bindings, versioned SQL migrations                              |
-| Identity                  | Argon2id, server-side sessions, HTTP-only cookies, CSRF, invitations and hashed one-time tokens              |
-| Spreadsheet import/export | SheetJS (`xlsx`)                                                                                             |
-| Unit tests                | Vitest 3 (frontend domain and server)                                                                        |
-| Lint / format             | ESLint 10 + typescript-eslint 8, Prettier 3                                                                  |
-| CI                        | GitHub Actions (`.github/workflows/ci.yml`)                                                                  |
+| Layer                     | Technology                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| UI                        | React 18, TypeScript 5, Vite 5, Tailwind CSS 3 (upgrading to TanStack Query v5 + Precision OS V3 in Phase 02)   |
+| API                       | Node.js 22.18+, Fastify 5, Zod 4, Pino 10 (`server/`)                                                           |
+| Database                  | PostgreSQL 16/17, `pg` pool, Drizzle ORM schema bindings, 36 versioned SQL migrations (`FORCE RLS` in Phase 01) |
+| Identity                  | Argon2id, server-side sessions, HTTP-only cookies, CSRF, invitations (MFA/Passkeys/SSO in Phase 04)             |
+| Spreadsheet import/export | ExcelJS (`server/`) & SheetJS (`src/`)                                                                          |
+| Testing & Quality         | Vitest 3 (app & server unit/integration), ESLint 10, Prettier 3, Impeccable UI detector                         |
+| CI                        | GitHub Actions (`.github/workflows/ci.yml`)                                                                     |
 
 ## Prerequisites
 

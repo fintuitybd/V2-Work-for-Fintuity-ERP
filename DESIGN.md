@@ -1,68 +1,101 @@
 # Fintuity ERP — Design System (`DESIGN.md`)
 
-**System Name**: **Quiet Ledger — 6.1 Terra Edition**  
-**Canonical Tokens & CSS**: [src/index.css](src/index.css) · [tailwind.config.js](tailwind.config.js)
+**System Name:** **Fintuity Precision OS — V3 (Operate-Mode Redesign)**  
+**Canonical Tokens & CSS (Target Phase 02):** [src/index.css](src/index.css) · [tailwind.config.js](tailwind.config.js)  
+**Companion Skill:** [.agents/skills/erp-workstation-ux/SKILL.md](.agents/skills/erp-workstation-ux/SKILL.md)
 
 ---
 
-## 1. Visual Philosophy & Aesthetic Direction
+## 1. Visual World & Redesign Mandate
 
-- **Precision Meets Warm-Sage Architectural Craft**: Quiet Ledger (6.1 Terra) pairs calm editorial restraint — generous breathing room, hairline structural grids, crisp `>= 12px` typography, and tabular lining figures — with tactile depth: warm-sage ambient radial lighting, multi-layered ocean shadows (`--ql-shadow-card`, `--ql-shadow-card-hover`), frosted translucent top chrome (`backdrop-blur-md`), and fluid transitions (`cubic-bezier(0.16, 1, 0.3, 1)`).
-- **Signature Ocean Chrome vs. Warm-Sage Canvas**:
-  - Persistent navigation (`AppSidebar` with `.ql-terra-sidebar-texture`), `/login` showcase (`.ql-auth-panel`), and flagship treasury hero cards (`.ql-terra-cash-panel`) use **Deep Ocean Navy (`#071F36` – `#0A2B54`)** paired with **Bengal Teal (`#0A8172` / `#0FAE9A` / `#26CFB9`)** to anchor authority and hierarchy.
-  - Analytical and transactional surfaces rest on **Warm Sage Paper (`#F3F6F3`)** and **Crisp White Surfaces (`#FFFFFF`)** with **Deep Slate-Teal Ink (`#142E3A`)** and **Warm Sand (`#F2EEE3`)** highlights in Light mode, or calibrated **Deep Ocean Slate (`#07121C` / `#0B1A27`)** in Dark mode.
-- **Zero Console / Terminal Aesthetic**: No typewriter, courier, or coding monospace fonts appear anywhere in the user interface — neither on amounts, dates, voucher numbers, keyboard shortcuts, nor audit IDs. All numeric cells and badges use `.ql-num` / `.ql-money` with `tabular-nums lining-nums`.
+**Fintuity Precision OS (V3)** is a complete ground-up replacement of the previous _Quiet Ledger — 6.1 Terra Edition_ interface. Built for high-velocity accounting, treasury, and operations teams, it follows pure **Operate-mode** discipline inspired by Linear, Ramp, Stripe Dashboard, and Mercury: **the tool disappears into the financial task.**
 
----
+> [!IMPORTANT]
+> **Retired Look (Explicit Anti-Reference — Do Not Preserve or Polish):**
+> The previous _Quiet Ledger 6.1 Terra_ aesthetic is permanently retired: heavy dark-navy grid-textured sidebars (`#071F36` / `.ql-terra-sidebar-texture`), greenish-sage paper (`#F3F6F3`), Georgia italic editorial headings (`.ql-terra-serif`), rotated teal diamond ornaments (`.ql-terra-diamond`), oversized dark ocean cash hero panels (`.ql-terra-cash-panel`), marketing greetings (`"Good morning..."`), 16 flat sidebar links, `?tab=` query-param routing, and 2,000+ line scrolling god-pages. Never split the difference into incremental polish on the discarded look.
 
-## 2. Color Tokens (WCAG 2.2 AA Enforced)
+### Core Visual Principles
 
-| Token                                | Light Mode RGB / Hex                            | Dark Mode RGB / Hex                | Role                                                           |
-| ------------------------------------ | ----------------------------------------------- | ---------------------------------- | -------------------------------------------------------------- |
-| `--ql-paper`                         | `243 246 243` (`#F3F6F3`)                       | `7 18 28` (`#07121C`)              | Warm-sage architectural canvas                                 |
-| `--ql-surface`                       | `255 255 255` (`#FFFFFF`)                       | `11 26 39` (`#0B1A27`)             | Primary card & dialog surface                                  |
-| `--ql-surface-muted`                 | `246 249 246` (`#F6F9F6`)                       | `16 36 52` (`#102434`)             | Inset wells, table headers, secondary chips                    |
-| `--ql-border` / `--ql-border-strong` | `226 233 229` (`#E2E9E5`) / `#BDCBC4`           | `33 59 74` (`#213B4A`) / `#4A6E80` | Crisp hairlines & structural grid borders                      |
-| `--ql-brand`                         | `10 43 84` (`#0A2B54`)                          | `64 224 208` (`#40E0D0`)           | Primary actions, brand identity, sidebar base (`#071F36`)      |
-| `--ql-accent`                        | `10 129 114` (`#0A8172`)                        | `60 221 197` (`#3CDDC5`)           | Live ledger dots, active focus, geometric diamond (`#0FAE9A`)  |
-| `--ql-ink`                           | `20 46 58` (`#142E3A`)                          | `234 245 245` (`#EAF5F5`)          | High-contrast slate-teal body & numerical figures              |
-| `--ql-ink-muted` / `-subtle`         | `#55696C` (`>= 5.5:1`) / `#5F7275` (`>= 4.8:1`) | `#AFC7CB` / `#8EABB1`              | Supporting descriptions & metadata (`>= 4.8:1` contrast)       |
-| `--ql-sand` / `--ql-sand-ink`        | `242 238 227` (`#F2EEE3`) / `#746342`           | `44 39 28` (`#2C271C`) / `#EBDAB3` | Warm sand archival badges & KPI icon accents (`ql.sand`)       |
-| `--ql-success`                       | `10 129 114` (`#0A8172`)                        | `110 231 183` (`#6EE7B7`)          | Balanced `Dr = Cr`, cleared filings, settled invoices          |
-| `--ql-warning`                       | `169 109 22` (`#A96D16`)                        | `251 191 36` (`#FBBF24`)           | Approaching VAT/TDS deadlines, unposted drafts                 |
-| `--ql-danger`                        | `176 69 58` (`#B0453A`)                         | `253 164 175` (`#FDA4AF`)          | Terracotta rose overdue statutory alerts & unbalanced journals |
-
-**High Contrast Mode (`.hc`)**: Forces pure `#000000` / `#FFFFFF` ink & canvas, `1.5px`–`2px` solid borders, solid panel overrides on `.ql-terra-cash-panel` / `.ql-auth-panel` / `.ql-terra-sidebar-texture`, and removes translucent blurs (`[.hc_&]:backdrop-blur-none`). Always use `[.hc_&]:` (never an invalid `hc:` Tailwind prefix).
+1. **Architectural Neutrality Over Decoration:** Crisp white `#FFFFFF` primary work surfaces paired with a calm cool-alabaster `#F7F8FA` navigation rail and `#F9FAFB` inset headers/toolbars. `1px` `#E5E7EB` hairlines define structure cleanly without heavy drop shadows or colored card chrome.
+2. **Color Has Only Two Jobs:** (a) the primary action/focus target, and (b) unambiguous financial status (Posted/Paid, Pending Approval, Overdue/Unbalanced, Draft). Everything else stays neutral.
+3. **Dense, Scannable Workstation Rhythm:** Fixed, compact `rem` type scale (`12px`–`20px`) with zero oversized marketing heroes so accountants see 15–25 transaction rows above the fold at `1440×900`.
+4. **Speed-First Ergonomics:** Every core flow supports keyboard navigation (`⌘K` universal search/actions, `Tab`/`Enter` grid coding, `Esc` drawer dismissal), slide-over drawers before modals, and instant TanStack Query cached transitions.
 
 ---
 
-## 3. Typography, Bangla Safety & Numeric Discipline
+## 2. Color Tokens (WCAG 2.2 AA Enforced Across Light, Dark & `.hc`)
 
-- **Primary Sans Stack**: `'Plus Jakarta Sans Variable'`, `'Plus Jakarta Sans'`, `'Manrope Variable'`, `'Manrope'`, `'Hind Siliguri'`, `'Noto Sans Bengali'`, `system-ui`, `sans-serif`.
-- **Zero Monospace Rule**: Both `font-mono` / `ql-mono` in Tailwind and `code, kbd, samp` in `src/index.css` map directly to the primary Plus Jakarta Sans / Manrope stack with `'tnum' 1, 'lnum' 1` enabled. Components should prefer `.ql-num` / `.ql-money` rather than `font-mono`.
-- **Bangla (`bn-BD`) Script Safety**: Uses self-hosted `Noto Sans Bengali` & `Hind Siliguri` with generous leading (`1.75` body, `1.45` headings). Under `html[lang='bn-BD']`, `.italic` resets to `font-style: normal`, `.uppercase` resets `letter-spacing: 0`, `.ql-terra-eyebrow` clears `text-transform` & `letter-spacing`, and `.ql-terra-serif` / `.ql-terra-count` use upright `Hind Siliguri` (`font-weight: 600`) instead of `Georgia` italic. Avoid raw `uppercase tracking-*` on dynamic Bangla text.
-- **Tabular Financial Figures**: `.ql-money`, `.ql-num`, `time`, `[data-money]` enforce `font-variant-numeric: tabular-nums lining-nums` so BDT columns (`৳ 1,24,500.00`) align vertically without monospace styling.
-- **Minimum Type Floor**: All UI body, badge, table header, kbd, and metadata copy must remain `>= 12px`.
+During Phase 02, CSS variables in [src/index.css](src/index.css) remap cleanly to these values (preserving token variable continuity without breaking untouched routes mid-migration, while keeping `0` legacy `lv-*` or `LedgerVault` occurrences per [tests/design-system-purity.test.ts](tests/design-system-purity.test.ts)):
 
----
-
-## 4. Materiality, Terra Primitives & Motion
-
-- **Radii**: Controls `8px` (`--ql-radius-control`), Cards `14px` (`--ql-radius-card`, `rounded-ql`), Modals `16px` (`--ql-radius-modal`, `rounded-ql-modal`), Pills `9999px`.
-- **Shadows & Badges**: Calm architectural elevation (`--ql-shadow-card`, `--ql-shadow-card-hover`, `--ql-shadow-popover`, `--ql-shadow-brand`) plus `.ql-badge-accent` (`bg-ql-accent-soft text-ql-accent`) alongside `.ql-badge-{neutral,brand,success,warning,danger,info}`.
-- **6.1 Terra Architectural Primitives (`src/index.css`)**:
-  - `.ql-terra-diamond` & `.ql-terra-eyebrow`: `6px` rotated 45° `#0FAE9A` diamond paired with `12px` bold tracked section eyebrows (`.ql-terra-eyebrow` clears uppercase/tracking under `bn-BD`).
-  - `.ql-terra-serif` & `.ql-terra-count`: `Georgia` editorial italic phrase accent and `30px` priority numeral (switching cleanly to upright `Hind Siliguri` in `bn-BD`).
-  - `.ql-terra-cash-panel`: Deep ocean hero panel (`linear-gradient(118deg, #09283f 0%, #0b3048 68%, #0d3a4b 100%)`) with crisp white typography and `.hc` solid surface fallback.
-  - `.ql-terra-sidebar-texture`: Deep `#071F36` navigation rail with subtle 24px top grid fade (`#000000` solid fallback in `.hc`).
-  - `.ql-terra-stat-grid`, `.ql-terra-divider`, `.ql-terra-live-dot`: Divided hairline KPI strip, `1px` vertical separator, and `6px` teal status dot.
-  - `.ql-apple-card`, `.ql-brand-gradient`, `.ql-auth-panel`: Interactive cards (`14px` radius), `#071F36 -> #0A2B54 -> #0A8172` gradient, and `.ql-auth-panel` architectural showcase.
-  - **Frosted Glass Chrome**: Sticky `AppTopBar` uses `bg-ql-paper/90 dark:bg-ql-surface/85 backdrop-blur-md` (`backdrop-blur-none` in `.hc`).
-- **Fluid Motion**: Standard ease `cubic-bezier(0.16, 1, 0.3, 1)` (`--ql-motion-fast: 140ms`, `--ql-motion-base: 220ms`), `.ql-fluid-enter` (`280ms`), honoring `@media (prefers-reduced-motion: reduce)` and `[data-motion='OFF']`.
+| Semantic Role                         | Token                    | Light Mode (Default)                | Obsidian Dark (`.dark`)               | High Contrast (`.hc`)     |
+| :------------------------------------ | :----------------------- | :---------------------------------- | :------------------------------------ | :------------------------ |
+| **App Canvas / Rail**                 | `--ql-paper`             | `247 248 250` (`#F7F8FA`)           | `11 13 17` (`#0B0D11`)                | `255 255 255` (`#FFFFFF`) |
+| **Primary Work Surface**              | `--ql-surface`           | `255 255 255` (`#FFFFFF`)           | `21 25 34` (`#151922`)                | `255 255 255` (`#FFFFFF`) |
+| **Inset / Table Header / Toolbar**    | `--ql-surface-muted`     | `249 250 251` (`#F9FAFB`)           | `17 20 27` (`#11141B`)                | `242 242 242` (`#F2F2F2`) |
+| **Structural Hairline**               | `--ql-border`            | `229 231 235` (`#E5E7EB`)           | `35 41 54` (`#232936`)                | `0 0 0` (`#000000`)       |
+| **Strong Input / Hover Border**       | `--ql-border-strong`     | `209 213 219` (`#D1D5DB`)           | `55 65 81` (`#374151`)                | `0 0 0` (`#000000`)       |
+| **Primary Ink**                       | `--ql-ink`               | `17 24 39` (`#111827`)              | `243 244 246` (`#F3F4F6`)             | `0 0 0` (`#000000`)       |
+| **Secondary Ink**                     | `--ql-ink-muted`         | `75 85 99` (`#4B5563`)              | `156 163 175` (`#9CA3AF`)             | `18 18 18` (`#121212`)    |
+| **Subtle Metadata Ink**               | `--ql-ink-subtle`        | `107 114 128` (`#6B7280`)           | `124 134 150` (`#7C8696`)             | `32 32 32` (`#202020`)    |
+| **Primary Action Button**             | `--ql-brand` / `-hover`  | `15 23 42` (`#0F172A`) / `#1E293B`  | `243 244 246` (`#F3F4F6`) / `#FFFFFF` | `0 0 0` (`#000000`)       |
+| **Active Focus & Selection**          | `--ql-accent` / `-soft`  | `37 99 235` (`#2563EB`) / `#EFF6FF` | `96 165 250` (`#60A5FA`) / `#172554`  | `0 64 180` (`#0040B4`)    |
+| **Success (Posted / Paid / `Dr=Cr`)** | `--ql-success` / `-soft` | `5 150 105` (`#059669`) / `#ECFDF5` | `52 211 153` (`#34D399`) / `#064E3B`  | `0 96 48` (`#006030`)     |
+| **Warning (Pending / Due Soon)**      | `--ql-warning` / `-soft` | `180 83 9` (`#B45309`) / `#FFFBEB`  | `251 191 36` (`#FBBF24`) / `#451A03`  | `128 48 0` (`#803000`)    |
+| **Danger (Overdue / Error)**          | `--ql-danger` / `-soft`  | `220 38 38` (`#DC2626`) / `#FEF2F2` | `248 113 113` (`#F87171`) / `#450A0A` | `153 0 18` (`#990012`)    |
 
 ---
 
-## 5. Sidebar & Elevation Anti-Slop Rules
+## 3. Typography, Numerals & Global Script Safety
 
-- **Quiet Dark Sidebar Active State**: The persistent workspace rail (`#071F36` via `.ql-terra-sidebar-texture`) must NEVER render solid neon turquoise active pills (`bg-[#00B9A8]`) with black text, glowing box-shadows, decorative `[BD]` green jurisdiction pills, pulsing dots, or heavy blue borders. Active links use `border-white/[0.08] bg-white/[0.09]` with a `3px` `#26CFB9` left rail; section dividers use `border-white/[0.08]`.
-- **Clean Elevation Without Chrome Decoration**: Cards use `rounded-ql` (`14px`) with `--ql-shadow-card` / `--ql-shadow-card-hover`, never colored cyan hover drop-shadows, stacked rainbow top bars across white cards, or console/monospace typography.
+- **Single Workhorse Sans Stack:** `'Inter Variable'`, `'Plus Jakarta Sans Variable'`, `'Hind Siliguri'`, `'Noto Sans Bengali'`, `'IBM Plex Sans Arabic'`, `system-ui`, `sans-serif`. Self-hosted fonts only; zero external CDN requests.
+- **Fixed Compact Scale (No Fluid `clamp()` Display Headers in Operate UI):**
+  - `12px` (`0.75rem`, `leading-4`): Table column headers, status pills, keyboard hints, metadata — **hard minimum floor**.
+  - `13px` (`0.8125rem`, `leading-5`): Dense `DataGrid` rows, filter controls, sidebar nav labels.
+  - `14px` (`0.875rem`, `leading-5`): Form inputs, buttons, drawer body copy.
+  - `16px` (`1rem`, `leading-6`, `font-semibold`): Section & card headers.
+  - `20px` (`1.25rem`, `leading-7`, `font-semibold`, `tracking-[-0.015em]`): Page title.
+- **Zero Monospace Rule:** Never load or render `JetBrains Mono`, `Courier`, or coding fonts. Apply `.ql-num` / `.ql-money` (`font-variant-numeric: tabular-nums lining-nums`) to all amounts, currencies, codes, dates, and invoice numbers.
+- **Multilingual, Bangla (`bn-BD`) & RTL (`ar-*`) Safety:**
+  - Under `html[lang='bn-BD']`: enforce `line-height: 1.75` on body copy, strip italic and `letter-spacing` on headings/badges.
+  - Use Tailwind CSS logical properties (`ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `text-start`, `text-end`) across all redesigned components so Phase 06 RTL (`dir="rtl"` for Arabic GCC markets) works without rewriting layouts.
+
+---
+
+## 4. Shell Geometry & 6-Hub Information Architecture
+
+Replace the 16-item flat sidebar and heavy top bars with a crisp, predictable desktop workstation frame:
+
+```text
++------------------+---------------------------------------------------------------+
+| [F] Entity v     | Breadcrumb      [ ⌘K Search records & actions... ] [+ New] [U] | 48px Sticky TopBar
++------------------+---------------------------------------------------------------+
+| Command Center   |  KPI Strip (4 server-aggregated metrics, zero client .reduce) |
+| Sales            |---------------------------------------------------------------|
+| Purchases        |  Main Work Surface (Virtualized DataGrid | Split PDF+OCR |    |
+| Banking          |  Action Inbox | Keyboard Journal Grid)                        |
+| Accounting       |                                                               |
+| People & Reports |  + Slide-Over Detail / Receipt / Drill-Down Drawer (480–640px)|
+| ---------------- |                                                               |
+| Settings         |                                                               |
++------------------+---------------------------------------------------------------+
+ 232px / 60px Rail
+```
+
+| Hub Route                            | Nested Sub-Routes (No `?tab=` Soup)                                                      | Purpose                                                                                                           |
+| :----------------------------------- | :--------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| **Command Center** (`/app`)          | `/app`                                                                                   | 4 live SQL KPIs + Actionable Approval/Exception Inbox + Quick Actions + Close Progress Meter.                     |
+| **Sales** (`/app/sales/*`)           | `/invoices`, `/orders`, `/quotes`, `/receipts`, `/customers`, `/ageing`                  | Full O2C grid, status tabs, bulk actions, slide-over payment drawer, distraction-free invoice editor.             |
+| **Purchases** (`/app/purchases/*`)   | `/inbox`, `/bills`, `/orders`, `/grn`, `/payments`, `/vendors`, `/approvals`             | Split-screen PDF/OCR bill inbox, 3-way match badges, approval queue, payment runs.                                |
+| **Banking** (`/app/banking/*`)       | `/accounts`, `/reconcile`, `/transfers`, `/cheques`, `/petty-cash`, `/forecast`          | 1-key (`Enter`/`C`/`T`) bank reconciliation queue, MFS/OpenBanking feeds, cash forecast.                          |
+| **Accounting** (`/app/accounting/*`) | `/journals`, `/coa`, `/trial-balance`, `/fixed-assets`, `/inventory`, `/close`, `/audit` | Keyboard spreadsheet journal grid, inventory/WMS, fixed assets & leases, close checklist, audit log.              |
+| **People & Reports**                 | `/app/payroll/*`, `/app/reports/*`, `/app/practice/*`                                    | Payroll runs/ESS, Statement Studio (P&L, BS, Cash Flow, Tax) with instant GL drill-down drawer, Practice Cockpit. |
+| **Settings** (`/app/settings/*`)     | `/company`, `/tax`, `/team`, `/security`, `/integrations`, `/account`                    | Company profile, localization packs, RBAC/SSO/MFA, API keys/webhooks, personal preferences.                       |
+
+---
+
+## 5. Component & Reliability Standards
+
+- **Radii & Elevation:** Controls `6px` (`--ql-radius-control`), Panels/Cards `10px` (`--ql-radius-card`), Drawers/Modals `12px` (`--ql-radius-modal`). Flat `1px` border hierarchy on resting surfaces; crisp subtle shadow exclusively on floating popovers, command palette, and drawers.
+- **Mandatory Interactive States:** Every control implements `default`, `hover`, `active`, `focus-visible` (`2px` `--ql-accent` ring), `disabled`, `loading` (layout-matched skeletons, never blank centered spinners), `empty` (teaches the next action), and `error` (explicit alert banner with `Retry`, never silent `0.00`).
+- **Motion:** `150ms` hover/focus, `200ms` drawer/popover transitions (`cubic-bezier(0.16, 1, 0.3, 1)`). Respect `prefers-reduced-motion: reduce`. Zero page-load choreography animations.
+- **Overlays:** Use Radix/portal-based popovers and `<dialog>` / `SlideOverDrawer` so dropdowns never clip inside scrollable tables.
