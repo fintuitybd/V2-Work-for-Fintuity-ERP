@@ -231,20 +231,18 @@ export const authApi = {
     companyId: string,
     input: { roleOverride?: ServerRole | null } = {},
   ) =>
-    apiRequest<{ companyId: string; roleOverride: ServerRole | null; effectiveRole: ServerRole; status: string }>(
-      `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,
-      { method: 'PUT', body: input },
-    ),
+    apiRequest<{
+      grant: { companyId: string; roleOverride: ServerRole | null; effectiveRole: ServerRole; status: string };
+    }>(`/organisations/${organisationId}/members/${userId}/companies/${companyId}`, { method: 'PUT', body: input }),
   updateCompanyAccess: (
     organisationId: string,
     userId: string,
     companyId: string,
     input: { roleOverride?: ServerRole | null },
   ) =>
-    apiRequest<{ companyId: string; roleOverride: ServerRole | null; effectiveRole: ServerRole; status: string }>(
-      `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,
-      { method: 'PATCH', body: input },
-    ),
+    apiRequest<{
+      grant: { companyId: string; roleOverride: ServerRole | null; effectiveRole: ServerRole; status: string };
+    }>(`/organisations/${organisationId}/members/${userId}/companies/${companyId}`, { method: 'PATCH', body: input }),
   revokeCompanyAccess: (organisationId: string, userId: string, companyId: string) =>
     apiRequest<{ revoked: true; companyId: string; remainingActiveGrants: number; sessionsRevoked: number }>(
       `/organisations/${organisationId}/members/${userId}/companies/${companyId}`,

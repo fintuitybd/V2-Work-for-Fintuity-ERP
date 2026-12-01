@@ -1001,5 +1001,39 @@ describe.skipIf(!databaseAvailable)('Phase 12 close, approvals, controls and aud
     const febApprove = await decideCloseRun(fixture, unprovedClose.json().closeRun.id, 'APPROVE');
     expect(febApprove.statusCode, febApprove.body).toBe(200);
     expect(febApprove.json().closeRun.periodStatus).toBe('LOCKED');
+
+    // Card 15: verify close pack CSV records client legal name, close run ID, reviewer identity, period, and snapshot hash,
+    // and rejects cross-company close pack export.
+    const packCsvRes = await authed(
+      app,
+      fixture.controllerCookies,
+      'GET',
+      `/api/v1/companies/${fixture.companyId}/close-runs/${unprovedClose.json().closeRun.id}/pack.csv`,
+    );
+    expect(packCsvRes.statusCode, packCsvRes.body).toBe(200);
+    expect(packCsvRes.body).toContain('Company legal name');
+    expect(packCsvRes.body).toContain('Close run ID');
+    expect(packCsvRes.body).toContain(unprovedClose.json().closeRun.id);
+    expect(packCsvRes.body).toContain(febPeriod.code);
+    expect(packCsvRes.body).toContain(febApprove.json().closeRun.decidedBy);
+    expect(packCsvRes.body).toContain(febApprove.json().closeRun.snapshotHash);
+
+    const siblingCoRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/organisations/${fixture.organisationId}/companies`,
+      { legalName: `Sibling Close Co ${unique('sib')}`, ...COMPANY_PROFILE },
+    );
+    expect(siblingCoRes.statusCode, siblingCoRes.body).toBe(201);
+    const siblingCompanyId = siblingCoRes.json().company.id as string;
+
+    const crossCompanyPack = await authed(
+      app,
+      fixture.ownerCookies,
+      'GET',
+      `/api/v1/companies/${siblingCompanyId}/close-runs/${unprovedClose.json().closeRun.id}/pack.csv`,
+    );
+    expect(crossCompanyPack.statusCode).toBe(404);
   });
 });

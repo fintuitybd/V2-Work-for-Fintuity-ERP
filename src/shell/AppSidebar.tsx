@@ -63,6 +63,7 @@ export interface AppSidebarProps {
   onClose: () => void;
   onToggleRail: () => void;
   onOpenPalette: () => void;
+  onCompanySwitched?: () => void;
   menuTriggerRef?: RefObject<HTMLButtonElement>;
 }
 
@@ -89,6 +90,7 @@ export function AppSidebar({
   onClose,
   onToggleRail,
   onOpenPalette,
+  onCompanySwitched,
   menuTriggerRef,
 }: AppSidebarProps) {
   const auth = useAuth();
@@ -99,6 +101,9 @@ export function AppSidebar({
   const isDesktop = isDesktopProp ?? localIsDesktop;
   const asideRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevCompanyIdRef = useRef<string | undefined>(auth.activeCompany?.id);
+  const defaultBranchIdRef = useRef<string | null>(defaultBranchId);
+  defaultBranchIdRef.current = defaultBranchId;
   const active = resolveNavigationPath(currentPath)?.section.key ?? 'HOME';
   const visible = useMemo(() => visibleNavigationSections(auth), [auth]);
   const grouped = useMemo(
@@ -182,6 +187,8 @@ export function AppSidebar({
     if (!companyId || companyId === auth.activeCompany?.id) return;
     try {
       await auth.selectCompany(companyId);
+      setDefaultBranchId(null);
+      onCompanySwitched?.();
     } catch (error) {
       publishToast({
         tone: 'error',
@@ -197,6 +204,10 @@ export function AppSidebar({
 
   useEffect(() => {
     const companyId = company?.id;
+    if (prevCompanyIdRef.current && prevCompanyIdRef.current !== companyId) {
+      setDefaultBranchId(null);
+    }
+    prevCompanyIdRef.current = companyId;
     if (!companyId) {
       setBranches([]);
       return undefined;
@@ -205,7 +216,15 @@ export function AppSidebar({
     void masterApi
       .branches(companyId, false)
       .then((response) => {
-        if (!cancelled) setBranches(response.branches.filter((branch) => branch.status === 'ACTIVE'));
+        if (cancelled) return;
+        const activeBranches = response.branches.filter((branch) => branch.status === 'ACTIVE');
+        setBranches(activeBranches);
+        if (
+          defaultBranchIdRef.current &&
+          !activeBranches.some((branch) => branch.id === defaultBranchIdRef.current)
+        ) {
+          setDefaultBranchId(null);
+        }
       })
       .catch(() => {
         // Branch selection is a convenience for new drafts; it never blocks navigation.
@@ -214,7 +233,7 @@ export function AppSidebar({
     return () => {
       cancelled = true;
     };
-  }, [company?.id]);
+  }, [company?.id, setDefaultBranchId]);
 
   const isMobileModal = !isDesktop && mobileOpen;
 

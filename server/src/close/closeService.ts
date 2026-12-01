@@ -632,21 +632,43 @@ export async function buildCloseChecks(
   const assetLabel = 'Fixed asset register agrees to the general ledger';
   const assetLabelBn = 'স্থায়ী সম্পদের নিবন্ধন সাধারণ খতিয়ানের সঙ্গে মেলে';
   if (assets.assets.length || differences.length) {
-    const passed = differences.length === 0 && !assets.missingVouchers && !assets.missingHistory && !!assets.reviewedRunId;
-    checks.push(mapCheck({
-      key: 'FIXED_ASSET_CONTROL', labelEn: assetLabel, labelBn: assetLabelBn, passed,
-      difference: sumDifference(differences.map((row) => (BigInt(row.glPoisha) - BigInt(row.registerPoisha)).toString())),
-      detailEn: passed ? 'Dated asset movements, source vouchers and period depreciation agree to the general ledger.'
-        : 'Review asset vouchers, dated history, depreciation run and GL differences before sign-off.',
-      detailBn: passed ? 'সম্পদের তারিখভিত্তিক হিসাব, ভাউচার ও অবচয় সাধারণ খতিয়ানের সঙ্গে মেলে।'
-        : 'অনুমোদনের আগে সম্পদের ভাউচার, তারিখভিত্তিক হিসাব, অবচয় ও খতিয়ানের পার্থক্য যাচাই করুন।',
-      evidence: { assetCount: assets.assets.length, missingHistory: assets.missingHistory,
-        missingVouchers: assets.missingVouchers, reviewedRunId: assets.reviewedRunId, differences,
-        rollforwardHash: createHash('sha256').update(JSON.stringify(assets)).digest('hex') },
-    }));
+    const passed =
+      differences.length === 0 && !assets.missingVouchers && !assets.missingHistory && !!assets.reviewedRunId;
+    checks.push(
+      mapCheck({
+        key: 'FIXED_ASSET_CONTROL',
+        labelEn: assetLabel,
+        labelBn: assetLabelBn,
+        passed,
+        difference: sumDifference(
+          differences.map((row) => (BigInt(row.glPoisha) - BigInt(row.registerPoisha)).toString()),
+        ),
+        detailEn: passed
+          ? 'Dated asset movements, source vouchers and period depreciation agree to the general ledger.'
+          : 'Review asset vouchers, dated history, depreciation run and GL differences before sign-off.',
+        detailBn: passed
+          ? 'সম্পদের তারিখভিত্তিক হিসাব, ভাউচার ও অবচয় সাধারণ খতিয়ানের সঙ্গে মেলে।'
+          : 'অনুমোদনের আগে সম্পদের ভাউচার, তারিখভিত্তিক হিসাব, অবচয় ও খতিয়ানের পার্থক্য যাচাই করুন।',
+        evidence: {
+          assetCount: assets.assets.length,
+          missingHistory: assets.missingHistory,
+          missingVouchers: assets.missingVouchers,
+          reviewedRunId: assets.reviewedRunId,
+          differences,
+          rollforwardHash: createHash('sha256').update(JSON.stringify(assets)).digest('hex'),
+        },
+      }),
+    );
   } else {
-    checks.push(notApplicable('FIXED_ASSET_CONTROL', assetLabel, assetLabelBn,
-      'No fixed asset activity or balance at period end.', 'মেয়াদ শেষে স্থায়ী সম্পদের কোনো লেনদেন বা জের নেই।'));
+    checks.push(
+      notApplicable(
+        'FIXED_ASSET_CONTROL',
+        assetLabel,
+        assetLabelBn,
+        'No fixed asset activity or balance at period end.',
+        'মেয়াদ শেষে স্থায়ী সম্পদের কোনো লেনদেন বা জের নেই।',
+      ),
+    );
   }
 
   for (const check of checks) {
@@ -1426,16 +1448,22 @@ export async function exportClosePackCsv(
   audit: CloseAuditContext,
 ): Promise<{ csv: string; filename: string }> {
   const run = await loadCloseRun(database, companyId, runId);
+  const companyRow = await database.query<{ legal_name: string }>('SELECT legal_name FROM companies WHERE id = $1', [
+    companyId,
+  ]);
+  const companyLegalName = companyRow.rows[0]?.legal_name ?? '';
   const lines: string[] = [];
   const row = (...cells: Array<string | null | undefined>) => cells.map((cell) => escapeCsvCell(cell ?? '')).join(',');
   lines.push(row('Close pack', ''));
   lines.push(row('Company ID', companyId));
+  lines.push(row('Company legal name', companyLegalName));
+  lines.push(row('Close run ID', run.id));
   lines.push(row('Period', run.periodCode, run.periodLabel, run.periodStart, run.periodEnd));
   lines.push(row('Period status', run.periodStatus));
   lines.push(row('Close status', run.status));
-  lines.push(row('Prepared by', run.preparedByName, run.preparedAt));
-  lines.push(row('Submitted by', run.submittedByName, run.submittedAt));
-  lines.push(row('Decided by', run.decidedByName, run.decidedAt));
+  lines.push(row('Prepared by', run.preparedByName, run.preparedAt, run.preparedBy));
+  lines.push(row('Submitted by', run.submittedByName, run.submittedAt, run.submittedBy));
+  lines.push(row('Decided by', run.decidedByName, run.decidedAt, run.decidedBy));
   lines.push(row('Decision reason', run.decisionReason));
   lines.push(row('Evidence reference', run.evidenceReference));
   lines.push(row('Evidence note', run.evidenceNote));

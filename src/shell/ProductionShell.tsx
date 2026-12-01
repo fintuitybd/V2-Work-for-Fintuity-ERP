@@ -23,6 +23,7 @@ import {
   resolveNavigationPath,
   type SectionKey,
 } from './navigation';
+import { sanitizeSearchParamsOnCompanySwitch, sectionBoundaryKey } from './clientSwitch';
 
 const DashboardPage = lazy(() => import('../pages/dashboard/DashboardPage'));
 const PayrollPage = lazy(() => import('../pages/payroll/PayrollPage'));
@@ -75,7 +76,7 @@ function ProductionShellContent() {
   const auth = useAuth();
   const { locale, publishToast } = usePreferences();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [navOpen, setNavOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(true);
   const [rail, setRail] = useState<boolean>(readRail);
@@ -84,6 +85,7 @@ function ProductionShellContent() {
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const skipLinkRef = useRef<HTMLAnchorElement>(null);
+  const handledCompanyParamRef = useRef<string | null>(null);
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
 
   useEffect(() => {
@@ -119,9 +121,15 @@ function ProductionShellContent() {
 
   useEffect(() => {
     const requested = searchParams.get('company');
-    if (!requested || requested === auth.activeCompany?.id) return;
+    if (!requested) {
+      handledCompanyParamRef.current = null;
+      return;
+    }
+    if (requested === handledCompanyParamRef.current || requested === auth.activeCompany?.id) return;
     if (!auth.companies.some((company) => company.id === requested)) return;
+    handledCompanyParamRef.current = requested;
     void auth.selectCompany(requested).catch((error) => {
+      handledCompanyParamRef.current = null;
       publishToast({
         tone: 'error',
         title: L('Company could not be opened', 'কোম্পানি খোলা যায়নি'),
@@ -129,6 +137,11 @@ function ProductionShellContent() {
       });
     });
   }, [auth, L, publishToast, searchParams]);
+
+  const handleCompanySwitched = useCallback(() => {
+    handledCompanyParamRef.current = null;
+    setSearchParams((current) => sanitizeSearchParamsOnCompanySwitch(current), { replace: true });
+  }, [setSearchParams]);
 
   const toggleRail = useCallback(() => {
     setRail((value) => {
@@ -187,7 +200,7 @@ function ProductionShellContent() {
     }
     return (
       <RouteErrorBoundary
-        key={section.key}
+        key={sectionBoundaryKey(section.key, auth.activeCompany?.id)}
         title={L('Something went wrong loading this view', 'এই অংশটি লোড করতে সমস্যা হয়েছে')}
         message={L(
           'Your saved entries are safe. Reload the page to continue, or reach out to support if it happens again.',
@@ -200,7 +213,7 @@ function ProductionShellContent() {
         </Suspense>
       </RouteErrorBoundary>
     );
-  }, [SectionPage, allowed, L, location.pathname, resolved, section]);
+  }, [SectionPage, allowed, auth.activeCompany?.id, L, location.pathname, resolved, section]);
 
   return (
     <div className="ql-theme ql-app min-h-screen bg-ql-paper text-ql-ink">
@@ -216,6 +229,7 @@ function ProductionShellContent() {
           onClose={() => setNavOpen(false)}
           onToggleRail={toggleRail}
           onOpenPalette={() => setPaletteOpen(true)}
+          onCompanySwitched={handleCompanySwitched}
           menuTriggerRef={menuTriggerRef}
         />
         {navOpen && !isDesktop ? (

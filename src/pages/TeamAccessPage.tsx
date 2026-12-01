@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
-import { Check, Loader2, MailPlus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Check, Loader2, MailPlus, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ApiError, authApi } from '../auth/api';
 import { useAuth } from '../auth/AuthContext';
 import { ROLE_LABELS, ROLE_TONE, SERVER_ROLES } from '../auth/roles';
@@ -14,6 +14,7 @@ import { PageHeader } from '../shell/PageHeader';
 type PendingAction =
   | { kind: 'role'; member: TeamMember; nextRole: ServerRole }
   | { kind: 'remove'; member: TeamMember }
+  | { kind: 'revoke-company'; member: TeamMember; companyId: string; companyName: string }
   | { kind: 'revoke'; invitation: TeamInvitation }
   | null;
 
@@ -37,16 +38,19 @@ function teamStatusLabel(status: string, locale: Locale): string {
   return hit ? localized(locale, hit[0], hit[1]) : humanizeEnumLabel(status, locale);
 }
 
-export default function TeamAccessPage() {
+export default function TeamAccessPage({ initialMembers }: { initialMembers?: TeamMember[] } = {}) {
   const auth = useAuth();
   const { locale } = usePreferences();
   const inviteEmailId = useId();
   const inviteRoleId = useId();
   const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
-  const [members, setMembers] = useState<TeamMember[]>([]);
+  const [members, setMembers] = useState<TeamMember[]>(initialMembers ?? []);
   const [invitations, setInvitations] = useState<TeamInvitation[]>([]);
   const [draftRoles, setDraftRoles] = useState<Record<string, ServerRole>>({});
-  const [loading, setLoading] = useState(true);
+  const [grantDrafts, setGrantDrafts] = useState<Record<string, { companyId: string; roleOverride: ServerRole | '' }>>(
+    {},
+  );
+  const [loading, setLoading] = useState(!initialMembers);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [email, setEmail] = useState('');
@@ -61,6 +65,10 @@ export default function TeamAccessPage() {
   const orgCompanies = useMemo(
     () => auth.companies.filter((company) => company.organisationId === organisationId),
     [auth.companies, organisationId],
+  );
+  const assignableRoles = useMemo(
+    () => SERVER_ROLES.filter((entry) => entry !== 'OWNER' || auth.activeMembership?.role === 'OWNER'),
+    [auth.activeMembership?.role],
   );
 
   const load = useCallback(async (): Promise<void> => {
@@ -78,6 +86,7 @@ export default function TeamAccessPage() {
       setMembers(memberResponse.members);
       setInvitations(invitationResponse.invitations);
       setDraftRoles({});
+      setGrantDrafts({});
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : L('Team data could not be loaded.', 'টিমের তথ্য লোড করা যায়নি।'));
     } finally {
@@ -86,8 +95,39 @@ export default function TeamAccessPage() {
   }, [organisationId, canManage, L]);
 
   useEffect(() => {
+    if (initialMembers) return;
     void load();
-  }, [load]);
+  }, [initialMembers, load]);
+
+  const grantCompany = async (member: TeamMember, companyId: string, roleOverride: ServerRole | ''): Promise<void> => {
+    if (!organisationId || !companyId) return;
+    setBusyId(member.userId);
+    setError(null);
+    setNotice(null);
+    try {
+      await authApi.grantCompanyAccess(
+        organisationId,
+        member.userId,
+        companyId,
+        roleOverride ? { roleOverride } : {},
+      );
+      setNotice(
+        L(
+          `Client access granted to ${member.name}.`,
+          `${member.name}-কে ক্লায়েন্ট প্রবেশাধিকার দেওয়া হয়েছে।`,
+        ),
+      );
+      await load();
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : L('Client access could not be granted.', 'ক্লায়েন্ট প্রবেশাধিকার দেওয়া যায়নি।'),
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const toggleCompany = (companyId: string): void => {
     setSelectedCompanies((current) =>
@@ -170,6 +210,37 @@ export default function TeamAccessPage() {
       return;
     }
 
+    if (pendingAction.kind === 'revoke-company') {
+      const { member, companyId, companyName } = pendingAction;
+      setBusyId(member.userId);
+      try {
+        const result = await authApi.revokeCompanyAccess(organisationId, member.userId, companyId);
+        setPendingAction(null);
+        setNotice(
+          result.remainingActiveGrants > 0
+            ? L(
+                `Revoked ${member.name}'s access to ${companyName}. Remaining client assignments stay active.`,
+                `${companyName}-এ ${member.name}-এর প্রবেশাধিকার প্রত্যাহার হয়েছে। বাকি ক্লায়েন্ট বরাদ্দ সক্রিয় আছে।`,
+              )
+            : L(
+                `Revoked ${member.name}'s final client assignment (${companyName}). Active sessions were signed out.`,
+                `${member.name}-এর শেষ ক্লায়েন্ট বরাদ্দ (${companyName}) প্রত্যাহার হয়েছে। চলমান সেশন সাইন আউট হয়েছে।`,
+              ),
+        );
+        await load();
+      } catch (caught) {
+        setError(
+          caught instanceof ApiError
+            ? caught.message
+            : L('Client access could not be revoked.', 'ক্লায়েন্ট প্রবেশাধিকার প্রত্যাহার করা যায়নি।'),
+        );
+        setPendingAction(null);
+      } finally {
+        setBusyId(null);
+      }
+      return;
+    }
+
     const { invitation } = pendingAction;
     setBusyId(invitation.id);
     try {
@@ -185,7 +256,7 @@ export default function TeamAccessPage() {
     }
   };
 
-  if (auth.demoMode) {
+  if (auth.demoMode && !initialMembers) {
     return (
       <div className="space-y-4">
         <PageHeader
@@ -409,14 +480,134 @@ export default function TeamAccessPage() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="text-ql-ink-muted">
-                      {member.companyScope.length > 0
-                        ? member.companyScope.map((company) => company.legalName).join(', ')
-                        : member.explicitScope
-                          ? L('No company access', 'কোনো কোম্পানির প্রবেশাধিকার নেই')
-                          : member.role === 'OWNER' || member.role === 'ADMIN'
-                            ? L('All organisation companies', 'প্রতিষ্ঠানের সব কোম্পানি')
-                            : L('No company access', 'কোনো কোম্পানির প্রবেশাধিকার নেই')}
+                    <td className="min-w-[260px] text-ql-ink-muted">
+                      {(() => {
+                        const grantableCompanies = orgCompanies.filter(
+                          (company) => !member.companyScope.some((scope) => scope.companyId === company.id),
+                        );
+                        const draft = grantDrafts[member.userId] ?? {
+                          companyId: grantableCompanies[0]?.id ?? '',
+                          roleOverride: '' as ServerRole | '',
+                        };
+                        const activeGrantCompanyId = grantableCompanies.some((c) => c.id === draft.companyId)
+                          ? draft.companyId
+                          : (grantableCompanies[0]?.id ?? '');
+                        return (
+                          <div className="space-y-2">
+                            {member.companyScope.length > 0 ? (
+                              <ul className="flex flex-wrap gap-1.5">
+                                {member.companyScope.map((company) => (
+                                  <li
+                                    key={company.companyId}
+                                    className="inline-flex items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface-muted px-2 py-1 text-[12px] text-ql-ink"
+                                  >
+                                    <span className="font-medium">{company.legalName}</span>
+                                    <span className={`ql-badge ${ROLE_TONE[company.role]}`}>
+                                      {L(ROLE_LABELS[company.role].label_en, ROLE_LABELS[company.role].label_bn)}
+                                    </span>
+                                    {!isSelf ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPendingAction({
+                                            kind: 'revoke-company',
+                                            member,
+                                            companyId: company.companyId,
+                                            companyName: company.legalName,
+                                          })
+                                        }
+                                        disabled={busyId === member.userId}
+                                        aria-label={L(
+                                          `Revoke ${member.name}'s access to ${company.legalName}`,
+                                          `${company.legalName}-এ ${member.name}-এর প্রবেশাধিকার প্রত্যাহার করুন`,
+                                        )}
+                                        className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-ql-control text-ql-danger transition hover:bg-ql-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:opacity-50"
+                                      >
+                                        <X size={13} aria-hidden="true" />
+                                      </button>
+                                    ) : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="text-[13px] text-ql-ink-muted">
+                                {member.explicitScope
+                                  ? L('No company access', 'কোনো কোম্পানির প্রবেশাধিকার নেই')
+                                  : member.role === 'OWNER' || member.role === 'ADMIN'
+                                    ? L('All organisation companies', 'প্রতিষ্ঠানের সব কোম্পানি')
+                                    : L('No company access', 'কোনো কোম্পানির প্রবেশাধিকার নেই')}
+                              </p>
+                            )}
+                            {!isSelf && grantableCompanies.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                <select
+                                  className="ql-select min-h-9 w-auto max-w-[190px] text-[12px]"
+                                  value={activeGrantCompanyId}
+                                  onChange={(event) =>
+                                    setGrantDrafts((current) => ({
+                                      ...current,
+                                      [member.userId]: {
+                                        companyId: event.target.value,
+                                        roleOverride: draft.roleOverride,
+                                      },
+                                    }))
+                                  }
+                                  disabled={busyId === member.userId}
+                                  aria-label={L(
+                                    `Select client to grant to ${member.name}`,
+                                    `${member.name}-এর জন্য ক্লায়েন্ট নির্বাচন করুন`,
+                                  )}
+                                >
+                                  {grantableCompanies.map((company) => (
+                                    <option key={company.id} value={company.id}>
+                                      {company.legalName}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  className="ql-select min-h-9 w-auto max-w-[165px] text-[12px]"
+                                  value={draft.roleOverride}
+                                  onChange={(event) =>
+                                    setGrantDrafts((current) => ({
+                                      ...current,
+                                      [member.userId]: {
+                                        companyId: activeGrantCompanyId,
+                                        roleOverride: event.target.value as ServerRole | '',
+                                      },
+                                    }))
+                                  }
+                                  disabled={busyId === member.userId}
+                                  aria-label={L(
+                                    `Client role override for ${member.name}`,
+                                    `${member.name}-এর ক্লায়েন্ট ভূমিকা`,
+                                  )}
+                                >
+                                  <option value="">
+                                    {L(
+                                      `Default (${ROLE_LABELS[member.role].label_en})`,
+                                      `ডিফল্ট (${ROLE_LABELS[member.role].label_bn})`,
+                                    )}
+                                  </option>
+                                  {assignableRoles.map((entry) => (
+                                    <option key={entry} value={entry}>
+                                      {L(ROLE_LABELS[entry].label_en, ROLE_LABELS[entry].label_bn)}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => void grantCompany(member, activeGrantCompanyId, draft.roleOverride)}
+                                  disabled={busyId === member.userId || !activeGrantCompanyId}
+                                  className="ql-btn ql-btn-secondary min-h-9 px-2.5 text-[12px]"
+                                >
+                                  <Plus size={13} aria-hidden="true" />
+                                  {L('Grant client', 'ক্লায়েন্ট যোগ করুন')}
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="ql-num whitespace-nowrap text-ql-ink-muted">
                       {member.lastLoginAt ? formatInstant(member.lastLoginAt, locale) : L('Never', 'কখনও নয়')}
@@ -520,9 +711,14 @@ export default function TeamAccessPage() {
             ? L(`Change role for ${pendingAction.member.name}?`, `${pendingAction.member.name}-এর ভূমিকা পরিবর্তন করবেন?`)
             : pendingAction?.kind === 'remove'
               ? L(`Remove ${pendingAction.member.name}?`, `${pendingAction.member.name}-কে সরাবেন?`)
-              : pendingAction?.kind === 'revoke'
-                ? L('Revoke this invitation?', 'এই আমন্ত্রণ প্রত্যাহার করবেন?')
-                : ''
+              : pendingAction?.kind === 'revoke-company'
+                ? L(
+                    `Revoke ${pendingAction.member.name}'s access to ${pendingAction.companyName}?`,
+                    `${pendingAction.companyName}-এ ${pendingAction.member.name}-এর প্রবেশাধিকার প্রত্যাহার করবেন?`,
+                  )
+                : pendingAction?.kind === 'revoke'
+                  ? L('Revoke this invitation?', 'এই আমন্ত্রণ প্রত্যাহার করবেন?')
+                  : ''
         }
         description={
           pendingAction?.kind === 'role'
@@ -535,19 +731,26 @@ export default function TeamAccessPage() {
                   'Their active sessions will end and company access will stop immediately.',
                   'তাদের সক্রিয় সেশন শেষ হবে এবং কোম্পানি প্রবেশাধিকার সাথে সাথে বন্ধ হবে।',
                 )
-              : pendingAction?.kind === 'revoke'
+              : pendingAction?.kind === 'revoke-company'
                 ? L(
-                    `The invitation link for ${pendingAction.invitation.email} will stop working immediately.`,
-                    `${pendingAction.invitation.email}-এর আমন্ত্রণ লিংক সাথে সাথে অকার্যকর হবে।`,
+                    'Access to this client and its exports stops immediately. Other client assignments remain active unless this is their last client.',
+                    'এই ক্লায়েন্ট এবং এর রপ্তানিতে প্রবেশাধিকার সাথে সাথে বন্ধ হবে। এটি শেষ ক্লায়েন্ট না হলে অন্য ক্লায়েন্টের বরাদ্দ সক্রিয় থাকবে।',
                   )
-                : undefined
+                : pendingAction?.kind === 'revoke'
+                  ? L(
+                      `The invitation link for ${pendingAction.invitation.email} will stop working immediately.`,
+                      `${pendingAction.invitation.email}-এর আমন্ত্রণ লিংক সাথে সাথে অকার্যকর হবে।`,
+                    )
+                  : undefined
         }
         confirmLabel={
           pendingAction?.kind === 'role'
             ? L('Apply role', 'ভূমিকা প্রয়োগ করুন')
             : pendingAction?.kind === 'remove'
               ? L('Remove member', 'সদস্য সরান')
-              : L('Revoke invitation', 'আমন্ত্রণ প্রত্যাহার করুন')
+              : pendingAction?.kind === 'revoke-company'
+                ? L('Revoke client access', 'ক্লায়েন্ট প্রবেশাধিকার প্রত্যাহার করুন')
+                : L('Revoke invitation', 'আমন্ত্রণ প্রত্যাহার করুন')
         }
         onConfirm={() => void confirmPending()}
         onCancel={() => setPendingAction(null)}
