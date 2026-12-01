@@ -86,7 +86,7 @@ evidence, not an intention. The release is **not approved** while any mandatory 
 
 ## Go/no-go
 
-**Current decision: NO-GO (`HOLD`).** Automated Service-SME workbook + `SCOPE-ENF-01` (`card14SmePilotWorkbook.test.ts` `2/2`),
+**Current SME Pilot decision (Card 14): NO-GO (`HOLD`).** Automated Service-SME workbook + `SCOPE-ENF-01` (`card14SmePilotWorkbook.test.ts` `2/2`),
 `RCPT-IDEM-01` (`sales.test.ts` `14/14`), Review-06 load profiles (SME `p95=69.10ms`, Practice `p95=477.24ms`),
 Card 12 Chrome CDP fault-injection/A4-PDF UAT (`7a07c7d`), local synthetic staging, encrypted restore,
 least-privilege DB role, and scoped tenant exit passed on disposable PG 17.11 (`8487688`),
@@ -94,3 +94,7 @@ and high-severity production `npm audit` findings are 0. Card 14 SME pilot remai
 `INFRA-01` (live cloud HTTPS staging + SMTP + monitoring/alerts + GitHub CI `postgres:16.15-alpine` + container image scan),
 Cards 08–11 formal `PASS` closure where exposed, Card 12's 3 human sign-offs, human staging UAT + parallel-books match,
 tax-counsel approval, legal/privacy/retention review, and all 5 named stakeholder signatures in `CARD_14_SME_PILOT_DECISION.md`.
+
+**Current Practice Edition decision (Card 15, separate): NO-GO (`HOLD`).** Automated two-client handover, open-draft client-switch isolation,
+per-client grant/revocation UI + API, and reproducible issued-evidence checks passed on disposable PG 17.11 (`1322d0b`: `auth`/`close`/`reports`/`card15PracticeHandover` `47/47` and `npm test` `287/287`, `0` skipped).
+Practice Edition remains strictly excluded from SME pilots (`EXC-07`), and both P11 production portfolio implementation (`TEN-003`) and paid Practice release remain **HOLD** pending practicing-firm monthly close-file demand validation, Cards 10–13 / `INFRA-01` closure, independent CA partner staging UAT, MFA/governance review, and all 5 separate stakeholder signatures in `CARD_15_PRACTICE_EDITION_DECISION.md`.
