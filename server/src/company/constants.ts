@@ -52,6 +52,9 @@ export const IFRS_CATEGORIES = [
   'NA_BALANCE_SHEET',
 ] as const;
 
+export const ACCOUNT_TAX_CLASSIFICATIONS = ['NONE', 'CURRENT_TAX', 'DEFERRED_TAX'] as const;
+export type AccountTaxClassification = (typeof ACCOUNT_TAX_CLASSIFICATIONS)[number];
+
 export const CONTROL_SUBLEDGERS = [
   'NONE',
   'AR',

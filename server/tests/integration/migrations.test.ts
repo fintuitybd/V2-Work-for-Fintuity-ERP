@@ -65,6 +65,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0035_p07_dated_stock_count_and_production_variance',
       '0036_p07b_fixed_asset_history',
       '0037_settlement_idempotency_fingerprints',
+      '0038_account_statement_metadata',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -192,7 +193,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(37);
+    expect(second.alreadyApplied).toBe(38);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -525,8 +526,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 37 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 38 });
     expect(down.rolledBack).toEqual([
+      '0038_account_statement_metadata',
       '0037_settlement_idempotency_fingerprints',
       '0036_p07b_fixed_asset_history',
       '0035_p07_dated_stock_count_and_production_variance',
@@ -611,6 +613,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0035_p07_dated_stock_count_and_production_variance',
       '0036_p07b_fixed_asset_history',
       '0037_settlement_idempotency_fingerprints',
+      '0038_account_statement_metadata',
     ]);
   }, 90_000);
 
@@ -620,16 +623,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(37);
+      expect(cleanFirst.applied).toHaveLength(38);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(37);
+      expect(cleanStatus).toHaveLength(38);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(37);
+      expect(cleanRerun.alreadyApplied).toBe(38);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -1008,16 +1011,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0035_p07_dated_stock_count_and_production_variance',
         '0036_p07b_fixed_asset_history',
         '0037_settlement_idempotency_fingerprints',
+        '0038_account_statement_metadata',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(37);
+      expect(upgradeStatus).toHaveLength(38);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(37);
+      expect(upgradeRerun.alreadyApplied).toBe(38);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);

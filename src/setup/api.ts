@@ -73,6 +73,8 @@ export interface SetupAccount {
   accountType: string;
   subCategory: string;
   ifrsCategory: string;
+  statementNoteRef?: string | null;
+  taxClassification?: string;
   parentId: string | null;
   parentCode: string | null;
   controlSubledger: string;

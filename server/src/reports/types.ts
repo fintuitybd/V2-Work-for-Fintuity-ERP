@@ -60,6 +60,7 @@ export interface ReportLineDto {
   kind: 'ACCOUNT' | 'DERIVED';
   note: string | null;
   noteRef?: string | null;
+  taxClassification?: 'NONE' | 'CURRENT_TAX' | 'DEFERRED_TAX';
 }
 
 export interface ReportSectionDto {

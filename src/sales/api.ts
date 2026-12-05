@@ -123,6 +123,24 @@ export interface SalesDocument {
   taxPreview: Record<string, unknown>;
 }
 
+export interface SalesSummary {
+  asOf: string;
+  openInvoiceCount: number;
+  outstandingPoisha: string;
+  outstandingBdt: string;
+  overdueInvoiceCount: number;
+  overduePoisha: string;
+  overdueBdt: string;
+  postedReceiptCount: number;
+  collectedPoisha: string;
+  collectedBdt: string;
+  draftInvoiceCount: number;
+  quotationCount: number;
+  draftAndQuotationPoisha: string;
+  draftAndQuotationBdt: string;
+  totalDocumentCount: number;
+}
+
 export interface SalesDocumentSummary {
   id: string;
   docType: SalesDocumentType;
@@ -503,6 +521,8 @@ function queryString(values: Record<string, string | number | undefined>): strin
 }
 
 export const salesApi = {
+  summary: (companyId: string, asOf?: string) =>
+    apiRequest<{ summary: SalesSummary }>(`/companies/${companyId}/sales/summary${queryString({ asOf })}`),
   documents: (
     companyId: string,
     options: {

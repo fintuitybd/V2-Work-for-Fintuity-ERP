@@ -4,10 +4,12 @@ import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import {
   ACCOUNT_SUB_CATEGORIES,
+  ACCOUNT_TAX_CLASSIFICATIONS,
   ACCOUNT_TYPES,
   CONTROL_SUBLEDGERS,
   IFRS_CATEGORIES,
   SUB_CATEGORIES_BY_TYPE,
+  type AccountTaxClassification,
 } from './constants.ts';
 import { parseCsv } from './csv.ts';
 import { formatDatabaseDate } from './dates.ts';
@@ -23,6 +25,8 @@ export interface AccountDto {
   accountType: string;
   subCategory: string;
   ifrsCategory: string;
+  statementNoteRef: string | null;
+  taxClassification: AccountTaxClassification;
   parentId: string | null;
   parentCode: string | null;
   controlSubledger: string;
@@ -43,6 +47,8 @@ interface AccountDbRow {
   account_type: string;
   sub_category: string;
   ifrs_category: string;
+  statement_note_ref: string | null;
+  tax_classification: AccountTaxClassification;
   parent_id: string | null;
   parent_code: string | null;
   control_subledger: string;
@@ -60,6 +66,8 @@ export interface AccountWriteInput {
   accountType: string;
   subCategory: string;
   ifrsCategory: string;
+  statementNoteRef?: string | null;
+  taxClassification?: AccountTaxClassification;
   parentId?: string | null;
   controlSubledger: string;
   taxMapping: Record<string, string>;
@@ -68,7 +76,8 @@ export interface AccountWriteInput {
 
 const ACCOUNT_SELECT = `
   SELECT a.id, a.company_id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category,
-         a.ifrs_category, a.parent_id, p.code AS parent_code, a.control_subledger, a.currency,
+         a.ifrs_category, a.statement_note_ref, a.tax_classification,
+         a.parent_id, p.code AS parent_code, a.control_subledger, a.currency,
          a.tax_mapping_json, a.is_active, a.created_at, a.updated_at
     FROM accounts a
     LEFT JOIN accounts p ON p.company_id = a.company_id AND p.id = a.parent_id
@@ -84,6 +93,8 @@ function mapAccount(row: AccountDbRow): AccountDto {
     accountType: row.account_type,
     subCategory: row.sub_category,
     ifrsCategory: row.ifrs_category,
+    statementNoteRef: row.statement_note_ref,
+    taxClassification: row.tax_classification,
     parentId: row.parent_id,
     parentCode: row.parent_code,
     controlSubledger: row.control_subledger,
@@ -179,6 +190,18 @@ function validateAccountShape(input: AccountWriteInput): AccountWriteInput {
   if (!(IFRS_CATEGORIES as readonly string[]).includes(ifrsCategory)) {
     throw new AppError(400, 'ACCOUNT_IFRS_CATEGORY_INVALID', 'Choose a valid IFRS category.');
   }
+  const statementNoteRef = input.statementNoteRef?.trim() || null;
+  if (statementNoteRef && statementNoteRef.length > 64) {
+    throw new AppError(
+      400,
+      'ACCOUNT_STATEMENT_NOTE_INVALID',
+      'The statement note reference must be at most 64 characters.',
+    );
+  }
+  const taxClassification = normaliseToken(input.taxClassification ?? 'NONE');
+  if (!(ACCOUNT_TAX_CLASSIFICATIONS as readonly string[]).includes(taxClassification)) {
+    throw new AppError(400, 'ACCOUNT_TAX_CLASSIFICATION_INVALID', 'Choose a valid tax classification.');
+  }
   if (!(CONTROL_SUBLEDGERS as readonly string[]).includes(controlSubledger)) {
     throw new AppError(400, 'ACCOUNT_CONTROL_INVALID', 'Choose a valid control subledger.');
   }
@@ -199,6 +222,8 @@ function validateAccountShape(input: AccountWriteInput): AccountWriteInput {
     accountType,
     subCategory,
     ifrsCategory,
+    statementNoteRef,
+    taxClassification: taxClassification as AccountTaxClassification,
     controlSubledger,
     taxMapping: validateTaxMapping(input.taxMapping),
   };
@@ -297,9 +322,10 @@ export async function createAccount(
     try {
       inserted = await client.query<{ id: string }>(
         `INSERT INTO accounts (
-           company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category, parent_id,
-           control_subledger, currency, tax_mapping_json, is_active, created_by, updated_by
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'BDT',$10,$11,$12,$12)
+           company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
+           statement_note_ref, tax_classification, parent_id, control_subledger, currency,
+           tax_mapping_json, is_active, created_by, updated_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'BDT',$12,$13,$14,$14)
          RETURNING id`,
         [
           input.companyId,
@@ -309,6 +335,8 @@ export async function createAccount(
           account.accountType,
           account.subCategory,
           account.ifrsCategory,
+          account.statementNoteRef ?? null,
+          account.taxClassification ?? 'NONE',
           account.parentId ?? null,
           account.controlSubledger,
           JSON.stringify(account.taxMapping),
@@ -341,6 +369,8 @@ export async function createAccount(
         nameEn: account.nameEn,
         accountType: account.accountType,
         subCategory: account.subCategory,
+        statementNoteRef: account.statementNoteRef ?? null,
+        taxClassification: account.taxClassification ?? 'NONE',
         controlSubledger: account.controlSubledger,
         isActive: account.isActive,
       },
@@ -369,7 +399,8 @@ export async function updateAccount(
   const account = validateAccountShape(input.account);
   return withTransaction(pool, async (client) => {
     const existing = await client.query<AccountDbRow>(
-      `SELECT id, code, name_en, name_bn, account_type, sub_category, ifrs_category, parent_id,
+      `SELECT id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
+              statement_note_ref, tax_classification, parent_id,
               NULL::text AS parent_code, control_subledger, currency, tax_mapping_json, is_active,
               created_at, updated_at
          FROM accounts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -416,7 +447,8 @@ export async function updateAccount(
         `UPDATE accounts
             SET code = $3, name_en = $4, name_bn = $5, account_type = $6, sub_category = $7,
                 ifrs_category = $8, parent_id = $9, control_subledger = $10,
-                tax_mapping_json = $11, is_active = $12, updated_by = $13
+                tax_mapping_json = $11, is_active = $12, updated_by = $13,
+                statement_note_ref = $14, tax_classification = $15
           WHERE company_id = $1 AND id = $2`,
         [
           input.companyId,
@@ -432,6 +464,8 @@ export async function updateAccount(
           JSON.stringify(account.taxMapping),
           account.isActive,
           input.actorUserId,
+          account.statementNoteRef ?? null,
+          account.taxClassification ?? 'NONE',
         ],
       );
     } catch (error) {
@@ -460,6 +494,8 @@ export async function updateAccount(
         accountType: before.account_type,
         subCategory: before.sub_category,
         ifrsCategory: before.ifrs_category,
+        statementNoteRef: before.statement_note_ref,
+        taxClassification: before.tax_classification,
         parentId: before.parent_id,
         controlSubledger: before.control_subledger,
         taxMapping: before.tax_mapping_json ?? {},
@@ -472,6 +508,8 @@ export async function updateAccount(
         accountType: account.accountType,
         subCategory: account.subCategory,
         ifrsCategory: account.ifrsCategory,
+        statementNoteRef: account.statementNoteRef ?? null,
+        taxClassification: account.taxClassification ?? 'NONE',
         parentId: account.parentId ?? null,
         controlSubledger: account.controlSubledger,
         taxMapping: account.taxMapping,

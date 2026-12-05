@@ -62,7 +62,15 @@ const SECTION_TITLES = {
   financing: { en: 'Financing activities', bn: 'অর্থায়ন কার্যক্রম' },
 } as const;
 
-export function resolveNoteRef(accountCode?: string | null, _accountType?: string, _subCategory?: string): string {
+export function resolveNoteRef(
+  accountCode?: string | null,
+  _accountType?: string,
+  _subCategory?: string,
+  statementNoteRef?: string | null,
+): string {
+  if (statementNoteRef && statementNoteRef.trim().length > 0) {
+    return statementNoteRef.trim();
+  }
   if (!accountCode) return '';
   const code = accountCode.trim();
   if (code.startsWith('153')) return 'Note 5';
@@ -107,7 +115,8 @@ function lineFromBalance(row: AccountBalanceRow, amount: bigint, comparative: bi
     comparativePoisha: comparative.toString(),
     kind: 'ACCOUNT',
     note: null,
-    noteRef: resolveNoteRef(row.code, row.accountType, row.subCategory),
+    noteRef: resolveNoteRef(row.code, row.accountType, row.subCategory, row.statementNoteRef),
+    taxClassification: row.taxClassification,
   };
 }
 
@@ -254,7 +263,7 @@ export async function getProfitAndLossReport(
   if (taxSection) {
     for (const line of taxSection.lines) {
       const amt = BigInt(line.amountPoisha);
-      if (line.accountCode === '5520' || line.accountNameEn.toLowerCase().includes('deferred')) {
+      if (line.taxClassification === 'DEFERRED_TAX') {
         deferredTax += amt;
       } else {
         currentTax += amt;
@@ -281,7 +290,7 @@ export async function getProfitAndLossReport(
   if (taxSection) {
     for (const line of taxSection.lines) {
       const amt = BigInt(line.comparativePoisha);
-      if (line.accountCode === '5520' || line.accountNameEn.toLowerCase().includes('deferred')) {
+      if (line.taxClassification === 'DEFERRED_TAX') {
         deferredTaxCmp += amt;
       } else {
         currentTaxCmp += amt;
@@ -633,6 +642,7 @@ interface CashMovementRow {
   account_name_bn: string | null;
   account_type: string;
   sub_category: string;
+  statement_note_ref: string | null;
   debit_poisha: string;
   credit_poisha: string;
   is_cash: boolean;
@@ -647,6 +657,7 @@ export interface CashFlowClassificationInput {
     accountNameBn: string | null;
     accountType: string;
     subCategory: string;
+    statementNoteRef?: string | null;
     debitPoisha: bigint;
     creditPoisha: bigint;
     isCash: boolean;
@@ -658,6 +669,7 @@ export interface CashFlowClassificationLine {
   accountCode: string;
   accountNameEn: string;
   accountNameBn: string | null;
+  statementNoteRef: string | null;
   section: 'operating' | 'investing' | 'financing';
   amountPoisha: bigint;
 }
@@ -702,6 +714,7 @@ export function classifyCashFlowJournals(journals: readonly CashFlowClassificati
         accountCode: line.accountCode,
         accountNameEn: line.accountNameEn,
         accountNameBn: line.accountNameBn,
+        statementNoteRef: line.statementNoteRef ?? null,
         section: cashFlowSection(line.accountType, line.subCategory),
         amountPoisha: amount,
       });
@@ -746,11 +759,16 @@ async function cashBalance(
   return BigInt(result.rows[0]?.balance ?? '0');
 }
 
+interface CashFlowBucketEntry {
+  amount: bigint;
+  nameEn: string;
+  nameBn: string | null;
+  code: string;
+  statementNoteRef: string | null;
+}
+
 interface CashFlowSlice {
-  sections: Record<
-    'operating' | 'investing' | 'financing',
-    Map<string, { amount: bigint; nameEn: string; nameBn: string | null; code: string }>
-  >;
+  sections: Record<'operating' | 'investing' | 'financing', Map<string, CashFlowBucketEntry>>;
   cashEffect: bigint;
   classified: bigint;
   unclassified: bigint;
@@ -767,9 +785,9 @@ async function computeCashFlowSlice(
   branchScope: 'ALL' | 'UNASSIGNED' | 'BRANCH',
 ): Promise<CashFlowSlice> {
   const sections = {
-    operating: new Map<string, { amount: bigint; nameEn: string; nameBn: string | null; code: string }>(),
-    investing: new Map<string, { amount: bigint; nameEn: string; nameBn: string | null; code: string }>(),
-    financing: new Map<string, { amount: bigint; nameEn: string; nameBn: string | null; code: string }>(),
+    operating: new Map<string, CashFlowBucketEntry>(),
+    investing: new Map<string, CashFlowBucketEntry>(),
+    financing: new Map<string, CashFlowBucketEntry>(),
   };
   if (cashAccountIds.length === 0) {
     return { sections, cashEffect: 0n, classified: 0n, unclassified: 0n, lineCount: 0 };
@@ -795,7 +813,7 @@ async function computeCashFlowSlice(
      )
      SELECT j.id AS journal_id, j.posting_date, j.source_module, j.source_doc_ref,
             l.account_id, a.code AS account_code, a.name_en AS account_name_en,
-            a.name_bn AS account_name_bn, a.account_type, a.sub_category,
+            a.name_bn AS account_name_bn, a.account_type, a.sub_category, a.statement_note_ref,
             l.debit_poisha::text AS debit_poisha, l.credit_poisha::text AS credit_poisha,
             (l.account_id = ANY($4::uuid[])) AS is_cash
        FROM cash_journals cj
@@ -816,6 +834,7 @@ async function computeCashFlowSlice(
       accountNameBn: row.account_name_bn,
       accountType: row.account_type,
       subCategory: row.sub_category,
+      statementNoteRef: row.statement_note_ref,
       debitPoisha: BigInt(row.debit_poisha),
       creditPoisha: BigInt(row.credit_poisha),
       isCash: row.is_cash,
@@ -831,6 +850,7 @@ async function computeCashFlowSlice(
       nameEn: line.accountNameEn,
       nameBn: line.accountNameBn,
       code: line.accountCode,
+      statementNoteRef: line.statementNoteRef,
     };
     existing.amount += line.amountPoisha;
     bucket.set(line.accountId, existing);
@@ -846,8 +866,8 @@ async function computeCashFlowSlice(
 
 function cashFlowSectionDto(
   key: 'operating' | 'investing' | 'financing',
-  current: Map<string, { amount: bigint; nameEn: string; nameBn: string | null; code: string }>,
-  comparative: Map<string, { amount: bigint; nameEn: string; nameBn: string | null; code: string }>,
+  current: Map<string, CashFlowBucketEntry>,
+  comparative: Map<string, CashFlowBucketEntry>,
 ): ReportSectionDto {
   const ids = new Set([...current.keys(), ...comparative.keys()]);
   const lines: ReportLineDto[] = [];
@@ -865,7 +885,7 @@ function cashFlowSectionDto(
       comparativePoisha: comp.toString(),
       kind: 'ACCOUNT',
       note: null,
-      noteRef: resolveNoteRef(row.code),
+      noteRef: resolveNoteRef(row.code, undefined, undefined, row.statementNoteRef),
     });
   }
   lines.sort((left, right) => (left.accountCode ?? '').localeCompare(right.accountCode ?? ''));

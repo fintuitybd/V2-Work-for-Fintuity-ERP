@@ -1987,6 +1987,365 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(crossCo.statusCode).toBe(404);
     });
   });
+
+  describe('Phase 00 Task 4 · SQL sales summary KPIs & metadata-driven IFRS 18 classification', () => {
+    it('computes SQL /sales/summary KPIs accurately beyond 100 open invoices without pagination truncation', async () => {
+      const suffix = `sum-${randomUUID().slice(0, 6)}`;
+      const coRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/organisations/${fixture.organisationId}/companies`,
+        {
+          legalName: `Sales Summary ${suffix} Ltd`,
+          entityType: 'PRIVATE_LIMITED',
+          industry: 'SERVICES_IT',
+          tin: '123456789',
+          bin: '123456789-0101',
+          rjscNo: `SUM-${suffix}/2026`,
+          address: 'House 11, Road 11, Banani, Dhaka 1213',
+          phone: '+8801700000011',
+          email: `sum-${suffix}@example.test`,
+          reportingFramework: 'IFRS_FRC_ADOPTED',
+        },
+      );
+      expect(coRes.statusCode, coRes.body).toBe(201);
+      const coId = coRes.json().company.id as string;
+
+      const partyRes = await database.pool.query<{ id: string }>(
+        `INSERT INTO parties (company_id, code, name_en, type)
+         VALUES ($1, 'CUST-SUM', 'Summary Customer Ltd', 'CUSTOMER') RETURNING id`,
+        [coId],
+      );
+      const partyId = partyRes.rows[0]!.id;
+
+      const fyRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2026-07-01',
+        endDate: '2027-06-30',
+      });
+      expect(fyRes.statusCode, fyRes.body).toBe(201);
+
+      const bankAcctRes = await database.pool.query<{ id: string }>(
+        `INSERT INTO accounts (company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger)
+         VALUES ($1, '1010', 'Bank', 'ASSET', 'CURRENT_ASSET', 'NA_BALANCE_SHEET', 'BANK_MFS') RETURNING id`,
+        [coId],
+      );
+      const revAcctRes = await database.pool.query<{ id: string }>(
+        `INSERT INTO accounts (company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger)
+         VALUES ($1, '4110', 'Service Revenue', 'REVENUE', 'OPERATING_REVENUE', 'OPERATING', 'NONE') RETURNING id`,
+        [coId],
+      );
+      const bankMasterRes = await database.pool.query<{ id: string }>(
+        `INSERT INTO bank_accounts (company_id, name, kind, gl_account_id)
+         VALUES ($1, 'Main Bank', 'BANK', $2) RETURNING id`,
+        [coId, bankAcctRes.rows[0]!.id],
+      );
+      const bankAccountId = bankMasterRes.rows[0]!.id;
+      const bankGlId = bankAcctRes.rows[0]!.id;
+      const revGlId = revAcctRes.rows[0]!.id;
+
+      const sessionRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [fixture.ownerId],
+      );
+      const sessionId = sessionRes.rows[0]?.id ?? randomUUID();
+
+      async function postDummyJournal(date: string, narration: string): Promise<string> {
+        const posted = await withTransaction(database.pool, (client) =>
+          postSystemJournalWithinTransaction(client, {
+            organisationId: fixture.organisationId,
+            actorUserId: fixture.ownerId,
+            sessionId,
+            ip: '127.0.0.1',
+            userAgent: 'task4-summary-test',
+            requestId: randomUUID(),
+            companyId: coId,
+            date,
+            narration,
+            sourceModule: 'MANUAL_JOURNAL',
+            lines: [
+              { accountId: bankGlId, debit: '100.00', credit: '0.00' },
+              { accountId: revGlId, debit: '0.00', credit: '100.00' },
+            ],
+          }),
+        );
+        return posted.id;
+      }
+
+      // Seed 120 POSTED open invoices (100 current, 20 overdue as of 2026-12-01), each 100,000 poisha (1,000.00 BDT)
+      for (let i = 1; i <= 120; i += 1) {
+        const isOverdue = i <= 20;
+        const dueDate = isOverdue ? '2026-11-15' : '2026-12-30';
+        const docId = randomUUID();
+        await database.pool.query(
+          `INSERT INTO sales_documents (
+             id, company_id, doc_type, status, document_no, statutory_serial, statutory_series,
+             party_id, doc_date, due_date, payment_terms_days, currency, narration_en,
+             subtotal_poisha, discount_poisha, vat_poisha, gross_poisha,
+             tax_pack_version, tax_decision_state, tax_snapshot_json, created_by
+           ) VALUES ($1,$2,'SALES_INVOICE','DRAFT',NULL,NULL,NULL,$3,'2026-11-01',$4,15,'BDT',$5,100000,0,0,100000,$6,'SUPPORTED','{}'::jsonb,$7)`,
+          [docId, coId, partyId, dueDate, `Open invoice ${i}`, TAX_PACK, fixture.ownerId],
+        );
+        await database.pool.query(
+          `UPDATE sales_documents
+              SET status = 'POSTED', document_no = $3, statutory_serial = $4, statutory_series = 'M63',
+                  posted_at = now(), posted_by = $5
+            WHERE company_id = $1 AND id = $2`,
+          [
+            coId,
+            docId,
+            `INV-SUM-${String(i).padStart(4, '0')}`,
+            `M63-SUM-${String(i).padStart(4, '0')}`,
+            fixture.ownerId,
+          ],
+        );
+      }
+
+      // 1 REVERSED invoice (must be excluded from open/overdue/draft, counted in totalDocumentCount)
+      const reversedInvId = randomUUID();
+      const invReversalJournalId = await postDummyJournal('2026-11-02', 'Reversal journal for INV-SUM-REV');
+      await database.pool.query(
+        `INSERT INTO sales_documents (
+           id, company_id, doc_type, status, document_no, statutory_serial, statutory_series,
+           party_id, doc_date, due_date, payment_terms_days, currency, narration_en,
+           subtotal_poisha, discount_poisha, vat_poisha, gross_poisha,
+           tax_pack_version, tax_decision_state, tax_snapshot_json, created_by
+         ) VALUES ($1,$2,'SALES_INVOICE','DRAFT',NULL,NULL,NULL,$3,'2026-11-01','2026-11-10',10,'BDT','Reversed inv',500000,0,0,500000,$4,'SUPPORTED','{}'::jsonb,$5)`,
+        [reversedInvId, coId, partyId, TAX_PACK, fixture.ownerId],
+      );
+      await database.pool.query(
+        `UPDATE sales_documents
+            SET status = 'POSTED', document_no = 'INV-SUM-REV', statutory_serial = 'M63-SUM-REV',
+                statutory_series = 'M63', posted_at = now(), posted_by = $3
+          WHERE company_id = $1 AND id = $2`,
+        [coId, reversedInvId, fixture.ownerId],
+      );
+      await database.pool.query(
+        `UPDATE sales_documents
+            SET status = 'REVERSED', reversed_at = now(), reversed_by = $3, reversal_journal_id = $4
+          WHERE company_id = $1 AND id = $2`,
+        [coId, reversedInvId, fixture.ownerId, invReversalJournalId],
+      );
+
+      // 2 DRAFT / APPROVED invoices (50,000 + 75,000 = 125,000 poisha)
+      await database.pool.query(
+        `INSERT INTO sales_documents (
+           company_id, doc_type, status, party_id, doc_date, due_date,
+           payment_terms_days, currency, narration_en, subtotal_poisha, discount_poisha,
+           vat_poisha, gross_poisha, created_by
+         ) VALUES
+           ($1,'SALES_INVOICE','DRAFT',$2,'2026-11-20','2026-12-20',30,'BDT','Draft inv',50000,0,0,50000,$3),
+           ($1,'SALES_INVOICE','APPROVED',$2,'2026-11-21','2026-12-21',30,'BDT','Approved inv',75000,0,0,75000,$3)`,
+        [coId, partyId, fixture.ownerId],
+      );
+
+      // 1 active quotation (25,000 poisha) + 1 CONVERTED quotation (99,000 poisha, excluded from quotationCount/amount)
+      await database.pool.query(
+        `INSERT INTO sales_documents (
+           company_id, doc_type, status, party_id, doc_date, due_date,
+           payment_terms_days, currency, narration_en, subtotal_poisha, discount_poisha,
+           vat_poisha, gross_poisha, created_by
+         ) VALUES
+           ($1,'SALES_QUOTATION','DRAFT',$2,'2026-11-22','2026-12-22',30,'BDT','Active quote',25000,0,0,25000,$3),
+           ($1,'PROFORMA_INVOICE','CONVERTED',$2,'2026-11-23','2026-12-23',30,'BDT','Converted proforma',99000,0,0,99000,$3)`,
+        [coId, partyId, fixture.ownerId],
+      );
+
+      // 2 POSTED receipts (40,000 + 60,000 = 100,000) + 1 REVERSED receipt (88,000, excluded)
+      const rctJ1 = await postDummyJournal('2026-11-25', 'Receipt 1 journal');
+      const rctJ2 = await postDummyJournal('2026-11-26', 'Receipt 2 journal');
+      const rctJ3 = await postDummyJournal('2026-11-27', 'Receipt 3 journal');
+      const rctJ3Rev = await postDummyJournal('2026-11-28', 'Receipt 3 reversal journal');
+      await database.pool.query(
+        `INSERT INTO sales_receipts (
+           company_id, status, receipt_number, receipt_date, party_id, bank_account_id,
+           amount_poisha, journal_id, idempotency_key, created_by
+         ) VALUES
+           ($1,'POSTED','RCT-SUM-001','2026-11-25',$2,$3,40000,$4,'sum-rct-1',$7),
+           ($1,'POSTED','RCT-SUM-002','2026-11-26',$2,$3,60000,$5,'sum-rct-2',$7),
+           ($1,'POSTED','RCT-SUM-003','2026-11-27',$2,$3,88000,$6,'sum-rct-3',$7)`,
+        [coId, partyId, bankAccountId, rctJ1, rctJ2, rctJ3, fixture.ownerId],
+      );
+      await database.pool.query(
+        `UPDATE sales_receipts
+            SET status = 'REVERSED', reversed_at = now(), reversed_by = $2, reversal_journal_id = $3
+          WHERE company_id = $1 AND receipt_number = 'RCT-SUM-003'`,
+        [coId, fixture.ownerId, rctJ3Rev],
+      );
+
+      const res = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/sales/summary?asOf=2026-12-01`,
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().summary).toEqual({
+        asOf: '2026-12-01',
+        openInvoiceCount: 120,
+        outstandingPoisha: '12000000',
+        outstandingBdt: '120000.00',
+        overdueInvoiceCount: 20,
+        overduePoisha: '2000000',
+        overdueBdt: '20000.00',
+        postedReceiptCount: 2,
+        collectedPoisha: '100000',
+        collectedBdt: '1000.00',
+        draftInvoiceCount: 2,
+        quotationCount: 1,
+        draftAndQuotationPoisha: '150000',
+        draftAndQuotationBdt: '1500.00',
+        totalDocumentCount: 125,
+      });
+
+      const invalidRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/sales/summary?asOf=not-a-date`,
+      );
+      expect(invalidRes.statusCode).toBe(400);
+    });
+
+    it('classifies custom 6-digit account 902000 via taxClassification and statementNoteRef instead of code prefixes or name substrings', async () => {
+      const suffix = `ifrs-${randomUUID().slice(0, 6)}`;
+      const coRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/organisations/${fixture.organisationId}/companies`,
+        {
+          legalName: `Metadata IFRS ${suffix} Ltd`,
+          entityType: 'PRIVATE_LIMITED',
+          industry: 'SERVICES_IT',
+          tin: '123456789',
+          bin: '123456789-0101',
+          rjscNo: `IFRS-${suffix}/2026`,
+          address: 'House 11, Road 11, Banani, Dhaka 1213',
+          phone: '+8801700000011',
+          email: `ifrs-${suffix}@example.test`,
+          reportingFramework: 'IFRS_FRC_ADOPTED',
+        },
+      );
+      expect(coRes.statusCode, coRes.body).toBe(201);
+      const coId = coRes.json().company.id as string;
+
+      const fyRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+        startDate: '2025-07-01',
+        endDate: '2026-06-30',
+      });
+      expect(fyRes.statusCode, fyRes.body).toBe(201);
+      const junePeriod = (fyRes.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+        (p) => p.code === '2026-06',
+      )!;
+
+      const bankRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '1010',
+        nameEn: 'Operating Bank',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(bankRes.statusCode, bankRes.body).toBe(201);
+      const bankId = bankRes.json().account.id as string;
+
+      const currentTaxRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '5510',
+        nameEn: 'Current Income Tax',
+        accountType: 'EXPENSE',
+        subCategory: 'TAX_EXPENSE',
+        ifrsCategory: 'INCOME_TAX',
+        controlSubledger: 'NONE',
+        statementNoteRef: 'Note 26',
+        taxClassification: 'CURRENT_TAX',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(currentTaxRes.statusCode, currentTaxRes.body).toBe(201);
+      const currentTaxId = currentTaxRes.json().account.id as string;
+
+      const customDeferredRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '902000',
+        nameEn: 'Statutory Tax Timing 902000',
+        accountType: 'EXPENSE',
+        subCategory: 'TAX_EXPENSE',
+        ifrsCategory: 'INCOME_TAX',
+        controlSubledger: 'NONE',
+        statementNoteRef: 'Note 99',
+        taxClassification: 'DEFERRED_TAX',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(customDeferredRes.statusCode, customDeferredRes.body).toBe(201);
+      expect(customDeferredRes.json().account.statementNoteRef).toBe('Note 99');
+      expect(customDeferredRes.json().account.taxClassification).toBe('DEFERRED_TAX');
+      const customDeferredId = customDeferredRes.json().account.id as string;
+
+      const sessionRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [fixture.ownerId],
+      );
+      await withTransaction(database.pool, (client) =>
+        postSystemJournalWithinTransaction(client, {
+          organisationId: fixture.organisationId,
+          actorUserId: fixture.ownerId,
+          sessionId: sessionRes.rows[0]?.id ?? randomUUID(),
+          ip: '127.0.0.1',
+          userAgent: 'task4-metadata-test',
+          requestId: randomUUID(),
+          companyId: coId,
+          date: '2026-06-15',
+          narration: 'Current and timing tax provision',
+          sourceModule: 'MANUAL_JOURNAL',
+          lines: [
+            { accountId: currentTaxId, debit: '100.00', credit: '0.00' },
+            { accountId: customDeferredId, debit: '250.00', credit: '0.00' },
+            { accountId: bankId, debit: '0.00', credit: '350.00' },
+          ],
+        }),
+      );
+
+      const pnlRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/profit-and-loss?periodId=${junePeriod.id}`,
+      );
+      expect(pnlRes.statusCode, pnlRes.body).toBe(200);
+      const report = pnlRes.json().report;
+      expect(report.totals.deferredTaxPoisha).toBe('25000');
+      expect(report.totals.currentTaxPoisha).toBe('10000');
+      expect(report.totals.taxExpensePoisha).toBe('35000');
+
+      const taxSection = (
+        report.sections as Array<{
+          key: string;
+          lines: Array<{ accountCode: string; noteRef?: string | null; taxClassification?: string }>;
+        }>
+      ).find((section) => section.key === 'incomeTax');
+      expect(taxSection).toBeTruthy();
+      const customLine = taxSection!.lines.find((line) => line.accountCode === '902000');
+      expect(customLine).toBeTruthy();
+      expect(customLine!.noteRef).toBe('Note 99');
+      expect(customLine!.taxClassification).toBe('DEFERRED_TAX');
+
+      const drillRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/statements/drill-down?noteRef=Note%2099&from=2026-06-01&to=2026-06-30`,
+      );
+      expect(drillRes.statusCode, drillRes.body).toBe(200);
+      expect(
+        (drillRes.json().drillDown.level1.accounts as Array<{ accountCode: string }>).some(
+          (account) => account.accountCode === '902000',
+        ),
+      ).toBe(true);
+    });
+  });
 });
 
 async function createFixture(database: TestDatabase, app: AppInstance): Promise<Fixture> {

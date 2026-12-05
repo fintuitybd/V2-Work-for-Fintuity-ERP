@@ -10,6 +10,8 @@ import type { StockMovement } from '../src/inventory/api';
 import type { Item, Party, Warehouse } from '../src/masters/api';
 import PayrollPage from '../src/pages/payroll/PayrollPage';
 import { shouldRetryDashboardVatReturn } from '../src/pages/dashboard/DashboardPage';
+import { SalesSummarySection } from '../src/pages/sales/SalesPage';
+import type { SalesSummary } from '../src/sales/api';
 import { emptyItemForm, ItemPanel } from '../src/pages/masters/ItemPanel';
 import {
   PurchaseDetailPanel,
@@ -748,5 +750,75 @@ describe('service_sme pilot scope UI defaults & retry guards', () => {
         isServiceSmePilot: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe('SalesSummarySection degraded error & server KPI rendering', () => {
+  it('renders an explicit role="alert" error banner on 500 failure and never renders 0.00 / ৳ 0.00 KPI cards', () => {
+    const html = renderToString(
+      createElement(
+        Providers,
+        null,
+        createElement(SalesSummarySection, {
+          summary: null,
+          loading: false,
+          error: 'Internal server error (HTTP 500)',
+          locale: 'en-BD',
+          activeTab: 'DOCUMENTS',
+          docFilter: 'ALL',
+          canViewReports: true,
+          onSelectTab: () => undefined,
+          onRetry: () => undefined,
+        }),
+      ),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Internal server error (HTTP 500)');
+    expect(html).toContain('Retry');
+    expect(html).not.toContain('0.00');
+    expect(html).not.toContain('৳ 0.00');
+  });
+
+  it('renders 120 open invoices and formatted BDT KPIs directly from server SalesSummary', () => {
+    const summary: SalesSummary = {
+      asOf: '2026-12-01',
+      openInvoiceCount: 120,
+      outstandingPoisha: '12000000',
+      outstandingBdt: '120000.00',
+      overdueInvoiceCount: 20,
+      overduePoisha: '2000000',
+      overdueBdt: '20000.00',
+      postedReceiptCount: 2,
+      collectedPoisha: '100000',
+      collectedBdt: '1000.00',
+      draftInvoiceCount: 3,
+      quotationCount: 4,
+      draftAndQuotationPoisha: '150000',
+      draftAndQuotationBdt: '1500.00',
+      totalDocumentCount: 129,
+    };
+    const html = renderToString(
+      createElement(
+        Providers,
+        null,
+        createElement(SalesSummarySection, {
+          summary,
+          loading: false,
+          error: null,
+          locale: 'en-BD',
+          activeTab: 'DOCUMENTS',
+          docFilter: 'ALL',
+          canViewReports: true,
+          onSelectTab: () => undefined,
+          onRetry: () => undefined,
+        }),
+      ),
+    );
+    expect(html).toContain('120');
+    expect(html).toContain('1,20,000.00');
+    expect(html).toContain('20,000.00');
+    expect(html).toContain('1,000.00');
+    expect(html).toContain('1,500.00');
+    expect(html).not.toContain('role="alert"');
   });
 });

@@ -1280,8 +1280,9 @@ export async function getStatementDrillDown(
       sub_category: string;
       ifrs_category: string;
       account_type: string;
+      statement_note_ref: string | null;
     }>(
-      `SELECT id, code, name_en, sub_category, ifrs_category, account_type
+      `SELECT id, code, name_en, sub_category, ifrs_category, account_type, statement_note_ref
          FROM accounts
         WHERE company_id = $1 AND is_active = true
         ORDER BY code ASC`,
@@ -1294,7 +1295,9 @@ export async function getStatementDrillDown(
     } else if (input.accountCode) {
       targetAccounts = targetAccounts.filter((a) => a.code.startsWith(input.accountCode!));
     } else if (input.noteRef) {
-      targetAccounts = targetAccounts.filter((a) => resolveNoteRef(a.code) === input.noteRef);
+      targetAccounts = targetAccounts.filter(
+        (a) => resolveNoteRef(a.code, a.account_type, a.sub_category, a.statement_note_ref) === input.noteRef,
+      );
     }
 
     if (targetAccounts.length === 0) {

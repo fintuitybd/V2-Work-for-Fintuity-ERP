@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
-import { localized } from '../../core/i18n';
+import { localized, type Locale } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
 import { setupApi } from '../../setup/api';
@@ -26,7 +26,7 @@ import {
   type SalesDocument,
   type SalesDocumentSummary,
   type SalesDocumentType,
-  type SalesReceiptSummary,
+  type SalesSummary,
   type SalesTaxPolicy,
 } from '../../sales/api';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
@@ -34,7 +34,7 @@ import { PageHeader } from '../../shell/PageHeader';
 import { MasterDetailSplitLayout } from '../../components/ui/ConnectedDocumentHeader';
 import { formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import type { SalesRefs } from './salesRefs';
-import { SALES_INPUT, StatusChip, capsTrackingClass, formatDate, todayIso } from './salesUi';
+import { SALES_INPUT, StatusChip, capsTrackingClass, formatDate } from './salesUi';
 import { DocumentListPanel } from './DocumentListPanel';
 import { DocumentDetailPanel } from './DocumentDetailPanel';
 import { InvoiceFormPanel } from './InvoiceFormPanel';
@@ -101,6 +101,184 @@ function resolveFormModeFromQuery(
   return null;
 }
 
+export interface SalesSummarySectionProps {
+  summary: SalesSummary | null;
+  loading: boolean;
+  error: string | null;
+  locale: Locale;
+  activeTab: TabKey;
+  docFilter: DocFilterKey;
+  canViewReports: boolean;
+  onSelectTab: (tab: TabKey, nextFilter?: DocFilterKey | null) => void;
+  onRetry: () => void;
+}
+
+export function SalesSummarySection({
+  summary,
+  loading,
+  error,
+  locale,
+  activeTab,
+  docFilter,
+  canViewReports,
+  onSelectTab,
+  onRetry,
+}: SalesSummarySectionProps) {
+  const L = (en: string, bn: string) => localized(locale, en, bn);
+
+  if (error) {
+    return (
+      <section aria-label={L('Sales & receivables snapshot', 'বিক্রয় ও প্রাপ্য সংক্ষেপ')}>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-ql border border-ql-danger/35 bg-ql-danger-soft px-4 py-3 text-[13px] text-ql-danger"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">
+                {L('Could not load sales summary KPIs', 'বিক্রয় সারসংক্ষেপ তথ্য লোড করা যায়নি')}
+              </p>
+              <p className="mt-0.5 text-[12.5px]">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="ql-btn ql-btn-secondary min-h-8 border-ql-danger/35 px-3 text-[12px] text-ql-danger"
+          >
+            {L('Retry', 'আবার চেষ্টা করুন')}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (loading && !summary) {
+    return (
+      <section
+        aria-label={L('Sales & receivables snapshot', 'বিক্রয় ও প্রাপ্য সংক্ষেপ')}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        {[0, 1, 2, 3].map((slot) => (
+          <div
+            key={slot}
+            role="status"
+            aria-label={L('Loading sales summary…', 'বিক্রয় সারসংক্ষেপ লোড হচ্ছে…')}
+            className="ql-apple-card space-y-3 p-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="ql-skeleton h-3.5 w-28" />
+              <div className="ql-skeleton h-7 w-7 rounded-[7px]" />
+            </div>
+            <div className="ql-skeleton h-6 w-32" />
+            <div className="ql-skeleton h-3.5 w-24" />
+          </div>
+        ))}
+      </section>
+    );
+  }
+
+  if (!summary) {
+    return null;
+  }
+
+  const summaryMetrics = [
+    {
+      id: 'outstanding',
+      targetTab: 'DOCUMENTS' as TabKey,
+      targetFilter: 'SALES_INVOICE' as DocFilterKey,
+      label: L('Outstanding receivables', 'বকেয়া প্রাপ্য'),
+      value: formatPoishaBdt(toBigIntSafe(summary.outstandingPoisha), locale),
+      note: `${summary.openInvoiceCount} ${L('open invoices', 'খোলা চালান')}`,
+      icon: ReceiptText,
+      tintClass: 'bg-ql-brand-soft text-ql-brand',
+    },
+    {
+      id: 'overdue',
+      targetTab: 'AGEING' as TabKey,
+      targetFilter: null,
+      label: L('Overdue balance', 'মেয়াদোত্তীর্ণ বকেয়া'),
+      value: formatPoishaBdt(toBigIntSafe(summary.overduePoisha), locale),
+      note:
+        summary.overdueInvoiceCount > 0
+          ? `${summary.overdueInvoiceCount} ${L('invoices past due', 'মেয়াদোত্তীর্ণ চালান')}`
+          : L('All open invoices within terms', 'সব চালান সময়সীমার মধ্যে'),
+      icon: Clock3,
+      tintClass: 'bg-ql-danger-soft text-ql-danger',
+    },
+    {
+      id: 'collected',
+      targetTab: 'RECEIPTS' as TabKey,
+      targetFilter: null,
+      label: L('Receipts collected', 'আদায় ও রিসিট'),
+      value: formatPoishaBdt(toBigIntSafe(summary.collectedPoisha), locale),
+      note: `${summary.postedReceiptCount} ${L('posted receipts', 'পোস্টকৃত রিসিট')}`,
+      icon: BadgeCheck,
+      tintClass: 'bg-ql-accent-soft text-ql-accent',
+    },
+    {
+      id: 'drafts',
+      targetTab: 'DOCUMENTS' as TabKey,
+      targetFilter: 'SALES_QUOTATION' as DocFilterKey,
+      label: L('Drafts & quotations', 'খসড়া ও কোটেশন'),
+      value: formatPoishaBdt(toBigIntSafe(summary.draftAndQuotationPoisha), locale),
+      note: `${summary.draftInvoiceCount} ${L('drafts', 'খসড়া')} · ${summary.quotationCount} ${L('quotes', 'কোটেশন')}`,
+      icon: FilePenLine,
+      tintClass: 'bg-ql-sand text-ql-sand-ink',
+    },
+  ];
+
+  return (
+    <section
+      aria-label={L('Sales & receivables snapshot', 'বিক্রয় ও প্রাপ্য সংক্ষেপ')}
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+    >
+      {summaryMetrics.map((metric) => {
+        const Icon = metric.icon;
+        const resolvedTab = metric.targetTab === 'AGEING' && !canViewReports ? 'DOCUMENTS' : metric.targetTab;
+        const active =
+          activeTab === resolvedTab &&
+          (metric.targetFilter === null || docFilter === metric.targetFilter);
+        return (
+          <button
+            key={metric.id}
+            type="button"
+            onClick={() => onSelectTab(resolvedTab, metric.targetFilter)}
+            aria-pressed={active}
+            className={`ql-apple-card group flex flex-col justify-between p-4 text-left ${
+              active ? 'border-ql-accent/55 ring-1 ring-ql-accent/25' : ''
+            }`}
+          >
+            <div className="flex w-full items-center justify-between gap-2">
+              <span className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>
+                {metric.label}
+              </span>
+              <span className="flex items-center gap-1.5">
+                <ArrowUpRight
+                  size={13}
+                  aria-hidden="true"
+                  className="text-ql-ink-subtle opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                />
+                <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-[7px] ${metric.tintClass}`}>
+                  <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
+                </span>
+              </span>
+            </div>
+            <p className="ql-num mt-2.5 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-ink">
+              {metric.value}
+            </p>
+            <div className="mt-2.5 flex w-full items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
+              <span className="truncate">{metric.note}</span>
+              {active ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ql-accent" aria-hidden="true" /> : null}
+            </div>
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
 export default function SalesPage() {
   const { locale } = usePreferences();
   const auth = useAuth();
@@ -124,99 +302,66 @@ export default function SalesPage() {
   const [selectedDocument, setSelectedDocument] = useState<SalesDocument | null>(null);
   const [receiptSeed, setReceiptSeed] = useState<{ partyId: string; invoiceId: string; key: number } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [summaryRefreshKey, setSummaryRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pipelineDocs, setPipelineDocs] = useState<SalesDocumentSummary[]>([]);
-  const [pipelineReceipts, setPipelineReceipts] = useState<SalesReceiptSummary[]>([]);
+  const [summary, setSummary] = useState<SalesSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const selectedDocumentId = selectedDocument?.id ?? null;
 
   useEffect(() => {
     if (!companyId) return;
     let cancelled = false;
-    void Promise.all([
-      salesApi.documents(companyId, { limit: 100 }).catch(() => ({ entries: [] as SalesDocumentSummary[] })),
-      salesApi.receipts(companyId, { limit: 100 }).catch(() => ({ entries: [] as SalesReceiptSummary[] })),
-    ]).then(([docsRes, recRes]) => {
-      if (cancelled) return;
-      setPipelineDocs(docsRes.entries);
-      setPipelineReceipts(recRes.entries);
-    });
+    setSummaryLoading(true);
+    setSummaryError(null);
+    void salesApi
+      .summary(companyId)
+      .then((res) => {
+        if (cancelled) return;
+        setSummary(res.summary);
+      })
+      .catch((caught) => {
+        if (cancelled) return;
+        setSummaryError(apiErrorMessage(caught));
+      })
+      .finally(() => {
+        if (!cancelled) setSummaryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, refreshKey, summaryRefreshKey]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    void salesApi
+      .documents(companyId, { limit: 100 })
+      .then((docsRes) => {
+        if (cancelled) return;
+        setPipelineDocs(docsRes.entries);
+      })
+      .catch((caught) => {
+        if (cancelled) return;
+        setError(apiErrorMessage(caught));
+      });
     return () => {
       cancelled = true;
     };
   }, [companyId, refreshKey]);
 
-  const { summaryMetrics, tabCounts } = useMemo(() => {
-    const today = todayIso();
-    const quotations = pipelineDocs.filter(
-      (d) => d.docType === 'SALES_QUOTATION' || d.docType === 'PROFORMA_INVOICE',
-    );
-    const invoices = pipelineDocs.filter((d) => d.docType === 'SALES_INVOICE' && d.status !== 'REVERSED');
-    const activeReceipts = pipelineReceipts.filter((r) => r.status === 'POSTED');
-
-    const openInvoices = invoices.filter((d) => toBigIntSafe(d.outstandingPoisha) > 0n);
-    const overdueInvoices = openInvoices.filter((d) => Boolean(d.dueDate) && d.dueDate.slice(0, 10) < today);
-    const draftInvoices = invoices.filter((d) => d.status === 'DRAFT' || d.status === 'APPROVED');
-
-    const outstandingPoisha = openInvoices.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n);
-    const overduePoisha = overdueInvoices.reduce((sum, d) => sum + toBigIntSafe(d.outstandingPoisha), 0n);
-    const collectedPoisha = activeReceipts.reduce((sum, r) => sum + toBigIntSafe(r.amountPoisha), 0n);
-    const draftQuotePoisha =
-      draftInvoices.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n) +
-      quotations.reduce((sum, d) => sum + toBigIntSafe(d.grossPoisha), 0n);
-
-    return {
-      summaryMetrics: [
-        {
-          id: 'outstanding',
-          targetTab: 'DOCUMENTS' as TabKey,
-          targetFilter: 'SALES_INVOICE' as DocFilterKey,
-          label: L('Outstanding receivables', 'বকেয়া প্রাপ্য'),
-          value: formatPoishaBdt(outstandingPoisha, locale),
-          note: `${openInvoices.length} ${L('open invoices', 'খোলা চালান')}`,
-          icon: ReceiptText,
-          tintClass: 'bg-ql-brand-soft text-ql-brand',
-        },
-        {
-          id: 'overdue',
-          targetTab: 'AGEING' as TabKey,
-          targetFilter: null,
-          label: L('Overdue balance', 'মেয়াদোত্তীর্ণ বকেয়া'),
-          value: formatPoishaBdt(overduePoisha, locale),
-          note:
-            overdueInvoices.length > 0
-              ? `${overdueInvoices.length} ${L('invoices past due', 'মেয়াদোত্তীর্ণ চালান')}`
-              : L('All open invoices within terms', 'সব চালান সময়সীমার মধ্যে'),
-          icon: Clock3,
-          tintClass: 'bg-ql-danger-soft text-ql-danger',
-        },
-        {
-          id: 'collected',
-          targetTab: 'RECEIPTS' as TabKey,
-          targetFilter: null,
-          label: L('Receipts collected', 'আদায় ও রিসিট'),
-          value: formatPoishaBdt(collectedPoisha, locale),
-          note: `${activeReceipts.length} ${L('posted receipts', 'পোস্টকৃত রিসিট')}`,
-          icon: BadgeCheck,
-          tintClass: 'bg-ql-accent-soft text-ql-accent',
-        },
-        {
-          id: 'drafts',
-          targetTab: 'DOCUMENTS' as TabKey,
-          targetFilter: 'SALES_QUOTATION' as DocFilterKey,
-          label: L('Drafts & quotations', 'খসড়া ও কোটেশন'),
-          value: formatPoishaBdt(draftQuotePoisha, locale),
-          note: `${draftInvoices.length} ${L('drafts', 'খসড়া')} · ${quotations.length} ${L('quotes', 'কোটেশন')}`,
-          icon: FilePenLine,
-          tintClass: 'bg-ql-sand text-ql-sand-ink',
-        },
-      ],
-      tabCounts: {
-        DOCUMENTS: pipelineDocs.length,
-        RECEIPTS: activeReceipts.length,
-      } as Partial<Record<TabKey, number>>,
-    };
-  }, [L, locale, pipelineDocs, pipelineReceipts]);
+  const tabCounts: Partial<Record<TabKey, number>> = useMemo(
+    () =>
+      summary
+        ? {
+            DOCUMENTS: summary.totalDocumentCount,
+            RECEIPTS: summary.postedReceiptCount,
+          }
+        : {},
+    [summary],
+  );
 
   const filteredRailDocs = useMemo(() => {
     const q = docSearch.trim().toLowerCase();
@@ -458,52 +603,17 @@ export default function SalesPage() {
         }
       />
 
-      <section
-        aria-label={L('Sales & receivables snapshot', 'বিক্রয় ও প্রাপ্য সংক্ষেপ')}
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
-      >
-        {summaryMetrics.map((metric) => {
-          const Icon = metric.icon;
-          const resolvedTab = metric.targetTab === 'AGEING' && !canViewReports ? 'DOCUMENTS' : metric.targetTab;
-          const active =
-            tab === resolvedTab &&
-            (metric.targetFilter === null || docFilter === metric.targetFilter);
-          return (
-            <button
-              key={metric.id}
-              type="button"
-              onClick={() => selectTab(resolvedTab, metric.targetFilter)}
-              aria-pressed={active}
-              className={`ql-apple-card group flex flex-col justify-between p-4 text-left ${
-                active ? 'border-ql-accent/55 ring-1 ring-ql-accent/25' : ''
-              }`}
-            >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className={`text-[12px] font-semibold text-ql-ink-muted ${capsTrackingClass(locale)}`}>
-                  {metric.label}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <ArrowUpRight
-                    size={13}
-                    aria-hidden="true"
-                    className="text-ql-ink-subtle opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
-                  />
-                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-[7px] ${metric.tintClass}`}>
-                    <Icon size={15} strokeWidth={1.85} aria-hidden="true" />
-                  </span>
-                </span>
-              </div>
-              <p className="ql-num mt-2.5 text-[22px] font-semibold leading-none tracking-[-0.03em] text-ql-ink">
-                {metric.value}
-              </p>
-              <div className="mt-2.5 flex w-full items-center justify-between gap-2 text-[12px] text-ql-ink-muted">
-                <span className="truncate">{metric.note}</span>
-                {active ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ql-accent" aria-hidden="true" /> : null}
-              </div>
-            </button>
-          );
-        })}
-      </section>
+      <SalesSummarySection
+        summary={summary}
+        loading={summaryLoading}
+        error={summaryError}
+        locale={locale}
+        activeTab={tab}
+        docFilter={docFilter}
+        canViewReports={canViewReports}
+        onSelectTab={selectTab}
+        onRetry={() => setSummaryRefreshKey((value) => value + 1)}
+      />
 
       {policy && !policy.canPost ? (
         <div

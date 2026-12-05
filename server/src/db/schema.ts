@@ -396,6 +396,8 @@ export const accounts = pgTable(
     accountType: text('account_type').notNull(),
     subCategory: text('sub_category').notNull(),
     ifrsCategory: text('ifrs_category').notNull().default('NA_BALANCE_SHEET'),
+    statementNoteRef: text('statement_note_ref'),
+    taxClassification: text('tax_classification').notNull().default('NONE'),
     parentId: uuid('parent_id'),
     controlSubledger: text('control_subledger').notNull().default('NONE'),
     currency: text('currency').notNull().default('BDT'),

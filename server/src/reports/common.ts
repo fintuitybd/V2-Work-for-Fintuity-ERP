@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
+import { type AccountTaxClassification } from '../company/constants.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
 import type { ReportCheckDto, ReportScopeDto } from './types.ts';
 
@@ -415,6 +416,8 @@ export interface AccountBalanceRow {
   accountType: string;
   subCategory: string;
   controlSubledger: string;
+  statementNoteRef: string | null;
+  taxClassification: AccountTaxClassification;
   openingDebit: bigint;
   openingCredit: bigint;
   periodDebit: bigint;
@@ -431,6 +434,8 @@ interface AccountBalanceQueryRow {
   account_type: string;
   sub_category: string;
   control_subledger: string;
+  statement_note_ref: string | null;
+  tax_classification: AccountTaxClassification;
   opening_debit: string;
   opening_credit: string;
   period_debit: string;
@@ -471,6 +476,7 @@ export async function loadAccountBalances(
   }
   const result = await database.query<AccountBalanceQueryRow>(
     `SELECT a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category, a.control_subledger,
+            a.statement_note_ref, a.tax_classification,
             COALESCE(m.opening_debit, 0)::text AS opening_debit,
             COALESCE(m.opening_credit, 0)::text AS opening_credit,
             COALESCE(m.period_debit, 0)::text AS period_debit,
@@ -507,6 +513,8 @@ export async function loadAccountBalances(
     accountType: row.account_type,
     subCategory: row.sub_category,
     controlSubledger: row.control_subledger,
+    statementNoteRef: row.statement_note_ref,
+    taxClassification: row.tax_classification,
     openingDebit: BigInt(row.opening_debit),
     openingCredit: BigInt(row.opening_credit),
     periodDebit: BigInt(row.period_debit),

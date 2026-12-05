@@ -2742,3 +2742,124 @@ export async function reverseSalesDocument(
 export async function getSalesTaxPolicyForCompany(database: Queryable, companyId: string) {
   return getSalesTaxPolicy(database, companyId);
 }
+
+export interface SalesSummaryDto {
+  asOf: string;
+  openInvoiceCount: number;
+  outstandingPoisha: string;
+  outstandingBdt: string;
+  overdueInvoiceCount: number;
+  overduePoisha: string;
+  overdueBdt: string;
+  postedReceiptCount: number;
+  collectedPoisha: string;
+  collectedBdt: string;
+  draftInvoiceCount: number;
+  quotationCount: number;
+  draftAndQuotationPoisha: string;
+  draftAndQuotationBdt: string;
+  totalDocumentCount: number;
+}
+
+export async function getSalesSummary(database: Queryable, companyId: string, asOf?: string): Promise<SalesSummaryDto> {
+  const asOfDate = asOf ?? formatIsoDate(new Date());
+  if (!isValidIsoDate(asOfDate)) {
+    throw new AppError(400, 'SALES_SUMMARY_AS_OF_INVALID', 'asOf must be a valid YYYY-MM-DD calendar date.');
+  }
+
+  const result = await database.query<{
+    open_invoice_count: number;
+    outstanding_poisha: string;
+    overdue_invoice_count: number;
+    overdue_poisha: string;
+    posted_receipt_count: number;
+    collected_poisha: string;
+    draft_invoice_count: number;
+    quotation_count: number;
+    draft_and_quotation_poisha: string;
+    total_document_count: number;
+  }>(
+    `WITH open_invoices AS (
+       SELECT d.due_date, o.outstanding_poisha
+         FROM sales_documents d
+         JOIN sales_ar_open_items o ON o.company_id = d.company_id AND o.document_id = d.id
+        WHERE d.company_id = $1
+          AND d.doc_type = 'SALES_INVOICE'
+          AND d.status <> 'REVERSED'
+          AND o.outstanding_poisha > 0
+     ),
+     open_totals AS (
+       SELECT COUNT(*)::int AS open_invoice_count,
+              COALESCE(SUM(outstanding_poisha), 0)::bigint::text AS outstanding_poisha,
+              COUNT(*) FILTER (WHERE due_date IS NOT NULL AND due_date < $2::date)::int AS overdue_invoice_count,
+              COALESCE(
+                SUM(outstanding_poisha) FILTER (WHERE due_date IS NOT NULL AND due_date < $2::date),
+                0
+              )::bigint::text AS overdue_poisha
+         FROM open_invoices
+     ),
+     receipt_totals AS (
+       SELECT COUNT(*)::int AS posted_receipt_count,
+              COALESCE(SUM(amount_poisha), 0)::bigint::text AS collected_poisha
+         FROM sales_receipts
+        WHERE company_id = $1
+          AND status = 'POSTED'
+     ),
+     doc_totals AS (
+       SELECT COUNT(*) FILTER (WHERE doc_type = 'SALES_INVOICE' AND status IN ('DRAFT', 'APPROVED'))::int AS draft_invoice_count,
+              COUNT(*) FILTER (
+                WHERE doc_type IN ('SALES_QUOTATION', 'PROFORMA_INVOICE')
+                  AND status NOT IN ('REVERSED', 'CONVERTED')
+              )::int AS quotation_count,
+              COALESCE(
+                SUM(gross_poisha) FILTER (
+                  WHERE (doc_type = 'SALES_INVOICE' AND status IN ('DRAFT', 'APPROVED'))
+                     OR (
+                       doc_type IN ('SALES_QUOTATION', 'PROFORMA_INVOICE')
+                       AND status NOT IN ('REVERSED', 'CONVERTED')
+                     )
+                ),
+                0
+              )::bigint::text AS draft_and_quotation_poisha,
+              COUNT(*)::int AS total_document_count
+         FROM sales_documents
+        WHERE company_id = $1
+     )
+     SELECT o.open_invoice_count, o.outstanding_poisha, o.overdue_invoice_count, o.overdue_poisha,
+            r.posted_receipt_count, r.collected_poisha,
+            d.draft_invoice_count, d.quotation_count, d.draft_and_quotation_poisha, d.total_document_count
+       FROM open_totals o, receipt_totals r, doc_totals d`,
+    [companyId, asOfDate],
+  );
+
+  const row = result.rows[0] ?? {
+    open_invoice_count: 0,
+    outstanding_poisha: '0',
+    overdue_invoice_count: 0,
+    overdue_poisha: '0',
+    posted_receipt_count: 0,
+    collected_poisha: '0',
+    draft_invoice_count: 0,
+    quotation_count: 0,
+    draft_and_quotation_poisha: '0',
+    total_document_count: 0,
+  };
+
+  return {
+    asOf: asOfDate,
+    openInvoiceCount: row.open_invoice_count,
+    outstandingPoisha: row.outstanding_poisha,
+    outstandingBdt: formatPoishaAsBdt(row.outstanding_poisha),
+    overdueInvoiceCount: row.overdue_invoice_count,
+    overduePoisha: row.overdue_poisha,
+    overdueBdt: formatPoishaAsBdt(row.overdue_poisha),
+    postedReceiptCount: row.posted_receipt_count,
+    collectedPoisha: row.collected_poisha,
+    collectedBdt: formatPoishaAsBdt(row.collected_poisha),
+    draftInvoiceCount: row.draft_invoice_count,
+    quotationCount: row.quotation_count,
+    draftAndQuotationPoisha: row.draft_and_quotation_poisha,
+    draftAndQuotationBdt: formatPoishaAsBdt(row.draft_and_quotation_poisha),
+    totalDocumentCount: row.total_document_count,
+  };
+}

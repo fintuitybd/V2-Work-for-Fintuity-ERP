@@ -4,7 +4,13 @@ import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
-import { ACCOUNT_SUB_CATEGORIES, ACCOUNT_TYPES, CONTROL_SUBLEDGERS, IFRS_CATEGORIES } from '../company/constants.ts';
+import {
+  ACCOUNT_SUB_CATEGORIES,
+  ACCOUNT_TAX_CLASSIFICATIONS,
+  ACCOUNT_TYPES,
+  CONTROL_SUBLEDGERS,
+  IFRS_CATEGORIES,
+} from '../company/constants.ts';
 import { createAccount, csvTemplate, importAccounts, listAccounts, updateAccount } from '../company/accountService.ts';
 import { computeOnboarding } from '../company/onboardingService.ts';
 
@@ -18,6 +24,8 @@ const accountSchema = z.object({
   accountType: z.enum(ACCOUNT_TYPES),
   subCategory: z.enum(ACCOUNT_SUB_CATEGORIES),
   ifrsCategory: z.enum(IFRS_CATEGORIES).default('NA_BALANCE_SHEET'),
+  statementNoteRef: z.string().trim().max(64).optional().nullable(),
+  taxClassification: z.enum(ACCOUNT_TAX_CLASSIFICATIONS).default('NONE'),
   parentId: z.string().uuid().optional().nullable(),
   controlSubledger: z.enum(CONTROL_SUBLEDGERS).default('NONE'),
   taxMapping: z.record(z.string(), z.string()).default({}),

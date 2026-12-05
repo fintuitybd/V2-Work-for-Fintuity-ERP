@@ -7,11 +7,13 @@ import { createPilotExclusionError } from '../auth/pilotScope.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { readIdempotencyKey } from '../idempotency.ts';
 import { TAX_CATEGORIES } from '../company/constants.ts';
+import { isValidIsoDate } from '../company/dates.ts';
 import {
   approveSalesDocument,
   convertQuotationToInvoice,
   createSalesDraft,
   getSalesDocument,
+  getSalesSummary,
   getSalesTaxPolicyForCompany,
   listSalesDocuments,
   postSalesDocument,
@@ -242,6 +244,15 @@ const openInvoicesQuery = z.object({
   asOf: z.string().min(10).max(10).optional(),
 });
 
+const summaryQuery = z.object({
+  asOf: z
+    .string()
+    .min(10)
+    .max(10)
+    .refine((value) => isValidIsoDate(value), { message: 'asOf must be a valid YYYY-MM-DD date.' })
+    .optional(),
+});
+
 const taxApprovalSchema = z.object({
   reviewerName: z.string().trim().min(3).max(200),
   reviewerQualification: z.string().trim().min(3).max(200),
@@ -323,6 +334,12 @@ function draftFromBody(body: z.infer<typeof documentSchema>) {
 }
 
 export const salesRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/companies/:companyId/sales/summary', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(summaryQuery, request.query);
+    return { summary: await getSalesSummary(app.db, companyId, query.asOf) };
+  });
+
   app.get('/companies/:companyId/sales/documents', { config: { auth: { mode: 'company' } } }, async (request) => {
     const { companyId } = parseInput(companyParams, request.params);
     const query = parseInput(listQuery, request.query);
