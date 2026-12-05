@@ -1,4 +1,6 @@
 import type { PoolClient } from 'pg';
+import type { AccountTaxClassification } from './constants.ts';
+import { resolveNoteRef } from '../reports/statements.ts';
 
 export type CoaPresetKey =
   | 'STANDARD_BD'
@@ -17,6 +19,8 @@ export interface DefaultCoaAccount {
   ifrsCategory: string;
   controlSubledger: string;
   parentCode?: string;
+  statementNoteRef?: string | null;
+  taxClassification?: AccountTaxClassification;
   taxMapping: Record<string, string>;
 }
 
@@ -634,6 +638,7 @@ const CORE_BD_ACCOUNTS: readonly DefaultCoaAccount[] = [
     accountType: 'EXPENSE',
     subCategory: 'TAX_EXPENSE',
     ifrsCategory: 'INCOME_TAX',
+    taxClassification: 'CURRENT_TAX',
     controlSubledger: 'NONE',
     parentCode: '5000',
     taxMapping: { vat: 'OUT_OF_SCOPE', tds: 'NONE' },
@@ -914,11 +919,15 @@ export async function preloadDefaultAccountsWithinTransaction(
         continue;
       }
       const parentId = acc.parentCode ? (idByCode.get(acc.parentCode) ?? null) : null;
+      const statementNoteRef = acc.statementNoteRef ?? (resolveNoteRef(acc.code) || null);
+      const taxClassification: AccountTaxClassification =
+        acc.taxClassification ?? (acc.subCategory === 'TAX_EXPENSE' ? 'CURRENT_TAX' : 'NONE');
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO accounts
            (company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
-            parent_id, control_subledger, currency, tax_mapping_json, is_active, created_by, updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'BDT',$10::jsonb,true,$11,$11)
+            statement_note_ref, tax_classification, parent_id, control_subledger, currency,
+            tax_mapping_json, is_active, created_by, updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'BDT',$12::jsonb,true,$13,$13)
          ON CONFLICT (company_id, code) DO NOTHING
          RETURNING id`,
         [
@@ -929,6 +938,8 @@ export async function preloadDefaultAccountsWithinTransaction(
           acc.accountType,
           acc.subCategory,
           acc.ifrsCategory,
+          statementNoteRef,
+          taxClassification,
           parentId,
           acc.controlSubledger,
           JSON.stringify(acc.taxMapping ?? {}),

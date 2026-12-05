@@ -245,11 +245,11 @@ const openInvoicesQuery = z.object({
 });
 
 const summaryQuery = z.object({
-  asOf: z
+  overdueAsOf: z
     .string()
     .min(10)
     .max(10)
-    .refine((value) => isValidIsoDate(value), { message: 'asOf must be a valid YYYY-MM-DD date.' })
+    .refine((value) => isValidIsoDate(value), { message: 'overdueAsOf must be a valid YYYY-MM-DD date.' })
     .optional(),
 });
 
@@ -337,7 +337,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
   app.get('/companies/:companyId/sales/summary', { config: { auth: { mode: 'company' } } }, async (request) => {
     const { companyId } = parseInput(companyParams, request.params);
     const query = parseInput(summaryQuery, request.query);
-    return { summary: await getSalesSummary(app.db, companyId, query.asOf) };
+    return { summary: await getSalesSummary(app.db, companyId, query.overdueAsOf) };
   });
 
   app.get('/companies/:companyId/sales/documents', { config: { auth: { mode: 'company' } } }, async (request) => {

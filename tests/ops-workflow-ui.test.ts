@@ -781,7 +781,7 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
 
   it('renders 120 open invoices and formatted BDT KPIs directly from server SalesSummary', () => {
     const summary: SalesSummary = {
-      asOf: '2026-12-01',
+      overdueAsOf: '2026-12-01',
       openInvoiceCount: 120,
       outstandingPoisha: '12000000',
       outstandingBdt: '120000.00',
@@ -820,5 +820,65 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
     expect(html).toContain('1,000.00');
     expect(html).toContain('1,500.00');
     expect(html).not.toContain('role="alert"');
+  });
+
+  it('renders skeleton cards while summary is loading and shows within-terms note when overdueInvoiceCount is 0', () => {
+    const loadingHtml = renderToString(
+      createElement(
+        Providers,
+        null,
+        createElement(SalesSummarySection, {
+          summary: null,
+          loading: true,
+          error: null,
+          locale: 'en-BD',
+          activeTab: 'DOCUMENTS',
+          docFilter: 'ALL',
+          canViewReports: true,
+          onSelectTab: () => undefined,
+          onRetry: () => undefined,
+        }),
+      ),
+    );
+    expect(loadingHtml).toContain('role="status"');
+    expect(loadingHtml).toContain('ql-skeleton');
+    expect(loadingHtml).not.toContain('0.00');
+    expect(loadingHtml).not.toContain('৳ 0.00');
+
+    const zeroOverdueSummary: SalesSummary = {
+      overdueAsOf: '2026-12-01',
+      openInvoiceCount: 5,
+      outstandingPoisha: '500000',
+      outstandingBdt: '5000.00',
+      overdueInvoiceCount: 0,
+      overduePoisha: '0',
+      overdueBdt: '0.00',
+      postedReceiptCount: 1,
+      collectedPoisha: '100000',
+      collectedBdt: '1000.00',
+      draftInvoiceCount: 0,
+      quotationCount: 0,
+      draftAndQuotationPoisha: '0',
+      draftAndQuotationBdt: '0.00',
+      totalDocumentCount: 6,
+    };
+    const zeroOverdueHtml = renderToString(
+      createElement(
+        Providers,
+        null,
+        createElement(SalesSummarySection, {
+          summary: zeroOverdueSummary,
+          loading: false,
+          error: null,
+          locale: 'en-BD',
+          activeTab: 'DOCUMENTS',
+          docFilter: 'ALL',
+          canViewReports: true,
+          onSelectTab: () => undefined,
+          onRetry: () => undefined,
+        }),
+      ),
+    );
+    expect(zeroOverdueHtml).toContain('All open invoices within terms');
   });
 });

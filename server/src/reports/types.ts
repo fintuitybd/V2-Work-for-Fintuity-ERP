@@ -203,6 +203,7 @@ export interface TrialBalanceReportDto extends ReportEnvelope {
       accountNameBn: string | null;
       accountType: string;
       subCategory: string;
+      statementNoteRef?: string | null;
       openingDebitPoisha: string;
       openingCreditPoisha: string;
       periodDebitPoisha: string;

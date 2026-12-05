@@ -554,6 +554,8 @@ const IMPORT_COLUMNS = new Set([
   'account_type',
   'sub_category',
   'ifrs_category',
+  'statement_note_ref',
+  'tax_classification',
   'control_subledger',
   'parent_code',
   'tax_mapping',
@@ -686,6 +688,8 @@ function validateImportRows(rawRows: RawImportRow[]): {
         accountType: get('account_type'),
         subCategory: get('sub_category'),
         ifrsCategory: get('ifrs_category') || 'NA_BALANCE_SHEET',
+        statementNoteRef: get('statement_note_ref') || null,
+        taxClassification: (get('tax_classification') || 'NONE') as AccountTaxClassification,
         controlSubledger: get('control_subledger') || 'NONE',
         taxMapping: parseTaxMapping(get('tax_mapping')),
         isActive: parseBoolean(get('is_active')),
@@ -751,9 +755,10 @@ export async function importAccounts(
         try {
           const inserted = await client.query<{ id: string }>(
             `INSERT INTO accounts (
-               company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category, parent_id,
-               control_subledger, currency, tax_mapping_json, is_active, created_by, updated_by
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'BDT',$10,$11,$12,$12)
+               company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
+               statement_note_ref, tax_classification, parent_id, control_subledger, currency,
+               tax_mapping_json, is_active, created_by, updated_by
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'BDT',$12,$13,$14,$14)
              RETURNING id`,
             [
               input.companyId,
@@ -763,6 +768,8 @@ export async function importAccounts(
               row.accountType,
               row.subCategory,
               row.ifrsCategory,
+              row.statementNoteRef ?? null,
+              row.taxClassification ?? 'NONE',
               row.parentCode ? codeToId.get(row.parentCode)! : null,
               row.controlSubledger,
               JSON.stringify(row.taxMapping),

@@ -2177,11 +2177,11 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         app,
         fixture.ownerCookies,
         'GET',
-        `/api/v1/companies/${coId}/sales/summary?asOf=2026-12-01`,
+        `/api/v1/companies/${coId}/sales/summary?overdueAsOf=2026-12-01`,
       );
       expect(res.statusCode, res.body).toBe(200);
       expect(res.json().summary).toEqual({
-        asOf: '2026-12-01',
+        overdueAsOf: '2026-12-01',
         openInvoiceCount: 120,
         outstandingPoisha: '12000000',
         outstandingBdt: '120000.00',
@@ -2202,7 +2202,7 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         app,
         fixture.ownerCookies,
         'GET',
-        `/api/v1/companies/${coId}/sales/summary?asOf=not-a-date`,
+        `/api/v1/companies/${coId}/sales/summary?overdueAsOf=not-a-date`,
       );
       expect(invalidRes.statusCode).toBe(400);
     });
@@ -2344,6 +2344,60 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
           (account) => account.accountCode === '902000',
         ),
       ).toBe(true);
+
+      const tbRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/trial-balance?periodId=${junePeriod.id}`,
+      );
+      expect(tbRes.statusCode, tbRes.body).toBe(200);
+      const tbRow = (
+        tbRes.json().report.trialBalance.rows as Array<{ accountCode: string; statementNoteRef?: string | null }>
+      ).find((r) => r.accountCode === '902000');
+      expect(tbRow?.statementNoteRef).toBe('Note 99');
+
+      const patchRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'PATCH',
+        `/api/v1/companies/${coId}/accounts/${customDeferredId}`,
+        {
+          code: '902000',
+          nameEn: 'Statutory Tax Timing 902000',
+          accountType: 'EXPENSE',
+          subCategory: 'TAX_EXPENSE',
+          ifrsCategory: 'INCOME_TAX',
+          controlSubledger: 'NONE',
+          statementNoteRef: 'Note 98',
+          taxClassification: 'CURRENT_TAX',
+          taxMapping: {},
+          isActive: true,
+        },
+      );
+      expect(patchRes.statusCode, patchRes.body).toBe(200);
+      expect(patchRes.json().account.statementNoteRef).toBe('Note 98');
+      expect(patchRes.json().account.taxClassification).toBe('CURRENT_TAX');
+
+      const pnlAfterPatch = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/profit-and-loss?periodId=${junePeriod.id}`,
+      );
+      expect(pnlAfterPatch.statusCode, pnlAfterPatch.body).toBe(200);
+      expect(pnlAfterPatch.json().report.totals.deferredTaxPoisha).toBe('0');
+      expect(pnlAfterPatch.json().report.totals.currentTaxPoisha).toBe('35000');
+      const patchedLine = (
+        pnlAfterPatch.json().report.sections as Array<{
+          key: string;
+          lines: Array<{ accountCode: string; noteRef?: string | null; taxClassification?: string }>;
+        }>
+      )
+        .find((section) => section.key === 'incomeTax')!
+        .lines.find((line) => line.accountCode === '902000');
+      expect(patchedLine?.noteRef).toBe('Note 98');
+      expect(patchedLine?.taxClassification).toBe('CURRENT_TAX');
     });
   });
 });

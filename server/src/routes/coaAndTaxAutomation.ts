@@ -15,7 +15,13 @@ function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
     );
   }
 }
-import { ACCOUNT_SUB_CATEGORIES, ACCOUNT_TYPES, CONTROL_SUBLEDGERS, IFRS_CATEGORIES } from '../company/constants.ts';
+import {
+  ACCOUNT_SUB_CATEGORIES,
+  ACCOUNT_TAX_CLASSIFICATIONS,
+  ACCOUNT_TYPES,
+  CONTROL_SUBLEDGERS,
+  IFRS_CATEGORIES,
+} from '../company/constants.ts';
 import { COA_PRESET_CATALOG, resolvePresetKey } from '../company/defaultCoa.ts';
 import {
   batchUpsertAccounts,
@@ -81,6 +87,8 @@ const batchAccountsSchema = z.object({
         accountType: z.enum(ACCOUNT_TYPES),
         subCategory: z.enum(ACCOUNT_SUB_CATEGORIES),
         ifrsCategory: z.enum(IFRS_CATEGORIES).default('NA_BALANCE_SHEET'),
+        statementNoteRef: z.string().trim().max(64).optional().nullable(),
+        taxClassification: z.enum(ACCOUNT_TAX_CLASSIFICATIONS).optional(),
         parentId: z.string().uuid().optional().nullable(),
         parentCode: z.string().trim().max(32).optional().nullable(),
         controlSubledger: z.enum(CONTROL_SUBLEDGERS).default('NONE'),

@@ -312,6 +312,11 @@ export default function SalesPage() {
   const selectedDocumentId = selectedDocument?.id ?? null;
 
   useEffect(() => {
+    setSummary(null);
+    setSummaryError(null);
+  }, [companyId]);
+
+  useEffect(() => {
     if (!companyId) return;
     let cancelled = false;
     setSummaryLoading(true);
@@ -324,6 +329,7 @@ export default function SalesPage() {
       })
       .catch((caught) => {
         if (cancelled) return;
+        setSummary(null);
         setSummaryError(apiErrorMessage(caught));
       })
       .finally(() => {
@@ -354,13 +360,13 @@ export default function SalesPage() {
 
   const tabCounts: Partial<Record<TabKey, number>> = useMemo(
     () =>
-      summary
+      summary && !summaryError
         ? {
             DOCUMENTS: summary.totalDocumentCount,
             RECEIPTS: summary.postedReceiptCount,
           }
         : {},
-    [summary],
+    [summary, summaryError],
   );
 
   const filteredRailDocs = useMemo(() => {

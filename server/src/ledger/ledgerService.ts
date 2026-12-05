@@ -2381,6 +2381,7 @@ interface TrialBalanceQueryRow {
   name_bn: string | null;
   account_type: string;
   sub_category: string;
+  statement_note_ref: string | null;
   opening_debit: string;
   opening_credit: string;
   period_debit: string;
@@ -2394,6 +2395,7 @@ export interface TrialBalanceRowDto {
   accountNameBn: string | null;
   accountType: string;
   subCategory: string;
+  statementNoteRef?: string | null;
   openingDebitPoisha: string;
   openingCreditPoisha: string;
   openingNetPoisha: string;
@@ -2491,7 +2493,7 @@ async function queryTrialBalanceRows(
     branchFilter = `AND j.branch_id = $${values.length}`;
   }
   const result = await database.query<TrialBalanceQueryRow>(
-    `SELECT a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category,
+    `SELECT a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category, a.statement_note_ref,
             COALESCE(m.opening_debit, 0)::text AS opening_debit,
             COALESCE(m.opening_credit, 0)::text AS opening_credit,
             COALESCE(m.period_debit, 0)::text AS period_debit,
@@ -2535,6 +2537,7 @@ function mapTrialBalanceRow(row: TrialBalanceQueryRow): TrialBalanceRowDto | nul
     accountNameBn: row.name_bn,
     accountType: row.account_type,
     subCategory: row.sub_category,
+    statementNoteRef: row.statement_note_ref,
     openingDebitPoisha: openingDebit.toString(),
     openingCreditPoisha: openingCredit.toString(),
     openingNetPoisha: openingNet.toString(),
@@ -2637,10 +2640,12 @@ export async function getTrialBalanceAccount(
     name_bn: string | null;
     account_type: string;
     sub_category: string;
-  }>(`SELECT id, code, name_en, name_bn, account_type, sub_category FROM accounts WHERE company_id = $1 AND id = $2`, [
-    companyId,
-    accountId,
-  ]);
+    statement_note_ref: string | null;
+  }>(
+    `SELECT id, code, name_en, name_bn, account_type, sub_category, statement_note_ref
+       FROM accounts WHERE company_id = $1 AND id = $2`,
+    [companyId, accountId],
+  );
   const accountRow = account.rows[0];
   if (!accountRow) throw new AppError(404, 'ACCOUNT_NOT_FOUND', 'Account not found.');
 
@@ -2661,6 +2666,7 @@ export async function getTrialBalanceAccount(
     accountNameBn: accountRow.name_bn,
     accountType: accountRow.account_type,
     subCategory: accountRow.sub_category,
+    statementNoteRef: accountRow.statement_note_ref,
     openingDebitPoisha: '0',
     openingCreditPoisha: '0',
     openingNetPoisha: '0',

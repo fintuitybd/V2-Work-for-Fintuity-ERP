@@ -2744,7 +2744,7 @@ export async function getSalesTaxPolicyForCompany(database: Queryable, companyId
 }
 
 export interface SalesSummaryDto {
-  asOf: string;
+  overdueAsOf: string;
   openInvoiceCount: number;
   outstandingPoisha: string;
   outstandingBdt: string;
@@ -2761,10 +2761,14 @@ export interface SalesSummaryDto {
   totalDocumentCount: number;
 }
 
-export async function getSalesSummary(database: Queryable, companyId: string, asOf?: string): Promise<SalesSummaryDto> {
-  const asOfDate = asOf ?? formatIsoDate(new Date());
-  if (!isValidIsoDate(asOfDate)) {
-    throw new AppError(400, 'SALES_SUMMARY_AS_OF_INVALID', 'asOf must be a valid YYYY-MM-DD calendar date.');
+export async function getSalesSummary(
+  database: Queryable,
+  companyId: string,
+  overdueAsOf?: string,
+): Promise<SalesSummaryDto> {
+  const overdueCutoffDate = overdueAsOf ?? formatIsoDate(new Date());
+  if (!isValidIsoDate(overdueCutoffDate)) {
+    throw new AppError(400, 'SALES_SUMMARY_AS_OF_INVALID', 'overdueAsOf must be a valid YYYY-MM-DD calendar date.');
   }
 
   const result = await database.query<{
@@ -2790,17 +2794,17 @@ export async function getSalesSummary(database: Queryable, companyId: string, as
      ),
      open_totals AS (
        SELECT COUNT(*)::int AS open_invoice_count,
-              COALESCE(SUM(outstanding_poisha), 0)::bigint::text AS outstanding_poisha,
+              COALESCE(SUM(outstanding_poisha), 0)::text AS outstanding_poisha,
               COUNT(*) FILTER (WHERE due_date IS NOT NULL AND due_date < $2::date)::int AS overdue_invoice_count,
               COALESCE(
                 SUM(outstanding_poisha) FILTER (WHERE due_date IS NOT NULL AND due_date < $2::date),
                 0
-              )::bigint::text AS overdue_poisha
+              )::text AS overdue_poisha
          FROM open_invoices
      ),
      receipt_totals AS (
        SELECT COUNT(*)::int AS posted_receipt_count,
-              COALESCE(SUM(amount_poisha), 0)::bigint::text AS collected_poisha
+              COALESCE(SUM(amount_poisha), 0)::text AS collected_poisha
          FROM sales_receipts
         WHERE company_id = $1
           AND status = 'POSTED'
@@ -2820,7 +2824,7 @@ export async function getSalesSummary(database: Queryable, companyId: string, as
                      )
                 ),
                 0
-              )::bigint::text AS draft_and_quotation_poisha,
+              )::text AS draft_and_quotation_poisha,
               COUNT(*)::int AS total_document_count
          FROM sales_documents
         WHERE company_id = $1
@@ -2829,7 +2833,7 @@ export async function getSalesSummary(database: Queryable, companyId: string, as
             r.posted_receipt_count, r.collected_poisha,
             d.draft_invoice_count, d.quotation_count, d.draft_and_quotation_poisha, d.total_document_count
        FROM open_totals o, receipt_totals r, doc_totals d`,
-    [companyId, asOfDate],
+    [companyId, overdueCutoffDate],
   );
 
   const row = result.rows[0] ?? {
@@ -2846,7 +2850,7 @@ export async function getSalesSummary(database: Queryable, companyId: string, as
   };
 
   return {
-    asOf: asOfDate,
+    overdueAsOf: overdueCutoffDate,
     openInvoiceCount: row.open_invoice_count,
     outstandingPoisha: row.outstanding_poisha,
     outstandingBdt: formatPoishaAsBdt(row.outstanding_poisha),

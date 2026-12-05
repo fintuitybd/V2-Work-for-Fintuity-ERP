@@ -124,7 +124,7 @@ export interface SalesDocument {
 }
 
 export interface SalesSummary {
-  asOf: string;
+  overdueAsOf: string;
   openInvoiceCount: number;
   outstandingPoisha: string;
   outstandingBdt: string;
@@ -521,8 +521,8 @@ function queryString(values: Record<string, string | number | undefined>): strin
 }
 
 export const salesApi = {
-  summary: (companyId: string, asOf?: string) =>
-    apiRequest<{ summary: SalesSummary }>(`/companies/${companyId}/sales/summary${queryString({ asOf })}`),
+  summary: (companyId: string, overdueAsOf?: string) =>
+    apiRequest<{ summary: SalesSummary }>(`/companies/${companyId}/sales/summary${queryString({ overdueAsOf })}`),
   documents: (
     companyId: string,
     options: {

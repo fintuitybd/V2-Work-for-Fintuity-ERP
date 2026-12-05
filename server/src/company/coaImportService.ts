@@ -5,10 +5,12 @@ import { effectiveRole, hasPermission, isRole, type Role } from '../auth/permiss
 import { withTransaction } from '../db/transaction.ts';
 import {
   ACCOUNT_SUB_CATEGORIES,
+  ACCOUNT_TAX_CLASSIFICATIONS,
   ACCOUNT_TYPES,
   CONTROL_SUBLEDGERS,
   IFRS_CATEGORIES,
   SUB_CATEGORIES_BY_TYPE,
+  type AccountTaxClassification,
 } from './constants.ts';
 import {
   COA_PRESET_CATALOG,
@@ -782,6 +784,8 @@ export interface BatchAccountRowInput {
   accountType: (typeof ACCOUNT_TYPES)[number];
   subCategory: string;
   ifrsCategory: string;
+  statementNoteRef?: string | null;
+  taxClassification?: AccountTaxClassification;
   parentId?: string | null;
   parentCode?: string | null;
   controlSubledger: string;
@@ -815,9 +819,13 @@ export async function batchUpsertAccounts(
         account_type: string;
         sub_category: string;
         control_subledger: string;
-      }>(`SELECT id, code, account_type, sub_category, control_subledger FROM accounts WHERE company_id = $1`, [
-        input.companyId,
-      ])
+        statement_note_ref: string | null;
+        tax_classification: AccountTaxClassification;
+      }>(
+        `SELECT id, code, account_type, sub_category, control_subledger, statement_note_ref, tax_classification
+           FROM accounts WHERE company_id = $1`,
+        [input.companyId],
+      )
     ).rows;
     const byId = new Map(existingRows.map((r) => [r.id, { ...r, code: normaliseCode(r.code) }]));
     const codeOwners = new Map(existingRows.map((r) => [normaliseCode(r.code), r.id]));
@@ -867,6 +875,24 @@ export async function batchUpsertAccounts(
       if (!(CONTROL_SUBLEDGERS as readonly string[]).includes(controlSubledger)) {
         throw new AppError(400, 'ACCOUNT_CONTROL_INVALID', `Choose a valid control subledger for code ${code}.`);
       }
+      const hasNoteRefInput = row.statementNoteRef !== undefined;
+      const statementNoteRef = hasNoteRefInput ? row.statementNoteRef?.trim() || null : null;
+      if (statementNoteRef && statementNoteRef.length > 64) {
+        throw new AppError(
+          400,
+          'ACCOUNT_STATEMENT_NOTE_INVALID',
+          `The statement note reference must be at most 64 characters for code ${code}.`,
+        );
+      }
+      const hasTaxClassInput = row.taxClassification !== undefined;
+      const taxClassification = hasTaxClassInput ? normaliseToken(row.taxClassification!) : 'NONE';
+      if (hasTaxClassInput && !(ACCOUNT_TAX_CLASSIFICATIONS as readonly string[]).includes(taxClassification)) {
+        throw new AppError(
+          400,
+          'ACCOUNT_TAX_CLASSIFICATION_INVALID',
+          `Choose a valid tax classification for code ${code}.`,
+        );
+      }
       validateControlForType(controlSubledger, accountType);
 
       let resolvedParentId: string | null = row.parentId ?? null;
@@ -914,6 +940,11 @@ export async function batchUpsertAccounts(
         }
         await assertNoCycle(client, input.companyId, row.id, resolvedParentId);
 
+        const nextStatementNoteRef = hasNoteRefInput ? statementNoteRef : before.statement_note_ref;
+        const nextTaxClassification: AccountTaxClassification = hasTaxClassInput
+          ? (taxClassification as AccountTaxClassification)
+          : before.tax_classification;
+
         await client.query(
           `UPDATE accounts
               SET code = $3,
@@ -922,11 +953,13 @@ export async function batchUpsertAccounts(
                   account_type = $6,
                   sub_category = $7,
                   ifrs_category = $8,
-                  parent_id = $9,
-                  control_subledger = $10,
-                  tax_mapping_json = $11::jsonb,
-                  is_active = $12,
-                  updated_by = $13,
+                  statement_note_ref = $9,
+                  tax_classification = $10,
+                  parent_id = $11,
+                  control_subledger = $12,
+                  tax_mapping_json = $13::jsonb,
+                  is_active = $14,
+                  updated_by = $15,
                   updated_at = now()
             WHERE company_id = $1 AND id = $2`,
           [
@@ -938,6 +971,8 @@ export async function batchUpsertAccounts(
             accountType,
             subCategory,
             ifrsCategory,
+            nextStatementNoteRef,
+            nextTaxClassification,
             resolvedParentId,
             controlSubledger,
             JSON.stringify(row.taxMapping ?? {}),
@@ -953,6 +988,8 @@ export async function batchUpsertAccounts(
           account_type: accountType,
           sub_category: subCategory,
           control_subledger: controlSubledger,
+          statement_note_ref: nextStatementNoteRef,
+          tax_classification: nextTaxClassification,
         });
         updatedCount += 1;
       } else {
@@ -962,8 +999,9 @@ export async function batchUpsertAccounts(
         const inserted = await client.query<{ id: string }>(
           `INSERT INTO accounts
              (company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
-              parent_id, control_subledger, currency, tax_mapping_json, is_active, created_by, updated_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'BDT',$10::jsonb,$11,$12,$12)
+              statement_note_ref, tax_classification, parent_id, control_subledger, currency,
+              tax_mapping_json, is_active, created_by, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'BDT',$12::jsonb,$13,$14,$14)
            RETURNING id`,
           [
             input.companyId,
@@ -973,6 +1011,8 @@ export async function batchUpsertAccounts(
             accountType,
             subCategory,
             ifrsCategory,
+            statementNoteRef,
+            taxClassification,
             resolvedParentId,
             controlSubledger,
             JSON.stringify(row.taxMapping ?? {}),
@@ -989,6 +1029,8 @@ export async function batchUpsertAccounts(
             account_type: accountType,
             sub_category: subCategory,
             control_subledger: controlSubledger,
+            statement_note_ref: statementNoteRef,
+            tax_classification: taxClassification as AccountTaxClassification,
           });
         }
         createdCount += 1;

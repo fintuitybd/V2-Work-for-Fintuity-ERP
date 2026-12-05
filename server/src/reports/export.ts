@@ -2298,7 +2298,7 @@ export async function renderNineTabAuditPackFromSnapshot(
         sanitizeCellValue(r.accountNameEn),
         r.accountType,
         r.subCategory,
-        resolveNoteRef(r.accountCode),
+        resolveNoteRef(r.accountCode, r.accountType, r.subCategory, r.statementNoteRef),
         poishaToSpreadsheetValue(odPoisha),
         poishaToSpreadsheetValue(ocPoisha),
         poishaToSpreadsheetValue(pdPoisha),
