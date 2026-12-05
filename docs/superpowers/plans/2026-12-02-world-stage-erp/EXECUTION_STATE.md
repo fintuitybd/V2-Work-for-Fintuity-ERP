@@ -5,10 +5,10 @@
 ## Current Pointer (Parsed by `scripts/session-preflight.mjs`)
 
 - **Active Phase:** `PHASE_00`
-- **Active Task:** `Task 2`
-- **Last Verified SHA:** `226e07f`
+- **Active Task:** `Task 3`
+- **Last Verified SHA:** `aee61f1`
 - **Active Prompt File:** `docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_00_STABILIZE_SECURITY_AND_CI.md`
-- **Next Action:** `Execute Phase 00 Task 2 (fail-closed payroll PII redaction & service_sme pilot scope guards)`
+- **Next Action:** `Execute Phase 00 Task 3 (payload-verified idempotency across AR receipts, AP payments, advances, and system journals)`
 
 ---
 
@@ -28,21 +28,21 @@ Start a clean Superpowers execution session for Fintuity ERP.
 
 ## Phase Progress Table
 
-|  Phase  | Slice / Scope                                                                                |    Status     | Base SHA  |  End SHA  | Verification Receipt                                                |
-| :-----: | :------------------------------------------------------------------------------------------- | :-----------: | :-------: | :-------: | :------------------------------------------------------------------ |
-| **00**  | Stabilize CI, Security, Payroll PII, Idempotency, KPI & IFRS Metadata                        | `IN_PROGRESS` | `318c9f9` | `226e07f` | Task 1 ✅ (`audit`/`format:check`/`typecheck`/`lint`/`test` exit 0) |
-| **01**  | Postgres `FORCE RLS`, Period Cubes, >1k Assets, `pg-boss`, S3 Vault                          |   `PENDING`   |     —     |     —     | Blocked on Phase 00                                                 |
-| **02**  | Precision OS V3 Tokens, TanStack Query, 6-Hub Shell, Virtual DataGrid, `/dashboard/snapshot` |   `PENDING`   |     —     |     —     | Blocked on Phase 01                                                 |
-| **03A** | Redesigned Command Center (`/app`) + Sales/AR Workstation                                    |   `PENDING`   |     —     |     —     | Blocked on Phase 02                                                 |
-| **03B** | Spend/AP Split-Screen PDF+OCR Studio + 1-Key Banking Reconcile Queue                         |   `PENDING`   |     —     |     —     | Blocked on Phase 03A                                                |
-| **03C** | Accounting/Reports/Payroll/Settings Redesign + Retire 30K Demo + Practice Cockpit            |   `PENDING`   |     —     |     —     | Blocked on Phase 03B                                                |
-| **04**  | Passkeys/MFA, SAML/OIDC SSO, SCIM, Custom RBAC/ABAC, OpenAPI v2, Webhooks, PDF/A-3, OTel     |   `PENDING`   |     —     |     —     | Blocked on Phase 03C                                                |
-| **05**  | ISO 4217 Multi-Currency (IAS 21), Multi-Book, N-Dimensions, Multi-Entity Consolidation       |   `PENDING`   |     —     |     —     | Blocked on Phase 04                                                 |
-| **06**  | `CountryLocalizationPack` SDK (`@fintuity/pack-bd`), ICU i18n + RTL, Global Tax/E-Invoicing  |   `PENDING`   |     —     |     —     | Blocked on Phase 05                                                 |
-| **07A** | Complete O2C (Orders, Fulfillment, Subscriptions/IFRS 15, Customer Portal, Gateways)         |   `PENDING`   |     —     |     —     | Blocked on Phase 06                                                 |
-| **07B** | Complete P2P (Requisitions, RFQs, Landed Cost, Multi-Tier Approvals, `pain.001`/SEPA/ACH)    |   `PENDING`   |     —     |     —     | Blocked on Phase 07A                                                |
-| **07C** | True WMS (FIFO/FEFO/Standard Cost Layers, Bins, Lot/Serial) & MRP (Multi-Level BOM/WO)       |   `PENDING`   |     —     |     —     | Blocked on Phase 07B                                                |
-| **08**  | IFRS 16 Leases, CWIP/Reval, PSA Projects, T&E Cards, OpenBanking, AI Copilot, SOC 2 Pack     |   `PENDING`   |     —     |     —     | Blocked on Phase 07C                                                |
+|  Phase  | Slice / Scope                                                                                |    Status     | Base SHA  |  End SHA  | Verification Receipt                                                             |
+| :-----: | :------------------------------------------------------------------------------------------- | :-----------: | :-------: | :-------: | :------------------------------------------------------------------------------- |
+| **00**  | Stabilize CI, Security, Payroll PII, Idempotency, KPI & IFRS Metadata                        | `IN_PROGRESS` | `318c9f9` | `aee61f1` | Tasks 1–2 ✅ (`payroll.test` 19/19, `ops-workflow-ui` 17/17, `typecheck` exit 0) |
+| **01**  | Postgres `FORCE RLS`, Period Cubes, >1k Assets, `pg-boss`, S3 Vault                          |   `PENDING`   |     —     |     —     | Blocked on Phase 00                                                              |
+| **02**  | Precision OS V3 Tokens, TanStack Query, 6-Hub Shell, Virtual DataGrid, `/dashboard/snapshot` |   `PENDING`   |     —     |     —     | Blocked on Phase 01                                                              |
+| **03A** | Redesigned Command Center (`/app`) + Sales/AR Workstation                                    |   `PENDING`   |     —     |     —     | Blocked on Phase 02                                                              |
+| **03B** | Spend/AP Split-Screen PDF+OCR Studio + 1-Key Banking Reconcile Queue                         |   `PENDING`   |     —     |     —     | Blocked on Phase 03A                                                             |
+| **03C** | Accounting/Reports/Payroll/Settings Redesign + Retire 30K Demo + Practice Cockpit            |   `PENDING`   |     —     |     —     | Blocked on Phase 03B                                                             |
+| **04**  | Passkeys/MFA, SAML/OIDC SSO, SCIM, Custom RBAC/ABAC, OpenAPI v2, Webhooks, PDF/A-3, OTel     |   `PENDING`   |     —     |     —     | Blocked on Phase 03C                                                             |
+| **05**  | ISO 4217 Multi-Currency (IAS 21), Multi-Book, N-Dimensions, Multi-Entity Consolidation       |   `PENDING`   |     —     |     —     | Blocked on Phase 04                                                              |
+| **06**  | `CountryLocalizationPack` SDK (`@fintuity/pack-bd`), ICU i18n + RTL, Global Tax/E-Invoicing  |   `PENDING`   |     —     |     —     | Blocked on Phase 05                                                              |
+| **07A** | Complete O2C (Orders, Fulfillment, Subscriptions/IFRS 15, Customer Portal, Gateways)         |   `PENDING`   |     —     |     —     | Blocked on Phase 06                                                              |
+| **07B** | Complete P2P (Requisitions, RFQs, Landed Cost, Multi-Tier Approvals, `pain.001`/SEPA/ACH)    |   `PENDING`   |     —     |     —     | Blocked on Phase 07A                                                             |
+| **07C** | True WMS (FIFO/FEFO/Standard Cost Layers, Bins, Lot/Serial) & MRP (Multi-Level BOM/WO)       |   `PENDING`   |     —     |     —     | Blocked on Phase 07B                                                             |
+| **08**  | IFRS 16 Leases, CWIP/Reval, PSA Projects, T&E Cards, OpenBanking, AI Copilot, SOC 2 Pack     |   `PENDING`   |     —     |     —     | Blocked on Phase 07C                                                             |
 
 ---
 
