@@ -723,22 +723,22 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     documentIds.receiptOne = firstReceipt.json().receipt.id;
     documentIds.receiptTwo = secondReceipt.json().receipt.id;
 
-    const allocateUnapplied = await authed(
-      app,
+    const allocateUnapplied = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
       `/api/v1/companies/${fixture.companyId}/sales/receipts/${documentIds.receiptOne}/allocations`,
       { allocations: [{ documentId: documentIds.invoiceOne, amount: '20.00' }] },
+      { 'idempotency-key': randomUUID() },
     );
     expect(allocateUnapplied.statusCode, allocateUnapplied.body).toBe(200);
     expect(allocateUnapplied.json().receipt.unappliedPoisha).toBe('3000');
 
-    const overUnapplied = await authed(
-      app,
+    const overUnapplied = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
       `/api/v1/companies/${fixture.companyId}/sales/receipts/${documentIds.receiptOne}/allocations`,
       { allocations: [{ documentId: documentIds.invoiceOne, amount: '30.01' }] },
+      { 'idempotency-key': randomUUID() },
     );
     expect(overUnapplied.statusCode).toBe(409);
     expect(overUnapplied.json().code).toBe('SALES_RECEIPT_UNAPPLIED_EXCEEDED');
@@ -1430,8 +1430,7 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     );
     expect(reverseRec2Res.statusCode, reverseRec2Res.body).toBe(200);
 
-    const invalidAllocDateRes = await authed(
-      app,
+    const invalidAllocDateRes = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
       `/api/v1/companies/${fixture.companyId}/sales/receipts/${receipt3Id}/allocations`,
@@ -1439,12 +1438,12 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
         allocationDate: '2026-08-20',
         allocations: [{ documentId: inv2.id, amount: '1000.00' }],
       },
+      { 'idempotency-key': randomUUID() },
     );
     expect(invalidAllocDateRes.statusCode, invalidAllocDateRes.body).toBe(400);
     expect(invalidAllocDateRes.json().code).toBe('SALES_ALLOCATION_DATE_BEFORE_RECEIPT');
 
-    const allocRec3Res = await authed(
-      app,
+    const allocRec3Res = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
       `/api/v1/companies/${fixture.companyId}/sales/receipts/${receipt3Id}/allocations`,
@@ -1452,6 +1451,7 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
         allocationDate: '2026-09-10',
         allocations: [{ documentId: inv2.id, amount: '1000.00' }],
       },
+      { 'idempotency-key': randomUUID() },
     );
     expect(allocRec3Res.statusCode, allocRec3Res.body).toBe(200);
 
@@ -1592,8 +1592,7 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     expect(unappliedAugRes.statusCode, unappliedAugRes.body).toBe(201);
     const unappliedAugId = unappliedAugRes.json().receipt.id as string;
 
-    const allocBeforeInvoice = await authed(
-      app,
+    const allocBeforeInvoice = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
       `/api/v1/companies/${fixture.companyId}/sales/receipts/${unappliedAugId}/allocations`,
@@ -1601,12 +1600,12 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
         allocationDate: '2026-08-11',
         allocations: [{ documentId: inv2.id, amount: '500.00' }],
       },
+      { 'idempotency-key': randomUUID() },
     );
     expect(allocBeforeInvoice.statusCode, allocBeforeInvoice.body).toBe(400);
     expect(allocBeforeInvoice.json().code).toBe('SALES_ALLOCATION_DATE_BEFORE_INVOICE');
 
-    const allocAfterInvoice = await authed(
-      app,
+    const allocAfterInvoice = await authedWithHeaders(
       fixture.accountantCookies,
       'POST',
       `/api/v1/companies/${fixture.companyId}/sales/receipts/${unappliedAugId}/allocations`,
@@ -1614,6 +1613,7 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
         allocationDate: '2026-09-12',
         allocations: [{ documentId: inv2.id, amount: '500.00' }],
       },
+      { 'idempotency-key': randomUUID() },
     );
     expect(allocAfterInvoice.statusCode, allocAfterInvoice.body).toBe(200);
 

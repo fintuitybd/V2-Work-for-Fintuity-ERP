@@ -415,14 +415,26 @@ export async function createSupplierAdvance(
     if (existing.rows[0]) {
       const replayList = await listSupplierAdvances(client, input.companyId);
       const found = replayList.advances.find((a) => a.id === existing.rows[0]!.id)!;
-      const priorHash =
-        existing.rows[0].idempotency_request_hash ??
-        computeSupplierAdvanceFingerprint({
+      if (existing.rows[0].idempotency_request_hash) {
+        assertIdempotentPayloadMatch(
+          existing.rows[0].idempotency_request_hash,
+          incomingHash,
+          'That Idempotency-Key was already used for a different supplier advance payload.',
+          { advanceId: found.id, advanceNumber: found.advanceNumber },
+        );
+      } else {
+        const effectiveIncomingAdvanceAccountId =
+          normalizedAdvanceAccountId ??
+          (await resolveSupplierAdvanceAccount(client, input.companyId, null).then(
+            (acc) => acc.id,
+            () => null,
+          ));
+        const legacyPriorHash = computeSupplierAdvanceFingerprint({
           advanceDate: found.advanceDate,
           partyId: found.partyId,
           branchId: found.branchId,
           bankAccountId: found.bankAccountId,
-          advanceAccountId: normalizedAdvanceAccountId ? found.advanceAccountId : null,
+          advanceAccountId: found.advanceAccountId,
           grossAmountPoisha: found.grossAmountPoisha,
           tdsPoisha: found.tdsPoisha,
           tdsPayableAccountId: null,
@@ -431,12 +443,27 @@ export async function createSupplierAdvance(
           narrationEn: found.narrationEn,
           narrationBn: found.narrationBn,
         });
-      assertIdempotentPayloadMatch(
-        priorHash,
-        incomingHash,
-        'That Idempotency-Key was already used for a different supplier advance payload.',
-        { advanceId: found.id, advanceNumber: found.advanceNumber },
-      );
+        const legacyIncomingHash = computeSupplierAdvanceFingerprint({
+          advanceDate: input.advanceDate,
+          partyId: input.partyId,
+          branchId: input.branchId ?? null,
+          bankAccountId: input.bankAccountId,
+          advanceAccountId: effectiveIncomingAdvanceAccountId,
+          grossAmountPoisha: grossPoisha.toString(),
+          tdsPoisha: tdsPoisha.toString(),
+          tdsPayableAccountId: normalizedTdsPayableAccountId,
+          tdsNature: normalizedTdsNature,
+          reference: normalizedReference,
+          narrationEn: normalizedNarrationEn,
+          narrationBn: normalizedNarrationBn,
+        });
+        assertIdempotentPayloadMatch(
+          legacyPriorHash,
+          legacyIncomingHash,
+          'That Idempotency-Key was already used for a different supplier advance payload.',
+          { advanceId: found.id, advanceNumber: found.advanceNumber },
+        );
+      }
       return { advance: found, replayed: true };
     }
 

@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   date,
+  foreignKey,
   index,
   inet,
   integer,
@@ -1069,6 +1070,11 @@ export const salesReceipts = pgTable(
     unique('sales_receipts_company_id_unique').on(table.companyId, table.id),
     unique('sales_receipts_number_unique').on(table.companyId, table.receiptNumber),
     unique('sales_receipts_idempotency_unique').on(table.companyId, table.idempotencyKey),
+    foreignKey({
+      name: 'sales_receipts_write_off_account_fk',
+      columns: [table.companyId, table.writeOffAccountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }).onDelete('restrict'),
     index('sales_receipts_company_date_idx').on(table.companyId, table.receiptDate),
   ],
 );

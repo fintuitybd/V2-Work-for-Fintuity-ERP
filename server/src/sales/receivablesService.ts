@@ -913,11 +913,12 @@ export async function postSalesReceipt(
         'A receivable write-off requires the APPROVE_HIGH_VALUE permission. Record the cash receipt without the write-off or ask a controller.',
       );
     }
-    if (writeOff > 0n && !input.receipt.writeOffAccountId) {
+    if (writeOff > 0n && !writeOffAccountId) {
       throw new AppError(400, 'SALES_WRITEOFF_ACCOUNT_REQUIRED', 'Choose the expense account for the write-off.');
     }
-    const writeOffAccount =
-      writeOff > 0n ? await loadWriteOffAccount(client, input.companyId, input.receipt.writeOffAccountId!) : null;
+    const writeOffAccount = writeOffAccountId
+      ? await loadWriteOffAccount(client, input.companyId, writeOffAccountId)
+      : null;
     for (const allocation of allocationInputs) {
       const open = openAmounts.get(allocation.documentId) ?? 0n;
       if (allocation.amount + allocation.writeOff > open) {
@@ -1046,7 +1047,7 @@ export async function postSalesReceipt(
           optionalText(aitCertificateNo, 100, 'AIT certificate number'),
           aitCertificateDate,
           writeOff.toString(),
-          writeOffAccountId,
+          writeOffAccount?.id ?? null,
           reference,
           attachmentReference,
           narrationEn,
@@ -1115,18 +1116,17 @@ export async function allocateSalesReceipt(
   input: SalesAuditContext & {
     companyId: string;
     receiptId: string;
-    idempotencyKey?: string | null;
+    idempotencyKey: string;
     allocationDate?: string | null;
     allocations: SalesReceiptAllocationInput[];
   },
 ): Promise<{ receipt: SalesReceiptDto; replayed: boolean }> {
-  const idempotencyKey =
-    input.idempotencyKey === undefined || input.idempotencyKey === null ? null : input.idempotencyKey.trim();
-  if (idempotencyKey !== null && (idempotencyKey.length === 0 || idempotencyKey.length > 200)) {
+  const idempotencyKey = input.idempotencyKey?.trim() ?? '';
+  if (!idempotencyKey || idempotencyKey.length > 200) {
     throw new AppError(
       400,
       'IDEMPOTENCY_KEY_INVALID',
-      'A valid Idempotency-Key header is required when supplying idempotency for a receipt allocation.',
+      'A valid Idempotency-Key header is required for a receipt allocation.',
     );
   }
   const allocationInputs = input.allocations.map((allocation) => ({
@@ -1170,32 +1170,30 @@ export async function allocateSalesReceipt(
   });
 
   return withTransaction(pool, async (client) => {
-    if (idempotencyKey) {
-      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-        `sales-receipt-alloc:${input.companyId}:${idempotencyKey}`,
-      ]);
-      const existingAlloc = await client.query<{
-        receipt_id: string;
-        idempotency_request_hash: string | null;
-      }>(
-        `SELECT receipt_id, idempotency_request_hash
-           FROM sales_receipt_allocations
-          WHERE company_id = $1 AND idempotency_key = $2
-          LIMIT 1`,
-        [input.companyId, idempotencyKey],
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `sales-receipt-alloc:${input.companyId}:${idempotencyKey}`,
+    ]);
+    const existingAlloc = await client.query<{
+      receipt_id: string;
+      idempotency_request_hash: string | null;
+    }>(
+      `SELECT receipt_id, idempotency_request_hash
+         FROM sales_receipt_allocations
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
+      [input.companyId, idempotencyKey],
+    );
+    if (existingAlloc.rows[0]) {
+      assertIdempotentPayloadMatch(
+        existingAlloc.rows[0].idempotency_request_hash,
+        incomingHash,
+        'That Idempotency-Key was already used for a different customer receipt allocation payload.',
+        { receiptId: existingAlloc.rows[0].receipt_id },
       );
-      if (existingAlloc.rows[0]) {
-        assertIdempotentPayloadMatch(
-          existingAlloc.rows[0].idempotency_request_hash,
-          incomingHash,
-          'That Idempotency-Key was already used for a different customer receipt allocation payload.',
-          { receiptId: existingAlloc.rows[0].receipt_id },
-        );
-        return {
-          receipt: await receiptById(client, input.companyId, existingAlloc.rows[0].receipt_id),
-          replayed: true,
-        };
-      }
+      return {
+        receipt: await receiptById(client, input.companyId, existingAlloc.rows[0].receipt_id),
+        replayed: true,
+      };
     }
 
     const receiptResult = await client.query<{
@@ -1285,23 +1283,36 @@ export async function allocateSalesReceipt(
         );
       }
     }
-    for (const allocation of allocationInputs) {
-      await client.query(
-        `INSERT INTO sales_receipt_allocations (
-           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha,
-           idempotency_key, idempotency_request_hash, created_by
-         ) VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8)`,
-        [
-          input.companyId,
-          input.receiptId,
-          allocation.documentId,
-          effectiveAllocationDate,
-          allocation.amount.toString(),
-          idempotencyKey,
-          idempotencyKey ? incomingHash : null,
-          input.actorUserId,
-        ],
-      );
+    try {
+      for (const allocation of allocationInputs) {
+        await client.query(
+          `INSERT INTO sales_receipt_allocations (
+             company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha,
+             idempotency_key, idempotency_request_hash, created_by
+           ) VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8)`,
+          [
+            input.companyId,
+            input.receiptId,
+            allocation.documentId,
+            effectiveAllocationDate,
+            allocation.amount.toString(),
+            idempotencyKey,
+            incomingHash,
+            input.actorUserId,
+          ],
+        );
+      }
+    } catch (error) {
+      const pgError = error as { code?: string; constraint?: string };
+      if (pgError.code === '23505' && pgError.constraint?.includes('idempotency')) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'That Idempotency-Key was already used for a different customer receipt allocation payload.',
+          { receiptId: input.receiptId },
+        );
+      }
+      throw error;
     }
     await writeAuditEvent(client, {
       organisationId: input.organisationId,

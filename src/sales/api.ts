@@ -675,12 +675,17 @@ export const salesApi = {
     companyId: string,
     receiptId: string,
     allocations: Array<{ documentId: string; amount: string }>,
+    idempotencyKey: string,
     allocationDate?: string | null,
   ) =>
-    apiRequest<{ receipt: SalesReceipt }>(`/companies/${companyId}/sales/receipts/${receiptId}/allocations`, {
-      method: 'POST',
-      body: { allocations, ...(allocationDate ? { allocationDate } : {}) },
-    }),
+    apiRequest<{ receipt: SalesReceipt; replayed: boolean }>(
+      `/companies/${companyId}/sales/receipts/${receiptId}/allocations`,
+      {
+        method: 'POST',
+        body: { allocations, ...(allocationDate ? { allocationDate } : {}) },
+        headers: { 'idempotency-key': idempotencyKey },
+      },
+    ),
   reverseReceipt: (companyId: string, receiptId: string, date: string, reason: string) =>
     apiRequest<{ receipt: SalesReceipt }>(`/companies/${companyId}/sales/receipts/${receiptId}/reverse`, {
       method: 'POST',

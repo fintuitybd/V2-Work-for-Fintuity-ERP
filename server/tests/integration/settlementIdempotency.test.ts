@@ -549,6 +549,27 @@ describe.skipIf(!databaseAvailable)('Task 3: payload-verified settlement & syste
       [fixture.companyId, key],
     );
     expect(countRes.rows[0]?.count).toBe('1');
+
+    // Invalid/foreign writeOffAccountId is rejected even when writeOff is 0.00 (never persisted)
+    const bogusWriteOffKey = `rcpt-bogus-wo-${randomUUID()}`;
+    const bogusWriteOff = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts`,
+      {
+        receiptDate: '2026-11-15',
+        partyId: fixture.customerId,
+        branchId: fixture.branchId,
+        bankAccountId: fixture.bankAccountId,
+        amount: '10.00',
+        writeOffAccountId: randomUUID(),
+        reference: unique('RCPT-BOGUS-WO'),
+        narrationEn: 'Receipt with invalid writeOffAccountId',
+        allocations: [],
+      },
+      { 'idempotency-key': bogusWriteOffKey },
+    );
+    expect(bogusWriteOff.statusCode, bogusWriteOff.body).toBe(400);
   });
 
   it('allocateSalesReceipt replays identical allocation (200/replayed) and rejects mutated payloads & cross-receipt key reuse (409)', async () => {
@@ -677,6 +698,17 @@ describe.skipIf(!databaseAvailable)('Task 3: payload-verified settlement & syste
       [fixture.companyId, receipt1Id],
     );
     expect(allocCount.rows[0]?.count).toBe('2');
+
+    // Missing Idempotency-Key header is rejected cleanly (400)
+    const missingKeyRes = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/sales/receipts/${receipt2Id}/allocations`,
+      { allocations: [{ documentId: invoiceA, amount: '100.00' }] },
+      {},
+    );
+    expect(missingKeyRes.statusCode, missingKeyRes.body).toBe(400);
+    expect(missingKeyRes.json().code).toBe('IDEMPOTENCY_KEY_REQUIRED');
   });
 
   it('postPurchasePayment replays identical payment (200) and rejects mutated payloads (409), including approval requests', async () => {
@@ -871,6 +903,57 @@ describe.skipIf(!databaseAvailable)('Task 3: payload-verified settlement & syste
       [fixture.companyId, advKey],
     );
     expect(advCount.rows[0]?.count).toBe('1');
+
+    // Legacy pre-0037 row (idempotency_request_hash = NULL) with non-default advance_account_id:
+    // omitting advanceAccountId on replay must NOT mask the mismatch and must reject with 409.
+    const legacyKey = `supp-adv-legacy-${randomUUID()}`;
+    const legacyPayload = {
+      advanceDate: '2026-11-18',
+      partyId: fixture.supplierId,
+      branchId: fixture.branchId,
+      bankAccountId: fixture.bankAccountId,
+      advanceAccountId: fixture.accounts.supplierAdvanceAlt!.id,
+      grossAmountBdt: '800.00',
+      reference: unique('ADV-LEG'),
+      narrationEn: 'Legacy non-default supplier advance',
+    };
+    const legacyCreated = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/advances`,
+      legacyPayload,
+      { 'idempotency-key': legacyKey },
+    );
+    expect(legacyCreated.statusCode, legacyCreated.body).toBe(201);
+    const legacyAdvanceId = legacyCreated.json().advance.id as string;
+
+    await database.pool.query(
+      `UPDATE supplier_advances SET idempotency_request_hash = NULL WHERE company_id = $1 AND id = $2`,
+      [fixture.companyId, legacyAdvanceId],
+    );
+
+    const { advanceAccountId: _omitted, ...omittedAccountPayload } = legacyPayload;
+    const legacyOmittedConflict = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/advances`,
+      omittedAccountPayload,
+      { 'idempotency-key': legacyKey },
+    );
+    expect(legacyOmittedConflict.statusCode, legacyOmittedConflict.body).toBe(409);
+    expect(legacyOmittedConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+
+    // Replaying the legacy row with its actual non-default advanceAccountId still replays cleanly (200)
+    const legacyExactReplay = await authedWithHeaders(
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${fixture.companyId}/purchases/advances`,
+      legacyPayload,
+      { 'idempotency-key': legacyKey },
+    );
+    expect(legacyExactReplay.statusCode, legacyExactReplay.body).toBe(200);
+    expect(legacyExactReplay.json().replayed).toBe(true);
+    expect(legacyExactReplay.json().advance.id).toBe(legacyAdvanceId);
   });
 
   it('postSystemJournalWithinTransaction replays identical journal and rejects cross-module key collision & mutated lines (409)', async () => {

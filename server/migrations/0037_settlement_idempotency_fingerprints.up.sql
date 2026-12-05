@@ -5,6 +5,12 @@ ALTER TABLE sales_receipts
   ADD COLUMN IF NOT EXISTS write_off_account_id uuid,
   ADD COLUMN IF NOT EXISTS idempotency_request_hash text;
 
+ALTER TABLE sales_receipts DROP CONSTRAINT IF EXISTS sales_receipts_write_off_account_fk;
+ALTER TABLE sales_receipts
+  ADD CONSTRAINT sales_receipts_write_off_account_fk
+    FOREIGN KEY (company_id, write_off_account_id)
+    REFERENCES accounts (company_id, id) ON DELETE RESTRICT;
+
 ALTER TABLE sales_receipt_allocations
   ADD COLUMN IF NOT EXISTS idempotency_key text,
   ADD COLUMN IF NOT EXISTS idempotency_request_hash text;
