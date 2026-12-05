@@ -13,7 +13,14 @@ UPDATE accounts
    SET tax_classification = CASE
          WHEN tax_classification <> 'NONE' THEN tax_classification
          WHEN sub_category = 'TAX_EXPENSE'
-          AND (trim(code) = '5520' OR lower(name_en) LIKE '%deferred%')
+          AND (
+            trim(code) = '5520'
+            OR (
+              lower(name_en) LIKE '%deferred%'
+              AND lower(name_en) NOT LIKE '%current%'
+              AND trim(code) <> '5610'
+            )
+          )
            THEN 'DEFERRED_TAX'
          WHEN sub_category = 'TAX_EXPENSE'
            THEN 'CURRENT_TAX'

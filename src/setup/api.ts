@@ -310,6 +310,8 @@ export interface SetupAccountInput {
   accountType: string;
   subCategory: string;
   ifrsCategory: string;
+  statementNoteRef?: string | null;
+  taxClassification?: string;
   parentId?: string | null;
   controlSubledger: string;
   taxMapping: Record<string, string>;

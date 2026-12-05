@@ -2783,6 +2783,117 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         taxClassification: 'DEFERRED_TAX',
       });
     });
+
+    it('preserves statementNoteRef and taxClassification when omitted on PATCH, allows explicit updates/clearing, and classifies 5610 vs 5520 in smart-import', async () => {
+      const suffix = `patch-${randomUUID().slice(0, 6)}`;
+      const coRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/organisations/${fixture.organisationId}/companies`,
+        {
+          legalName: `Metadata Patch ${suffix} Ltd`,
+          entityType: 'PRIVATE_LIMITED',
+          industry: 'SERVICES_IT',
+          tin: '123456789',
+          bin: '123456789-0101',
+          rjscNo: `PATCH-${suffix}/2026`,
+          address: 'House 12, Road 12, Banani, Dhaka 1213',
+          phone: '+8801700000012',
+          email: `patch-${suffix}@example.test`,
+          reportingFramework: 'IFRS_FRC_ADOPTED',
+        },
+      );
+      expect(coRes.statusCode, coRes.body).toBe(201);
+      const coId = coRes.json().company.id as string;
+
+      const createRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '902010',
+        nameEn: 'Deferred Tax Reserve 902010',
+        accountType: 'EXPENSE',
+        subCategory: 'TAX_EXPENSE',
+        ifrsCategory: 'INCOME_TAX',
+        controlSubledger: 'NONE',
+        statementNoteRef: 'Note 96',
+        taxClassification: 'DEFERRED_TAX',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(createRes.statusCode, createRes.body).toBe(201);
+      const accountId = createRes.json().account.id as string;
+
+      const preservePatch = await authed(
+        app,
+        fixture.ownerCookies,
+        'PATCH',
+        `/api/v1/companies/${coId}/accounts/${accountId}`,
+        {
+          code: '902010',
+          nameEn: 'Deferred Tax Reserve 902010 Updated',
+          accountType: 'EXPENSE',
+          subCategory: 'TAX_EXPENSE',
+          ifrsCategory: 'INCOME_TAX',
+          controlSubledger: 'NONE',
+          taxMapping: {},
+          isActive: false,
+        },
+      );
+      expect(preservePatch.statusCode, preservePatch.body).toBe(200);
+      expect(preservePatch.json().account).toMatchObject({
+        nameEn: 'Deferred Tax Reserve 902010 Updated',
+        isActive: false,
+        statementNoteRef: 'Note 96',
+        taxClassification: 'DEFERRED_TAX',
+      });
+
+      const explicitPatch = await authed(
+        app,
+        fixture.ownerCookies,
+        'PATCH',
+        `/api/v1/companies/${coId}/accounts/${accountId}`,
+        {
+          code: '902010',
+          nameEn: 'Deferred Tax Reserve 902010 Updated',
+          accountType: 'EXPENSE',
+          subCategory: 'TAX_EXPENSE',
+          ifrsCategory: 'INCOME_TAX',
+          controlSubledger: 'NONE',
+          statementNoteRef: null,
+          taxClassification: 'CURRENT_TAX',
+          taxMapping: {},
+          isActive: true,
+        },
+      );
+      expect(explicitPatch.statusCode, explicitPatch.body).toBe(200);
+      expect(explicitPatch.json().account).toMatchObject({
+        isActive: true,
+        statementNoteRef: null,
+        taxClassification: 'CURRENT_TAX',
+      });
+
+      const smartImportRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/accounts/smart-import`,
+        {
+          format: 'CSV',
+          mode: 'UPSERT',
+          content: [
+            'code,name_en,account_type,sub_category,ifrs_category',
+            '5610,Current & Deferred Corporate Income Tax,EXPENSE,TAX_EXPENSE,INCOME_TAX',
+            '5520,Deferred Tax Expense,EXPENSE,TAX_EXPENSE,INCOME_TAX',
+          ].join('\n'),
+        },
+      );
+      expect(smartImportRes.statusCode, smartImportRes.body).toBe(200);
+      const importedAccounts = smartImportRes.json().accounts as Array<{
+        code: string;
+        taxClassification: string;
+      }>;
+      expect(importedAccounts.find((a) => a.code === '5610')?.taxClassification).toBe('CURRENT_TAX');
+      expect(importedAccounts.find((a) => a.code === '5520')?.taxClassification).toBe('DEFERRED_TAX');
+    });
   });
 });
 

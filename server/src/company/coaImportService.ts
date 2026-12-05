@@ -601,7 +601,11 @@ export async function smartImportCoa(
       }
       taxClassification = normalizedTaxClass as AccountTaxClassification;
     } else if (subCategory === 'TAX_EXPENSE') {
-      taxClassification = code === '5520' || nameEn.toLowerCase().includes('deferred') ? 'DEFERRED_TAX' : 'CURRENT_TAX';
+      const lowerName = nameEn.toLowerCase();
+      taxClassification =
+        code === '5520' || (lowerName.includes('deferred') && !lowerName.includes('current') && code !== '5610')
+          ? 'DEFERRED_TAX'
+          : 'CURRENT_TAX';
     } else {
       taxClassification = 'NONE';
     }

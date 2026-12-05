@@ -190,7 +190,7 @@ function validateAccountShape(input: AccountWriteInput): AccountWriteInput {
   if (!(IFRS_CATEGORIES as readonly string[]).includes(ifrsCategory)) {
     throw new AppError(400, 'ACCOUNT_IFRS_CATEGORY_INVALID', 'Choose a valid IFRS category.');
   }
-  const statementNoteRef = input.statementNoteRef?.trim() || null;
+  const statementNoteRef = input.statementNoteRef === undefined ? undefined : input.statementNoteRef?.trim() || null;
   if (statementNoteRef && statementNoteRef.length > 64) {
     throw new AppError(
       400,
@@ -198,9 +198,13 @@ function validateAccountShape(input: AccountWriteInput): AccountWriteInput {
       'The statement note reference must be at most 64 characters.',
     );
   }
-  const taxClassification = normaliseToken(input.taxClassification ?? 'NONE');
-  if (!(ACCOUNT_TAX_CLASSIFICATIONS as readonly string[]).includes(taxClassification)) {
-    throw new AppError(400, 'ACCOUNT_TAX_CLASSIFICATION_INVALID', 'Choose a valid tax classification.');
+  let taxClassification: AccountTaxClassification | undefined;
+  if (input.taxClassification !== undefined) {
+    const normalizedTaxClass = normaliseToken(input.taxClassification);
+    if (!(ACCOUNT_TAX_CLASSIFICATIONS as readonly string[]).includes(normalizedTaxClass)) {
+      throw new AppError(400, 'ACCOUNT_TAX_CLASSIFICATION_INVALID', 'Choose a valid tax classification.');
+    }
+    taxClassification = normalizedTaxClass as AccountTaxClassification;
   }
   if (!(CONTROL_SUBLEDGERS as readonly string[]).includes(controlSubledger)) {
     throw new AppError(400, 'ACCOUNT_CONTROL_INVALID', 'Choose a valid control subledger.');
@@ -223,7 +227,7 @@ function validateAccountShape(input: AccountWriteInput): AccountWriteInput {
     subCategory,
     ifrsCategory,
     statementNoteRef,
-    taxClassification: taxClassification as AccountTaxClassification,
+    taxClassification,
     controlSubledger,
     taxMapping: validateTaxMapping(input.taxMapping),
   };
@@ -316,6 +320,8 @@ export async function createAccount(
   },
 ): Promise<AccountDto> {
   const account = validateAccountShape(input.account);
+  const statementNoteRef = account.statementNoteRef ?? null;
+  const taxClassification = account.taxClassification ?? 'NONE';
   return withTransaction(pool, async (client) => {
     await assertParent(client, input.companyId, account.parentId ?? null);
     let inserted;
@@ -335,8 +341,8 @@ export async function createAccount(
           account.accountType,
           account.subCategory,
           account.ifrsCategory,
-          account.statementNoteRef ?? null,
-          account.taxClassification ?? 'NONE',
+          statementNoteRef,
+          taxClassification,
           account.parentId ?? null,
           account.controlSubledger,
           JSON.stringify(account.taxMapping),
@@ -369,8 +375,8 @@ export async function createAccount(
         nameEn: account.nameEn,
         accountType: account.accountType,
         subCategory: account.subCategory,
-        statementNoteRef: account.statementNoteRef ?? null,
-        taxClassification: account.taxClassification ?? 'NONE',
+        statementNoteRef,
+        taxClassification,
         controlSubledger: account.controlSubledger,
         isActive: account.isActive,
       },
@@ -442,6 +448,11 @@ export async function updateAccount(
       }
     }
 
+    const nextStatementNoteRef =
+      account.statementNoteRef === undefined ? before.statement_note_ref : account.statementNoteRef;
+    const nextTaxClassification =
+      account.taxClassification === undefined ? before.tax_classification : account.taxClassification;
+
     try {
       await client.query(
         `UPDATE accounts
@@ -464,8 +475,8 @@ export async function updateAccount(
           JSON.stringify(account.taxMapping),
           account.isActive,
           input.actorUserId,
-          account.statementNoteRef ?? null,
-          account.taxClassification ?? 'NONE',
+          nextStatementNoteRef,
+          nextTaxClassification,
         ],
       );
     } catch (error) {
@@ -508,8 +519,8 @@ export async function updateAccount(
         accountType: account.accountType,
         subCategory: account.subCategory,
         ifrsCategory: account.ifrsCategory,
-        statementNoteRef: account.statementNoteRef ?? null,
-        taxClassification: account.taxClassification ?? 'NONE',
+        statementNoteRef: nextStatementNoteRef,
+        taxClassification: nextTaxClassification,
         parentId: account.parentId ?? null,
         controlSubledger: account.controlSubledger,
         taxMapping: account.taxMapping,

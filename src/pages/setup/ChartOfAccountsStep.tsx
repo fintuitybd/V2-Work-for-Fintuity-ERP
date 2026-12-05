@@ -547,6 +547,8 @@ export const ChartOfAccountsStep = forwardRef<
         accountType: account.accountType,
         subCategory: account.subCategory,
         ifrsCategory: account.ifrsCategory,
+        statementNoteRef: account.statementNoteRef ?? null,
+        ...(account.taxClassification ? { taxClassification: account.taxClassification } : {}),
         parentId: account.parentId ?? null,
         controlSubledger: account.controlSubledger,
         taxMapping: account.taxMapping ?? {},

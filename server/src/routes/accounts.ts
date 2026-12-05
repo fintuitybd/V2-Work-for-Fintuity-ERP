@@ -17,7 +17,7 @@ import { computeOnboarding } from '../company/onboardingService.ts';
 const companyParams = z.object({ companyId: z.string().uuid() });
 const accountParams = z.object({ companyId: z.string().uuid(), accountId: z.string().uuid() });
 
-const accountSchema = z.object({
+const baseAccountFields = {
   code: z.string().trim().min(1).max(32),
   nameEn: z.string().trim().min(1).max(200),
   nameBn: z.string().trim().max(200).optional().nullable(),
@@ -25,11 +25,20 @@ const accountSchema = z.object({
   subCategory: z.enum(ACCOUNT_SUB_CATEGORIES),
   ifrsCategory: z.enum(IFRS_CATEGORIES).default('NA_BALANCE_SHEET'),
   statementNoteRef: z.string().trim().max(64).optional().nullable(),
-  taxClassification: z.enum(ACCOUNT_TAX_CLASSIFICATIONS).default('NONE'),
   parentId: z.string().uuid().optional().nullable(),
   controlSubledger: z.enum(CONTROL_SUBLEDGERS).default('NONE'),
   taxMapping: z.record(z.string(), z.string()).default({}),
   isActive: z.boolean().default(true),
+};
+
+const createAccountSchema = z.object({
+  ...baseAccountFields,
+  taxClassification: z.enum(ACCOUNT_TAX_CLASSIFICATIONS).default('NONE'),
+});
+
+const updateAccountSchema = z.object({
+  ...baseAccountFields,
+  taxClassification: z.enum(ACCOUNT_TAX_CLASSIFICATIONS).optional(),
 });
 
 const listQuery = z.object({
@@ -139,7 +148,7 @@ export const accountRoutes: FastifyPluginAsync = async (app) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const { companyId } = parseInput(companyParams, request.params);
-      const account = parseInput(accountSchema, request.body);
+      const account = parseInput(createAccountSchema, request.body);
       const created = await createAccount(app.db, {
         ...ctx.audit,
         companyId,
@@ -157,7 +166,7 @@ export const accountRoutes: FastifyPluginAsync = async (app) => {
       const ctx = context(request);
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(accountParams, request.params);
-      const account = parseInput(accountSchema, request.body);
+      const account = parseInput(updateAccountSchema, request.body);
       const updated = await updateAccount(app.db, {
         ...ctx.audit,
         companyId: params.companyId,

@@ -995,6 +995,13 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
            ($1, 'NAGAD', 'LEGACY-UNLINKED-1', NULL, 50000, 100, 500, 49500, true, $3, '{"legacy":false}')`,
         [alphaId, legacyInvoice.rows[0]!.id, alphaJournal.rows[0]!.id],
       );
+      await pool.query(
+        `INSERT INTO accounts (company_id, code, name_en, account_type, sub_category, created_by, updated_by)
+         VALUES
+           ($1, '5610', 'Current & Deferred Corporate Income Tax', 'EXPENSE', 'TAX_EXPENSE', $2, $2),
+           ($1, '5520', 'Deferred Tax Expense', 'EXPENSE', 'TAX_EXPENSE', $2, $2)`,
+        [alphaId, userIds.alphaAccountant],
+      );
 
       const preUpgrade = await captureControlSnapshot(pool);
       expect(preUpgrade.migrations).toHaveLength(28);
@@ -1031,6 +1038,18 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       expect(postUpgrade.periods).toEqual(preUpgrade.periods);
       expect(postUpgrade.closeRuns).toEqual(preUpgrade.closeRuns);
       expect(postUpgrade.grants).toEqual(preUpgrade.grants);
+
+      const backfilledTaxAccounts = await pool.query<{ code: string; tax_classification: string }>(
+        `SELECT code, tax_classification
+           FROM accounts
+          WHERE company_id = $1 AND code IN ('5520', '5610')
+          ORDER BY code ASC`,
+        [alphaId],
+      );
+      expect(backfilledTaxAccounts.rows).toEqual([
+        { code: '5520', tax_classification: 'DEFERRED_TAX' },
+        { code: '5610', tax_classification: 'CURRENT_TAX' },
+      ]);
 
       const backfilledRecons = await pool.query<{
         bank_account_id: string;
