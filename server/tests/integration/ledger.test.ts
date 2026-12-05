@@ -1856,7 +1856,7 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
     });
   });
 
-  it('posts 1,001 asset movements as one resumable run with two bounded journals', async () => {
+  it('posts 1,001 asset movements as one resumable run with one summarized journal', async () => {
     const { companyId, ownerId, ownerCookies, periods, accounts } = await createFixture('Large asset run');
     const url = `/api/v1/companies/${companyId}`;
     const createAccount = async (code: string) => {
@@ -1897,17 +1897,19 @@ describe.skipIf(!databaseAvailable)('Phase 5 server-authoritative ledger', () =>
       journalIds,
       run: { id: runId },
     } = posted.json();
-    expect(journalIds).toHaveLength(2);
+    expect(journalIds).toHaveLength(1);
+    const glLineCount = await database.pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM journal_lines WHERE company_id = $1 AND journal_id = $2`,
+      [companyId, journalIds[0]],
+    );
+    expect(glLineCount.rows[0]!.count).toBe(2);
     const evidence = await database.pool.query(
       `SELECT journal_id, count(*)::int AS asset_count, sum(book_depreciation_poisha)::text AS book
          FROM fixed_asset_movements WHERE company_id = $1 AND run_id = $2
          GROUP BY journal_id ORDER BY count(*) DESC`,
       [companyId, runId],
     );
-    expect(evidence.rows).toEqual([
-      { journal_id: journalIds[0], asset_count: 1000, book: '2000000' },
-      { journal_id: journalIds[1], asset_count: 1, book: '2000' },
-    ]);
+    expect(evidence.rows).toEqual([{ journal_id: journalIds[0], asset_count: 1001, book: '2002000' }]);
     expect((await run()).json()).toMatchObject({ journalIds, run: { id: runId }, replayed: true });
   }, 60_000);
 

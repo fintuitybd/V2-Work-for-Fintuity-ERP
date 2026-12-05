@@ -461,18 +461,23 @@ export async function loadAccountBalances(
   assertRange(from, to);
   const values: unknown[] = [companyId, from, to];
   let accountFilter = '';
+  let cubeAccountFilter = '';
   let lineAccountFilter = '';
   if (accountId) {
     values.push(accountId);
     accountFilter = `AND a.id = $${values.length}`;
+    cubeAccountFilter = `AND b.account_id = $${values.length}`;
     lineAccountFilter = `AND l.account_id = $${values.length}`;
   }
-  let branchFilter = '';
+  let cubeBranchFilter = '';
+  let lineBranchFilter = '';
   if (branchScope === 'UNASSIGNED') {
-    branchFilter = 'AND j.branch_id IS NULL';
+    cubeBranchFilter = 'AND b.branch_id IS NULL';
+    lineBranchFilter = 'AND j.branch_id IS NULL';
   } else if (branchId) {
     values.push(branchId);
-    branchFilter = `AND j.branch_id = $${values.length}`;
+    cubeBranchFilter = `AND b.branch_id = $${values.length}`;
+    lineBranchFilter = `AND j.branch_id = $${values.length}`;
   }
   const result = await database.query<AccountBalanceQueryRow>(
     `SELECT a.id, a.code, a.name_en, a.name_bn, a.account_type, a.sub_category, a.control_subledger,
@@ -485,21 +490,49 @@ export async function loadAccountBalances(
             COALESCE(m.closing_credit, 0)::text AS closing_credit
        FROM accounts a
        LEFT JOIN (
-         SELECT l.account_id,
-                SUM(CASE WHEN j.posting_date < $2::date THEN l.debit_poisha ELSE 0 END) AS opening_debit,
-                SUM(CASE WHEN j.posting_date < $2::date THEN l.credit_poisha ELSE 0 END) AS opening_credit,
-                SUM(CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.debit_poisha ELSE 0 END) AS period_debit,
-                SUM(CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.credit_poisha ELSE 0 END) AS period_credit,
-                SUM(l.debit_poisha) AS closing_debit,
-                SUM(l.credit_poisha) AS closing_credit
-           FROM journal_lines l
-           JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
-          WHERE l.company_id = $1
-            AND j.status IN ('POSTED', 'REVERSED')
-            AND j.posting_date <= $3::date
-            ${branchFilter}
-            ${lineAccountFilter}
-          GROUP BY l.account_id
+         SELECT account_id,
+                SUM(opening_debit) AS opening_debit,
+                SUM(opening_credit) AS opening_credit,
+                SUM(period_debit) AS period_debit,
+                SUM(period_credit) AS period_credit,
+                SUM(closing_debit) AS closing_debit,
+                SUM(closing_credit) AS closing_credit
+           FROM (
+             SELECT b.account_id,
+                    CASE WHEN p.end_date < $2::date THEN b.debit_poisha ELSE 0::bigint END AS opening_debit,
+                    CASE WHEN p.end_date < $2::date THEN b.credit_poisha ELSE 0::bigint END AS opening_credit,
+                    CASE WHEN p.start_date >= $2::date THEN b.debit_poisha ELSE 0::bigint END AS period_debit,
+                    CASE WHEN p.start_date >= $2::date THEN b.credit_poisha ELSE 0::bigint END AS period_credit,
+                    b.debit_poisha AS closing_debit,
+                    b.credit_poisha AS closing_credit
+               FROM account_period_balances b
+               JOIN periods p ON p.company_id = b.company_id AND p.id = b.period_id
+              WHERE b.company_id = $1
+                AND p.end_date <= $3::date
+                AND (p.end_date < $2::date OR p.start_date >= $2::date)
+                ${cubeBranchFilter}
+                ${cubeAccountFilter}
+             UNION ALL
+             SELECT l.account_id,
+                    CASE WHEN j.posting_date < $2::date THEN l.debit_poisha ELSE 0::bigint END AS opening_debit,
+                    CASE WHEN j.posting_date < $2::date THEN l.credit_poisha ELSE 0::bigint END AS opening_credit,
+                    CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.debit_poisha ELSE 0::bigint END AS period_debit,
+                    CASE WHEN j.posting_date >= $2::date AND j.posting_date <= $3::date THEN l.credit_poisha ELSE 0::bigint END AS period_credit,
+                    l.debit_poisha AS closing_debit,
+                    l.credit_poisha AS closing_credit
+               FROM journal_lines l
+               JOIN journals j ON j.company_id = l.company_id AND j.id = l.journal_id
+               JOIN periods p ON p.company_id = j.company_id AND p.id = j.period_id
+              WHERE l.company_id = $1
+                AND j.status IN ('POSTED', 'REVERSED')
+                AND j.posting_date <= $3::date
+                AND p.start_date <= $3::date
+                AND p.end_date >= $2::date
+                AND NOT (p.start_date >= $2::date AND p.end_date <= $3::date)
+                ${lineBranchFilter}
+                ${lineAccountFilter}
+           ) combined
+          GROUP BY account_id
        ) m ON m.account_id = a.id
       WHERE a.company_id = $1 ${accountFilter}
       ORDER BY a.code ASC`,

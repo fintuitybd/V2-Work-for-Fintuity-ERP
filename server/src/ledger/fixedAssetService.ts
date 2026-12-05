@@ -745,7 +745,14 @@ async function prepareDepreciation(
   let totalIfrsDepr = 0n;
   let totalTaxDepr = 0n;
   type JournalLine = { accountId: string; code: string; name: string; debit: string; credit: string; memo: string };
-  const groups = new Map<string | null, { assetIds: string[]; lines: JournalLine[] }>();
+  type AccountPairBucket = {
+    expense: AssetGlAccount;
+    contra: AssetGlAccount;
+    totalPoisha: bigint;
+    assetIds: string[];
+    firstAssetCode: string;
+  };
+  const branchBuckets = new Map<string | null, Map<string, AccountPairBucket>>();
   const list = assetsRes.rows.flatMap((asset) => {
     const cost = BigInt(asset.cost_poisha);
     const salvage = BigInt(asset.salvage_value_poisha);
@@ -766,27 +773,25 @@ async function prepareDepreciation(
     if (bookDepr > 0n) {
       const { expense, contra } = validateAssetGlAccounts(accounts, asset, asset.asset_code);
       const branch = asset.branch_id ?? null;
-      const group = groups.get(branch) ?? { assetIds: [], lines: [] };
-      group.assetIds.push(asset.id);
-      group.lines.push(
-        {
-          accountId: expense.id,
-          code: expense.code,
-          name: expense.name_en,
-          debit: formatPoishaAsBdt(bookDepr),
-          credit: '0',
-          memo: `Depreciation - ${asset.asset_code}`,
-        },
-        {
-          accountId: contra.id,
-          code: contra.code,
-          name: contra.name_en,
-          debit: '0',
-          credit: formatPoishaAsBdt(bookDepr),
-          memo: `Accumulated depreciation - ${asset.asset_code}`,
-        },
-      );
-      groups.set(branch, group);
+      let pairs = branchBuckets.get(branch);
+      if (!pairs) {
+        pairs = new Map<string, AccountPairBucket>();
+        branchBuckets.set(branch, pairs);
+      }
+      const pairKey = `${expense.id}:${contra.id}`;
+      const existingPair = pairs.get(pairKey);
+      if (existingPair) {
+        existingPair.totalPoisha += bookDepr;
+        existingPair.assetIds.push(asset.id);
+      } else {
+        pairs.set(pairKey, {
+          expense,
+          contra,
+          totalPoisha: bookDepr,
+          assetIds: [asset.id],
+          firstAssetCode: asset.asset_code,
+        });
+      }
     }
     totalIfrsDepr += bookDepr;
     totalTaxDepr += taxDepr;
@@ -806,14 +811,56 @@ async function prepareDepreciation(
       },
     ];
   });
-  const journalBatches = [...groups].flatMap(([branchId, group]) => {
-    const batches = [];
-    for (let offset = 0; offset < group.lines.length; offset += MAX_JOURNAL_LINES) {
-      batches.push({
-        branchId,
-        lines: group.lines.slice(offset, offset + MAX_JOURNAL_LINES),
-        assetIds: group.assetIds.slice(offset / 2, (offset + MAX_JOURNAL_LINES) / 2),
-      });
+  const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const sortedBranches = [...branchBuckets.entries()].sort(([a], [b]) => {
+    if (a === b) return 0;
+    if (a === null) return -1;
+    if (b === null) return 1;
+    return compareStrings(a, b);
+  });
+  const maxPairsPerBatch = Math.max(1, Math.floor(MAX_JOURNAL_LINES / 2));
+  const journalBatches = sortedBranches.flatMap(([branchId, pairsMap]) => {
+    const sortedPairs = [...pairsMap.values()].sort(
+      (a, b) =>
+        compareStrings(a.expense.code, b.expense.code) ||
+        compareStrings(a.contra.code, b.contra.code) ||
+        compareStrings(a.expense.id, b.expense.id) ||
+        compareStrings(a.contra.id, b.contra.id),
+    );
+    const batches: Array<{ branchId: string | null; lines: JournalLine[]; assetIds: string[] }> = [];
+    for (let offset = 0; offset < sortedPairs.length; offset += maxPairsPerBatch) {
+      const pairSlice = sortedPairs.slice(offset, offset + maxPairsPerBatch);
+      const lines: JournalLine[] = [];
+      const assetIds: string[] = [];
+      for (const pair of pairSlice) {
+        const assetCount = pair.assetIds.length;
+        lines.push(
+          {
+            accountId: pair.expense.id,
+            code: pair.expense.code,
+            name: pair.expense.name_en,
+            debit: formatPoishaAsBdt(pair.totalPoisha),
+            credit: '0',
+            memo:
+              assetCount === 1
+                ? `Depreciation - ${pair.firstAssetCode}`
+                : `Depreciation - ${assetCount} assets (${pair.expense.code})`,
+          },
+          {
+            accountId: pair.contra.id,
+            code: pair.contra.code,
+            name: pair.contra.name_en,
+            debit: '0',
+            credit: formatPoishaAsBdt(pair.totalPoisha),
+            memo:
+              assetCount === 1
+                ? `Accumulated depreciation - ${pair.firstAssetCode}`
+                : `Accumulated depreciation - ${assetCount} assets (${pair.contra.code})`,
+          },
+        );
+        assetIds.push(...pair.assetIds);
+      }
+      batches.push({ branchId, lines, assetIds });
     }
     return batches;
   });
@@ -1001,28 +1048,59 @@ export async function runFixedAssetDepreciation(
         [input.companyId, run.id, journalIds],
       );
     }
-    for (const asset of preview.list) {
+    const DEPRECIATION_WRITE_CHUNK_SIZE = 500;
+    for (let offset = 0; offset < preview.list.length; offset += DEPRECIATION_WRITE_CHUNK_SIZE) {
+      const chunk = preview.list.slice(offset, offset + DEPRECIATION_WRITE_CHUNK_SIZE);
+      const assetIds = chunk.map((asset) => asset.id);
+      const bookDeprs = chunk.map((asset) => asset.bookDepr);
+      const taxDeprs = chunk.map((asset) => asset.taxDepr);
+      const nextStatuses = chunk.map((asset) => asset.nextStatus);
+      const chunkJournalIds = chunk.map((asset) => journalByAsset.get(asset.id) ?? null);
+
       await client.query(
-        'WITH changed AS (UPDATE fixed_assets ' +
-          'SET accumulated_depreciation_poisha = accumulated_depreciation_poisha + $3::bigint, ' +
-          'tax_wdv_poisha = tax_wdv_poisha - $4::bigint, ' +
-          'months_depreciated = months_depreciated + CASE WHEN $3::bigint > 0 THEN 1 ELSE 0 END, status = $5, updated_at = now() ' +
-          'WHERE company_id = $1 AND id = $2 RETURNING *) ' +
-          'INSERT INTO fixed_asset_movements (company_id, asset_id, effective_date, movement_type, gross_poisha, ' +
-          'accumulated_poisha, tax_wdv_poisha, months_depreciated, book_depreciation_poisha, tax_depreciation_poisha, ' +
-          'journal_id, run_id, actor_user_id, policy) ' +
-          "SELECT company_id, id, $6, 'DEPRECIATION', cost_poisha, accumulated_depreciation_poisha, tax_wdv_poisha, " +
-          'months_depreciated, $3, $4, $7, $8, $9, ' +
-          "jsonb_build_object('method', depreciation_method, 'bookRateBps', depreciation_rate_bps, " +
-          "'taxRateBps', tax_third_schedule_rate_bps, 'lifeMonths', useful_life_months) FROM changed",
+        `WITH batch AS (
+           SELECT *
+             FROM unnest($2::uuid[], $3::bigint[], $4::bigint[], $5::text[], $6::uuid[])
+               AS t(asset_id, book_depr, tax_depr, next_status, journal_id)
+         ),
+         changed AS (
+           UPDATE fixed_assets fa
+              SET accumulated_depreciation_poisha = fa.accumulated_depreciation_poisha + b.book_depr,
+                  tax_wdv_poisha = fa.tax_wdv_poisha - b.tax_depr,
+                  months_depreciated = fa.months_depreciated + CASE WHEN b.book_depr > 0 THEN 1 ELSE 0 END,
+                  status = b.next_status,
+                  updated_at = now()
+             FROM batch b
+            WHERE fa.company_id = $1
+              AND fa.id = b.asset_id
+           RETURNING fa.company_id, fa.id, fa.cost_poisha, fa.accumulated_depreciation_poisha,
+                     fa.tax_wdv_poisha, fa.months_depreciated, fa.depreciation_method,
+                     fa.depreciation_rate_bps, fa.tax_third_schedule_rate_bps, fa.useful_life_months,
+                     b.book_depr, b.tax_depr, b.journal_id
+         )
+         INSERT INTO fixed_asset_movements (
+           company_id, asset_id, effective_date, movement_type, gross_poisha,
+           accumulated_poisha, tax_wdv_poisha, months_depreciated, book_depreciation_poisha,
+           tax_depreciation_poisha, journal_id, run_id, actor_user_id, policy
+         )
+         SELECT c.company_id, c.id, $7::date, 'DEPRECIATION', c.cost_poisha,
+                c.accumulated_depreciation_poisha, c.tax_wdv_poisha, c.months_depreciated,
+                c.book_depr, c.tax_depr, c.journal_id, $8::uuid, $9::uuid,
+                jsonb_build_object(
+                  'method', c.depreciation_method,
+                  'bookRateBps', c.depreciation_rate_bps,
+                  'taxRateBps', c.tax_third_schedule_rate_bps,
+                  'lifeMonths', c.useful_life_months
+                )
+           FROM changed c`,
         [
           input.companyId,
-          asset.id,
-          asset.bookDepr,
-          asset.taxDepr,
-          asset.nextStatus,
+          assetIds,
+          bookDeprs,
+          taxDeprs,
+          nextStatuses,
+          chunkJournalIds,
           preview.postingDate,
-          journalByAsset.get(asset.id) ?? null,
           run.id,
           input.actorUserId,
         ],

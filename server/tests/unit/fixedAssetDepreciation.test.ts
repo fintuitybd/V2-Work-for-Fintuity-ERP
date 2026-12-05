@@ -108,7 +108,7 @@ function fixture(assetCount?: number) {
       })),
     );
   }
-  const query = vi.fn(async (sql: string, params: string[] = []) => {
+  const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.includes('SELECT p.code FROM periods')) return { rows: [] };
     if (sql.includes('FROM periods'))
       return {
@@ -164,17 +164,24 @@ function fixture(assetCount?: number) {
         ],
       };
     if (sql.includes('UPDATE fixed_assets')) {
-      const asset = assetRows.find((row) => row.id === params[1])!;
       if (sql.includes("status = 'DISPOSED'")) {
+        const asset = assetRows.find((row) => row.id === params[1])!;
         return {
           rows: [{ ...asset, status: 'DISPOSED', disposal_proceeds_poisha: params[3], disposal_journal_id: params[5] }],
         };
       }
-      asset.accumulated_depreciation_poisha = (
-        BigInt(asset.accumulated_depreciation_poisha) + BigInt(params[2]!)
-      ).toString();
-      asset.tax_wdv_poisha = (BigInt(asset.tax_wdv_poisha) - BigInt(params[3]!)).toString();
-      asset.status = params[4]!;
+      const assetIds = params[1] as string[];
+      const bookDeprs = params[2] as string[];
+      const taxDeprs = params[3] as string[];
+      const nextStatuses = params[4] as string[];
+      for (let index = 0; index < assetIds.length; index += 1) {
+        const asset = assetRows.find((row) => row.id === assetIds[index])!;
+        asset.accumulated_depreciation_poisha = (
+          BigInt(asset.accumulated_depreciation_poisha) + BigInt(bookDeprs[index]!)
+        ).toString();
+        asset.tax_wdv_poisha = (BigInt(asset.tax_wdv_poisha) - BigInt(taxDeprs[index]!)).toString();
+        asset.status = nextStatuses[index]!;
+      }
     }
     if (sql.includes('INSERT INTO fixed_asset_depreciation_runs')) return { rows: [{ id: 'run' }] };
     return { rows: [] };
@@ -185,25 +192,24 @@ function fixture(assetCount?: number) {
 }
 
 describe('fixed asset depreciation', () => {
-  it('splits 1,001 assets into balanced journals and records every movement', async () => {
+  it('posts 1,001 assets in one summarized journal and records chunked bulk movements', async () => {
     const { pool, query } = fixture(1001);
     const preview = await previewFixedAssetDepreciation(pool, input);
-    expect(preview).toMatchObject({ journalBatchCount: 2, totalDeprPoisha: '12869857' });
+    expect(preview).toMatchObject({ journalBatchCount: 1, totalDeprPoisha: '12869857' });
+    expect(preview.journalLines).toHaveLength(2);
     const posting = vi.mocked(postSystemJournalWithinTransaction);
     posting.mockResolvedValueOnce({ id: 'first', journalNumber: 'J-1' } as Awaited<
       ReturnType<typeof postSystemJournalWithinTransaction>
     >);
-    posting.mockResolvedValueOnce({ id: 'second', journalNumber: 'J-2' } as Awaited<
-      ReturnType<typeof postSystemJournalWithinTransaction>
-    >);
     const result = await runFixedAssetDepreciation(pool, { ...input, previewToken: preview.previewToken });
-    expect(result).toMatchObject({ journalIds: ['first', 'second'], assetsProcessed: 1001 });
-    expect(posting.mock.calls.slice(-2).map(([, journal]) => journal.lines.length)).toEqual([2000, 2]);
-    expect(query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO fixed_asset_movements'))).toHaveLength(1001);
+    expect(result).toMatchObject({ journalIds: ['first'], assetsProcessed: 1001 });
+    expect(posting.mock.lastCall?.[1].lines).toHaveLength(2);
+    expect(query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO fixed_asset_movements'))).toHaveLength(3);
   });
 
   it('rolls back the run when a later journal fails', async () => {
-    const { pool, query } = fixture(1001);
+    const { pool, query, assetRows } = fixture(1001);
+    (assetRows[1000] as { branch_id?: string | null }).branch_id = 'branch-2';
     vi.mocked(postSystemJournalWithinTransaction)
       .mockResolvedValueOnce({ id: 'first', journalNumber: 'J-1' } as Awaited<
         ReturnType<typeof postSystemJournalWithinTransaction>
@@ -227,10 +233,10 @@ describe('fixed asset depreciation', () => {
       journalIds: [],
     });
     const update = query.mock.calls.find(([sql]) => sql.includes('UPDATE fixed_assets'));
-    expect(update?.[1]?.slice(2, 5)).toEqual(['0', '416', 'FULLY_DEPRECIATED']);
+    expect(update?.[1]?.slice(1, 5)).toEqual([['asset-0'], ['0'], ['416'], ['FULLY_DEPRECIATED']]);
   });
 
-  it('posts the same book and tax computations and mapped GL lines as the dated preview', async () => {
+  it('posts the same book and tax computations and summarized GL lines as the dated preview', async () => {
     const { pool, query } = fixture();
     const preview = await previewFixedAssetDepreciation(pool, input);
     expect(preview.list.map(({ id, bookDepr, taxDepr, newCarrying }) => [id, bookDepr, taxDepr, newCarrying])).toEqual([
@@ -239,7 +245,10 @@ describe('fixed asset depreciation', () => {
       ['tiny', '1', '0', '1'],
     ]);
     expect(query.mock.calls.some(([sql]) => sql.includes('UPDATE fixed_assets'))).toBe(false);
-    expect(preview.journalLines.map((line) => line.code)).toEqual(['5377', '1572', '5377', '1572', '5377', '1572']);
+    expect(preview.journalLines.map((line) => [line.code, line.debit, line.credit])).toEqual([
+      ['5377', '228.59', '0'],
+      ['1572', '0', '228.59'],
+    ]);
     const posted = await runFixedAssetDepreciation(pool, { ...input, previewToken: preview.previewToken });
     expect(posted).toMatchObject({
       totalDepreciationPoisha: '22859',
