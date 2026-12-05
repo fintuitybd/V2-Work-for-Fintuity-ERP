@@ -5,7 +5,7 @@ import type { Pool } from 'pg';
 import type { AppConfig } from './config.ts';
 import { createDatabase } from './db/client.ts';
 import { createErrorHandler, type ErrorEnvelope } from './errors.ts';
-import { createAuthGuard, validateAuthRouteOptions } from './auth/context.ts';
+import { createAuthGuard, validateAuthRouteOptions, wrapCompanyRouteWithTenantContext } from './auth/context.ts';
 import type { EmailSender } from './auth/email.ts';
 import { safeRequestPath } from './redact.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -118,7 +118,10 @@ export async function buildApp(options: BuildAppOptions) {
   });
 
   // Every route must declare its auth mode; the startup hook fails closed if one does not.
-  app.addHook('onRoute', (route) => validateAuthRouteOptions(route));
+  app.addHook('onRoute', (route) => {
+    validateAuthRouteOptions(route);
+    wrapCompanyRouteWithTenantContext(route);
+  });
   app.addHook('preHandler', createAuthGuard(config, pool));
 
   await app.register(healthRoutes, {

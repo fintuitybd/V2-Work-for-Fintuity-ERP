@@ -1,3 +1,4 @@
+import type { TenantContext } from '../db/transaction.ts';
 import type { Permission, Role } from './permissions.ts';
 import type { CompanyAccess, MembershipContext } from './types.ts';
 import type { SessionRecord, SessionUserRow } from './session.ts';
@@ -26,6 +27,7 @@ export interface AuthRequestContext {
   session: SessionRecord & { csrfTokenHash: string };
   membership?: MembershipContext;
   company?: CompanyAccess;
+  tenantContext?: TenantContext;
   role?: Role;
   permissions: readonly Permission[];
 }

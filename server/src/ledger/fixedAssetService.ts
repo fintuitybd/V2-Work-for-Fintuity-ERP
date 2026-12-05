@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { withReadOnlySnapshot, withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
 import {
@@ -844,10 +844,7 @@ export async function previewFixedAssetDepreciation(
   pool: Pool,
   input: { companyId: string; periodId: string; runDate?: string },
 ) {
-  return withTransaction(pool, async (client) => {
-    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-    return (await prepareDepreciation(client, input, false)).preview;
-  });
+  return withReadOnlySnapshot(pool, async (client) => (await prepareDepreciation(client, input, false)).preview);
 }
 
 export async function runFixedAssetDepreciation(

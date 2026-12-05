@@ -753,6 +753,20 @@ describe.skipIf(!databaseAvailable)('Card 14 single-company Service-SME pilot wo
       ['--no-owner', '--no-privileges', '--exit-on-error', `--dbname=${restoredDb.url}`, dumpPath],
       { encoding: 'utf8' },
     );
+    // --no-privileges strips database GRANTs; re-apply RLS role privileges onto restoredDb before booting app.
+    await restoredDb.pool.query(`
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fintuity_rls_app') THEN
+          GRANT USAGE ON SCHEMA public TO fintuity_rls_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO fintuity_rls_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO fintuity_rls_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO fintuity_rls_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO fintuity_rls_app;
+        END IF;
+      END
+      $$;
+    `);
 
     const restoredConfig = testConfig(restoredDb.url, { AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000' });
     restoredApp = await buildApp({

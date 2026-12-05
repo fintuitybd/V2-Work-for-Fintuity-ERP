@@ -1,6 +1,7 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { Pool } from 'pg';
+import type { FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
+import type { Pool, PoolClient } from 'pg';
 import type { AppConfig } from '../config.ts';
+import { runWithTenantAsyncContext, withTenantContext } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import { resolveCompanyAccess, resolveOrganisationMembership } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
@@ -207,6 +208,10 @@ export function createAuthGuard(config: AppConfig, database: Pool) {
       throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
     }
     auth.company = company;
+    auth.tenantContext = {
+      companyId: company.id,
+      organisationId: company.organisationId,
+    };
     auth.role = company.role;
     auth.permissions = company.permissions;
     const companyExclusion = resolvePilotRouteExclusion(pilotProfile, request.routeOptions.url, params);
@@ -234,4 +239,41 @@ export function getAuth(request: FastifyRequest): AuthRequestContext {
     throw new AppError(401, 'UNAUTHENTICATED', 'Sign in is required.');
   }
   return request.auth;
+}
+
+/**
+ * Wrap company-scoped Fastify route handlers so they run inside a strictly lexical
+ * AsyncLocalStorage tenant context after authGuard populates request.auth.tenantContext.
+ */
+export function wrapCompanyRouteWithTenantContext(route: RouteOptions): void {
+  if (route.config?.auth?.mode !== 'company' || typeof route.handler !== 'function') {
+    return;
+  }
+  const originalHandler = route.handler;
+  route.handler = function wrappedCompanyTenantRouteHandler(this, request, reply) {
+    const tenantContext = request.auth?.tenantContext;
+    if (!tenantContext) {
+      return originalHandler.call(this, request, reply);
+    }
+    return runWithTenantAsyncContext(tenantContext, () => originalHandler.call(this, request, reply));
+  };
+}
+
+/**
+ * Execute database work inside a PostgreSQL transaction scoped to the authenticated company
+ * tenant of the current request. Fails closed if the request lacks company tenant context.
+ */
+export async function withRequestTenantContext<T>(
+  request: FastifyRequest,
+  database: Pool,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const auth = getAuth(request);
+  const tenantContext =
+    auth.tenantContext ??
+    (auth.company ? { companyId: auth.company.id, organisationId: auth.company.organisationId } : undefined);
+  if (!tenantContext) {
+    throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
+  }
+  return withTenantContext(database, tenantContext, fn);
 }
