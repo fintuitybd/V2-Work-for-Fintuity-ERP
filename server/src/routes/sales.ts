@@ -599,19 +599,19 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(receiptParams, request.params);
       const body = parseInput(allocateSchema, request.body);
-      return {
-        receipt: await allocateSalesReceipt(app.db, {
-          ...ctx.audit,
-          companyId: params.companyId,
-          receiptId: params.receiptId,
-          allocationDate: body.allocationDate ?? null,
-          allocations: body.allocations.map((allocation) => ({
-            documentId: allocation.documentId,
-            amount: allocation.amount,
-            writeOff: allocation.writeOff ?? null,
-          })),
-        }),
-      };
+      const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
+      return allocateSalesReceipt(app.db, {
+        ...ctx.audit,
+        companyId: params.companyId,
+        receiptId: params.receiptId,
+        idempotencyKey,
+        allocationDate: body.allocationDate ?? null,
+        allocations: body.allocations.map((allocation) => ({
+          documentId: allocation.documentId,
+          amount: allocation.amount,
+          writeOff: allocation.writeOff ?? null,
+        })),
+      });
     },
   );
 

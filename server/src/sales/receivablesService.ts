@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { assertIdempotentPayloadMatch } from '../idempotency.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -655,6 +656,7 @@ function computeSalesReceiptFingerprint(payload: {
   partyId: string;
   branchId: string | null;
   bankAccountId: string;
+  writeOffAccountId: string | null;
   amountPoisha: string;
   tdsDeductedPoisha: string;
   vdsDeductedPoisha: string;
@@ -678,6 +680,7 @@ function computeSalesReceiptFingerprint(payload: {
     partyId: payload.partyId,
     branchId: payload.branchId ?? null,
     bankAccountId: payload.bankAccountId,
+    writeOffAccountId: payload.writeOffAccountId ?? null,
     amountPoisha: payload.amountPoisha,
     tdsDeductedPoisha: payload.tdsDeductedPoisha,
     vdsDeductedPoisha: payload.vdsDeductedPoisha,
@@ -687,6 +690,26 @@ function computeSalesReceiptFingerprint(payload: {
     attachmentReference: payload.attachmentReference ?? null,
     narrationEn: payload.narrationEn ?? null,
     narrationBn: payload.narrationBn ?? null,
+    allocations: canonicalAllocations,
+  });
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function computeSalesReceiptAllocationFingerprint(payload: {
+  receiptId: string;
+  allocationDate: string | null;
+  allocations: ReadonlyArray<{ documentId: string; amountPoisha: string; writeOffPoisha: string }>;
+}): string {
+  const canonicalAllocations = [...payload.allocations]
+    .sort((a, b) => a.documentId.localeCompare(b.documentId))
+    .map((entry) => ({
+      documentId: entry.documentId,
+      amountPoisha: entry.amountPoisha,
+      writeOffPoisha: entry.writeOffPoisha,
+    }));
+  const canonical = JSON.stringify({
+    receiptId: payload.receiptId,
+    allocationDate: payload.allocationDate ?? null,
     allocations: canonicalAllocations,
   });
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
@@ -782,11 +805,13 @@ export async function postSalesReceipt(
     }
     seenDocumentIds.add(entry.documentId);
   }
+  const writeOffAccountId = input.receipt.writeOffAccountId?.trim() || null;
   const incomingHash = computeSalesReceiptFingerprint({
     receiptDate,
     partyId: input.receipt.partyId,
     branchId: input.receipt.branchId ?? null,
     bankAccountId: input.receipt.bankAccountId,
+    writeOffAccountId,
     amountPoisha: amount.toString(),
     tdsDeductedPoisha: tdsDeducted.toString(),
     vdsDeductedPoisha: vdsDeducted.toString(),
@@ -807,40 +832,48 @@ export async function postSalesReceipt(
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       `sales-receipt:${input.companyId}:${input.idempotencyKey}`,
     ]);
-    const existing = await client.query<{ id: string }>(
-      `SELECT id FROM sales_receipts WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    const existing = await client.query<{
+      id: string;
+      write_off_account_id: string | null;
+      idempotency_request_hash: string | null;
+    }>(
+      `SELECT id, write_off_account_id, idempotency_request_hash
+         FROM sales_receipts
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
       [input.companyId, input.idempotencyKey],
     );
     if (existing.rows[0]) {
       const prior = await receiptById(client, input.companyId, existing.rows[0].id);
-      const priorHash = computeSalesReceiptFingerprint({
-        receiptDate: prior.receiptDate,
-        partyId: prior.partyId,
-        branchId: prior.branchId,
-        bankAccountId: prior.bankAccountId,
-        amountPoisha: prior.amountPoisha,
-        tdsDeductedPoisha: prior.tdsDeductedPoisha ?? '0',
-        vdsDeductedPoisha: prior.vdsDeductedPoisha ?? '0',
-        aitCertificateNo: prior.aitCertificateNo ?? null,
-        aitCertificateDate: prior.aitCertificateDate ?? null,
-        reference: prior.reference,
-        attachmentReference: prior.attachmentReference,
-        narrationEn: prior.narrationEn,
-        narrationBn: prior.narrationBn,
-        allocations: prior.allocations.map((entry) => ({
-          documentId: entry.documentId,
-          amountPoisha: entry.amountPoisha,
-          writeOffPoisha: entry.writeOffPoisha,
-        })),
-      });
-      if (incomingHash !== priorHash) {
-        throw new AppError(
-          409,
-          'IDEMPOTENCY_KEY_CONFLICT',
-          'That Idempotency-Key was already used for a different customer receipt payload.',
-          { receiptId: prior.id, receiptNumber: prior.receiptNumber },
-        );
-      }
+      const priorHash =
+        existing.rows[0].idempotency_request_hash ??
+        computeSalesReceiptFingerprint({
+          receiptDate: prior.receiptDate,
+          partyId: prior.partyId,
+          branchId: prior.branchId,
+          bankAccountId: prior.bankAccountId,
+          writeOffAccountId: existing.rows[0].write_off_account_id ?? null,
+          amountPoisha: prior.amountPoisha,
+          tdsDeductedPoisha: prior.tdsDeductedPoisha ?? '0',
+          vdsDeductedPoisha: prior.vdsDeductedPoisha ?? '0',
+          aitCertificateNo: prior.aitCertificateNo ?? null,
+          aitCertificateDate: prior.aitCertificateDate ?? null,
+          reference: prior.reference,
+          attachmentReference: prior.attachmentReference,
+          narrationEn: prior.narrationEn,
+          narrationBn: prior.narrationBn,
+          allocations: prior.allocations.map((entry) => ({
+            documentId: entry.documentId,
+            amountPoisha: entry.amountPoisha,
+            writeOffPoisha: entry.writeOffPoisha,
+          })),
+        });
+      assertIdempotentPayloadMatch(
+        priorHash,
+        incomingHash,
+        'That Idempotency-Key was already used for a different customer receipt payload.',
+        { receiptId: prior.id, receiptNumber: prior.receiptNumber },
+      );
       return { receipt: prior, replayed: true };
     }
 
@@ -995,9 +1028,10 @@ export async function postSalesReceipt(
         `INSERT INTO sales_receipts (
            id, company_id, branch_id, status, receipt_number, receipt_date, party_id,
            bank_account_id, amount_poisha, tds_deducted_poisha, vds_deducted_poisha,
-           ait_certificate_no, ait_certificate_date, write_off_poisha, reference, attachment_reference,
-           narration_en, narration_bn, journal_id, idempotency_key, created_by
-         ) VALUES ($1,$2,$3,'POSTED',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+           ait_certificate_no, ait_certificate_date, write_off_poisha, write_off_account_id,
+           reference, attachment_reference, narration_en, narration_bn, journal_id,
+           idempotency_key, idempotency_request_hash, created_by
+         ) VALUES ($1,$2,$3,'POSTED',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
         [
           receiptId,
           input.companyId,
@@ -1012,12 +1046,14 @@ export async function postSalesReceipt(
           optionalText(aitCertificateNo, 100, 'AIT certificate number'),
           aitCertificateDate,
           writeOff.toString(),
+          writeOffAccountId,
           reference,
           attachmentReference,
           narrationEn,
           narrationBn,
           journal.id,
           input.idempotencyKey,
+          incomingHash,
           input.actorUserId,
         ],
       );
@@ -1079,11 +1115,89 @@ export async function allocateSalesReceipt(
   input: SalesAuditContext & {
     companyId: string;
     receiptId: string;
+    idempotencyKey?: string | null;
     allocationDate?: string | null;
     allocations: SalesReceiptAllocationInput[];
   },
-): Promise<SalesReceiptDto> {
+): Promise<{ receipt: SalesReceiptDto; replayed: boolean }> {
+  const idempotencyKey =
+    input.idempotencyKey === undefined || input.idempotencyKey === null ? null : input.idempotencyKey.trim();
+  if (idempotencyKey !== null && (idempotencyKey.length === 0 || idempotencyKey.length > 200)) {
+    throw new AppError(
+      400,
+      'IDEMPOTENCY_KEY_INVALID',
+      'A valid Idempotency-Key header is required when supplying idempotency for a receipt allocation.',
+    );
+  }
+  const allocationInputs = input.allocations.map((allocation) => ({
+    documentId: allocation.documentId,
+    amount: parsePositiveMoney(allocation.amount, 'Allocation amount'),
+    writeOff: parseNonNegativeMoney(allocation.writeOff, 'Allocation write-off'),
+  }));
+  if (allocationInputs.some((entry) => entry.writeOff > 0n)) {
+    throw new AppError(
+      400,
+      'SALES_RECEIPT_WRITEOFF_ON_ALLOCATION',
+      'A later allocation cannot create a write-off. Record a new permissioned receipt for a write-off.',
+    );
+  }
+  const seenDocumentIds = new Set<string>();
+  for (const entry of allocationInputs) {
+    if (seenDocumentIds.has(entry.documentId)) {
+      throw new AppError(
+        400,
+        'SALES_RECEIPT_DUPLICATE_INVOICE',
+        `Duplicate invoice ${entry.documentId} in receipt allocations. Combine amounts into a single allocation per invoice.`,
+      );
+    }
+    seenDocumentIds.add(entry.documentId);
+  }
+  const requestedDate =
+    input.allocationDate !== undefined && input.allocationDate !== null && input.allocationDate.trim() !== ''
+      ? input.allocationDate.trim()
+      : null;
+  if (requestedDate && !isValidIsoDate(requestedDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real allocation date in YYYY-MM-DD format.');
+  }
+  const incomingHash = computeSalesReceiptAllocationFingerprint({
+    receiptId: input.receiptId,
+    allocationDate: requestedDate,
+    allocations: allocationInputs.map((entry) => ({
+      documentId: entry.documentId,
+      amountPoisha: entry.amount.toString(),
+      writeOffPoisha: entry.writeOff.toString(),
+    })),
+  });
+
   return withTransaction(pool, async (client) => {
+    if (idempotencyKey) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `sales-receipt-alloc:${input.companyId}:${idempotencyKey}`,
+      ]);
+      const existingAlloc = await client.query<{
+        receipt_id: string;
+        idempotency_request_hash: string | null;
+      }>(
+        `SELECT receipt_id, idempotency_request_hash
+           FROM sales_receipt_allocations
+          WHERE company_id = $1 AND idempotency_key = $2
+          LIMIT 1`,
+        [input.companyId, idempotencyKey],
+      );
+      if (existingAlloc.rows[0]) {
+        assertIdempotentPayloadMatch(
+          existingAlloc.rows[0].idempotency_request_hash,
+          incomingHash,
+          'That Idempotency-Key was already used for a different customer receipt allocation payload.',
+          { receiptId: existingAlloc.rows[0].receipt_id },
+        );
+        return {
+          receipt: await receiptById(client, input.companyId, existingAlloc.rows[0].receipt_id),
+          replayed: true,
+        };
+      }
+    }
+
     const receiptResult = await client.query<{
       id: string;
       status: string;
@@ -1115,18 +1229,6 @@ export async function allocateSalesReceipt(
       BigInt(receipt.tds_deducted_poisha ?? '0') +
       BigInt(receipt.vds_deducted_poisha ?? '0');
     const unapplied = totalPower - alreadyAllocated;
-    const allocationInputs = input.allocations.map((allocation) => ({
-      documentId: allocation.documentId,
-      amount: parsePositiveMoney(allocation.amount, 'Allocation amount'),
-      writeOff: parseNonNegativeMoney(allocation.writeOff, 'Allocation write-off'),
-    }));
-    if (allocationInputs.some((entry) => entry.writeOff > 0n)) {
-      throw new AppError(
-        400,
-        'SALES_RECEIPT_WRITEOFF_ON_ALLOCATION',
-        'A later allocation cannot create a write-off. Record a new permissioned receipt for a write-off.',
-      );
-    }
     const cash = allocationInputs.reduce((sum, entry) => sum + entry.amount, 0n);
     if (cash <= 0n || cash > unapplied) {
       throw new AppError(
@@ -1135,17 +1237,6 @@ export async function allocateSalesReceipt(
         `The new allocation must be positive and cannot exceed the unapplied balance of ${formatPoishaAsBdt(unapplied)} BDT.`,
         { unappliedPoisha: unapplied.toString() },
       );
-    }
-    const seenDocumentIds = new Set<string>();
-    for (const entry of allocationInputs) {
-      if (seenDocumentIds.has(entry.documentId)) {
-        throw new AppError(
-          400,
-          'SALES_RECEIPT_DUPLICATE_INVOICE',
-          `Duplicate invoice ${entry.documentId} in receipt allocations. Combine amounts into a single allocation per invoice.`,
-        );
-      }
-      seenDocumentIds.add(entry.documentId);
     }
     const documentIds = [...seenDocumentIds];
     const lockedInvoices = await lockInvoices(client, input.companyId, receipt.party_id, documentIds);
@@ -1157,11 +1248,7 @@ export async function allocateSalesReceipt(
       }
     }
     let effectiveAllocationDate: string;
-    if (input.allocationDate !== undefined && input.allocationDate !== null && input.allocationDate.trim() !== '') {
-      const requestedDate = input.allocationDate.trim();
-      if (!isValidIsoDate(requestedDate)) {
-        throw new AppError(400, 'INVALID_DATE', 'Use a real allocation date in YYYY-MM-DD format.');
-      }
+    if (requestedDate) {
       if (requestedDate < receiptDateIso) {
         throw new AppError(
           400,
@@ -1201,14 +1288,17 @@ export async function allocateSalesReceipt(
     for (const allocation of allocationInputs) {
       await client.query(
         `INSERT INTO sales_receipt_allocations (
-           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha, created_by
-         ) VALUES ($1,$2,$3,$4,$5,0,$6)`,
+           company_id, receipt_id, document_id, allocation_date, amount_poisha, write_off_poisha,
+           idempotency_key, idempotency_request_hash, created_by
+         ) VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8)`,
         [
           input.companyId,
           input.receiptId,
           allocation.documentId,
           effectiveAllocationDate,
           allocation.amount.toString(),
+          idempotencyKey,
+          idempotencyKey ? incomingHash : null,
           input.actorUserId,
         ],
       );
@@ -1234,7 +1324,7 @@ export async function allocateSalesReceipt(
       userAgent: input.userAgent,
       requestId: input.requestId,
     });
-    return receiptById(client, input.companyId, input.receiptId);
+    return { receipt: await receiptById(client, input.companyId, input.receiptId), replayed: false };
   });
 }
 

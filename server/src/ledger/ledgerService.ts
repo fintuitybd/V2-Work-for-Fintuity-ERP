@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { assertIdempotentPayloadMatch } from '../idempotency.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -1352,12 +1353,9 @@ export async function postSystemJournalWithinTransaction(
           })),
         });
       }
+      const sourceModuleMismatch = prior.source_module !== input.sourceModule;
       const operationMismatch = Boolean(prior.idempotency_operation && prior.idempotency_operation !== operation);
-      if (
-        operationMismatch ||
-        priorHash !== requestHash ||
-        (prior.status !== 'POSTED' && prior.status !== 'REVERSED')
-      ) {
+      if (sourceModuleMismatch || operationMismatch || (prior.status !== 'POSTED' && prior.status !== 'REVERSED')) {
         throw new AppError(
           409,
           'IDEMPOTENCY_KEY_CONFLICT',
@@ -1365,6 +1363,12 @@ export async function postSystemJournalWithinTransaction(
           { journalId: prior.id, journalNumber: prior.journal_number },
         );
       }
+      assertIdempotentPayloadMatch(
+        priorHash,
+        requestHash,
+        'That Idempotency-Key was already used for a different posting payload.',
+        { journalId: prior.id, journalNumber: prior.journal_number },
+      );
       return await loadJournal(client, input.companyId, prior.id);
     }
   }
@@ -1792,14 +1796,10 @@ export async function postJournalWithinTransaction(
 
   if (journal.status === 'POSTED' || journal.status === 'REVERSED') {
     if (journal.status === 'POSTED' && input.idempotencyKey && journal.idempotency_key === input.idempotencyKey) {
-      if (
-        input.idempotencyRequestHash &&
-        journal.idempotency_request_hash &&
-        journal.idempotency_request_hash !== input.idempotencyRequestHash
-      ) {
-        throw new AppError(
-          409,
-          'IDEMPOTENCY_KEY_CONFLICT',
+      if (input.idempotencyRequestHash && journal.idempotency_request_hash) {
+        assertIdempotentPayloadMatch(
+          journal.idempotency_request_hash,
+          input.idempotencyRequestHash,
           'That Idempotency-Key was already used for a different posting payload.',
           { journalId: journal.id, journalNumber: journal.journal_number },
         );

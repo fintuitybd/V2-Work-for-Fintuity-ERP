@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { assertIdempotentPayloadMatch } from '../idempotency.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -325,6 +326,37 @@ async function resolveSupplierAdvanceAccount(
   throw new AppError(409, 'ADVANCE_ACCOUNT_NOT_FOUND', 'Select an active Advance to Suppliers asset account (1160).');
 }
 
+function computeSupplierAdvanceFingerprint(payload: {
+  advanceDate: string;
+  partyId: string;
+  branchId: string | null;
+  bankAccountId: string;
+  advanceAccountId: string | null;
+  grossAmountPoisha: string;
+  tdsPoisha: string;
+  tdsPayableAccountId: string | null;
+  tdsNature: string;
+  reference: string | null;
+  narrationEn: string;
+  narrationBn: string | null;
+}): string {
+  const canonical = JSON.stringify({
+    advanceDate: payload.advanceDate,
+    partyId: payload.partyId,
+    branchId: payload.branchId ?? null,
+    bankAccountId: payload.bankAccountId,
+    advanceAccountId: payload.advanceAccountId ?? null,
+    grossAmountPoisha: payload.grossAmountPoisha,
+    tdsPoisha: payload.tdsPoisha,
+    tdsPayableAccountId: payload.tdsPayableAccountId ?? null,
+    tdsNature: payload.tdsNature,
+    reference: payload.reference ?? null,
+    narrationEn: payload.narrationEn,
+    narrationBn: payload.narrationBn ?? null,
+  });
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
 export async function createSupplierAdvance(
   pool: Pool,
   input: CreateSupplierAdvanceInput,
@@ -348,18 +380,63 @@ export async function createSupplierAdvance(
     );
   }
   const cashPaidPoisha = grossPoisha - tdsPoisha;
+  const normalizedAdvanceAccountId = input.advanceAccountId?.trim() || null;
+  const normalizedTdsPayableAccountId = input.tdsPayableAccountId?.trim() || null;
+  const normalizedTdsNature = input.tdsNature?.trim() || 'NONE';
+  const normalizedReference = input.reference?.trim() || null;
+  const normalizedNarrationEn = input.narrationEn.trim();
+  const normalizedNarrationBn = input.narrationBn?.trim() || null;
+  const incomingHash = computeSupplierAdvanceFingerprint({
+    advanceDate: input.advanceDate,
+    partyId: input.partyId,
+    branchId: input.branchId ?? null,
+    bankAccountId: input.bankAccountId,
+    advanceAccountId: normalizedAdvanceAccountId,
+    grossAmountPoisha: grossPoisha.toString(),
+    tdsPoisha: tdsPoisha.toString(),
+    tdsPayableAccountId: normalizedTdsPayableAccountId,
+    tdsNature: normalizedTdsNature,
+    reference: normalizedReference,
+    narrationEn: normalizedNarrationEn,
+    narrationBn: normalizedNarrationBn,
+  });
 
   return withTransaction(pool, async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       `supplier-adv:${input.companyId}:${input.idempotencyKey}`,
     ]);
-    const existing = await client.query<{ id: string }>(
-      `SELECT id FROM supplier_advances WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    const existing = await client.query<{ id: string; idempotency_request_hash: string | null }>(
+      `SELECT id, idempotency_request_hash
+         FROM supplier_advances
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
       [input.companyId, input.idempotencyKey],
     );
     if (existing.rows[0]) {
       const replayList = await listSupplierAdvances(client, input.companyId);
       const found = replayList.advances.find((a) => a.id === existing.rows[0]!.id)!;
+      const priorHash =
+        existing.rows[0].idempotency_request_hash ??
+        computeSupplierAdvanceFingerprint({
+          advanceDate: found.advanceDate,
+          partyId: found.partyId,
+          branchId: found.branchId,
+          bankAccountId: found.bankAccountId,
+          advanceAccountId: normalizedAdvanceAccountId ? found.advanceAccountId : null,
+          grossAmountPoisha: found.grossAmountPoisha,
+          tdsPoisha: found.tdsPoisha,
+          tdsPayableAccountId: null,
+          tdsNature: found.tdsNature,
+          reference: found.reference,
+          narrationEn: found.narrationEn,
+          narrationBn: found.narrationBn,
+        });
+      assertIdempotentPayloadMatch(
+        priorHash,
+        incomingHash,
+        'That Idempotency-Key was already used for a different supplier advance payload.',
+        { advanceId: found.id, advanceNumber: found.advanceNumber },
+      );
       return { advance: found, replayed: true };
     }
 
@@ -487,9 +564,10 @@ export async function createSupplierAdvance(
       `INSERT INTO supplier_advances (
          id, company_id, branch_id, advance_number, advance_date, party_id, bank_account_id,
          advance_account_id, gross_amount_poisha, tds_poisha, cash_paid_poisha, allocated_poisha,
-         tds_nature, reference, narration_en, narration_bn, status, journal_id, idempotency_key, created_by
+         tds_nature, reference, narration_en, narration_bn, status, journal_id, idempotency_key,
+         idempotency_request_hash, created_by
        ) VALUES (
-         $1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,0,$12,$13,$14,$15,'OPEN',$16,$17,$18
+         $1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,0,$12,$13,$14,$15,'OPEN',$16,$17,$18,$19
        )`,
       [
         id,
@@ -503,12 +581,13 @@ export async function createSupplierAdvance(
         grossPoisha.toString(),
         tdsPoisha.toString(),
         cashPaidPoisha.toString(),
-        input.tdsNature?.trim() || 'NONE',
-        input.reference?.trim() || null,
-        input.narrationEn.trim(),
-        input.narrationBn?.trim() || null,
+        normalizedTdsNature,
+        normalizedReference,
+        normalizedNarrationEn,
+        normalizedNarrationBn,
         journal.id,
         input.idempotencyKey,
+        incomingHash,
         input.actorUserId,
       ],
     );

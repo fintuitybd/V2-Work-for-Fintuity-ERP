@@ -18,3 +18,18 @@ export function readIdempotencyKey(header: string | string[] | undefined): strin
   }
   return trimmed;
 }
+
+/**
+ * Verify that a replayed Idempotency-Key carries an identical canonical request fingerprint.
+ * Fails closed when the stored hash is missing or differs from the incoming hash.
+ */
+export function assertIdempotentPayloadMatch(
+  storedHash: string | null,
+  incomingHash: string,
+  message = 'That Idempotency-Key was already used for a different request payload.',
+  details?: Record<string, unknown>,
+): void {
+  if (!storedHash || storedHash !== incomingHash) {
+    throw new AppError(409, 'IDEMPOTENCY_KEY_CONFLICT', message, details);
+  }
+}

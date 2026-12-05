@@ -1044,6 +1044,7 @@ export const salesReceipts = pgTable(
     bankAccountId: uuid('bank_account_id').notNull(),
     amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull(),
     writeOffPoisha: bigint('write_off_poisha', { mode: 'bigint' }).notNull().default(0n),
+    writeOffAccountId: uuid('write_off_account_id'),
     tdsDeductedPoisha: bigint('tds_deducted_poisha', { mode: 'bigint' }).notNull().default(0n),
     vdsDeductedPoisha: bigint('vds_deducted_poisha', { mode: 'bigint' }).notNull().default(0n),
     aitCertificateNo: text('ait_certificate_no'),
@@ -1054,6 +1055,7 @@ export const salesReceipts = pgTable(
     narrationBn: text('narration_bn'),
     journalId: uuid('journal_id'),
     idempotencyKey: text('idempotency_key').notNull(),
+    idempotencyRequestHash: text('idempotency_request_hash'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
@@ -1087,12 +1089,17 @@ export const salesReceiptAllocations = pgTable(
     allocationDate: date('allocation_date').notNull(),
     amountPoisha: bigint('amount_poisha', { mode: 'bigint' }).notNull().default(0n),
     writeOffPoisha: bigint('write_off_poisha', { mode: 'bigint' }).notNull().default(0n),
+    idempotencyKey: text('idempotency_key'),
+    idempotencyRequestHash: text('idempotency_request_hash'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex('sales_receipt_allocations_company_idempotency_doc_unique')
+      .on(table.companyId, table.idempotencyKey, table.documentId)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
     index('sales_receipt_allocations_company_receipt_idx').on(table.companyId, table.receiptId),
     index('sales_receipt_allocations_company_document_idx').on(table.companyId, table.documentId),
     index('sales_receipt_allocations_company_doc_date_idx').on(table.companyId, table.documentId, table.allocationDate),
@@ -1309,6 +1316,7 @@ export const purchasePayments = pgTable(
     narrationBn: text('narration_bn'),
     journalId: uuid('journal_id'),
     idempotencyKey: text('idempotency_key').notNull(),
+    idempotencyRequestHash: text('idempotency_request_hash'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
@@ -1399,6 +1407,7 @@ export const purchasePaymentApprovalRequests = pgTable(
     decisionReason: text('decision_reason'),
     paymentId: uuid('payment_id'),
     idempotencyKey: text('idempotency_key').notNull(),
+    idempotencyRequestHash: text('idempotency_request_hash'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (table) => [
@@ -2956,6 +2965,7 @@ export const supplierAdvances = pgTable(
     status: text('status').notNull().default('OPEN'),
     journalId: uuid('journal_id'),
     idempotencyKey: text('idempotency_key').notNull(),
+    idempotencyRequestHash: text('idempotency_request_hash'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),

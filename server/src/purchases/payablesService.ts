@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { assertIdempotentPayloadMatch } from '../idempotency.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
@@ -1235,6 +1236,7 @@ async function insertAndPostPurchasePayment(
   prepared: PreparedPurchasePayment,
   options: {
     paymentIdempotencyKey: string;
+    idempotencyRequestHash?: string | null;
     approvalRequestId?: string;
     approvedBy?: string | null;
     createdBy?: string;
@@ -1308,8 +1310,8 @@ async function insertAndPostPurchasePayment(
          id, company_id, branch_id, status, payment_number, payment_date, party_id,
          bank_account_id, amount_poisha, vds_poisha, tds_poisha, allocated_poisha,
          reference, attachment_reference, narration_en, narration_bn, journal_id,
-         idempotency_key, created_by, approved_by, approved_at
-       ) VALUES ($1,$2,$3,'POSTED',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+         idempotency_key, idempotency_request_hash, created_by, approved_by, approved_at
+       ) VALUES ($1,$2,$3,'POSTED',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
       [
         paymentId,
         input.companyId,
@@ -1328,6 +1330,7 @@ async function insertAndPostPurchasePayment(
         prepared.narrationBn,
         journal.id,
         options.paymentIdempotencyKey,
+        options.idempotencyRequestHash ?? null,
         options.createdBy ?? input.actorUserId,
         options.approvedBy ?? null,
         options.approvedBy ? new Date() : null,
@@ -1450,6 +1453,76 @@ async function insertAndPostPurchasePayment(
   return paymentById(client, input.companyId, paymentId);
 }
 
+function computePurchasePaymentFingerprint(payload: {
+  paymentDate: string;
+  partyId: string;
+  branchId: string | null;
+  bankAccountId: string;
+  amountPoisha: string;
+  reference: string | null;
+  attachmentReference: string | null;
+  narrationEn: string | null;
+  narrationBn: string | null;
+  allocations: ReadonlyArray<{ documentId: string; amountPoisha: string }>;
+}): string {
+  const canonicalAllocations = [...payload.allocations]
+    .sort((a, b) => a.documentId.localeCompare(b.documentId))
+    .map((entry) => ({
+      documentId: entry.documentId,
+      amountPoisha: entry.amountPoisha,
+    }));
+  const canonical = JSON.stringify({
+    paymentDate: payload.paymentDate,
+    partyId: payload.partyId,
+    branchId: payload.branchId ?? null,
+    bankAccountId: payload.bankAccountId,
+    amountPoisha: payload.amountPoisha,
+    reference: payload.reference ?? null,
+    attachmentReference: payload.attachmentReference ?? null,
+    narrationEn: payload.narrationEn ?? null,
+    narrationBn: payload.narrationBn ?? null,
+    allocations: canonicalAllocations,
+  });
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function computePurchasePaymentFingerprintFromInput(payment: PurchasePaymentInput): string {
+  if (!isValidIsoDate(payment.paymentDate)) {
+    throw new AppError(400, 'INVALID_DATE', 'Use a real payment date in YYYY-MM-DD format.');
+  }
+  const cashAmount = parsePositiveMoney(payment.amount, 'Payment amount');
+  if (!Array.isArray(payment.allocations) || payment.allocations.length === 0) {
+    throw new AppError(
+      400,
+      'PURCHASE_PAYMENT_ALLOCATIONS_REQUIRED',
+      'Allocate the payment to at least one supplier bill.',
+    );
+  }
+  if (payment.allocations.length > 500) {
+    throw new AppError(400, 'PURCHASE_PAYMENT_ALLOCATIONS_INVALID', 'A payment may allocate to at most 500 bills.');
+  }
+  const parsedAllocations = payment.allocations.map((allocation) => ({
+    documentId: allocation.documentId,
+    amountPoisha: parsePositiveMoney(allocation.amount, 'Allocation amount').toString(),
+  }));
+  const documentIds = new Set(parsedAllocations.map((entry) => entry.documentId));
+  if (documentIds.size !== parsedAllocations.length) {
+    throw new AppError(400, 'PURCHASE_PAYMENT_DUPLICATE_BILL', 'Each supplier bill may appear only once in a payment.');
+  }
+  return computePurchasePaymentFingerprint({
+    paymentDate: payment.paymentDate,
+    partyId: payment.partyId,
+    branchId: payment.branchId ?? null,
+    bankAccountId: payment.bankAccountId,
+    amountPoisha: cashAmount.toString(),
+    reference: optionalText(payment.reference, 200, 'Payment reference'),
+    attachmentReference: optionalText(payment.attachmentReference, 500, 'Payment attachment reference'),
+    narrationEn: optionalText(payment.narrationEn, 500, 'Payment narration'),
+    narrationBn: optionalText(payment.narrationBn, 500, 'Bangla payment narration'),
+    allocations: parsedAllocations,
+  });
+}
+
 export type PostPurchasePaymentResult =
   | { payment: PurchasePaymentDto; replayed: boolean; approvalRequest?: undefined }
   | { approvalRequest: PurchasePaymentApprovalDto; replayed: boolean; payment?: undefined };
@@ -1469,24 +1542,70 @@ export async function postPurchasePayment(
       'A valid Idempotency-Key header is required for a supplier payment.',
     );
   }
+  const incomingHash = computePurchasePaymentFingerprintFromInput(input.payment);
+
   return withTransaction(pool, async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       `purchase-payment:${input.companyId}:${input.idempotencyKey}`,
     ]);
-    const existing = await client.query<{ id: string }>(
-      `SELECT id FROM purchase_payments WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    const existing = await client.query<{ id: string; idempotency_request_hash: string | null }>(
+      `SELECT id, idempotency_request_hash
+         FROM purchase_payments
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
       [input.companyId, input.idempotencyKey],
     );
     if (existing.rows[0]) {
-      return { payment: await paymentById(client, input.companyId, existing.rows[0].id), replayed: true };
+      const prior = await paymentById(client, input.companyId, existing.rows[0].id);
+      const priorHash =
+        existing.rows[0].idempotency_request_hash ??
+        computePurchasePaymentFingerprint({
+          paymentDate: prior.paymentDate,
+          partyId: prior.partyId,
+          branchId: prior.branchId,
+          bankAccountId: prior.bankAccountId,
+          amountPoisha: prior.amountPoisha,
+          reference: prior.reference,
+          attachmentReference: prior.attachmentReference,
+          narrationEn: prior.narrationEn,
+          narrationBn: prior.narrationBn,
+          allocations: prior.allocations.map((entry) => ({
+            documentId: entry.documentId,
+            amountPoisha: entry.amountPoisha,
+          })),
+        });
+      assertIdempotentPayloadMatch(
+        priorHash,
+        incomingHash,
+        'That Idempotency-Key was already used for a different supplier payment payload.',
+        { paymentId: prior.id, paymentNumber: prior.paymentNumber },
+      );
+      return { payment: prior, replayed: true };
     }
-    const existingApproval = await client.query<{ id: string; status: string; payment_id: string | null }>(
-      `SELECT id, status, payment_id FROM purchase_payment_approval_requests
-        WHERE company_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    const existingApproval = await client.query<{
+      id: string;
+      status: string;
+      payment_id: string | null;
+      request_json: unknown;
+      idempotency_request_hash: string | null;
+    }>(
+      `SELECT id, status, payment_id, request_json, idempotency_request_hash
+         FROM purchase_payment_approval_requests
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
       [input.companyId, input.idempotencyKey],
     );
     const approval = existingApproval.rows[0];
     if (approval) {
+      const priorHash =
+        approval.idempotency_request_hash ??
+        computePurchasePaymentFingerprintFromInput(readApprovalSnapshot(approval.request_json).payment);
+      assertIdempotentPayloadMatch(
+        priorHash,
+        incomingHash,
+        'That Idempotency-Key was already used for a different supplier payment payload.',
+        { approvalRequestId: approval.id },
+      );
       if (approval.status === 'PENDING') {
         return {
           approvalRequest: await paymentApprovalById(client, input.companyId, approval.id),
@@ -1533,8 +1652,8 @@ export async function postPurchasePayment(
       await client.query(
         `INSERT INTO purchase_payment_approval_requests (
            id, company_id, status, request_json, cash_poisha, vds_poisha, tds_poisha,
-           allocated_poisha, requested_by, idempotency_key
-         ) VALUES ($1,$2,'PENDING',$3::jsonb,$4,$5,$6,$7,$8,$9)`,
+           allocated_poisha, requested_by, idempotency_key, idempotency_request_hash
+         ) VALUES ($1,$2,'PENDING',$3::jsonb,$4,$5,$6,$7,$8,$9,$10)`,
         [
           requestId,
           input.companyId,
@@ -1545,6 +1664,7 @@ export async function postPurchasePayment(
           prepared.totalAllocation.toString(),
           input.actorUserId,
           input.idempotencyKey,
+          incomingHash,
         ],
       );
       await writeAuditEvent(client, {
@@ -1571,6 +1691,7 @@ export async function postPurchasePayment(
 
     const payment = await insertAndPostPurchasePayment(client, input, prepared, {
       paymentIdempotencyKey: input.idempotencyKey,
+      idempotencyRequestHash: incomingHash,
     });
     return { payment, replayed: false };
   });
@@ -1767,6 +1888,7 @@ export async function approvePurchasePayment(
     }
     const payment = await insertAndPostPurchasePayment(client, input, prepared, {
       paymentIdempotencyKey: `PAYMENT-APPROVAL:${request.id}`,
+      idempotencyRequestHash: computePurchasePaymentFingerprintFromInput(snapshot.payment),
       approvalRequestId: request.id,
       approvedBy: input.actorUserId,
       createdBy: request.requested_by,
