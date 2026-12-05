@@ -9,8 +9,6 @@ import {
 } from './export.ts';
 import {
   exportSection177Excel,
-  getSection177Return,
-  redactSection177SalaryPii,
   type Section177ExportProvenance,
   type WithholdingReturnDto,
 } from './withholdingService.ts';
@@ -393,20 +391,14 @@ export async function reproduceIssuedReportArtifact(
     };
   }
 
-  let dto: WithholdingReturnDto;
-  try {
-    dto = await getSection177Return(database, companyId, payload.returnId);
-  } catch {
-    dto = payload.redactedReturn;
-  }
-  const projected = options.includePayrollPii ? dto : redactSection177SalaryPii(dto);
-  const buffer = await exportSection177Excel(projected, payload.provenance);
+  const snapshotReturn = payload.redactedReturn;
+  const buffer = await exportSection177Excel(snapshotReturn, payload.provenance);
   const reproducedArtifactSha256 = createHash('sha256').update(buffer).digest('hex');
   return {
     version,
     buffer,
     contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    filename: `Section177_${projected.taxPeriod}_v${version.versionNumber}.xlsx`,
+    filename: `Section177_${snapshotReturn.taxPeriod}_v${version.versionNumber}.xlsx`,
     reproducedArtifactSha256,
   };
 }

@@ -1084,15 +1084,72 @@ export interface Section177ExportProvenance {
   snapshotAt?: string;
 }
 
+function toDosDateTime(date: Date): { dosTime: number; dosDate: number } {
+  const year = Math.min(2107, Math.max(1980, date.getUTCFullYear()));
+  const month = date.getUTCMonth() + 1;
+  const day = date.getUTCDate();
+  const hours = date.getUTCHours();
+  const minutes = date.getUTCMinutes();
+  const seconds = Math.floor(date.getUTCSeconds() / 2);
+  return {
+    dosTime: (hours << 11) | (minutes << 5) | seconds,
+    dosDate: ((year - 1980) << 9) | (month << 5) | day,
+  };
+}
+
+/**
+ * Normalizes ZIP entry DOS modification timestamps so ExcelJS buffers rendered from an
+ * immutable snapshot at different wall-clock times produce identical SHA-256 digests.
+ */
+function normalizeZipMtimes(buffer: Buffer, timestamp: Date): Buffer {
+  if (Number.isNaN(timestamp.getTime()) || buffer.length < 22) {
+    return buffer;
+  }
+  const out = Buffer.from(buffer);
+  const { dosTime, dosDate } = toDosDateTime(timestamp);
+  const minOffset = Math.max(0, out.length - 65557);
+  let eocdOffset = -1;
+  for (let i = out.length - 22; i >= minOffset; i -= 1) {
+    if (out.readUInt32LE(i) === 0x06054b50 && out.readUInt16LE(i + 20) === out.length - (i + 22)) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    return out;
+  }
+  const entryCount = out.readUInt16LE(eocdOffset + 10);
+  let cdOffset = out.readUInt32LE(eocdOffset + 16);
+  for (let i = 0; i < entryCount && cdOffset + 46 <= eocdOffset; i += 1) {
+    if (out.readUInt32LE(cdOffset) !== 0x02014b50) {
+      break;
+    }
+    out.writeUInt16LE(dosTime, cdOffset + 12);
+    out.writeUInt16LE(dosDate, cdOffset + 14);
+    const localOffset = out.readUInt32LE(cdOffset + 42);
+    if (localOffset + 30 <= out.length && out.readUInt32LE(localOffset) === 0x04034b50) {
+      out.writeUInt16LE(dosTime, localOffset + 10);
+      out.writeUInt16LE(dosDate, localOffset + 12);
+    }
+    const nameLen = out.readUInt16LE(cdOffset + 28);
+    const extraLen = out.readUInt16LE(cdOffset + 30);
+    const commentLen = out.readUInt16LE(cdOffset + 32);
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
 export async function exportSection177Excel(
   returnData: WithholdingReturnDto,
   provenance: Section177ExportProvenance = {},
 ): Promise<Buffer> {
+  const snapshotDate = provenance.snapshotAt ? new Date(provenance.snapshotAt) : null;
+  const hasValidSnapshotDate = snapshotDate !== null && !Number.isNaN(snapshotDate.getTime());
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Fintuity Accounting Suite v2.1.0';
-  wb.created = provenance.snapshotAt ? new Date(provenance.snapshotAt) : new Date();
-  if (provenance.snapshotAt) {
-    wb.modified = new Date(provenance.snapshotAt);
+  wb.created = hasValidSnapshotDate ? snapshotDate : new Date();
+  if (hasValidSnapshotDate) {
+    wb.modified = snapshotDate;
   }
 
   const templateVersion = provenance.templateVersion ?? REPORT_TEMPLATES.section177.version;
@@ -1254,8 +1311,8 @@ export async function exportSection177Excel(
     ]);
   });
 
-  const buffer = await wb.xlsx.writeBuffer();
-  return Buffer.from(buffer);
+  const rawBuffer = Buffer.from(await wb.xlsx.writeBuffer());
+  return hasValidSnapshotDate ? normalizeZipMtimes(rawBuffer, snapshotDate) : rawBuffer;
 }
 
 export async function getStatementDrillDown(

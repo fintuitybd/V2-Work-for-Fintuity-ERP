@@ -321,8 +321,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
          SELECT SUM(pp.amount_poisha)
            FROM purchase_payments pp
            JOIN bank_accounts ba ON ba.company_id = pp.company_id AND ba.id = pp.bank_account_id
+           LEFT JOIN journals rj ON rj.company_id = pp.company_id AND rj.id = pp.reversal_journal_id
           WHERE pp.company_id = $1
-            AND pp.status = 'POSTED'
+            AND (
+              pp.status = 'POSTED'
+              OR (pp.status = 'REVERSED' AND COALESCE(rj.posting_date, pp.reversed_at::date) > $3::date)
+            )
             AND ba.kind = 'CASH'
             AND pp.payment_date BETWEEN $2::date AND $3::date
             AND pp.amount_poisha > 5000000
@@ -331,8 +335,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
          SELECT COUNT(*)::int
            FROM purchase_payments pp
            JOIN bank_accounts ba ON ba.company_id = pp.company_id AND ba.id = pp.bank_account_id
+           LEFT JOIN journals rj ON rj.company_id = pp.company_id AND rj.id = pp.reversal_journal_id
           WHERE pp.company_id = $1
-            AND pp.status = 'POSTED'
+            AND (
+              pp.status = 'POSTED'
+              OR (pp.status = 'REVERSED' AND COALESCE(rj.posting_date, pp.reversed_at::date) > $3::date)
+            )
             AND ba.kind = 'CASH'
             AND pp.payment_date BETWEEN $2::date AND $3::date
             AND pp.amount_poisha > 5000000
@@ -340,8 +348,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
        COALESCE((
          SELECT SUM(d.cost_poisha)
            FROM purchase_documents d
+           LEFT JOIN journals drj ON drj.company_id = d.company_id AND drj.id = d.reversal_journal_id
           WHERE d.company_id = $1
-            AND d.status = 'POSTED'
+            AND (
+              d.status = 'POSTED'
+              OR (d.status = 'REVERSED' AND COALESCE(drj.posting_date, d.reversed_at::date) > $3::date)
+            )
             AND d.payment_method = 'CASH'
             AND d.doc_date BETWEEN $2::date AND $3::date
             AND d.gross_poisha > 5000000
@@ -362,8 +374,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
        COALESCE((
          SELECT COUNT(*)::int
            FROM purchase_documents d
+           LEFT JOIN journals drj ON drj.company_id = d.company_id AND drj.id = d.reversal_journal_id
           WHERE d.company_id = $1
-            AND d.status = 'POSTED'
+            AND (
+              d.status = 'POSTED'
+              OR (d.status = 'REVERSED' AND COALESCE(drj.posting_date, d.reversed_at::date) > $3::date)
+            )
             AND d.payment_method = 'CASH'
             AND d.doc_date BETWEEN $2::date AND $3::date
             AND d.gross_poisha > 5000000
@@ -385,9 +401,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
          SELECT SUM(v.amount_poisha)
            FROM petty_cash_vouchers v
            JOIN journals j ON j.company_id = v.company_id AND j.id = v.journal_id
+           LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
           WHERE v.company_id = $1
-            AND j.status = 'POSTED'
-            AND j.reversed_by_journal_id IS NULL
+            AND (
+              (j.status = 'POSTED' AND j.reversed_by_journal_id IS NULL)
+              OR (j.status = 'REVERSED' AND rj.posting_date > $3::date)
+            )
             AND v.voucher_date BETWEEN $2::date AND $3::date
             AND v.amount_poisha > 5000000
        ), 0)::text AS petty_cash_amount,
@@ -395,9 +414,12 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
          SELECT COUNT(*)::int
            FROM petty_cash_vouchers v
            JOIN journals j ON j.company_id = v.company_id AND j.id = v.journal_id
+           LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
           WHERE v.company_id = $1
-            AND j.status = 'POSTED'
-            AND j.reversed_by_journal_id IS NULL
+            AND (
+              (j.status = 'POSTED' AND j.reversed_by_journal_id IS NULL)
+              OR (j.status = 'REVERSED' AND rj.posting_date > $3::date)
+            )
             AND v.voucher_date BETWEEN $2::date AND $3::date
             AND v.amount_poisha > 5000000
        ), 0) AS petty_cash_count`,
@@ -409,7 +431,7 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
     BigInt(cRow?.cash_bills_amount ?? '0') +
     BigInt(cRow?.petty_cash_amount ?? '0');
 
-  // Accounting depreciation vs 3rd Schedule Tax Depreciation from real fixed_assets + fixed_asset_depreciation_runs
+  // Accounting depreciation vs 3rd Schedule Tax Depreciation from immutable fixed_asset_movements & dated balances
   const depRes = await database.query<{
     run_count: number;
     acct_dep: string;
@@ -422,25 +444,34 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
     `WITH dated_balances AS (SELECT * FROM fixed_asset_balance_at($1, $3::date))
      SELECT
        COALESCE((
-         SELECT COUNT(*)::int
-           FROM fixed_asset_depreciation_runs dr
-          WHERE dr.company_id = $1
-            AND dr.reversed_at IS NULL
-            AND dr.posting_date BETWEEN $2::date AND $3::date
+         SELECT COUNT(DISTINCT m.run_id)::int
+           FROM fixed_asset_movements m
+          WHERE m.company_id = $1
+            AND m.movement_type = 'DEPRECIATION'
+            AND m.effective_date BETWEEN $2::date AND $3::date
+            AND m.run_id IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1
+                FROM fixed_asset_movements rev
+               WHERE rev.company_id = m.company_id
+                 AND rev.run_id = m.run_id
+                 AND rev.movement_type = 'DEPRECIATION_REVERSAL'
+                 AND rev.effective_date <= $3::date
+            )
        ), 0) AS run_count,
        COALESCE((
-         SELECT SUM(dr.total_ifrs_depr_poisha)
-           FROM fixed_asset_depreciation_runs dr
-          WHERE dr.company_id = $1
-            AND dr.reversed_at IS NULL
-            AND dr.posting_date BETWEEN $2::date AND $3::date
+         SELECT SUM(m.book_depreciation_poisha)
+           FROM fixed_asset_movements m
+          WHERE m.company_id = $1
+            AND m.movement_type IN ('DEPRECIATION', 'DEPRECIATION_REVERSAL')
+            AND m.effective_date BETWEEN $2::date AND $3::date
        ), 0)::text AS acct_dep,
        COALESCE((
-         SELECT SUM(dr.total_tax_depr_poisha)
-           FROM fixed_asset_depreciation_runs dr
-          WHERE dr.company_id = $1
-            AND dr.reversed_at IS NULL
-            AND dr.posting_date BETWEEN $2::date AND $3::date
+         SELECT SUM(m.tax_depreciation_poisha)
+           FROM fixed_asset_movements m
+          WHERE m.company_id = $1
+            AND m.movement_type IN ('DEPRECIATION', 'DEPRECIATION_REVERSAL')
+            AND m.effective_date BETWEEN $2::date AND $3::date
        ), 0)::text AS run_tax_dep,
        COALESCE((
          SELECT SUM(gross_poisha - accumulated_poisha) FROM dated_balances
@@ -452,9 +483,19 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
          SELECT SUM(div(tax_wdv_poisha::numeric * (policy->>'taxRateBps')::int + 5000, 10000))
            FROM dated_balances
        ), 0)::text AS scheduled_tax_dep,
-       (SELECT count(*)::int FROM fixed_assets a WHERE a.company_id = $1 AND a.acquisition_date <= $3::date
-          AND (a.disposed_at IS NULL OR a.disposed_at > $3::date)
-          AND NOT EXISTS (SELECT 1 FROM dated_balances b WHERE b.asset_id = a.id)) AS missing_history`,
+       (SELECT count(*)::int
+          FROM fixed_assets a
+         WHERE a.company_id = $1
+           AND a.acquisition_date <= $3::date
+           AND NOT EXISTS (
+             SELECT 1
+               FROM fixed_asset_movements dm
+              WHERE dm.company_id = a.company_id
+                AND dm.asset_id = a.id
+                AND dm.movement_type = 'DISPOSAL'
+                AND dm.effective_date <= $3::date
+           )
+           AND NOT EXISTS (SELECT 1 FROM dated_balances b WHERE b.asset_id = a.id)) AS missing_history`,
     [companyId, from, to],
   );
   if (depRes.rows[0]?.missing_history) {
@@ -484,28 +525,48 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
        COALESCE((
          SELECT SUM(sr.tds_deducted_poisha)
            FROM sales_receipts sr
-          WHERE sr.company_id = $1 AND sr.status = 'POSTED'
+           LEFT JOIN journals rj ON rj.company_id = sr.company_id AND rj.id = sr.reversal_journal_id
+          WHERE sr.company_id = $1
+            AND (
+              sr.status = 'POSTED'
+              OR (sr.status = 'REVERSED' AND COALESCE(rj.posting_date, sr.reversed_at::date) > $3::date)
+            )
             AND sr.receipt_date BETWEEN $2::date AND $3::date
        ), 0)::text AS customer_tds,
        COALESCE((
          SELECT SUM(ca.ait_deducted_poisha)
            FROM customer_advances ca
-          WHERE ca.company_id = $1 AND ca.status <> 'REVERSED'
+           LEFT JOIN journals cj ON cj.company_id = ca.company_id AND cj.id = ca.journal_id
+           LEFT JOIN journals rj ON rj.company_id = cj.company_id AND rj.id = cj.reversed_by_journal_id
+          WHERE ca.company_id = $1
+            AND (
+              ca.status <> 'REVERSED'
+              OR rj.posting_date > $3::date
+            )
             AND ca.advance_date BETWEEN $2::date AND $3::date
        ), 0)::text AS advance_ait,
        COALESCE((
          SELECT SUM(pd.ait_import_poisha)
            FROM purchase_documents pd
-          WHERE pd.company_id = $1 AND pd.status = 'POSTED'
+           LEFT JOIN journals rj ON rj.company_id = pd.company_id AND rj.id = pd.reversal_journal_id
+          WHERE pd.company_id = $1
+            AND (
+              pd.status = 'POSTED'
+              OR (pd.status = 'REVERSED' AND COALESCE(rj.posting_date, pd.reversed_at::date) > $3::date)
+            )
             AND pd.doc_date BETWEEN $2::date AND $3::date
        ), 0)::text AS import_ait,
        COALESCE((
          SELECT SUM(jl.debit_poisha)
            FROM journal_lines jl
            JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
+           LEFT JOIN journals rj ON rj.company_id = j.company_id AND rj.id = j.reversed_by_journal_id
            JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
           WHERE jl.company_id = $1
-            AND j.status = 'POSTED'
+            AND (
+              j.status = 'POSTED'
+              OR (j.status = 'REVERSED' AND rj.posting_date > $3::date)
+            )
             AND j.reversal_of_journal_id IS NULL
             AND j.source_module <> 'OPENING_BALANCE'
             AND j.posting_date BETWEEN $2::date AND $3::date
@@ -571,8 +632,12 @@ export async function getItaSection30Audit(
          COALESCE(COUNT(*) FILTER (WHERE d.vat_disallowed_poisha > 0), 0)::int AS vds_count
          FROM purchase_documents d
          JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+         LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
         WHERE d.company_id = $1
-          AND d.status = 'POSTED'
+          AND (
+            d.status = 'POSTED'
+            OR (d.status = 'REVERSED' AND COALESCE(rj.posting_date, d.reversed_at::date) > $3::date)
+          )
           AND d.doc_date BETWEEN $2::date AND $3::date`,
       [companyId, from, to],
     ),

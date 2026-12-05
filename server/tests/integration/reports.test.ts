@@ -1483,6 +1483,246 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(JSON.stringify(varianceProof)).toContain('GL Control TDS 600.00');
       expect(JSON.stringify(varianceProof)).toContain('Variance TDS -100.00');
     });
+
+    it('reconstructs historical January corporate-tax and ita-section30-audit cutoffs after March asset disposal and payment reversal (Phase 00 Task 5)', async () => {
+      const co = await setupIsolatedTaxCompany('P00T5');
+      const janPeriodRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM periods WHERE company_id = $1 AND code = '2027-01' LIMIT 1`,
+        [co.coId],
+      );
+      const janPeriodId = janPeriodRes.rows[0]!.id;
+      const febPeriodRes = await database.pool.query<{ id: string }>(
+        `SELECT id FROM periods WHERE company_id = $1 AND code = '2027-02' LIMIT 1`,
+        [co.coId],
+      );
+      const febPeriodId = febPeriodRes.rows[0]!.id;
+
+      const createExtraAccount = async (
+        code: string,
+        nameEn: string,
+        accountType: string,
+        subCategory: string,
+        controlSubledger = 'NONE',
+      ) => {
+        const res = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${co.coId}/accounts`, {
+          code,
+          nameEn,
+          accountType,
+          subCategory,
+          ifrsCategory: 'OPERATING',
+          controlSubledger,
+          taxMapping: {},
+          isActive: true,
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        return res.json().account.id as string;
+      };
+
+      const assetAccId = await createExtraAccount('1500', 'Office Equipment Cost', 'ASSET', 'NON_CURRENT_ASSET');
+      const accumAccId = await createExtraAccount('1590', 'Accumulated Depreciation', 'ASSET', 'NON_CURRENT_ASSET');
+      const deprAccId = await createExtraAccount('5250', 'Depreciation Expense', 'EXPENSE', 'OPERATING_EXPENSE');
+      const gainAccId = await createExtraAccount('4900', 'Asset Disposal Gain', 'REVENUE', 'INVESTING_INCOME');
+      const lossAccId = await createExtraAccount('5900', 'Asset Disposal Loss', 'EXPENSE', 'OPERATING_EXPENSE');
+      const cashGlId = await createExtraAccount('1020', 'Petty Cash Drawer', 'ASSET', 'CURRENT_ASSET', 'BANK_MFS');
+
+      const cashBankRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${co.coId}/bank-accounts`,
+        {
+          name: 'Office Cash Till',
+          kind: 'CASH',
+          provider: 'Cash',
+          maskedNumber: 'CASH-01',
+          branch: 'Dhaka',
+          glAccountId: cashGlId,
+          openingBalance: '0.00',
+          isPrincipal: false,
+        },
+      );
+      expect(cashBankRes.statusCode, cashBankRes.body).toBe(201);
+      const cashBankAccountId = cashBankRes.json().bankAccount.id as string;
+
+      // 1. Acquire fixed asset in January (2027-01-10) and run January depreciation (2027-01-31)
+      const assetRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${co.coId}/fixed-assets`, {
+        assetCode: `AST-${co.suffix}`,
+        nameEn: 'January Laser Printer',
+        assetCategory: 'OFFICE_EQUIPMENT',
+        acquisitionDate: '2027-01-10',
+        originalCostBdt: '120000.00',
+        salvageValueBdt: '0.00',
+        usefulLifeMonths: 12,
+        depreciationMethod: 'STRAIGHT_LINE',
+        depreciationRateBps: 1000,
+        taxWdvRateBps: 2000,
+        assetAccountId: assetAccId,
+        accumulatedDepreciationAccountId: accumAccId,
+        depreciationExpenseAccountId: deprAccId,
+      });
+      expect(assetRes.statusCode, assetRes.body).toBe(201);
+      const assetId = assetRes.json().asset.id as string;
+
+      const deprRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/fixed-assets/depreciation-run`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: { periodId: janPeriodId, runDate: '2027-01-31' },
+      });
+      expect(deprRes.statusCode, deprRes.body).toBe(200);
+
+      // 2. Post a January purchase bill and pay > 50k via CASH account on 2027-01-15
+      const billId = await postPurchaseBillViaApi(co.coId, {
+        branchId: null,
+        partyId: co.supplierId,
+        expenseAccountId: co.accounts.expense!,
+        docDate: '2027-01-15',
+        unitPrice: '60000.00',
+        taxCategory: 'EXEMPT',
+        paymentMethod: 'BANK',
+        vdsApplicable: false,
+        tdsNature: 'NONE',
+        tag: `JAN-${co.suffix}`,
+      });
+
+      const cashPayRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/purchases/payments`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: {
+          paymentDate: '2027-01-15',
+          partyId: co.supplierId,
+          bankAccountId: cashBankAccountId,
+          amount: '60000.00',
+          reference: `CASH-JAN-${co.suffix}`,
+          narrationEn: 'January cash settlement over 50k',
+          allocations: [{ documentId: billId, amount: '60000.00' }],
+        },
+      });
+      expect(cashPayRes.statusCode, cashPayRes.body).toBe(201);
+      const cashPaymentId = cashPayRes.json().payment.id as string;
+
+      // 3. Capture January historical corporate-tax and ita-section30-audit before March events
+      const janCorpBeforeRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-01-01&to=2027-01-31`,
+      );
+      expect(janCorpBeforeRes.statusCode, janCorpBeforeRes.body).toBe(200);
+      const janCorpBefore = janCorpBeforeRes.json().schedule as {
+        section55AddBacks: { cashPaymentsOver50kPoisha: string };
+        depreciationTiming: {
+          accountingDepreciationPoisha: string;
+          thirdScheduleTaxDepreciationPoisha: string;
+          accountingPpeCarryingPoisha: string;
+          taxBasePpePoisha: string;
+        };
+      };
+
+      const janAuditBeforeRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/ita-section30-audit?from=2027-01-01&to=2027-01-31`,
+      );
+      expect(janAuditBeforeRes.statusCode, janAuditBeforeRes.body).toBe(200);
+      const janAuditBefore = janAuditBeforeRes.json().audit as {
+        cashOver50kPoisha: string;
+        violations: { cashPaymentCount: number };
+      };
+
+      expect(BigInt(janCorpBefore.depreciationTiming.accountingPpeCarryingPoisha)).toBeGreaterThan(0n);
+      expect(BigInt(janCorpBefore.depreciationTiming.taxBasePpePoisha)).toBeGreaterThan(0n);
+      expect(BigInt(janCorpBefore.depreciationTiming.accountingDepreciationPoisha)).toBeGreaterThan(0n);
+      expect(BigInt(janCorpBefore.depreciationTiming.thirdScheduleTaxDepreciationPoisha)).toBeGreaterThan(0n);
+      expect(janCorpBefore.section55AddBacks.cashPaymentsOver50kPoisha).toBe('6000000');
+      expect(janAuditBefore.cashOver50kPoisha).toBe('6000000');
+      expect(janAuditBefore.violations.cashPaymentCount).toBe(1);
+
+      // 4. Run February depreciation (2027-02-28) so March disposal is permitted, then dispose in March (2027-03-15) and reverse January cash payment in March (2027-03-20)
+      const febDeprRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/fixed-assets/depreciation-run`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: { periodId: febPeriodId, runDate: '2027-02-28' },
+      });
+      expect(febDeprRes.statusCode, febDeprRes.body).toBe(200);
+
+      const disposeRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/fixed-assets/${assetId}/dispose`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: {
+          disposalDate: '2027-03-15',
+          proceedsBdt: '110000.00',
+          bankAccountId: co.bankAccountId,
+          gainAccountId: gainAccId,
+          lossAccountId: lossAccId,
+          notes: 'March disposal after January cutoff',
+        },
+      });
+      expect(disposeRes.statusCode, disposeRes.body).toBe(200);
+
+      const reversePayRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${co.coId}/purchases/payments/${cashPaymentId}/reverse`,
+        {
+          date: '2027-03-20',
+          reason: 'March reversal of January cash payment',
+        },
+      );
+      expect(reversePayRes.statusCode, reversePayRes.body).toBe(200);
+
+      // 5. Re-query January: historical values must remain identical to pre-disposal / pre-reversal snapshot
+      const janCorpAfterRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-01-01&to=2027-01-31`,
+      );
+      expect(janCorpAfterRes.statusCode, janCorpAfterRes.body).toBe(200);
+      const janCorpAfter = janCorpAfterRes.json().schedule as typeof janCorpBefore;
+
+      expect(janCorpAfter.depreciationTiming.accountingPpeCarryingPoisha).toBe(
+        janCorpBefore.depreciationTiming.accountingPpeCarryingPoisha,
+      );
+      expect(janCorpAfter.depreciationTiming.taxBasePpePoisha).toBe(janCorpBefore.depreciationTiming.taxBasePpePoisha);
+      expect(janCorpAfter.depreciationTiming.accountingDepreciationPoisha).toBe(
+        janCorpBefore.depreciationTiming.accountingDepreciationPoisha,
+      );
+      expect(janCorpAfter.depreciationTiming.thirdScheduleTaxDepreciationPoisha).toBe(
+        janCorpBefore.depreciationTiming.thirdScheduleTaxDepreciationPoisha,
+      );
+      expect(janCorpAfter.section55AddBacks.cashPaymentsOver50kPoisha).toBe(
+        janCorpBefore.section55AddBacks.cashPaymentsOver50kPoisha,
+      );
+
+      const janAuditAfterRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/ita-section30-audit?from=2027-01-01&to=2027-01-31`,
+      );
+      expect(janAuditAfterRes.statusCode, janAuditAfterRes.body).toBe(200);
+      const janAuditAfter = janAuditAfterRes.json().audit as typeof janAuditBefore;
+      expect(janAuditAfter.cashOver50kPoisha).toBe(janAuditBefore.cashOver50kPoisha);
+      expect(janAuditAfter.violations.cashPaymentCount).toBe(janAuditBefore.violations.cashPaymentCount);
+
+      // 6. Query March: PPE carrying and tax base reflect zeroed post-disposal balance
+      const marCorpRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-03-01&to=2027-03-31`,
+      );
+      expect(marCorpRes.statusCode, marCorpRes.body).toBe(200);
+      const marCorp = marCorpRes.json().schedule as typeof janCorpBefore;
+      expect(marCorp.depreciationTiming.accountingPpeCarryingPoisha).toBe('0');
+      expect(marCorp.depreciationTiming.taxBasePpePoisha).toBe('0');
+    });
   });
 
   describe('Card 11 · Report integrity, snapshot consistency, claims, large poisha & issued reproducibility (REP-001/002/003, FIN-07/08)', () => {

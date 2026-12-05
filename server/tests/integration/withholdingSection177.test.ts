@@ -1012,4 +1012,234 @@ describe.skipIf(!databaseAvailable)('Phase 18 Section 177 Withholding Tax, Musha
     expect(summaryText).toContain('500');
     expect(sepPeriod.code).toBe('2026-09');
   });
+
+  it('reproduces identical Section 177 issued workbook and SHA-256 digests across privileged and non-PII users after live DB edits (Phase 00 Task 5)', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const coRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/organisations/${fixture.organisationId}/companies`,
+      {
+        legalName: `Sec177 Parity ${suffix} Ltd`,
+        ...COMPANY_PROFILE,
+        email: `s177-parity-${suffix}@example.test`,
+      },
+    );
+    expect(coRes.statusCode, coRes.body).toBe(201);
+    const coId = coRes.json().company.id as string;
+
+    const fyRes = await authed(app, fixture.ownerCookies, 'POST', `/api/v1/companies/${coId}/fiscal-years`, {
+      startDate: '2026-07-01',
+      endDate: '2027-06-30',
+    });
+    expect(fyRes.statusCode, fyRes.body).toBe(201);
+    const sepPeriod = (fyRes.json().fiscalYear.periods as Array<{ id: string; code: string }>).find(
+      (p) => p.code === '2026-09',
+    )!;
+
+    const membershipsRes = await database.pool.query<{ id: string; role: string }>(
+      `SELECT id, role FROM memberships WHERE organisation_id = $1 AND role IN ('CONTROLLER', 'ACCOUNTANT')`,
+      [fixture.organisationId],
+    );
+    for (const m of membershipsRes.rows) {
+      await seedCompanyMembership(database.pool, fixture.organisationId, coId, m.id);
+    }
+
+    const actorRes = await database.pool.query<{ id: string }>(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`);
+    const actorId = actorRes.rows[0]!.id;
+
+    const expId = randomUUID();
+    const tdsId = randomUUID();
+    const apId = randomUUID();
+    const bankGlId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO accounts (id, company_id, code, name_en, account_type, sub_category, ifrs_category, control_subledger, is_active)
+       VALUES ($1,$2,'5200','Expense','EXPENSE','OPERATING_EXPENSE','OPERATING','NONE',true),
+              ($3,$2,'2140','TDS Payable','LIABILITY','CURRENT_LIABILITY','OPERATING','TDS_PAYABLE',true),
+              ($4,$2,'2110','Trade AP','LIABILITY','CURRENT_LIABILITY','OPERATING','AP',true),
+              ($5,$2,'1010','Operating Bank','ASSET','CURRENT_ASSET','OPERATING','BANK_MFS',true)`,
+      [expId, coId, tdsId, apId, bankGlId],
+    );
+    const bankId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO bank_accounts (id, company_id, name, kind, provider, masked_number, branch, gl_account_id, opening_poisha, status, is_principal, created_by)
+       VALUES ($1,$2,'Parity Bank','BANK','Test Bank','****2277','Dhaka',$3,0,'ACTIVE',true,$4)`,
+      [bankId, coId, bankGlId, actorId],
+    );
+    const supId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO parties (id, company_id, type, code, name_en, tin, status)
+       VALUES ($1,$2,'SUPPLIER',$3,'Original Immutable Vendor','123456789012','ACTIVE')`,
+      [supId, coId, `SUP-PAR-${suffix}`],
+    );
+
+    const journalId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO journals (
+         id, company_id, period_id, document_date, posting_date, source_module,
+         narration_en, currency, status, created_by
+       ) VALUES ($1,$2,$3,'2026-09-15','2026-09-15','PURCHASES',$4,'BDT','DRAFT',$5)`,
+      [journalId, coId, sepPeriod.id, `Sec177 Parity ${suffix}`, actorId],
+    );
+    await database.pool.query(
+      `INSERT INTO journal_lines (company_id, journal_id, line_no, account_id, debit_poisha, credit_poisha)
+       VALUES ($1,$2,1,$3,50000,0), ($1,$2,2,$4,0,50000)`,
+      [coId, journalId, expId, tdsId],
+    );
+    await database.pool.query(
+      `UPDATE journals SET status = 'POSTED', journal_number = $3, posted_at = now(), posted_by = $4
+        WHERE company_id = $1 AND id = $2`,
+      [coId, journalId, `JE-PAR-${suffix}`, actorId],
+    );
+    const billId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO purchase_documents (
+         id, company_id, doc_type, status, document_no, supplier_invoice_no, supplier_invoice_date,
+         party_id, doc_date, due_date, narration_en, subtotal_poisha, cost_poisha, gross_poisha,
+         vds_poisha, tds_poisha, net_payable_poisha, tax_pack_version, tax_decision_state,
+         posted_at, posted_by, created_by
+       ) VALUES ($1,$2,'PURCHASE_BILL','POSTED',$3,$4,'2026-09-15',$5,'2026-09-15','2026-09-15',$6,500000,500000,500000,0,50000,450000,'bd-2026-v1','SUPPORTED',now(),$7,$7)`,
+      [billId, coId, `PB-PAR-${suffix}`, `SI-PAR-${suffix}`, supId, `Bill Parity ${suffix}`, actorId],
+    );
+    const payId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO purchase_payments (
+         id, company_id, status, payment_number, payment_date, party_id, bank_account_id,
+         amount_poisha, vds_poisha, tds_poisha, allocated_poisha, journal_id, idempotency_key, created_by
+       ) VALUES ($1,$2,'POSTED',$3,'2026-09-15',$4,$5,450000,0,50000,500000,$6,$7,$8)`,
+      [payId, coId, `PAY-PAR-${suffix}`, supId, bankId, journalId, `pay-par-${suffix}`, actorId],
+    );
+    const allocId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO purchase_payment_allocations (
+         id, company_id, payment_id, document_id, amount_poisha, base_poisha, vds_poisha, tds_poisha, created_by
+       ) VALUES ($1,$2,$3,$4,500000,500000,0,50000,$5)`,
+      [allocId, coId, payId, billId, actorId],
+    );
+    await database.pool.query(
+      `INSERT INTO purchase_withholding_liabilities (
+         id, company_id, source_type, bill_id, payment_id, allocation_id, party_id, tax_type, tax_period,
+         base_poisha, rate_bps, amount_poisha, status, journal_id, created_by
+       ) VALUES ($1,$2,'PAYMENT',$3,$4,$5,$6,'TDS','2026-09',500000,1000,50000,'PENDING',$7,$8)`,
+      [randomUUID(), coId, billId, payId, allocId, supId, journalId, actorId],
+    );
+
+    // Also include a posted Schedule A salary withholding line with employee PII
+    const empRes = await database.pool.query<{ id: string }>(
+      `INSERT INTO payroll_employees (
+         company_id, employee_code, name_en, worker_classification, joining_date,
+         basic_salary_poisha, hra_poisha, medical_poisha, conveyance_poisha,
+         pf_enrolled, pf_rate_bps, payment_channel, bank_name, bank_account_number, bank_routing_number, etin, status
+       ) VALUES (
+         $1, $2, 'Confidential Employee Alpha', 'PERMANENT', '2026-01-01',
+         6000000, 2000000, 500000, 500000, false, 0, 'BANK', 'Test Bank', '1234567890', '060261726', '999888777666', 'ACTIVE'
+       ) RETURNING id`,
+      [coId, `EMP-${suffix}`],
+    );
+    const employeeId = empRes.rows[0]!.id;
+    const payrollRunRes = await database.pool.query<{ id: string }>(
+      `INSERT INTO payroll_runs (
+         company_id, period_id, batch_date, total_basic_poisha, total_gross_poisha,
+         net_payable_poisha, status, created_by
+       ) VALUES ($1, $2, '2026-09-30', 6000000, 9000000, 8750000, 'POSTED', $3) RETURNING id`,
+      [coId, sepPeriod.id, actorId],
+    );
+    await database.pool.query(
+      `INSERT INTO payroll_run_lines (
+         company_id, run_id, employee_id, basic_poisha, hra_poisha, medical_poisha,
+         conveyance_poisha, gross_pay_poisha, tds_poisha, pf_employee_poisha, pf_employer_poisha, net_pay_poisha
+       ) VALUES ($1, $2, $3, 6000000, 2000000, 500000, 500000, 9000000, 250000, 0, 0, 8750000)`,
+      [coId, payrollRunRes.rows[0]!.id, employeeId],
+    );
+
+    const genRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/generate`,
+      { taxYear: '2026-2027', taxPeriod: '2026-09' },
+    );
+    expect(genRes.statusCode, genRes.body).toBe(201);
+    const returnId = genRes.json().return.id as string;
+
+    const verifyRes = await authed(
+      app,
+      fixture.controllerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/${returnId}/verify`,
+    );
+    expect(verifyRes.statusCode, verifyRes.body).toBe(200);
+
+    const submitRes = await authed(
+      app,
+      fixture.ownerCookies,
+      'POST',
+      `/api/v1/companies/${coId}/reports/withholding/section177/${returnId}/submit`,
+      { submissionAckNumber: `ACK-PAR-${suffix}` },
+    );
+    expect(submitRes.statusCode, submitRes.body).toBe(200);
+    const issued = submitRes.json().issuedVersion as {
+      versionId: string;
+      snapshotSha256: string;
+      artifactSha256: string;
+    };
+
+    // Mutate live DB records after submission
+    await database.pool.query(
+      `UPDATE parties SET name_en = 'Mutated Live Vendor', tin = '000000000000' WHERE company_id = $1 AND id = $2`,
+      [coId, supId],
+    );
+    await database.pool.query(
+      `UPDATE withholding_tax_returns SET total_tds_deducted_poisha = 999999, submission_ack_number = 'ACK-MUTATED' WHERE company_id = $1 AND id = $2`,
+      [coId, returnId],
+    );
+    await database.pool.query(
+      `UPDATE withholding_return_lines SET deductee_name = 'Mutated Line Name', tds_amount_poisha = 999999 WHERE company_id = $1 AND return_id = $2`,
+      [coId, returnId],
+    );
+    await database.pool.query(
+      `UPDATE payroll_employees SET name_en = 'Mutated Employee Name', etin = '111222333444' WHERE company_id = $1 AND id = $2`,
+      [coId, employeeId],
+    );
+
+    // Wait > 2s to cross DOS ZIP 2-second mtime boundary
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+
+    const { createHash } = await import('node:crypto');
+    const ExcelJS = (await import('exceljs')).default;
+
+    for (const [label, cookies] of [
+      ['OWNER (VIEW_PAYROLL_PII)', fixture.ownerCookies],
+      ['ACCOUNTANT (non-PII)', fixture.accountantCookies],
+    ] as const) {
+      const dlRes = await authed(
+        app,
+        cookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/issued/${issued.versionId}/download`,
+      );
+      expect(dlRes.statusCode, `${label}: ${dlRes.body}`).toBe(200);
+      expect(dlRes.headers['x-report-snapshot-sha256'], label).toBe(issued.snapshotSha256);
+      expect(dlRes.headers['x-report-original-artifact-sha256'], label).toBe(issued.artifactSha256);
+      expect(dlRes.headers['x-report-artifact-sha256'], label).toBe(issued.artifactSha256);
+
+      const downloadedSha = createHash('sha256').update(dlRes.rawPayload).digest('hex');
+      expect(downloadedSha, label).toBe(issued.artifactSha256);
+
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(dlRes.rawPayload as unknown as Parameters<typeof wb.xlsx.load>[0]);
+      const allText = wb.worksheets.map((ws) => JSON.stringify(ws.getSheetValues())).join('\n');
+      expect(allText, label).toContain('Original Immutable Vendor');
+      expect(allText, label).toContain('123456789012');
+      expect(allText, label).toContain('Aggregated Employee Salaries');
+      expect(allText, label).not.toContain('Mutated Live Vendor');
+      expect(allText, label).not.toContain('Mutated Line Name');
+      expect(allText, label).not.toContain('2099-2100');
+      expect(allText, label).not.toContain('9999.99');
+      expect(allText, label).not.toContain('Confidential Employee Alpha');
+      expect(allText, label).not.toContain('999888777666');
+      expect(allText, label).not.toContain('Mutated Employee Name');
+    }
+  });
 });
