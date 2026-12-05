@@ -487,14 +487,6 @@ async function loadTaxLiveFacts(database: Queryable, companyId: string, from: st
           FROM fixed_assets a
          WHERE a.company_id = $1
            AND a.acquisition_date <= $3::date
-           AND NOT EXISTS (
-             SELECT 1
-               FROM fixed_asset_movements dm
-              WHERE dm.company_id = a.company_id
-                AND dm.asset_id = a.id
-                AND dm.movement_type = 'DISPOSAL'
-                AND dm.effective_date <= $3::date
-           )
            AND NOT EXISTS (SELECT 1 FROM dated_balances b WHERE b.asset_id = a.id)) AS missing_history`,
     [companyId, from, to],
   );
@@ -626,13 +618,29 @@ export async function getItaSection30Audit(
       vds_count: number;
     }>(
       `SELECT
-         COALESCE(SUM(CASE WHEN (p.psr_verified = false OR d.supplier_tin_missing = true) THEN d.cost_poisha ELSE 0 END), 0)::text AS psr_amount,
-         COALESCE(COUNT(*) FILTER (WHERE (p.psr_verified = false OR d.supplier_tin_missing = true)), 0)::int AS psr_count,
+         COALESCE(SUM(CASE WHEN (
+           COALESCE((ptd.input_json->>'supplierPsrMissing')::boolean, false) = true
+           OR COALESCE((ptd.input_json->>'supplierPsrVerified')::boolean, p.psr_verified) = false
+           OR d.supplier_tin_missing = true
+         ) THEN d.cost_poisha ELSE 0 END), 0)::text AS psr_amount,
+         COALESCE(COUNT(*) FILTER (WHERE (
+           COALESCE((ptd.input_json->>'supplierPsrMissing')::boolean, false) = true
+           OR COALESCE((ptd.input_json->>'supplierPsrVerified')::boolean, p.psr_verified) = false
+           OR d.supplier_tin_missing = true
+         )), 0)::int AS psr_count,
          COALESCE(SUM(CASE WHEN d.vat_disallowed_poisha > 0 THEN d.vat_disallowed_poisha ELSE 0 END), 0)::text AS vds_amount,
          COALESCE(COUNT(*) FILTER (WHERE d.vat_disallowed_poisha > 0), 0)::int AS vds_count
          FROM purchase_documents d
          JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
          LEFT JOIN journals rj ON rj.company_id = d.company_id AND rj.id = d.reversal_journal_id
+         LEFT JOIN LATERAL (
+           SELECT input_json
+             FROM purchase_tax_decisions ptd_inner
+            WHERE ptd_inner.company_id = d.company_id
+              AND ptd_inner.document_id = d.id
+            ORDER BY ptd_inner.created_at DESC
+            LIMIT 1
+         ) ptd ON true
         WHERE d.company_id = $1
           AND (
             d.status = 'POSTED'

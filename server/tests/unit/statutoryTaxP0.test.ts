@@ -444,7 +444,9 @@ describe('P0 Statutory VAT, Corporate Tax & Section 177 Withholding fixes', () =
 
       const depSql = queries.find((q) => q.sql.includes('AS run_count'))?.sql ?? '';
       expect(depSql).toContain('fixed_asset_balance_at($1, $3::date)');
-      expect(depSql).toContain('dr.reversed_at IS NULL');
+      expect(depSql).toContain('fixed_asset_movements');
+      expect(depSql).toContain("rev.movement_type = 'DEPRECIATION_REVERSAL'");
+      expect(depSql).toContain('rev.effective_date <= $3::date');
       expect(depSql).toContain('a.acquisition_date <= $3::date');
 
       const aitSql = queries.find((q) => q.sql.includes('AS gl_ait_1150'))?.sql ?? '';

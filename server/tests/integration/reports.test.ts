@@ -1629,7 +1629,8 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(janAuditBeforeRes.statusCode, janAuditBeforeRes.body).toBe(200);
       const janAuditBefore = janAuditBeforeRes.json().audit as {
         cashOver50kPoisha: string;
-        violations: { cashPaymentCount: number };
+        unverifiedPsrExpensePoisha: string;
+        violations: { cashPaymentCount: number; unverifiedPsrBillCount: number };
       };
 
       expect(BigInt(janCorpBefore.depreciationTiming.accountingPpeCarryingPoisha)).toBeGreaterThan(0n);
@@ -1639,8 +1640,11 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       expect(janCorpBefore.section55AddBacks.cashPaymentsOver50kPoisha).toBe('6000000');
       expect(janAuditBefore.cashOver50kPoisha).toBe('6000000');
       expect(janAuditBefore.violations.cashPaymentCount).toBe(1);
+      expect(janAuditBefore.unverifiedPsrExpensePoisha).toBe('6000000');
+      expect(janAuditBefore.violations.unverifiedPsrBillCount).toBe(1);
 
-      // 4. Run February depreciation (2027-02-28) so March disposal is permitted, then dispose in March (2027-03-15) and reverse January cash payment in March (2027-03-20)
+      // 4. Run February depreciation (2027-02-28) so March disposal is permitted, then dispose in March (2027-03-15),
+      //    reverse January cash payment in March (2027-03-20), and mutate parties.psr_verified on the supplier
       const febDeprRes = await app.inject({
         method: 'POST',
         url: `/api/v1/companies/${co.coId}/fixed-assets/depreciation-run`,
@@ -1648,6 +1652,56 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         payload: { periodId: febPeriodId, runDate: '2027-02-28' },
       });
       expect(febDeprRes.statusCode, febDeprRes.body).toBe(200);
+      const febRunId = febDeprRes.json().run.id as string;
+
+      const febCorpBeforeRevRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-02-01&to=2027-02-28`,
+      );
+      expect(febCorpBeforeRevRes.statusCode, febCorpBeforeRevRes.body).toBe(200);
+      const febCorpBeforeRev = febCorpBeforeRevRes.json().schedule as typeof janCorpBefore;
+      expect(BigInt(febCorpBeforeRev.depreciationTiming.accountingDepreciationPoisha)).toBeGreaterThan(0n);
+
+      // Reverse February depreciation (DEPRECIATION_REVERSAL) and verify February nets to 0 and restores January PPE carrying/tax base
+      const revFebDeprRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${co.coId}/fixed-assets/reverse`,
+        {
+          eventId: febRunId,
+          kind: 'DEPRECIATION',
+          reason: 'Test DEPRECIATION_REVERSAL cutoff reconstruction',
+        },
+      );
+      expect(revFebDeprRes.statusCode, revFebDeprRes.body).toBe(200);
+
+      const febAfterDeprRevRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-02-01&to=2027-02-28`,
+      );
+      expect(febAfterDeprRevRes.statusCode, febAfterDeprRevRes.body).toBe(200);
+      const febAfterDeprRev = febAfterDeprRevRes.json().schedule as typeof janCorpBefore;
+      expect(febAfterDeprRev.depreciationTiming.accountingDepreciationPoisha).toBe('0');
+      expect(febAfterDeprRev.depreciationTiming.accountingPpeCarryingPoisha).toBe(
+        janCorpBefore.depreciationTiming.accountingPpeCarryingPoisha,
+      );
+      expect(febAfterDeprRev.depreciationTiming.taxBasePpePoisha).toBe(
+        janCorpBefore.depreciationTiming.taxBasePpePoisha,
+      );
+
+      // Re-run February depreciation so March disposal can proceed
+      const febReDeprRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${co.coId}/fixed-assets/depreciation-run`,
+        headers: { ...authHeaders(fixture.ownerCookies), 'idempotency-key': randomUUID() },
+        payload: { periodId: febPeriodId, runDate: '2027-02-28' },
+      });
+      expect(febReDeprRes.statusCode, febReDeprRes.body).toBe(200);
 
       const disposeRes = await app.inject({
         method: 'POST',
@@ -1675,6 +1729,11 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         },
       );
       expect(reversePayRes.statusCode, reversePayRes.body).toBe(200);
+
+      await database.pool.query(`UPDATE parties SET psr_verified = true WHERE company_id = $1 AND id = $2`, [
+        co.coId,
+        co.supplierId,
+      ]);
 
       // 5. Re-query January: historical values must remain identical to pre-disposal / pre-reversal snapshot
       const janCorpAfterRes = await authed(
@@ -1710,8 +1769,11 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       const janAuditAfter = janAuditAfterRes.json().audit as typeof janAuditBefore;
       expect(janAuditAfter.cashOver50kPoisha).toBe(janAuditBefore.cashOver50kPoisha);
       expect(janAuditAfter.violations.cashPaymentCount).toBe(janAuditBefore.violations.cashPaymentCount);
+      expect(janAuditAfter.unverifiedPsrExpensePoisha).toBe(janAuditBefore.unverifiedPsrExpensePoisha);
+      expect(janAuditAfter.violations.unverifiedPsrBillCount).toBe(janAuditBefore.violations.unverifiedPsrBillCount);
 
-      // 6. Query March: PPE carrying and tax base reflect zeroed post-disposal balance
+      // 6. Query March: PPE carrying and tax base reflect zeroed post-disposal balance;
+      //    and querying Jan..Mar (cutoff >= 2027-03-20 reversal) excludes the reversed cash payment
       const marCorpRes = await authed(
         app,
         fixture.ownerCookies,
@@ -1722,6 +1784,56 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       const marCorp = marCorpRes.json().schedule as typeof janCorpBefore;
       expect(marCorp.depreciationTiming.accountingPpeCarryingPoisha).toBe('0');
       expect(marCorp.depreciationTiming.taxBasePpePoisha).toBe('0');
+
+      const q1CorpRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-01-01&to=2027-03-31`,
+      );
+      expect(q1CorpRes.statusCode, q1CorpRes.body).toBe(200);
+      const q1Corp = q1CorpRes.json().schedule as typeof janCorpBefore;
+      expect(q1Corp.section55AddBacks.cashPaymentsOver50kPoisha).toBe('0');
+
+      const q1AuditRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/ita-section30-audit?from=2027-01-01&to=2027-03-31`,
+      );
+      expect(q1AuditRes.statusCode, q1AuditRes.body).toBe(200);
+      const q1Audit = q1AuditRes.json().audit as typeof janAuditBefore;
+      expect(q1Audit.cashOver50kPoisha).toBe('0');
+      expect(q1Audit.violations.cashPaymentCount).toBe(0);
+
+      // 7. Reverse the March disposal (DISPOSAL_REVERSAL) and verify March PPE balance restores to February closing
+      const revDisposalRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${co.coId}/fixed-assets/reverse`,
+        {
+          eventId: assetId,
+          kind: 'DISPOSAL',
+          reason: 'Test DISPOSAL_REVERSAL cutoff reconstruction',
+        },
+      );
+      expect(revDisposalRes.statusCode, revDisposalRes.body).toBe(200);
+
+      const marAfterDisposalRevRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${co.coId}/reports/corporate-tax?from=2027-03-01&to=2027-03-31`,
+      );
+      expect(marAfterDisposalRevRes.statusCode, marAfterDisposalRevRes.body).toBe(200);
+      const marAfterDisposalRev = marAfterDisposalRevRes.json().schedule as typeof janCorpBefore;
+      expect(marAfterDisposalRev.depreciationTiming.accountingPpeCarryingPoisha).toBe(
+        febCorpBeforeRev.depreciationTiming.accountingPpeCarryingPoisha,
+      );
+      expect(marAfterDisposalRev.depreciationTiming.taxBasePpePoisha).toBe(
+        febCorpBeforeRev.depreciationTiming.taxBasePpePoisha,
+      );
     });
   });
 
