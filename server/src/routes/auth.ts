@@ -2,7 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { withTenantContext, withTransaction } from '../db/transaction.ts';
 import { parseInput } from '../validation.ts';
 import { buildMeResponse, listAccessibleCompanies, loadMemberships } from '../auth/access.ts';
 import {
@@ -180,7 +180,12 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, opt
     const activeCompany = companies[0] ?? null;
     const userAgent = truncateUserAgent(request.headers['user-agent']);
 
-    const { issued, lastLoginAt } = await withTransaction(app.db, async (client) => {
+    const runSandboxTx = <T>(fn: Parameters<typeof withTransaction<T>>[1]) =>
+      activeCompany
+        ? withTenantContext(app.db, { companyId: activeCompany.id, organisationId: activeCompany.organisationId }, fn)
+        : withTransaction(app.db, fn);
+
+    const { issued, lastLoginAt } = await runSandboxTx(async (client) => {
       const updated = await client.query<{ last_login_at: Date }>(
         `UPDATE users
             SET last_login_at = now()

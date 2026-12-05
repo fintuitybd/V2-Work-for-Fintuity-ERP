@@ -435,7 +435,9 @@ describe('P0 Banking & COA Fixes', () => {
           };
         }
         if (sql.includes('FROM bank_reconciliations')) return { rows: [] };
-        if (sql.includes('SELECT organisation_id FROM companies')) return { rows: [{ organisation_id: 'org-1' }] };
+        if (sql.includes('SELECT organisation_id FROM companies')) {
+          return { rows: [{ organisation_id: '22222222-2222-4222-8222-222222222222' }] };
+        }
         if (sql.includes('MAX(line_no)')) return { rows: [{ next_line: '1' }] };
         if (sql.includes('INSERT INTO bank_statement_lines')) return { rows: [{ id: 'stl-1' }] };
         if (sql.includes('INSERT INTO bank_statement_line_matches')) return { rows: [] };
@@ -598,7 +600,9 @@ describe('P0 Banking & COA Fixes', () => {
           };
         }
         if (sql.includes('FROM bank_reconciliations')) return { rows: [] };
-        if (sql.includes('SELECT organisation_id FROM companies')) return { rows: [{ organisation_id: 'org-1' }] };
+        if (sql.includes('SELECT organisation_id FROM companies')) {
+          return { rows: [{ organisation_id: '22222222-2222-4222-8222-222222222222' }] };
+        }
         if (sql.includes('FROM number_sequences')) {
           return { rows: [{ id: 'seq-rec', prefix: 'REC-', pad: 4, next_value: '1' }] };
         }

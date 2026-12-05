@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { withTenantContext, withTransaction } from '../db/transaction.ts';
 import { resolveCompanyAccess } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
 import type { EmailMessage } from './email.ts';
@@ -300,7 +300,7 @@ export async function selectActiveCompany(
   if (!company) {
     throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
   }
-  await withTransaction(pool, async (client) => {
+  await withTenantContext(pool, { companyId: company.id, organisationId: company.organisationId }, async (client) => {
     await client.query(
       `UPDATE sessions
           SET active_organisation_id = $2, active_company_id = $3

@@ -1,7 +1,12 @@
 import type { FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import type { AppConfig } from '../config.ts';
-import { runWithTenantAsyncContext, withTenantContext } from '../db/transaction.ts';
+import {
+  runWithOrganisationAsyncContext,
+  runWithTenantAsyncContext,
+  withOrganisationContext,
+  withTenantContext,
+} from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import { resolveCompanyAccess, resolveOrganisationMembership } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
@@ -54,20 +59,36 @@ async function auditDenied(
   auth: AuthRequestContext | undefined,
   reason: string,
 ): Promise<void> {
+  const event = {
+    organisationId: auth?.membership?.organisationId ?? auth?.company?.organisationId ?? null,
+    companyId: auth?.company?.id ?? null,
+    actorUserId: auth?.user.id ?? null,
+    sessionId: auth?.session.id ?? null,
+    action: 'auth.access.denied',
+    entityType: 'route',
+    entityId: `${request.method} ${safeRequestPath(request.url)}`,
+    reason,
+    ip: request.ip,
+    userAgent: truncateUserAgent(request.headers['user-agent']),
+    requestId: request.id,
+  };
   try {
-    await writeAuditEvent(database, {
-      organisationId: auth?.membership?.organisationId ?? auth?.company?.organisationId ?? null,
-      companyId: auth?.company?.id ?? null,
-      actorUserId: auth?.user.id ?? null,
-      sessionId: auth?.session.id ?? null,
-      action: 'auth.access.denied',
-      entityType: 'route',
-      entityId: `${request.method} ${safeRequestPath(request.url)}`,
-      reason,
-      ip: request.ip,
-      userAgent: truncateUserAgent(request.headers['user-agent']),
-      requestId: request.id,
-    });
+    const hasPoolConnect = typeof (database as Partial<Pool>).connect === 'function';
+    if (auth?.company && hasPoolConnect) {
+      await withTenantContext(
+        database as Pool,
+        { companyId: auth.company.id, organisationId: auth.company.organisationId },
+        (client) => writeAuditEvent(client, event),
+      );
+      return;
+    }
+    if (auth?.membership && hasPoolConnect) {
+      await withOrganisationContext(database as Pool, { organisationId: auth.membership.organisationId }, (client) =>
+        writeAuditEvent(client, event),
+      );
+      return;
+    }
+    await writeAuditEvent(database, event);
   } catch (error) {
     request.log.error({ err: error }, 'failed to append access-denied audit event');
   }
@@ -242,20 +263,26 @@ export function getAuth(request: FastifyRequest): AuthRequestContext {
 }
 
 /**
- * Wrap company-scoped Fastify route handlers so they run inside a strictly lexical
- * AsyncLocalStorage tenant context after authGuard populates request.auth.tenantContext.
+ * Wrap company- and organisation-scoped Fastify route handlers so they run inside a strictly
+ * lexical AsyncLocalStorage scope after authGuard populates request.auth.
  */
 export function wrapCompanyRouteWithTenantContext(route: RouteOptions): void {
-  if (route.config?.auth?.mode !== 'company' || typeof route.handler !== 'function') {
+  const mode = route.config?.auth?.mode;
+  if ((mode !== 'company' && mode !== 'organisation') || typeof route.handler !== 'function') {
     return;
   }
   const originalHandler = route.handler;
-  route.handler = function wrappedCompanyTenantRouteHandler(this, request, reply) {
-    const tenantContext = request.auth?.tenantContext;
-    if (!tenantContext) {
-      return originalHandler.call(this, request, reply);
+  route.handler = function wrappedTenantRouteHandler(this, request, reply) {
+    const auth = request.auth;
+    if (mode === 'company' && auth?.tenantContext) {
+      return runWithTenantAsyncContext(auth.tenantContext, () => originalHandler.call(this, request, reply));
     }
-    return runWithTenantAsyncContext(tenantContext, () => originalHandler.call(this, request, reply));
+    if (mode === 'organisation' && auth?.membership) {
+      return runWithOrganisationAsyncContext({ organisationId: auth.membership.organisationId }, () =>
+        originalHandler.call(this, request, reply),
+      );
+    }
+    return originalHandler.call(this, request, reply);
   };
 }
 

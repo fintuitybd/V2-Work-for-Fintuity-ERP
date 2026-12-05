@@ -4,6 +4,7 @@ import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
+import { runWithTenantAsyncContext } from '../db/transaction.ts';
 import {
   BANK_ACCOUNT_KINDS,
   ENTITY_TYPES,
@@ -154,8 +155,12 @@ export const companySetupRoutes: FastifyPluginAsync = async (app) => {
         coaPreset,
         autoActivateTaxPolicy,
       });
+      const onboarding = await runWithTenantAsyncContext(
+        { companyId: company.id, organisationId: params.organisationId },
+        () => computeOnboarding(app.db, company.id),
+      );
       reply.code(201);
-      return { company, onboarding: await computeOnboarding(app.db, company.id) };
+      return { company, onboarding };
     },
   );
 

@@ -33,12 +33,16 @@ BEGIN
      WHERE c.table_schema = 'public'
        AND t.table_type = 'BASE TABLE'
        AND c.column_name = 'company_id'
+       -- Pre-tenant RBAC/identity lookup tables are queried before company/tenant context is bound
+       -- (alongside users, memberships, sessions, invitations, and companies).
+       AND c.table_name NOT IN ('company_memberships', 'invitation_companies')
      ORDER BY c.table_name
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl.table_name);
     EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', tbl.table_name);
 
     IF tbl.table_name IN ('bd_gazetted_holidays', 'payroll_tax_rule_versions') THEN
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_policy ON public.%I', tbl.table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_select ON public.%I', tbl.table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_insert ON public.%I', tbl.table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_update ON public.%I', tbl.table_name);
@@ -62,8 +66,48 @@ BEGIN
       );
     ELSIF tbl.table_name IN ('audit_events', 'audit_event_scopes') THEN
       EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_policy ON public.%I', tbl.table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_select ON public.%I', tbl.table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_insert ON public.%I', tbl.table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_update ON public.%I', tbl.table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_delete ON public.%I', tbl.table_name);
+
       EXECUTE format(
-        'CREATE POLICY tenant_isolation_policy ON public.%I FOR ALL USING (company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid OR (company_id IS NULL AND organisation_id = nullif(current_setting(''app.current_organisation_id'', true), '''')::uuid)) WITH CHECK (company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid OR (company_id IS NULL AND organisation_id = nullif(current_setting(''app.current_organisation_id'', true), '''')::uuid))',
+        'CREATE POLICY tenant_isolation_select ON public.%I FOR SELECT USING (
+           (
+             nullif(current_setting(''app.current_company_id'', true), '''') IS NOT NULL
+             AND (
+               company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid
+               OR (company_id IS NULL AND organisation_id = nullif(current_setting(''app.current_organisation_id'', true), '''')::uuid)
+             )
+           )
+           OR (
+             nullif(current_setting(''app.current_company_id'', true), '''') IS NULL
+             AND nullif(current_setting(''app.current_organisation_id'', true), '''') IS NOT NULL
+             AND organisation_id = nullif(current_setting(''app.current_organisation_id'', true), '''')::uuid
+           )
+         )',
+        tbl.table_name
+      );
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation_insert ON public.%I FOR INSERT WITH CHECK (
+           CASE
+             WHEN nullif(current_setting(''app.current_company_id'', true), '''') IS NOT NULL THEN
+               company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid
+               OR (company_id IS NULL AND organisation_id = nullif(current_setting(''app.current_organisation_id'', true), '''')::uuid)
+             WHEN nullif(current_setting(''app.current_organisation_id'', true), '''') IS NOT NULL THEN
+               organisation_id = nullif(current_setting(''app.current_organisation_id'', true), '''')::uuid
+             ELSE
+               company_id IS NULL
+           END
+         )',
+        tbl.table_name
+      );
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation_update ON public.%I FOR UPDATE USING (company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid) WITH CHECK (company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid)',
+        tbl.table_name
+      );
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation_delete ON public.%I FOR DELETE USING (company_id = nullif(current_setting(''app.current_company_id'', true), '''')::uuid)',
         tbl.table_name
       );
     ELSE

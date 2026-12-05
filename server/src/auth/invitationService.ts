@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { applyRlsRoleIfBypass } from '../db/pool.ts';
+import { applyTenantSessionSettings, unwrapPool, withTransaction } from '../db/transaction.ts';
 import { buildMeResponse, listAccessibleCompanies, loadMemberships } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
 import type { EmailMessage } from './email.ts';
@@ -442,6 +443,12 @@ export async function acceptInvitation(
       throw new AppError(410, 'INVITATION_EXPIRED', 'This invitation has expired. Ask an administrator to resend it.');
     }
 
+    await applyRlsRoleIfBypass(client, unwrapPool(pool));
+    await client.query(
+      `SELECT set_config('app.current_company_id', '', true), set_config('app.current_organisation_id', $1, true)`,
+      [invitation.organisation_id],
+    );
+
     if (input.currentUser && input.currentUser.email.trim().toLowerCase() !== invitation.email.trim().toLowerCase()) {
       throw new AppError(
         409,
@@ -665,6 +672,13 @@ export async function acceptInvitation(
       },
       config,
     );
+    if (activeCompany) {
+      await applyTenantSessionSettings(
+        client,
+        { companyId: activeCompany.id, organisationId: activeCompany.organisationId },
+        pool,
+      );
+    }
     await writeAuditEvent(client, {
       organisationId: activeCompany?.organisationId ?? null,
       companyId: activeCompany?.id ?? null,

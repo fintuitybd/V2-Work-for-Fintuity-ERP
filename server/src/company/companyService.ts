@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { applyTenantSessionSettings, withTransaction } from '../db/transaction.ts';
 import { ENTITY_TYPES, INDUSTRY_PACKS, REPORTING_FRAMEWORKS } from './constants.ts';
 import { preloadDefaultAccountsWithinTransaction, resolvePresetKey } from './defaultCoa.ts';
 import { activateTaxPoliciesWithinTransaction } from './taxRateService.ts';
@@ -264,6 +264,8 @@ export async function createCompany(
     );
     const companyId = inserted.rows[0]?.id;
     if (!companyId) throw new AppError(500, 'COMPANY_CREATE_FAILED', 'The company could not be created.');
+
+    await applyTenantSessionSettings(client, { companyId, organisationId: input.organisationId }, pool);
 
     await client.query(
       `INSERT INTO company_memberships (organisation_id, company_id, membership_id, status)

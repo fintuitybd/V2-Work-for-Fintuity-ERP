@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import type { AppConfig } from '../config.ts';
 import { AppError } from '../errors.ts';
-import { withTransaction } from '../db/transaction.ts';
+import { withTenantContext, withTransaction } from '../db/transaction.ts';
 import { listAccessibleCompanies, loadMemberships } from './access.ts';
 import { writeAuditEvent } from './audit.ts';
 import { assertPasswordPolicy, hashPassword, verifyDummyPassword, verifyPassword } from './password.ts';
@@ -143,7 +143,12 @@ export async function loginWithPassword(
   const companies = await listAccessibleCompanies(pool, user.id);
   const activeCompany = companies[0] ?? null;
 
-  const result = await withTransaction(pool, async (client) => {
+  const txRunner = <T>(fn: Parameters<typeof withTransaction<T>>[1]) =>
+    activeCompany
+      ? withTenantContext(pool, { companyId: activeCompany.id, organisationId: activeCompany.organisationId }, fn)
+      : withTransaction(pool, fn);
+
+  const result = await txRunner(async (client) => {
     await client.query(
       `UPDATE users
           SET last_login_at = now(), failed_login_attempts = 0, locked_until = NULL

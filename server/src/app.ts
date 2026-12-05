@@ -4,6 +4,7 @@ import type { Logger } from 'pino';
 import type { Pool } from 'pg';
 import type { AppConfig } from './config.ts';
 import { createDatabase } from './db/client.ts';
+import { wrapPoolWithTenantContext } from './db/transaction.ts';
 import { createErrorHandler, type ErrorEnvelope } from './errors.ts';
 import { createAuthGuard, validateAuthRouteOptions, wrapCompanyRouteWithTenantContext } from './auth/context.ts';
 import type { EmailSender } from './auth/email.ts';
@@ -63,8 +64,9 @@ export async function buildApp(options: BuildAppOptions) {
     bodyLimit: MAX_BODY_BYTES,
   });
 
-  app.decorate('db', pool);
-  app.decorate('orm', createDatabase(pool));
+  const tenantPool = wrapPoolWithTenantContext(pool);
+  app.decorate('db', tenantPool);
+  app.decorate('orm', createDatabase(tenantPool));
   app.decorate('pilotScopeProfile', config.pilotScopeProfile ?? 'full');
 
   app.addHook('onRequest', async (request) => {

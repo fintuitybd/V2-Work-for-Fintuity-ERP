@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { withTransaction } from '../db/transaction.ts';
+import { withTenantContext, withTransaction } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
@@ -851,6 +851,16 @@ export async function processMfsWebhook(
   }
 
   const parsed = parseMfsWebhookFields(provider, input, rawPayload, signatureVerified);
+  const companyRow = await pool.query<{ organisation_id: string }>(
+    `SELECT organisation_id FROM companies WHERE id = $1 LIMIT 1`,
+    [parsed.companyId],
+  );
+  const organisationId = companyRow.rows[0]?.organisation_id;
+  if (organisationId) {
+    return withTenantContext(pool, { companyId: parsed.companyId, organisationId }, (client) =>
+      processMfsWebhookWithinTransaction(client, parsed),
+    );
+  }
   return withTransaction(pool, (client) => processMfsWebhookWithinTransaction(client, parsed));
 }
 
