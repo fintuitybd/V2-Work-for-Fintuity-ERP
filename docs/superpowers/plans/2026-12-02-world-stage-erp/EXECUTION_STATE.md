@@ -5,10 +5,10 @@
 ## Current Pointer (Parsed by `scripts/session-preflight.mjs`)
 
 - **Active Phase:** `PHASE_00`
-- **Active Task:** `Task 4`
-- **Last Verified SHA:** `46463a2`
+- **Active Task:** `Task 5`
+- **Last Verified SHA:** `a9a45f8`
 - **Active Prompt File:** `docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_00_STABILIZE_SECURITY_AND_CI.md`
-- **Next Action:** `Execute Phase 00 Task 4 (SQL /sales/summary KPIs, SalesPage explicit error banner, migration 0038 & metadata-driven IFRS 18 notes)`
+- **Next Action:** `Execute Phase 00 Task 5 (historical tax cutoff reconstruction & Section 177 issued-evidence digest parity)`
 
 ---
 
@@ -16,10 +16,10 @@
 
 ```text
 Resume PHASE_00 of the Fintuity World-Stage ERP plan on branch `feat/phase-00-stabilize` using Superpowers (`subagent-driven-development`).
-1. Run `npm run preflight` first (verifies branch `feat/phase-00-stabilize`, Active Task: Task 4, Last Verified SHA: `46463a2`).
+1. Run `npm run preflight` first (verifies branch `feat/phase-00-stabilize`, Active Task: Task 5, Last Verified SHA: `a9a45f8`).
 2. Load `.agents/skills/erp-session-orchestrator/SKILL.md` and `.agents/skills/erp-financial-invariants/SKILL.md`.
-3. Read ONLY `docs/superpowers/plans/2026-12-02-world-stage-erp/EXECUTION_STATE.md`, `.superpowers/sdd/PHASE_00_STABILIZE_SECURITY_AND_CI/progress.md`, and `docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_00_STABILIZE_SECURITY_AND_CI.md` (Tasks 4–5, lines 98–131).
-4. Execute Task 4 (SQL `/sales/summary` KPIs, `SalesPage` error banner, migration `0038` & metadata-driven IFRS 18 notes) and Task 5 (historical tax cutoff reconstruction & Section 177 issued-evidence digest parity) with max 1 active implementer + sequential `spec-reviewer` -> `code-reviewer`; commit atomically and update `EXECUTION_STATE.md` after every task.
+3. Read ONLY `docs/superpowers/plans/2026-12-02-world-stage-erp/EXECUTION_STATE.md`, `.superpowers/sdd/PHASE_00_STABILIZE_SECURITY_AND_CI/progress.md`, and `docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_00_STABILIZE_SECURITY_AND_CI.md` (Task 5, lines 118–131).
+4. Execute Task 5 (historical tax cutoff reconstruction & Section 177 issued-evidence digest parity) with max 1 active implementer + sequential `spec-reviewer` -> `code-reviewer`; commit atomically and update `EXECUTION_STATE.md`.
 5. Run the full Phase 00 Gate (`npm audit --omit=dev --audit-level=high`, `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:server`), dispatch `final-reviewer` over `318c9f9..HEAD` (including deferred minors from the SDD ledger), resolve any Critical/Important findings, and update `EXECUTION_STATE.md` pointing to PHASE_01.
 ```
 
@@ -29,7 +29,7 @@ Resume PHASE_00 of the Fintuity World-Stage ERP plan on branch `feat/phase-00-st
 
 |  Phase  | Slice / Scope                                                                                |    Status     | Base SHA  |  End SHA  | Verification Receipt                                                                                                                              |
 | :-----: | :------------------------------------------------------------------------------------------- | :-----------: | :-------: | :-------: | :------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **00**  | Stabilize CI, Security, Payroll PII, Idempotency, KPI & IFRS Metadata                        | `IN_PROGRESS` | `318c9f9` | `46463a2` | Tasks 1–3 ✅ (`audit`/`typecheck`/`lint` exit 0; unit 289/289; int: payroll 19/19, idempotency 6/6, migrations 9/9, sales 13/13, purchases 12/12) |
+| **00**  | Stabilize CI, Security, Payroll PII, Idempotency, KPI & IFRS Metadata                        | `IN_PROGRESS` | `318c9f9` | `a9a45f8` | Tasks 1–4 ✅ (`typecheck`/`lint` exit 0; unit/UI/server targeted 89/89; `reports` 24/24, `migrations` 9/9)                                        |
 | **01**  | Postgres `FORCE RLS`, Period Cubes, >1k Assets, `pg-boss`, S3 Vault                          |   `PENDING`   |     —     |     —     | Blocked on Phase 00                                                                                                                               |
 | **02**  | Precision OS V3 Tokens, TanStack Query, 6-Hub Shell, Virtual DataGrid, `/dashboard/snapshot` |   `PENDING`   |     —     |     —     | Blocked on Phase 01                                                                                                                               |
 | **03A** | Redesigned Command Center (`/app`) + Sales/AR Workstation                                    |   `PENDING`   |     —     |     —     | Blocked on Phase 02                                                                                                                               |
