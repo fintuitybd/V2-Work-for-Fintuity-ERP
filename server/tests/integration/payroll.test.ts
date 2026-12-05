@@ -26,6 +26,7 @@ import {
   getPayrollRun,
 } from '../../src/payroll/payrollService.ts';
 import { comparePayrollShadow } from '../../src/auth/shadowComparison.ts';
+import { resolvePilotRouteExclusion } from '../../src/auth/pilotScope.ts';
 import { generateWithholdingReturn } from '../../src/reports/withholdingService.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
@@ -2031,12 +2032,7 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(approveRes.json().run.lines[0].piiRedacted).toBe(false);
       expect(approveRes.json().run.lines[0].bankAccountNumber).toBe(secretBankAcc);
 
-      // 3. ACCOUNTANT (has POST_TO_GL without VIEW_PAYROLL_PII) receives redacted lines on /post
-      const postRes = await authed(app, acctCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${runId}/post`);
-      expect(postRes.statusCode, postRes.body).toBe(200);
-      const postLine = postRes.json().run.lines[0];
-      expect(postLine.piiRedacted).toBe(true);
-      for (const omittedKey of [
+      const omittedPiiKeys = [
         'bankName',
         'bankAccountNumber',
         'bankRoutingNumber',
@@ -2046,51 +2042,71 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         'grossPayPoisha',
         'tdsPoisha',
         'netPayPoisha',
-      ]) {
-        expect(postLine, `/post leaked ${omittedKey} to ACCOUNTANT`).not.toHaveProperty(omittedKey);
-      }
-      const postSerialized = JSON.stringify(postRes.json());
-      for (const secret of [secretBankAcc, secretRouting, secretEtin, secretNid]) {
-        expect(postSerialized, `/post leaked ${secret} to ACCOUNTANT`).not.toContain(secret);
-      }
+      ] as const;
+      const secretValues = [secretBankAcc, secretRouting, secretEtin, secretNid] as const;
+      const assertRedactedRunResponse = (label: string, payload: any) => {
+        const line = payload.run.lines[0];
+        expect(line.piiRedacted, `${label} piiRedacted`).toBe(true);
+        for (const omittedKey of omittedPiiKeys) {
+          expect(line, `${label} leaked ${omittedKey} to ACCOUNTANT`).not.toHaveProperty(omittedKey);
+        }
+        const serialized = JSON.stringify(payload);
+        for (const secret of secretValues) {
+          expect(serialized, `${label} leaked ${secret} to ACCOUNTANT`).not.toContain(secret);
+        }
+      };
 
-      // 4. ACCOUNTANT (has POST_TO_GL without VIEW_PAYROLL_PII) receives redacted lines on /disburse
-      const disburseRes = await authed(
-        app,
-        acctCookies,
-        'POST',
-        `/api/v1/companies/${coId}/payroll/runs/${runId}/disburse`,
-        {
-          settlements: [
-            {
-              paymentChannel: 'BANK',
-              bankAccountId,
-              settlementDate: julPeriod.endDate,
-              evidenceReference: 'ACCT-DISB-01',
-            },
-          ],
-        },
-      );
+      // 3. ACCOUNTANT (has POST_TO_GL without VIEW_PAYROLL_PII) receives redacted lines on /post and idempotent replay
+      const postIdempotencyKey = `fc-post-${suffix}`;
+      const postHeaders = { ...authHeaders(acctCookies), 'idempotency-key': postIdempotencyKey };
+      const postRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${runId}/post`,
+        headers: postHeaders,
+      });
+      expect(postRes.statusCode, postRes.body).toBe(200);
+      assertRedactedRunResponse('/post', postRes.json());
+
+      const postReplayRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${runId}/post`,
+        headers: postHeaders,
+      });
+      expect(postReplayRes.statusCode, postReplayRes.body).toBe(200);
+      expect(postReplayRes.json().journalId).toBe(postRes.json().journalId);
+      assertRedactedRunResponse('/post idempotent replay', postReplayRes.json());
+
+      // 4. ACCOUNTANT (has POST_TO_GL without VIEW_PAYROLL_PII) receives redacted lines on /disburse and idempotent replay
+      const disburseIdempotencyKey = `fc-disb-${suffix}`;
+      const disburseHeaders = { ...authHeaders(acctCookies), 'idempotency-key': disburseIdempotencyKey };
+      const disbursePayload = {
+        settlements: [
+          {
+            paymentChannel: 'BANK',
+            bankAccountId,
+            settlementDate: julPeriod.endDate,
+            evidenceReference: 'ACCT-DISB-01',
+          },
+        ],
+      };
+      const disburseRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${runId}/disburse`,
+        headers: disburseHeaders,
+        payload: disbursePayload,
+      });
       expect(disburseRes.statusCode, disburseRes.body).toBe(200);
-      const disbLine = disburseRes.json().run.lines[0];
-      expect(disbLine.piiRedacted).toBe(true);
-      for (const omittedKey of [
-        'bankName',
-        'bankAccountNumber',
-        'bankRoutingNumber',
-        'mfsNumber',
-        'etin',
-        'basicPoisha',
-        'grossPayPoisha',
-        'tdsPoisha',
-        'netPayPoisha',
-      ]) {
-        expect(disbLine, `/disburse leaked ${omittedKey} to ACCOUNTANT`).not.toHaveProperty(omittedKey);
-      }
-      const disbSerialized = JSON.stringify(disburseRes.json());
-      for (const secret of [secretBankAcc, secretRouting, secretEtin, secretNid]) {
-        expect(disbSerialized, `/disburse leaked ${secret} to ACCOUNTANT`).not.toContain(secret);
-      }
+      assertRedactedRunResponse('/disburse', disburseRes.json());
+
+      const disburseReplayRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${coId}/payroll/runs/${runId}/disburse`,
+        headers: disburseHeaders,
+        payload: disbursePayload,
+      });
+      expect(disburseReplayRes.statusCode, disburseReplayRes.body).toBe(200);
+      expect(disburseReplayRes.json().run.disbursementJournalId).toBe(disburseRes.json().run.disbursementJournalId);
+      assertRedactedRunResponse('/disburse idempotent replay', disburseReplayRes.json());
 
       // 5. Historic acknowledgement defaults to redacted at service layer, unredacted for CONTROLLER via route
       const augDraftRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
@@ -2202,7 +2218,12 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       });
       const smeApp = await buildApp({ config: smeConfig, pool: database.pool, logger: createLogger(smeConfig) });
       try {
-        // 1. GET /sales/vat-register MUST reject fail-closed (403 EXC-05)
+        // 1. GET /sales/vat-register MUST be excluded in centralized pilotScope rules and emit auth.access.denied (403 EXC-05)
+        expect(resolvePilotRouteExclusion('service_sme', '/api/v1/companies/:companyId/sales/vat-register')).toEqual({
+          exclusionId: 'EXC-05',
+          moduleName: 'Statutory Filing Reliance',
+        });
+
         const vatRegRes = await authed(
           smeApp,
           ownerCookies,
@@ -2212,6 +2233,19 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
         expect(vatRegRes.statusCode, vatRegRes.body).toBe(403);
         expect(vatRegRes.json().code).toBe('MODULE_EXCLUDED_IN_PILOT_SCOPE');
         expect(vatRegRes.json().details.exclusionId).toBe('EXC-05');
+
+        const deniedAuditRes = await database.pool.query<{ action: string; reason: string; entity_id: string }>(
+          `SELECT action, reason, entity_id
+             FROM audit_events
+            WHERE company_id = $1
+              AND action = 'auth.access.denied'
+              AND reason = 'pilot_scope_excluded:EXC-05'
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          [coId],
+        );
+        expect(deniedAuditRes.rows).toHaveLength(1);
+        expect(deniedAuditRes.rows[0]!.entity_id).toContain('/sales/vat-register');
 
         // 2. Reactivating a deactivated stock item MUST reject fail-closed (403 EXC-03)
         const reactStockRes = await authed(

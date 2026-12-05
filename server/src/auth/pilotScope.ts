@@ -90,6 +90,10 @@ const PREFIX_RULES: ReadonlyArray<{ prefix: string; exclusion: PilotExclusionMat
     exclusion: { exclusionId: 'EXC-05', moduleName: 'Statutory Filing Reliance' },
   },
   {
+    prefix: '/companies/:companyId/sales/vat-register',
+    exclusion: { exclusionId: 'EXC-05', moduleName: 'Statutory Filing Reliance' },
+  },
+  {
     prefix: '/companies/:companyId/reports/withholding-register',
     exclusion: { exclusionId: 'EXC-05', moduleName: 'Statutory Filing Reliance' },
   },
