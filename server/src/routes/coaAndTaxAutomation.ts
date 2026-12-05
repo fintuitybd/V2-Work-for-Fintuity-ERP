@@ -68,6 +68,8 @@ const smartImportSchema = z.object({
       accountType: z.string().optional(),
       subCategory: z.string().optional(),
       ifrsCategory: z.string().optional(),
+      statementNoteRef: z.string().optional(),
+      taxClassification: z.string().optional(),
       controlSubledger: z.string().optional(),
       parentCode: z.string().optional(),
       taxMapping: z.string().optional(),

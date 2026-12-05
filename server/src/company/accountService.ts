@@ -837,6 +837,6 @@ export async function importAccounts(
 
 export function csvTemplate(): string {
   return [
-    'code,name_en,name_bn,account_type,sub_category,ifrs_category,control_subledger,parent_code,tax_mapping,is_active',
+    'code,name_en,name_bn,account_type,sub_category,ifrs_category,statement_note_ref,tax_classification,control_subledger,parent_code,tax_mapping,is_active',
   ].join('\n');
 }

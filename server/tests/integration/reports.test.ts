@@ -2398,6 +2398,38 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         .lines.find((line) => line.accountCode === '902000');
       expect(patchedLine?.noteRef).toBe('Note 98');
       expect(patchedLine?.taxClassification).toBe('CURRENT_TAX');
+
+      const smartImportRes = await authed(
+        app,
+        fixture.ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/accounts/smart-import`,
+        {
+          format: 'CSV',
+          mode: 'UPSERT',
+          content: [
+            'code,name_en,account_type,sub_category,ifrs_category,statement_note_ref,tax_classification',
+            '902001,Custom Imported Timing Tax,EXPENSE,TAX_EXPENSE,INCOME_TAX,Note 97,DEFERRED_TAX',
+            '902000,Statutory Tax Timing 902000,EXPENSE,TAX_EXPENSE,INCOME_TAX,Note 96,DEFERRED_TAX',
+          ].join('\n'),
+        },
+      );
+      expect(smartImportRes.statusCode, smartImportRes.body).toBe(200);
+      expect(smartImportRes.json().insertedCount).toBe(1);
+      expect(smartImportRes.json().updatedCount).toBe(1);
+      const importedAccounts = smartImportRes.json().accounts as Array<{
+        code: string;
+        statementNoteRef: string | null;
+        taxClassification: string;
+      }>;
+      expect(importedAccounts.find((a) => a.code === '902001')).toMatchObject({
+        statementNoteRef: 'Note 97',
+        taxClassification: 'DEFERRED_TAX',
+      });
+      expect(importedAccounts.find((a) => a.code === '902000')).toMatchObject({
+        statementNoteRef: 'Note 96',
+        taxClassification: 'DEFERRED_TAX',
+      });
     });
   });
 });

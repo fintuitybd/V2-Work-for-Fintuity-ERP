@@ -21,6 +21,7 @@ import {
 import { listAccounts, type AccountDto } from './accountService.ts';
 import { computeOnboarding, type OnboardingDto } from './onboardingService.ts';
 import { activateTaxPoliciesWithinTransaction } from './taxRateService.ts';
+import { resolveNoteRef } from '../reports/statements.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -154,6 +155,8 @@ export interface SmartCoaPreviewRow {
   accountType: (typeof ACCOUNT_TYPES)[number];
   subCategory: string;
   ifrsCategory: string;
+  statementNoteRef: string | null;
+  taxClassification: AccountTaxClassification;
   controlSubledger: string;
   parentCode: string | null;
   taxMapping: Record<string, string>;
@@ -459,6 +462,8 @@ export async function smartImportCoa(
         | 'accountType'
         | 'subCategory'
         | 'ifrsCategory'
+        | 'statementNoteRef'
+        | 'taxClassification'
         | 'controlSubledger'
         | 'parentCode'
         | 'taxMapping'
@@ -484,14 +489,22 @@ export async function smartImportCoa(
     throw new AppError(400, 'ACCOUNT_IMPORT_TOO_LARGE', 'Import at most 1,000 accounts per batch.');
   }
 
-  const existingResult = await pool.query<{ id: string; code: string; control_subledger: string }>(
-    `SELECT id, code, control_subledger FROM accounts WHERE company_id = $1`,
+  const existingResult = await pool.query<{
+    id: string;
+    code: string;
+    control_subledger: string;
+    statement_note_ref: string | null;
+    tax_classification: AccountTaxClassification;
+  }>(
+    `SELECT id, code, control_subledger, statement_note_ref, tax_classification
+       FROM accounts WHERE company_id = $1`,
     [input.companyId],
   );
   const existingByCode = new Map(existingResult.rows.map((r) => [normaliseCode(r.code), r]));
 
   const errors: SmartCoaRowError[] = [];
   const parsedRows: SmartCoaPreviewRow[] = [];
+  const explicitColumnsByCode = new Map<string, { hasNoteRef: boolean; hasTaxClass: boolean }>();
   const seenCodesInFile = new Set<string>();
 
   rawRecords.forEach((rec, idx) => {
@@ -517,6 +530,16 @@ export async function smartImportCoa(
     );
     const rawSub = pickFieldValue(rec, ['sub_category', 'subcategory', 'sub_type'], input.columnMap?.subCategory);
     const rawIfrs = pickFieldValue(rec, ['ifrs_category', 'ifrs', 'cash_flow'], input.columnMap?.ifrsCategory);
+    const noteRefAliases = ['statement_note_ref', 'note_ref', 'statement_note', 'ifrs_note'] as const;
+    const taxClassAliases = ['tax_classification', 'tax_class'] as const;
+    const rawNoteRef = pickFieldValue(rec, noteRefAliases, input.columnMap?.statementNoteRef);
+    const rawTaxClass = pickFieldValue(rec, taxClassAliases, input.columnMap?.taxClassification);
+    const hasExplicitNoteRef =
+      Boolean(input.columnMap?.statementNoteRef && input.columnMap.statementNoteRef in rec) ||
+      Object.keys(rec).some((k) => (noteRefAliases as readonly string[]).includes(normalizeHeaderKey(k)));
+    const hasExplicitTaxClass =
+      Boolean(input.columnMap?.taxClassification && input.columnMap.taxClassification in rec) ||
+      Object.keys(rec).some((k) => (taxClassAliases as readonly string[]).includes(normalizeHeaderKey(k)));
     const rawSubledger = normaliseToken(
       pickFieldValue(rec, ['control_subledger', 'subledger', 'control'], input.columnMap?.controlSubledger),
     );
@@ -556,6 +579,32 @@ export async function smartImportCoa(
 
     const subCategory = inferSubCategory(rawSub, accountType, nameEn, rawType);
     const ifrsCategory = inferIfrsCategory(rawIfrs, accountType, subCategory);
+    const statementNoteRef = rawNoteRef.trim() || null;
+    if (statementNoteRef && statementNoteRef.length > 64) {
+      errors.push({
+        rowNumber,
+        code,
+        message: 'Statement note reference must be at most 64 characters.',
+      });
+      return;
+    }
+    let taxClassification: AccountTaxClassification;
+    if (rawTaxClass) {
+      const normalizedTaxClass = normaliseToken(rawTaxClass);
+      if (!(ACCOUNT_TAX_CLASSIFICATIONS as readonly string[]).includes(normalizedTaxClass)) {
+        errors.push({
+          rowNumber,
+          code,
+          message: `Unrecognized tax classification "${rawTaxClass}". Use NONE, CURRENT_TAX, or DEFERRED_TAX.`,
+        });
+        return;
+      }
+      taxClassification = normalizedTaxClass as AccountTaxClassification;
+    } else if (subCategory === 'TAX_EXPENSE') {
+      taxClassification = code === '5520' || nameEn.toLowerCase().includes('deferred') ? 'DEFERRED_TAX' : 'CURRENT_TAX';
+    } else {
+      taxClassification = 'NONE';
+    }
     const controlSubledger = (CONTROL_SUBLEDGERS as readonly string[]).includes(rawSubledger) ? rawSubledger : 'NONE';
     try {
       validateControlForType(controlSubledger, accountType);
@@ -586,6 +635,7 @@ export async function smartImportCoa(
       }
     }
 
+    explicitColumnsByCode.set(code, { hasNoteRef: hasExplicitNoteRef, hasTaxClass: hasExplicitTaxClass });
     parsedRows.push({
       rowNumber,
       code,
@@ -594,6 +644,8 @@ export async function smartImportCoa(
       accountType,
       subCategory,
       ifrsCategory,
+      statementNoteRef,
+      taxClassification,
       controlSubledger,
       parentCode,
       taxMapping: parseTaxMapping(rawTaxMap),
@@ -663,8 +715,9 @@ export async function smartImportCoa(
         const inserted = await client.query<{ id: string }>(
           `INSERT INTO accounts
              (company_id, code, name_en, name_bn, account_type, sub_category, ifrs_category,
-              parent_id, control_subledger, currency, tax_mapping_json, is_active, created_by, updated_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'BDT',$10::jsonb,$11,$12,$12)
+              statement_note_ref, tax_classification, parent_id, control_subledger, currency,
+              tax_mapping_json, is_active, created_by, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'BDT',$12::jsonb,$13,$14,$14)
            RETURNING id`,
           [
             input.companyId,
@@ -674,6 +727,8 @@ export async function smartImportCoa(
             row.accountType,
             row.subCategory,
             row.ifrsCategory,
+            row.statementNoteRef,
+            row.taxClassification,
             parentId,
             row.controlSubledger,
             JSON.stringify(row.taxMapping),
@@ -715,6 +770,9 @@ export async function smartImportCoa(
         await assertParent(client, input.companyId, parentId);
         await assertNoCycle(client, input.companyId, existing.id, parentId);
       }
+      const colFlags = explicitColumnsByCode.get(row.code);
+      const nextStatementNoteRef = colFlags?.hasNoteRef ? row.statementNoteRef : existing.statement_note_ref;
+      const nextTaxClassification = colFlags?.hasTaxClass ? row.taxClassification : existing.tax_classification;
       await client.query(
         `UPDATE accounts
             SET name_en = $3,
@@ -722,10 +780,12 @@ export async function smartImportCoa(
                 account_type = $5,
                 sub_category = $6,
                 ifrs_category = $7,
-                parent_id = $8,
-                tax_mapping_json = $9::jsonb,
-                is_active = $10,
-                updated_by = $11,
+                statement_note_ref = $8,
+                tax_classification = $9,
+                parent_id = $10,
+                tax_mapping_json = $11::jsonb,
+                is_active = $12,
+                updated_by = $13,
                 updated_at = now()
           WHERE company_id = $1 AND id = $2`,
         [
@@ -736,6 +796,8 @@ export async function smartImportCoa(
           row.accountType,
           row.subCategory,
           row.ifrsCategory,
+          nextStatementNoteRef,
+          nextTaxClassification,
           parentId,
           JSON.stringify(row.taxMapping),
           row.isActive,
@@ -1062,11 +1124,13 @@ export function starterCoaCsvTemplate(presetRaw?: string | null): string {
   const preset = resolvePresetKey(presetRaw);
   const pack = getDefaultCoaPack(preset);
   const header =
-    'code,name_en,name_bn,account_type,sub_category,ifrs_category,control_subledger,parent_code,tax_mapping,is_active';
+    'code,name_en,name_bn,account_type,sub_category,ifrs_category,statement_note_ref,tax_classification,control_subledger,parent_code,tax_mapping,is_active';
   const rows = pack.map((acc) => {
     const taxStr = Object.entries(acc.taxMapping)
       .map(([k, v]) => `${k}=${v}`)
       .join('|');
+    const noteRef = acc.statementNoteRef ?? (resolveNoteRef(acc.code) || '');
+    const taxClass = acc.taxClassification ?? (acc.subCategory === 'TAX_EXPENSE' ? 'CURRENT_TAX' : 'NONE');
     const esc = (val: string) => (/[",\n]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val);
     return [
       esc(acc.code),
@@ -1075,6 +1139,8 @@ export function starterCoaCsvTemplate(presetRaw?: string | null): string {
       acc.accountType,
       acc.subCategory,
       acc.ifrsCategory,
+      esc(noteRef),
+      taxClass,
       acc.controlSubledger,
       acc.parentCode ?? '',
       taxStr,

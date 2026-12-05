@@ -104,6 +104,8 @@ export const accountRoutes: FastifyPluginAsync = async (app) => {
       'account_type',
       'sub_category',
       'ifrs_category',
+      'statement_note_ref',
+      'tax_classification',
       'control_subledger',
       'parent_code',
       'tax_mapping',
