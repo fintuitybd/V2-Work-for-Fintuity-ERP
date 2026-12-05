@@ -9,6 +9,8 @@ import { VaultProvider } from '../src/context/VaultContext';
 import type { StockMovement } from '../src/inventory/api';
 import type { Item, Party, Warehouse } from '../src/masters/api';
 import PayrollPage from '../src/pages/payroll/PayrollPage';
+import { shouldRetryDashboardVatReturn } from '../src/pages/dashboard/DashboardPage';
+import { emptyItemForm, ItemPanel } from '../src/pages/masters/ItemPanel';
 import {
   PurchaseDetailPanel,
   buildPurchaseVoucherData,
@@ -665,5 +667,86 @@ describe('payroll Section 86 copy & render smoke (PayrollPage)', () => {
     expect(html).toContain('Section 86 TDS annualises recurring monthly pay (Basic + allowances) by 12x');
     expect(html).toContain('never 12x annualising overtime');
     expect(html).not.toContain('undefined');
+  });
+});
+
+describe('service_sme pilot scope UI defaults & retry guards', () => {
+  it('defaults ItemPanel new item form isStockItem to false under service_sme and true under full scope', () => {
+    expect(emptyItemForm('service_sme').isStockItem).toBe(false);
+    expect(emptyItemForm('full').isStockItem).toBe(true);
+    expect(emptyItemForm().isStockItem).toBe(true);
+
+    const smeMe: MeResponse = {
+      ...createDemoMe(),
+      pilotScopeProfile: 'service_sme',
+    };
+    const html = renderToString(
+      createElement(
+        DemoAuthProvider,
+        { demoModeOverride: true, initialMe: smeMe },
+        createElement(
+          DemoVaultProvider,
+          { demoMode: true },
+          createElement(AppPreferencesProvider, {
+            applyDocument: false,
+            children: createElement(MemoryRouter, null, createElement(ItemPanel)),
+          }),
+        ),
+      ),
+    );
+    expect(html.length).toBeGreaterThan(200);
+    expect(html).not.toContain('undefined');
+  });
+
+  it('skips VAT_RETURN_DRAFT in DashboardPage.retryMissingSections under service_sme pilot scope', () => {
+    expect(
+      shouldRetryDashboardVatReturn({
+        failedKeys: new Set(['salesDrafts']),
+        vatSourceState: 'not_applicable',
+        hasPeriod: true,
+        canViewReports: true,
+        isServiceSmePilot: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldRetryDashboardVatReturn({
+        failedKeys: new Set(['vat']),
+        vatSourceState: 'failed',
+        hasPeriod: true,
+        canViewReports: true,
+        isServiceSmePilot: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldRetryDashboardVatReturn({
+        failedKeys: new Set(['salesDrafts']),
+        vatSourceState: 'not_applicable',
+        hasPeriod: true,
+        canViewReports: true,
+        isServiceSmePilot: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRetryDashboardVatReturn({
+        failedKeys: new Set(['vat']),
+        vatSourceState: 'failed',
+        hasPeriod: true,
+        canViewReports: true,
+        isServiceSmePilot: false,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRetryDashboardVatReturn({
+        failedKeys: new Set(['salesDrafts']),
+        vatSourceState: 'loaded',
+        hasPeriod: true,
+        canViewReports: true,
+        isServiceSmePilot: false,
+      }),
+    ).toBe(false);
   });
 });

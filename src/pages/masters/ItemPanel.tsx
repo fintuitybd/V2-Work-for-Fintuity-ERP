@@ -3,6 +3,7 @@ import { Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { useAuth } from '../../auth/AuthContext';
+import type { PilotScopeProfile } from '../../auth/types';
 import type { TaxCategory } from '../../core/types';
 import { setupApi, type SetupAccount } from '../../setup/api';
 import { masterApi, type Item, type ItemWriteInput } from '../../masters/api';
@@ -42,7 +43,7 @@ interface ItemFormState {
   expenseAccountId: string;
 }
 
-function emptyItemForm(): ItemFormState {
+export function emptyItemForm(pilotScopeProfile: PilotScopeProfile = 'full'): ItemFormState {
   return {
     sku: '',
     hsCode: '',
@@ -50,7 +51,7 @@ function emptyItemForm(): ItemFormState {
     nameBn: '',
     unit: 'pcs',
     unitBn: '',
-    isStockItem: true,
+    isStockItem: pilotScopeProfile !== 'service_sme',
     defaultTaxCategory: 'STANDARD_15',
     inventoryAccountId: '',
     expenseAccountId: '',
@@ -61,6 +62,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
   const { locale } = usePreferences();
   const auth = useAuth();
   const companyId = auth.activeCompany?.id ?? '';
+  const isServiceSmePilot = auth.pilotScopeProfile === 'service_sme';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const canManage = auth.hasCompanyPermission('MANAGE_MASTERS_AND_COA');
 
@@ -78,7 +80,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const didAutoOpenRef = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<ItemFormState>(emptyItemForm);
+  const [form, setForm] = useState<ItemFormState>(() => emptyItemForm(auth.pilotScopeProfile));
   const [saving, setSaving] = useState(false);
 
   const [statusTarget, setStatusTarget] = useState<Item | null>(null);
@@ -165,12 +167,12 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
       hsCode: '',
       nameEn: '',
       unit: 'pcs',
-      isStockItem: true,
+      isStockItem: !isServiceSmePilot,
       defaultTaxCategory: 'STANDARD_15',
       inventoryAccountId: defaultInventoryAccountId,
       expenseAccountId: defaultExpenseAccountId,
     }),
-    [defaultExpenseAccountId, defaultInventoryAccountId],
+    [defaultExpenseAccountId, defaultInventoryAccountId, isServiceSmePilot],
   );
 
   const [batchRows, setBatchRows] = useState<BatchItemRow[]>(() =>
@@ -180,13 +182,19 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
       hsCode: '',
       nameEn: '',
       unit: 'pcs',
-      isStockItem: true,
+      isStockItem: !isServiceSmePilot,
       defaultTaxCategory: 'STANDARD_15',
       inventoryAccountId: '',
       expenseAccountId: '',
     })),
   );
   const [batchSaving, setBatchSaving] = useState(false);
+
+  useEffect(() => {
+    if (!isServiceSmePilot) return;
+    setForm((prev) => (editingId ? prev : prev.isStockItem ? { ...prev, isStockItem: false } : prev));
+    setBatchRows((prev) => prev.map((row) => (row.isStockItem ? { ...row, isStockItem: false } : row)));
+  }, [editingId, isServiceSmePilot]);
 
   useEffect(() => {
     if (!defaultInventoryAccountId && !defaultExpenseAccountId) return;
@@ -225,7 +233,11 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
           const [sku, hsCode, nameEn, unit, typeRaw, taxRaw] = cols;
           const hs = hsCode?.trim() ?? existing.hsCode;
           const hsSuggested = suggestTaxCategoryFromHsCode(hs);
-          const isStock = typeRaw ? !typeRaw.trim().toUpperCase().includes('SERV') && !typeRaw.trim().toUpperCase().includes('NON') : existing.isStockItem;
+          const isStock = isServiceSmePilot
+            ? false
+            : typeRaw
+              ? !typeRaw.trim().toUpperCase().includes('SERV') && !typeRaw.trim().toUpperCase().includes('NON')
+              : existing.isStockItem;
           next[startRow + offset] = {
             ...existing,
             sku: sku?.trim() || existing.sku,
@@ -314,7 +326,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
       }
       setFormOpen(false);
       setEditingId(null);
-      setForm(emptyItemForm());
+      setForm(emptyItemForm(auth.pilotScopeProfile));
       await load();
     } catch (caught) {
       setError(apiErrorMessage(caught));
@@ -371,7 +383,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
             type="button"
             onClick={() => {
               setEditingId(null);
-              setForm(emptyItemForm());
+              setForm(emptyItemForm(auth.pilotScopeProfile));
               setFormOpen((open) => !open);
             }}
             className="ql-btn ql-btn-primary min-h-10 text-[13px]"
@@ -516,7 +528,7 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
                         data-sheet-col="type"
                         onKeyDown={(e) => itemSheetNav.handleCellKeyDown(idx, 'type', e)}
                       >
-                        <option value="STOCK">{L('Stock Item', 'স্টক পণ্য')}</option>
+                        {!isServiceSmePilot ? <option value="STOCK">{L('Stock Item', 'স্টক পণ্য')}</option> : null}
                         <option value="SERVICE">{L('Service', 'সেবা')}</option>
                       </select>
                     </td>
@@ -625,7 +637,12 @@ export function ItemPanel({ initialSearch = '' }: { initialSearch?: string }) {
             </Field>
           </div>
           <label className="mt-3 flex items-center gap-2 text-[13px] font-medium text-ql-ink">
-            <input type="checkbox" checked={form.isStockItem} onChange={(event) => setForm({ ...form, isStockItem: event.target.checked })} />
+            <input
+              type="checkbox"
+              checked={form.isStockItem}
+              disabled={isServiceSmePilot && !form.isStockItem}
+              onChange={(event) => setForm({ ...form, isStockItem: event.target.checked })}
+            />
             {L('Stock item (moves through the inventory subledger)', 'স্টক আইটেম (ইনভেন্টরি সাবলেজারে চলে)')}
           </label>
           <div className="mt-4 flex flex-wrap gap-2">

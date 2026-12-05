@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.ts';
 import { parseInput } from '../validation.ts';
 import { getAuth } from '../auth/context.ts';
+import { createPilotExclusionError } from '../auth/pilotScope.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
 import { readIdempotencyKey } from '../idempotency.ts';
 import { TAX_CATEGORIES } from '../company/constants.ts';
@@ -502,6 +503,12 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     '/companies/:companyId/sales/vat-register',
     { config: { auth: { mode: 'company', permission: 'VIEW_REPORTS' } } },
     async (request) => {
+      if (app.pilotScopeProfile === 'service_sme') {
+        throw createPilotExclusionError(app.pilotScopeProfile, {
+          exclusionId: 'EXC-05',
+          moduleName: 'Statutory Filing Reliance',
+        });
+      }
       const { companyId } = parseInput(companyParams, request.params);
       const query = parseInput(vatQuery, request.query);
       return {

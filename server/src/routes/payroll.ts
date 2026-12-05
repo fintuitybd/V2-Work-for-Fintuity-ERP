@@ -295,13 +295,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
       const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
-      const { audit } = context(request);
+      const { auth, audit } = context(request);
 
       const run = await approvePayrollRun(app.db, {
         companyId,
         runId,
         userId: audit.userId,
         idempotencyKey,
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
       });
 
       return { run };
@@ -316,7 +317,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
       const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
-      const { audit } = context(request);
+      const { auth, audit } = context(request);
 
       const result = await postPayrollRun(app.db, {
         companyId,
@@ -327,6 +328,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         ip: audit.clientIp,
         userAgent: audit.userAgent,
         requestId: request.id,
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
       });
 
       return result;
@@ -342,7 +344,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const { companyId, runId } = parseInput(runParams, request.params);
       const body = parseInput(disbursePayrollSchema, request.body ?? {});
       const idempotencyKey = readIdempotencyKey(request.headers['idempotency-key']);
-      const { audit } = context(request);
+      const { auth, audit } = context(request);
 
       const run = await disbursePayrollRun(app.db, {
         companyId,
@@ -357,6 +359,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         ip: audit.clientIp,
         userAgent: audit.userAgent,
         requestId: request.id,
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
       });
 
       return { run };
@@ -371,13 +374,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(request);
       const { companyId, runId } = parseInput(runParams, request.params);
       const body = parseInput(acknowledgeHistoricPayoutSchema, request.body);
-      const { audit } = context(request);
+      const { auth, audit } = context(request);
 
       const run = await acknowledgeHistoricPayrollPayout(app.db, {
         companyId,
         runId,
         userId: audit.userId,
         note: body.note,
+        includeSensitivePii: auth.permissions.includes('VIEW_PAYROLL_PII'),
       });
 
       return { run };

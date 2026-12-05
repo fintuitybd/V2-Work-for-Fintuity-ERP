@@ -662,9 +662,9 @@ function mapEmployee(row: any, includeSensitivePii = true): PayrollEmployeeViewD
   };
 }
 
-function mapRunLine(row: any): PayrollRunLineDto;
-function mapRunLine(row: any, includeSensitivePii: boolean): PayrollRunLineViewDto;
-function mapRunLine(row: any, includeSensitivePii = true): PayrollRunLineViewDto {
+function mapRunLine(row: any, includeSensitivePii: true): PayrollRunLineDto;
+function mapRunLine(row: any, includeSensitivePii?: boolean): PayrollRunLineViewDto;
+function mapRunLine(row: any, includeSensitivePii = false): PayrollRunLineViewDto {
   const base: Omit<RedactedPayrollRunLineDto, 'piiRedacted'> = {
     id: row.id,
     runId: row.run_id,
@@ -1468,12 +1468,13 @@ export async function getPayrollRun(
   database: Queryable,
   companyId: string,
   runId: string,
+  options: { includeSensitivePii: true },
 ): Promise<PayrollRunDto<PayrollRunLineDto> | null>;
 export async function getPayrollRun(
   database: Queryable,
   companyId: string,
   runId: string,
-  options: { includeSensitivePii: boolean },
+  options?: { includeSensitivePii?: boolean },
 ): Promise<PayrollRunDto<PayrollRunLineViewDto> | null>;
 export async function getPayrollRun(
   database: Queryable,
@@ -1526,7 +1527,7 @@ export async function getPayrollRun(
     [companyId, runId],
   );
 
-  const includeSensitivePii = options.includeSensitivePii ?? true;
+  const includeSensitivePii = options.includeSensitivePii ?? false;
   const lines = linesRes.rows.map((row) => mapRunLine(row, includeSensitivePii));
   const disbursements = disbRes.rows.map((row) => mapDisbursement(row));
   return mapRun(runRes.rows[0], lines, disbursements);
@@ -1849,15 +1850,21 @@ export async function computeOrSavePayrollDraft(pool: Pool, input: ComputePayrol
       },
     });
 
-    const fullRun = await getPayrollRun(client, input.companyId, runId);
+    const fullRun = await getPayrollRun(client, input.companyId, runId, { includeSensitivePii: true });
     return fullRun!;
   });
 }
 
 export async function approvePayrollRun(
   pool: Pool,
-  input: { companyId: string; runId: string; userId: string; idempotencyKey?: string | null },
-): Promise<PayrollRunDto> {
+  input: {
+    companyId: string;
+    runId: string;
+    userId: string;
+    idempotencyKey?: string | null;
+    includeSensitivePii?: boolean;
+  },
+): Promise<PayrollRunDto<PayrollRunLineViewDto>> {
   return withTransaction(pool, async (client) => {
     const runRes = await client.query<{ id: string; status: string; created_by: string | null }>(
       `SELECT id, status, created_by FROM payroll_runs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -1898,7 +1905,9 @@ export async function approvePayrollRun(
           );
         }
         if (run.status === 'APPROVED' || run.status === 'POSTED' || run.status === 'DISBURSED') {
-          const existing = await getPayrollRun(client, input.companyId, input.runId);
+          const existing = await getPayrollRun(client, input.companyId, input.runId, {
+            includeSensitivePii: input.includeSensitivePii ?? false,
+          });
           return existing!;
         }
         throw new AppError(
@@ -2037,15 +2046,17 @@ export async function approvePayrollRun(
       },
     });
 
-    const updated = await getPayrollRun(client, input.companyId, input.runId);
+    const updated = await getPayrollRun(client, input.companyId, input.runId, {
+      includeSensitivePii: input.includeSensitivePii ?? false,
+    });
     return updated!;
   });
 }
 
 export async function acknowledgeHistoricPayrollPayout(
   pool: Pool,
-  input: { companyId: string; runId: string; userId: string; note: string },
-): Promise<PayrollRunDto> {
+  input: { companyId: string; runId: string; userId: string; note: string; includeSensitivePii?: boolean },
+): Promise<PayrollRunDto<PayrollRunLineViewDto>> {
   const cleanNote = input.note.trim();
   if (cleanNote.length < 5) {
     throw new AppError(
@@ -2080,7 +2091,9 @@ export async function acknowledgeHistoricPayrollPayout(
     }
     if (run.payout_snapshot_status === 'HISTORIC_ACKNOWLEDGED') {
       if ((run.historic_export_acknowledged_note ?? '').trim() === cleanNote) {
-        const existing = await getPayrollRun(client, input.companyId, input.runId);
+        const existing = await getPayrollRun(client, input.companyId, input.runId, {
+          includeSensitivePii: input.includeSensitivePii ?? false,
+        });
         return existing!;
       }
       throw new AppError(
@@ -2122,7 +2135,9 @@ export async function acknowledgeHistoricPayrollPayout(
       },
     });
 
-    const updated = await getPayrollRun(client, input.companyId, input.runId);
+    const updated = await getPayrollRun(client, input.companyId, input.runId, {
+      includeSensitivePii: input.includeSensitivePii ?? false,
+    });
     return updated!;
   });
 }
@@ -2145,8 +2160,9 @@ export async function postPayrollRun(
     ip?: string | null;
     userAgent?: string | null;
     requestId?: string | null;
+    includeSensitivePii?: boolean;
   },
-): Promise<{ run: PayrollRunDto; journalId: string }> {
+): Promise<{ run: PayrollRunDto<PayrollRunLineViewDto>; journalId: string }> {
   return withTransaction(pool, async (client) => {
     // 1. Lock and load run
     const runRes = await client.query(
@@ -2177,7 +2193,9 @@ export async function postPayrollRun(
           [input.companyId, run.journal_id, input.idempotencyKey],
         );
         if (journalKeyRes.rows[0]) {
-          const existingRun = await getPayrollRun(client, input.companyId, input.runId);
+          const existingRun = await getPayrollRun(client, input.companyId, input.runId, {
+            includeSensitivePii: input.includeSensitivePii ?? false,
+          });
           return { run: existingRun!, journalId: run.journal_id as string };
         }
       }
@@ -2363,7 +2381,9 @@ export async function postPayrollRun(
       },
     });
 
-    const updatedRun = await getPayrollRun(client, input.companyId, input.runId);
+    const updatedRun = await getPayrollRun(client, input.companyId, input.runId, {
+      includeSensitivePii: input.includeSensitivePii ?? false,
+    });
     return { run: updatedRun!, journalId: journal.id };
   });
 }
@@ -2388,6 +2408,7 @@ export interface DisbursePayrollInput {
   ip?: string | null;
   userAgent?: string | null;
   requestId?: string | null;
+  includeSensitivePii?: boolean;
 }
 
 function buildDisburseRequestFingerprint(input: DisbursePayrollInput): string {
@@ -2412,7 +2433,10 @@ function buildDisburseRequestFingerprint(input: DisbursePayrollInput): string {
   return createHash('sha256').update(JSON.stringify(canonicalSettlements)).digest('hex');
 }
 
-export async function disbursePayrollRun(pool: Pool, input: DisbursePayrollInput): Promise<PayrollRunDto> {
+export async function disbursePayrollRun(
+  pool: Pool,
+  input: DisbursePayrollInput,
+): Promise<PayrollRunDto<PayrollRunLineViewDto>> {
   const requestFingerprint = buildDisburseRequestFingerprint(input);
   return withTransaction(pool, async (client) => {
     const runRes = await client.query(
@@ -2459,7 +2483,9 @@ export async function disbursePayrollRun(pool: Pool, input: DisbursePayrollInput
             'That Idempotency-Key was already used with a different payroll disbursement payload.',
           );
         }
-        const replayed = await getPayrollRun(client, input.companyId, input.runId);
+        const replayed = await getPayrollRun(client, input.companyId, input.runId, {
+          includeSensitivePii: input.includeSensitivePii ?? false,
+        });
         return {
           ...replayed!,
           disbursementJournalId:
@@ -2552,7 +2578,9 @@ export async function disbursePayrollRun(pool: Pool, input: DisbursePayrollInput
           ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
         },
       });
-      const updated = await getPayrollRun(client, input.companyId, input.runId);
+      const updated = await getPayrollRun(client, input.companyId, input.runId, {
+        includeSensitivePii: input.includeSensitivePii ?? false,
+      });
       return { ...updated!, disbursementJournalId: null };
     }
 
@@ -2839,7 +2867,9 @@ export async function disbursePayrollRun(pool: Pool, input: DisbursePayrollInput
       },
     });
 
-    const updated = await getPayrollRun(client, input.companyId, input.runId);
+    const updated = await getPayrollRun(client, input.companyId, input.runId, {
+      includeSensitivePii: input.includeSensitivePii ?? false,
+    });
     return { ...updated!, disbursementJournalId: primaryJournalId ?? updated!.disbursementJournalId ?? null };
   });
 }
@@ -2870,7 +2900,7 @@ export async function exportBeftn128(
   companyId: string,
   runId: string,
 ): Promise<{ filename: string; content: string }> {
-  const run = await getPayrollRun(database, companyId, runId);
+  const run = await getPayrollRun(database, companyId, runId, { includeSensitivePii: true });
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
   assertExportablePayrollRun(run);
 
@@ -2910,7 +2940,7 @@ export async function exportBeftnCsv(
   companyId: string,
   runId: string,
 ): Promise<{ filename: string; content: string }> {
-  const run = await getPayrollRun(database, companyId, runId);
+  const run = await getPayrollRun(database, companyId, runId, { includeSensitivePii: true });
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
   assertExportablePayrollRun(run);
 
@@ -2961,7 +2991,7 @@ export async function exportMfsCsv(
   runId: string,
   provider: 'BKASH' | 'NAGAD' = 'BKASH',
 ): Promise<{ filename: string; content: string }> {
-  const run = await getPayrollRun(database, companyId, runId);
+  const run = await getPayrollRun(database, companyId, runId, { includeSensitivePii: true });
   if (!run || !run.lines) throw new AppError(404, 'PAYROLL_RUN_NOT_FOUND', 'Payroll run was not found.');
   assertExportablePayrollRun(run);
 

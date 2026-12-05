@@ -374,6 +374,15 @@ export const masterDataRoutes: FastifyPluginAsync = async (app) => {
       requireVerifiedEmail(ctx.auth);
       const params = parseInput(itemParams, request.params);
       const body = parseInput(reasonSchema, request.body);
+      if (app.pilotScopeProfile === 'service_sme') {
+        const existing = await getItem(app.db, params.companyId, params.itemId);
+        if (existing.isStockItem) {
+          throw createPilotExclusionError(app.pilotScopeProfile, {
+            exclusionId: 'EXC-03',
+            moduleName: 'Inventory Stock Items',
+          });
+        }
+      }
       return {
         item: await reactivateItem(app.db, {
           ...ctx.audit,

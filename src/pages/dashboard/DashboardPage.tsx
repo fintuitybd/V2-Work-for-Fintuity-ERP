@@ -127,6 +127,17 @@ function greetingPrefixLabel(L: (en: string, bn: string) => string): string {
   return L('Good evening', 'শুভ সন্ধ্যা');
 }
 
+export function shouldRetryDashboardVatReturn(params: {
+  failedKeys: ReadonlySet<QueueSourceKey>;
+  vatSourceState: SourceStatusEntry['state'];
+  hasPeriod: boolean;
+  canViewReports: boolean;
+  isServiceSmePilot: boolean;
+}): boolean {
+  if (params.isServiceSmePilot || !params.hasPeriod || !params.canViewReports) return false;
+  return params.failedKeys.has('vat') || params.vatSourceState === 'not_applicable';
+}
+
 export default function DashboardPage() {
   const auth = useAuth();
   const { locale, money, numeralScript } = usePreferences();
@@ -475,7 +486,7 @@ export default function DashboardPage() {
           ),
         );
       }
-      if (failedSet.has('purchaseDrafts') && canReadDocs) {
+      if (failedSet.has('purchaseDrafts') && canReadDocs && !isServiceSmePilot) {
         tasks.push(
           retrySource('purchaseDrafts', () => purchaseApi.documents(targetCompanyId, { status: 'DRAFT', limit: 1 })).then(
             (res) => {
@@ -491,7 +502,7 @@ export default function DashboardPage() {
           }),
         );
       }
-      if (failedSet.has('purchaseRecent') && canReadDocs) {
+      if (failedSet.has('purchaseRecent') && canReadDocs && !isServiceSmePilot) {
         tasks.push(
           retrySource('purchaseRecent', () => purchaseApi.documents(targetCompanyId, { limit: 8 })).then((res) => {
             if (res) nextPurchaseRecent = res.entries;
@@ -508,7 +519,7 @@ export default function DashboardPage() {
           }),
         );
       }
-      if (failedSet.has('payables') && canViewReports) {
+      if (failedSet.has('payables') && canViewReports && !isServiceSmePilot) {
         tasks.push(
           retrySource('payables', () => purchaseApi.apAgeing(targetCompanyId, todayIso())).then((res) => {
             if (res) {
@@ -518,7 +529,15 @@ export default function DashboardPage() {
           }),
         );
       }
-      if ((failedSet.has('vat') || (nextPeriod && nextSources.vat.state === 'not_applicable')) && nextPeriod && canViewReports) {
+      if (
+        shouldRetryDashboardVatReturn({
+          failedKeys: failedSet,
+          vatSourceState: nextSources.vat.state,
+          hasPeriod: Boolean(nextPeriod),
+          canViewReports,
+          isServiceSmePilot,
+        })
+      ) {
         tasks.push(
           retrySource('vat', () =>
             reportsApi.run<VatReturnDraft>(targetCompanyId, 'VAT_RETURN_DRAFT', { periodId: nextPeriod!.id }),
@@ -559,7 +578,7 @@ export default function DashboardPage() {
           }),
         );
       }
-      if (failedSet.has('pendingTreasury') && canViewReports) {
+      if (failedSet.has('pendingTreasury') && canViewReports && !isServiceSmePilot) {
         tasks.push(
           retrySource('pendingTreasury', () => treasuryApi.liabilities(targetCompanyId, { status: 'PENDING', limit: 25 })).then(
             (res) => {
@@ -608,7 +627,7 @@ export default function DashboardPage() {
           }),
         );
       }
-      if (failedSet.has('paymentApprovals') && canApprove) {
+      if (failedSet.has('paymentApprovals') && canApprove && !isServiceSmePilot) {
         tasks.push(
           retrySource('paymentApprovals', () => purchaseApi.paymentApprovals(targetCompanyId, { status: 'PENDING', limit: 1 })).then(
             (res) => {
@@ -711,7 +730,7 @@ export default function DashboardPage() {
         setRetryingMissing(false);
       }
     }
-  }, [L, canApprove, canReadDocs, canViewReports, companyId, data, retryingMissing, sourceLabel]);
+  }, [L, canApprove, canReadDocs, canViewReports, companyId, data, isServiceSmePilot, retryingMissing, sourceLabel]);
 
   useEffect(() => {
     void load();

@@ -18,7 +18,13 @@ import {
   type AppInstance,
   type AuthCookies,
 } from '../helpers/identity.ts';
-import { calculateOvertimePoisha, calculatePfPoisha, formatBeftn128Record } from '../../src/payroll/payrollService.ts';
+import {
+  acknowledgeHistoricPayrollPayout,
+  calculateOvertimePoisha,
+  calculatePfPoisha,
+  formatBeftn128Record,
+  getPayrollRun,
+} from '../../src/payroll/payrollService.ts';
 import { comparePayrollShadow } from '../../src/auth/shadowComparison.ts';
 import { generateWithholdingReturn } from '../../src/reports/withholdingService.ts';
 
@@ -1937,6 +1943,301 @@ describe('Phase 19 Labour Act 2026 Payroll Engine & BEFTN Payouts', () => {
       expect(part2.json().run.disbursements).toHaveLength(2);
       const jIds = new Set(part2.json().run.disbursements.map((d: any) => d.journalId));
       expect(jIds.size).toBe(2);
+    });
+
+    it('fail-closed payroll PII: getPayrollRun defaults includeSensitivePii=false and ACCOUNTANT receives redacted PII on /post and /disburse', async () => {
+      const { coId, fyPeriods } = await setupIsolatedCompany('FailClosedPii');
+      const julPeriod = fyPeriods.find((p) => p.code.startsWith('2026-07'))!;
+      const augPeriod = fyPeriods.find((p) => p.code.startsWith('2026-08'))!;
+
+      const suffix = randomUUID().slice(0, 8);
+      const acctEmail = `fc-acct-${suffix}@example.test`;
+      const acctUserId = await seedUser(database.pool, { email: acctEmail, name: 'FailClosed Accountant' });
+      const acctMemId = await seedMembership(database.pool, organisationId, acctUserId, 'ACCOUNTANT');
+      await seedCompanyMembership(database.pool, organisationId, coId, acctMemId);
+      const acctCookies = (await login(app, acctEmail, undefined, '127.0.9.41')).cookies;
+
+      const glRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '1191',
+        nameEn: 'Payroll Bank GL',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'BANK_MFS',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(glRes.statusCode, glRes.body).toBe(201);
+      const bankRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/bank-accounts`, {
+        name: 'Payroll Settlement Bank',
+        kind: 'BANK',
+        provider: 'BRAC Bank',
+        maskedNumber: '****1191',
+        glAccountId: glRes.json().account.id,
+        openingBalance: '0.00',
+      });
+      expect(bankRes.statusCode, bankRes.body).toBe(201);
+      const bankAccountId = bankRes.json().bankAccount.id as string;
+
+      const secretBankAcc = '8899001122334455';
+      const secretRouting = '060269999';
+      const secretEtin = '556677889900';
+      const secretNid = '1991269259999999';
+      const empRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/employees`, {
+        employeeCode: 'FC-001',
+        nameEn: 'Confidential Earner',
+        workerClassification: 'PERMANENT',
+        nidNumber: secretNid,
+        etin: secretEtin,
+        joiningDate: '2026-01-01',
+        basicSalaryPoisha: '6000000',
+        hraPoisha: '1500000',
+        medicalPoisha: '500000',
+        conveyancePoisha: '200000',
+        pfEnrolled: true,
+        paymentChannel: 'BANK',
+        bankName: 'BRAC Bank',
+        bankAccountNumber: secretBankAcc,
+        bankRoutingNumber: secretRouting,
+      });
+      expect(empRes.statusCode, empRes.body).toBe(201);
+
+      const draftRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: julPeriod.id,
+        batchDate: julPeriod.endDate,
+      });
+      expect(draftRes.statusCode, draftRes.body).toBe(201);
+      const runId = draftRes.json().run.id as string;
+
+      // 1. Direct getPayrollRun without options MUST fail closed (includeSensitivePii defaults to false)
+      const defaultRun = await getPayrollRun(database.pool, coId, runId);
+      expect(defaultRun).not.toBeNull();
+      expect(defaultRun!.lines).toHaveLength(1);
+      expect(defaultRun!.lines![0]!.piiRedacted).toBe(true);
+      expect(defaultRun!.lines![0]).not.toHaveProperty('bankAccountNumber');
+      expect(defaultRun!.lines![0]).not.toHaveProperty('bankRoutingNumber');
+      expect(defaultRun!.lines![0]).not.toHaveProperty('etin');
+      expect(defaultRun!.lines![0]).not.toHaveProperty('basicPoisha');
+      expect(defaultRun!.lines![0]).not.toHaveProperty('netPayPoisha');
+
+      // 2. CONTROLLER (has APPROVE_HIGH_VALUE + VIEW_PAYROLL_PII) receives unredacted lines on /approve
+      const approveRes = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${runId}/approve`,
+      );
+      expect(approveRes.statusCode, approveRes.body).toBe(200);
+      expect(approveRes.json().run.lines[0].piiRedacted).toBe(false);
+      expect(approveRes.json().run.lines[0].bankAccountNumber).toBe(secretBankAcc);
+
+      // 3. ACCOUNTANT (has POST_TO_GL without VIEW_PAYROLL_PII) receives redacted lines on /post
+      const postRes = await authed(app, acctCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs/${runId}/post`);
+      expect(postRes.statusCode, postRes.body).toBe(200);
+      const postLine = postRes.json().run.lines[0];
+      expect(postLine.piiRedacted).toBe(true);
+      for (const omittedKey of [
+        'bankName',
+        'bankAccountNumber',
+        'bankRoutingNumber',
+        'mfsNumber',
+        'etin',
+        'basicPoisha',
+        'grossPayPoisha',
+        'tdsPoisha',
+        'netPayPoisha',
+      ]) {
+        expect(postLine, `/post leaked ${omittedKey} to ACCOUNTANT`).not.toHaveProperty(omittedKey);
+      }
+      const postSerialized = JSON.stringify(postRes.json());
+      for (const secret of [secretBankAcc, secretRouting, secretEtin, secretNid]) {
+        expect(postSerialized, `/post leaked ${secret} to ACCOUNTANT`).not.toContain(secret);
+      }
+
+      // 4. ACCOUNTANT (has POST_TO_GL without VIEW_PAYROLL_PII) receives redacted lines on /disburse
+      const disburseRes = await authed(
+        app,
+        acctCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${runId}/disburse`,
+        {
+          settlements: [
+            {
+              paymentChannel: 'BANK',
+              bankAccountId,
+              settlementDate: julPeriod.endDate,
+              evidenceReference: 'ACCT-DISB-01',
+            },
+          ],
+        },
+      );
+      expect(disburseRes.statusCode, disburseRes.body).toBe(200);
+      const disbLine = disburseRes.json().run.lines[0];
+      expect(disbLine.piiRedacted).toBe(true);
+      for (const omittedKey of [
+        'bankName',
+        'bankAccountNumber',
+        'bankRoutingNumber',
+        'mfsNumber',
+        'etin',
+        'basicPoisha',
+        'grossPayPoisha',
+        'tdsPoisha',
+        'netPayPoisha',
+      ]) {
+        expect(disbLine, `/disburse leaked ${omittedKey} to ACCOUNTANT`).not.toHaveProperty(omittedKey);
+      }
+      const disbSerialized = JSON.stringify(disburseRes.json());
+      for (const secret of [secretBankAcc, secretRouting, secretEtin, secretNid]) {
+        expect(disbSerialized, `/disburse leaked ${secret} to ACCOUNTANT`).not.toContain(secret);
+      }
+
+      // 5. Historic acknowledgement defaults to redacted at service layer, unredacted for CONTROLLER via route
+      const augDraftRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/payroll/runs`, {
+        periodId: augPeriod.id,
+        batchDate: augPeriod.endDate,
+      });
+      expect(augDraftRes.statusCode, augDraftRes.body).toBe(201);
+      const augRunId = augDraftRes.json().run.id as string;
+      await database.pool.query(
+        `UPDATE payroll_runs SET status = 'APPROVED', payout_snapshot_status = 'HISTORIC_UNKNOWN' WHERE company_id = $1 AND id = $2`,
+        [coId, augRunId],
+      );
+      const historicDefault = await acknowledgeHistoricPayrollPayout(database.pool, {
+        companyId: coId,
+        runId: augRunId,
+        userId: controllerId,
+        note: 'Verified historic payout records against bank ledger',
+      });
+      expect(historicDefault.lines![0]!.piiRedacted).toBe(true);
+      expect(historicDefault.lines![0]).not.toHaveProperty('bankAccountNumber');
+
+      const historicRouteReplay = await authed(
+        app,
+        controllerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/payroll/runs/${augRunId}/acknowledge-historic-payout`,
+        { note: 'Verified historic payout records against bank ledger' },
+      );
+      expect(historicRouteReplay.statusCode, historicRouteReplay.body).toBe(200);
+      expect(historicRouteReplay.json().run.lines[0].piiRedacted).toBe(false);
+      expect(historicRouteReplay.json().run.lines[0].bankAccountNumber).toBe(secretBankAcc);
+    });
+
+    it('service_sme pilot scope: rejects GET /sales/vat-register (EXC-05) and stock item reactivation (EXC-03) while allowing non-stock reactivation', async () => {
+      const { coId } = await setupIsolatedCompany('ServiceSmeScopeGuards');
+
+      // Create asset & expense accounts for stock item creation under full profile
+      const invAcctRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '1310',
+        nameEn: 'Inventory Stock Asset',
+        accountType: 'ASSET',
+        subCategory: 'CURRENT_ASSET',
+        ifrsCategory: 'NA_BALANCE_SHEET',
+        controlSubledger: 'INVENTORY',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(invAcctRes.statusCode, invAcctRes.body).toBe(201);
+      const invAcctId = invAcctRes.json().account.id as string;
+
+      const expAcctRes = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/accounts`, {
+        code: '5110',
+        nameEn: 'Cost of Goods Sold',
+        accountType: 'EXPENSE',
+        subCategory: 'COST_OF_SALES',
+        ifrsCategory: 'OPERATING',
+        controlSubledger: 'NONE',
+        taxMapping: {},
+        isActive: true,
+      });
+      expect(expAcctRes.statusCode, expAcctRes.body).toBe(201);
+      const expAcctId = expAcctRes.json().account.id as string;
+
+      // Seed both a stock item and a non-stock service item under full profile, then deactivate both
+      const stockCreate = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/items`, {
+        sku: 'SME-STK-01',
+        nameEn: 'Legacy Stock Widget',
+        unit: 'pcs',
+        isStockItem: true,
+        defaultTaxCategory: 'STANDARD_15',
+        inventoryAccountId: invAcctId,
+        expenseAccountId: expAcctId,
+      });
+      expect(stockCreate.statusCode, stockCreate.body).toBe(201);
+      const stockItemId = stockCreate.json().item.id as string;
+
+      const svcCreate = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${coId}/items`, {
+        sku: 'SME-SVC-01',
+        nameEn: 'Monthly Advisory Retainer',
+        unit: 'month',
+        isStockItem: false,
+        defaultTaxCategory: 'EXEMPT',
+      });
+      expect(svcCreate.statusCode, svcCreate.body).toBe(201);
+      const svcItemId = svcCreate.json().item.id as string;
+
+      const deactStock = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/items/${stockItemId}/deactivate`,
+        { reason: 'Deactivating legacy stock item before SME pilot' },
+      );
+      expect(deactStock.statusCode, deactStock.body).toBe(200);
+
+      const deactSvc = await authed(
+        app,
+        ownerCookies,
+        'POST',
+        `/api/v1/companies/${coId}/items/${svcItemId}/deactivate`,
+        { reason: 'Temporarily pausing service SKU' },
+      );
+      expect(deactSvc.statusCode, deactSvc.body).toBe(200);
+
+      // Boot a service_sme Fastify instance against the same DB
+      const smeConfig = testConfig(database.url, {
+        PILOT_SCOPE_PROFILE: 'service_sme',
+        AUTH_RATE_LIMIT_MAX_ATTEMPTS: '10000',
+      });
+      const smeApp = await buildApp({ config: smeConfig, pool: database.pool, logger: createLogger(smeConfig) });
+      try {
+        // 1. GET /sales/vat-register MUST reject fail-closed (403 EXC-05)
+        const vatRegRes = await authed(
+          smeApp,
+          ownerCookies,
+          'GET',
+          `/api/v1/companies/${coId}/sales/vat-register?from=2026-07-01&to=2026-07-31`,
+        );
+        expect(vatRegRes.statusCode, vatRegRes.body).toBe(403);
+        expect(vatRegRes.json().code).toBe('MODULE_EXCLUDED_IN_PILOT_SCOPE');
+        expect(vatRegRes.json().details.exclusionId).toBe('EXC-05');
+
+        // 2. Reactivating a deactivated stock item MUST reject fail-closed (403 EXC-03)
+        const reactStockRes = await authed(
+          smeApp,
+          ownerCookies,
+          'POST',
+          `/api/v1/companies/${coId}/items/${stockItemId}/reactivate`,
+          { reason: 'Attempt to reactivate stock item under service_sme' },
+        );
+        expect(reactStockRes.statusCode, reactStockRes.body).toBe(403);
+        expect(reactStockRes.json().code).toBe('MODULE_EXCLUDED_IN_PILOT_SCOPE');
+        expect(reactStockRes.json().details.exclusionId).toBe('EXC-03');
+
+        // 3. Reactivating a non-stock service item remains allowed (200)
+        const reactSvcRes = await authed(
+          smeApp,
+          ownerCookies,
+          'POST',
+          `/api/v1/companies/${coId}/items/${svcItemId}/reactivate`,
+          { reason: 'Resuming advisory retainer service' },
+        );
+        expect(reactSvcRes.statusCode, reactSvcRes.body).toBe(200);
+        expect(reactSvcRes.json().item.status).toBe('ACTIVE');
+      } finally {
+        await smeApp.close();
+      }
     });
   });
 });
