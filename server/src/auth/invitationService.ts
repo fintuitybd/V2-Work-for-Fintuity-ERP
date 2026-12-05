@@ -680,7 +680,7 @@ export async function acceptInvitation(
       );
     }
     await writeAuditEvent(client, {
-      organisationId: activeCompany?.organisationId ?? null,
+      organisationId: activeCompany?.organisationId ?? invitation.organisation_id,
       companyId: activeCompany?.id ?? null,
       actorUserId: userId,
       sessionId: issued.session.id,

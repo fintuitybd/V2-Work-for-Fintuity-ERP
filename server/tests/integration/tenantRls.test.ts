@@ -963,6 +963,70 @@ describe.skipIf(!databaseAvailable)('end-to-end execution under a real non-super
     expect(acceptRes.statusCode, acceptRes.body).toBe(200);
     expect(acceptRes.json().companies.map((c: { id: string }) => c.id)).toEqual([fixture.companies.alpha.id]);
   });
+
+  it('accepts an ADMIN invitation with no active companies under NOBYPASSRLS', async () => {
+    const emptyOrgId = await seedOrganisation(database.pool, `Empty NonSuper Org ${randomUUID().slice(0, 8)}`);
+    const emptyOwnerEmail = `empty-owner-${randomUUID().slice(0, 8)}@example.test`;
+    const emptyOwnerId = await seedUser(database.pool, {
+      email: emptyOwnerEmail,
+      name: 'Empty Org Owner',
+    });
+    await seedMembership(database.pool, emptyOrgId, emptyOwnerId, 'OWNER');
+
+    const emptyOwnerLogin = await login(nonSuperApp, emptyOwnerEmail);
+    const invitedAdminEmail = `empty-admin-${randomUUID().slice(0, 8)}@example.test`;
+    const inviteRes = await nonSuperApp.inject({
+      method: 'POST',
+      url: `/api/v1/organisations/${emptyOrgId}/invitations`,
+      headers: authHeaders(emptyOwnerLogin.cookies),
+      payload: {
+        email: invitedAdminEmail,
+        role: 'ADMIN',
+        companyIds: [],
+      },
+    });
+    expect(inviteRes.statusCode, inviteRes.body).toBe(201);
+    const sentMail = emailSender.messages.find((m) => m.to === invitedAdminEmail);
+    expect(sentMail).toBeTruthy();
+    const inviteToken = tokenFromEmail(sentMail!.text, 'accept-invitation');
+
+    const acceptRes = await nonSuperApp.inject({
+      method: 'POST',
+      url: '/api/v1/auth/invitations/accept',
+      payload: {
+        token: inviteToken,
+        name: 'Empty Org Admin',
+        password: 'Correct-Horse-Battery-99',
+      },
+    });
+    expect(acceptRes.statusCode, acceptRes.body).toBe(200);
+    expect(acceptRes.json().companies).toEqual([]);
+    expect(acceptRes.json().activeCompanyId).toBeNull();
+
+    const auditRows = await withOrganisationContext(nonSuperPool, { organisationId: emptyOrgId }, async (client) => {
+      const res = await client.query<{
+        organisation_id: string | null;
+        company_id: string | null;
+        action: string;
+      }>(
+        `SELECT organisation_id, company_id, action
+           FROM audit_events
+          WHERE organisation_id = $1
+            AND action = 'auth.login.succeeded'
+            AND after_json->>'viaInvitation' = 'true'
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        [emptyOrgId],
+      );
+      return res.rows;
+    });
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]).toEqual({
+      organisation_id: emptyOrgId,
+      company_id: null,
+      action: 'auth.login.succeeded',
+    });
+  });
 });
 
 describe('applyRlsRoleIfBypass per-pool caching and non-bypass behavior', () => {
