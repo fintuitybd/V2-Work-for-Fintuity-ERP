@@ -1,6 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { ConfigurationError, type AppConfig, type S3SseMode } from '../config.ts';
 import { AppError } from '../errors.ts';
 
@@ -69,8 +72,10 @@ export interface PresignedUploadResult {
 
 export interface ObjectStore {
   readonly backend: 'local' | 's3';
+  readonly encryptionAlgorithm?: string;
   putObject(input: PutObjectInput): Promise<PutObjectResult>;
   getObject(input: GetObjectInput): Promise<Buffer>;
+  getObjectStream(input: GetObjectInput): Promise<Readable>;
   deleteObject(key: string): Promise<void>;
   createPresignedUploadUrl?(input: PresignedUploadInput): PresignedUploadResult;
 }
@@ -209,7 +214,28 @@ function decodeEncryptionKey(rawKey: Buffer | string): Buffer {
   throw new ConfigurationError(['LocalEncryptedObjectStore encryptionKey must be 32 bytes (64-hex or base64).']);
 }
 
-function assertValidStorageKey(key: string): string[] {
+function* chunkBuffer(buffer: Buffer, chunkSize = 64 * 1024): Generator<Buffer> {
+  for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+    yield buffer.subarray(offset, Math.min(offset + chunkSize, buffer.length));
+  }
+}
+
+function bufferToReadable(buffer: Buffer): Readable {
+  return Readable.from(chunkBuffer(buffer, 64 * 1024), {
+    objectMode: false,
+    highWaterMark: 64 * 1024,
+  });
+}
+
+async function readStreamToBuffer(stream: Readable): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+  }
+  return Buffer.concat(chunks);
+}
+
+export function assertValidStorageKey(key: string): string[] {
   if (
     typeof key !== 'string' ||
     key.length === 0 ||
@@ -235,6 +261,7 @@ export interface LocalEncryptedObjectStoreOptions {
 
 export class LocalEncryptedObjectStore implements ObjectStore {
   readonly backend = 'local' as const;
+  readonly encryptionAlgorithm = 'AES-256-GCM';
   private readonly rootDir: string;
   private readonly encryptionKey: Buffer;
 
@@ -277,7 +304,7 @@ export class LocalEncryptedObjectStore implements ObjectStore {
     };
   }
 
-  async getObject(input: GetObjectInput): Promise<Buffer> {
+  async getObjectStream(input: GetObjectInput): Promise<Readable> {
     const targetPath = this.resolveSafePath(input.key);
     if (
       input.encryptionAlgorithm !== 'AES-256-GCM' ||
@@ -289,30 +316,48 @@ export class LocalEncryptedObjectStore implements ObjectStore {
       throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment encryption metadata is invalid.');
     }
 
-    let encrypted: Buffer;
-    try {
-      encrypted = await readFile(targetPath);
-    } catch {
-      throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment blob is missing or unreadable.');
-    }
+    const iv = Buffer.from(input.encryptionIv, 'hex');
+    const authTag = Buffer.from(input.encryptionAuthTag, 'hex');
+    const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey, iv);
+    decipher.setAuthTag(authTag);
 
-    let plaintext: Buffer;
+    const fileStream = createReadStream(targetPath, { highWaterMark: 64 * 1024 });
+    const hash = createHash('sha256');
+    const chunks: Buffer[] = [];
+
     try {
-      const iv = Buffer.from(input.encryptionIv, 'hex');
-      const authTag = Buffer.from(input.encryptionAuthTag, 'hex');
-      const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey, iv);
-      decipher.setAuthTag(authTag);
-      plaintext = Buffer.concat([decipher.update(encrypted), decipher.final()]);
-    } catch {
+      for await (const chunk of fileStream) {
+        const decrypted = decipher.update(chunk as Buffer);
+        if (decrypted.length > 0) {
+          hash.update(decrypted);
+          chunks.push(decrypted);
+        }
+      }
+      const finalChunk = decipher.final();
+      if (finalChunk.length > 0) {
+        hash.update(finalChunk);
+        chunks.push(finalChunk);
+      }
+    } catch (error) {
+      fileStream.destroy();
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT' || code === 'EACCES' || code === 'EISDIR' || code === 'ENOTDIR') {
+        throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment blob is missing or unreadable.');
+      }
       throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment decryption failed integrity verification.');
     }
 
-    const actualSha256 = createHash('sha256').update(plaintext).digest('hex');
+    const actualSha256 = hash.digest('hex');
     if (actualSha256 !== input.expectedSha256Hex.toLowerCase()) {
       throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment SHA-256 checksum verification failed.');
     }
 
-    return plaintext;
+    return bufferToReadable(Buffer.concat(chunks));
+  }
+
+  async getObject(input: GetObjectInput): Promise<Buffer> {
+    const stream = await this.getObjectStream(input);
+    return readStreamToBuffer(stream);
   }
 
   async deleteObject(key: string): Promise<void> {
@@ -455,7 +500,11 @@ export class S3ObjectStore implements ObjectStore {
     };
   }
 
-  async getObject(input: GetObjectInput): Promise<Buffer> {
+  get encryptionAlgorithm(): string {
+    return this.sseMode === 'AES256' ? 'S3_AES256' : 'NONE';
+  }
+
+  async getObjectStream(input: GetObjectInput): Promise<Readable> {
     const { url, headers } = this.signHeadersRequest('GET', input.key, EMPTY_PAYLOAD_SHA256);
     const response = await this.fetchImpl(url, {
       method: 'GET',
@@ -469,12 +518,32 @@ export class S3ObjectStore implements ObjectStore {
       throw new AppError(502, 'STORAGE_BACKEND_ERROR', `Object storage GET failed with status ${response.status}.`);
     }
 
-    const body = Buffer.from(await response.arrayBuffer());
-    const actualSha256 = createHash('sha256').update(body).digest('hex');
+    const hash = createHash('sha256');
+    const chunks: Buffer[] = [];
+    if (response.body) {
+      const nodeStream = Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>);
+      for await (const chunk of nodeStream) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+        hash.update(buf);
+        chunks.push(buf);
+      }
+    } else {
+      const body = Buffer.from(await response.arrayBuffer());
+      hash.update(body);
+      chunks.push(body);
+    }
+
+    const actualSha256 = hash.digest('hex');
     if (actualSha256 !== input.expectedSha256Hex.toLowerCase()) {
       throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment SHA-256 checksum verification failed.');
     }
-    return body;
+
+    return bufferToReadable(Buffer.concat(chunks));
+  }
+
+  async getObject(input: GetObjectInput): Promise<Buffer> {
+    const stream = await this.getObjectStream(input);
+    return readStreamToBuffer(stream);
   }
 
   async deleteObject(key: string): Promise<void> {

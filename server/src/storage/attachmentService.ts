@@ -1,12 +1,16 @@
+import { randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
 import type { Pool, PoolClient } from 'pg';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { getActiveTenantContext, withReadOnlySnapshot, withTenantContext, withTransaction } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import {
+  assertValidStorageKey,
   MAX_ATTACHMENT_BYTES,
   normalizeAttachmentMimeType,
   sanitizeAttachmentFileName,
   validateAttachmentPayload,
+  type AllowedAttachmentMimeType,
   type ObjectStore,
   type PresignedUploadResult,
 } from './objectStore.ts';
@@ -137,8 +141,125 @@ async function runInTenantTx<T>(
   return withTransaction(pool, fn);
 }
 
-export function buildAttachmentStorageKey(companyId: string, sha256Hex: string): string {
-  return `${companyId}/${sha256Hex.slice(0, 2)}/${sha256Hex}.bin`;
+export function buildAttachmentStorageKey(
+  companyId: string,
+  sha256Hex: string,
+  uploadId: string = randomUUID(),
+): string {
+  return `${companyId}/${sha256Hex.slice(0, 2)}/${sha256Hex}-${uploadId}.bin`;
+}
+
+interface PersistAttachmentParams {
+  client: PoolClient;
+  objectStore: ObjectStore;
+  companyId: string;
+  organisationId: string;
+  actorUserId: string;
+  fileName: string;
+  mimeType: AllowedAttachmentMimeType;
+  sizeBytes: number;
+  sha256Hex: string;
+  storageKey: string;
+  encryptionAlgorithm: string;
+  encryptionIv: string | null;
+  encryptionAuthTag: string | null;
+  audit?: AttachmentAuditContext;
+}
+
+async function persistAttachmentWithDedupe(params: PersistAttachmentParams): Promise<UploadAttachmentResult> {
+  const { client, objectStore } = params;
+  let cleanupBlobOnError = true;
+
+  try {
+    const inserted = await client.query<AttachmentRow>(
+      `INSERT INTO attachments (
+         company_id,
+         organisation_id,
+         file_name,
+         mime_type,
+         size_bytes,
+         sha256_hex,
+         storage_backend,
+         storage_key,
+         encryption_algorithm,
+         encryption_iv,
+         encryption_auth_tag,
+         uploaded_by
+       ) VALUES (
+         $1::uuid, $2::uuid, $3, $4, $5::bigint, $6,
+         $7, $8, $9, $10, $11, $12::uuid
+       )
+       ON CONFLICT (company_id, sha256_hex) DO NOTHING
+       RETURNING *`,
+      [
+        params.companyId,
+        params.organisationId,
+        params.fileName,
+        params.mimeType,
+        String(params.sizeBytes),
+        params.sha256Hex,
+        objectStore.backend,
+        params.storageKey,
+        params.encryptionAlgorithm,
+        params.encryptionIv,
+        params.encryptionAuthTag,
+        params.actorUserId,
+      ],
+    );
+
+    if (inserted.rows.length === 0) {
+      const winner = await client.query<AttachmentRow>(
+        `SELECT * FROM attachments
+          WHERE company_id = $1::uuid AND sha256_hex = $2
+          LIMIT 1`,
+        [params.companyId, params.sha256Hex],
+      );
+      if (winner.rows.length === 0) {
+        throw new AppError(500, 'ATTACHMENT_PERSIST_FAILED', 'Failed to persist attachment metadata.');
+      }
+      const winningRow = winner.rows[0]!;
+      if (winningRow.storage_key !== params.storageKey) {
+        await objectStore.deleteObject(params.storageKey).catch(() => undefined);
+      } else {
+        cleanupBlobOnError = false;
+      }
+      return {
+        attachment: mapAttachmentRow(winningRow),
+        deduplicated: true,
+      };
+    }
+
+    const row = inserted.rows[0]!;
+    await writeAuditEvent(client, {
+      organisationId: params.audit?.organisationId ?? params.organisationId,
+      companyId: params.companyId,
+      actorUserId: params.audit?.actorUserId ?? params.actorUserId,
+      sessionId: params.audit?.sessionId ?? null,
+      action: 'attachment.uploaded',
+      entityType: 'attachment',
+      entityId: row.id,
+      after: {
+        fileName: row.file_name,
+        mimeType: row.mime_type,
+        sizeBytes: Number(row.size_bytes),
+        sha256Hex: row.sha256_hex,
+        storageBackend: row.storage_backend,
+      },
+      ip: params.audit?.ip ?? null,
+      userAgent: params.audit?.userAgent ?? null,
+      requestId: params.audit?.requestId ?? null,
+    });
+
+    return {
+      attachment: mapAttachmentRow(row),
+      deduplicated: false,
+    };
+  } catch (error) {
+    if (cleanupBlobOnError) {
+      await objectStore.deleteObject(params.storageKey).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 export interface UploadAttachmentInput {
@@ -192,109 +313,60 @@ export async function uploadAttachment(
       sha256Hex: validated.sha256Hex,
     });
 
-    try {
-      const inserted = await client.query<AttachmentRow>(
-        `INSERT INTO attachments (
-           company_id,
-           organisation_id,
-           file_name,
-           mime_type,
-           size_bytes,
-           sha256_hex,
-           storage_backend,
-           storage_key,
-           encryption_algorithm,
-           encryption_iv,
-           encryption_auth_tag,
-           uploaded_by
-         ) VALUES (
-           $1::uuid, $2::uuid, $3, $4, $5::bigint, $6,
-           $7, $8, $9, $10, $11, $12::uuid
-         )
-         ON CONFLICT (company_id, sha256_hex) DO NOTHING
-         RETURNING *`,
-        [
-          input.companyId,
-          input.organisationId,
-          validated.fileName,
-          validated.mimeType,
-          String(validated.sizeBytes),
-          validated.sha256Hex,
-          objectStore.backend,
-          storageKey,
-          putMeta.encryptionAlgorithm,
-          putMeta.encryptionIv,
-          putMeta.encryptionAuthTag,
-          input.actorUserId,
-        ],
-      );
-
-      if (inserted.rows.length === 0) {
-        const winner = await client.query<AttachmentRow>(
-          `SELECT * FROM attachments
-            WHERE company_id = $1::uuid AND sha256_hex = $2
-            LIMIT 1`,
-          [input.companyId, validated.sha256Hex],
-        );
-        if (winner.rows.length === 0) {
-          throw new AppError(500, 'ATTACHMENT_PERSIST_FAILED', 'Failed to persist attachment metadata.');
-        }
-        return {
-          attachment: mapAttachmentRow(winner.rows[0]!),
-          deduplicated: true,
-        };
-      }
-
-      const row = inserted.rows[0]!;
-      await writeAuditEvent(client, {
-        organisationId: input.audit?.organisationId ?? input.organisationId,
-        companyId: input.companyId,
-        actorUserId: input.audit?.actorUserId ?? input.actorUserId,
-        sessionId: input.audit?.sessionId ?? null,
-        action: 'attachment.uploaded',
-        entityType: 'attachment',
-        entityId: row.id,
-        after: {
-          fileName: row.file_name,
-          mimeType: row.mime_type,
-          sizeBytes: Number(row.size_bytes),
-          sha256Hex: row.sha256_hex,
-          storageBackend: row.storage_backend,
-        },
-        ip: input.audit?.ip ?? null,
-        userAgent: input.audit?.userAgent ?? null,
-        requestId: input.audit?.requestId ?? null,
-      });
-
-      return {
-        attachment: mapAttachmentRow(row),
-        deduplicated: false,
-      };
-    } catch (error) {
-      await objectStore.deleteObject(storageKey).catch(() => undefined);
-      throw error;
-    }
+    return persistAttachmentWithDedupe({
+      client,
+      objectStore,
+      companyId: input.companyId,
+      organisationId: input.organisationId,
+      actorUserId: input.actorUserId,
+      fileName: validated.fileName,
+      mimeType: validated.mimeType,
+      sizeBytes: validated.sizeBytes,
+      sha256Hex: validated.sha256Hex,
+      storageKey,
+      encryptionAlgorithm: putMeta.encryptionAlgorithm,
+      encryptionIv: putMeta.encryptionIv,
+      encryptionAuthTag: putMeta.encryptionAuthTag,
+      ...(input.audit ? { audit: input.audit } : {}),
+    });
   });
 }
 
 export interface CreatePresignedUploadInput {
   companyId: string;
+  organisationId?: string;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
   sha256Hex: string;
 }
 
-export interface CreatePresignedUploadResult {
-  storageKey: string;
-  upload: PresignedUploadResult;
+export type CreatePresignedUploadResult =
+  | {
+      deduplicated: true;
+      attachment: AttachmentRecord;
+      upload: null;
+    }
+  | {
+      deduplicated: false;
+      storageKey: string;
+      upload: PresignedUploadResult;
+    };
+
+interface PresignedMetadataInput {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hex: string;
 }
 
-export function createPresignedAttachmentUpload(
-  objectStore: ObjectStore,
-  input: CreatePresignedUploadInput,
-): CreatePresignedUploadResult {
-  sanitizeAttachmentFileName(input.fileName);
+function validatePresignedMetadata(input: PresignedMetadataInput): {
+  fileName: string;
+  mimeType: AllowedAttachmentMimeType;
+  sizeBytes: number;
+  sha256Hex: string;
+} {
+  const fileName = sanitizeAttachmentFileName(input.fileName);
   const mimeType = normalizeAttachmentMimeType(input.mimeType);
 
   if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0) {
@@ -304,9 +376,37 @@ export function createPresignedAttachmentUpload(
     throw new AppError(413, 'ATTACHMENT_TOO_LARGE', 'Attachment exceeds maximum allowed size of 15 MiB.');
   }
 
-  const normalizedSha256 = input.sha256Hex.trim().toLowerCase();
-  if (!SHA256_HEX_PATTERN.test(normalizedSha256)) {
+  const sha256Hex = input.sha256Hex.trim().toLowerCase();
+  if (!SHA256_HEX_PATTERN.test(sha256Hex)) {
     throw new AppError(400, 'INVALID_CHECKSUM', 'sha256 must be a 64-character hexadecimal SHA-256 digest.');
+  }
+
+  return { fileName, mimeType, sizeBytes: input.sizeBytes, sha256Hex };
+}
+
+export async function createPresignedAttachmentUpload(
+  pool: Pool,
+  objectStore: ObjectStore,
+  input: CreatePresignedUploadInput,
+): Promise<CreatePresignedUploadResult> {
+  const { mimeType, sizeBytes, sha256Hex: normalizedSha256 } = validatePresignedMetadata(input);
+
+  const existing = await runInTenantTx(pool, input.companyId, input.organisationId, async (client) => {
+    const res = await client.query<AttachmentRow>(
+      `SELECT * FROM attachments
+        WHERE company_id = $1::uuid AND sha256_hex = $2
+        LIMIT 1`,
+      [input.companyId, normalizedSha256],
+    );
+    return res.rows[0] ?? null;
+  });
+
+  if (existing) {
+    return {
+      deduplicated: true,
+      attachment: mapAttachmentRow(existing),
+      upload: null,
+    };
   }
 
   if (!objectStore.createPresignedUploadUrl) {
@@ -321,11 +421,99 @@ export function createPresignedAttachmentUpload(
   const upload = objectStore.createPresignedUploadUrl({
     key: storageKey,
     mimeType,
-    sizeBytes: input.sizeBytes,
+    sizeBytes,
     sha256Hex: normalizedSha256,
   });
 
-  return { storageKey, upload };
+  return { deduplicated: false, storageKey, upload };
+}
+
+export interface ConfirmPresignedUploadInput {
+  companyId: string;
+  organisationId: string;
+  actorUserId: string;
+  storageKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Hex: string;
+  audit?: AttachmentAuditContext;
+}
+
+export async function confirmPresignedAttachmentUpload(
+  pool: Pool,
+  objectStore: ObjectStore,
+  input: ConfirmPresignedUploadInput,
+): Promise<UploadAttachmentResult> {
+  if (
+    typeof input.storageKey !== 'string' ||
+    input.storageKey.includes('..') ||
+    !input.storageKey.startsWith(`${input.companyId}/`)
+  ) {
+    throw new AppError(400, 'INVALID_STORAGE_KEY', 'Storage key must belong to the target company.');
+  }
+  assertValidStorageKey(input.storageKey);
+
+  const { sizeBytes, sha256Hex: normalizedSha256 } = validatePresignedMetadata(input);
+
+  if (!objectStore.createPresignedUploadUrl) {
+    throw new AppError(
+      501,
+      'PRESIGN_NOT_SUPPORTED',
+      'Presigned uploads are only supported on the S3/R2 storage backend.',
+    );
+  }
+
+  const encryptionAlgorithm = objectStore.encryptionAlgorithm ?? (objectStore.backend === 's3' ? 'S3_AES256' : 'NONE');
+
+  let uploadedBuffer: Buffer;
+  try {
+    uploadedBuffer = await objectStore.getObject({
+      key: input.storageKey,
+      expectedSha256Hex: normalizedSha256,
+      encryptionAlgorithm,
+      encryptionIv: null,
+      encryptionAuthTag: null,
+    });
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'ATTACHMENT_INTEGRITY_ERROR') {
+      if (error.message.toLowerCase().includes('not found')) {
+        throw new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Uploaded attachment object was not found in storage.');
+      }
+      throw new AppError(400, 'CHECKSUM_MISMATCH', 'Uploaded attachment SHA-256 checksum does not match payload.');
+    }
+    throw error;
+  }
+
+  const validated = validateAttachmentPayload({
+    fileName: input.fileName,
+    mimeType: input.mimeType,
+    buffer: uploadedBuffer,
+    expectedSha256: normalizedSha256,
+  });
+
+  if (validated.sizeBytes !== sizeBytes) {
+    throw new AppError(400, 'SIZE_MISMATCH', 'Uploaded attachment size does not match declared sizeBytes.');
+  }
+
+  return runInTenantTx(pool, input.companyId, input.organisationId, async (client) =>
+    persistAttachmentWithDedupe({
+      client,
+      objectStore,
+      companyId: input.companyId,
+      organisationId: input.organisationId,
+      actorUserId: input.actorUserId,
+      fileName: validated.fileName,
+      mimeType: validated.mimeType,
+      sizeBytes: validated.sizeBytes,
+      sha256Hex: validated.sha256Hex,
+      storageKey: input.storageKey,
+      encryptionAlgorithm,
+      encryptionIv: null,
+      encryptionAuthTag: null,
+      ...(input.audit ? { audit: input.audit } : {}),
+    }),
+  );
 }
 
 export interface DownloadAttachmentInput {
@@ -335,7 +523,7 @@ export interface DownloadAttachmentInput {
 
 export interface DownloadAttachmentResult {
   attachment: AttachmentRecord;
-  buffer: Buffer;
+  stream: Readable;
 }
 
 export async function downloadAttachment(
@@ -357,7 +545,7 @@ export async function downloadAttachment(
     throw new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Attachment not found.');
   }
 
-  const buffer = await objectStore.getObject({
+  const stream = await objectStore.getObjectStream({
     key: row.storage_key,
     expectedSha256Hex: row.sha256_hex,
     encryptionAlgorithm: row.encryption_algorithm,
@@ -367,7 +555,7 @@ export async function downloadAttachment(
 
   return {
     attachment: mapAttachmentRow(row),
-    buffer,
+    stream,
   };
 }
 

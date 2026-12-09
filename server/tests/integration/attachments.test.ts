@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { MemoryEmailSender } from '../../src/auth/email.ts';
 import { withEnforcedRls, withTenantContext } from '../../src/db/transaction.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
-import { MAX_ATTACHMENT_BYTES } from '../../src/storage/objectStore.ts';
+import { MAX_ATTACHMENT_BYTES, S3ObjectStore } from '../../src/storage/objectStore.ts';
 import { seedBaselineFixture, type BaselineFixture } from '../helpers/baselineFixture.ts';
 import { authHeaders, testConfig, type AppInstance } from '../helpers/identity.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
@@ -148,6 +148,7 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
     });
     expect(downloadRes.statusCode).toBe(200);
     expect(downloadRes.headers['content-type']).toBe('application/pdf');
+    expect(downloadRes.headers['content-length']).toBe(String(pdfPayload.length));
     expect(downloadRes.headers['x-content-sha256']).toBe(pdfHash);
     expect(downloadRes.rawPayload.equals(pdfPayload)).toBe(true);
 
@@ -475,5 +476,308 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
     });
     expect(dl.statusCode).toBe(500);
     expect(dl.json<{ code: string }>().code).toBe('ATTACHMENT_INTEGRITY_ERROR');
+  });
+
+  it('handles concurrent identical uploads without ciphertext/IV overwrite and cleans up losing blob', async () => {
+    const concurrentPayload = Buffer.from(`%PDF-1.7\nConcurrent Dedupe Test ${randomUUID()}\n%%EOF\n`, 'utf8');
+    const concurrentHash = sha256Hex(concurrentPayload);
+
+    const [resA, resB] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/pdf',
+          'x-file-name': 'concurrent-a.pdf',
+          'x-content-sha256': concurrentHash,
+        },
+        payload: concurrentPayload,
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/pdf',
+          'x-file-name': 'concurrent-b.pdf',
+          'x-content-sha256': concurrentHash,
+        },
+        payload: concurrentPayload,
+      }),
+    ]);
+
+    const statuses = [resA.statusCode, resB.statusCode].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 201]);
+
+    const bodyA = resA.json<{ attachment: { id: string; storageKey: string }; deduplicated: boolean }>();
+    const bodyB = resB.json<{ attachment: { id: string; storageKey: string }; deduplicated: boolean }>();
+    expect(bodyA.attachment.id).toBe(bodyB.attachment.id);
+    expect(bodyA.attachment.storageKey).toBe(bodyB.attachment.storageKey);
+    expect([bodyA.deduplicated, bodyB.deduplicated].sort()).toEqual([false, true]);
+    expect(bodyA.attachment.storageKey).toMatch(
+      new RegExp(`^${fixture.companies.alpha.id}/${concurrentHash.slice(0, 2)}/${concurrentHash}-[0-9a-f-]{36}\\.bin$`),
+    );
+
+    const shardDir = path.join(vaultDir, fixture.companies.alpha.id, concurrentHash.slice(0, 2));
+    const filesForHash = readdirSync(shardDir).filter((name) => name.startsWith(`${concurrentHash}-`));
+    expect(filesForHash).toHaveLength(1);
+
+    const dl = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments/${bodyA.attachment.id}/download`,
+      headers: authHeaders(fixture.users.alphaAccountant.cookies),
+    });
+    expect(dl.statusCode).toBe(200);
+    expect(dl.headers['content-length']).toBe(String(concurrentPayload.length));
+    expect(dl.rawPayload.equals(concurrentPayload)).toBe(true);
+  });
+
+  it('supports S3 presign -> PUT -> confirm -> download -> link, dedupe presign, and fail-closed confirm guards', async () => {
+    const storedObjects = new Map<string, Buffer>();
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const baseUrl = rawUrl.split('?')[0]!;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'PUT') {
+        const body = init?.body ? Buffer.from(init.body as Uint8Array) : Buffer.alloc(0);
+        storedObjects.set(baseUrl, body);
+        return new Response(null, { status: 200 });
+      }
+      if (method === 'GET') {
+        const data = storedObjects.get(baseUrl);
+        if (!data) return new Response(null, { status: 404 });
+        return new Response(new Uint8Array(data), { status: 200 });
+      }
+      if (method === 'DELETE') {
+        storedObjects.delete(baseUrl);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 405 });
+    };
+
+    const s3Store = new S3ObjectStore({
+      endpoint: 'https://r2.example.test',
+      region: 'auto',
+      bucket: 'fintuity-vault',
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+      secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      sseMode: 'AES256',
+      fetchImpl: fakeFetch,
+    });
+
+    const s3Config = testConfig(database.url, {
+      STORAGE_BACKEND: 's3',
+      S3_ENDPOINT: 'https://r2.example.test',
+      S3_REGION: 'auto',
+      S3_BUCKET: 'fintuity-vault',
+      S3_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+      S3_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    });
+
+    const s3App = await buildApp({
+      config: s3Config,
+      pool: database.pool,
+      logger: createLogger(s3Config),
+      emailSender: new MemoryEmailSender(),
+      objectStore: s3Store,
+    });
+
+    try {
+      const pdfBytes = Buffer.from(`%PDF-1.7\nPresign End-To-End ${randomUUID()}\n%%EOF\n`, 'utf8');
+      const pdfHash = sha256Hex(pdfBytes);
+
+      // 1. Presign returns storageKey + upload URL
+      const presignRes = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'presign',
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(presignRes.statusCode).toBe(200);
+      const presignBody = presignRes.json<{
+        deduplicated: boolean;
+        storageKey: string;
+        upload: { url: string; method: 'PUT'; headers: Record<string, string>; expiresAt: string };
+      }>();
+      expect(presignBody.deduplicated).toBe(false);
+      expect(presignBody.storageKey).toMatch(
+        new RegExp(`^${fixture.companies.alpha.id}/${pdfHash.slice(0, 2)}/${pdfHash}-[0-9a-f-]{36}\\.bin$`),
+      );
+      expect(presignBody.upload.method).toBe('PUT');
+
+      // 2. Confirm before object PUT fails closed (404)
+      const missingConfirm = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'confirm',
+          storageKey: presignBody.storageKey,
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(missingConfirm.statusCode).toBe(404);
+      expect(missingConfirm.json<{ code: string }>().code).toBe('ATTACHMENT_NOT_FOUND');
+
+      // 3. Confirm with wrong tenant prefix or '..' fails closed (400 INVALID_STORAGE_KEY)
+      const wrongTenantConfirm = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'confirm',
+          storageKey: `${fixture.companies.beta.id}/${pdfHash.slice(0, 2)}/${pdfHash}.bin`,
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(wrongTenantConfirm.statusCode).toBe(400);
+      expect(wrongTenantConfirm.json<{ code: string }>().code).toBe('INVALID_STORAGE_KEY');
+
+      const traversalConfirm = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'confirm',
+          storageKey: `${fixture.companies.alpha.id}/../escape.bin`,
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(traversalConfirm.statusCode).toBe(400);
+      expect(traversalConfirm.json<{ code: string }>().code).toBe('INVALID_STORAGE_KEY');
+
+      // 4. Client PUTs object to presigned URL
+      const putRes = await fakeFetch(presignBody.upload.url, {
+        method: presignBody.upload.method,
+        headers: presignBody.upload.headers,
+        body: new Uint8Array(pdfBytes),
+      });
+      expect(putRes.ok).toBe(true);
+
+      // 5. Confirm with mismatched sizeBytes fails closed (400)
+      const badSizeConfirm = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'confirm',
+          storageKey: presignBody.storageKey,
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length + 10,
+          sha256: pdfHash,
+        },
+      });
+      expect(badSizeConfirm.statusCode).toBe(400);
+      expect(badSizeConfirm.json<{ code: string }>().code).toBe('SIZE_MISMATCH');
+
+      // 6. Valid confirm persists metadata + audit and returns 201
+      const confirmRes = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'confirm',
+          storageKey: presignBody.storageKey,
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(confirmRes.statusCode).toBe(201);
+      const confirmBody = confirmRes.json<{
+        attachment: { id: string; storageBackend: string; storageKey: string; sha256Hex: string };
+        deduplicated: boolean;
+      }>();
+      expect(confirmBody.deduplicated).toBe(false);
+      expect(confirmBody.attachment.storageBackend).toBe('s3');
+      expect(confirmBody.attachment.storageKey).toBe(presignBody.storageKey);
+
+      // 7. Subsequent presign for same tenant & SHA-256 short-circuits with deduplicated: true, upload: null
+      const dedupePresignRes = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'presign',
+          fileName: 'presigned-invoice-copy.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: pdfBytes.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(dedupePresignRes.statusCode).toBe(200);
+      const dedupePresignBody = dedupePresignRes.json<{
+        deduplicated: boolean;
+        attachment: { id: string };
+        upload: null;
+      }>();
+      expect(dedupePresignBody.deduplicated).toBe(true);
+      expect(dedupePresignBody.attachment.id).toBe(confirmBody.attachment.id);
+      expect(dedupePresignBody.upload).toBeNull();
+
+      // 8. GET /download streams exact bytes with content-length
+      const dlRes = await s3App.inject({
+        method: 'GET',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments/${confirmBody.attachment.id}/download`,
+        headers: authHeaders(fixture.users.alphaAccountant.cookies),
+      });
+      expect(dlRes.statusCode).toBe(200);
+      expect(dlRes.headers['content-length']).toBe(String(pdfBytes.length));
+      expect(dlRes.headers['x-content-sha256']).toBe(pdfHash);
+      expect(dlRes.rawPayload.equals(pdfBytes)).toBe(true);
+
+      // 9. POST /link links confirmed S3 attachment to purchase_document
+      const linkRes = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments/${confirmBody.attachment.id}/link`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: { entityType: 'purchase_document', entityId: alphaBillId },
+      });
+      expect(linkRes.statusCode).toBe(201);
+    } finally {
+      await s3App.close();
+    }
   });
 });

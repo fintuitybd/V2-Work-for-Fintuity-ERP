@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ConfigurationError, loadConfig } from '../../src/config.ts';
 import { AppError } from '../../src/errors.ts';
@@ -142,6 +143,18 @@ describe('objectStore & storage configuration', () => {
     });
     expect(restored.equals(plaintext)).toBe(true);
 
+    const stream = await store.getObjectStream({
+      key: keyPath,
+      expectedSha256Hex: digest,
+      ...meta,
+    });
+    expect(stream).toBeInstanceOf(Readable);
+    const streamedChunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      streamedChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    }
+    expect(Buffer.concat(streamedChunks).equals(plaintext)).toBe(true);
+
     // Path traversal blocked
     await expect(
       store.putObject({ key: '../escape.bin', body: plaintext, mimeType: 'application/pdf', sha256Hex: digest }),
@@ -215,6 +228,18 @@ describe('objectStore & storage configuration', () => {
       ...putResult,
     });
     expect(downloaded.equals(body)).toBe(true);
+
+    const s3Stream = await s3.getObjectStream({
+      key,
+      expectedSha256Hex: digest,
+      ...putResult,
+    });
+    expect(s3Stream).toBeInstanceOf(Readable);
+    const s3Chunks: Buffer[] = [];
+    for await (const chunk of s3Stream) {
+      s3Chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    }
+    expect(Buffer.concat(s3Chunks).equals(body)).toBe(true);
 
     // Tampered response from S3 triggers ATTACHMENT_INTEGRITY_ERROR
     storedBodies.set(`https://r2.example.test/fintuity-vault/${key}`, Buffer.from('%PDF-1.5\nTAMPERED\n', 'utf8'));

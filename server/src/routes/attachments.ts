@@ -5,6 +5,7 @@ import { truncateUserAgent } from '../auth/tokens.ts';
 import { AppError } from '../errors.ts';
 import {
   ATTACHMENT_ENTITY_TYPES,
+  confirmPresignedAttachmentUpload,
   createPresignedAttachmentUpload,
   downloadAttachment,
   linkAttachment,
@@ -36,6 +37,15 @@ const attachmentParamsSchema = z.object({
 
 const presignBodySchema = z.object({
   mode: z.literal('presign'),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().min(1).max(120),
+  sizeBytes: z.coerce.number().int(),
+  sha256: z.string().trim().min(1).max(128),
+});
+
+const confirmBodySchema = z.object({
+  mode: z.literal('confirm'),
+  storageKey: z.string().trim().min(1).max(512),
   fileName: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().min(1).max(120),
   sizeBytes: z.coerce.number().int(),
@@ -166,14 +176,38 @@ export const attachmentRoutes: FastifyPluginAsync<AttachmentRoutesOptions> = asy
       const rawBody = request.body as Record<string, unknown> | undefined;
       if (rawBody && typeof rawBody === 'object' && rawBody.mode === 'presign') {
         const body = parseInput(presignBodySchema, rawBody);
-        const presigned = createPresignedAttachmentUpload(options.objectStore, {
+        const presigned = await createPresignedAttachmentUpload(app.db, options.objectStore, {
           companyId,
+          organisationId: auth.company.organisationId,
           fileName: body.fileName,
           mimeType: body.mimeType,
           sizeBytes: body.sizeBytes,
           sha256Hex: body.sha256,
         });
         return reply.code(200).send(presigned);
+      }
+
+      if (rawBody && typeof rawBody === 'object' && rawBody.mode === 'confirm') {
+        const body = parseInput(confirmBodySchema, rawBody);
+        const result = await confirmPresignedAttachmentUpload(app.db, options.objectStore, {
+          companyId,
+          organisationId: auth.company.organisationId,
+          actorUserId: auth.user.id,
+          storageKey: body.storageKey,
+          fileName: body.fileName,
+          mimeType: body.mimeType,
+          sizeBytes: body.sizeBytes,
+          sha256Hex: body.sha256,
+          audit: {
+            organisationId: auth.company.organisationId,
+            actorUserId: auth.user.id,
+            sessionId: auth.session.id,
+            ip: request.ip,
+            userAgent: truncateUserAgent(request.headers['user-agent']) ?? null,
+            requestId: request.id,
+          },
+        });
+        return reply.code(result.deduplicated ? 200 : 201).send(result);
       }
 
       const body = parseInput(jsonUploadBodySchema, request.body);
@@ -234,14 +268,15 @@ export const attachmentRoutes: FastifyPluginAsync<AttachmentRoutesOptions> = asy
     },
     async (request, reply) => {
       const { companyId, id } = parseInput(attachmentParamsSchema, request.params);
-      const { attachment, buffer } = await downloadAttachment(app.db, options.objectStore, {
+      const { attachment, stream } = await downloadAttachment(app.db, options.objectStore, {
         companyId,
         attachmentId: id,
       });
       reply.header('content-type', attachment.mimeType);
+      reply.header('content-length', String(attachment.sizeBytes));
       reply.header('content-disposition', `attachment; filename="${attachment.fileName}"`);
       reply.header('x-content-sha256', attachment.sha256Hex);
-      return reply.send(buffer);
+      return reply.send(stream);
     },
   );
 
