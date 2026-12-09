@@ -118,7 +118,7 @@ const environmentSchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((value) => value === 'true'),
-  JOB_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
+  JOB_POLL_INTERVAL_MS: z.coerce.number().int().min(500).max(60_000).default(1_000),
   JOB_DEFAULT_RETRY_LIMIT: z.coerce.number().int().min(0).max(20).default(3),
   JOB_DEFAULT_RETRY_DELAY_SECONDS: z.coerce.number().int().min(1).max(3_600).default(5),
 });

@@ -2,6 +2,8 @@ import { buildApp } from './app.ts';
 import { ConfigurationError, loadConfig, type AppConfig } from './config.ts';
 import { createPool } from './db/pool.ts';
 import { loadDotEnv } from './env.ts';
+import { EXPORT_JOB_QUEUE } from './jobs/handlers/exportJob.ts';
+import { createJobQueue } from './jobs/queue.ts';
 import { createLogger } from './logger.ts';
 
 async function main(): Promise<void> {
@@ -28,6 +30,17 @@ async function main(): Promise<void> {
     logger.error({ err: error }, 'idle database client error');
   });
 
+  const jobQueue = !config.jobWorkerEnabled
+    ? createJobQueue(pool, {
+        schema: config.jobQueueSchema,
+        retryLimit: config.jobDefaultRetryLimit,
+        retryDelay: config.jobDefaultRetryDelaySeconds,
+        supervise: false,
+        migrate: true,
+        logger,
+      })
+    : undefined;
+
   const app = await buildApp({ config, pool, logger });
 
   let shuttingDown = false;
@@ -44,6 +57,9 @@ async function main(): Promise<void> {
 
     try {
       await app.close();
+      if (jobQueue) {
+        await jobQueue.stop();
+      }
       await pool.end();
       clearTimeout(forceExit);
       logger.info('shutdown complete');
@@ -58,10 +74,18 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
   try {
+    if (jobQueue) {
+      await jobQueue.start();
+      await jobQueue.ensureQueue(EXPORT_JOB_QUEUE);
+    }
     await app.listen({ host: config.host, port: config.port });
     logger.info({ host: config.host, port: config.port }, 'api listening');
   } catch (error) {
     logger.error({ err: error }, 'failed to start api');
+    await app.close().catch(() => undefined);
+    if (jobQueue) {
+      await jobQueue.stop().catch(() => undefined);
+    }
     await pool.end();
     process.exitCode = 1;
   }

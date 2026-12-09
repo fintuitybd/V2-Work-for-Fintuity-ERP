@@ -6,8 +6,9 @@ import type { Job as PgBossJob, Queue as PgBossQueue } from 'pg-boss';
 import { z } from 'zod';
 import { loadConfig, type AppConfig } from '../config.ts';
 import { createPool } from '../db/pool.ts';
-import { runWithTenantAsyncContext, unwrapPool } from '../db/transaction.ts';
+import { runWithTenantAsyncContext, unwrapPool, wrapPoolWithTenantContext } from '../db/transaction.ts';
 import { loadDotEnv } from '../env.ts';
+import { AppError } from '../errors.ts';
 import { createLogger } from '../logger.ts';
 import { EXPORT_JOB_QUEUE, runExportJob } from './handlers/exportJob.ts';
 import { createJobQueue, type TenantJobEnvelope, type TenantJobQueue } from './queue.ts';
@@ -56,6 +57,7 @@ export interface JobWorker {
 
 export function createJobWorker(options: CreateJobWorkerOptions): JobWorker {
   const rawPool = unwrapPool(options.pool);
+  const tenantPool = wrapPoolWithTenantContext(rawPool);
   const { config, logger } = options;
   const pollingIntervalSeconds = options.pollingIntervalSeconds ?? Math.max(0.5, config.jobPollIntervalMs / 1000);
 
@@ -122,7 +124,7 @@ export function createJobWorker(options: CreateJobWorkerOptions): JobWorker {
                   companyId,
                   organisationId,
                   payload,
-                  pool: rawPool,
+                  pool: tenantPool,
                 }),
               );
               logger.info(
@@ -143,6 +145,13 @@ export function createJobWorker(options: CreateJobWorkerOptions): JobWorker {
                 },
                 'job failed',
               );
+              if (error instanceof AppError) {
+                const clientSafeError = Object.assign(
+                  new AppError(error.statusCode, error.code, error.message, error.details),
+                  { safeForClient: true as const },
+                );
+                throw clientSafeError;
+              }
               throw error;
             }
           },
@@ -210,6 +219,7 @@ async function runStandaloneWorker(): Promise<void> {
     logger.info({ schema: config.jobQueueSchema }, 'job worker listening');
   } catch (error) {
     logger.error({ err: error }, 'failed to start job worker');
+    await worker.stop().catch(() => undefined);
     await pool.end();
     process.exitCode = 1;
   }

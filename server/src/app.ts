@@ -73,6 +73,7 @@ export async function buildApp(options: BuildAppOptions) {
   app.decorate('orm', createDatabase(tenantPool));
   app.decorate('pilotScopeProfile', config.pilotScopeProfile ?? 'full');
   app.decorate('jobQueueSchema', config.jobQueueSchema);
+  app.decorate('nodeEnv', config.nodeEnv);
 
   app.addHook('onRequest', async (request) => {
     request.log.info(
@@ -165,7 +166,11 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(complianceRoutes, { prefix: '/api/v1' });
   await app.register(payrollRoutes, { prefix: '/api/v1' });
   await app.register(coaAndTaxAutomationRoutes, { prefix: '/api/v1' });
-  await app.register(jobRoutes, { prefix: '/api/v1', jobQueueSchema: config.jobQueueSchema });
+  await app.register(jobRoutes, {
+    prefix: '/api/v1',
+    jobQueueSchema: config.jobQueueSchema,
+    nodeEnv: config.nodeEnv,
+  });
 
   const activeWorker =
     options.jobWorker ?? (config.jobWorkerEnabled ? createJobWorker({ pool, config, logger }) : undefined);

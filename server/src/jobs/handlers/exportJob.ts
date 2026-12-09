@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { isValidIsoDate } from '../../company/dates.ts';
 import { withTenantContext } from '../../db/transaction.ts';
+import { AppError } from '../../errors.ts';
 import type { ReportScopeInput } from '../../reports/common.ts';
 import { exportReportCsv } from '../../reports/export.ts';
 import { getBalanceSheetReport, getProfitAndLossReport, getTrialBalanceReport } from '../../reports/statements.ts';
@@ -10,11 +12,15 @@ import type { TenantJobEnvelope } from '../queue.ts';
 export const EXPORT_JOB_QUEUE = 'report.export';
 export const EXPORT_JOB_DLQ = 'report.export.dlq';
 
+const isoDateSchema = z.string().refine((value) => isValidIsoDate(value), {
+  message: 'Expected a valid YYYY-MM-DD calendar date.',
+});
+
 const exportJobScopeSchema = z
   .object({
-    from: z.string().min(10).max(10).optional(),
-    to: z.string().min(10).max(10).optional(),
-    asOf: z.string().min(10).max(10).optional(),
+    from: isoDateSchema.optional(),
+    to: isoDateSchema.optional(),
+    asOf: isoDateSchema.optional(),
     periodId: z.string().uuid().optional(),
     branchId: z.union([z.string().uuid(), z.literal('UNASSIGNED')]).optional(),
   })
@@ -56,7 +62,11 @@ function sanitizeFilenamePart(value: string): string {
 export async function runExportJob(pool: Pool, envelope: TenantJobEnvelope<unknown>): Promise<ExportJobResult> {
   const parsed = exportJobPayloadSchema.safeParse(envelope.payload);
   if (!parsed.success) {
-    throw new Error(`Invalid export job payload: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+    throw new AppError(
+      400,
+      'INVALID_EXPORT_JOB_PAYLOAD',
+      `Invalid export job payload: ${parsed.error.issues.map((i) => i.message).join('; ')}`,
+    );
   }
 
   const payload = parsed.data;

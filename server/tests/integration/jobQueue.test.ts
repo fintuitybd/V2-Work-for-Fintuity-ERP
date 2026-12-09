@@ -3,14 +3,39 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.ts';
 import { MemoryEmailSender } from '../../src/auth/email.ts';
 import { RLS_APP_ROLE } from '../../src/db/pool.ts';
-import { unwrapPool, withTenantContext } from '../../src/db/transaction.ts';
-import { EXPORT_JOB_DLQ, EXPORT_JOB_QUEUE, type ExportJobResult } from '../../src/jobs/handlers/exportJob.ts';
-import { createJobQueue, enqueueTenantJob, getTenantJobStatus, type TenantJobRecord } from '../../src/jobs/queue.ts';
+import {
+  runWithTenantAsyncContext,
+  unwrapPool,
+  withTenantContext,
+  wrapPoolWithTenantContext,
+} from '../../src/db/transaction.ts';
+import { AppError } from '../../src/errors.ts';
+import {
+  EXPORT_JOB_DLQ,
+  EXPORT_JOB_QUEUE,
+  runExportJob,
+  type ExportJobResult,
+} from '../../src/jobs/handlers/exportJob.ts';
+import {
+  createJobQueue,
+  enqueueTenantJob,
+  extractSafeErrorMessage,
+  getTenantJobStatus,
+  type TenantJobRecord,
+} from '../../src/jobs/queue.ts';
 import { createJobWorker } from '../../src/jobs/worker.ts';
 import { createLogger } from '../../src/logger.ts';
 import { migrateUp } from '../../src/migrations/runner.ts';
 import { seedBaselineFixture, type BaselineFixture } from '../helpers/baselineFixture.ts';
-import { authHeaders, testConfig, type AppInstance } from '../helpers/identity.ts';
+import {
+  authHeaders,
+  login,
+  seedCompanyMembership,
+  seedMembership,
+  seedUser,
+  testConfig,
+  type AppInstance,
+} from '../helpers/identity.ts';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../helpers/testDatabase.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
@@ -476,6 +501,13 @@ describe.skipIf(!databaseAvailable)('Transactional pg-boss job queue, worker run
       pollingIntervalSeconds: 0.5,
     });
     worker.registerHandler('test.rls', async ({ companyId, organisationId, pool }) => {
+      // Direct pool.query(...) without withTenantContext must still enforce fintuity_rls_app via ALS.
+      const directRoleRes = await pool.query<{ current_user: string }>(`SELECT current_user`);
+      const directBetaJournals = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM journals WHERE company_id = $1`,
+        [fixture.companies.beta.id],
+      );
+
       return withTenantContext(pool, { companyId, organisationId }, async (client) => {
         const roleRes = await client.query<{ current_user: string }>(`SELECT current_user`);
         const betaJournals = await client.query<{ count: number }>(
@@ -487,6 +519,8 @@ describe.skipIf(!databaseAvailable)('Transactional pg-boss job queue, worker run
           [fixture.companies.alpha.id],
         );
         return {
+          directCurrentUser: directRoleRes.rows[0]?.current_user,
+          directBetaJournalCount: directBetaJournals.rows[0]?.count ?? -1,
           currentUser: roleRes.rows[0]?.current_user,
           betaJournalCount: betaJournals.rows[0]?.count ?? -1,
           alphaJournalCount: alphaJournals.rows[0]?.count ?? -1,
@@ -525,12 +559,296 @@ describe.skipIf(!databaseAvailable)('Transactional pg-boss job queue, worker run
       );
 
       expect(completed.output).toEqual({
+        directCurrentUser: RLS_APP_ROLE,
+        directBetaJournalCount: 0,
         currentUser: RLS_APP_ROLE,
         betaJournalCount: 0,
         alphaJournalCount: fixture.companies.alpha.journals.length,
       });
     } finally {
       await worker.stop();
+    }
+  });
+
+  it('allows identical singletonKey concurrently across different tenants while deduplicating within the same tenant', async () => {
+    const config = testConfig(database.url, { JOB_QUEUE_SCHEMA: schema });
+    const jobQueue = createJobQueue(database.pool, { schema, logger: createLogger(config) });
+    await jobQueue.start();
+    await jobQueue.ensureQueue(EXPORT_JOB_QUEUE);
+
+    try {
+      const sharedKey = `cross-tenant-${randomUUID()}`;
+
+      const [alphaResult, betaJobId] = await Promise.all([
+        withTenantContext(
+          database.pool,
+          { companyId: fixture.companies.alpha.id, organisationId: fixture.organisationId },
+          async (client) => {
+            const first = await jobQueue.enqueueTenantJob(client, {
+              queue: EXPORT_JOB_QUEUE,
+              companyId: fixture.companies.alpha.id,
+              organisationId: fixture.organisationId,
+              payload: { reportKey: 'trial-balance' },
+              singletonKey: sharedKey,
+            });
+            const duplicate = await jobQueue.enqueueTenantJob(client, {
+              queue: EXPORT_JOB_QUEUE,
+              companyId: fixture.companies.alpha.id,
+              organisationId: fixture.organisationId,
+              payload: { reportKey: 'trial-balance' },
+              singletonKey: sharedKey,
+            });
+            return { first, duplicate };
+          },
+        ),
+        withTenantContext(
+          database.pool,
+          { companyId: fixture.companies.beta.id, organisationId: fixture.organisationId },
+          async (client) =>
+            jobQueue.enqueueTenantJob(client, {
+              queue: EXPORT_JOB_QUEUE,
+              companyId: fixture.companies.beta.id,
+              organisationId: fixture.organisationId,
+              payload: { reportKey: 'trial-balance' },
+              singletonKey: sharedKey,
+            }),
+        ),
+      ]);
+
+      expect(alphaResult.first).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(alphaResult.duplicate).toBeNull();
+      expect(betaJobId).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(betaJobId).not.toBe(alphaResult.first);
+    } finally {
+      await jobQueue.stop();
+    }
+  });
+
+  it('returns 403 FORBIDDEN for an authenticated member lacking report or export permissions', async () => {
+    const config = testConfig(database.url, { JOB_QUEUE_SCHEMA: schema });
+    const jobQueue = createJobQueue(database.pool, { schema, logger: createLogger(config) });
+    await jobQueue.start();
+    await jobQueue.ensureQueue(EXPORT_JOB_QUEUE);
+
+    try {
+      const email = `payroll-op-${randomUUID().slice(0, 8)}@example.test`;
+      const userId = await seedUser(database.pool, { email, name: 'Payroll Operator' });
+      const membershipId = await seedMembership(database.pool, fixture.organisationId, userId, 'PAYROLL_OPERATOR');
+      await seedCompanyMembership(database.pool, fixture.organisationId, fixture.companies.alpha.id, membershipId);
+      const session = await login(app, email);
+
+      const jobId = await withTenantContext(
+        database.pool,
+        { companyId: fixture.companies.alpha.id, organisationId: fixture.organisationId },
+        async (client) =>
+          jobQueue.enqueueTenantJob(client, {
+            queue: EXPORT_JOB_QUEUE,
+            companyId: fixture.companies.alpha.id,
+            organisationId: fixture.organisationId,
+            payload: { reportKey: 'trial-balance' },
+          }),
+      );
+      expect(jobId).toBeTruthy();
+
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/jobs/${jobId}`,
+        headers: authHeaders(session.cookies),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'FORBIDDEN' });
+    } finally {
+      await jobQueue.stop();
+    }
+  });
+
+  it('redacts raw non-AppError messages in production while preserving AppError messages', async () => {
+    expect(extractSafeErrorMessage({ message: 'SELECT * FROM sensitive_table failed' }, 'production')).toBe(
+      'Job execution failed.',
+    );
+    expect(
+      extractSafeErrorMessage(
+        { message: 'Invalid export date range.', code: 'INVALID_EXPORT_JOB_PAYLOAD', safeForClient: true },
+        'production',
+      ),
+    ).toBe('Invalid export date range.');
+    expect(extractSafeErrorMessage({ message: 'Diagnostic detail' }, 'test')).toBe('Diagnostic detail');
+
+    const prodConfig = testConfig(database.url, {
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://app.example.test',
+      JOB_QUEUE_SCHEMA: schema,
+      JOB_WORKER_ENABLED: 'false',
+      JOB_POLL_INTERVAL_MS: '500',
+    });
+    const prodApp = await buildApp({
+      config: prodConfig,
+      pool: database.pool,
+      logger: createLogger(prodConfig),
+      emailSender: new MemoryEmailSender(),
+    });
+
+    const jobQueue = createJobQueue(database.pool, { schema, logger: createLogger(prodConfig) });
+    await jobQueue.start();
+
+    const worker = createJobWorker({
+      pool: database.pool,
+      config: prodConfig,
+      logger: createLogger(prodConfig),
+      jobQueue,
+      pollingIntervalSeconds: 0.5,
+    });
+    worker.registerHandler(
+      'test.prod-redaction',
+      async ({ payload }) => {
+        const mode = (payload as { mode?: string }).mode;
+        if (mode === 'app-error') {
+          throw new AppError(400, 'SAFE_CLIENT_ERROR', 'Export period has not been closed yet.');
+        }
+        throw new Error('PG driver failure: relation "secret_gl_lines" does not exist at /srv/app/db.ts:42');
+      },
+      { retryLimit: 0 },
+    );
+    await worker.start();
+
+    try {
+      const [rawErrJobId, appErrJobId] = await withTenantContext(
+        database.pool,
+        { companyId: fixture.companies.alpha.id, organisationId: fixture.organisationId },
+        async (client) => {
+          const rawId = await jobQueue.enqueueTenantJob(client, {
+            queue: 'test.prod-redaction',
+            companyId: fixture.companies.alpha.id,
+            organisationId: fixture.organisationId,
+            payload: { mode: 'raw-error' },
+            retryLimit: 0,
+          });
+          const appId = await jobQueue.enqueueTenantJob(client, {
+            queue: 'test.prod-redaction',
+            companyId: fixture.companies.alpha.id,
+            organisationId: fixture.organisationId,
+            payload: { mode: 'app-error' },
+            retryLimit: 0,
+          });
+          return [rawId, appId];
+        },
+      );
+
+      const rawFailed = await pollUntil(
+        () =>
+          getTenantJobStatus(database.pool, {
+            companyId: fixture.companies.alpha.id,
+            organisationId: fixture.organisationId,
+            jobId: rawErrJobId!,
+            schema,
+            nodeEnv: 'production',
+          }),
+        (job) => job?.status === 'FAILED',
+      );
+      expect(rawFailed.errorMessage).toBe('Job execution failed.');
+
+      const prodLogin = await login(prodApp, fixture.users.alphaAccountant.email);
+      const httpRawRes = await prodApp.inject({
+        method: 'GET',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/jobs/${rawErrJobId}`,
+        headers: authHeaders(prodLogin.cookies),
+      });
+      expect(httpRawRes.statusCode).toBe(200);
+      expect(httpRawRes.json().job.errorMessage).toBe('Job execution failed.');
+      expect(JSON.stringify(httpRawRes.json())).not.toContain('secret_gl_lines');
+
+      const appFailed = await pollUntil(
+        async () => {
+          const res = await prodApp.inject({
+            method: 'GET',
+            url: `/api/v1/companies/${fixture.companies.alpha.id}/jobs/${appErrJobId}`,
+            headers: authHeaders(prodLogin.cookies),
+          });
+          return res.statusCode === 200 ? (res.json().job as TenantJobRecord) : null;
+        },
+        (job) => job?.status === 'FAILED',
+      );
+      expect(appFailed.errorMessage).toBe('Export period has not been closed yet.');
+    } finally {
+      await worker.stop();
+      await prodApp.close();
+    }
+  });
+
+  it('enforces least-privilege pgboss grants, fails closed on missing schema/grants, auto-creates queues, and validates ISO dates', async () => {
+    const config = testConfig(database.url, { JOB_QUEUE_SCHEMA: schema });
+    const jobQueue = createJobQueue(database.pool, { schema, logger: createLogger(config) });
+    await jobQueue.start();
+
+    try {
+      // Auto-ensures a queue that has not been created yet when enqueueing via jobQueue.
+      const autoQueue = `test.auto.${randomUUID().slice(0, 8)}`;
+      const autoJobId = await withTenantContext(
+        database.pool,
+        { companyId: fixture.companies.alpha.id, organisationId: fixture.organisationId },
+        async (client) => {
+          const id = await jobQueue.enqueueTenantJob(client, {
+            queue: autoQueue,
+            companyId: fixture.companies.alpha.id,
+            organisationId: fixture.organisationId,
+            payload: { ok: true },
+          });
+
+          // Least-privilege: fintuity_rls_app cannot DELETE or UPDATE pgboss.job.
+          await expect(client.query(`DELETE FROM "${schema}".job WHERE id = $1::uuid`, [id])).rejects.toMatchObject({
+            code: '42501',
+          });
+          return id;
+        },
+      );
+      expect(autoJobId).toBeTruthy();
+
+      // Missing schema (42P01) -> null
+      await expect(
+        getTenantJobStatus(database.pool, {
+          companyId: fixture.companies.alpha.id,
+          organisationId: fixture.organisationId,
+          jobId: randomUUID(),
+          schema: 'nonexistent_job_schema',
+        }),
+      ).resolves.toBeNull();
+
+      // Existing schema without grants to fintuity_rls_app (42501) -> null (real PostgreSQL error)
+      const rawPool = unwrapPool(database.pool);
+      const lockedSchema = `locked_jobs_${randomUUID().slice(0, 8)}`;
+      await rawPool.query(`CREATE SCHEMA "${lockedSchema}"`);
+      await rawPool.query(`CREATE TABLE "${lockedSchema}".job (id uuid primary key, data jsonb)`);
+      try {
+        const unprivilegedStatus = await runWithTenantAsyncContext(
+          { companyId: fixture.companies.alpha.id, organisationId: fixture.organisationId },
+          () =>
+            getTenantJobStatus(wrapPoolWithTenantContext(database.pool), {
+              companyId: fixture.companies.alpha.id,
+              organisationId: fixture.organisationId,
+              jobId: randomUUID(),
+              schema: lockedSchema,
+            }),
+        );
+        expect(unprivilegedStatus).toBeNull();
+      } finally {
+        await rawPool.query(`DROP SCHEMA IF EXISTS "${lockedSchema}" CASCADE`);
+      }
+
+      // Invalid calendar date in exportJob payload is rejected by isValidIsoDate.
+      await expect(
+        runExportJob(database.pool, {
+          companyId: fixture.companies.alpha.id,
+          organisationId: fixture.organisationId,
+          payload: {
+            reportKey: 'trial-balance',
+            scope: { from: '2026-02-31', to: '2026-03-01' },
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: 'INVALID_EXPORT_JOB_PAYLOAD',
+      });
+    } finally {
+      await jobQueue.stop();
     }
   });
 });
