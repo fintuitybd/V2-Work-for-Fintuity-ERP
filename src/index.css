@@ -1,9 +1,9 @@
 /* ============================================================================================
- * Fintuity Accounting Suite — Quiet Ledger design system.
+ * Fintuity ERP — Fintuity Precision OS (V3) Design System.
  *
- * A calm, contemporary finance OS: cool mist in light, deep ocean in dark, logo navy for identity
- * and action, logo teal for accent and certainty. One token layer drives every surface, hairline
- * and shadow so every workspace inherits the theme without duplicated colour literals.
+ * Crisp, calm operate-mode clarity: pure white (#FFFFFF) work surfaces, cool alabaster
+ * (#F7F8FA) canvas/rail in light, Obsidian Dark (#0B0D11 / #151922), and WCAG AAA High
+ * Contrast (.hc). Color communicates financial state and primary action only.
  * ========================================================================================== */
 
 @tailwind base;
@@ -37,139 +37,136 @@
 }
 
 /* ------------------------------------------------------------------------------------------
- * 1. Quiet Ledger colour, radius, motion & elevation tokens
+ * 1. Precision OS V3 colour, radius, motion & elevation tokens
  * ---------------------------------------------------------------------------------------- */
 
 @layer base {
   :root {
-    --ql-paper: 243 246 243;
+    --ql-paper: 247 248 250;
     --ql-surface: 255 255 255;
-    --ql-surface-muted: 246 249 246;
+    --ql-surface-muted: 249 250 251;
     --ql-surface-raised: 255 255 255;
 
-    --ql-ink: 20 46 58;
-    --ql-ink-muted: 85 105 108;
-    --ql-ink-subtle: 95 114 117;
+    --ql-ink: 17 24 39;
+    --ql-ink-muted: 75 85 99;
+    --ql-ink-subtle: 107 114 128;
     --ql-ink-inverse: 255 255 255;
 
-    --ql-border: 226 233 229;
-    --ql-border-strong: 189 203 196;
+    --ql-border: 229 231 235;
+    --ql-border-strong: 209 213 219;
 
-    /* Terra Deep Ocean Navy (#0A2B54) for action & identity; Bengal Teal (#0A8172) for accent. */
-    --ql-brand: 10 43 84;
-    --ql-brand-hover: 22 61 103;
-    --ql-brand-soft: 234 240 246;
+    /* Precision OS V3: Slate Ink (#0F172A) primary action; Focus Blue (#2563EB) active selection. */
+    --ql-brand: 15 23 42;
+    --ql-brand-hover: 30 41 59;
+    --ql-brand-soft: 241 245 249;
     --ql-brand-ink: 255 255 255;
 
-    --ql-accent: 10 129 114;
-    --ql-accent-soft: 227 244 240;
+    --ql-accent: 37 99 235;
+    --ql-accent-soft: 239 246 255;
 
-    --ql-success: 10 129 114;
-    --ql-success-soft: 227 244 240;
-    --ql-warning: 169 109 22;
-    --ql-warning-soft: 251 241 221;
-    --ql-danger: 176 69 58;
-    --ql-danger-soft: 250 234 231;
-    --ql-info: 23 92 211;
-    --ql-info-soft: 239 248 255;
+    --ql-success: 5 150 105;
+    --ql-success-soft: 236 253 245;
+    --ql-warning: 180 83 9;
+    --ql-warning-soft: 255 251 235;
+    --ql-danger: 220 38 38;
+    --ql-danger-soft: 254 242 242;
+    --ql-info: 37 99 235;
+    --ql-info-soft: 239 246 255;
 
-    --ql-sand: 242 238 227;
-    --ql-sand-ink: 116 99 66;
+    --ql-sand: 241 245 249;
+    --ql-sand-ink: 71 85 105;
 
-    --ql-focus: 10 129 114;
+    --ql-focus: 37 99 235;
 
-    --ql-radius-control: 8px;
-    --ql-radius-card: 14px;
-    --ql-radius-modal: 16px;
+    --ql-radius-control: 6px;
+    --ql-radius-card: 10px;
+    --ql-radius-modal: 12px;
 
-    --ql-shadow-card:
-      0 2px 5px rgba(27, 48, 49, 0.028),
-      0 1px 2px rgba(15, 32, 41, 0.018);
+    --ql-shadow-card: none;
     --ql-shadow-card-hover:
-      0 6px 18px -6px rgba(10, 43, 84, 0.09),
-      0 2px 6px rgba(27, 48, 49, 0.04);
+      0 1px 3px 0 rgb(15 23 42 / 0.06),
+      0 1px 2px -1px rgb(15 23 42 / 0.04);
     --ql-shadow-popover:
-      0 18px 46px -12px rgba(7, 31, 54, 0.18),
-      0 4px 12px rgba(20, 46, 58, 0.06),
-      inset 0 1px 0 rgba(255, 255, 255, 0.55);
+      0 10px 25px -5px rgb(15 23 42 / 0.12),
+      0 4px 10px -6px rgb(15 23 42 / 0.08);
     --ql-shadow-panel: var(--ql-shadow-popover);
-    --ql-shadow-brand:
-      0 0 0 1px rgb(15 174 154 / 0.2),
-      0 18px 44px -12px rgba(7, 31, 54, 0.34),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --ql-shadow-brand: 0 1px 2px 0 rgb(15 23 42 / 0.12);
 
-    --ql-motion-fast: 140ms;
-    --ql-motion-base: 220ms;
+    --ql-motion-fast: 150ms;
+    --ql-motion-base: 200ms;
     --ql-range-fill: 50%;
 
-    /* Full Fintuity Navy & Warm-Sage Slate ink ramp for tailwind ink-* utilities */
-    --ink-950: 7 31 54;
-    --ink-900: 20 46 58;
-    --ink-800: 25 56 70;
-    --ink-700: 41 67 78;
-    --ink-600: 66 88 94;
-    --ink-500: 85 105 108;
-    --ink-400: 95 114 117;
-    --ink-300: 151 166 165;
-    --ink-200: 204 216 210;
-    --ink-100: 226 233 229;
-    --ink-50: 246 249 246;
+    /* Cool-Slate ink ramp for tailwind ink-* utilities */
+    --ink-950: 15 23 42;
+    --ink-900: 17 24 39;
+    --ink-800: 31 41 55;
+    --ink-700: 55 65 81;
+    --ink-600: 75 85 99;
+    --ink-500: 107 114 128;
+    --ink-400: 156 163 175;
+    --ink-300: 209 213 219;
+    --ink-200: 229 231 235;
+    --ink-100: 243 244 246;
+    --ink-50: 249 250 251;
   }
 
   .dark,
   .dark .ql-auth,
   .dark .ql-theme {
-    --ql-paper: 7 18 28;
-    --ql-surface: 11 26 39;
-    --ql-surface-muted: 16 36 52;
-    --ql-surface-raised: 14 32 48;
+    --ql-paper: 11 13 17;
+    --ql-surface: 21 25 34;
+    --ql-surface-muted: 17 20 27;
+    --ql-surface-raised: 26 31 43;
 
-    --ql-ink: 234 245 245;
-    --ql-ink-muted: 175 199 203;
-    --ql-ink-subtle: 142 171 177;
-    --ql-ink-inverse: 7 25 36;
+    --ql-ink: 243 244 246;
+    --ql-ink-muted: 156 163 175;
+    --ql-ink-subtle: 124 134 150;
+    --ql-ink-inverse: 11 13 17;
 
-    --ql-border: 33 59 74;
-    --ql-border-strong: 74 110 128;
+    --ql-border: 35 41 54;
+    --ql-border-strong: 55 65 81;
 
-    --ql-brand: 64 224 208;
-    --ql-brand-hover: 121 239 226;
-    --ql-brand-soft: 12 52 59;
-    --ql-brand-ink: 7 25 36;
+    --ql-brand: 243 244 246;
+    --ql-brand-hover: 255 255 255;
+    --ql-brand-soft: 30 41 59;
+    --ql-brand-ink: 11 13 17;
 
-    --ql-accent: 60 221 197;
-    --ql-accent-soft: 13 58 58;
+    --ql-accent: 96 165 250;
+    --ql-accent-soft: 23 37 84;
 
-    --ql-success: 110 231 183;
-    --ql-success-soft: 17 48 38;
+    --ql-success: 52 211 153;
+    --ql-success-soft: 6 78 59;
     --ql-warning: 251 191 36;
-    --ql-warning-soft: 58 38 16;
-    --ql-danger: 253 164 175;
-    --ql-danger-soft: 60 24 30;
-    --ql-info: 147 197 253;
-    --ql-info-soft: 19 41 64;
+    --ql-warning-soft: 69 26 3;
+    --ql-danger: 248 113 113;
+    --ql-danger-soft: 69 10 10;
+    --ql-info: 96 165 250;
+    --ql-info-soft: 23 37 84;
 
-    --ql-sand: 44 39 28;
-    --ql-sand-ink: 235 218 179;
+    --ql-sand: 30 41 59;
+    --ql-sand-ink: 203 213 225;
 
-    --ql-focus: 94 234 212;
+    --ql-focus: 96 165 250;
 
-    --ql-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 8px 24px -16px rgb(0 0 0 / 0.8);
-    --ql-shadow-popover: 0 24px 60px -20px rgb(0 0 0 / 0.9), inset 0 1px 0 rgb(255 255 255 / 0.06);
+    --ql-shadow-card: none;
+    --ql-shadow-card-hover: 0 4px 12px -2px rgb(0 0 0 / 0.45);
+    --ql-shadow-popover:
+      0 20px 44px -12px rgb(0 0 0 / 0.7),
+      0 0 0 1px rgb(55 65 81 / 0.5);
     --ql-shadow-panel: var(--ql-shadow-popover);
-    --ql-shadow-brand: 0 0 0 1px rgb(64 224 208 / 0.2), 0 24px 60px -24px rgb(0 0 0 / 0.9);
+    --ql-shadow-brand: 0 0 0 1px rgb(96 165 250 / 0.25);
 
-    --ink-950: 245 252 252;
-    --ink-900: 234 245 245;
-    --ink-800: 214 235 237;
-    --ink-700: 194 219 223;
-    --ink-600: 175 199 203;
-    --ink-500: 150 180 187;
-    --ink-400: 142 171 177;
-    --ink-300: 74 106 118;
-    --ink-200: 48 76 89;
-    --ink-100: 24 47 61;
-    --ink-50: 16 36 52;
+    --ink-950: 249 250 251;
+    --ink-900: 243 244 246;
+    --ink-800: 229 231 235;
+    --ink-700: 209 213 219;
+    --ink-600: 156 163 175;
+    --ink-500: 124 134 150;
+    --ink-400: 107 114 128;
+    --ink-300: 75 85 99;
+    --ink-200: 55 65 81;
+    --ink-100: 35 41 54;
+    --ink-50: 17 20 27;
   }
 
   .hc,
@@ -177,15 +174,15 @@
   .hc .ql-theme {
     --ql-paper: 255 255 255;
     --ql-surface: 255 255 255;
-    --ql-surface-muted: 245 245 245;
+    --ql-surface-muted: 242 242 242;
     --ql-surface-raised: 255 255 255;
 
     --ql-ink: 0 0 0;
-    --ql-ink-muted: 24 24 24;
-    --ql-ink-subtle: 40 40 40;
+    --ql-ink-muted: 18 18 18;
+    --ql-ink-subtle: 32 32 32;
     --ql-ink-inverse: 255 255 255;
 
-    --ql-border: 8 8 8;
+    --ql-border: 0 0 0;
     --ql-border-strong: 0 0 0;
 
     --ql-brand: 0 0 0;
@@ -193,24 +190,25 @@
     --ql-brand-soft: 236 236 236;
     --ql-brand-ink: 255 255 255;
 
-    --ql-accent: 0 90 84;
-    --ql-accent-soft: 232 247 244;
+    --ql-accent: 0 64 180;
+    --ql-accent-soft: 232 240 255;
 
-    --ql-success: 0 90 50;
+    --ql-success: 0 96 48;
     --ql-success-soft: 230 247 238;
     --ql-warning: 128 48 0;
     --ql-warning-soft: 255 246 229;
     --ql-danger: 153 0 18;
     --ql-danger-soft: 254 235 237;
-    --ql-info: 0 64 160;
-    --ql-info-soft: 232 242 255;
+    --ql-info: 0 64 180;
+    --ql-info-soft: 232 240 255;
 
-    --ql-sand: 245 245 245;
+    --ql-sand: 242 242 242;
     --ql-sand-ink: 0 0 0;
 
     --ql-focus: 0 0 0;
 
     --ql-shadow-card: 0 0 0 1.5px rgb(0 0 0);
+    --ql-shadow-card-hover: 0 0 0 2px rgb(0 0 0);
     --ql-shadow-popover: 0 0 0 2px rgb(0 0 0), 0 8px 24px -8px rgb(0 0 0 / 0.25);
     --ql-shadow-panel: var(--ql-shadow-popover);
     --ql-shadow-brand: 0 0 0 2px rgb(0 0 0);
@@ -251,24 +249,21 @@
     color: rgb(var(--ql-ink));
     caret-color: rgb(var(--ql-accent));
     background-color: rgb(var(--ql-paper));
-    background-image:
-      radial-gradient(circle at 88% 4%, rgb(10 129 114 / 0.045) 0, transparent 40%),
-      radial-gradient(circle at 10% 0%, rgb(10 43 84 / 0.035) 0, transparent 42%);
+    background-image: none;
     font-family:
+      'Inter Variable',
+      'Inter',
       'Plus Jakarta Sans Variable',
-      'Plus Jakarta Sans',
-      'Manrope Variable',
-      'Manrope',
       'Hind Siliguri',
       'Noto Sans Bengali',
+      'IBM Plex Sans Arabic',
       system-ui,
       -apple-system,
-      'Segoe UI',
       sans-serif;
-    font-feature-settings: 'cv02' 1, 'cv03' 1, 'cv04' 1, 'cv11' 1, 'ss01' 1;
+    font-feature-settings: 'cv02' 1, 'cv03' 1, 'cv04' 1, 'cv11' 1;
     font-optical-sizing: auto;
     font-variant-numeric: tabular-nums lining-nums;
-    letter-spacing: -0.011em;
+    letter-spacing: -0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -280,38 +275,18 @@
     min-height: 100vh;
   }
 
-  .dark {
-    --ql-shadow-card:
-      0 2px 6px rgba(0, 0, 0, 0.32),
-      0 16px 36px -14px rgba(0, 0, 0, 0.55),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    --ql-shadow-card-hover:
-      0 4px 12px rgba(0, 0, 0, 0.45),
-      0 20px 44px -14px rgba(0, 0, 0, 0.65),
-      inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    --ql-shadow-popover:
-      0 28px 64px -16px rgba(0, 0, 0, 0.65),
-      0 4px 12px rgba(0, 0, 0, 0.35),
-      inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  }
-
-  .dark body {
-    background-image:
-      radial-gradient(1100px 640px at 8% -14%, rgb(0 185 168 / 0.16), transparent 60%),
-      radial-gradient(960px 600px at 94% -10%, rgb(8 45 88 / 0.34), transparent 58%);
-  }
-
+  .dark body,
   .hc body {
     background-image: none;
   }
 
   ::selection {
-    background-color: rgb(15 174 154 / 0.2);
+    background-color: rgb(var(--ql-accent) / 0.18);
     color: rgb(var(--ql-ink));
   }
 
   .dark ::selection {
-    background-color: rgb(var(--ql-accent) / 0.26);
+    background-color: rgb(var(--ql-accent) / 0.28);
     color: rgb(var(--ql-ink));
   }
 
@@ -367,18 +342,17 @@
   h4 {
     margin: 0;
     font-family:
-      'Manrope Variable',
-      'Manrope',
+      'Inter Variable',
+      'Inter',
       'Plus Jakarta Sans Variable',
-      'Plus Jakarta Sans',
       'Hind Siliguri',
       'Noto Sans Bengali',
+      'IBM Plex Sans Arabic',
       system-ui,
       -apple-system,
-      'Segoe UI',
       sans-serif;
-    font-weight: 700;
-    letter-spacing: -0.032em;
+    font-weight: 600;
+    letter-spacing: -0.015em;
     color: rgb(var(--ql-ink));
   }
 
@@ -386,7 +360,7 @@
     margin: 0;
   }
 
-  /* Bangla conjuncts need breathing room: taller leading and zero negative tracking. */
+  /* Bangla conjuncts need breathing room: taller leading and zero italic / tracking. */
   :lang(bn),
   html[lang='bn-BD'] body,
   .font-bangla {
@@ -397,16 +371,17 @@
     font-family:
       'Hind Siliguri',
       'Noto Sans Bengali',
+      'Inter Variable',
       'Plus Jakarta Sans Variable',
       system-ui,
       -apple-system,
-      'Segoe UI',
       sans-serif;
     font-feature-settings: normal;
     letter-spacing: 0;
   }
 
   html[lang='bn-BD'] :is(h1, h2, h3, h4) {
+    font-style: normal;
     letter-spacing: 0;
     line-height: 1.45 !important;
   }
@@ -415,7 +390,7 @@
     line-height: 1.55 !important;
   }
 
-  /* All numeric figures, dates, shortcuts & identifiers use unified Plus Jakarta Sans / Manrope with tabular lining numerals (zero console fonts). */
+  /* All numeric figures, dates, shortcuts & identifiers use unified workhorse sans with tabular lining numerals (zero monospace fonts). */
   time,
   .font-money,
   .ql-money,
@@ -428,17 +403,18 @@
   .font-mono,
   .ql-mono {
     font-family:
+      'Inter Variable',
+      'Inter',
       'Plus Jakarta Sans Variable',
-      'Plus Jakarta Sans',
-      'Manrope Variable',
-      'Manrope',
       'Hind Siliguri',
       'Noto Sans Bengali',
+      'IBM Plex Sans Arabic',
       system-ui,
+      -apple-system,
       sans-serif;
     font-variant-numeric: tabular-nums lining-nums;
-    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1, 'ss01' 1;
-    letter-spacing: -0.012em;
+    font-feature-settings: 'tnum' 1, 'lnum' 1, 'cv11' 1;
+    letter-spacing: -0.01em;
   }
 
   .print-only {
@@ -453,15 +429,14 @@
 @layer components {
   .ql-theme {
     font-family:
+      'Inter Variable',
+      'Inter',
       'Plus Jakarta Sans Variable',
-      'Plus Jakarta Sans',
-      'Manrope Variable',
-      'Manrope',
       'Hind Siliguri',
       'Noto Sans Bengali',
+      'IBM Plex Sans Arabic',
       system-ui,
       -apple-system,
-      'Segoe UI',
       sans-serif;
     color: rgb(var(--ql-ink));
     background-color: rgb(var(--ql-paper));
@@ -477,23 +452,22 @@
 
   .ql-theme :is(h1, h2, h3, h4) {
     color: rgb(var(--ql-ink));
-    letter-spacing: -0.035em;
+    letter-spacing: -0.015em;
   }
 
   .ql-heading {
     font-family:
-      'Manrope Variable',
-      'Manrope',
+      'Inter Variable',
+      'Inter',
       'Plus Jakarta Sans Variable',
-      'Plus Jakarta Sans',
       'Hind Siliguri',
       'Noto Sans Bengali',
+      'IBM Plex Sans Arabic',
       system-ui,
       -apple-system,
-      'Segoe UI',
       sans-serif;
-    font-weight: 800;
-    letter-spacing: -0.035em;
+    font-weight: 600;
+    letter-spacing: -0.015em;
     color: rgb(var(--ql-ink));
   }
 
@@ -615,16 +589,12 @@
 
   .ql-btn-primary {
     @apply bg-ql-brand text-ql-brand-ink;
-    box-shadow:
-      0 2px 4px rgba(10, 43, 84, 0.16),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.08);
   }
 
   .ql-btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
     @apply bg-ql-brand-hover;
-    box-shadow:
-      0 4px 10px -2px rgba(10, 43, 84, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    box-shadow: 0 2px 4px rgb(15 23 42 / 0.12);
   }
 
   .ql-btn-primary:active:not(:disabled):not([aria-disabled='true']) {
@@ -985,43 +955,23 @@
     }
   }
 
-  /* Brand & authentication containers */
+  /* Brand & authentication containers (Precision OS V3 Slate) */
   .brand-gradient,
   .ql-brand-gradient {
-    background-image: linear-gradient(
-      135deg,
-      #071f36 0%,
-      #0a2b54 52%,
-      #0a8172 100%
-    );
+    background-color: #0f172a;
+    background-image: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
   }
 
   .ql-auth-panel {
     position: relative;
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgb(255 255 255 / 0.12);
     border-radius: var(--ql-radius-card);
     padding: 2.25rem;
     color: #ffffff;
-    background-color: #071f36;
-    background-image:
-      radial-gradient(circle at 88% 8%, rgba(15, 174, 154, 0.28), transparent 44%),
-      radial-gradient(circle at 10% 94%, rgba(10, 129, 114, 0.22), transparent 48%),
-      linear-gradient(125deg, #071f36 0%, #09283f 56%, #0d3a4b 100%);
+    background-color: #0f172a;
+    background-image: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
     box-shadow: var(--ql-shadow-brand);
-  }
-
-  .ql-auth-panel::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
-    background-size: 28px 28px;
-    -webkit-mask-image: radial-gradient(circle at 75% 25%, black, transparent 76%);
-    mask-image: radial-gradient(circle at 75% 25%, black, transparent 76%);
-    pointer-events: none;
   }
 
   .ql-auth-panel > * {
@@ -1035,10 +985,6 @@
     color: rgb(var(--ql-ink));
     border: 2px solid rgb(var(--ql-border-strong));
     box-shadow: none;
-  }
-
-  .hc .ql-auth-panel::before {
-    display: none;
   }
 
   .ql-auth-panel :is(h1, h2, h3, p, li) {
@@ -1535,29 +1481,15 @@
     box-shadow: 0 1px 3px rgb(var(--ql-ink) / 0.1);
   }
 
-  /* 6.1 Terra architectural primitives */
-  .ql-terra-diamond {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    transform: rotate(45deg);
-    border-radius: 1px;
-    background-color: #0fae9a;
-  }
-
-  .hc .ql-terra-diamond {
-    background-color: rgb(var(--ql-accent));
-  }
-
+  /* Minimal neutral layout helpers retained for untouched Wave A/B routes until Phase 03/04 */
   .ql-terra-eyebrow {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     font-size: 12px;
     line-height: 1.3;
-    font-weight: 700;
-    letter-spacing: 0.11em;
+    font-weight: 600;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
     color: rgb(var(--ql-ink-muted));
   }
@@ -1565,80 +1497,6 @@
   html[lang='bn-BD'] .ql-terra-eyebrow {
     letter-spacing: 0;
     text-transform: none;
-  }
-
-  .ql-terra-serif {
-    font-family: Georgia, 'Times New Roman', serif;
-    font-style: italic;
-    font-weight: 400;
-    letter-spacing: -0.02em;
-  }
-
-  html[lang='bn-BD'] .ql-terra-serif {
-    font-family:
-      'Hind Siliguri',
-      'Noto Sans Bengali',
-      'Plus Jakarta Sans Variable',
-      system-ui,
-      sans-serif;
-    font-style: normal;
-    font-weight: 600;
-    letter-spacing: 0;
-  }
-
-  .ql-terra-cash-panel {
-    position: relative;
-    overflow: hidden;
-    border: 1px solid #0d344b;
-    border-radius: var(--ql-radius-card);
-    background: linear-gradient(118deg, #09283f 0%, #0b3048 68%, #0d3a4b 100%);
-    color: #ffffff;
-    box-shadow: 0 5px 15px rgba(9, 40, 63, 0.08);
-  }
-
-  .ql-terra-cash-panel :is(h1, h2, h3, h4) {
-    color: inherit;
-  }
-
-  .dark .ql-terra-cash-panel {
-    border-color: rgb(var(--ql-border-strong) / 0.55);
-    box-shadow: var(--ql-shadow-card);
-  }
-
-  .hc .ql-terra-cash-panel {
-    background: rgb(var(--ql-surface));
-    color: rgb(var(--ql-ink));
-    border: 2px solid rgb(var(--ql-border-strong));
-    box-shadow: none;
-  }
-
-  .ql-terra-sidebar-texture {
-    background-color: #071f36;
-    background-image:
-      linear-gradient(180deg, rgba(16, 51, 72, 0.72) 0%, rgba(6, 36, 53, 0.35) 100%),
-      radial-gradient(100% 65% at 0% 100%, rgba(15, 174, 154, 0.14), transparent 65%);
-  }
-
-  .ql-terra-sidebar-texture::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-    background-size: 24px 24px;
-    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 28%);
-    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 28%);
-  }
-
-  .hc .ql-terra-sidebar-texture {
-    background-color: #000000;
-    background-image: none;
-  }
-
-  .hc .ql-terra-sidebar-texture::before {
-    display: none;
   }
 
   .ql-terra-divider {
@@ -1655,38 +1513,14 @@
     height: 6px;
     flex-shrink: 0;
     border-radius: 9999px;
-    background-color: rgb(var(--ql-accent));
-  }
-
-  .dark .ql-terra-live-dot,
-  .ql-terra-sidebar-texture .ql-terra-live-dot {
-    background-color: #26cfb9;
-  }
-
-  .hc .ql-terra-sidebar-texture .ql-terra-live-dot {
-    background-color: #ffffff;
+    background-color: rgb(var(--ql-success));
   }
 
   .ql-terra-count {
-    font-family: Georgia, 'Times New Roman', serif;
-    font-size: 30px;
-    line-height: 1;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums lining-nums;
-    color: rgb(var(--ql-ink-subtle) / 0.82);
-  }
-
-  html[lang='bn-BD'] .ql-terra-count {
-    font-family:
-      'Hind Siliguri',
-      'Noto Sans Bengali',
-      'Plus Jakarta Sans Variable',
-      system-ui,
-      sans-serif;
+    font-size: 1.5rem;
+    line-height: 1.15;
     font-weight: 600;
-  }
-
-  .hc .ql-terra-count {
+    font-variant-numeric: tabular-nums lining-nums;
     color: rgb(var(--ql-ink));
   }
 
@@ -1726,7 +1560,9 @@
  * ---------------------------------------------------------------------------------------- */
 
 @layer utilities {
-  .tabular-nums {
+  .tabular-nums,
+  .ql-num,
+  .ql-money {
     font-variant-numeric: tabular-nums lining-nums;
   }
 
@@ -1759,7 +1595,16 @@
     display: none;
   }
 
-  /* Optical legibility floor for legacy micro-utilities until component migrations complete */
+  /* Logical RTL-safe helpers for directional borders/insets */
+  .ql-border-inline-start {
+    border-inline-start: 1px solid rgb(var(--ql-border));
+  }
+
+  .ql-border-inline-end {
+    border-inline-end: 1px solid rgb(var(--ql-border));
+  }
+
+  /* Optical legibility floor (>= 12px hard minimum) for legacy micro-utilities */
   .text-\[7px\],
   .text-\[7\.5px\],
   .text-\[8px\],
@@ -1767,7 +1612,9 @@
   .text-\[9px\],
   .text-\[9\.5px\],
   .text-\[10px\],
-  .text-\[10\.5px\] {
+  .text-\[10\.5px\],
+  .text-\[11px\],
+  .text-\[11\.5px\] {
     font-size: 12px !important;
     line-height: 1.4 !important;
   }
@@ -1777,7 +1624,9 @@
     font-style: normal;
   }
 
-  html[lang='bn-BD'] .uppercase {
+  html[lang='bn-BD'] .uppercase,
+  html[lang='bn-BD'] .ql-badge,
+  html[lang='bn-BD'] :is(h1, h2, h3, h4) {
     letter-spacing: 0;
   }
 }

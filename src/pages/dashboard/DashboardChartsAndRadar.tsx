@@ -223,7 +223,7 @@ export function CashFlowActivityCard({
   return (
     <section
       aria-labelledby="cashflow-pulse-heading"
-      className="ql-terra-cash-panel flex h-full flex-col justify-between overflow-hidden"
+      className="rounded-ql-card border border-ql-border bg-slate-900 text-white [.hc_&]:border-2 [.hc_&]:border-ql-border-strong [.hc_&]:bg-ql-surface [.hc_&]:text-ql-ink flex h-full flex-col justify-between overflow-hidden"
     >
       <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5 sm:px-6 sm:pt-6">
         <div className="min-w-0">
