@@ -352,45 +352,51 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
       }
 
       if (canReadMasters) {
-        sources.push({
-          sourceLabel: L('Parties', 'পক্ষ'),
-          run: masterApi.parties(companyId, { search: term, pageSize: 5 }).then((response) =>
-            response.parties.map((party) => ({
-              id: `party:${party.id}`,
-              kind: 'ENTITY' as const,
-              label: party.nameEn,
-              detail: `${L('Party', 'পক্ষ')} · ${party.code} · ${party.type}`,
-              href: `/app/accounting/masters?tab=PARTIES&search=${encodeURIComponent(party.code)}`,
-              icon: Users,
-            })),
-          ),
-        });
-        sources.push({
-          sourceLabel: L('Items', 'আইটেম'),
-          run: masterApi.items(companyId, { search: term, pageSize: 5 }).then((response) =>
-            response.items.map((item) => ({
-              id: `item:${item.id}`,
-              kind: 'ENTITY' as const,
-              label: item.nameEn,
-              detail: `${L('Item', 'আইটেম')} · ${item.sku} · ${item.unit}`,
-              href: `/app/accounting/inventory?search=${encodeURIComponent(item.sku)}`,
-              icon: Package,
-            })),
-          ),
-        });
-        sources.push({
-          sourceLabel: L('Accounts', 'হিসাব'),
-          run: setupApi.accounts(companyId, { search: term }).then((response) =>
-            response.accounts.slice(0, 5).map((account) => ({
-              id: `account:${account.id}`,
-              kind: 'ENTITY' as const,
-              label: `${account.code} · ${account.nameEn}`,
-              detail: `${L('Account', 'হিসাব')} · ${account.accountType} · ${account.controlSubledger}`,
-              href: `/app/accounting/coa?account=${encodeURIComponent(account.code)}`,
-              icon: FileText,
-            })),
-          ),
-        });
+        if (!auth.excludedSections.includes('MASTERS')) {
+          sources.push({
+            sourceLabel: L('Parties', 'পক্ষ'),
+            run: masterApi.parties(companyId, { search: term, pageSize: 5 }).then((response) =>
+              response.parties.map((party) => ({
+                id: `party:${party.id}`,
+                kind: 'ENTITY' as const,
+                label: party.nameEn,
+                detail: `${L('Party', 'পক্ষ')} · ${party.code} · ${party.type}`,
+                href: `/app/accounting/masters?tab=PARTIES&search=${encodeURIComponent(party.code)}`,
+                icon: Users,
+              })),
+            ),
+          });
+        }
+        if (!auth.excludedSections.includes('INVENTORY')) {
+          sources.push({
+            sourceLabel: L('Items', 'আইটেম'),
+            run: masterApi.items(companyId, { search: term, pageSize: 5 }).then((response) =>
+              response.items.map((item) => ({
+                id: `item:${item.id}`,
+                kind: 'ENTITY' as const,
+                label: item.nameEn,
+                detail: `${L('Item', 'আইটেম')} · ${item.sku} · ${item.unit}`,
+                href: `/app/accounting/inventory?search=${encodeURIComponent(item.sku)}`,
+                icon: Package,
+              })),
+            ),
+          });
+        }
+        if (!auth.excludedSections.includes('SETUP')) {
+          sources.push({
+            sourceLabel: L('Accounts', 'হিসাব'),
+            run: setupApi.accounts(companyId, { search: term }).then((response) =>
+              response.accounts.slice(0, 5).map((account) => ({
+                id: `account:${account.id}`,
+                kind: 'ENTITY' as const,
+                label: `${account.code} · ${account.nameEn}`,
+                detail: `${L('Account', 'হিসাব')} · ${account.accountType} · ${account.controlSubledger}`,
+                href: `/app/accounting/coa?account=${encodeURIComponent(account.code)}`,
+                icon: FileText,
+              })),
+            ),
+          });
+        }
       }
 
       if (auth.hasCompanyPermission('VIEW_REPORTS')) {
@@ -429,9 +435,16 @@ function CommandPaletteModal({ onClose }: { onClose: () => void }) {
   );
 
   useEffect(() => {
-    if (!companyId) return undefined;
+    if (!companyId) {
+      ++tokenRef.current;
+      setEntityRows([]);
+      setDegradedSources([]);
+      setSearching(false);
+      return undefined;
+    }
     const term = query.trim();
     if (term.length < 2) {
+      ++tokenRef.current;
       setEntityRows([]);
       setDegradedSources([]);
       setSearching(false);

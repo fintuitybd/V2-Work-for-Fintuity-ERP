@@ -98,7 +98,7 @@ export function PageHeader({
                     </span>
                   )}
                   {last ? null : (
-                    <ChevronRight size={13} aria-hidden className="text-ql-ink-subtle" />
+                    <ChevronRight size={13} aria-hidden className="text-ql-ink-subtle rtl:rotate-180" />
                   )}
                 </li>
               );

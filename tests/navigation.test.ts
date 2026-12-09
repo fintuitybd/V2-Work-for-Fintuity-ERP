@@ -91,6 +91,11 @@ describe('role-aware navigation', () => {
     });
     expect(resolveNavigationPath('/app/sales/new')).toMatchObject({ canonical: true });
     expect(resolveNavigationPath('/app/sales/new')?.section.key).toBe('SALES');
+    expect(resolveNavigationPath('/app/sales/credit-notes/new')).toMatchObject({
+      canonical: true,
+      subLabelEn: 'New credit note',
+    });
+    expect(resolveNavigationPath('/app/sales/credit-notes/new')?.section.key).toBe('SALES');
     expect(resolveNavigationPath('/app/sales/invoices/abc-123')).toMatchObject({ canonical: true });
     expect(resolveNavigationPath('/app/sales/receipts')).toMatchObject({ canonical: true });
     expect(resolveNavigationPath('/app/purchases/inbox')).toMatchObject({ canonical: true });

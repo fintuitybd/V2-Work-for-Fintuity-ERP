@@ -527,6 +527,7 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/sales/orders', section: 'SALES', subLabelEn: 'Orders', subLabelBn: 'অর্ডার' },
   { path: '/app/sales/quotes', section: 'SALES', subLabelEn: 'Quotes', subLabelBn: 'কোটেশন' },
   { path: '/app/sales/credit-notes', section: 'SALES', subLabelEn: 'Credit notes', subLabelBn: 'ক্রেডিট নোট' },
+  { path: '/app/sales/credit-notes/new', section: 'SALES', subLabelEn: 'New credit note', subLabelBn: 'নতুন ক্রেডিট নোট' },
   { path: '/app/sales/receipts', section: 'SALES', subLabelEn: 'Receipts', subLabelBn: 'প্রাপ্তি' },
   { path: '/app/sales/customers', section: 'SALES', subLabelEn: 'Customers', subLabelBn: 'গ্রাহক' },
   { path: '/app/sales/ageing', section: 'SALES', subLabelEn: 'AR ageing', subLabelBn: 'প্রাপ্য এজিং' },

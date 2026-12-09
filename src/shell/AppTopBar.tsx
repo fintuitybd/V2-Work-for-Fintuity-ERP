@@ -33,7 +33,13 @@ import { complianceApi } from '../compliance/api';
 import { usePreferences } from '../preferences/AppPreferences';
 import { queryKeys } from '../query/keys';
 import { appQueryClient } from '../query/queryClient';
-import { getQuickCreateItems, resolveNavigationPath } from './navigation';
+import {
+  SECTION_BY_KEY,
+  canAccessSection,
+  getQuickCreateItems,
+  resolveNavigationPath,
+  visibleNavigationHubs,
+} from './navigation';
 
 export interface AppTopBarProps {
   currentPath: string;
@@ -80,7 +86,7 @@ export function AppTopBar({
   const complianceEnabled =
     Boolean(companyId) &&
     auth.pilotScopeProfile !== 'service_sme' &&
-    !auth.excludedSections.includes('COMPLIANCE');
+    canAccessSection(SECTION_BY_KEY.COMPLIANCE, auth);
 
   const complianceQuery = useQuery(
     {
@@ -119,7 +125,9 @@ export function AppTopBar({
   useEffect(() => {
     if (!menuOpen) return undefined;
     const focusTimer = window.setTimeout(() => {
-      const firstItem = menuPanelRef.current?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemradio"]');
+      const firstItem = menuPanelRef.current?.querySelector<HTMLElement>(
+        '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]',
+      );
       firstItem?.focus();
     }, 0);
     const onPointer = (event: MouseEvent): void => {
@@ -144,7 +152,7 @@ export function AppTopBar({
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = Array.from(
       menuPanelRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])',
+        '[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])',
       ) ?? [],
     );
     if (items.length === 0) return;
@@ -164,8 +172,10 @@ export function AppTopBar({
     }
   };
 
+  const visibleHubs = useMemo(() => visibleNavigationHubs(auth), [auth]);
   const resolved = resolveNavigationPath(currentPath);
   const hub = resolved?.hub ?? null;
+  const visibleHub = hub ? visibleHubs.find((item) => item.key === hub.key) : undefined;
   const section = resolved?.section ?? null;
   const subLabel =
     resolved?.subLabelEn && resolved?.subLabelBn ? L(resolved.subLabelEn, resolved.subLabelBn) : null;
@@ -211,21 +221,33 @@ export function AppTopBar({
         >
           {hub && section && section.key !== 'HOME' ? (
             <>
-              <Link
-                to={hub.path === '/app/accounting' ? '/app/accounting/journals' : hub.path === '/app/settings' ? '/app/settings/company' : hub.path}
-                className="hidden shrink-0 truncate rounded-ql-control px-1.5 py-0.5 text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus sm:inline"
-              >
-                {L(hub.labelEn, hub.labelBn)}
-              </Link>
+              {visibleHub ? (
+                <Link
+                  to={visibleHub.defaultPath}
+                  className="hidden shrink-0 truncate rounded-ql-control px-1.5 py-0.5 text-ql-ink-subtle transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus sm:inline"
+                >
+                  {L(hub.labelEn, hub.labelBn)}
+                </Link>
+              ) : (
+                <span className="hidden shrink-0 truncate px-1.5 py-0.5 text-ql-ink-subtle sm:inline">
+                  {L(hub.labelEn, hub.labelBn)}
+                </span>
+              )}
               <ChevronRight size={13} aria-hidden="true" className="hidden shrink-0 text-ql-ink-subtle rtl:rotate-180 sm:inline" />
               {subLabel ? (
                 <>
-                  <Link
-                    to={section.path}
-                    className="hidden shrink-0 truncate rounded-ql-control px-1.5 py-0.5 text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus md:inline"
-                  >
-                    {L(section.labelEn, section.labelBn)}
-                  </Link>
+                  {canAccessSection(section, auth) ? (
+                    <Link
+                      to={section.path}
+                      className="hidden shrink-0 truncate rounded-ql-control px-1.5 py-0.5 text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus md:inline"
+                    >
+                      {L(section.labelEn, section.labelBn)}
+                    </Link>
+                  ) : (
+                    <span className="hidden shrink-0 truncate px-1.5 py-0.5 text-ql-ink-muted md:inline">
+                      {L(section.labelEn, section.labelBn)}
+                    </span>
+                  )}
                   <ChevronRight size={13} aria-hidden="true" className="hidden shrink-0 text-ql-ink-subtle rtl:rotate-180 md:inline" />
                   <span className="min-w-0 truncate font-semibold text-ql-ink" aria-current="page">
                     {subLabel}
@@ -299,7 +321,8 @@ export function AppTopBar({
               <Popover.Trigger asChild>
                 <button
                   type="button"
-                  aria-label={L('Quick create', 'দ্রুত তৈরি')}
+                  aria-label={L('New quick create', 'নতুন দ্রুত তৈরি')}
+                  title={L('Quick create', 'দ্রুত তৈরি')}
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-ql-control bg-ql-brand px-2.5 text-[12.5px] font-semibold text-ql-brand-ink transition-colors hover:bg-ql-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
                 >
                   <Plus size={14} aria-hidden="true" />
@@ -408,7 +431,7 @@ export function AppTopBar({
                   <div className="mt-2 grid grid-cols-3 gap-1 px-1.5">
                     <button
                       type="button"
-                      role="menuitemradio"
+                      role="menuitemcheckbox"
                       aria-checked={locale === 'bn-BD'}
                       onClick={() => setLocale(locale === 'bn-BD' ? 'en-BD' : 'bn-BD')}
                       className="flex min-h-8 items-center justify-center gap-1 rounded-ql-control border border-ql-border bg-ql-surface px-1.5 py-1 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
@@ -418,7 +441,7 @@ export function AppTopBar({
                     </button>
                     <button
                       type="button"
-                      role="menuitemradio"
+                      role="menuitemcheckbox"
                       aria-checked={numeralScript === 'bn'}
                       onClick={() => setNumeralScript(numeralScript === 'bn' ? 'latin' : 'bn')}
                       className="flex min-h-8 items-center justify-center gap-1 rounded-ql-control border border-ql-border bg-ql-surface px-1.5 py-1 text-[12px] font-medium text-ql-ink hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
@@ -429,7 +452,7 @@ export function AppTopBar({
                     </button>
                     <button
                       type="button"
-                      role="menuitemradio"
+                      role="menuitemcheckbox"
                       aria-checked={grouping === 'LAKH_CRORE'}
                       onClick={() => setGrouping(grouping === 'LAKH_CRORE' ? 'MILLIONS' : 'LAKH_CRORE')}
                       className="flex min-h-8 items-center justify-center rounded-ql-control border border-ql-border bg-ql-surface px-1.5 py-1 text-[12px] font-semibold text-ql-accent hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"

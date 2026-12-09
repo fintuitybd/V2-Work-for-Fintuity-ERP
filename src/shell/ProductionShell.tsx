@@ -353,6 +353,7 @@ const NESTED_SECTION_ROUTES = (
     <Route path="sales/orders" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/quotes" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/credit-notes" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/credit-notes/new" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/credit-notes/:id" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/receipts" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/receipts/:id" element={<SectionRoute sectionKey="SALES" />} />

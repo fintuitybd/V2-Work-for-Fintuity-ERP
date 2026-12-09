@@ -72,6 +72,9 @@ describe('production shell (Precision OS V3 6-hub shell)', () => {
     expect(html).toContain('People &amp; Reports');
     expect(html).toContain('Settings');
     expect(html).toContain('+ New');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-label="New quick create"');
     expect(html).toContain('⌘K');
     expect(html).toContain('BDT');
     expect(html).not.toContain('ql-terra-');
@@ -112,6 +115,35 @@ describe('production shell (Precision OS V3 6-hub shell)', () => {
     expect(html).not.toContain('href="/app/sales"');
     expect(html).not.toContain('href="/app/purchases"');
     expect(html).not.toContain('href="/app/banking"');
+  });
+
+  it('scopes hub breadcrumb links by role and suppresses links for forbidden URLs', () => {
+    const payrollRunsHtml = renderShell(payrollOperatorMe(), '/app/payroll/runs');
+    expect(payrollRunsHtml).toMatch(/<a[^>]*href="\/app\/payroll"[^>]*>People &amp; Reports<\/a>/);
+    expect(payrollRunsHtml).not.toContain('href="/app/reports"');
+
+    const payrollForbiddenHtml = renderShell(payrollOperatorMe(), '/app/sales/new');
+    expect(payrollForbiddenHtml).toContain('You do not have access to this screen');
+    expect(payrollForbiddenHtml).toMatch(/<span[^>]*>Sales<\/span>/);
+    expect(payrollForbiddenHtml).not.toContain('href="/app/sales"');
+
+    const auditorAccountHtml = renderShell(auditorMe(), '/app/settings/account');
+    expect(auditorAccountHtml).toMatch(/<a[^>]*href="\/app\/account"[^>]*>Settings<\/a>/);
+    expect(auditorAccountHtml).not.toContain('href="/app/settings/company"');
+  });
+
+  it('renders 404 NotFoundPage for unknown subpaths and handles legacy ?tab= URLs without throwing', () => {
+    const unknownHtml = renderShell(ownerMe(), '/app/sales/unknown');
+    expect(unknownHtml).toContain('This page does not exist');
+    expect(unknownHtml).toContain('404');
+
+    const legacyHtml = renderShell(ownerMe(), '/app/sales?tab=RECEIPTS');
+    expect(legacyHtml).toContain('Sales');
+    expect(legacyHtml).not.toContain('This page does not exist');
+
+    const creditNoteNewHtml = renderShell(ownerMe(), '/app/sales/credit-notes/new');
+    expect(creditNoteNewHtml).toContain('New credit note');
+    expect(creditNoteNewHtml).not.toContain('This page does not exist');
   });
 
   it('renders cleanly when mounted inside a parent /app/* route', () => {
