@@ -108,6 +108,19 @@ const environmentSchema = z.object({
     .transform((value) => (value === undefined ? undefined : value === 'true')),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+
+  // Background job queue (pg-boss) configuration.
+  JOB_QUEUE_SCHEMA: z
+    .string()
+    .regex(/^[a-z_][a-z0-9_]{0,62}$/, 'JOB_QUEUE_SCHEMA must be a valid lowercase PostgreSQL identifier')
+    .default('pgboss'),
+  JOB_WORKER_ENABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value === 'true'),
+  JOB_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
+  JOB_DEFAULT_RETRY_LIMIT: z.coerce.number().int().min(0).max(20).default(3),
+  JOB_DEFAULT_RETRY_DELAY_SECONDS: z.coerce.number().int().min(1).max(3_600).default(5),
 });
 
 export type NodeEnvironment = z.infer<typeof environmentSchema>['NODE_ENV'];
@@ -167,6 +180,11 @@ export interface AppConfig {
   emailFrom: string;
   email: EmailConfig;
   pilotScopeProfile: PilotScopeProfile;
+  jobQueueSchema: string;
+  jobWorkerEnabled: boolean;
+  jobPollIntervalMs: number;
+  jobDefaultRetryLimit: number;
+  jobDefaultRetryDelaySeconds: number;
 }
 
 export class ConfigurationError extends Error {
@@ -256,5 +274,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       outboxDir: env.EMAIL_OUTBOX_DIR,
     },
     pilotScopeProfile: env.PILOT_SCOPE_PROFILE,
+    jobQueueSchema: env.JOB_QUEUE_SCHEMA,
+    jobWorkerEnabled: env.JOB_WORKER_ENABLED,
+    jobPollIntervalMs: env.JOB_POLL_INTERVAL_MS,
+    jobDefaultRetryLimit: env.JOB_DEFAULT_RETRY_LIMIT,
+    jobDefaultRetryDelaySeconds: env.JOB_DEFAULT_RETRY_DELAY_SECONDS,
   };
 }

@@ -7,6 +7,7 @@ declare module 'fastify' {
     db: Pool;
     orm: Database;
     pilotScopeProfile: PilotScopeProfile;
+    jobQueueSchema: string;
   }
 }
 

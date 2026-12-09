@@ -28,6 +28,8 @@ import { auditRoutes } from './routes/audit.ts';
 import { complianceRoutes } from './routes/compliance.ts';
 import { payrollRoutes } from './routes/payroll.ts';
 import { coaAndTaxAutomationRoutes } from './routes/coaAndTaxAutomation.ts';
+import { jobRoutes } from './jobs/queue.ts';
+import { createJobWorker, type JobWorker } from './jobs/worker.ts';
 import { organisationRoutes } from './routes/organisations.ts';
 import { healthRoutes } from './routes/health.ts';
 import { metaRoutes } from './routes/meta.ts';
@@ -47,6 +49,8 @@ export interface BuildAppOptions {
   logger: Logger;
   /** Tests inject a memory sender; production wiring decides the delivery provider. */
   emailSender?: EmailSender;
+  /** Optional managed background job worker lifecycle. */
+  jobWorker?: JobWorker;
 }
 
 /**
@@ -68,6 +72,7 @@ export async function buildApp(options: BuildAppOptions) {
   app.decorate('db', tenantPool);
   app.decorate('orm', createDatabase(tenantPool));
   app.decorate('pilotScopeProfile', config.pilotScopeProfile ?? 'full');
+  app.decorate('jobQueueSchema', config.jobQueueSchema);
 
   app.addHook('onRequest', async (request) => {
     request.log.info(
@@ -160,6 +165,16 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(complianceRoutes, { prefix: '/api/v1' });
   await app.register(payrollRoutes, { prefix: '/api/v1' });
   await app.register(coaAndTaxAutomationRoutes, { prefix: '/api/v1' });
+  await app.register(jobRoutes, { prefix: '/api/v1', jobQueueSchema: config.jobQueueSchema });
+
+  const activeWorker =
+    options.jobWorker ?? (config.jobWorkerEnabled ? createJobWorker({ pool, config, logger }) : undefined);
+  if (activeWorker) {
+    await activeWorker.start();
+    app.addHook('onClose', async () => {
+      await activeWorker.stop();
+    });
+  }
 
   if (config.nodeEnv === 'production' && config.emailTransport === 'file') {
     logger.warn(
