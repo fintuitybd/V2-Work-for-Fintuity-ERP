@@ -73,6 +73,19 @@ export default defineConfig(({ mode }) => {
     build: {
       target: 'es2022',
       chunkSizeWarningLimit: 1600,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/@tanstack/')) {
+              return 'tanstack-vendor';
+            }
+            if (id.includes('node_modules/@radix-ui/')) {
+              return 'radix-vendor';
+            }
+            return undefined;
+          },
+        },
+      },
     },
   };
 });

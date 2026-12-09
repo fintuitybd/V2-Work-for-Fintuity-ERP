@@ -5,8 +5,21 @@
 // again on the server for every read and write; this layer only avoids opening an obviously
 // forbidden screen.
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type LazyExoticComponent,
+} from 'react';
+import { QueryClientContext, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { appQueryClient, invalidateCompanyQueries } from '../query/queryClient';
 import { Keyboard } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { usePreferences } from '../preferences/AppPreferences';
@@ -74,6 +87,7 @@ function readRail(): boolean {
 
 function ProductionShellContent() {
   const auth = useAuth();
+  const queryClient = useQueryClient();
   const { locale, publishToast } = usePreferences();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -86,7 +100,16 @@ function ProductionShellContent() {
   const contentRef = useRef<HTMLDivElement>(null);
   const skipLinkRef = useRef<HTMLAnchorElement>(null);
   const handledCompanyParamRef = useRef<string | null>(null);
+  const previousCompanyIdRef = useRef<string | null>(auth.activeCompany?.id ?? null);
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
+
+  useEffect(() => {
+    const nextCompanyId = auth.activeCompany?.id ?? null;
+    const prevCompanyId = previousCompanyIdRef.current;
+    if (prevCompanyId === nextCompanyId) return;
+    previousCompanyIdRef.current = nextCompanyId;
+    void invalidateCompanyQueries(queryClient, prevCompanyId);
+  }, [auth.activeCompany?.id, queryClient]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
@@ -289,9 +312,14 @@ function ProductionShellContent() {
 }
 
 export default function ProductionShell() {
-  return (
+  const existingQueryClient = useContext(QueryClientContext);
+  const shell = (
     <AppPreferencesProvider>
       <ProductionShellContent />
     </AppPreferencesProvider>
   );
+  if (existingQueryClient) {
+    return shell;
+  }
+  return <QueryClientProvider client={appQueryClient}>{shell}</QueryClientProvider>;
 }

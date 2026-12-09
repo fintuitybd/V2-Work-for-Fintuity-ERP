@@ -23,6 +23,7 @@ import { purchaseRoutes } from './routes/purchases.ts';
 import { treasuryRoutes } from './routes/treasury.ts';
 import { bankingRoutes } from './routes/banking.ts';
 import { reportRoutes } from './routes/reports.ts';
+import { dashboardRoutes } from './routes/dashboard.ts';
 import { closeRoutes } from './routes/close.ts';
 import { auditRoutes } from './routes/audit.ts';
 import { complianceRoutes } from './routes/compliance.ts';
@@ -165,6 +166,7 @@ export async function buildApp(options: BuildAppOptions) {
   await app.register(treasuryRoutes, { prefix: '/api/v1' });
   await app.register(bankingRoutes, { prefix: '/api/v1' });
   await app.register(reportRoutes, { prefix: '/api/v1' });
+  await app.register(dashboardRoutes, { prefix: '/api/v1' });
   await app.register(closeRoutes, { prefix: '/api/v1' });
   await app.register(auditRoutes, { prefix: '/api/v1' });
   await app.register(complianceRoutes, { prefix: '/api/v1' });
