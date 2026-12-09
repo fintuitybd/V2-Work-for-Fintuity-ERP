@@ -5,10 +5,10 @@
 ## Current Pointer (Parsed by `scripts/session-preflight.mjs`)
 
 - **Active Phase:** `PHASE_01`
-- **Active Task:** `Task 3`
-- **Last Verified SHA:** `52f639b`
+- **Active Task:** `Task 4`
+- **Last Verified SHA:** `9f3bb43`
 - **Active Prompt File:** `docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_01_POSTGRES_RLS_SCALE_AND_ASYNC_CORE.md`
-- **Next Action:** `Continue Phase 01 Tasks 3–4 (pg-boss transactional job queue, S3/R2 encrypted document vault, Phase 01 gate + final-reviewer)`
+- **Next Action:** `Continue Phase 01 Task 4 (S3/R2 encrypted document vault, attachments FORCE RLS, backup-restore-drill grants, Phase 01 gate + final-reviewer)`
 
 ---
 
@@ -30,7 +30,7 @@ Continue PHASE_01 of the Fintuity World-Stage ERP plan on branch `feat/phase-01-
 |  Phase  | Slice / Scope                                                                                |  Status   | Base SHA  |  End SHA  | Verification Receipt                                                                                                                            |
 | :-----: | :------------------------------------------------------------------------------------------- | :-------: | :-------: | :-------: | :---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **00**  | Stabilize CI, Security, Payroll PII, Idempotency, KPI & IFRS Metadata                        |  `DONE`   | `318c9f9` | `7edca8f` | Tasks 1–5 + `final-reviewer` ✅ (`audit`/`format:check`/`typecheck`/`lint` exit 0; `npm test` 43 files 292/292; `test:server` 44 files 349/349) |
-| **01**  | Postgres `FORCE RLS`, Period Cubes, >1k Assets, `pg-boss`, S3 Vault                          | `IN_PROGRESS` | `ff2a83c` |     —     | Tasks 1–2 ✅ (`52f639b`; T1 `test:server` 45/45 365/365; T2 `periodCubesAndAssetScale`/`reports`/`ledger`/`fixedAssetDepreciation`/`migrations` 5/5 68/68; `typecheck`/`lint`/`prettier` exit 0) |
+| **01**  | Postgres `FORCE RLS`, Period Cubes, >1k Assets, `pg-boss`, S3 Vault                          | `IN_PROGRESS` | `ff2a83c` |     —     | Tasks 1–3 ✅ (`9f3bb43`; T1 `test:server` 45/45 365/365; T2 5/5 68/68; T3 `jobQueue.test.ts` 10/10, `typecheck:server`/`lint` exit 0, `spec-reviewer` + `code-reviewer` + `re-reviewer` ✅) |
 | **02**  | Precision OS V3 Tokens, TanStack Query, 6-Hub Shell, Virtual DataGrid, `/dashboard/snapshot` | `PENDING` |     —     |     —     | Blocked on Phase 01                                                                                                                             |
 | **03A** | Redesigned Command Center (`/app`) + Sales/AR Workstation                                    | `PENDING` |     —     |     —     | Blocked on Phase 02                                                                                                                             |
 | **03B** | Spend/AP Split-Screen PDF+OCR Studio + 1-Key Banking Reconcile Queue                         | `PENDING` |     —     |     —     | Blocked on Phase 03A                                                                                                                            |
@@ -55,6 +55,7 @@ Continue PHASE_01 of the Fintuity World-Stage ERP plan on branch `feat/phase-01-
 | `2026-12-05` | `P00/Gate`  | `Parked` | Completed Phase 00 (`318c9f9..7edca8f`) with `final-reviewer` (`318c9f9..cdd1d0c`) + `re-reviewer` (`cdd1d0c..7edca8f`) APPROVED. Remaining non-blocking minors parked: standardize `payrollService.ts` sibling helpers (`mapEmployee`/`listEmployees`/`getEmployee`/`computeOrSavePayrollDraft`) to `includeSensitivePii=false` before Phase 04 custom RBAC; `supplierAdvanceService` single-row replay lookup; `bun.lock` stale ref; `smartImportCoa` dryRun preview / minor test additions. |
 | `2026-12-05` | `P01/T1`    | `Ruling` | Migration `0039` provisions `fintuity_rls_app` (`NOBYPASSRLS`) for superuser pools (never dropped in `.down.sql`), excludes pre-tenant `company_memberships` and `invitation_companies`, uses split policies on global-default & dual-scope audit tables, and wires Fastify routes via `wrapPoolWithTenantContext` `Proxy`. Non-blocking follow-ups parked for Phase 01 review: `wrapPoolWithTenantContext.connect()` / `app.orm.transaction` guard, `processMfsWebhook` 404 on unknown company, `applyOrganisationSessionSettings` reuse in `acceptInvitation`. |
 | `2026-12-05` | `P01/T2`    | `Parked` | Completed Task 2 (`52f639b`): `0040_account_period_balances` (`FORCE RLS`, `fintuity_rls_app` grants, `trg_journals_refresh_period_balances`), hybrid `loadAccountBalances`, and summarized/500-row `UNNEST` fixed-asset depreciation (updated `ledger.test.ts` 1,001-asset expectation from 2 split journals to 1 summarized journal). Parked minor recommendations: >1k distinct-pair single-branch unit test, `queryTrialBalanceRows` cube upgrade, `reverseFixedAssetEvent` bulk batching. |
+| `2026-12-09` | `P01/T3`    | `Ruling` | Completed Task 3 (`9f3bb43`): `pg-boss` v12 transactional queue (`enqueueTenantJob`, `createJobWorker`, `exportJob`, `GET /companies/:companyId/jobs/:jobId`), tenant-scoped `fintuity_job_singleton_active_idx` `(name, (data->>'companyId'), singleton_key)`, least-privilege `SELECT, INSERT` grants on `pgboss` to `fintuity_rls_app`, `AppError`-only production error details, and `wrapPoolWithTenantContext` inside worker handlers. |
 
 ---
 
