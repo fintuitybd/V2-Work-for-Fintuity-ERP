@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -263,7 +263,48 @@ describe('objectStore & storage configuration', () => {
     expect(parsedUrl.searchParams.get('X-Amz-Expires')).toBe('600');
     expect(parsedUrl.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
     expect(presigned.headers['content-type']).toBe('application/pdf');
+    expect(presigned.headers['x-amz-content-sha256']).toBe(digest);
     expect(presigned.headers['x-amz-server-side-encryption']).toBe('AES256');
+
+    // Deterministic AWS SigV4 verification from presigned URL & headers (HashedPayload === digest)
+    const encodeRfc3986 = (value: string) =>
+      encodeURIComponent(value).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+    const amzDate = parsedUrl.searchParams.get('X-Amz-Date')!;
+    const dateStamp = amzDate.slice(0, 8);
+    const credential = parsedUrl.searchParams.get('X-Amz-Credential')!;
+    const credentialScope = credential.split('/').slice(1).join('/');
+    const signedHeadersList = parsedUrl.searchParams.get('X-Amz-SignedHeaders')!.split(';');
+    const signedHeaderMap: Record<string, string> = {
+      ...Object.fromEntries(Object.entries(presigned.headers).map(([k, v]) => [k.toLowerCase(), v])),
+      host: parsedUrl.host,
+    };
+    const canonicalHeaders = signedHeadersList.map((k) => `${k}:${signedHeaderMap[k]}\n`).join('');
+    const queryEntries: Array<[string, string]> = [];
+    for (const [k, v] of parsedUrl.searchParams.entries()) {
+      if (k !== 'X-Amz-Signature') {
+        queryEntries.push([k, v]);
+      }
+    }
+    queryEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const canonicalQueryString = queryEntries.map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`).join('&');
+    const canonicalRequest = [
+      presigned.method,
+      parsedUrl.pathname,
+      canonicalQueryString,
+      canonicalHeaders,
+      signedHeadersList.join(';'),
+      digest,
+    ].join('\n');
+    const canonicalRequestHash = createHash('sha256').update(canonicalRequest, 'utf8').digest('hex');
+    const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, canonicalRequestHash].join('\n');
+    const kDate = createHmac('sha256', 'AWS4wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY')
+      .update(dateStamp, 'utf8')
+      .digest();
+    const kRegion = createHmac('sha256', kDate).update('auto', 'utf8').digest();
+    const kService = createHmac('sha256', kRegion).update('s3', 'utf8').digest();
+    const kSigning = createHmac('sha256', kService).update('aws4_request', 'utf8').digest();
+    const expectedSignature = createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
+    expect(parsedUrl.searchParams.get('X-Amz-Signature')).toBe(expectedSignature);
   });
 
   it('aborts oversized S3 streams immediately with 413 ATTACHMENT_TOO_LARGE without buffering full payload', async () => {

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { withTenantContext, withTransaction } from '../db/transaction.ts';
+import { getActiveTenantContext, withTenantContext, withTransaction } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { formatPoishaAsBdt, parseBdtToPoisha } from '../company/money.ts';
@@ -856,12 +856,12 @@ export async function processMfsWebhook(
     [parsed.companyId],
   );
   const organisationId = companyRow.rows[0]?.organisation_id;
-  if (organisationId) {
-    return withTenantContext(pool, { companyId: parsed.companyId, organisationId }, (client) =>
-      processMfsWebhookWithinTransaction(client, parsed),
-    );
+  if (!organisationId) {
+    throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
   }
-  return withTransaction(pool, (client) => processMfsWebhookWithinTransaction(client, parsed));
+  return withTenantContext(pool, { companyId: parsed.companyId, organisationId }, (client) =>
+    processMfsWebhookWithinTransaction(client, parsed),
+  );
 }
 
 async function processMfsWebhookWithinTransaction(
@@ -1411,7 +1411,7 @@ export async function reconcilePgwBatch(
     ),
   );
 
-  return withTransaction(pool, async (client) => {
+  const runBatch = async (client: PoolClient): Promise<PgwBatchReconciliationResult> => {
     const events: MfsWebhookEventDto[] = [];
     let reconciledCount = 0;
     let replayedCount = 0;
@@ -1470,7 +1470,20 @@ export async function reconcilePgwBatch(
       totalNetSettledBdt: formatPoishaAsBdt(totalNet),
       events,
     };
-  });
+  };
+
+  if (getActiveTenantContext()?.companyId === input.companyId) {
+    return withTransaction(pool, runBatch);
+  }
+  const companyRow = await pool.query<{ organisation_id: string }>(
+    `SELECT organisation_id FROM companies WHERE id = $1 LIMIT 1`,
+    [input.companyId],
+  );
+  const organisationId = companyRow.rows[0]?.organisation_id;
+  if (!organisationId) {
+    throw new AppError(404, 'COMPANY_NOT_FOUND', 'Company not found.');
+  }
+  return withTenantContext(pool, { companyId: input.companyId, organisationId }, runBatch);
 }
 
 export async function listMfsWebhookEvents(

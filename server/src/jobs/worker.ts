@@ -146,11 +146,14 @@ export function createJobWorker(options: CreateJobWorkerOptions): JobWorker {
                 'job failed',
               );
               if (error instanceof AppError) {
-                const clientSafeError = Object.assign(
-                  new AppError(error.statusCode, error.code, error.message, error.details),
-                  { safeForClient: true as const },
-                );
-                throw clientSafeError;
+                if (error.statusCode < 500) {
+                  const clientSafeError = Object.assign(
+                    new AppError(error.statusCode, error.code, error.message, error.details),
+                    { safeForClient: true as const },
+                  );
+                  throw clientSafeError;
+                }
+                throw error;
               }
               throw error;
             }

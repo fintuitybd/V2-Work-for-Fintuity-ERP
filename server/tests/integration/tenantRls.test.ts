@@ -638,6 +638,34 @@ describe.skipIf(!databaseAvailable)('PostgreSQL FORCE ROW LEVEL SECURITY & tenan
     expect(directOrgCtx.auditIds).not.toContain(foreignOrgAuditId);
     expect(getActiveScope()).toBeUndefined();
   });
+
+  it('rejects direct tenantPool.connect() inside runWithTenantAsyncContext with DIRECT_POOL_CONNECT_FORBIDDEN', async () => {
+    const tenantPool = wrapPoolWithTenantContext(database.pool);
+
+    await runWithTenantAsyncContext(
+      { companyId: fixture.companies.alpha.id, organisationId: fixture.organisationId },
+      async () => {
+        await expect(tenantPool.connect()).rejects.toMatchObject({
+          statusCode: 500,
+          code: 'DIRECT_POOL_CONNECT_FORBIDDEN',
+        });
+
+        await new Promise<void>((resolve, reject) => {
+          (tenantPool as unknown as { connect: (cb: (err?: unknown) => void) => void }).connect((err) => {
+            try {
+              expect(err).toMatchObject({
+                statusCode: 500,
+                code: 'DIRECT_POOL_CONNECT_FORBIDDEN',
+              });
+              resolve();
+            } catch (assertionError) {
+              reject(assertionError);
+            }
+          });
+        });
+      },
+    );
+  });
 });
 
 describe.skipIf(!databaseAvailable)('end-to-end execution under a real non-superuser LOGIN NOBYPASSRLS role', () => {

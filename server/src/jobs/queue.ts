@@ -215,6 +215,10 @@ async function ensureSingletonKeyIndex(pool: Pool, schema: string): Promise<void
        ON "${validSchema}".job (name, (data->>'companyId'), singleton_key)
       WHERE singleton_key IS NOT NULL AND state IN ('created', 'retry', 'active')`,
   );
+  await rawPool.query(
+    `CREATE INDEX IF NOT EXISTS fintuity_job_id_lookup_idx
+       ON "${validSchema}".job (id)`,
+  );
 }
 
 function mapPgBossState(state: string): TenantJobStatus {

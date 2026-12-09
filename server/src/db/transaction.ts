@@ -246,6 +246,24 @@ export function wrapPoolWithTenantContext(pool: Pool): Pool {
           );
         };
       }
+      if (prop === 'connect') {
+        return (...args: unknown[]) => {
+          if (getActiveScope()) {
+            const err = new AppError(
+              500,
+              'DIRECT_POOL_CONNECT_FORBIDDEN',
+              'Direct pool.connect() is forbidden inside an active tenant context; use withTransaction, withTenantContext, or withReadOnlySnapshot.',
+            );
+            const cb = args.find((arg) => typeof arg === 'function') as ((error: Error) => void) | undefined;
+            if (cb) {
+              cb(err);
+              return;
+            }
+            return Promise.reject(err);
+          }
+          return (rawPool.connect as (...a: unknown[]) => unknown)(...args);
+        };
+      }
       const value = Reflect.get(target, prop, target);
       return typeof value === 'function' ? value.bind(target) : value;
     },

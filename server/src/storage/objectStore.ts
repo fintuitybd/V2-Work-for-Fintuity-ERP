@@ -677,7 +677,7 @@ export class S3ObjectStore implements ObjectStore {
       canonicalQueryString,
       canonicalHeaders,
       signedHeaders,
-      'UNSIGNED-PAYLOAD',
+      input.sha256Hex.toLowerCase(),
     ].join('\n');
 
     const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, sha256HexString(canonicalRequest)].join('\n');

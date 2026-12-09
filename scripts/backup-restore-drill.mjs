@@ -292,7 +292,7 @@ async function main() {
         SELECT relname, relrowsecurity, relforcerowsecurity
           FROM pg_class
          WHERE relnamespace = 'public'::regnamespace
-           AND relname IN ('journals', 'attachments', 'attachment_links')
+           AND relname IN ('journals', 'attachments', 'attachment_links', 'account_period_balances')
       `);
       for (const row of rlsFlags.rows) {
         if (!row.relrowsecurity || !row.relforcerowsecurity) {
@@ -306,7 +306,12 @@ async function main() {
         await client.query("SELECT set_config('app.current_company_id', '', true)");
         const journalsRls = await client.query('SELECT count(*)::int AS count FROM journals');
         const attachmentsRls = await client.query('SELECT count(*)::int AS count FROM attachments');
-        if (journalsRls.rows[0]?.count !== 0 || attachmentsRls.rows[0]?.count !== 0) {
+        const balancesRls = await client.query('SELECT count(*)::int AS count FROM account_period_balances');
+        if (
+          journalsRls.rows[0]?.count !== 0 ||
+          attachmentsRls.rows[0]?.count !== 0 ||
+          balancesRls.rows[0]?.count !== 0
+        ) {
           throw new Error('FORCE RLS verification returned non-zero rows without tenant context.');
         }
         await client.query('COMMIT');
@@ -315,7 +320,9 @@ async function main() {
         throw error;
       }
     });
-    process.stdout.write('PASS restored fintuity_rls_app grants and verified FORCE RLS isolation on journals and attachments\n');
+    process.stdout.write(
+      'PASS restored fintuity_rls_app grants and verified FORCE RLS isolation on journals, attachments, and account_period_balances\n',
+    );
 
     const targetResult = await withClient(targetUrl, async (client) => {
       const sentinel = await client.query('SELECT name, company FROM demo_requests WHERE id = $1', [sentinelId]);

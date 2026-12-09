@@ -16,7 +16,7 @@ import {
   type AppInstance,
   type AuthCookies,
 } from '../helpers/identity.ts';
-import { getWebhookSecret } from '../../src/banking/mfsWebhookService.ts';
+import { getWebhookSecret, processMfsWebhook } from '../../src/banking/mfsWebhookService.ts';
 
 const databaseAvailable = Boolean(testDatabaseUrl());
 
@@ -1141,5 +1141,40 @@ describe.skipIf(!databaseAvailable)('Phase 22: MFS Webhooks & PGW Settlement Rec
       [fixture.companyId, suspenseAccountId],
     );
     expect(suspenseAfterSplit.rows[0]!.net_poisha).toBe('0');
+  });
+
+  it('rejects processMfsWebhook for an unknown companyId with 404 COMPANY_NOT_FOUND', async () => {
+    const unknownCompanyId = randomUUID();
+    const secret = getWebhookSecret('BKASH');
+    const payload = {
+      externalTrxId: `BKASH-UNKNOWN-${randomUUID().slice(0, 8)}`,
+      amount: '500.00',
+      mdrFeeBps: 150,
+      valueDate: '2026-11-15',
+    };
+    const rawPayload = JSON.stringify(payload);
+    const signature = signPayload(payload, secret);
+
+    await expect(
+      processMfsWebhook(database.pool, {
+        companyId: unknownCompanyId,
+        provider: 'BKASH',
+        signature,
+        rawPayload,
+        payload,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'COMPANY_NOT_FOUND',
+    });
+
+    const routeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${unknownCompanyId}/banking/mfs/webhooks/bkash`,
+      headers: { 'x-bkash-signature': signature },
+      payload,
+    });
+    expect(routeRes.statusCode).toBe(404);
+    expect(routeRes.json<{ code: string }>().code).toBe('COMPANY_NOT_FOUND');
   });
 });

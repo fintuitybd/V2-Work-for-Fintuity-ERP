@@ -476,29 +476,16 @@ export async function confirmPresignedAttachmentUpload(
     return res.rows.length > 0;
   });
 
-  let uploadedBuffer: Buffer;
+  let validated: ReturnType<typeof validateAttachmentPayload>;
   try {
-    uploadedBuffer = await objectStore.getObject({
+    const uploadedBuffer = await objectStore.getObject({
       key: input.storageKey,
       expectedSha256Hex: normalizedSha256,
       encryptionAlgorithm,
       encryptionIv: null,
       encryptionAuthTag: null,
     });
-  } catch (error) {
-    if (error instanceof AppError && error.code === 'ATTACHMENT_INTEGRITY_ERROR') {
-      const details =
-        error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : null;
-      if (details?.reason === 'OBJECT_NOT_FOUND') {
-        throw new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Uploaded attachment object was not found in storage.');
-      }
-      throw new AppError(400, 'CHECKSUM_MISMATCH', 'Uploaded attachment SHA-256 checksum does not match payload.');
-    }
-    throw error;
-  }
 
-  let validated: ReturnType<typeof validateAttachmentPayload>;
-  try {
     validated = validateAttachmentPayload({
       fileName: input.fileName,
       mimeType: input.mimeType,
@@ -510,8 +497,24 @@ export async function confirmPresignedAttachmentUpload(
       throw new AppError(400, 'SIZE_MISMATCH', 'Uploaded attachment size does not match declared sizeBytes.');
     }
   } catch (error) {
-    if (!existingForStorageKey) {
+    const details =
+      error instanceof AppError && error.details && typeof error.details === 'object'
+        ? (error.details as Record<string, unknown>)
+        : null;
+    const isObjectNotFound =
+      error instanceof AppError &&
+      error.code === 'ATTACHMENT_INTEGRITY_ERROR' &&
+      details?.reason === 'OBJECT_NOT_FOUND';
+
+    if (!existingForStorageKey && !isObjectNotFound) {
       await objectStore.deleteObject(input.storageKey).catch(() => undefined);
+    }
+
+    if (error instanceof AppError && error.code === 'ATTACHMENT_INTEGRITY_ERROR') {
+      if (isObjectNotFound) {
+        throw new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Uploaded attachment object was not found in storage.');
+      }
+      throw new AppError(400, 'CHECKSUM_MISMATCH', 'Uploaded attachment SHA-256 checksum does not match payload.');
     }
     throw error;
   }

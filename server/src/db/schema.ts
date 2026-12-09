@@ -3145,3 +3145,43 @@ export const attachmentLinks = pgTable(
     index('attachment_links_entity_idx').on(t.companyId, t.entityType, t.entityId, t.createdAt),
   ],
 );
+
+export const accountPeriodBalances = pgTable(
+  'account_period_balances',
+  {
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    periodId: uuid('period_id').notNull(),
+    accountId: uuid('account_id').notNull(),
+    bookType: text('book_type').notNull().default('STATUTORY_BD'),
+    branchId: uuid('branch_id'),
+    branchKey: uuid('branch_key').notNull(),
+    debitPoisha: bigint('debit_poisha', { mode: 'bigint' }).notNull().default(0n),
+    creditPoisha: bigint('credit_poisha', { mode: 'bigint' }).notNull().default(0n),
+    lineCount: bigint('line_count', { mode: 'bigint' }).notNull().default(0n),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.companyId, t.periodId, t.accountId, t.bookType, t.branchKey],
+    }),
+    foreignKey({
+      name: 'account_period_balances_period_fk',
+      columns: [t.companyId, t.periodId],
+      foreignColumns: [periods.companyId, periods.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'account_period_balances_account_fk',
+      columns: [t.companyId, t.accountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'account_period_balances_branch_fk',
+      columns: [t.companyId, t.branchId],
+      foreignColumns: [branches.companyId, branches.id],
+    }).onDelete('restrict'),
+    index('account_period_balances_company_period_idx').on(t.companyId, t.periodId, t.branchId),
+    index('account_period_balances_company_account_idx').on(t.companyId, t.accountId, t.periodId),
+  ],
+);

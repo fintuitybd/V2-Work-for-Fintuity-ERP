@@ -737,6 +737,36 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
       expect(badSizeConfirm.json<{ code: string }>().code).toBe('SIZE_MISMATCH');
       expect(storedObjects.size).toBe(0);
 
+      // 5b. Confirm with checksum-mismatched object fails closed (400 CHECKSUM_MISMATCH) and deletes orphan blob
+      const mismatchedPayload = Buffer.from(`%PDF-1.7\nTampered Upload ${randomUUID()}\n%%EOF\n`, 'utf8');
+      const mismatchedPutRes = await fakeFetch(presignBody.upload.url, {
+        method: presignBody.upload.method,
+        headers: presignBody.upload.headers,
+        body: new Uint8Array(mismatchedPayload),
+      });
+      expect(mismatchedPutRes.ok).toBe(true);
+      expect(storedObjects.size).toBe(1);
+
+      const badChecksumConfirm = await s3App.inject({
+        method: 'POST',
+        url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+        headers: {
+          ...authHeaders(fixture.users.alphaAccountant.cookies),
+          'content-type': 'application/json',
+        },
+        payload: {
+          mode: 'confirm',
+          storageKey: presignBody.storageKey,
+          fileName: 'presigned-invoice.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: mismatchedPayload.length,
+          sha256: pdfHash,
+        },
+      });
+      expect(badChecksumConfirm.statusCode).toBe(400);
+      expect(badChecksumConfirm.json<{ code: string }>().code).toBe('CHECKSUM_MISMATCH');
+      expect(storedObjects.size).toBe(0);
+
       // Re-PUT valid payload before confirming
       const rePutRes = await fakeFetch(presignBody.upload.url, {
         method: presignBody.upload.method,
