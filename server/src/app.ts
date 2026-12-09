@@ -30,6 +30,8 @@ import { payrollRoutes } from './routes/payroll.ts';
 import { coaAndTaxAutomationRoutes } from './routes/coaAndTaxAutomation.ts';
 import { jobRoutes } from './jobs/queue.ts';
 import { createJobWorker, type JobWorker } from './jobs/worker.ts';
+import { attachmentRoutes } from './routes/attachments.ts';
+import { createObjectStore, type ObjectStore } from './storage/objectStore.ts';
 import { organisationRoutes } from './routes/organisations.ts';
 import { healthRoutes } from './routes/health.ts';
 import { metaRoutes } from './routes/meta.ts';
@@ -51,6 +53,8 @@ export interface BuildAppOptions {
   emailSender?: EmailSender;
   /** Optional managed background job worker lifecycle. */
   jobWorker?: JobWorker;
+  /** Optional object store override for tests; defaults to createObjectStore(config). */
+  objectStore?: ObjectStore;
 }
 
 /**
@@ -170,6 +174,10 @@ export async function buildApp(options: BuildAppOptions) {
     prefix: '/api/v1',
     jobQueueSchema: config.jobQueueSchema,
     nodeEnv: config.nodeEnv,
+  });
+  await app.register(attachmentRoutes, {
+    prefix: '/api/v1',
+    objectStore: options.objectStore ?? createObjectStore(config),
   });
 
   const activeWorker =

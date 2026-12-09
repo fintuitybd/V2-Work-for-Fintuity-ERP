@@ -268,6 +268,55 @@ async function main() {
     run(pgRestore, ['--no-owner', '--no-privileges', '--exit-on-error', `--dbname=${targetUrl}`, dumpPath]);
     process.stdout.write('PASS pg_restore completed into the isolated target database\n');
 
+    await withClient(targetUrl, async (client) => {
+      await client.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fintuity_rls_app') THEN
+            GRANT USAGE ON SCHEMA public TO fintuity_rls_app;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO fintuity_rls_app;
+            GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO fintuity_rls_app;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO fintuity_rls_app;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO fintuity_rls_app;
+          END IF;
+        END
+        $$;
+      `);
+
+      const roleCheck = await client.query(`SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fintuity_rls_app') AS exists`);
+      if (!roleCheck.rows[0]?.exists) {
+        throw new Error('Expected fintuity_rls_app role to exist on target PostgreSQL server.');
+      }
+
+      const rlsFlags = await client.query(`
+        SELECT relname, relrowsecurity, relforcerowsecurity
+          FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace
+           AND relname IN ('journals', 'attachments', 'attachment_links')
+      `);
+      for (const row of rlsFlags.rows) {
+        if (!row.relrowsecurity || !row.relforcerowsecurity) {
+          throw new Error(`FORCE ROW LEVEL SECURITY did not survive pg_restore on ${row.relname}.`);
+        }
+      }
+
+      await client.query('BEGIN');
+      try {
+        await client.query('SET LOCAL ROLE fintuity_rls_app');
+        await client.query("SELECT set_config('app.current_company_id', '', true)");
+        const journalsRls = await client.query('SELECT count(*)::int AS count FROM journals');
+        const attachmentsRls = await client.query('SELECT count(*)::int AS count FROM attachments');
+        if (journalsRls.rows[0]?.count !== 0 || attachmentsRls.rows[0]?.count !== 0) {
+          throw new Error('FORCE RLS verification returned non-zero rows without tenant context.');
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      }
+    });
+    process.stdout.write('PASS restored fintuity_rls_app grants and verified FORCE RLS isolation on journals and attachments\n');
+
     const targetResult = await withClient(targetUrl, async (client) => {
       const sentinel = await client.query('SELECT name, company FROM demo_requests WHERE id = $1', [sentinelId]);
       const migrations = await client.query('SELECT count(*)::int AS count FROM schema_migrations');

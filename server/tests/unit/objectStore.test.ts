@@ -1,0 +1,271 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { ConfigurationError, loadConfig } from '../../src/config.ts';
+import { AppError } from '../../src/errors.ts';
+import {
+  ALLOWED_ATTACHMENT_MIME_TYPES,
+  LocalEncryptedObjectStore,
+  MAX_ATTACHMENT_BYTES,
+  S3ObjectStore,
+  createObjectStore,
+  validateAttachmentPayload,
+} from '../../src/storage/objectStore.ts';
+
+function sha256(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+describe('objectStore & storage configuration', () => {
+  const tempDirs: string[] = [];
+
+  function makeTempDir(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'fintuity-objstore-'));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterAll(() => {
+    for (const dir of tempDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes exact constants and validates MIME, magic bytes, size, filename, and SHA-256', () => {
+    expect(MAX_ATTACHMENT_BYTES).toBe(15 * 1024 * 1024);
+    expect(ALLOWED_ATTACHMENT_MIME_TYPES).toEqual([
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'text/csv',
+      'application/xml',
+      'text/xml',
+    ]);
+
+    const pdfBuf = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'utf8');
+    const validated = validateAttachmentPayload({
+      fileName: '  folder/sub\\"inv\u0001oice.pdf"  ',
+      mimeType: 'Application/PDF; charset=utf-8',
+      buffer: pdfBuf,
+      expectedSha256: sha256(pdfBuf).toUpperCase(),
+    });
+    expect(validated.mimeType).toBe('application/pdf');
+    expect(validated.fileName).toBe('foldersubinvoice.pdf');
+    expect(validated.sizeBytes).toBe(pdfBuf.length);
+    expect(validated.sha256Hex).toBe(sha256(pdfBuf));
+
+    // Empty payload -> 400 EMPTY_ATTACHMENT
+    expect(() =>
+      validateAttachmentPayload({
+        fileName: 'empty.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.alloc(0),
+      }),
+    ).toThrowError(AppError);
+    try {
+      validateAttachmentPayload({ fileName: 'empty.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(0) });
+    } catch (err) {
+      expect(err).toMatchObject({ statusCode: 400, code: 'EMPTY_ATTACHMENT' });
+    }
+
+    // Over 15 MiB -> 413 ATTACHMENT_TOO_LARGE
+    const oversized = Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 0x20);
+    oversized.write('%PDF-', 0, 'ascii');
+    try {
+      validateAttachmentPayload({ fileName: 'big.pdf', mimeType: 'application/pdf', buffer: oversized });
+      expect.unreachable('should reject oversized attachment');
+    } catch (err) {
+      expect(err).toMatchObject({ statusCode: 413, code: 'ATTACHMENT_TOO_LARGE' });
+    }
+
+    // Magic byte spoof: PNG bytes claiming application/pdf -> 415
+    const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+    try {
+      validateAttachmentPayload({ fileName: 'spoof.pdf', mimeType: 'application/pdf', buffer: pngBuf });
+      expect.unreachable('should reject magic-byte mismatch');
+    } catch (err) {
+      expect(err).toMatchObject({ statusCode: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+    }
+
+    // XML with UTF-8 BOM + whitespace passes; CSV with NUL byte fails
+    const xmlWithBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('  <Invoice/>', 'utf8')]);
+    expect(
+      validateAttachmentPayload({ fileName: 'ubl.xml', mimeType: 'application/xml', buffer: xmlWithBom }).mimeType,
+    ).toBe('application/xml');
+
+    const badCsv = Buffer.from('col1,col2\n\u0000evil', 'utf8');
+    expect(() => validateAttachmentPayload({ fileName: 'bad.csv', mimeType: 'text/csv', buffer: badCsv })).toThrowError(
+      AppError,
+    );
+
+    // Checksum mismatch -> 400 CHECKSUM_MISMATCH
+    try {
+      validateAttachmentPayload({
+        fileName: 'doc.pdf',
+        mimeType: 'application/pdf',
+        buffer: pdfBuf,
+        expectedSha256: '0'.repeat(64),
+      });
+      expect.unreachable('should reject checksum mismatch');
+    } catch (err) {
+      expect(err).toMatchObject({ statusCode: 400, code: 'CHECKSUM_MISMATCH' });
+    }
+  });
+
+  it('encrypts with AES-256-GCM at rest in LocalEncryptedObjectStore and detects tamper', async () => {
+    const dir = makeTempDir();
+    const key = randomBytes(32);
+    const store = new LocalEncryptedObjectStore({ rootDir: dir, encryptionKey: key });
+    const plaintext = Buffer.from('%PDF-1.4\nSecret Invoice Payload 123456\n', 'utf8');
+    const digest = sha256(plaintext);
+    const keyPath = `company-a/${digest.slice(0, 2)}/${digest}.bin`;
+
+    const meta = await store.putObject({
+      key: keyPath,
+      body: plaintext,
+      mimeType: 'application/pdf',
+      sha256Hex: digest,
+    });
+    expect(meta.encryptionAlgorithm).toBe('AES-256-GCM');
+    expect(meta.encryptionIv).toMatch(/^[0-9a-f]{24}$/);
+    expect(meta.encryptionAuthTag).toMatch(/^[0-9a-f]{32}$/);
+
+    const onDisk = readFileSync(path.join(dir, keyPath));
+    expect(onDisk.includes(Buffer.from('Secret Invoice Payload'))).toBe(false);
+
+    const restored = await store.getObject({
+      key: keyPath,
+      expectedSha256Hex: digest,
+      ...meta,
+    });
+    expect(restored.equals(plaintext)).toBe(true);
+
+    // Path traversal blocked
+    await expect(
+      store.putObject({ key: '../escape.bin', body: plaintext, mimeType: 'application/pdf', sha256Hex: digest }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_STORAGE_KEY' });
+
+    // Tamper detection -> 500 ATTACHMENT_INTEGRITY_ERROR
+    const tampered = Buffer.from(onDisk);
+    tampered[0] = (tampered[0]! ^ 0xff) & 0xff;
+    writeFileSync(path.join(dir, keyPath), tampered);
+    await expect(store.getObject({ key: keyPath, expectedSha256Hex: digest, ...meta })).rejects.toMatchObject({
+      statusCode: 500,
+      code: 'ATTACHMENT_INTEGRITY_ERROR',
+    });
+  });
+
+  it('signs AWS SigV4 requests, validates SHA-256 on download, and builds presigned PUT URLs in S3ObjectStore', async () => {
+    const capturedRequests: Array<{ url: string; method: string; headers: Record<string, string>; body?: Buffer }> = [];
+    const storedBodies = new Map<string, Buffer>();
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
+      const headers = Object.fromEntries(Object.entries(rawHeaders).map(([k, v]) => [k.toLowerCase(), v]));
+      const body = init?.body ? Buffer.from(init.body as Uint8Array) : undefined;
+      capturedRequests.push({ url, method, headers, body });
+
+      if (method === 'PUT') {
+        storedBodies.set(url, body ?? Buffer.alloc(0));
+        return new Response(null, { status: 200 });
+      }
+      if (method === 'GET') {
+        const data = storedBodies.get(url);
+        if (!data) return new Response(null, { status: 404 });
+        return new Response(new Uint8Array(data), { status: 200 });
+      }
+      if (method === 'DELETE') {
+        storedBodies.delete(url);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 405 });
+    };
+
+    const s3 = new S3ObjectStore({
+      endpoint: 'https://r2.example.test',
+      region: 'auto',
+      bucket: 'fintuity-vault',
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+      secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      sseMode: 'AES256',
+      fetchImpl: fakeFetch,
+      now: () => new Date('2026-12-09T12:00:00.000Z'),
+    });
+
+    const body = Buffer.from('%PDF-1.5\nR2 test\n', 'utf8');
+    const digest = sha256(body);
+    const key = `11111111-1111-4111-8111-111111111111/${digest.slice(0, 2)}/${digest}.bin`;
+
+    const putResult = await s3.putObject({ key, body, mimeType: 'application/pdf', sha256Hex: digest });
+    expect(putResult.encryptionAlgorithm).toBe('S3_AES256');
+    expect(capturedRequests[0]?.url).toBe(`https://r2.example.test/fintuity-vault/${key}`);
+    expect(capturedRequests[0]?.headers['authorization']).toMatch(
+      /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/20261209\/auto\/s3\/aws4_request, SignedHeaders=.*x-amz-server-side-encryption.*, Signature=[0-9a-f]{64}$/,
+    );
+    expect(capturedRequests[0]?.headers['x-amz-server-side-encryption']).toBe('AES256');
+    expect(capturedRequests[0]?.headers['x-amz-content-sha256']).toBe(digest);
+
+    const downloaded = await s3.getObject({
+      key,
+      expectedSha256Hex: digest,
+      ...putResult,
+    });
+    expect(downloaded.equals(body)).toBe(true);
+
+    // Tampered response from S3 triggers ATTACHMENT_INTEGRITY_ERROR
+    storedBodies.set(`https://r2.example.test/fintuity-vault/${key}`, Buffer.from('%PDF-1.5\nTAMPERED\n', 'utf8'));
+    await expect(s3.getObject({ key, expectedSha256Hex: digest, ...putResult })).rejects.toMatchObject({
+      statusCode: 500,
+      code: 'ATTACHMENT_INTEGRITY_ERROR',
+    });
+
+    const presigned = s3.createPresignedUploadUrl({
+      key,
+      mimeType: 'application/pdf',
+      sizeBytes: body.length,
+      sha256Hex: digest,
+      expiresInSeconds: 600,
+    });
+    expect(presigned.method).toBe('PUT');
+    expect(presigned.expiresAt).toBe('2026-12-09T12:10:00.000Z');
+    const parsedUrl = new URL(presigned.url);
+    expect(parsedUrl.searchParams.get('X-Amz-Algorithm')).toBe('AWS4-HMAC-SHA256');
+    expect(parsedUrl.searchParams.get('X-Amz-Credential')).toBe('AKIAIOSFODNN7EXAMPLE/20261209/auto/s3/aws4_request');
+    expect(parsedUrl.searchParams.get('X-Amz-Expires')).toBe('600');
+    expect(parsedUrl.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
+    expect(presigned.headers['content-type']).toBe('application/pdf');
+    expect(presigned.headers['x-amz-server-side-encryption']).toBe('AES256');
+  });
+
+  it('fails closed in production when local encryption key or s3 credentials are missing', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/fintuity',
+        APP_ORIGIN: 'https://erp.example.com',
+        STORAGE_BACKEND: 'local',
+      }),
+    ).toThrowError(ConfigurationError);
+
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/fintuity',
+        APP_ORIGIN: 'https://erp.example.com',
+        STORAGE_BACKEND: 's3',
+        S3_ENDPOINT: 'https://r2.example.com',
+      }),
+    ).toThrowError(ConfigurationError);
+
+    const devConfig = loadConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/postgres',
+    });
+    const store = createObjectStore(devConfig);
+    expect(store.backend).toBe('local');
+  });
+});

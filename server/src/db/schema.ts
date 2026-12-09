@@ -3083,3 +3083,65 @@ export const stockCountLines = pgTable(
     index('stock_count_lines_session_idx').on(t.companyId, t.sessionId, t.lineNo),
   ],
 );
+
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    organisationId: uuid('organisation_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'restrict' }),
+    fileName: text('file_name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'bigint' }).notNull(),
+    sha256Hex: text('sha256_hex').notNull(),
+    storageBackend: text('storage_backend').notNull(),
+    storageKey: text('storage_key').notNull(),
+    encryptionAlgorithm: text('encryption_algorithm').notNull().default('AES-256-GCM'),
+    encryptionIv: text('encryption_iv'),
+    encryptionAuthTag: text('encryption_auth_tag'),
+    uploadedBy: uuid('uploaded_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('attachments_company_id_unique').on(t.companyId, t.id),
+    unique('attachments_company_sha256_unique').on(t.companyId, t.sha256Hex),
+    foreignKey({
+      name: 'attachments_org_company_fk',
+      columns: [t.organisationId, t.companyId],
+      foreignColumns: [companies.organisationId, companies.id],
+    }).onDelete('restrict'),
+    index('attachments_company_created_idx').on(t.companyId, t.createdAt),
+  ],
+);
+
+export const attachmentLinks = pgTable(
+  'attachment_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    attachmentId: uuid('attachment_id').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    linkedBy: uuid('linked_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'attachment_links_attachment_fk',
+      columns: [t.companyId, t.attachmentId],
+      foreignColumns: [attachments.companyId, attachments.id],
+    }).onDelete('cascade'),
+    unique('attachment_links_unique').on(t.companyId, t.attachmentId, t.entityType, t.entityId),
+    index('attachment_links_entity_idx').on(t.companyId, t.entityType, t.entityId, t.createdAt),
+  ],
+);

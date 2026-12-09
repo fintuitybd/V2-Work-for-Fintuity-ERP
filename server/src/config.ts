@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 const postgresUrl = z
@@ -121,6 +122,17 @@ const environmentSchema = z.object({
   JOB_POLL_INTERVAL_MS: z.coerce.number().int().min(500).max(60_000).default(1_000),
   JOB_DEFAULT_RETRY_LIMIT: z.coerce.number().int().min(0).max(20).default(3),
   JOB_DEFAULT_RETRY_DELAY_SECONDS: z.coerce.number().int().min(1).max(3_600).default(5),
+
+  // Document vault & object storage configuration.
+  STORAGE_BACKEND: z.enum(['local', 's3']).default('local'),
+  STORAGE_LOCAL_DIR: z.string().trim().min(1).default('.tmp/vault'),
+  STORAGE_ENCRYPTION_KEY: z.string().optional(),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().trim().min(1).default('auto'),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_SSE_MODE: z.enum(['AES256', 'none']).default('AES256'),
 });
 
 export type NodeEnvironment = z.infer<typeof environmentSchema>['NODE_ENV'];
@@ -128,6 +140,8 @@ export type LogLevel = z.infer<typeof environmentSchema>['LOG_LEVEL'];
 
 export type EmailTransportName = 'file' | 'memory' | 'smtp';
 export type PilotScopeProfile = 'full' | 'service_sme';
+export type StorageBackend = 'local' | 's3';
+export type S3SseMode = 'AES256' | 'none';
 
 export interface EmailConfig {
   mode: EmailTransportName;
@@ -185,6 +199,15 @@ export interface AppConfig {
   jobPollIntervalMs: number;
   jobDefaultRetryLimit: number;
   jobDefaultRetryDelaySeconds: number;
+  storageBackend: StorageBackend;
+  storageLocalDir: string;
+  storageEncryptionKey?: string;
+  s3Endpoint?: string;
+  s3Region: string;
+  s3Bucket?: string;
+  s3AccessKeyId?: string;
+  s3SecretAccessKey?: string;
+  s3SseMode: S3SseMode;
 }
 
 export class ConfigurationError extends Error {
@@ -195,6 +218,35 @@ export class ConfigurationError extends Error {
     this.name = 'ConfigurationError';
     this.issues = issues;
   }
+}
+
+function resolveStorageEncryptionKey(
+  rawKey: string | undefined,
+  nodeEnv: NodeEnvironment,
+  backend: StorageBackend,
+): string | undefined {
+  const trimmed = rawKey?.trim();
+  if (trimmed) {
+    if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    if (/^[A-Za-z0-9+/]+=*$/.test(trimmed)) {
+      const decoded = Buffer.from(trimmed, 'base64');
+      if (decoded.length === 32) {
+        return decoded.toString('hex');
+      }
+    }
+    throw new ConfigurationError([
+      'STORAGE_ENCRYPTION_KEY must be a 64-character hex string or a base64-encoded 32-byte key.',
+    ]);
+  }
+  if (nodeEnv === 'production' && backend === 'local') {
+    throw new ConfigurationError(['STORAGE_ENCRYPTION_KEY is required when STORAGE_BACKEND=local in production.']);
+  }
+  if (nodeEnv !== 'production') {
+    return createHash('sha256').update('fintuity-erp-dev-local-vault-encryption-key-v1').digest('hex');
+  }
+  return undefined;
 }
 
 /**
@@ -225,6 +277,39 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     }
     if (emailMode === 'smtp' && !env.SMTP_HOST?.trim()) {
       throw new ConfigurationError(['SMTP_HOST is required when EMAIL_TRANSPORT=smtp in production.']);
+    }
+  }
+
+  const storageEncryptionKey = resolveStorageEncryptionKey(
+    env.STORAGE_ENCRYPTION_KEY,
+    env.NODE_ENV,
+    env.STORAGE_BACKEND,
+  );
+  const s3Endpoint = env.S3_ENDPOINT?.trim() || undefined;
+  const s3Bucket = env.S3_BUCKET?.trim() || undefined;
+  const s3AccessKeyId = env.S3_ACCESS_KEY_ID?.trim() || undefined;
+  const s3SecretAccessKey = env.S3_SECRET_ACCESS_KEY?.trim() || undefined;
+
+  if (s3Endpoint) {
+    let parsedEndpoint: URL;
+    try {
+      parsedEndpoint = new URL(s3Endpoint);
+    } catch {
+      throw new ConfigurationError(['S3_ENDPOINT must be a valid http:// or https:// URL.']);
+    }
+    if (parsedEndpoint.protocol !== 'http:' && parsedEndpoint.protocol !== 'https:') {
+      throw new ConfigurationError(['S3_ENDPOINT must use http:// or https://.']);
+    }
+  }
+
+  if (env.NODE_ENV === 'production' && env.STORAGE_BACKEND === 's3') {
+    const missing: string[] = [];
+    if (!s3Endpoint) missing.push('S3_ENDPOINT is required when STORAGE_BACKEND=s3 in production.');
+    if (!s3Bucket) missing.push('S3_BUCKET is required when STORAGE_BACKEND=s3 in production.');
+    if (!s3AccessKeyId) missing.push('S3_ACCESS_KEY_ID is required when STORAGE_BACKEND=s3 in production.');
+    if (!s3SecretAccessKey) missing.push('S3_SECRET_ACCESS_KEY is required when STORAGE_BACKEND=s3 in production.');
+    if (missing.length > 0) {
+      throw new ConfigurationError(missing);
     }
   }
 
@@ -279,5 +364,14 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     jobPollIntervalMs: env.JOB_POLL_INTERVAL_MS,
     jobDefaultRetryLimit: env.JOB_DEFAULT_RETRY_LIMIT,
     jobDefaultRetryDelaySeconds: env.JOB_DEFAULT_RETRY_DELAY_SECONDS,
+    storageBackend: env.STORAGE_BACKEND,
+    storageLocalDir: env.STORAGE_LOCAL_DIR,
+    ...(storageEncryptionKey ? { storageEncryptionKey } : {}),
+    ...(s3Endpoint ? { s3Endpoint } : {}),
+    s3Region: env.S3_REGION,
+    ...(s3Bucket ? { s3Bucket } : {}),
+    ...(s3AccessKeyId ? { s3AccessKeyId } : {}),
+    ...(s3SecretAccessKey ? { s3SecretAccessKey } : {}),
+    s3SseMode: env.S3_SSE_MODE,
   };
 }

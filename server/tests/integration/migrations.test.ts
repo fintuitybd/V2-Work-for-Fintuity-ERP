@@ -68,6 +68,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0038_account_statement_metadata',
       '0039_tenant_rls_policies',
       '0040_account_period_balances',
+      '0041_attachments_vault',
     ]);
     expect(first.alreadyApplied).toBe(0);
 
@@ -179,6 +180,8 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         'payroll_tax_rule_versions',
         'payroll_disbursements',
         'account_period_balances',
+        'attachments',
+        'attachment_links',
       ]),
     );
 
@@ -196,7 +199,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const second = await migrateUp({ pool: database.pool, nodeEnv: 'test' });
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toBe(40);
+    expect(second.alreadyApplied).toBe(41);
   });
 
   it('enforces status checks, foreign keys and append-only audit events', async () => {
@@ -529,8 +532,9 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
   }, 90_000);
 
   it('rolls back on a development database and can reapply cleanly', async () => {
-    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 40 });
+    const down = await migrateDown({ pool: database.pool, nodeEnv: 'test', steps: 41 });
     expect(down.rolledBack).toEqual([
+      '0041_attachments_vault',
       '0040_account_period_balances',
       '0039_tenant_rls_policies',
       '0038_account_statement_metadata',
@@ -575,7 +579,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     const remaining = await database.pool.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'audit_event_scopes', 'accounts', 'periods', 'journals', 'journal_lines', 'account_period_balances', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'payroll_tax_rule_versions', 'payroll_disbursements', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'production_batch_ingredients', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations')`,
+        WHERE table_schema = 'public' AND table_name IN ('organisations', 'users', 'memberships', 'companies', 'audit_events', 'audit_event_scopes', 'accounts', 'periods', 'journals', 'journal_lines', 'account_period_balances', 'items', 'stock_movements', 'stock_balances', 'sales_documents', 'sales_document_lines', 'sales_document_taxes', 'sales_tax_decisions', 'sales_document_events', 'sales_receipts', 'sales_receipt_allocations', 'purchase_documents', 'purchase_document_lines', 'purchase_document_taxes', 'purchase_tax_decisions', 'purchase_document_events', 'purchase_payments', 'purchase_payment_allocations', 'purchase_withholding_liabilities', 'purchase_payment_approval_requests', 'treasury_challans', 'treasury_challan_items', 'treasury_certificates', 'bank_statements', 'bank_statement_lines', 'bank_statement_line_matches', 'bank_gl_requests', 'bank_fee_rules', 'bank_fee_postings', 'bank_transfers', 'bank_reconciliations', 'close_runs', 'close_run_events', 'suspense_resolutions', 'demo_requests', 'bd_gazetted_holidays', 'compliance_calendar_events', 'document_sequences', 'withholding_tax_returns', 'withholding_return_lines', 'payroll_employees', 'payroll_runs', 'payroll_run_lines', 'payroll_tax_rule_versions', 'payroll_disbursements', 'mushak_43_declarations', 'mushak_43_ingredients', 'production_batches', 'production_batch_ingredients', 'mfs_webhook_events', 'fixed_assets', 'fixed_asset_depreciation_runs', 'inventory_branch_transfers', 'cheque_instruments', 'petty_cash_funds', 'petty_cash_vouchers', 'recurring_journal_templates', 'supplier_advances', 'supplier_advance_allocations', 'stock_count_sessions', 'stock_count_lines', 'cost_centers', 'account_budgets', 'customer_advances', 'customer_advance_allocations', 'purchase_orders', 'purchase_order_lines', 'goods_received_notes', 'goods_received_note_lines', 'wppf_allocations', 'attachments', 'attachment_links')`,
     );
     expect(remaining.rows).toEqual([]);
 
@@ -621,6 +625,7 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
       '0038_account_statement_metadata',
       '0039_tenant_rls_policies',
       '0040_account_period_balances',
+      '0041_attachments_vault',
     ]);
   }, 90_000);
 
@@ -630,16 +635,16 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
 
     try {
       const cleanFirst = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanFirst.applied).toHaveLength(40);
+      expect(cleanFirst.applied).toHaveLength(41);
       expect(cleanFirst.alreadyApplied).toBe(0);
 
       const cleanStatus = await migrationStatus({ pool: cleanDb.pool, nodeEnv: 'test' });
-      expect(cleanStatus).toHaveLength(40);
+      expect(cleanStatus).toHaveLength(41);
       expect(cleanStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const cleanRerun = await migrateUp({ pool: cleanDb.pool, nodeEnv: 'test' });
       expect(cleanRerun.applied).toEqual([]);
-      expect(cleanRerun.alreadyApplied).toBe(40);
+      expect(cleanRerun.alreadyApplied).toBe(41);
 
       const cleanSnapshot = await captureControlSnapshot(cleanDb.pool);
 
@@ -1028,16 +1033,17 @@ describe.skipIf(!databaseAvailable)('foundation migrations against PostgreSQL', 
         '0038_account_statement_metadata',
         '0039_tenant_rls_policies',
         '0040_account_period_balances',
+        '0041_attachments_vault',
       ]);
       expect(upgrade.alreadyApplied).toBe(28);
 
       const upgradeStatus = await migrationStatus({ pool, nodeEnv: 'test' });
-      expect(upgradeStatus).toHaveLength(40);
+      expect(upgradeStatus).toHaveLength(41);
       expect(upgradeStatus.every((row) => row.applied && row.checksumMatches)).toBe(true);
 
       const upgradeRerun = await migrateUp({ pool, nodeEnv: 'test' });
       expect(upgradeRerun.applied).toEqual([]);
-      expect(upgradeRerun.alreadyApplied).toBe(40);
+      expect(upgradeRerun.alreadyApplied).toBe(41);
 
       const postUpgrade = await captureControlSnapshot(pool);
       expect(postUpgrade.migrations).toEqual(cleanSnapshot.migrations);
