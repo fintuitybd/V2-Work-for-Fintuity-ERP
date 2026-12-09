@@ -168,7 +168,7 @@ export function Sidebar({
   return (
     <aside
       aria-label={L('Workspace navigation', 'ওয়ার্কস্পেস নেভিগেশন')}
-      className={`ql-terra-sidebar-texture fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col border-r border-white/[0.08] text-white shadow-[16px_0_48px_-20px_rgba(4,17,34,0.55)] transition-[width,transform] duration-300 ease-out-expo lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+      className={`bg-slate-900 [.hc_&]:bg-black fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col border-r border-white/[0.08] text-white shadow-[16px_0_48px_-20px_rgba(4,17,34,0.55)] transition-[width,transform] duration-300 ease-out-expo lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
         rail ? 'lg:w-[80px]' : 'lg:w-[272px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
     >

@@ -77,8 +77,8 @@ describe('Quiet Ledger design system purity', () => {
     ).toEqual([]);
   });
 
-  it('asserts src/index.css contains zero retired Quiet Ledger Terra decorative overrides or Georgia declarations', () => {
-    const css = readFileSync('src/index.css', 'utf8');
+  it('asserts src/index.css and tailwind.config.js contain zero retired Quiet Ledger Terra decorative overrides or Georgia declarations', () => {
+    const targets = ['src/index.css', 'tailwind.config.js'];
     const forbiddenPatterns = [
       /\.ql-terra-sidebar-texture/,
       /\.ql-terra-diamond/,
@@ -86,24 +86,28 @@ describe('Quiet Ledger design system purity', () => {
       /\.ql-terra-cash-panel/,
       /\bGeorgia\b/i,
     ];
-    const violations: { line: number; pattern: string; lineContent: string }[] = [];
+    const violations: { file: string; line: number; pattern: string; lineContent: string }[] = [];
 
-    css.split('\n').forEach((line, index) => {
-      for (const pattern of forbiddenPatterns) {
-        if (pattern.test(line)) {
-          violations.push({
-            line: index + 1,
-            pattern: pattern.source,
-            lineContent: line.trim(),
-          });
+    for (const file of targets) {
+      const content = readFileSync(file, 'utf8');
+      content.split('\n').forEach((line, index) => {
+        for (const pattern of forbiddenPatterns) {
+          if (pattern.test(line)) {
+            violations.push({
+              file,
+              line: index + 1,
+              pattern: pattern.source,
+              lineContent: line.trim(),
+            });
+          }
         }
-      }
-    });
+      });
+    }
 
     expect(
       violations,
-      `Expected 0 retired Terra decorative classes or Georgia declarations in src/index.css, but found ${violations.length}:\n` +
-        violations.map((v) => `  src/index.css:${v.line} (${v.pattern}) -> "${v.lineContent}"`).join('\n'),
+      `Expected 0 retired Terra decorative classes or Georgia declarations in ${targets.join(', ')}, but found ${violations.length}:\n` +
+        violations.map((v) => `  ${v.file}:${v.line} (${v.pattern}) -> "${v.lineContent}"`).join('\n'),
     ).toEqual([]);
   });
 });

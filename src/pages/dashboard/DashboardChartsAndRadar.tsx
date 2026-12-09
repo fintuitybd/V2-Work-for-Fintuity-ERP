@@ -242,7 +242,7 @@ export function CashFlowActivityCard({
             className={`mt-1.5 text-[25px] leading-[1.08] text-white [.hc_&]:text-ql-ink sm:text-[29px] ${
               locale === 'bn-BD'
                 ? 'font-bangla font-bold tracking-normal'
-                : 'font-serif font-normal tracking-[-0.015em]'
+                : 'font-semibold tracking-[-0.015em]'
             }`}
           >
             {L('Cash & commercial pulse', 'নগদ ও বাণিজ্যিক প্রবাহ')}

@@ -27,7 +27,17 @@ export default {
           '-apple-system',
           'sans-serif',
         ],
-        serif: ['Georgia', 'Times New Roman', 'serif'],
+        serif: [
+          '"Inter Variable"',
+          '"Inter"',
+          '"Plus Jakarta Sans Variable"',
+          '"Hind Siliguri"',
+          '"Noto Sans Bengali"',
+          '"IBM Plex Sans Arabic"',
+          'system-ui',
+          '-apple-system',
+          'sans-serif',
+        ],
         bangla: [
           '"Hind Siliguri"',
           '"Noto Sans Bengali"',

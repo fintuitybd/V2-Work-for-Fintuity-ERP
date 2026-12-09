@@ -244,7 +244,7 @@ export function AppSidebar({
       role={isMobileModal ? 'dialog' : undefined}
       aria-modal={isMobileModal ? true : undefined}
       aria-label={isMobileModal ? L('Navigation menu', 'নেভিগেশন মেনু') : L('Main navigation', 'প্রধান নেভিগেশন')}
-      className={`ql-terra-sidebar-texture fixed inset-y-0 left-0 z-50 flex w-[264px] flex-col border-r border-white/[0.08] text-[#b3c4c8] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+      className={`bg-slate-900 fixed inset-y-0 left-0 z-50 flex w-[264px] flex-col border-r border-white/[0.08] text-[#b3c4c8] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
         rail ? 'lg:w-[74px]' : 'lg:w-[264px]'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
     >

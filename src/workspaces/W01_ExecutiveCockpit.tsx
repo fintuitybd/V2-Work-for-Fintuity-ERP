@@ -712,7 +712,7 @@ export default function W01_ExecutiveCockpit() {
   return (
     <div className="space-y-4">
       {/* Masthead (Quiet Ledger Deep Navy + Teal) -------------------------------------- */}
-      <section className="ql-terra-cash-panel rounded-[20px]">
+      <section className="rounded-[20px] border border-ql-border bg-slate-900 text-white [.hc_&]:border-2 [.hc_&]:border-ql-border-strong [.hc_&]:bg-ql-surface [.hc_&]:text-ql-ink">
         <div className="relative grid gap-6 p-6 sm:p-7 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center xl:gap-8">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">

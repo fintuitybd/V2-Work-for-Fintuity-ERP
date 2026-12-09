@@ -65,10 +65,12 @@
     --ql-accent-soft: 239 246 255;
 
     --ql-success: 5 150 105;
+    --ql-success-ink: 4 120 87;
     --ql-success-soft: 236 253 245;
     --ql-warning: 180 83 9;
     --ql-warning-soft: 255 251 235;
     --ql-danger: 220 38 38;
+    --ql-danger-ink: 185 28 28;
     --ql-danger-soft: 254 242 242;
     --ql-info: 37 99 235;
     --ql-info-soft: 239 246 255;
@@ -135,10 +137,12 @@
     --ql-accent-soft: 23 37 84;
 
     --ql-success: 52 211 153;
+    --ql-success-ink: var(--ql-success);
     --ql-success-soft: 6 78 59;
     --ql-warning: 251 191 36;
     --ql-warning-soft: 69 26 3;
     --ql-danger: 248 113 113;
+    --ql-danger-ink: var(--ql-danger);
     --ql-danger-soft: 69 10 10;
     --ql-info: 96 165 250;
     --ql-info-soft: 23 37 84;
@@ -194,10 +198,12 @@
     --ql-accent-soft: 232 240 255;
 
     --ql-success: 0 96 48;
+    --ql-success-ink: var(--ql-success);
     --ql-success-soft: 230 247 238;
     --ql-warning: 128 48 0;
     --ql-warning-soft: 255 246 229;
     --ql-danger: 153 0 18;
+    --ql-danger-ink: var(--ql-danger);
     --ql-danger-soft: 254 235 237;
     --ql-info: 0 64 180;
     --ql-info-soft: 232 240 255;
@@ -651,7 +657,8 @@
   }
 
   .ql-badge-success {
-    @apply bg-ql-success-soft text-ql-success;
+    @apply bg-ql-success-soft;
+    color: rgb(var(--ql-success-ink));
   }
 
   .ql-badge-warning,
@@ -660,7 +667,8 @@
   }
 
   .ql-badge-danger {
-    @apply bg-ql-danger-soft text-ql-danger;
+    @apply bg-ql-danger-soft;
+    color: rgb(var(--ql-danger-ink));
   }
 
   .ql-badge-info {
@@ -993,6 +1001,10 @@
 
   .ql-auth-panel-muted {
     color: rgb(255 255 255 / 0.8);
+  }
+
+  .hc .ql-auth-panel-muted {
+    color: rgb(var(--ql-ink-muted));
   }
 
   /* Shell & workspace surface helpers kept clean for Wave A/B migration */
