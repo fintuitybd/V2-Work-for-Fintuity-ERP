@@ -457,6 +457,7 @@ export async function loadAccountBalances(
   branchId: string | null,
   branchScope: 'ALL' | 'UNASSIGNED' | 'BRANCH',
   accountId?: string,
+  accountIds?: readonly string[],
 ): Promise<AccountBalanceRow[]> {
   assertRange(from, to);
   const values: unknown[] = [companyId, from, to];
@@ -468,6 +469,11 @@ export async function loadAccountBalances(
     accountFilter = `AND a.id = $${values.length}`;
     cubeAccountFilter = `AND b.account_id = $${values.length}`;
     lineAccountFilter = `AND l.account_id = $${values.length}`;
+  } else if (accountIds && accountIds.length > 0) {
+    values.push([...accountIds]);
+    accountFilter = `AND a.id = ANY($${values.length}::uuid[])`;
+    cubeAccountFilter = `AND b.account_id = ANY($${values.length}::uuid[])`;
+    lineAccountFilter = `AND l.account_id = ANY($${values.length}::uuid[])`;
   }
   let cubeBranchFilter = '';
   let lineBranchFilter = '';

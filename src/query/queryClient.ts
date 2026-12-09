@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '../auth/api';
+import { registerQueryCacheReset } from './cacheReset';
 import { queryKeys } from './keys';
 
 const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
@@ -23,6 +24,13 @@ export function createAppQueryClient(): QueryClient {
 }
 
 export const appQueryClient = createAppQueryClient();
+
+export function clearQueryClientCache(client: QueryClient): void {
+  void client.cancelQueries();
+  client.clear();
+}
+
+registerQueryCacheReset(() => clearQueryClientCache(appQueryClient));
 
 export async function invalidateCompanyQueries(
   client: QueryClient,

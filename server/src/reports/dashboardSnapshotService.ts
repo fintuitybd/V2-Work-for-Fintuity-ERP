@@ -2,8 +2,6 @@ import type { Pool, PoolClient } from 'pg';
 import type { Permission } from '../auth/permissions.ts';
 import { formatDatabaseDate, isValidIsoDate } from '../company/dates.ts';
 import { AppError } from '../errors.ts';
-import { getApAgeing } from '../purchases/payablesService.ts';
-import { getArAgeing } from '../sales/receivablesService.ts';
 import { loadAccountBalances } from './common.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -90,14 +88,48 @@ function safeSectionErrorMessage(error: unknown, nodeEnv?: string): string {
 }
 
 async function runSection<T>(
+  database: Queryable,
+  sectionKey: string,
   runner: () => Promise<T>,
   fallback: T,
   nodeEnv?: string,
 ): Promise<{ data: T; status: SnapshotSourceStatus }> {
+  if (!/^[a-zA-Z0-9_]+$/.test(sectionKey)) {
+    throw new Error(`Invalid snapshot section key: ${sectionKey}`);
+  }
+  const spName = `dashboard_snapshot_${sectionKey}`;
+  const useClientSavepoint = isPoolClient(database);
+  let hasSavepoint = false;
+
   try {
+    if (useClientSavepoint) {
+      try {
+        await database.query(`SAVEPOINT ${spName}`);
+        hasSavepoint = true;
+      } catch (spError) {
+        const pgCode = (spError as { code?: unknown } | null)?.code;
+        if (pgCode !== '25P01') {
+          throw spError;
+        }
+        hasSavepoint = false;
+      }
+    }
+
     const data = await runner();
+
+    if (hasSavepoint) {
+      await database.query(`RELEASE SAVEPOINT ${spName}`);
+    }
     return { data, status: { state: 'ok' } };
   } catch (error) {
+    if (hasSavepoint) {
+      try {
+        await database.query(`ROLLBACK TO SAVEPOINT ${spName}`);
+        await database.query(`RELEASE SAVEPOINT ${spName}`);
+      } catch {
+        // Preserve the original section error rather than masking it with savepoint cleanup failure.
+      }
+    }
     return {
       data: fallback,
       status: { state: 'error', error: safeSectionErrorMessage(error, nodeEnv) },
@@ -128,6 +160,8 @@ export async function getDashboardSnapshot(
           status: { state: 'inaccessible' as const },
         })
       : runSection<{ totalCashMinor: string | null; netCashFlowMtdMinor: string | null }>(
+          database,
+          'cash',
           async () => {
             if (sectionOverrides?.cash) return sectionOverrides.cash();
             const bankResult = await database.query<{ gl_account_id: string }>(
@@ -140,7 +174,17 @@ export async function getDashboardSnapshot(
             if (uniqueGlIds.size === 0) {
               return { totalCashMinor: '0', netCashFlowMtdMinor: '0' };
             }
-            const balances = await loadAccountBalances(database, companyId, monthStart, asOf, null, 'ALL');
+            const glIds = [...uniqueGlIds];
+            const balances = await loadAccountBalances(
+              database,
+              companyId,
+              monthStart,
+              asOf,
+              null,
+              'ALL',
+              undefined,
+              glIds,
+            );
             let totalCash = 0n;
             let netCashFlowMtd = 0n;
             for (const row of balances) {
@@ -172,26 +216,80 @@ export async function getDashboardSnapshot(
           arOverdueMinor: string | null;
           overdueInvoicesCount: number | null;
         }>(
+          database,
+          'receivables',
           async () => {
             if (sectionOverrides?.receivables) return sectionOverrides.receivables();
-            const ar = await getArAgeing(database, companyId, asOf);
-            let openSum = 0n;
-            let overdueSum = 0n;
-            let overdueCount = 0;
-            for (const row of ar.rows) {
-              const outstanding = BigInt(row.outstandingPoisha);
-              if (outstanding > 0n) {
-                openSum += outstanding;
-                if (row.daysOverdue > 0) {
-                  overdueSum += outstanding;
-                  overdueCount += 1;
-                }
-              }
-            }
+            const res = await database.query<{
+              ar_receivable_minor: string;
+              ar_overdue_minor: string;
+              overdue_invoices_count: number;
+            }>(
+              `WITH open_invoices AS (
+                 SELECT d.due_date,
+                        (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(caa.adv_allocated_poisha, 0)
+                          - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0)) AS outstanding_poisha
+                   FROM sales_documents d
+                   LEFT JOIN journals d_rev
+                     ON d_rev.company_id = d.company_id
+                    AND d_rev.id = d.reversal_journal_id
+                   LEFT JOIN (
+                     SELECT al.company_id, al.document_id,
+                            sum(al.amount_poisha) AS allocated_poisha,
+                            sum(al.write_off_poisha) AS write_off_poisha
+                       FROM sales_receipt_allocations al
+                       JOIN sales_receipts r
+                         ON r.company_id = al.company_id
+                        AND r.id = al.receipt_id
+                       LEFT JOIN journals r_rev
+                         ON r_rev.company_id = r.company_id
+                        AND r_rev.id = r.reversal_journal_id
+                      WHERE r.company_id = $1
+                        AND r.receipt_date <= $2::date
+                        AND al.allocation_date <= $2::date
+                        AND (r.status = 'POSTED' OR (r.status = 'REVERSED' AND r_rev.posting_date > $2::date))
+                      GROUP BY al.company_id, al.document_id
+                   ) a ON a.company_id = d.company_id AND a.document_id = d.id
+                   LEFT JOIN (
+                     SELECT caa_row.company_id, caa_row.document_id, sum(caa_row.amount_poisha) AS adv_allocated_poisha
+                       FROM customer_advance_allocations caa_row
+                       JOIN customer_advances ca
+                         ON ca.company_id = caa_row.company_id
+                        AND ca.id = caa_row.advance_id
+                      WHERE caa_row.company_id = $1
+                        AND ca.status <> 'REVERSED'
+                        AND caa_row.allocation_date <= $2::date
+                      GROUP BY caa_row.company_id, caa_row.document_id
+                   ) caa ON caa.company_id = d.company_id AND caa.document_id = d.id
+                   LEFT JOIN (
+                     SELECT cn.company_id, cn.original_document_id, sum(cn.gross_poisha) AS credited_poisha
+                       FROM sales_documents cn
+                       LEFT JOIN journals cn_rev
+                         ON cn_rev.company_id = cn.company_id
+                        AND cn_rev.id = cn.reversal_journal_id
+                      WHERE cn.company_id = $1
+                        AND cn.doc_type = 'CREDIT_NOTE'
+                        AND cn.doc_date <= $2::date
+                        AND (cn.status = 'POSTED' OR (cn.status = 'REVERSED' AND cn_rev.posting_date > $2::date))
+                      GROUP BY cn.company_id, cn.original_document_id
+                   ) c ON c.company_id = d.company_id AND c.original_document_id = d.id
+                  WHERE d.company_id = $1
+                    AND d.doc_type IN ('SALES_INVOICE', 'DEBIT_NOTE')
+                    AND d.doc_date <= $2::date
+                    AND (d.status = 'POSTED' OR (d.status = 'REVERSED' AND d_rev.posting_date > $2::date))
+               )
+               SELECT COALESCE(SUM(outstanding_poisha), 0)::bigint::text AS ar_receivable_minor,
+                      COALESCE(SUM(CASE WHEN due_date < $2::date THEN outstanding_poisha ELSE 0 END), 0)::bigint::text AS ar_overdue_minor,
+                      COUNT(*) FILTER (WHERE due_date < $2::date)::int AS overdue_invoices_count
+                 FROM open_invoices
+                WHERE outstanding_poisha > 0`,
+              [companyId, asOf],
+            );
+            const row = res.rows[0];
             return {
-              arReceivableMinor: openSum.toString(),
-              arOverdueMinor: overdueSum.toString(),
-              overdueInvoicesCount: overdueCount,
+              arReceivableMinor: row?.ar_receivable_minor ?? '0',
+              arOverdueMinor: row?.ar_overdue_minor ?? '0',
+              overdueInvoicesCount: row?.overdue_invoices_count ?? 0,
             };
           },
           { arReceivableMinor: null, arOverdueMinor: null, overdueInvoicesCount: null },
@@ -210,24 +308,47 @@ export async function getDashboardSnapshot(
             status: { state: 'inaccessible' as const },
           })
         : runSection<{ apPayableMinor: string | null; apDueThisWeekMinor: string | null }>(
+            database,
+            'payables',
             async () => {
               if (sectionOverrides?.payables) return sectionOverrides.payables();
-              const ap = await getApAgeing(database, companyId, asOf);
               const weekEnd = addDays(asOf, 7);
-              let totalPayable = 0n;
-              let dueThisWeek = 0n;
-              for (const row of ap.rows) {
-                const outstanding = BigInt(row.outstandingPoisha);
-                if (outstanding > 0n) {
-                  totalPayable += outstanding;
-                  if (row.dueDate <= weekEnd) {
-                    dueThisWeek += outstanding;
-                  }
-                }
-              }
+              const res = await database.query<{
+                ap_payable_minor: string;
+                ap_due_this_week_minor: string;
+              }>(
+                `WITH open_bills AS (
+                   SELECT d.due_date,
+                          (d.gross_poisha - (COALESCE(a.allocated_poisha, 0) + COALESCE(adv.advance_allocated_poisha, 0))) AS outstanding_poisha
+                     FROM purchase_documents d
+                     LEFT JOIN (
+                       SELECT al.company_id, al.document_id, sum(al.amount_poisha) AS allocated_poisha
+                         FROM purchase_payment_allocations al
+                         JOIN purchase_payments pay ON pay.company_id = al.company_id AND pay.id = al.payment_id
+                        WHERE al.company_id = $1 AND pay.status = 'POSTED' AND pay.payment_date <= $2::date
+                        GROUP BY al.company_id, al.document_id
+                     ) a ON a.company_id = d.company_id AND a.document_id = d.id
+                     LEFT JOIN (
+                       SELECT saa.company_id, saa.document_id, sum(saa.amount_poisha) AS advance_allocated_poisha
+                         FROM supplier_advance_allocations saa
+                        WHERE saa.company_id = $1 AND saa.allocation_date <= $2::date
+                        GROUP BY saa.company_id, saa.document_id
+                     ) adv ON adv.company_id = d.company_id AND adv.document_id = d.id
+                    WHERE d.company_id = $1
+                      AND d.status = 'POSTED'
+                      AND d.doc_type <> 'DEBIT_NOTE'
+                      AND d.doc_date <= $2::date
+                 )
+                 SELECT COALESCE(SUM(outstanding_poisha), 0)::bigint::text AS ap_payable_minor,
+                        COALESCE(SUM(CASE WHEN due_date <= $3::date THEN outstanding_poisha ELSE 0 END), 0)::bigint::text AS ap_due_this_week_minor
+                   FROM open_bills
+                  WHERE outstanding_poisha > 0`,
+                [companyId, asOf, weekEnd],
+              );
+              const row = res.rows[0];
               return {
-                apPayableMinor: totalPayable.toString(),
-                apDueThisWeekMinor: dueThisWeek.toString(),
+                apPayableMinor: row?.ap_payable_minor ?? '0',
+                apDueThisWeekMinor: row?.ap_due_this_week_minor ?? '0',
               };
             },
             { apPayableMinor: null, apDueThisWeekMinor: null },
@@ -241,34 +362,25 @@ export async function getDashboardSnapshot(
           status: { state: 'inaccessible' as const },
         })
       : runSection<{ pendingApprovalsCount: number | null }>(
+          database,
+          'approvals',
           async () => {
             if (sectionOverrides?.approvals) return sectionOverrides.approvals();
-            let count = 0;
-            if (canApprove && !isServiceSme) {
-              const payRes = await database.query<{ cnt: number }>(
-                `SELECT COUNT(*)::int AS cnt
-                   FROM purchase_payment_approval_requests
-                  WHERE company_id = $1 AND status = 'PENDING'`,
-                [companyId],
-              );
-              count += payRes.rows[0]?.cnt ?? 0;
-            }
-            if (canViewReports) {
-              const jrnRes = await database.query<{ cnt: number }>(
-                `SELECT COUNT(*)::int AS cnt
-                   FROM journals
-                  WHERE company_id = $1 AND status = 'SUBMITTED'`,
-                [companyId],
-              );
-              const closeRes = await database.query<{ cnt: number }>(
-                `SELECT COUNT(*)::int AS cnt
-                   FROM close_runs
-                  WHERE company_id = $1 AND status = 'SUBMITTED'`,
-                [companyId],
-              );
-              count += (jrnRes.rows[0]?.cnt ?? 0) + (closeRes.rows[0]?.cnt ?? 0);
-            }
-            return { pendingApprovalsCount: count };
+            const res = await database.query<{ cnt: number }>(
+              `SELECT (
+                 CASE WHEN $2::boolean
+                      THEN (SELECT COUNT(*)::int FROM purchase_payment_approval_requests WHERE company_id = $1 AND status = 'PENDING')
+                      ELSE 0
+                 END +
+                 CASE WHEN $3::boolean
+                      THEN (SELECT COUNT(*)::int FROM journals WHERE company_id = $1 AND status = 'SUBMITTED') +
+                           (SELECT COUNT(*)::int FROM close_runs WHERE company_id = $1 AND status = 'SUBMITTED')
+                      ELSE 0
+                 END
+               ) AS cnt`,
+              [companyId, canApprove && !isServiceSme, canViewReports],
+            );
+            return { pendingApprovalsCount: res.rows[0]?.cnt ?? 0 };
           },
           { pendingApprovalsCount: null },
           nodeEnv,
@@ -281,6 +393,8 @@ export async function getDashboardSnapshot(
           status: { state: 'inaccessible' as const },
         })
       : runSection<{ unmatchedBankLinesCount: number | null }>(
+          database,
+          'banking',
           async () => {
             if (sectionOverrides?.banking) return sectionOverrides.banking();
             const res = await database.query<{ cnt: number }>(
@@ -307,6 +421,8 @@ export async function getDashboardSnapshot(
             status: { state: 'inaccessible' as const },
           })
         : runSection<{ upcomingFilingsCount: number | null }>(
+            database,
+            'compliance',
             async () => {
               if (sectionOverrides?.compliance) return sectionOverrides.compliance();
               const res = await database.query<{ cnt: number }>(
@@ -340,6 +456,8 @@ export async function getDashboardSnapshot(
           checksTotal: number | null;
           status: string | null;
         }>(
+          database,
+          'close',
           async () => {
             if (sectionOverrides?.close) return sectionOverrides.close();
             const periodRows = await database.query<{

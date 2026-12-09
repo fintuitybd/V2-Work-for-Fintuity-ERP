@@ -4,9 +4,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { resetQueryCaches } from '../query/cacheReset';
 import { ApiError, authApi, ALL_SERVER_PERMISSIONS } from './api';
 import type { AuthCompany, AuthMembership, AuthUser, MeResponse, PilotScopeProfile, ServerPermission } from './types';
 
@@ -103,15 +105,20 @@ export function AuthProvider({
   initialStatus?: AuthStatus;
 }) {
   const demoMode = demoModeOverride ?? DEMO_MODE;
+  const initialResolvedMe = demoMode ? (initialMe === undefined ? createDemoMe() : initialMe) : null;
   const [status, setStatus] = useState<AuthStatus>(
     initialStatus ?? (demoMode ? (initialMe === null ? 'unauthenticated' : 'authenticated') : 'loading'),
   );
-  const [me, setMe] = useState<MeResponse | null>(
-    demoMode ? (initialMe === undefined ? createDemoMe() : initialMe) : null,
-  );
+  const [me, setMe] = useState<MeResponse | null>(initialResolvedMe);
+  const currentUserIdRef = useRef<string | null>(initialResolvedMe?.user.id ?? null);
   const [error, setError] = useState<string | null>(
     initialStatus === 'error' ? 'Unable to reach the identity service.' : null,
   );
+
+  const applyMe = useCallback((next: MeResponse | null): void => {
+    currentUserIdRef.current = next?.user.id ?? null;
+    setMe(next);
+  }, []);
 
   useEffect(() => {
     if (demoMode || initialStatus !== undefined) return;
@@ -120,12 +127,13 @@ export function AuthProvider({
       try {
         const response = await authApi.me();
         if (cancelled) return;
-        setMe(response);
+        applyMe(response);
         setStatus('authenticated');
       } catch (caught) {
         if (cancelled) return;
         if (caught instanceof ApiError && caught.status === 401) {
-          setMe(null);
+          resetQueryCaches();
+          applyMe(null);
           setStatus('unauthenticated');
         } else {
           setError(caught instanceof Error ? caught.message : 'Unable to reach the identity service.');
@@ -137,30 +145,35 @@ export function AuthProvider({
     return () => {
       cancelled = true;
     };
-  }, [demoMode, initialStatus]);
+  }, [applyMe, demoMode, initialStatus]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onExpired = (): void => setStatus((current) => (current === 'authenticated' ? 'expired' : current));
+    const onExpired = (): void => {
+      resetQueryCaches();
+      setStatus((current) => (current === 'authenticated' ? 'expired' : current));
+    };
     window.addEventListener('fintuity:session-expired', onExpired);
     return () => window.removeEventListener('fintuity:session-expired', onExpired);
   }, []);
 
   const login = useCallback(async (email: string, password: string): Promise<MeResponse> => {
     const response = demoMode ? createDemoMe() : await authApi.login(email, password);
-    setMe(response);
+    resetQueryCaches();
+    applyMe(response);
     setStatus('authenticated');
     setError(null);
     return response;
-  }, [demoMode]);
+  }, [applyMe, demoMode]);
 
   const sandboxLogin = useCallback(async (): Promise<MeResponse> => {
     const response = demoMode ? createDemoMe() : await authApi.sandboxLogin();
-    setMe(response);
+    resetQueryCaches();
+    applyMe(response);
     setStatus('authenticated');
     setError(null);
     return response;
-  }, [demoMode]);
+  }, [applyMe, demoMode]);
 
   const logout = useCallback(async (): Promise<void> => {
     if (!demoMode) {
@@ -185,29 +198,34 @@ export function AuthProvider({
         }
       }
     }
-    setMe(null);
+    resetQueryCaches();
+    applyMe(null);
     setStatus('unauthenticated');
-  }, [demoMode]);
+  }, [applyMe, demoMode]);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (demoMode) {
-      setMe(createDemoMe());
+      applyMe(createDemoMe());
       setStatus('authenticated');
       return;
     }
     try {
       const response = await authApi.me();
-      setMe(response);
+      if (currentUserIdRef.current && currentUserIdRef.current !== response.user.id) {
+        resetQueryCaches();
+      }
+      applyMe(response);
       setStatus('authenticated');
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
-        setMe(null);
+        resetQueryCaches();
+        applyMe(null);
         setStatus('unauthenticated');
       } else {
         throw caught;
       }
     }
-  }, [demoMode]);
+  }, [applyMe, demoMode]);
 
   const selectCompany = useCallback(
     async (companyId: string): Promise<void> => {
@@ -245,11 +263,15 @@ export function AuthProvider({
     [activeMembership],
   );
 
-  const markExpired = useCallback(() => setStatus('expired'), []);
-  const markSignedOut = useCallback(() => {
-    setMe(null);
-    setStatus('unauthenticated');
+  const markExpired = useCallback(() => {
+    resetQueryCaches();
+    setStatus('expired');
   }, []);
+  const markSignedOut = useCallback(() => {
+    resetQueryCaches();
+    applyMe(null);
+    setStatus('unauthenticated');
+  }, [applyMe]);
 
   const pilotScopeProfile: PilotScopeProfile = me?.pilotScopeProfile ?? 'full';
   const excludedSections = useMemo<readonly string[]>(() => me?.excludedSections ?? [], [me?.excludedSections]);

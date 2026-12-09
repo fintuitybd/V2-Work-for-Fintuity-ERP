@@ -584,6 +584,13 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     expect(snapshot.kpis.totalCashMinor).toBe('0');
     expect(snapshot.kpis.netCashFlowMtdMinor).toBe('0');
     expect(snapshot.sourceStatus.cash).toEqual({ state: 'ok' });
+    expect(snapshot.kpis.arReceivableMinor).toBe('0');
+    expect(snapshot.kpis.arOverdueMinor).toBe('0');
+    expect(snapshot.inbox.overdueInvoicesCount).toBe(0);
+    expect(snapshot.sourceStatus.receivables).toEqual({ state: 'ok' });
+    expect(snapshot.kpis.apPayableMinor).toBe('0');
+    expect(snapshot.kpis.apDueThisWeekMinor).toBe('0');
+    expect(snapshot.sourceStatus.payables).toEqual({ state: 'ok' });
     expect(snapshot.closeProgress).toEqual({
       periodCode: null,
       checksPassed: null,
@@ -732,5 +739,43 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     expect(prodSnapshot.sourceStatus.cash.error).not.toContain('secret');
     expect(prodSnapshot.kpis.totalCashMinor).toBeNull();
     expect(prodSnapshot.sourceStatus.receivables.state).toBe('ok');
+  });
+
+  it('isolates SQL failures on a transactional PoolClient using SAVEPOINT without aborting subsequent sections', async () => {
+    const snapshot = await withTenantContext(database.pool, { companyId, organisationId }, (client) =>
+      getDashboardSnapshot(client, {
+        companyId,
+        permissions: ['VIEW_REPORTS', 'APPROVE_HIGH_VALUE', 'POST_TO_GL'],
+        asOf: '2026-08-15',
+        nodeEnv: 'test',
+        sectionOverrides: {
+          receivables: async () => {
+            await client.query('SELECT 1 / 0');
+            return { arReceivableMinor: '0', arOverdueMinor: '0', overdueInvoicesCount: 0 };
+          },
+        },
+      }),
+    );
+
+    expect(snapshot.sourceStatus.receivables.state).toBe('error');
+    expect(snapshot.sourceStatus.receivables.error).toMatch(/division by zero/i);
+    expect(snapshot.kpis.arReceivableMinor).toBeNull();
+    expect(snapshot.kpis.arOverdueMinor).toBeNull();
+    expect(snapshot.inbox.overdueInvoicesCount).toBeNull();
+
+    // Subsequent sections on the same transactional PoolClient remain healthy and return real DB totals
+    expect(snapshot.sourceStatus.cash).toEqual({ state: 'ok' });
+    expect(snapshot.kpis.totalCashMinor).toBe('12500000');
+    expect(snapshot.sourceStatus.payables).toEqual({ state: 'ok' });
+    expect(snapshot.kpis.apPayableMinor).toBe('1000000');
+    expect(snapshot.kpis.apDueThisWeekMinor).toBe('400000');
+    expect(snapshot.sourceStatus.approvals).toEqual({ state: 'ok' });
+    expect(snapshot.inbox.pendingApprovalsCount).toBe(3);
+    expect(snapshot.sourceStatus.banking).toEqual({ state: 'ok' });
+    expect(snapshot.inbox.unmatchedBankLinesCount).toBe(2);
+    expect(snapshot.sourceStatus.compliance).toEqual({ state: 'ok' });
+    expect(snapshot.inbox.upcomingFilingsCount).toBe(2);
+    expect(snapshot.sourceStatus.close).toEqual({ state: 'ok' });
+    expect(snapshot.closeProgress.periodCode).toBe('2026-08');
   });
 });

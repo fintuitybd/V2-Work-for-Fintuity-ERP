@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/auth/api';
 import { dashboardApi } from '../src/dashboard/api';
+import { registerQueryCacheReset, resetQueryCaches } from '../src/query/cacheReset';
 import { queryKeys } from '../src/query/keys';
-import { createAppQueryClient, invalidateCompanyQueries } from '../src/query/queryClient';
+import {
+  appQueryClient,
+  clearQueryClientCache,
+  createAppQueryClient,
+  invalidateCompanyQueries,
+} from '../src/query/queryClient';
 
 describe('TanStack Query v5 client and company-scoped keys', () => {
   afterEach(() => {
@@ -108,5 +114,41 @@ describe('TanStack Query v5 client and company-scoped keys', () => {
     expect(result).toEqual(mockSnapshot);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/companies/comp-1/dashboard/snapshot?asOf=2026-08-15');
+  });
+
+  it('clearQueryClientCache cancels in-flight queries and clears all cached entries', () => {
+    const client = createAppQueryClient();
+    const key = queryKeys.dashboard.snapshot('comp-1');
+    client.setQueryData(key, { kpis: { totalCashMinor: '500' } });
+    const cancelSpy = vi.spyOn(client, 'cancelQueries');
+    const clearSpy = vi.spyOn(client, 'clear');
+
+    clearQueryClientCache(client);
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(key)).toBeUndefined();
+  });
+
+  it('resetQueryCaches clears appQueryClient and supports registerQueryCacheReset unsubscribe', () => {
+    const key = queryKeys.dashboard.snapshot('comp-reset');
+    appQueryClient.setQueryData(key, { kpis: { totalCashMinor: '999' } });
+    const cancelSpy = vi.spyOn(appQueryClient, 'cancelQueries');
+
+    const extraListener = vi.fn();
+    const unsubscribe = registerQueryCacheReset(extraListener);
+
+    resetQueryCaches();
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(appQueryClient.getQueryData(key)).toBeUndefined();
+    expect(extraListener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    appQueryClient.setQueryData(key, { kpis: { totalCashMinor: '123' } });
+    resetQueryCaches();
+
+    expect(appQueryClient.getQueryData(key)).toBeUndefined();
+    expect(extraListener).toHaveBeenCalledTimes(1);
   });
 });
