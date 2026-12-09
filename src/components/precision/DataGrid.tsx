@@ -60,7 +60,30 @@ export interface DataGridProps<T> {
   onRowOpen?: (row: T, index: number) => void;
   filterBar?: ReactNode;
   showColumnToggle?: boolean;
+  columnsLabel?: string;
+  defaultColumnsMenuOpen?: boolean;
+  columnsMenuPortal?: boolean;
   className?: string;
+}
+
+const GRID_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+const INTERACTIVE_ELEMENT_SELECTOR =
+  'button, a, input, select, textarea, label, [contenteditable="true"], [role="button"], [role="combobox"], [role="checkbox"], [role="menuitem"]';
+
+/**
+ * Returns true when an interaction originated inside an interactive cell control
+ * (other than the grid row itself) so row click and keyboard handlers do not hijack it.
+ */
+export function shouldIgnoreRowInteraction(target: EventTarget | null): boolean {
+  const candidate = target as (EventTarget & { closest?: (selector: string) => Element | null }) | null;
+  if (!candidate || typeof candidate.closest !== 'function') return false;
+  const matched = candidate.closest(INTERACTIVE_ELEMENT_SELECTOR);
+  if (!matched) return false;
+  if (typeof matched.getAttribute === 'function' && matched.getAttribute('role') === 'row') {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -174,7 +197,7 @@ export function sortGridRows<T>(
         return (Number(av) - Number(bv)) * factor;
       }
 
-      return String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' }) * factor;
+      return GRID_COLLATOR.compare(String(av), String(bv)) * factor;
     })
     .map((entry) => entry.row);
 }
@@ -207,6 +230,9 @@ export function DataGrid<T>({
   onRowOpen,
   filterBar,
   showColumnToggle = true,
+  columnsLabel = 'Visible columns',
+  defaultColumnsMenuOpen = false,
+  columnsMenuPortal = true,
   className = '',
 }: DataGridProps<T>) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -239,6 +265,9 @@ export function DataGrid<T>({
     () => sortGridRows(rows, columns, activeSort),
     [rows, columns, activeSort],
   );
+
+  const effectiveActiveRowIndex =
+    sortedRows.length === 0 ? -1 : Math.min(Math.max(activeRowIndex, 0), sortedRows.length - 1);
 
   const visibleRowKeys = useMemo(
     () => sortedRows.map((row, index) => getRowKey(row, index)),
@@ -312,45 +341,61 @@ export function DataGrid<T>({
     });
   };
 
+  const focusRowAtIndex = (nextIndex: number) => {
+    if (nextIndex < 0) return;
+    setActiveRowIndex(nextIndex);
+    rowVirtualizer.scrollToIndex(nextIndex, { align: 'auto' });
+    const rowEl = scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${nextIndex}"]`);
+    if (rowEl) {
+      rowEl.focus();
+    } else if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${nextIndex}"]`)?.focus();
+      });
+    }
+  };
+
   const handleGridKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (loading || error || sortedRows.length === 0) return;
 
-    const target = event.target as HTMLElement | null;
-    const isInteractiveChild =
-      target !== null &&
-      target.getAttribute('role') !== 'row' &&
-      ['INPUT', 'BUTTON', 'A', 'SELECT', 'TEXTAREA'].includes(target.tagName);
+    const targetEl = event.target as (EventTarget & { closest?: (selector: string) => Element | null }) | null;
+    const inColumnHeader =
+      targetEl !== null &&
+      typeof targetEl.closest === 'function' &&
+      targetEl.closest('[role="columnheader"]') !== null;
 
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
-      if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
-      event.preventDefault();
-      const nextIndex = computeNextRowIndex(activeRowIndex, event.key, sortedRows.length);
-      if (nextIndex >= 0) {
-        setActiveRowIndex(nextIndex);
-        rowVirtualizer.scrollToIndex(nextIndex, { align: 'auto' });
-        const rowEl = scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${nextIndex}"]`);
-        if (rowEl) {
-          rowEl.focus();
-        } else if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => {
-            scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${nextIndex}"]`)?.focus();
-          });
-        }
+    if (inColumnHeader) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        focusRowAtIndex(0);
       }
       return;
     }
 
-    if (isInteractiveChild) return;
+    if (shouldIgnoreRowInteraction(event.target)) return;
 
-    if (event.key === 'Enter' && activeRowIndex >= 0 && activeRowIndex < sortedRows.length) {
+    const inRow =
+      targetEl !== null &&
+      typeof targetEl.closest === 'function' &&
+      targetEl.closest('[role="row"]') !== null;
+    if (!inRow) return;
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
-      onRowOpen?.(sortedRows[activeRowIndex], activeRowIndex);
+      const nextIndex = computeNextRowIndex(effectiveActiveRowIndex, event.key, sortedRows.length);
+      focusRowAtIndex(nextIndex);
       return;
     }
 
-    if (event.key === ' ' && selectable && activeRowIndex >= 0 && activeRowIndex < sortedRows.length) {
+    if (event.key === 'Enter' && effectiveActiveRowIndex >= 0 && effectiveActiveRowIndex < sortedRows.length) {
       event.preventDefault();
-      const rowKey = getRowKey(sortedRows[activeRowIndex], activeRowIndex);
+      onRowOpen?.(sortedRows[effectiveActiveRowIndex], effectiveActiveRowIndex);
+      return;
+    }
+
+    if (event.key === ' ' && selectable && effectiveActiveRowIndex >= 0 && effectiveActiveRowIndex < sortedRows.length) {
+      event.preventDefault();
+      const rowKey = getRowKey(sortedRows[effectiveActiveRowIndex], effectiveActiveRowIndex);
       updateSelectedKeys(toggleRowSelection(activeSelectedKeys, rowKey));
     }
   };
@@ -358,6 +403,46 @@ export function DataGrid<T>({
   const virtualRows = rowVirtualizer.getVirtualItems();
   const hasToolbar = Boolean(filterBar) || showColumnToggle;
   const totalSelectedCount = activeSelectedKeys.size;
+
+  const resolvedColumnsLabel = columnsLabel ?? 'Visible columns';
+
+  const columnsPopoverContent = (
+    <Popover.Content
+      align="end"
+      sideOffset={6}
+      aria-label={resolvedColumnsLabel}
+      className="z-50 w-56 rounded-ql-card border border-ql-border bg-ql-surface p-2 shadow-ql-popover outline-none [.hc_&]:border-2 [.hc_&]:border-ql-border-strong"
+    >
+      <p className="px-2 py-1 text-[12px] font-semibold leading-4 text-ql-ink-muted">
+        {resolvedColumnsLabel}
+      </p>
+      <div className="mt-1 space-y-0.5">
+        {columns.map((col) => {
+          const isLocked = col.hideable === false;
+          const isChecked = isLocked || !hiddenColumnIds.has(col.id);
+          return (
+            <label
+              key={col.id}
+              className={`flex items-center gap-2 rounded-ql-control px-2 py-1.5 text-[13px] leading-5 ${
+                isLocked
+                  ? 'cursor-not-allowed text-ql-ink-subtle'
+                  : 'cursor-pointer text-ql-ink hover:bg-ql-surface-muted'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={isChecked}
+                disabled={isLocked}
+                onChange={() => handleToggleColumn(col.id)}
+                className="h-4 w-4 rounded border-ql-border-strong text-ql-accent focus-visible:ring-2 focus-visible:ring-ql-focus"
+              />
+              <span className="truncate">{col.header}</span>
+            </label>
+          );
+        })}
+      </div>
+    </Popover.Content>
+  );
 
   return (
     <div
@@ -367,7 +452,7 @@ export function DataGrid<T>({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ql-border bg-ql-surface-muted px-3 py-2">
           <div className="min-w-0 flex-1">{filterBar}</div>
           {showColumnToggle ? (
-            <Popover.Root>
+            <Popover.Root defaultOpen={defaultColumnsMenuOpen}>
               <Popover.Trigger asChild>
                 <button
                   type="button"
@@ -377,42 +462,11 @@ export function DataGrid<T>({
                   <span>Columns</span>
                 </button>
               </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content
-                  align="end"
-                  sideOffset={6}
-                  className="z-50 w-56 rounded-ql-card border border-ql-border bg-ql-surface p-2 shadow-ql-popover outline-none [.hc_&]:border-2 [.hc_&]:border-ql-border-strong"
-                >
-                  <p className="px-2 py-1 text-[12px] font-semibold leading-4 text-ql-ink-muted">
-                    Visible columns
-                  </p>
-                  <div className="mt-1 space-y-0.5">
-                    {columns.map((col) => {
-                      const isLocked = col.hideable === false;
-                      const isChecked = isLocked || !hiddenColumnIds.has(col.id);
-                      return (
-                        <label
-                          key={col.id}
-                          className={`flex items-center gap-2 rounded-ql-control px-2 py-1.5 text-[13px] leading-5 ${
-                            isLocked
-                              ? 'cursor-not-allowed text-ql-ink-subtle'
-                              : 'cursor-pointer text-ql-ink hover:bg-ql-surface-muted'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            disabled={isLocked}
-                            onChange={() => handleToggleColumn(col.id)}
-                            className="h-4 w-4 rounded border-ql-border-strong text-ql-accent focus-visible:ring-2 focus-visible:ring-ql-focus"
-                          />
-                          <span className="truncate">{col.header}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </Popover.Content>
-              </Popover.Portal>
+              {columnsMenuPortal ? (
+                <Popover.Portal>{columnsPopoverContent}</Popover.Portal>
+              ) : (
+                columnsPopoverContent
+              )}
             </Popover.Root>
           ) : null}
         </div>
@@ -447,9 +501,9 @@ export function DataGrid<T>({
         <div
           role="grid"
           aria-label={ariaLabel}
-          aria-rowcount={sortedRows.length + 1}
+          aria-rowcount={loading ? 1 + skeletonRowCount : 1 + sortedRows.length}
           aria-colcount={visibleColumns.length + (selectable ? 1 : 0)}
-          className="min-w-full"
+          className="w-max min-w-full"
         >
           <div
             role="rowgroup"
@@ -550,35 +604,43 @@ export function DataGrid<T>({
               ))}
             </div>
           ) : error ? (
-            <div className="p-4">
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-danger-soft px-4 py-3 text-[13px] leading-5 text-[rgb(var(--ql-danger-ink))]"
-              >
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
-                  <span>{error}</span>
-                </span>
-                {onRetry ? (
-                  <button
-                    type="button"
-                    onClick={onRetry}
-                    className="inline-flex items-center gap-1.5 rounded-ql-control border border-current/25 bg-ql-surface px-3 py-1.5 text-[12px] font-semibold leading-4 text-[rgb(var(--ql-danger-ink))] transition-colors duration-[150ms] hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+            <div role="rowgroup">
+              <div role="row" aria-rowindex={2} style={{ gridTemplateColumns }} className="grid">
+                <div role="gridcell" style={{ gridColumn: '1 / -1' }} className="p-4">
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-danger-soft px-4 py-3 text-[13px] leading-5 text-[rgb(var(--ql-danger-ink))]"
                   >
-                    <RotateCw size={13} aria-hidden="true" />
-                    <span>{retryLabel}</span>
-                  </button>
-                ) : null}
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
+                      <span>{error}</span>
+                    </span>
+                    {onRetry ? (
+                      <button
+                        type="button"
+                        onClick={onRetry}
+                        className="inline-flex items-center gap-1.5 rounded-ql-control border border-current/25 bg-ql-surface px-3 py-1.5 text-[12px] font-semibold leading-4 text-[rgb(var(--ql-danger-ink))] transition-colors duration-[150ms] hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+                      >
+                        <RotateCw size={13} aria-hidden="true" />
+                        <span>{retryLabel}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
             </div>
           ) : sortedRows.length === 0 ? (
-            <div className="px-6 py-10 text-center">
-              <div className="mx-auto max-w-md space-y-1.5">
-                <p className="text-[14px] font-semibold leading-5 text-ql-ink">{emptyTitle}</p>
-                {emptyDescription ? (
-                  <p className="text-[13px] leading-5 text-ql-ink-muted">{emptyDescription}</p>
-                ) : null}
-                {emptyAction ? <div className="pt-2">{emptyAction}</div> : null}
+            <div role="rowgroup">
+              <div role="row" aria-rowindex={2} style={{ gridTemplateColumns }} className="grid">
+                <div role="gridcell" style={{ gridColumn: '1 / -1' }} className="px-6 py-10 text-center">
+                  <div className="mx-auto max-w-md space-y-1.5">
+                    <p className="text-[14px] font-semibold leading-5 text-ql-ink">{emptyTitle}</p>
+                    {emptyDescription ? (
+                      <p className="text-[13px] leading-5 text-ql-ink-muted">{emptyDescription}</p>
+                    ) : null}
+                    {emptyAction ? <div className="pt-2">{emptyAction}</div> : null}
+                  </div>
+                </div>
               </div>
             </div>
           ) : (
@@ -591,7 +653,7 @@ export function DataGrid<T>({
                 const row = sortedRows[virtualRow.index];
                 const rowKey = getRowKey(row, virtualRow.index);
                 const isSelected = activeSelectedKeys.has(rowKey);
-                const isActive = activeRowIndex === virtualRow.index;
+                const isActive = effectiveActiveRowIndex === virtualRow.index;
 
                 return (
                   <div
@@ -604,8 +666,7 @@ export function DataGrid<T>({
                     onFocus={() => setActiveRowIndex(virtualRow.index)}
                     onClick={(event) => {
                       setActiveRowIndex(virtualRow.index);
-                      const target = event.target as HTMLElement | null;
-                      if (target && ['INPUT', 'BUTTON', 'A'].includes(target.tagName)) return;
+                      if (shouldIgnoreRowInteraction(event.target)) return;
                       onRowOpen?.(row, virtualRow.index);
                     }}
                     style={{

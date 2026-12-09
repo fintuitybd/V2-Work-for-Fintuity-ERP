@@ -2,6 +2,7 @@ export {
   DataGrid,
   computeNextRowIndex,
   resolveVisibleColumns,
+  shouldIgnoreRowInteraction,
   sortGridRows,
   toggleAllVisibleSelection,
   toggleRowSelection,

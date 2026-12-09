@@ -29,25 +29,58 @@ const VALUE_TONE_CLASSES: Record<KpiMetricTone, string> = {
   danger: 'text-[rgb(var(--ql-danger-ink))]',
 };
 
+function resolveKpiGridColsClass(count: number): string {
+  if (count <= 1) return 'grid-cols-1';
+  if (count === 2) return 'grid-cols-1 sm:grid-cols-2';
+  if (count === 3) return 'grid-cols-1 sm:grid-cols-3';
+  return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+}
+
+function resolveKpiCellBorderClass(index: number, count: number): string {
+  if (count <= 1) return '';
+  const mobileBottom = index < count - 1 ? 'border-b' : 'border-b-0';
+
+  if (count === 2) {
+    const smEnd = index === 0 ? 'sm:border-e' : 'sm:border-e-0';
+    return `border-ql-border ${mobileBottom} sm:border-b-0 ${smEnd}`;
+  }
+
+  if (count === 3) {
+    const smEnd = index < 2 ? 'sm:border-e' : 'sm:border-e-0';
+    return `border-ql-border ${mobileBottom} sm:border-b-0 ${smEnd}`;
+  }
+
+  const smRows = Math.ceil(count / 2);
+  const smBottom = Math.floor(index / 2) < smRows - 1 ? 'sm:border-b' : 'sm:border-b-0';
+  const smEnd = index % 2 === 0 ? 'sm:border-e' : 'sm:border-e-0';
+  const lgRows = Math.ceil(count / 4);
+  const lgBottom = Math.floor(index / 4) < lgRows - 1 ? 'lg:border-b' : 'lg:border-b-0';
+  const lgEnd = index % 4 !== 3 ? 'lg:border-e' : 'lg:border-e-0';
+  return `border-ql-border ${mobileBottom} ${smBottom} ${smEnd} ${lgBottom} ${lgEnd}`;
+}
+
 /**
  * Flat hairline N-metric KPI strip with strict Zero Silent Zeroes discipline.
  * Renders layout-matched skeletons while loading and explicit role="alert" errors when degraded.
  */
 export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: KpiStripProps) {
+  const gridColsClass = resolveKpiGridColsClass(items.length);
+
   return (
     <section
       aria-label={ariaLabel}
-      className={`grid grid-cols-1 gap-px overflow-hidden rounded-ql-card border border-ql-border bg-ql-border sm:grid-cols-2 lg:grid-cols-4 [.hc_&]:border-2 [.hc_&]:border-ql-border-strong ${className}`.trim()}
+      className={`grid ${gridColsClass} overflow-hidden rounded-ql-card border border-ql-border bg-ql-surface [.hc_&]:border-2 [.hc_&]:border-ql-border-strong ${className}`.trim()}
     >
-      {items.map((item) => {
+      {items.map((item, index) => {
         const isDegradedError = item.status === 'error' || (item.status === 'ok' && item.value === null);
+        const cellBorderClass = resolveKpiCellBorderClass(index, items.length);
 
         if (item.status === 'loading') {
           return (
             <div
               key={item.id}
               aria-busy="true"
-              className="flex min-w-0 flex-col justify-between gap-2 bg-ql-surface py-3.5 ps-4 pe-4"
+              className={`flex min-w-0 flex-col justify-between gap-2 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
             >
               <span className="sr-only">{item.label}</span>
               <div className="ql-skeleton h-4 w-24" aria-hidden="true" />
@@ -58,19 +91,22 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
         }
 
         if (isDegradedError) {
+          const errorMsg = item.errorMessage ?? 'Failed to load';
           return (
             <div
               key={item.id}
-              className="flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4"
+              className={`flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
             >
               <p className="truncate text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
               <div
                 role="alert"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-ql-control bg-ql-danger-soft px-2.5 py-1.5 text-[12px] leading-4 text-[rgb(var(--ql-danger-ink))]"
               >
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-                  <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.errorMessage ?? 'Failed to load'}</span>
+                <span className="inline-flex min-w-0 items-start gap-1.5 font-medium">
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span className="line-clamp-2" title={errorMsg}>
+                    {errorMsg}
+                  </span>
                 </span>
                 {item.onRetry ? (
                   <button
@@ -92,7 +128,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
           return (
             <div
               key={item.id}
-              className="flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4"
+              className={`flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
             >
               <p className="truncate text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
               <p className="ql-num text-[20px] font-semibold leading-7 tabular-nums text-ql-ink-subtle">—</p>
@@ -111,7 +147,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
         return (
           <div
             key={item.id}
-            className="flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4"
+            className={`flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
           >
             <p className="truncate text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
             {item.href ? (

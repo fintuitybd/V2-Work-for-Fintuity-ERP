@@ -8,6 +8,7 @@ import {
   StatusPill,
   computeNextRowIndex,
   resolveVisibleColumns,
+  shouldIgnoreRowInteraction,
   sortGridRows,
   statusToneFor,
   toggleAllVisibleSelection,
@@ -188,6 +189,36 @@ describe('KpiStrip', () => {
     expect(html).toContain('N/A');
     expect(html).not.toContain('0.00');
   });
+
+  it('adapts grid columns for 3 and 5 items without a bg-ql-border void container and exposes full error title', () => {
+    const threeItems: KpiMetricItem[] = [
+      { id: 'k1', label: 'Cash', value: '৳10,000.00', status: 'ok' },
+      { id: 'k2', label: 'Receivables', value: '৳5,000.00', status: 'ok' },
+      {
+        id: 'k3',
+        label: 'Payables',
+        value: null,
+        status: 'error',
+        errorMessage: 'Ledger service timed out waiting for tenant snapshot',
+      },
+    ];
+    const threeHtml = renderToString(createElement(KpiStrip, { items: threeItems }));
+    expect(threeHtml).toContain('sm:grid-cols-3');
+    expect(threeHtml).not.toContain('bg-ql-border sm:grid-cols-2');
+    expect(threeHtml).not.toContain('gap-px');
+    expect(threeHtml).toContain('title="Ledger service timed out waiting for tenant snapshot"');
+    expect(threeHtml).toContain('line-clamp-2');
+
+    const fiveItems: KpiMetricItem[] = [
+      ...threeItems,
+      { id: 'k4', label: 'Net income', value: '৳2,500.00', status: 'ok' },
+      { id: 'k5', label: 'Overdue bills', value: '3', status: 'ok', tone: 'warning' },
+    ];
+    const fiveHtml = renderToString(createElement(KpiStrip, { items: fiveItems }));
+    expect(fiveHtml).toContain('sm:grid-cols-2 lg:grid-cols-4');
+    expect(fiveHtml).not.toContain('gap-px');
+    expect(fiveHtml).toContain('bg-ql-surface');
+  });
 });
 
 describe('SlideOverDrawer', () => {
@@ -248,6 +279,7 @@ describe('DataGrid', () => {
     );
 
     expect(html).toContain('aria-rowcount="501"');
+    expect(html).toContain('w-max min-w-full');
     expect(html).toContain('aria-sort="ascending"');
     expect(html).toContain('All statuses');
     expect(html).toContain('Columns');
@@ -255,6 +287,17 @@ describe('DataGrid', () => {
     expect(html).toContain('Customer 0');
     expect(html).not.toContain('INV-0500');
     expect(html).not.toContain('Customer 499');
+
+    const menuHtml = renderToString(
+      createElement(DataGrid<LedgerSampleRow>, {
+        columns: SAMPLE_COLUMNS,
+        rows: rows.slice(0, 5),
+        getRowKey: (row) => row.id,
+        defaultColumnsMenuOpen: true,
+        columnsMenuPortal: false,
+      }),
+    );
+    expect(menuHtml).toContain('aria-label="Visible columns"');
   });
 
   it('supports bulk selection helpers across 500 rows and renders bulk action bar', () => {
@@ -335,6 +378,7 @@ describe('DataGrid', () => {
       }),
     );
     expect(loadingHtml).toContain('ql-skeleton');
+    expect(loadingHtml).toContain('aria-rowcount="7"');
     expect(loadingHtml).not.toContain('ql-spinner');
 
     const errorHtml = renderToString(
@@ -347,6 +391,7 @@ describe('DataGrid', () => {
       }),
     );
     expect(errorHtml).toContain('role="alert"');
+    expect(errorHtml).toContain('role="gridcell"');
     expect(errorHtml).toContain('Failed to fetch invoices');
     expect(errorHtml).toContain('Retry');
 
@@ -360,7 +405,31 @@ describe('DataGrid', () => {
         emptyAction: createElement('button', { type: 'button' }, 'New invoice'),
       }),
     );
+    expect(emptyHtml).toContain('role="gridcell"');
     expect(emptyHtml).toContain('No invoices yet');
     expect(emptyHtml).toContain('New invoice');
+  });
+
+  it('ignores nested interactive cell descendants in shouldIgnoreRowInteraction while allowing plain cells', () => {
+    const makeTarget = (matchedSelector: string | null, role: string | null = null) =>
+      ({
+        closest: (selector: string) => {
+          if (!matchedSelector) return null;
+          if (!selector.includes(matchedSelector)) return null;
+          return { getAttribute: (name: string) => (name === 'role' ? role : null) } as unknown as Element;
+        },
+      }) as unknown as EventTarget;
+
+    // Nested <svg> / <span> inside <button>, <a>, or [role="combobox"]
+    expect(shouldIgnoreRowInteraction(makeTarget('button'))).toBe(true);
+    expect(shouldIgnoreRowInteraction(makeTarget('a'))).toBe(true);
+    expect(shouldIgnoreRowInteraction(makeTarget('[role="combobox"]', 'combobox'))).toBe(true);
+
+    // Element whose matched ancestor is the row itself
+    expect(shouldIgnoreRowInteraction(makeTarget('[role="button"]', 'row'))).toBe(false);
+
+    // Plain cell <span> and null targets are not ignored
+    expect(shouldIgnoreRowInteraction(makeTarget(null))).toBe(false);
+    expect(shouldIgnoreRowInteraction(null)).toBe(false);
   });
 });
