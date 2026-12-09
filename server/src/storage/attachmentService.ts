@@ -466,6 +466,16 @@ export async function confirmPresignedAttachmentUpload(
 
   const encryptionAlgorithm = objectStore.encryptionAlgorithm ?? (objectStore.backend === 's3' ? 'S3_AES256' : 'NONE');
 
+  const existingForStorageKey = await runInTenantTx(pool, input.companyId, input.organisationId, async (client) => {
+    const res = await client.query<{ id: string }>(
+      `SELECT id FROM attachments
+        WHERE company_id = $1::uuid AND storage_key = $2
+        LIMIT 1`,
+      [input.companyId, input.storageKey],
+    );
+    return res.rows.length > 0;
+  });
+
   let uploadedBuffer: Buffer;
   try {
     uploadedBuffer = await objectStore.getObject({
@@ -477,7 +487,9 @@ export async function confirmPresignedAttachmentUpload(
     });
   } catch (error) {
     if (error instanceof AppError && error.code === 'ATTACHMENT_INTEGRITY_ERROR') {
-      if (error.message.toLowerCase().includes('not found')) {
+      const details =
+        error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : null;
+      if (details?.reason === 'OBJECT_NOT_FOUND') {
         throw new AppError(404, 'ATTACHMENT_NOT_FOUND', 'Uploaded attachment object was not found in storage.');
       }
       throw new AppError(400, 'CHECKSUM_MISMATCH', 'Uploaded attachment SHA-256 checksum does not match payload.');
@@ -485,15 +497,23 @@ export async function confirmPresignedAttachmentUpload(
     throw error;
   }
 
-  const validated = validateAttachmentPayload({
-    fileName: input.fileName,
-    mimeType: input.mimeType,
-    buffer: uploadedBuffer,
-    expectedSha256: normalizedSha256,
-  });
+  let validated: ReturnType<typeof validateAttachmentPayload>;
+  try {
+    validated = validateAttachmentPayload({
+      fileName: input.fileName,
+      mimeType: input.mimeType,
+      buffer: uploadedBuffer,
+      expectedSha256: normalizedSha256,
+    });
 
-  if (validated.sizeBytes !== sizeBytes) {
-    throw new AppError(400, 'SIZE_MISMATCH', 'Uploaded attachment size does not match declared sizeBytes.');
+    if (validated.sizeBytes !== sizeBytes) {
+      throw new AppError(400, 'SIZE_MISMATCH', 'Uploaded attachment size does not match declared sizeBytes.');
+    }
+  } catch (error) {
+    if (!existingForStorageKey) {
+      await objectStore.deleteObject(input.storageKey).catch(() => undefined);
+    }
+    throw error;
   }
 
   return runInTenantTx(pool, input.companyId, input.organisationId, async (client) =>

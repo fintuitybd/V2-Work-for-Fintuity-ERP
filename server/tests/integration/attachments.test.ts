@@ -174,6 +174,40 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
     expect(binBody.deduplicated).toBe(false);
     expect(binBody.attachment.sha256Hex).toBe(pngHash);
     expect(binBody.attachment.mimeType).toBe('image/png');
+
+    // Non-ASCII Bangla filename emits pure-ASCII RFC 5987 Content-Disposition header on download.
+    const banglaPayload = Buffer.from(`%PDF-1.7\nBangla Challan ${randomUUID()}\n%%EOF\n`, 'utf8');
+    const banglaHash = sha256Hex(banglaPayload);
+    const banglaFileName = 'চালান.pdf';
+    const banglaUpload = await app.inject({
+      method: 'POST',
+      url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
+      headers: {
+        ...authHeaders(fixture.users.alphaAccountant.cookies),
+        'content-type': 'application/json',
+      },
+      payload: {
+        fileName: banglaFileName,
+        mimeType: 'application/pdf',
+        contentBase64: banglaPayload.toString('base64'),
+        sha256: banglaHash,
+      },
+    });
+    expect(banglaUpload.statusCode).toBe(201);
+    const banglaBody = banglaUpload.json<{ attachment: { id: string; fileName: string } }>();
+    expect(banglaBody.attachment.fileName).toBe(banglaFileName);
+
+    const banglaDownload = await app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments/${banglaBody.attachment.id}/download`,
+      headers: authHeaders(fixture.users.alphaAccountant.cookies),
+    });
+    expect(banglaDownload.statusCode).toBe(200);
+    const contentDisposition = String(banglaDownload.headers['content-disposition'] ?? '');
+    expect(contentDisposition).toMatch(/^[\x20-\x7e]+$/);
+    expect(contentDisposition).toContain('attachment; filename="_____.pdf";');
+    expect(contentDisposition).toContain(`filename*=UTF-8''${encodeURIComponent(banglaFileName)}`);
+    expect(banglaDownload.rawPayload.equals(banglaPayload)).toBe(true);
   });
 
   it('enforces SHA-256 verification, per-tenant deduplication, and cross-tenant non-deduplication', async () => {
@@ -682,7 +716,7 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
       });
       expect(putRes.ok).toBe(true);
 
-      // 5. Confirm with mismatched sizeBytes fails closed (400)
+      // 5. Confirm with mismatched sizeBytes fails closed (400) and cleans up newly uploaded blob
       const badSizeConfirm = await s3App.inject({
         method: 'POST',
         url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments`,
@@ -701,6 +735,15 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
       });
       expect(badSizeConfirm.statusCode).toBe(400);
       expect(badSizeConfirm.json<{ code: string }>().code).toBe('SIZE_MISMATCH');
+      expect(storedObjects.size).toBe(0);
+
+      // Re-PUT valid payload before confirming
+      const rePutRes = await fakeFetch(presignBody.upload.url, {
+        method: presignBody.upload.method,
+        headers: presignBody.upload.headers,
+        body: new Uint8Array(pdfBytes),
+      });
+      expect(rePutRes.ok).toBe(true);
 
       // 6. Valid confirm persists metadata + audit and returns 201
       const confirmRes = await s3App.inject({

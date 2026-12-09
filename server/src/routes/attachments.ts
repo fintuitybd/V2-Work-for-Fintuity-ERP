@@ -87,6 +87,18 @@ function readSingleHeader(value: string | string[] | undefined): string | undefi
   return value;
 }
 
+function encodeRfc5987(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function buildAsciiFallbackFileName(fileName: string): string {
+  const fallback = fileName
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\;/]/g, '_')
+    .trim();
+  return fallback.length > 0 ? fallback : 'attachment';
+}
+
 function decodeBase64Strict(raw: string): Buffer {
   const compact = raw.replace(/\s+/g, '');
   if (compact.length === 0) {
@@ -272,9 +284,13 @@ export const attachmentRoutes: FastifyPluginAsync<AttachmentRoutesOptions> = asy
         companyId,
         attachmentId: id,
       });
+      const asciiFallback = buildAsciiFallbackFileName(attachment.fileName);
       reply.header('content-type', attachment.mimeType);
       reply.header('content-length', String(attachment.sizeBytes));
-      reply.header('content-disposition', `attachment; filename="${attachment.fileName}"`);
+      reply.header(
+        'content-disposition',
+        `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeRfc5987(attachment.fileName)}`,
+      );
       reply.header('x-content-sha256', attachment.sha256Hex);
       return reply.send(stream);
     },

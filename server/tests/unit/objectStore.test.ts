@@ -47,7 +47,7 @@ describe('objectStore & storage configuration', () => {
 
     const pdfBuf = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'utf8');
     const validated = validateAttachmentPayload({
-      fileName: '  folder/sub\\"inv\u0001oice.pdf"  ',
+      fileName: '  folder/sub\\"inv\u0001\u0085oi;ce.pdf"  ',
       mimeType: 'Application/PDF; charset=utf-8',
       buffer: pdfBuf,
       expectedSha256: sha256(pdfBuf).toUpperCase(),
@@ -266,12 +266,96 @@ describe('objectStore & storage configuration', () => {
     expect(presigned.headers['x-amz-server-side-encryption']).toBe('AES256');
   });
 
+  it('aborts oversized S3 streams immediately with 413 ATTACHMENT_TOO_LARGE without buffering full payload', async () => {
+    const chunkSize = 4 * 1024 * 1024; // 4 MiB per chunk -> 4th chunk hits 16 MiB > 15 MiB limit
+    const totalScheduledChunks = 10; // Would be 40 MiB if fully buffered
+    let pulledChunks = 0;
+    let streamCancelled = false;
+
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulledChunks >= totalScheduledChunks) {
+          controller.close();
+          return;
+        }
+        pulledChunks += 1;
+        controller.enqueue(new Uint8Array(chunkSize));
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+
+    const s3 = new S3ObjectStore({
+      endpoint: 'https://r2.example.test',
+      region: 'auto',
+      bucket: 'fintuity-vault',
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+      secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      fetchImpl: async () => new Response(oversizedStream, { status: 200 }),
+    });
+
+    await expect(
+      s3.getObjectStream({
+        key: '11111111-1111-4111-8111-111111111111/ab/oversized.bin',
+        expectedSha256Hex: '0'.repeat(64),
+        encryptionAlgorithm: 'S3_AES256',
+        encryptionIv: null,
+        encryptionAuthTag: null,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 413,
+      code: 'ATTACHMENT_TOO_LARGE',
+    });
+
+    expect(streamCancelled).toBe(true);
+    expect(pulledChunks).toBeLessThan(totalScheduledChunks);
+    expect(pulledChunks).toBeLessThanOrEqual(5);
+
+    // Also aborts immediately when Content-Length header exceeds MAX_ATTACHMENT_BYTES
+    let headerStreamCancelled = false;
+    const headerStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(1024));
+      },
+      cancel() {
+        headerStreamCancelled = true;
+      },
+    });
+    const s3HeaderCheck = new S3ObjectStore({
+      endpoint: 'https://r2.example.test',
+      region: 'auto',
+      bucket: 'fintuity-vault',
+      accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+      secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      fetchImpl: async () =>
+        new Response(headerStream, {
+          status: 200,
+          headers: { 'content-length': String(MAX_ATTACHMENT_BYTES + 1) },
+        }),
+    });
+
+    await expect(
+      s3HeaderCheck.getObjectStream({
+        key: '11111111-1111-4111-8111-111111111111/ab/oversized-header.bin',
+        expectedSha256Hex: '0'.repeat(64),
+        encryptionAlgorithm: 'S3_AES256',
+        encryptionIv: null,
+        encryptionAuthTag: null,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 413,
+      code: 'ATTACHMENT_TOO_LARGE',
+    });
+    expect(headerStreamCancelled).toBe(true);
+  });
+
   it('fails closed in production when local encryption key or s3 credentials are missing', () => {
     expect(() =>
       loadConfig({
         NODE_ENV: 'production',
-        DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/fintuity',
-        APP_ORIGIN: 'https://erp.example.com',
+        DATABASE_URL: 'postgresql://user:pass@db.example.test:5432/fintuity',
+        APP_ORIGIN: 'https://erp.example.test',
         STORAGE_BACKEND: 'local',
       }),
     ).toThrowError(ConfigurationError);
@@ -279,10 +363,10 @@ describe('objectStore & storage configuration', () => {
     expect(() =>
       loadConfig({
         NODE_ENV: 'production',
-        DATABASE_URL: 'postgresql://user:pass@db.example.com:5432/fintuity',
-        APP_ORIGIN: 'https://erp.example.com',
+        DATABASE_URL: 'postgresql://user:pass@db.example.test:5432/fintuity',
+        APP_ORIGIN: 'https://erp.example.test',
         STORAGE_BACKEND: 's3',
-        S3_ENDPOINT: 'https://r2.example.com',
+        S3_ENDPOINT: 'https://r2.example.test',
       }),
     ).toThrowError(ConfigurationError);
 

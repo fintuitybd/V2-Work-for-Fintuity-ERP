@@ -3,7 +3,6 @@ import { createReadStream } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { ConfigurationError, type AppConfig, type S3SseMode } from '../config.ts';
 import { AppError } from '../errors.ts';
 
@@ -92,7 +91,15 @@ export function sanitizeAttachmentFileName(fileName: string): string {
   let sanitized = '';
   for (const ch of fileName) {
     const code = ch.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f || ch === '/' || ch === '\\' || ch === '"' || ch === "'") {
+    if (
+      code < 0x20 ||
+      (code >= 0x7f && code <= 0x9f) ||
+      ch === '/' ||
+      ch === '\\' ||
+      ch === '"' ||
+      ch === "'" ||
+      ch === ';'
+    ) {
       continue;
     }
     sanitized += ch;
@@ -324,22 +331,36 @@ export class LocalEncryptedObjectStore implements ObjectStore {
     const fileStream = createReadStream(targetPath, { highWaterMark: 64 * 1024 });
     const hash = createHash('sha256');
     const chunks: Buffer[] = [];
+    let totalBytes = 0;
 
     try {
       for await (const chunk of fileStream) {
         const decrypted = decipher.update(chunk as Buffer);
         if (decrypted.length > 0) {
+          totalBytes += decrypted.length;
+          if (totalBytes > MAX_ATTACHMENT_BYTES) {
+            fileStream.destroy();
+            throw new AppError(413, 'ATTACHMENT_TOO_LARGE', 'Attachment exceeds maximum allowed size of 15 MiB.');
+          }
           hash.update(decrypted);
           chunks.push(decrypted);
         }
       }
       const finalChunk = decipher.final();
       if (finalChunk.length > 0) {
+        totalBytes += finalChunk.length;
+        if (totalBytes > MAX_ATTACHMENT_BYTES) {
+          fileStream.destroy();
+          throw new AppError(413, 'ATTACHMENT_TOO_LARGE', 'Attachment exceeds maximum allowed size of 15 MiB.');
+        }
         hash.update(finalChunk);
         chunks.push(finalChunk);
       }
     } catch (error) {
       fileStream.destroy();
+      if (error instanceof AppError) {
+        throw error;
+      }
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
       if (code === 'ENOENT' || code === 'EACCES' || code === 'EISDIR' || code === 'ENOTDIR') {
         throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment blob is missing or unreadable.');
@@ -487,9 +508,11 @@ export class S3ObjectStore implements ObjectStore {
       method: 'PUT',
       headers,
       body: new Uint8Array(input.body),
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new AppError(502, 'STORAGE_BACKEND_ERROR', `Object storage PUT failed with status ${response.status}.`);
     }
 
@@ -509,26 +532,60 @@ export class S3ObjectStore implements ObjectStore {
     const response = await this.fetchImpl(url, {
       method: 'GET',
       headers,
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (response.status === 404) {
-      throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment object not found in storage.');
+      await response.body?.cancel().catch(() => undefined);
+      throw new AppError(500, 'ATTACHMENT_INTEGRITY_ERROR', 'Attachment object not found in storage.', {
+        reason: 'OBJECT_NOT_FOUND',
+        s3Status: 404,
+      });
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new AppError(502, 'STORAGE_BACKEND_ERROR', `Object storage GET failed with status ${response.status}.`);
+    }
+
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader !== null) {
+      const parsedLength = Number(contentLengthHeader);
+      if (Number.isFinite(parsedLength) && parsedLength > MAX_ATTACHMENT_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new AppError(413, 'ATTACHMENT_TOO_LARGE', 'Attachment exceeds maximum allowed size of 15 MiB.');
+      }
     }
 
     const hash = createHash('sha256');
     const chunks: Buffer[] = [];
+    let totalBytes = 0;
     if (response.body) {
-      const nodeStream = Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>);
-      for await (const chunk of nodeStream) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-        hash.update(buf);
-        chunks.push(buf);
+      const reader = response.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          const buf = Buffer.from(value);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_ATTACHMENT_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            throw new AppError(413, 'ATTACHMENT_TOO_LARGE', 'Attachment exceeds maximum allowed size of 15 MiB.');
+          }
+          hash.update(buf);
+          chunks.push(buf);
+        }
+      } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        throw error;
+      } finally {
+        reader.releaseLock();
       }
     } else {
       const body = Buffer.from(await response.arrayBuffer());
+      if (body.length > MAX_ATTACHMENT_BYTES) {
+        throw new AppError(413, 'ATTACHMENT_TOO_LARGE', 'Attachment exceeds maximum allowed size of 15 MiB.');
+      }
       hash.update(body);
       chunks.push(body);
     }
@@ -551,8 +608,10 @@ export class S3ObjectStore implements ObjectStore {
     const response = await this.fetchImpl(url, {
       method: 'DELETE',
       headers,
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok && response.status !== 404 && response.status !== 204) {
+      await response.body?.cancel().catch(() => undefined);
       throw new AppError(502, 'STORAGE_BACKEND_ERROR', `Object storage DELETE failed with status ${response.status}.`);
     }
   }
