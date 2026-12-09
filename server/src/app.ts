@@ -194,6 +194,11 @@ export async function buildApp(options: BuildAppOptions) {
       'EMAIL_TRANSPORT=file is active in production. Invitation, verification and reset messages are written to the local outbox, not delivered. Configure a real provider before go-live.',
     );
   }
+  if (config.nodeEnv === 'production' && config.storageBackend === 'local' && !config.storageEncryptionKey) {
+    logger.warn(
+      'STORAGE_ENCRYPTION_KEY is not configured for local vault storage in production. Local attachment operations will fail closed until STORAGE_ENCRYPTION_KEY is set or STORAGE_BACKEND=s3 is configured.',
+    );
+  }
 
   return app;
 }

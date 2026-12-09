@@ -263,18 +263,31 @@ export function assertValidStorageKey(key: string): string[] {
 
 export interface LocalEncryptedObjectStoreOptions {
   rootDir: string;
-  encryptionKey: Buffer | string;
+  encryptionKey?: Buffer | string;
+  encryptionKeyHex?: string;
 }
 
 export class LocalEncryptedObjectStore implements ObjectStore {
   readonly backend = 'local' as const;
   readonly encryptionAlgorithm = 'AES-256-GCM';
   private readonly rootDir: string;
-  private readonly encryptionKey: Buffer;
+  private readonly encryptionKey?: Buffer;
 
   constructor(options: LocalEncryptedObjectStoreOptions) {
     this.rootDir = path.resolve(options.rootDir);
-    this.encryptionKey = decodeEncryptionKey(options.encryptionKey);
+    const rawKey = options.encryptionKey ?? options.encryptionKeyHex;
+    this.encryptionKey = rawKey !== undefined ? decodeEncryptionKey(rawKey) : undefined;
+  }
+
+  private requireEncryptionKey(): Buffer {
+    if (!this.encryptionKey) {
+      throw new AppError(
+        500,
+        'STORAGE_ENCRYPTION_KEY_MISSING',
+        'STORAGE_ENCRYPTION_KEY must be configured for local vault storage in production.',
+      );
+    }
+    return this.encryptionKey;
   }
 
   private resolveSafePath(key: string): string {
@@ -288,9 +301,10 @@ export class LocalEncryptedObjectStore implements ObjectStore {
   }
 
   async putObject(input: PutObjectInput): Promise<PutObjectResult> {
+    const encryptionKey = this.requireEncryptionKey();
     const targetPath = this.resolveSafePath(input.key);
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.encryptionKey, iv);
+    const cipher = createCipheriv('aes-256-gcm', encryptionKey, iv);
     const encrypted = Buffer.concat([cipher.update(input.body), cipher.final()]);
     const authTag = cipher.getAuthTag();
 
@@ -312,6 +326,7 @@ export class LocalEncryptedObjectStore implements ObjectStore {
   }
 
   async getObjectStream(input: GetObjectInput): Promise<Readable> {
+    const encryptionKey = this.requireEncryptionKey();
     const targetPath = this.resolveSafePath(input.key);
     if (
       input.encryptionAlgorithm !== 'AES-256-GCM' ||
@@ -325,7 +340,7 @@ export class LocalEncryptedObjectStore implements ObjectStore {
 
     const iv = Buffer.from(input.encryptionIv, 'hex');
     const authTag = Buffer.from(input.encryptionAuthTag, 'hex');
-    const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey, iv);
+    const decipher = createDecipheriv('aes-256-gcm', encryptionKey, iv);
     decipher.setAuthTag(authTag);
 
     const fileStream = createReadStream(targetPath, { highWaterMark: 64 * 1024 });
@@ -377,6 +392,7 @@ export class LocalEncryptedObjectStore implements ObjectStore {
   }
 
   async getObject(input: GetObjectInput): Promise<Buffer> {
+    this.requireEncryptionKey();
     const stream = await this.getObjectStream(input);
     return readStreamToBuffer(stream);
   }
@@ -678,12 +694,9 @@ export class S3ObjectStore implements ObjectStore {
 
 export function createObjectStore(config: AppConfig): ObjectStore {
   if (config.storageBackend === 'local') {
-    if (!config.storageEncryptionKey) {
-      throw new ConfigurationError(['STORAGE_ENCRYPTION_KEY is required when STORAGE_BACKEND=local.']);
-    }
     return new LocalEncryptedObjectStore({
       rootDir: config.storageLocalDir,
-      encryptionKey: config.storageEncryptionKey,
+      encryptionKeyHex: config.storageEncryptionKey,
     });
   }
 

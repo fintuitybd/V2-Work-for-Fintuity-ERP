@@ -224,6 +224,7 @@ function resolveStorageEncryptionKey(
   rawKey: string | undefined,
   nodeEnv: NodeEnvironment,
   backend: StorageBackend,
+  explicitStorageBackend: string | undefined,
 ): string | undefined {
   const trimmed = rawKey?.trim();
   if (trimmed) {
@@ -240,7 +241,7 @@ function resolveStorageEncryptionKey(
       'STORAGE_ENCRYPTION_KEY must be a 64-character hex string or a base64-encoded 32-byte key.',
     ]);
   }
-  if (nodeEnv === 'production' && backend === 'local') {
+  if (nodeEnv === 'production' && backend === 'local' && explicitStorageBackend === 'local') {
     throw new ConfigurationError(['STORAGE_ENCRYPTION_KEY is required when STORAGE_BACKEND=local in production.']);
   }
   if (nodeEnv !== 'production') {
@@ -284,6 +285,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     env.STORAGE_ENCRYPTION_KEY,
     env.NODE_ENV,
     env.STORAGE_BACKEND,
+    source.STORAGE_BACKEND?.trim(),
   );
   const s3Endpoint = env.S3_ENDPOINT?.trim() || undefined;
   const s3Bucket = env.S3_BUCKET?.trim() || undefined;

@@ -716,21 +716,24 @@ describe.skipIf(!databaseAvailable)('end-to-end execution under a real non-super
   }, 60_000);
 
   afterAll(async () => {
-    await nonSuperApp?.close();
-    await nonSuperPool?.end().catch(() => undefined);
-    await database?.cleanup();
-    const maintUrl = testDatabaseUrl();
-    if (maintUrl && nonSuperRole) {
-      const admin = new Client({ connectionString: maintUrl });
-      await admin.connect();
-      try {
-        await admin.query(`REVOKE ${RLS_APP_ROLE} FROM "${nonSuperRole}"`).catch(() => undefined);
-        await admin.query(`DROP ROLE IF EXISTS "${nonSuperRole}"`);
-      } finally {
-        await admin.end().catch(() => undefined);
+    try {
+      await nonSuperApp?.close().catch(() => undefined);
+      await nonSuperPool?.end().catch(() => undefined);
+      await database?.cleanup();
+    } finally {
+      const maintUrl = testDatabaseUrl();
+      if (maintUrl && nonSuperRole) {
+        const admin = new Client({ connectionString: maintUrl });
+        await admin.connect();
+        try {
+          await admin.query(`REVOKE ${RLS_APP_ROLE} FROM "${nonSuperRole}"`).catch(() => undefined);
+          await admin.query(`DROP ROLE IF EXISTS "${nonSuperRole}"`);
+        } finally {
+          await admin.end().catch(() => undefined);
+        }
       }
     }
-  });
+  }, 60_000);
 
   it('fails closed on direct non-superuser queries outside withTenantContext', async () => {
     const roleCheck = await nonSuperPool.query<{

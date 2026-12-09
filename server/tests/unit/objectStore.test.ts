@@ -350,7 +350,7 @@ describe('objectStore & storage configuration', () => {
     expect(headerStreamCancelled).toBe(true);
   });
 
-  it('fails closed in production when local encryption key or s3 credentials are missing', () => {
+  it('fails closed in production when local encryption key or s3 credentials are missing', async () => {
     expect(() =>
       loadConfig({
         NODE_ENV: 'production',
@@ -369,6 +369,52 @@ describe('objectStore & storage configuration', () => {
         S3_ENDPOINT: 'https://r2.example.test',
       }),
     ).toThrowError(ConfigurationError);
+
+    const prodImplicit = loadConfig({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@db.example.test:5432/fintuity',
+      APP_ORIGIN: 'https://erp.example.test',
+    });
+    expect(prodImplicit.storageBackend).toBe('local');
+    expect(prodImplicit.storageEncryptionKey).toBeUndefined();
+
+    const prodImplicitStore = createObjectStore(prodImplicit);
+    expect(prodImplicitStore.backend).toBe('local');
+    await expect(
+      prodImplicitStore.putObject({
+        key: 'company-a/ab/test.bin',
+        body: Buffer.from('%PDF-1.4\ntest\n', 'utf8'),
+        mimeType: 'application/pdf',
+        sha256Hex: sha256(Buffer.from('%PDF-1.4\ntest\n', 'utf8')),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      code: 'STORAGE_ENCRYPTION_KEY_MISSING',
+    });
+    await expect(
+      prodImplicitStore.getObjectStream({
+        key: 'company-a/ab/test.bin',
+        expectedSha256Hex: '0'.repeat(64),
+        encryptionAlgorithm: 'AES-256-GCM',
+        encryptionIv: '0'.repeat(24),
+        encryptionAuthTag: '0'.repeat(32),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      code: 'STORAGE_ENCRYPTION_KEY_MISSING',
+    });
+    await expect(
+      prodImplicitStore.getObject({
+        key: 'company-a/ab/test.bin',
+        expectedSha256Hex: '0'.repeat(64),
+        encryptionAlgorithm: 'AES-256-GCM',
+        encryptionIv: '0'.repeat(24),
+        encryptionAuthTag: '0'.repeat(32),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      code: 'STORAGE_ENCRYPTION_KEY_MISSING',
+    });
 
     const devConfig = loadConfig({
       NODE_ENV: 'test',
