@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { QueryClientContext, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   Banknote,
   BookOpen,
   Boxes,
   Building2,
+  CalendarClock,
+  ChevronDown,
   ChevronsUpDown,
   ClipboardCheck,
   Database,
@@ -13,27 +16,26 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Receipt,
-  Search,
   Settings2,
   ShieldCheck,
   ShoppingCart,
   UserCog,
   Users,
   Wallet,
-  CalendarClock,
   X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { ROLE_LABELS } from '../auth/roles';
-import { usePreferences } from '../preferences/AppPreferences';
-import { masterApi, type Branch } from '../masters/api';
 import { FintuityMark } from '../components/brand/FintuityBrand';
+import { masterApi } from '../masters/api';
+import { usePreferences } from '../preferences/AppPreferences';
+import { appQueryClient } from '../query/queryClient';
 import {
-  NAVIGATION_GROUPS,
   resolveNavigationPath,
-  visibleNavigationSections,
+  visibleNavigationHubs,
+  type NavigationHubKey,
   type NavigationIcon,
-  type NavigationSection,
+  type VisibleNavigationHub,
 } from './navigation';
 
 const ICONS: Record<NavigationIcon, typeof LayoutDashboard> = {
@@ -62,7 +64,7 @@ export interface AppSidebarProps {
   rail: boolean;
   onClose: () => void;
   onToggleRail: () => void;
-  onOpenPalette: () => void;
+  onOpenPalette?: () => void;
   onCompanySwitched?: () => void;
   menuTriggerRef?: RefObject<HTMLButtonElement>;
 }
@@ -89,31 +91,30 @@ export function AppSidebar({
   rail,
   onClose,
   onToggleRail,
-  onOpenPalette,
   onCompanySwitched,
   menuTriggerRef,
 }: AppSidebarProps) {
   const auth = useAuth();
+  const existingQueryClient = useContext(QueryClientContext);
+  const queryClient = existingQueryClient ?? appQueryClient;
   const { locale, defaultBranchId, setDefaultBranchId, publishToast } = usePreferences();
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
-  const [branches, setBranches] = useState<Branch[]>([]);
   const [localIsDesktop, setLocalIsDesktop] = useState(true);
+  const [toggledHubs, setToggledHubs] = useState<Partial<Record<NavigationHubKey, boolean>>>({});
   const isDesktop = isDesktopProp ?? localIsDesktop;
   const asideRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevCompanyIdRef = useRef<string | undefined>(auth.activeCompany?.id);
   const defaultBranchIdRef = useRef<string | null>(defaultBranchId);
   defaultBranchIdRef.current = defaultBranchId;
-  const active = resolveNavigationPath(currentPath)?.section.key ?? 'HOME';
-  const visible = useMemo(() => visibleNavigationSections(auth), [auth]);
-  const grouped = useMemo(
-    () =>
-      NAVIGATION_GROUPS.map((group) => ({
-        group,
-        items: visible.filter((item) => item.group === group.key),
-      })).filter((entry) => entry.items.length > 0),
-    [visible],
-  );
+
+  const resolved = resolveNavigationPath(currentPath);
+  const activeSectionKey = resolved?.section.key ?? 'HOME';
+  const activeHubKey = resolved?.hub.key ?? 'COMMAND_CENTER';
+
+  const hubs = useMemo(() => visibleNavigationHubs(auth), [auth]);
+  const primaryHubs = useMemo(() => hubs.filter((hub) => !hub.pinnedBottom), [hubs]);
+  const bottomHubs = useMemo(() => hubs.filter((hub) => hub.pinnedBottom), [hubs]);
 
   useEffect(() => {
     if (isDesktopProp !== undefined) return undefined;
@@ -183,10 +184,46 @@ export function AppSidebar({
     };
   }, [dismissDrawer, isDesktop, mobileOpen]);
 
-  const changeCompany = async (companyId: string) => {
-    if (!companyId || companyId === auth.activeCompany?.id) return;
+  const company = auth.activeCompany;
+  const companyId = company?.id ?? '';
+  const role = company ? ROLE_LABELS[company.role] : null;
+  const companyInitial = (company?.legalName?.trim().charAt(0) || 'F').toUpperCase();
+
+  const branchesQuery = useQuery(
+    {
+      queryKey: ['company', companyId, 'masters', 'branches', 'active'] as const,
+      queryFn: async () => {
+        const response = await masterApi.branches(companyId, false);
+        return response.branches.filter((branch) => branch.status === 'ACTIVE');
+      },
+      enabled: Boolean(companyId),
+      staleTime: 60_000,
+    },
+    queryClient,
+  );
+  const branches = useMemo(() => branchesQuery.data ?? [], [branchesQuery.data]);
+
+  useEffect(() => {
+    if (prevCompanyIdRef.current && prevCompanyIdRef.current !== company?.id) {
+      setDefaultBranchId(null);
+    }
+    prevCompanyIdRef.current = company?.id;
+  }, [company?.id, setDefaultBranchId]);
+
+  useEffect(() => {
+    if (
+      branchesQuery.isSuccess &&
+      defaultBranchIdRef.current &&
+      !branches.some((branch) => branch.id === defaultBranchIdRef.current)
+    ) {
+      setDefaultBranchId(null);
+    }
+  }, [branches, branchesQuery.isSuccess, setDefaultBranchId]);
+
+  const changeCompany = async (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === auth.activeCompany?.id) return;
     try {
-      await auth.selectCompany(companyId);
+      await auth.selectCompany(nextCompanyId);
       setDefaultBranchId(null);
       onCompanySwitched?.();
     } catch (error) {
@@ -198,42 +235,15 @@ export function AppSidebar({
     }
   };
 
-  const company = auth.activeCompany;
-  const role = company ? ROLE_LABELS[company.role] : null;
-  const companyInitial = (company?.legalName?.trim().charAt(0) || 'F').toUpperCase();
-
-  useEffect(() => {
-    const companyId = company?.id;
-    if (prevCompanyIdRef.current && prevCompanyIdRef.current !== companyId) {
-      setDefaultBranchId(null);
-    }
-    prevCompanyIdRef.current = companyId;
-    if (!companyId) {
-      setBranches([]);
-      return undefined;
-    }
-    let cancelled = false;
-    void masterApi
-      .branches(companyId, false)
-      .then((response) => {
-        if (cancelled) return;
-        const activeBranches = response.branches.filter((branch) => branch.status === 'ACTIVE');
-        setBranches(activeBranches);
-        if (
-          defaultBranchIdRef.current &&
-          !activeBranches.some((branch) => branch.id === defaultBranchIdRef.current)
-        ) {
-          setDefaultBranchId(null);
-        }
-      })
-      .catch(() => {
-        // Branch selection is a convenience for new drafts; it never blocks navigation.
-        if (!cancelled) setBranches([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [company?.id, setDefaultBranchId]);
+  const toggleHub = useCallback(
+    (hubKey: NavigationHubKey) => {
+      setToggledHubs((prev) => ({
+        ...prev,
+        [hubKey]: !(prev[hubKey] ?? activeHubKey === hubKey),
+      }));
+    },
+    [activeHubKey],
+  );
 
   const isMobileModal = !isDesktop && mobileOpen;
 
@@ -244,31 +254,27 @@ export function AppSidebar({
       role={isMobileModal ? 'dialog' : undefined}
       aria-modal={isMobileModal ? true : undefined}
       aria-label={isMobileModal ? L('Navigation menu', 'নেভিগেশন মেনু') : L('Main navigation', 'প্রধান নেভিগেশন')}
-      className={`bg-slate-900 fixed inset-y-0 left-0 z-50 flex w-[264px] flex-col border-r border-white/[0.08] text-[#b3c4c8] shadow-[16px_0_48px_-24px_rgba(4,20,40,0.45)] transition-[width,transform] duration-ql motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
-        rail ? 'lg:w-[74px]' : 'lg:w-[264px]'
-      } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+      className={`fixed inset-y-0 start-0 z-50 flex w-[232px] flex-col border-e border-ql-border bg-ql-paper text-ql-ink transition-[width,transform] duration-ql motion-reduce:transition-none dark:bg-ql-surface-muted [.hc_&]:bg-ql-surface lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        rail ? 'lg:w-[60px]' : 'lg:w-[232px]'
+      } ${mobileOpen ? 'translate-x-0' : '-translate-x-full rtl:translate-x-full lg:translate-x-0 lg:rtl:translate-x-0'}`}
     >
       <div
-        className={`relative z-10 flex min-h-[64px] items-center gap-2.5 border-b border-white/[0.08] px-4 py-3 ${
-          rail ? 'lg:flex-col lg:justify-center lg:gap-2 lg:px-2 lg:py-3' : ''
+        className={`flex h-12 shrink-0 items-center gap-2 border-b border-ql-border px-3 ${
+          rail ? 'lg:justify-center lg:px-1.5' : ''
         }`}
       >
-        {rail ? (
-          <FintuityMark size={34} title="" className="fintuity-mark-glow" />
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <FintuityMark size={34} title="" className="shrink-0 shadow-[0_6px_18px_rgba(15,174,154,0.22)]" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-0.5 text-[18px] font-bold leading-none tracking-[-0.04em] text-white">
-                <span>Fintuity</span>
-                <span className="text-[#26cfb9]">.</span>
-              </div>
-              <p className="mt-1 truncate text-[12px] font-medium leading-4 text-[#8aa2a8]">
-                {L('Accounting & tax', 'হিসাব ও কর')}
-              </p>
-            </div>
-          </div>
-        )}
+        {!rail ? (
+          <Link
+            to="/app"
+            onClick={onClose}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-ql-control px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+          >
+            <FintuityMark size={26} title="" className="shrink-0" />
+            <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-ql-ink">
+              Fintuity
+            </span>
+          </Link>
+        ) : null}
         <button
           type="button"
           onClick={onToggleRail}
@@ -283,42 +289,33 @@ export function AppSidebar({
               : L('Collapse navigation', 'নেভিগেশন সংকুচিত করুন')
           }
           aria-pressed={rail}
-          className="hidden h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.10] bg-white/[0.04] text-[#b3c4c8] transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] lg:grid"
+          className="hidden h-8 w-8 shrink-0 place-items-center rounded-ql-control border border-ql-border bg-ql-surface text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:grid"
         >
-          {rail ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
+          {rail ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
         </button>
         <button
           ref={closeBtnRef}
           type="button"
           onClick={dismissDrawer}
           aria-label={L('Close navigation', 'নেভিগেশন বন্ধ করুন')}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[#b3c4c8] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] lg:hidden"
+          className="ms-auto grid h-9 w-9 shrink-0 place-items-center rounded-ql-control text-ql-ink-muted transition-colors hover:bg-ql-surface-muted hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus lg:hidden"
         >
-          <X size={20} aria-hidden="true" />
+          <X size={18} aria-hidden="true" />
         </button>
       </div>
 
-      <div className={`relative z-10 border-b border-white/[0.08] px-3.5 py-3 ${rail ? 'lg:hidden' : ''}`}>
-        <div className="mb-1.5 flex items-center justify-between px-0.5 text-[12px] font-semibold tracking-tight text-[#8aa2a8]">
-          <span>{L('Workspace', 'কার্যস্থান')}</span>
-          {company ? (
-            <span className="inline-flex items-center gap-1.5 font-medium text-white/65">
-              <span className="ql-terra-live-dot" aria-hidden="true" />
-              {L('Active', 'সক্রিয়')}
-            </span>
-          ) : null}
-        </div>
-        <div className="rounded-[10px] border border-white/[0.10] bg-white/[0.055] p-2 transition-colors hover:border-white/[0.20] hover:bg-white/[0.085]">
+      <div className={`border-b border-ql-border px-2.5 py-2.5 ${rail ? 'lg:hidden' : ''}`}>
+        <div className="rounded-ql-control border border-ql-border bg-ql-surface px-2 py-1.5 transition-colors hover:border-ql-border-strong">
           {auth.companies.length > 1 ? (
-            <label className="relative flex cursor-pointer items-center gap-2.5">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-[#6aa7a5]/30 bg-[#d9eee7]/10 font-serif text-[16px] text-white">
+            <label className="relative flex cursor-pointer items-center gap-2">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-ql-control bg-ql-brand text-[12px] font-semibold text-ql-brand-ink">
                 {companyInitial}
               </span>
               <span className="relative min-w-0 flex-1">
                 <select
                   value={company?.id ?? ''}
                   onChange={(event) => void changeCompany(event.target.value)}
-                  className="w-full cursor-pointer appearance-none bg-transparent py-0.5 pr-6 text-[13px] font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] [&>option]:bg-[#071f36] [&>option]:text-white"
+                  className="w-full cursor-pointer appearance-none bg-transparent pe-5 text-start text-[13px] font-semibold text-ql-ink outline-none focus-visible:ring-2 focus-visible:ring-ql-focus [&>option]:bg-ql-surface [&>option]:text-ql-ink"
                   aria-label={L('Switch company', 'কোম্পানি পরিবর্তন করুন')}
                 >
                   {auth.companies.map((entry) => (
@@ -328,24 +325,24 @@ export function AppSidebar({
                   ))}
                 </select>
                 {role ? (
-                  <span className="block truncate text-[12px] leading-4 text-[#8aa2a8]">
+                  <span className="block truncate text-[12px] leading-4 text-ql-ink-subtle">
                     {L(role.label_en, role.label_bn)}
                   </span>
                 ) : null}
               </span>
-              <ChevronsUpDown size={14} aria-hidden="true" className="pointer-events-none shrink-0 text-white/45" />
+              <ChevronsUpDown size={13} aria-hidden="true" className="pointer-events-none shrink-0 text-ql-ink-subtle" />
             </label>
           ) : (
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] border border-[#6aa7a5]/30 bg-[#d9eee7]/10 font-serif text-[16px] text-white">
+            <div className="flex items-center gap-2">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-ql-control bg-ql-brand text-[12px] font-semibold text-ql-brand-ink">
                 {companyInitial}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-white">
+                <p className="truncate text-[13px] font-semibold text-ql-ink">
                   {company?.legalName ?? L('No company access', 'কোম্পানি প্রবেশাধিকার নেই')}
                 </p>
                 {role ? (
-                  <p className="truncate text-[12px] leading-4 text-[#8aa2a8]">
+                  <p className="truncate text-[12px] leading-4 text-ql-ink-subtle">
                     {L(role.label_en, role.label_bn)}
                   </p>
                 ) : null}
@@ -353,162 +350,209 @@ export function AppSidebar({
             </div>
           )}
         </div>
+
         {company && branches.length > 0 ? (
-          <label className="mt-2.5 block">
-            <span className="mb-1 block px-0.5 text-[12px] font-semibold tracking-tight text-[#8aa2a8]">
-              {L('Default branch', 'ডিফল্ট শাখা')}
-            </span>
+          <label className="mt-2 block">
+            <span className="sr-only">{L('Default branch', 'ডিফল্ট শাখা')}</span>
             <div className="relative">
               <select
                 value={defaultBranchId ?? ''}
                 onChange={(event) => setDefaultBranchId(event.target.value || null)}
-                className="w-full min-h-9 cursor-pointer appearance-none rounded-[8px] border border-white/[0.10] bg-white/[0.045] py-1.5 pl-2.5 pr-7 text-[12.5px] font-medium text-[#e2f1f8] outline-none transition hover:border-white/[0.22] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] [&>option]:bg-[#071f36] [&>option]:text-white"
+                className="min-h-8 w-full cursor-pointer appearance-none rounded-ql-control border border-ql-border bg-ql-surface py-1 pe-6 ps-2 text-start text-[12px] font-medium text-ql-ink-muted outline-none transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:ring-2 focus-visible:ring-ql-focus [&>option]:bg-ql-surface [&>option]:text-ql-ink"
                 aria-label={L('Default branch for new documents', 'নতুন নথির ডিফল্ট শাখা')}
               >
-                <option value="">{L('No default branch', 'কোনো ডিফল্ট শাখা নেই')}</option>
+                <option value="">{L('All branches', 'সব শাখা')}</option>
                 {branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
                     {branch.code} · {branch.nameEn}
                   </option>
                 ))}
               </select>
-              <ChevronsUpDown size={13} aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-white/40" />
+              <ChevronsUpDown
+                size={12}
+                aria-hidden="true"
+                className="pointer-events-none absolute end-2 top-1/2 -translate-y-1/2 text-ql-ink-subtle"
+              />
             </div>
           </label>
         ) : null}
+
         {company && role && company.explicitScope ? (
-          <p className="mt-2 flex items-center gap-1.5 px-0.5 text-[12px] text-[#8aa2a8]">
-            <ShieldCheck size={13} aria-hidden="true" className="shrink-0 text-[#26cfb9]" />
-            <span>{L('Scoped workspace active', 'নির্দিষ্ট পরিধি সক্রিয়')}</span>
+          <p className="mt-1.5 flex items-center gap-1.5 px-0.5 text-[12px] text-ql-ink-subtle">
+            <ShieldCheck size={13} aria-hidden="true" className="shrink-0 text-ql-accent" />
+            <span>{L('Scoped workspace', 'নির্দিষ্ট পরিধি')}</span>
           </p>
         ) : null}
       </div>
 
-      <div className={`relative z-10 px-3.5 py-2.5 ${rail ? 'lg:px-2' : ''}`}>
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          className={`flex min-h-9 w-full items-center gap-2.5 rounded-[8px] border border-white/[0.10] bg-white/[0.045] px-3 py-1.5 text-left text-[12.5px] font-medium text-[#b3c4c8] transition-colors hover:border-white/[0.20] hover:bg-white/[0.085] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] ${
-            rail ? 'lg:justify-center lg:px-0' : ''
-          }`}
-        >
-          <Search size={14} aria-hidden="true" className="shrink-0 text-[#26cfb9]" />
-          <span className="sr-only">{L('Search or jump to', 'খুঁজুন বা যান')}</span>
-          <span className={`flex-1 truncate ${rail ? 'lg:hidden' : ''}`} aria-hidden="true">
-            {L('Search or jump to…', 'খুঁজুন বা যান…')}
-          </span>
-          <kbd
-            className={`rounded border border-white/[0.14] bg-white/[0.07] px-1.5 py-0.5 font-sans text-[12px] font-semibold leading-4 text-[#cfe2ef] tabular-nums ${
-              rail ? 'lg:hidden' : ''
-            }`}
-            aria-hidden="true"
-          >
-            ⌘K
-          </kbd>
-        </button>
-      </div>
-
       <nav
-        className="no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3 pb-4"
-        aria-label={L('Workspace sections', 'কার্যস্থান বিভাগ')}
+        className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-2 py-2.5"
+        aria-label={L('Workspace hubs', 'কার্যস্থান হাব')}
       >
-        {grouped.map(({ group, items }) => (
-          <div key={group.key} className="mb-3.5">
-            <p
-              className={`px-2.5 pb-1.5 pt-2 text-[12px] font-semibold tracking-[0.04em] text-[#8aa2a8]/80 ${
-                rail ? 'lg:sr-only' : ''
-              }`}
-            >
-              {L(group.labelEn, group.labelBn)}
-            </p>
-            <ul className="space-y-0.5">
-              {items.map((item) => (
-                <li key={item.key}>
-                  <NavLinkItem
-                    item={item}
-                    active={active === item.key}
-                    rail={rail}
-                    onNavigate={onClose}
-                    label={L(item.labelEn, item.labelBn)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        <ul className="space-y-1">
+          {primaryHubs.map((hub) => (
+            <HubNavItem
+              key={hub.key}
+              hub={hub}
+              isHubActive={activeHubKey === hub.key}
+              activeSectionKey={activeSectionKey}
+              isExpanded={toggledHubs[hub.key] ?? activeHubKey === hub.key}
+              rail={rail}
+              locale={locale}
+              onToggleExpand={() => toggleHub(hub.key)}
+              onNavigate={onClose}
+            />
+          ))}
+        </ul>
       </nav>
 
-      <div
-        className={`relative z-10 mt-auto shrink-0 px-3.5 pb-3.5 pt-2 ${
-          rail ? 'lg:hidden' : ''
-        }`}
-      >
-        <div className="rounded-[10px] border border-white/[0.10] bg-white/[0.04] px-3 py-2.5 text-[12px] leading-5 text-[#8aa2a8]">
-          <p className="flex items-center justify-between gap-2 font-semibold text-white">
-            <span className="flex items-center gap-2">
-              <span className="ql-terra-live-dot" aria-hidden="true" />
-              {L('Live ledger synced', 'লাইভ খতিয়ান সংযুক্ত')}
-            </span>
-            <span className="text-[12px] font-semibold text-[#54d8c5]">{L('Ready', 'প্রস্তুত')}</span>
-          </p>
-          <p className="mt-0.5 text-[12px] text-[#8aa2a8]">
-            {L('NBR VAT & ITA 2023 rules ready', 'এনবিআর ভ্যাট ও আয়কর ২০২৩ প্রস্তুত')}
-          </p>
-        </div>
-      </div>
-
-      {rail ? (
-        <div
-          className="relative z-10 hidden border-t border-white/[0.08] py-3 lg:flex lg:justify-center"
-          title={L('Live ledger synced · NBR VAT & ITA 2023 rules ready', 'লাইভ খতিয়ান সংযুক্ত')}
-        >
-          <span className="ql-terra-live-dot" aria-hidden="true" />
+      {bottomHubs.length > 0 ? (
+        <div className="mt-auto shrink-0 border-t border-ql-border px-2 py-2.5">
+          <ul className="space-y-1">
+            {bottomHubs.map((hub) => (
+              <HubNavItem
+                key={hub.key}
+                hub={hub}
+                isHubActive={activeHubKey === hub.key}
+                activeSectionKey={activeSectionKey}
+                isExpanded={toggledHubs[hub.key] ?? activeHubKey === hub.key}
+                rail={rail}
+                locale={locale}
+                onToggleExpand={() => toggleHub(hub.key)}
+                onNavigate={onClose}
+              />
+            ))}
+          </ul>
         </div>
       ) : null}
     </aside>
   );
 }
 
-function NavLinkItem({
-  item,
-  active,
+function HubNavItem({
+  hub,
+  isHubActive,
+  activeSectionKey,
+  isExpanded,
   rail,
-  label,
+  locale,
+  onToggleExpand,
   onNavigate,
 }: {
-  item: NavigationSection;
-  active: boolean;
+  hub: VisibleNavigationHub;
+  isHubActive: boolean;
+  activeSectionKey: string;
+  isExpanded: boolean;
   rail: boolean;
-  label: string;
+  locale: string;
+  onToggleExpand: () => void;
   onNavigate: () => void;
 }) {
-  const Icon = ICONS[item.icon] ?? LayoutDashboard;
+  const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
+  const label = L(hub.labelEn, hub.labelBn);
+  const Icon = ICONS[hub.icon] ?? LayoutDashboard;
+  const hasMultiple = hub.items.length > 1;
+
+  if (rail || !hasMultiple) {
+    return (
+      <li>
+        <Link
+          to={hub.defaultPath}
+          onClick={onNavigate}
+          aria-current={isHubActive ? 'page' : undefined}
+          title={rail ? label : undefined}
+          className={`group relative flex min-h-9 items-center gap-2.5 rounded-ql-control border px-2.5 text-[13px] transition-colors duration-ql-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+            isHubActive
+              ? 'border-ql-border bg-ql-surface font-semibold text-ql-ink'
+              : 'border-transparent font-medium text-ql-ink-muted hover:bg-ql-surface/70 hover:text-ql-ink'
+          } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
+        >
+          {isHubActive ? (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-1.5 start-0 top-1.5 w-[3px] rounded-full bg-ql-accent"
+            />
+          ) : null}
+          <Icon
+            size={16}
+            strokeWidth={1.85}
+            aria-hidden="true"
+            className={`shrink-0 transition-colors ${isHubActive ? 'text-ql-accent' : 'text-ql-ink-subtle group-hover:text-ql-ink'}`}
+          />
+          <span className={rail ? 'lg:sr-only' : 'truncate'}>{label}</span>
+        </Link>
+      </li>
+    );
+  }
+
   return (
-    <Link
-      to={item.path}
-      onClick={onNavigate}
-      aria-current={active ? 'page' : undefined}
-      title={rail ? label : undefined}
-      className={`group relative flex min-h-10 items-center gap-2.5 rounded-[8px] border px-3 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#26cfb9] ${
-        active
-          ? 'border-white/[0.08] bg-white/[0.09] font-semibold text-white'
-          : 'border-transparent font-medium text-[#b3c4c8] hover:bg-white/[0.045] hover:text-white'
-      } ${rail ? 'lg:justify-center lg:px-0' : ''}`}
-    >
-      {active && (
-        <span
-          aria-hidden="true"
-          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#26cfb9]"
-        />
-      )}
-      <Icon
-        size={16}
-        strokeWidth={1.85}
-        aria-hidden="true"
-        className={`shrink-0 transition-colors ${active ? 'text-[#3cddc5]' : 'text-[#88a5ac] group-hover:text-white/80'}`}
-      />
-      <span className={rail ? 'lg:sr-only' : 'truncate tracking-[-0.01em]'}>{label}</span>
-    </Link>
+    <li>
+      <div
+        className={`group relative flex min-h-9 items-center rounded-ql-control border transition-colors duration-ql-fast ${
+          isHubActive
+            ? 'border-ql-border bg-ql-surface font-semibold text-ql-ink'
+            : 'border-transparent font-medium text-ql-ink-muted hover:bg-ql-surface/70 hover:text-ql-ink'
+        }`}
+      >
+        {isHubActive ? (
+          <span
+            aria-hidden="true"
+            className="absolute bottom-1.5 start-0 top-1.5 w-[3px] rounded-full bg-ql-accent"
+          />
+        ) : null}
+        <Link
+          to={hub.defaultPath}
+          onClick={onNavigate}
+          aria-current={isHubActive ? 'page' : undefined}
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 ps-2.5 pe-1 text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <Icon
+            size={16}
+            strokeWidth={1.85}
+            aria-hidden="true"
+            className={`shrink-0 transition-colors ${isHubActive ? 'text-ql-accent' : 'text-ql-ink-subtle group-hover:text-ql-ink'}`}
+          />
+          <span className="truncate">{label}</span>
+        </Link>
+        <button
+          type="button"
+          onClick={onToggleExpand}
+          aria-expanded={isExpanded}
+          aria-label={L(`Toggle ${hub.labelEn} sections`, `${hub.labelBn} বিভাগ খুলুন/বন্ধ করুন`)}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-ql-control text-ql-ink-subtle transition-colors hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+        >
+          <ChevronDown
+            size={14}
+            aria-hidden="true"
+            className={`transition-transform duration-ql-fast ${isExpanded ? 'rotate-180' : ''}`}
+          />
+        </button>
+      </div>
+
+      {isExpanded ? (
+        <ul className="mt-1 space-y-0.5 border-s border-ql-border ms-4 ps-2.5">
+          {hub.items.map((item) => {
+            const subActive = activeSectionKey === item.key;
+            return (
+              <li key={item.key}>
+                <Link
+                  to={item.path}
+                  onClick={onNavigate}
+                  aria-current={subActive ? 'page' : undefined}
+                  className={`flex min-h-8 items-center rounded-ql-control px-2 text-[13px] transition-colors duration-ql-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus ${
+                    subActive
+                      ? 'bg-ql-accent-soft font-semibold text-ql-accent'
+                      : 'font-medium text-ql-ink-muted hover:bg-ql-surface/70 hover:text-ql-ink'
+                  }`}
+                >
+                  <span className="truncate">{L(item.labelEn, item.labelBn)}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </li>
   );
 }
 

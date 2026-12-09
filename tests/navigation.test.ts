@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { permissionsForRole, ROLES, type Role } from '../server/src/auth/permissions';
 import {
+  NAVIGATION_HUBS,
   NAVIGATION_SECTIONS,
+  PRIMARY_HUB_KEYS,
   canAccessSection,
+  getQuickCreateItems,
+  hubForSection,
+  resolveLegacyQueryRedirect,
   resolveNavigationPath,
+  visibleNavigationHubs,
   visibleNavigationSections,
   type NavigationAccess,
 } from '../src/shell/navigation';
@@ -76,18 +82,146 @@ describe('role-aware navigation', () => {
     expect(resolveNavigationPath('/app/not-a-screen')).toBeNull();
   });
 
-  it('normalises explicit deep-link aliases without accepting arbitrary subpaths', () => {
-    expect(resolveNavigationPath('/app/sales/new')).toMatchObject({
+  it('treats canonical nested routes as canonical without redirecting back to ?tab=', () => {
+    expect(resolveNavigationPath('/app')).toMatchObject({ canonical: true });
+    expect(resolveNavigationPath('/app')?.section.key).toBe('HOME');
+    expect(resolveNavigationPath('/app/home')).toMatchObject({
       canonical: false,
-      redirectTo: '/app/sales?new=1',
+      redirectTo: '/app',
     });
+    expect(resolveNavigationPath('/app/sales/new')).toMatchObject({ canonical: true });
     expect(resolveNavigationPath('/app/sales/new')?.section.key).toBe('SALES');
-    expect(resolveNavigationPath('/app/sales/invoices/abc-123')).toMatchObject({
+    expect(resolveNavigationPath('/app/sales/invoices/abc-123')).toMatchObject({ canonical: true });
+    expect(resolveNavigationPath('/app/sales/receipts')).toMatchObject({ canonical: true });
+    expect(resolveNavigationPath('/app/purchases/inbox')).toMatchObject({ canonical: true });
+    expect(resolveNavigationPath('/app/purchases/bills/bill-99')?.section.key).toBe('PURCHASES');
+    expect(resolveNavigationPath('/app/banking/reconcile')?.section.key).toBe('BANKING');
+    expect(resolveNavigationPath('/app/banking/treasury')?.section.key).toBe('TREASURY');
+    expect(resolveNavigationPath('/app/accounting')).toMatchObject({
       canonical: false,
-      redirectTo: '/app/sales?document=abc-123',
+      redirectTo: '/app/accounting/journals',
     });
+    expect(resolveNavigationPath('/app/accounting/journals')).toMatchObject({ canonical: true });
+    expect(resolveNavigationPath('/app/accounting/journals/j-42')?.section.key).toBe('LEDGER');
+    expect(resolveNavigationPath('/app/accounting/trial-balance')?.section.key).toBe('LEDGER');
+    expect(resolveNavigationPath('/app/accounting/close')?.section.key).toBe('CLOSE');
+    expect(resolveNavigationPath('/app/accounting/audit')?.section.key).toBe('AUDIT');
+    expect(resolveNavigationPath('/app/reports/vat-return')?.section.key).toBe('REPORTS');
+    expect(resolveNavigationPath('/app/settings')).toMatchObject({
+      canonical: false,
+      redirectTo: '/app/settings/company',
+    });
+    expect(resolveNavigationPath('/app/settings/team')?.section.key).toBe('TEAM');
+    expect(resolveNavigationPath('/app/settings/account')?.section.key).toBe('ACCOUNT');
     expect(resolveNavigationPath('/app/sales/unknown')).toBeNull();
     expect(resolveNavigationPath('/app/not-a-screen')).toBeNull();
+  });
+
+  it('maps legacy ?tab=, ?report=, ?document=, ?journal=, and ?run= query URLs to canonical nested paths', () => {
+    expect(resolveLegacyQueryRedirect('/app/sales', '?tab=RECEIPTS')).toBe('/app/sales/receipts');
+    expect(resolveLegacyQueryRedirect('/app/sales', '?document=abc-123&company=c1')).toBe(
+      '/app/sales/invoices/abc-123?company=c1',
+    );
+    expect(resolveLegacyQueryRedirect('/app/purchases', '?tab=PAYMENTS')).toBe('/app/purchases/payments');
+    expect(resolveLegacyQueryRedirect('/app/ledger', '?tab=TRIAL_BALANCE')).toBe('/app/accounting/trial-balance');
+    expect(resolveLegacyQueryRedirect('/app/ledger', '?journal=j-10')).toBe('/app/accounting/journals/j-10');
+    expect(resolveLegacyQueryRedirect('/app/payroll', '?run=r-5')).toBe('/app/payroll/runs/r-5');
+    expect(resolveLegacyQueryRedirect('/app/reports', '?report=VAT_RETURN_DRAFT&search=mushak')).toBe(
+      '/app/reports/vat-return?search=mushak',
+    );
+    expect(resolveLegacyQueryRedirect('/app/sales/receipts', '?search=rec')).toBeNull();
+    expect(resolveLegacyQueryRedirect('/app/sales', '?company=c1')).toBeNull();
+  });
+
+  it('groups navigation into 6 primary hubs plus bottom-pinned Settings', () => {
+    expect(PRIMARY_HUB_KEYS).toEqual([
+      'COMMAND_CENTER',
+      'SALES',
+      'PURCHASES',
+      'BANKING',
+      'ACCOUNTING',
+      'PEOPLE_REPORTS',
+    ]);
+    expect(NAVIGATION_HUBS.map((h) => h.key)).toEqual([
+      'COMMAND_CENTER',
+      'SALES',
+      'PURCHASES',
+      'BANKING',
+      'ACCOUNTING',
+      'PEOPLE_REPORTS',
+      'SETTINGS',
+    ]);
+    expect(NAVIGATION_HUBS.find((h) => h.key === 'SETTINGS')?.pinnedBottom).toBe(true);
+    expect(hubForSection('TREASURY').key).toBe('BANKING');
+    expect(hubForSection('CLOSE').key).toBe('ACCOUNTING');
+    expect(hubForSection('PAYROLL').key).toBe('PEOPLE_REPORTS');
+    expect(hubForSection('ACCOUNT').key).toBe('SETTINGS');
+  });
+
+  it('filters visibleNavigationHubs and sets defaultPath per role', () => {
+    const ownerHubs = visibleNavigationHubs(accessFor('OWNER', true));
+    expect(ownerHubs.map((h) => h.key)).toEqual([
+      'COMMAND_CENTER',
+      'SALES',
+      'PURCHASES',
+      'BANKING',
+      'ACCOUNTING',
+      'PEOPLE_REPORTS',
+      'SETTINGS',
+    ]);
+
+    const payrollHubs = visibleNavigationHubs(accessFor('PAYROLL_OPERATOR' as Role));
+    expect(payrollHubs.map((h) => h.key)).toEqual(['COMMAND_CENTER', 'PEOPLE_REPORTS', 'SETTINGS']);
+    expect(payrollHubs.find((h) => h.key === 'PEOPLE_REPORTS')?.defaultPath).toBe('/app/payroll');
+    expect(payrollHubs.find((h) => h.key === 'SETTINGS')?.defaultPath).toBe('/app/account');
+
+    const auditorHubs = visibleNavigationHubs(accessFor('AUDITOR'));
+    expect(auditorHubs.map((h) => h.key)).toEqual([
+      'COMMAND_CENTER',
+      'SALES',
+      'PURCHASES',
+      'BANKING',
+      'ACCOUNTING',
+      'PEOPLE_REPORTS',
+      'SETTINGS',
+    ]);
+    expect(auditorHubs.find((h) => h.key === 'SETTINGS')?.defaultPath).toBe('/app/account');
+    expect(auditorHubs.find((h) => h.key === 'ACCOUNTING')?.items.map((i) => i.key)).toEqual([
+      'LEDGER',
+      'INVENTORY',
+      'CLOSE',
+      'AUDIT',
+    ]);
+  });
+
+  it('scopes getQuickCreateItems to permitted commercial and posting actions', () => {
+    const ownerItems = getQuickCreateItems(accessFor('OWNER'));
+    expect(ownerItems.map((i) => i.href)).toEqual([
+      '/app/sales/new',
+      '/app/purchases/new',
+      '/app/sales/receipts',
+      '/app/purchases/payments',
+      '/app/accounting/journals',
+    ]);
+
+    const operatorItems = getQuickCreateItems(accessFor('OPERATOR'));
+    expect(operatorItems.map((i) => i.href)).toEqual(['/app/sales/new', '/app/purchases/new']);
+
+    expect(getQuickCreateItems(accessFor('AUDITOR'))).toEqual([]);
+    expect(getQuickCreateItems(accessFor('PAYROLL_OPERATOR' as Role))).toEqual([]);
+
+    const permissions = new Set(permissionsForRole('OWNER'));
+    const smeQuick = getQuickCreateItems({
+      hasCompany: true,
+      hasCompanyPermission: (permission) => permissions.has(permission as never),
+      hasOrganisationPermission: () => true,
+      excludedSections: ['PURCHASES'],
+    });
+    expect(smeQuick.map((i) => i.href)).toEqual([
+      '/app/sales/new',
+      '/app/sales/receipts',
+      '/app/accounting/journals',
+    ]);
   });
 
   it('has an English and Bangla label for every exposed navigation item', () => {

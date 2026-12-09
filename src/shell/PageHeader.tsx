@@ -109,18 +109,17 @@ export function PageHeader({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0 flex-1">
           {eyebrow ? (
-            <p className="ql-terra-eyebrow mb-2">
-              <span className="ql-terra-diamond" aria-hidden="true" />
-              <span>{eyebrow}</span>
+            <p className="mb-1.5 text-[12px] font-medium uppercase tracking-[0.04em] text-ql-ink-subtle">
+              {eyebrow}
             </p>
           ) : null}
-          <h1 className="text-balance text-[25px] font-semibold leading-[1.12] tracking-[-0.035em] text-ql-ink sm:text-[29px]">
+          <h1 className="text-balance text-[20px] font-semibold leading-7 tracking-[-0.015em] text-ql-ink">
             {title}
           </h1>
           {description ? (
             <p
               title={description}
-              className="mt-2 line-clamp-1 max-w-[680px] text-[14px] font-normal leading-[1.55] text-ql-ink-muted"
+              className="mt-1.5 line-clamp-1 max-w-[680px] text-[14px] font-normal leading-5 text-ql-ink-muted"
             >
               {description}
             </p>

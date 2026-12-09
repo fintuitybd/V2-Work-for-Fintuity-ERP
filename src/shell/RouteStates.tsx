@@ -23,7 +23,7 @@ export function RouteLoading({ label, labelBn }: { label?: string; labelBn?: str
           <div className="ql-skeleton h-3.5 w-24" />
           <div className="ql-skeleton h-3.5 w-28" />
           <div className="ql-skeleton h-3.5 w-20" />
-          <div className="ql-skeleton ml-auto h-3.5 w-20" />
+          <div className="ql-skeleton ms-auto h-3.5 w-20" />
         </div>
         <div className="divide-y divide-ql-border/70">
           {[0, 1, 2, 3, 4].map((row) => (
@@ -31,7 +31,7 @@ export function RouteLoading({ label, labelBn }: { label?: string; labelBn?: str
               <div className="ql-skeleton h-3.5 w-28" />
               <div className="ql-skeleton h-3.5 w-40" />
               <div className="ql-skeleton h-5 w-20 rounded-full" />
-              <div className="ql-skeleton ml-auto h-3.5 w-24" />
+              <div className="ql-skeleton ms-auto h-3.5 w-24" />
             </div>
           ))}
         </div>
@@ -46,18 +46,17 @@ export function NotFoundPage({ pathname }: { pathname: string }) {
   return (
     <section className="mx-auto max-w-2xl py-10">
       <div className="ql-card p-6 sm:p-8">
-        <p className="ql-terra-eyebrow mb-2">
-          <span className="ql-terra-diamond" aria-hidden="true" />
-          <span>404 · {L('Not found', 'পাওয়া যায়নি')}</span>
+        <p className="mb-1.5 text-[12px] font-medium uppercase tracking-[0.04em] text-ql-ink-subtle">
+          404 · {L('Not found', 'পাওয়া যায়নি')}
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ql-ink sm:text-[28px]">
+          <h1 className="text-[20px] font-semibold leading-7 tracking-[-0.015em] text-ql-ink">
             {L('This page does not exist', 'এই পৃষ্ঠাটি নেই')}
           </h1>
           <span className="ql-badge ql-badge-neutral ql-num">404</span>
         </div>
         <p className="mt-2.5 text-[14px] leading-6 text-ql-ink-muted">
-          {L('The address', 'ঠিকানা')} <code className="rounded bg-ql-surface-muted px-1.5 py-0.5 text-[13px]">{pathname}</code>{' '}
+          {L('The address', 'ঠিকানা')} <span className="ql-num rounded bg-ql-surface-muted px-1.5 py-0.5 text-[13px] font-medium text-ql-ink">{pathname}</span>{' '}
           {L(
             'is not a screen in this workspace. Nothing was changed.',
             'এই কার্যস্থানের কোনো স্ক্রিন নয়। কিছুই পরিবর্তন করা হয়নি।',
@@ -84,7 +83,7 @@ export function PermissionDeniedPage({ sectionLabel }: { sectionLabel?: string }
       <div className="ql-card p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-3">
           <ShieldAlert size={24} className="text-ql-warning" aria-hidden />
-          <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ql-ink sm:text-[28px]">
+          <h1 className="text-[20px] font-semibold leading-7 tracking-[-0.015em] text-ql-ink">
             {L('You do not have access to this screen', 'এই স্ক্রিনে আপনার প্রবেশাধিকার নেই')}
           </h1>
           <span className="ql-badge ql-badge-warning ql-num">403</span>
@@ -142,7 +141,7 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
       return (
         <section className="mx-auto max-w-2xl py-10" role="alert">
           <CircleAlert size={28} className="text-ql-danger" aria-hidden />
-          <h1 className="mt-3 text-[26px] font-semibold text-ql-ink">
+          <h1 className="mt-3 text-[20px] font-semibold leading-7 tracking-[-0.015em] text-ql-ink">
             {this.props.title ?? 'This screen could not be displayed'}
           </h1>
           <p className="mt-2 text-[14px] leading-6 text-ql-ink-muted">

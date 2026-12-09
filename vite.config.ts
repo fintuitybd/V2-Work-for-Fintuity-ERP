@@ -45,6 +45,10 @@ export default defineConfig(({ mode }) => {
   const apiBaseUrl = env.VITE_API_BASE_URL || '/api/v1';
 
   return {
+    define:
+      mode === 'production'
+        ? { 'process.env.NODE_ENV': JSON.stringify('production') }
+        : undefined,
     plugins: [
       react(),
       publicSiteUrlPlugin(siteUrl, mode === 'production'),
@@ -76,6 +80,13 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/scheduler/')
+            ) {
+              return 'react-vendor';
+            }
             if (id.includes('node_modules/@tanstack/')) {
               return 'tanstack-vendor';
             }

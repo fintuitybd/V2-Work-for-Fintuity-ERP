@@ -1,9 +1,9 @@
-// Fintuity Accounting Suite — production authenticated shell.
+// Fintuity Accounting Suite — Precision OS V3 authenticated shell.
 //
-// The shell owns navigation, the role-aware frame and the company context. Every screen is a lazy
-// route chunk; the legacy demo workspaces are not imported here at all. Permissions are checked
-// again on the server for every read and write; this layer only avoids opening an obviously
-// forbidden screen.
+// The shell owns navigation, the role-aware frame, nested routing, and the company context.
+// Every screen is a lazy route chunk; the legacy demo workspaces are not imported here at all.
+// Permissions are checked again on the server for every read and write; this layer only avoids
+// opening an obviously forbidden screen.
 
 import {
   lazy,
@@ -11,32 +11,43 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentType,
   type LazyExoticComponent,
 } from 'react';
 import { QueryClientContext, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { appQueryClient, invalidateCompanyQueries } from '../query/queryClient';
+import {
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useResolvedPath,
+  useSearchParams,
+} from 'react-router-dom';
 import { Keyboard } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
-import { usePreferences } from '../preferences/AppPreferences';
-import { AppPreferencesProvider } from '../preferences/AppPreferences';
-import { AppSidebar } from './AppSidebar';
-import { AppTopBar } from './AppTopBar';
-import { AppToastStack } from './AppToastStack';
-import { CommandPalette } from './CommandPalette';
-import { ShortcutLegendModal } from '../components/ui/WorkstationVisuals';
 import { BRAND_NAME } from '../components/brand/FintuityBrand';
-import { NotFoundPage, PermissionDeniedPage, RouteErrorBoundary, RouteLoading } from './RouteStates';
+import { AppPreferencesProvider, usePreferences } from '../preferences/AppPreferences';
+import { appQueryClient, invalidateCompanyQueries } from '../query/queryClient';
+import { AppSidebar } from './AppSidebar';
+import { AppToastStack } from './AppToastStack';
+import { AppTopBar } from './AppTopBar';
+import { sectionBoundaryKey, sanitizeSearchParamsOnCompanySwitch } from './clientSwitch';
 import {
+  SECTION_BY_KEY,
   canAccessSection,
+  resolveLegacyQueryRedirect,
   resolveNavigationPath,
   type SectionKey,
 } from './navigation';
-import { sanitizeSearchParamsOnCompanySwitch, sectionBoundaryKey } from './clientSwitch';
+import { NotFoundPage, PermissionDeniedPage, RouteErrorBoundary, RouteLoading } from './RouteStates';
+
+const CommandPalette = lazy(() => import('./CommandPalette'));
+const ShortcutLegendModal = lazy(() =>
+  import('../components/ui/WorkstationVisuals').then((m) => ({ default: m.ShortcutLegendModal })),
+);
 
 const DashboardPage = lazy(() => import('../pages/dashboard/DashboardPage'));
 const PayrollPage = lazy(() => import('../pages/payroll/PayrollPage'));
@@ -85,7 +96,40 @@ function readRail(): boolean {
   }
 }
 
-function ProductionShellContent() {
+function SectionRoute({ sectionKey }: { sectionKey: SectionKey }) {
+  const auth = useAuth();
+  const { locale } = usePreferences();
+  const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
+  const section = SECTION_BY_KEY[sectionKey];
+  const SectionPage = PAGES[sectionKey];
+
+  if (!canAccessSection(section, auth)) {
+    return <PermissionDeniedPage sectionLabel={L(section.labelEn, section.labelBn)} />;
+  }
+
+  return (
+    <RouteErrorBoundary
+      key={sectionBoundaryKey(section.key, auth.activeCompany?.id)}
+      title={L('Something went wrong loading this view', 'এই অংশটি লোড করতে সমস্যা হয়েছে')}
+      message={L(
+        'Your saved entries are safe. Reload the page to continue, or reach out to support if it happens again.',
+        'আপনার সংরক্ষিত এন্ট্রি নিরাপদ আছে। চালিয়ে যেতে পৃষ্ঠাটি পুনরায় লোড করুন।',
+      )}
+      reloadLabel={L('Reload page', 'পৃষ্ঠা পুনরায় লোড')}
+    >
+      <Suspense fallback={<RouteLoading label={L('Loading', 'লোড হচ্ছে')} />}>
+        <SectionPage />
+      </Suspense>
+    </RouteErrorBoundary>
+  );
+}
+
+function NotFoundRoute() {
+  const location = useLocation();
+  return <NotFoundPage pathname={location.pathname} />;
+}
+
+function ShellLayout() {
   const auth = useAuth();
   const queryClient = useQueryClient();
   const { locale, publishToast } = usePreferences();
@@ -132,8 +176,6 @@ function ProductionShellContent() {
 
   const resolved = resolveNavigationPath(location.pathname);
   const section = resolved?.section ?? null;
-  const SectionPage = section ? PAGES[section.key] : null;
-  const allowed = section ? canAccessSection(section, auth) : false;
 
   useEffect(() => {
     setNavOpen(false);
@@ -211,32 +253,7 @@ function ProductionShellContent() {
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleRail]);
 
-  const main = useMemo(() => {
-    if (resolved?.redirectTo) {
-      return <Navigate to={resolved.redirectTo} replace />;
-    }
-    if (!section || !SectionPage) {
-      return <NotFoundPage pathname={location.pathname} />;
-    }
-    if (!allowed) {
-      return <PermissionDeniedPage sectionLabel={L(section.labelEn, section.labelBn)} />;
-    }
-    return (
-      <RouteErrorBoundary
-        key={sectionBoundaryKey(section.key, auth.activeCompany?.id)}
-        title={L('Something went wrong loading this view', 'এই অংশটি লোড করতে সমস্যা হয়েছে')}
-        message={L(
-          'Your saved entries are safe. Reload the page to continue, or reach out to support if it happens again.',
-          'আপনার সংরক্ষিত এন্ট্রি নিরাপদ আছে। চালিয়ে যেতে পৃষ্ঠাটি পুনরায় লোড করুন।',
-        )}
-        reloadLabel={L('Reload page', 'পৃষ্ঠা পুনরায় লোড')}
-      >
-        <Suspense fallback={<RouteLoading label={L('Loading', 'লোড হচ্ছে')} />}>
-          <SectionPage />
-        </Suspense>
-      </RouteErrorBoundary>
-    );
-  }, [SectionPage, allowed, auth.activeCompany?.id, L, location.pathname, resolved, section]);
+  const legacyRedirect = resolveLegacyQueryRedirect(location.pathname, location.search);
 
   return (
     <div className="ql-theme ql-app min-h-screen bg-ql-paper text-ql-ink">
@@ -275,39 +292,169 @@ function ProductionShellContent() {
             navOpen={navOpen}
             onOpenMenu={() => setNavOpen(true)}
             onOpenPalette={() => setPaletteOpen(true)}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
             menuTriggerRef={menuTriggerRef}
           />
-          <main id="main-content" className="ql-fluid-enter mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
-            {main}
+          <main
+            id="main-content"
+            className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-6"
+          >
+            {legacyRedirect ? <Navigate to={legacyRedirect} replace /> : <Outlet />}
           </main>
-          <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border/80 px-4 py-4 text-[12px] text-ql-ink-muted sm:px-6 lg:px-8">
-            <span className="flex items-center gap-2">
-              <span className="ql-terra-live-dot" aria-hidden="true" />
+          <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border px-4 py-3 text-[12px] text-ql-ink-muted sm:px-6 lg:px-8">
+            <span>
               {L(
-                'Fintuity Accounting Suite · Bangladesh VAT, Tax & IFRS',
-                'ফিনটুইটি অ্যাকাউন্টিং স্যুট · বাংলাদেশ ভ্যাট, কর ও আইএফআরএস',
+                'Fintuity Precision OS · Bangladesh VAT, Tax & IFRS',
+                'ফিনটুইটি প্রিসিশন ওএস · বাংলাদেশ ভ্যাট, কর ও আইএফআরএস',
               )}
             </span>
-            <span className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShortcutsOpen(true)}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1 text-[12px] font-semibold text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
-                aria-label={L('Keyboard shortcuts', 'কীবোর্ড শর্টকাট')}
-                data-testid="open-shortcut-legend"
-              >
-                <Keyboard size={13} aria-hidden="true" />
-                <span>{L('Shortcuts', 'শর্টকাট')}</span>
-                <kbd className="ql-kbd">?</kbd>
-              </button>
-            </span>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1 text-[12px] font-medium text-ql-ink-muted transition-colors hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
+              aria-label={L('Keyboard shortcuts', 'কীবোর্ড শর্টকাট')}
+              data-testid="open-shortcut-legend"
+            >
+              <Keyboard size={13} aria-hidden="true" />
+              <span>{L('Shortcuts', 'শর্টকাট')}</span>
+              <kbd className="ql-kbd">?</kbd>
+            </button>
           </footer>
         </div>
       </div>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      <ShortcutLegendModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} locale={locale} />
+
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+        </Suspense>
+      ) : null}
+
+      {shortcutsOpen ? (
+        <Suspense fallback={null}>
+          <ShortcutLegendModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} locale={locale} />
+        </Suspense>
+      ) : null}
+
       <AppToastStack />
     </div>
+  );
+}
+
+const NESTED_SECTION_ROUTES = (
+  <>
+    <Route index element={<SectionRoute sectionKey="HOME" />} />
+    <Route path="home" element={<Navigate to="/app" replace />} />
+
+    {/* Sales */}
+    <Route path="sales" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/new" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/invoices" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/invoices/:id" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/orders" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/quotes" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/credit-notes" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/credit-notes/:id" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/receipts" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/receipts/:id" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/customers" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/ageing" element={<SectionRoute sectionKey="SALES" />} />
+
+    {/* Purchases */}
+    <Route path="purchases" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/new" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/expense/new" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/inbox" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/bills" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/bills/:id" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/orders" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/grn" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/payments" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/payments/:id" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/vendors" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/approvals" element={<SectionRoute sectionKey="PURCHASES" />} />
+
+    {/* Banking & Treasury */}
+    <Route path="banking" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/accounts" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/reconcile" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/transfers" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/cheques" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/petty-cash" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/forecast" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/treasury" element={<SectionRoute sectionKey="TREASURY" />} />
+    <Route path="treasury" element={<SectionRoute sectionKey="TREASURY" />} />
+
+    {/* Accounting */}
+    <Route path="accounting" element={<Navigate to="/app/accounting/journals" replace />} />
+    <Route path="accounting/journals" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/journals/:id" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/coa" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/trial-balance" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/fixed-assets" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/inventory" element={<SectionRoute sectionKey="INVENTORY" />} />
+    <Route path="accounting/masters" element={<SectionRoute sectionKey="MASTERS" />} />
+    <Route path="accounting/close" element={<SectionRoute sectionKey="CLOSE" />} />
+    <Route path="accounting/audit" element={<SectionRoute sectionKey="AUDIT" />} />
+    <Route path="ledger" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="ledger/new" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="ledger/trial-balance" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="ledger/periods" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="ledger/journals/:id" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="inventory" element={<SectionRoute sectionKey="INVENTORY" />} />
+    <Route path="masters" element={<SectionRoute sectionKey="MASTERS" />} />
+    <Route path="close" element={<SectionRoute sectionKey="CLOSE" />} />
+    <Route path="audit" element={<SectionRoute sectionKey="AUDIT" />} />
+
+    {/* People & Reports */}
+    <Route path="payroll" element={<SectionRoute sectionKey="PAYROLL" />} />
+    <Route path="payroll/new" element={<SectionRoute sectionKey="PAYROLL" />} />
+    <Route path="payroll/runs" element={<SectionRoute sectionKey="PAYROLL" />} />
+    <Route path="payroll/runs/:id" element={<SectionRoute sectionKey="PAYROLL" />} />
+    <Route path="payroll/employees" element={<SectionRoute sectionKey="PAYROLL" />} />
+    <Route path="reports" element={<SectionRoute sectionKey="REPORTS" />} />
+    <Route path="reports/vat-return" element={<SectionRoute sectionKey="REPORTS" />} />
+    <Route path="reports/trial-balance" element={<SectionRoute sectionKey="REPORTS" />} />
+    <Route path="reports/ar-ageing" element={<SectionRoute sectionKey="REPORTS" />} />
+    <Route path="reports/ap-ageing" element={<SectionRoute sectionKey="REPORTS" />} />
+    <Route path="compliance" element={<SectionRoute sectionKey="COMPLIANCE" />} />
+
+    {/* Settings */}
+    <Route path="settings" element={<Navigate to="/app/settings/company" replace />} />
+    <Route path="settings/company" element={<SectionRoute sectionKey="SETUP" />} />
+    <Route path="settings/tax" element={<SectionRoute sectionKey="SETUP" />} />
+    <Route path="settings/team" element={<SectionRoute sectionKey="TEAM" />} />
+    <Route path="settings/security" element={<SectionRoute sectionKey="ACCOUNT" />} />
+    <Route path="settings/integrations" element={<SectionRoute sectionKey="SETUP" />} />
+    <Route path="settings/account" element={<SectionRoute sectionKey="ACCOUNT" />} />
+    <Route path="setup" element={<SectionRoute sectionKey="SETUP" />} />
+    <Route path="team" element={<SectionRoute sectionKey="TEAM" />} />
+    <Route path="account" element={<SectionRoute sectionKey="ACCOUNT" />} />
+
+    <Route path="*" element={<NotFoundRoute />} />
+  </>
+);
+
+function ProductionShellRoutes() {
+  const basePath = useResolvedPath('.').pathname;
+  const mountedUnderAppPrefix = basePath === '/app' || basePath.startsWith('/app/');
+
+  if (mountedUnderAppPrefix) {
+    return (
+      <Routes>
+        <Route element={<ShellLayout />}>{NESTED_SECTION_ROUTES}</Route>
+      </Routes>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route path="/app" element={<ShellLayout />}>
+        {NESTED_SECTION_ROUTES}
+      </Route>
+      <Route path="*" element={<ShellLayout />}>
+        <Route path="*" element={<NotFoundRoute />} />
+      </Route>
+    </Routes>
   );
 }
 
@@ -315,7 +462,7 @@ export default function ProductionShell() {
   const existingQueryClient = useContext(QueryClientContext);
   const shell = (
     <AppPreferencesProvider>
-      <ProductionShellContent />
+      <ProductionShellRoutes />
     </AppPreferencesProvider>
   );
   if (existingQueryClient) {

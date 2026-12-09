@@ -8,6 +8,24 @@ import type { ServerPermission } from '../auth/types';
 
 export type NavigationGroupKey = 'OPERATIONS' | 'ACCOUNTING' | 'CONTROL' | 'ADMIN';
 
+export type NavigationHubKey =
+  | 'COMMAND_CENTER'
+  | 'SALES'
+  | 'PURCHASES'
+  | 'BANKING'
+  | 'ACCOUNTING'
+  | 'PEOPLE_REPORTS'
+  | 'SETTINGS';
+
+export const PRIMARY_HUB_KEYS: readonly NavigationHubKey[] = [
+  'COMMAND_CENTER',
+  'SALES',
+  'PURCHASES',
+  'BANKING',
+  'ACCOUNTING',
+  'PEOPLE_REPORTS',
+];
+
 export type NavigationIcon =
   | 'home'
   | 'payroll'
@@ -50,6 +68,16 @@ export interface NavigationGroup {
   labelBn: string;
 }
 
+export interface NavigationHub {
+  key: NavigationHubKey;
+  labelEn: string;
+  labelBn: string;
+  path: string;
+  icon: NavigationIcon;
+  sections: readonly SectionKey[];
+  pinnedBottom?: boolean;
+}
+
 /** Permission rules are expressed as sets; an empty rule means "every authenticated member". */
 export interface NavigationPermissionRule {
   companyAny?: ServerPermission[];
@@ -69,6 +97,20 @@ export interface NavigationSection {
   descriptionEn: string;
   descriptionBn: string;
   permission: NavigationPermissionRule;
+}
+
+export interface VisibleNavigationHub extends NavigationHub {
+  items: NavigationSection[];
+  defaultPath: string;
+}
+
+export interface QuickCreateItem {
+  id: string;
+  labelEn: string;
+  labelBn: string;
+  href: string;
+  section: SectionKey;
+  icon: NavigationIcon;
 }
 
 export interface NavigationAccess {
@@ -272,6 +314,77 @@ export const SECTION_BY_KEY: Readonly<Record<SectionKey, NavigationSection>> = O
   NAVIGATION_SECTIONS.map((section) => [section.key, section]),
 ) as Record<SectionKey, NavigationSection>;
 
+export const NAVIGATION_HUBS: readonly NavigationHub[] = [
+  {
+    key: 'COMMAND_CENTER',
+    labelEn: 'Command Center',
+    labelBn: 'কমান্ড সেন্টার',
+    path: '/app',
+    icon: 'home',
+    sections: ['HOME'],
+  },
+  {
+    key: 'SALES',
+    labelEn: 'Sales',
+    labelBn: 'বিক্রয়',
+    path: '/app/sales',
+    icon: 'sales',
+    sections: ['SALES'],
+  },
+  {
+    key: 'PURCHASES',
+    labelEn: 'Purchases',
+    labelBn: 'ক্রয়',
+    path: '/app/purchases',
+    icon: 'purchases',
+    sections: ['PURCHASES'],
+  },
+  {
+    key: 'BANKING',
+    labelEn: 'Banking',
+    labelBn: 'ব্যাংকিং',
+    path: '/app/banking',
+    icon: 'banking',
+    sections: ['BANKING', 'TREASURY'],
+  },
+  {
+    key: 'ACCOUNTING',
+    labelEn: 'Accounting',
+    labelBn: 'হিসাবরক্ষণ',
+    path: '/app/accounting',
+    icon: 'ledger',
+    sections: ['LEDGER', 'INVENTORY', 'MASTERS', 'CLOSE', 'AUDIT'],
+  },
+  {
+    key: 'PEOPLE_REPORTS',
+    labelEn: 'People & Reports',
+    labelBn: 'কর্মী ও রিপোর্ট',
+    path: '/app/reports',
+    icon: 'reports',
+    sections: ['PAYROLL', 'REPORTS', 'COMPLIANCE'],
+  },
+  {
+    key: 'SETTINGS',
+    labelEn: 'Settings',
+    labelBn: 'সেটিংস',
+    path: '/app/settings',
+    icon: 'setup',
+    sections: ['SETUP', 'TEAM', 'ACCOUNT'],
+    pinnedBottom: true,
+  },
+];
+
+const HUB_BY_SECTION = new Map<SectionKey, NavigationHub>();
+for (const hub of NAVIGATION_HUBS) {
+  for (const sectionKey of hub.sections) {
+    HUB_BY_SECTION.set(sectionKey, hub);
+  }
+}
+
+export function hubForSection(sectionKey: SectionKey): NavigationHub {
+  return HUB_BY_SECTION.get(sectionKey) ?? NAVIGATION_HUBS[0]!;
+}
+
 export function canAccessSection(section: NavigationSection, access: NavigationAccess): boolean {
   if (access.excludedSections?.includes(section.key)) return false;
   const rule = !access.hasCompany && section.permission.noCompany ? section.permission.noCompany : section.permission;
@@ -287,101 +400,394 @@ export function visibleNavigationSections(access: NavigationAccess): NavigationS
   return NAVIGATION_SECTIONS.filter((section) => canAccessSection(section, access));
 }
 
-export interface NavigationResult {
-  section: NavigationSection;
-  /** True when the path is the canonical link destination (the root of the section). */
-  canonical: boolean;
-  /** A URL-safe alias that should be normalised to a query-driven screen. */
-  redirectTo?: string;
+export function visibleNavigationHubs(access: NavigationAccess): VisibleNavigationHub[] {
+  const result: VisibleNavigationHub[] = [];
+  for (const hub of NAVIGATION_HUBS) {
+    const items = hub.sections
+      .map((sectionKey) => SECTION_BY_KEY[sectionKey])
+      .filter((section) => canAccessSection(section, access));
+    if (items.length === 0) continue;
+    result.push({
+      ...hub,
+      items,
+      defaultPath: items[0]!.path,
+    });
+  }
+  return result;
 }
 
-const FIXED_ALIASES: Readonly<Record<string, string>> = {
-  '/app/sales/new': '/app/sales?new=1',
-  '/app/payroll/new': '/app/payroll?tab=RUNS&new=1',
-  '/app/payroll/employees': '/app/payroll?tab=EMPLOYEES',
-  '/app/payroll/runs': '/app/payroll?tab=RUNS',
-  '/app/sales/invoices': '/app/sales?tab=INVOICES',
-  '/app/sales/credit-notes': '/app/sales?tab=CREDIT_NOTES',
-  '/app/sales/credit-notes/new': '/app/sales?tab=CREDIT_NOTES&new=credit',
-  '/app/sales/receipts': '/app/sales?tab=RECEIPTS',
-  '/app/sales/ageing': '/app/sales?tab=AGEING',
-  '/app/purchases/new': '/app/purchases?new=1',
-  '/app/purchases/expense/new': '/app/purchases?new=expense',
-  '/app/purchases/bills': '/app/purchases?tab=BILLS',
-  '/app/purchases/payments': '/app/purchases?tab=PAYMENTS',
-  '/app/ledger/new': '/app/ledger?tab=NEW',
-  '/app/ledger/trial-balance': '/app/ledger?tab=TRIAL_BALANCE',
-  '/app/ledger/periods': '/app/ledger?tab=PERIODS',
-  '/app/reports/vat-return': '/app/reports?report=VAT_RETURN_DRAFT',
-  '/app/reports/trial-balance': '/app/reports?report=TRIAL_BALANCE',
-  '/app/reports/ar-ageing': '/app/reports?report=AR_AGEING',
-  '/app/reports/ap-ageing': '/app/reports?report=AP_AGEING',
-};
-
-const DOCUMENT_ALIASES: ReadonlyArray<{ pattern: RegExp; section: SectionKey; target: (id: string) => string }> = [
+const QUICK_CREATE_DEFINITIONS: ReadonlyArray<{
+  item: QuickCreateItem;
+  companyPermission: ServerPermission;
+}> = [
   {
-    pattern: /^\/app\/payroll\/runs\/([^/]+)$/,
-    section: 'PAYROLL',
-    target: (id) => `/app/payroll?run=${encodeURIComponent(id)}`,
+    item: {
+      id: 'new-sales-invoice',
+      labelEn: 'New Sales Invoice',
+      labelBn: 'নতুন বিক্রয় চালান',
+      href: '/app/sales/new',
+      section: 'SALES',
+      icon: 'sales',
+    },
+    companyPermission: 'CREATE_COMMERCIAL_DRAFT',
   },
   {
-    pattern: /^\/app\/sales\/invoices\/([^/]+)$/,
-    section: 'SALES',
-    target: (id) => `/app/sales?document=${encodeURIComponent(id)}`,
+    item: {
+      id: 'new-purchase-bill',
+      labelEn: 'New Purchase Bill',
+      labelBn: 'নতুন ক্রয় বিল',
+      href: '/app/purchases/new',
+      section: 'PURCHASES',
+      icon: 'purchases',
+    },
+    companyPermission: 'CREATE_COMMERCIAL_DRAFT',
   },
   {
-    pattern: /^\/app\/sales\/credit-notes\/([^/]+)$/,
-    section: 'SALES',
-    target: (id) => `/app/sales?tab=CREDIT_NOTES&document=${encodeURIComponent(id)}`,
+    item: {
+      id: 'record-receipt',
+      labelEn: 'Record Receipt',
+      labelBn: 'প্রাপ্তি লিপিবদ্ধ করুন',
+      href: '/app/sales/receipts',
+      section: 'SALES',
+      icon: 'banking',
+    },
+    companyPermission: 'POST_TO_GL',
   },
   {
-    pattern: /^\/app\/sales\/receipts\/([^/]+)$/,
-    section: 'SALES',
-    target: (id) => `/app/sales?tab=RECEIPTS&receipt=${encodeURIComponent(id)}`,
+    item: {
+      id: 'pay-supplier',
+      labelEn: 'Pay Supplier',
+      labelBn: 'সরবরাহকারীকে পরিশোধ',
+      href: '/app/purchases/payments',
+      section: 'PURCHASES',
+      icon: 'purchases',
+    },
+    companyPermission: 'POST_TO_GL',
   },
   {
-    pattern: /^\/app\/purchases\/bills\/([^/]+)$/,
-    section: 'PURCHASES',
-    target: (id) => `/app/purchases?document=${encodeURIComponent(id)}`,
-  },
-  {
-    pattern: /^\/app\/purchases\/payments\/([^/]+)$/,
-    section: 'PURCHASES',
-    target: (id) => `/app/purchases?tab=PAYMENTS&payment=${encodeURIComponent(id)}`,
-  },
-  {
-    pattern: /^\/app\/ledger\/journals\/([^/]+)$/,
-    section: 'LEDGER',
-    target: (id) => `/app/ledger?journal=${encodeURIComponent(id)}`,
+    item: {
+      id: 'new-journal',
+      labelEn: 'New Journal',
+      labelBn: 'নতুন জার্নাল',
+      href: '/app/accounting/journals',
+      section: 'LEDGER',
+      icon: 'ledger',
+    },
+    companyPermission: 'POST_TO_GL',
   },
 ];
 
+export function getQuickCreateItems(access: NavigationAccess): QuickCreateItem[] {
+  if (!access.hasCompany) return [];
+  return QUICK_CREATE_DEFINITIONS.filter(
+    ({ item, companyPermission }) =>
+      canAccessSection(SECTION_BY_KEY[item.section], access) &&
+      access.hasCompanyPermission(companyPermission),
+  ).map(({ item }) => item);
+}
+
+export interface NavigationResult {
+  section: NavigationSection;
+  hub: NavigationHub;
+  /** True when the path is a canonical route (no redirect needed). */
+  canonical: boolean;
+  /** Target path when a root shortcut (/app/home, /app/accounting, /app/settings) redirects. */
+  redirectTo?: string;
+  /** Optional sub-route label for TopBar breadcrumbs. */
+  subLabelEn?: string;
+  subLabelBn?: string;
+}
+
+interface CanonicalRouteRule {
+  path: string;
+  section: SectionKey;
+  subLabelEn?: string;
+  subLabelBn?: string;
+}
+
+interface PatternRouteRule {
+  pattern: RegExp;
+  section: SectionKey;
+  subLabelEn: string;
+  subLabelBn: string;
+}
+
+const ROOT_REDIRECTS: Readonly<Record<string, { section: SectionKey; redirectTo: string }>> = {
+  '/app/home': { section: 'HOME', redirectTo: '/app' },
+  '/app/accounting': { section: 'LEDGER', redirectTo: '/app/accounting/journals' },
+  '/app/settings': { section: 'SETUP', redirectTo: '/app/settings/company' },
+};
+
+const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
+  { path: '/app', section: 'HOME' },
+  // Sales
+  { path: '/app/sales', section: 'SALES' },
+  { path: '/app/sales/new', section: 'SALES', subLabelEn: 'New invoice', subLabelBn: 'নতুন চালান' },
+  { path: '/app/sales/invoices', section: 'SALES', subLabelEn: 'Invoices', subLabelBn: 'চালান' },
+  { path: '/app/sales/orders', section: 'SALES', subLabelEn: 'Orders', subLabelBn: 'অর্ডার' },
+  { path: '/app/sales/quotes', section: 'SALES', subLabelEn: 'Quotes', subLabelBn: 'কোটেশন' },
+  { path: '/app/sales/credit-notes', section: 'SALES', subLabelEn: 'Credit notes', subLabelBn: 'ক্রেডিট নোট' },
+  { path: '/app/sales/receipts', section: 'SALES', subLabelEn: 'Receipts', subLabelBn: 'প্রাপ্তি' },
+  { path: '/app/sales/customers', section: 'SALES', subLabelEn: 'Customers', subLabelBn: 'গ্রাহক' },
+  { path: '/app/sales/ageing', section: 'SALES', subLabelEn: 'AR ageing', subLabelBn: 'প্রাপ্য এজিং' },
+  // Purchases
+  { path: '/app/purchases', section: 'PURCHASES' },
+  { path: '/app/purchases/new', section: 'PURCHASES', subLabelEn: 'New bill', subLabelBn: 'নতুন বিল' },
+  { path: '/app/purchases/expense/new', section: 'PURCHASES', subLabelEn: 'New expense', subLabelBn: 'নতুন ব্যয়' },
+  { path: '/app/purchases/inbox', section: 'PURCHASES', subLabelEn: 'Bill inbox', subLabelBn: 'বিল ইনবক্স' },
+  { path: '/app/purchases/bills', section: 'PURCHASES', subLabelEn: 'Bills', subLabelBn: 'বিল' },
+  { path: '/app/purchases/orders', section: 'PURCHASES', subLabelEn: 'Purchase orders', subLabelBn: 'ক্রয় অর্ডার' },
+  { path: '/app/purchases/grn', section: 'PURCHASES', subLabelEn: 'Goods received', subLabelBn: 'পণ্য গ্রহণ' },
+  { path: '/app/purchases/payments', section: 'PURCHASES', subLabelEn: 'Payments', subLabelBn: 'পরিশোধ' },
+  { path: '/app/purchases/vendors', section: 'PURCHASES', subLabelEn: 'Vendors', subLabelBn: 'সরবরাহকারী' },
+  { path: '/app/purchases/approvals', section: 'PURCHASES', subLabelEn: 'Approvals', subLabelBn: 'অনুমোদন' },
+  // Banking & Treasury
+  { path: '/app/banking', section: 'BANKING' },
+  { path: '/app/banking/accounts', section: 'BANKING', subLabelEn: 'Accounts', subLabelBn: 'হিসাব' },
+  { path: '/app/banking/reconcile', section: 'BANKING', subLabelEn: 'Reconcile', subLabelBn: 'মিলকরণ' },
+  { path: '/app/banking/transfers', section: 'BANKING', subLabelEn: 'Transfers', subLabelBn: 'স্থানান্তর' },
+  { path: '/app/banking/cheques', section: 'BANKING', subLabelEn: 'Cheques', subLabelBn: 'চেক' },
+  { path: '/app/banking/petty-cash', section: 'BANKING', subLabelEn: 'Petty cash', subLabelBn: 'খুচরা নগদ' },
+  { path: '/app/banking/forecast', section: 'BANKING', subLabelEn: 'Cash forecast', subLabelBn: 'নগদ পূর্বাভাস' },
+  { path: '/app/banking/treasury', section: 'TREASURY', subLabelEn: 'Treasury', subLabelBn: 'কোষাগার' },
+  { path: '/app/treasury', section: 'TREASURY' },
+  // Accounting (nested + legacy direct routes)
+  { path: '/app/accounting/journals', section: 'LEDGER', subLabelEn: 'Journals', subLabelBn: 'জার্নাল' },
+  { path: '/app/accounting/coa', section: 'LEDGER', subLabelEn: 'Chart of accounts', subLabelBn: 'হিসাবের চার্ট' },
+  { path: '/app/accounting/trial-balance', section: 'LEDGER', subLabelEn: 'Trial balance', subLabelBn: 'রেওয়ামিল' },
+  { path: '/app/accounting/fixed-assets', section: 'LEDGER', subLabelEn: 'Fixed assets', subLabelBn: 'স্থায়ী সম্পদ' },
+  { path: '/app/accounting/inventory', section: 'INVENTORY', subLabelEn: 'Inventory', subLabelBn: 'মজুদ' },
+  { path: '/app/accounting/masters', section: 'MASTERS', subLabelEn: 'Master data', subLabelBn: 'মাস্টার ডেটা' },
+  { path: '/app/accounting/close', section: 'CLOSE', subLabelEn: 'Close & controls', subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ' },
+  { path: '/app/accounting/audit', section: 'AUDIT', subLabelEn: 'Audit log', subLabelBn: 'অডিট লগ' },
+  { path: '/app/ledger', section: 'LEDGER' },
+  { path: '/app/ledger/new', section: 'LEDGER', subLabelEn: 'New journal', subLabelBn: 'নতুন জার্নাল' },
+  { path: '/app/ledger/trial-balance', section: 'LEDGER', subLabelEn: 'Trial balance', subLabelBn: 'রেওয়ামিল' },
+  { path: '/app/ledger/periods', section: 'LEDGER', subLabelEn: 'Periods', subLabelBn: 'হিসাবকাল' },
+  { path: '/app/inventory', section: 'INVENTORY' },
+  { path: '/app/masters', section: 'MASTERS' },
+  { path: '/app/close', section: 'CLOSE' },
+  { path: '/app/audit', section: 'AUDIT' },
+  // People & Reports
+  { path: '/app/payroll', section: 'PAYROLL' },
+  { path: '/app/payroll/new', section: 'PAYROLL', subLabelEn: 'New payroll run', subLabelBn: 'নতুন পে-রোল রান' },
+  { path: '/app/payroll/runs', section: 'PAYROLL', subLabelEn: 'Runs', subLabelBn: 'রান' },
+  { path: '/app/payroll/employees', section: 'PAYROLL', subLabelEn: 'Employees', subLabelBn: 'কর্মী' },
+  { path: '/app/reports', section: 'REPORTS' },
+  { path: '/app/reports/vat-return', section: 'REPORTS', subLabelEn: 'VAT return', subLabelBn: 'ভ্যাট রিটার্ন' },
+  { path: '/app/reports/trial-balance', section: 'REPORTS', subLabelEn: 'Trial balance', subLabelBn: 'রেওয়ামিল' },
+  { path: '/app/reports/ar-ageing', section: 'REPORTS', subLabelEn: 'AR ageing', subLabelBn: 'প্রাপ্য এজিং' },
+  { path: '/app/reports/ap-ageing', section: 'REPORTS', subLabelEn: 'AP ageing', subLabelBn: 'প্রদেয় এজিং' },
+  { path: '/app/compliance', section: 'COMPLIANCE' },
+  // Settings (nested + legacy direct routes)
+  { path: '/app/settings/company', section: 'SETUP', subLabelEn: 'Company', subLabelBn: 'কোম্পানি' },
+  { path: '/app/settings/tax', section: 'SETUP', subLabelEn: 'Tax & compliance', subLabelBn: 'কর ও সম্মতি' },
+  { path: '/app/settings/team', section: 'TEAM', subLabelEn: 'Team & access', subLabelBn: 'টিম ও প্রবেশাধিকার' },
+  { path: '/app/settings/security', section: 'ACCOUNT', subLabelEn: 'Security', subLabelBn: 'নিরাপত্তা' },
+  { path: '/app/settings/integrations', section: 'SETUP', subLabelEn: 'Integrations', subLabelBn: 'ইন্টিগ্রেশন' },
+  { path: '/app/settings/account', section: 'ACCOUNT', subLabelEn: 'Account & sessions', subLabelBn: 'অ্যাকাউন্ট ও সেশন' },
+  { path: '/app/setup', section: 'SETUP' },
+  { path: '/app/team', section: 'TEAM' },
+  { path: '/app/account', section: 'ACCOUNT' },
+];
+
+const CANONICAL_STATIC_MAP = new Map<string, CanonicalRouteRule>(
+  CANONICAL_STATIC_ROUTES.map((rule) => [rule.path, rule]),
+);
+
+const CANONICAL_PATTERN_ROUTES: readonly PatternRouteRule[] = [
+  { pattern: /^\/app\/sales\/invoices\/[^/]+$/, section: 'SALES', subLabelEn: 'Invoice detail', subLabelBn: 'চালান বিবরণ' },
+  { pattern: /^\/app\/sales\/credit-notes\/[^/]+$/, section: 'SALES', subLabelEn: 'Credit note', subLabelBn: 'ক্রেডিট নোট' },
+  { pattern: /^\/app\/sales\/receipts\/[^/]+$/, section: 'SALES', subLabelEn: 'Receipt detail', subLabelBn: 'প্রাপ্তি বিবরণ' },
+  { pattern: /^\/app\/purchases\/bills\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Bill detail', subLabelBn: 'বিল বিবরণ' },
+  { pattern: /^\/app\/purchases\/payments\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Payment detail', subLabelBn: 'পরিশোধ বিবরণ' },
+  { pattern: /^\/app\/accounting\/journals\/[^/]+$/, section: 'LEDGER', subLabelEn: 'Journal detail', subLabelBn: 'জার্নাল বিবরণ' },
+  { pattern: /^\/app\/ledger\/journals\/[^/]+$/, section: 'LEDGER', subLabelEn: 'Journal detail', subLabelBn: 'জার্নাল বিবরণ' },
+  { pattern: /^\/app\/payroll\/runs\/[^/]+$/, section: 'PAYROLL', subLabelEn: 'Run detail', subLabelBn: 'রান বিবরণ' },
+];
+
 /**
- * Resolve an application path to a section. Paths below a section are not silently treated as the
- * list page; only explicit aliases are normalised. A broken deep link renders a 404 instead of
- * pretending to be valid.
+ * Resolve an application path to a section and hub. Unknown subpaths return null so broken deep
+ * links render a 404 instead of silently pretending to be valid.
  */
 export function resolveNavigationPath(pathname: string): NavigationResult | null {
   const normalised = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  if (normalised === '/app' || normalised === '/app/home') {
-    return { section: SECTION_BY_KEY.HOME, canonical: true };
+  const redirect = ROOT_REDIRECTS[normalised];
+  if (redirect) {
+    const section = SECTION_BY_KEY[redirect.section];
+    return {
+      section,
+      hub: hubForSection(section.key),
+      canonical: false,
+      redirectTo: redirect.redirectTo,
+    };
   }
-  const section = NAVIGATION_SECTIONS.find((candidate) => candidate.path === normalised);
-  if (section) return { section, canonical: true };
-  const redirectTo = FIXED_ALIASES[normalised];
-  if (redirectTo) {
-    const target = [...NAVIGATION_SECTIONS]
-      .filter((candidate) => redirectTo.startsWith(candidate.path))
-      .sort((left, right) => right.path.length - left.path.length)[0];
-    return { section: target ?? SECTION_BY_KEY.HOME, canonical: false, redirectTo };
+  const exact = CANONICAL_STATIC_MAP.get(normalised);
+  if (exact) {
+    const section = SECTION_BY_KEY[exact.section];
+    return {
+      section,
+      hub: hubForSection(section.key),
+      canonical: true,
+      subLabelEn: exact.subLabelEn,
+      subLabelBn: exact.subLabelBn,
+    };
   }
-  for (const alias of DOCUMENT_ALIASES) {
-    const match = alias.pattern.exec(normalised);
-    if (match?.[1]) {
-      return { section: SECTION_BY_KEY[alias.section], canonical: false, redirectTo: alias.target(match[1]) };
+  for (const rule of CANONICAL_PATTERN_ROUTES) {
+    if (rule.pattern.test(normalised)) {
+      const section = SECTION_BY_KEY[rule.section];
+      return {
+        section,
+        hub: hubForSection(section.key),
+        canonical: true,
+        subLabelEn: rule.subLabelEn,
+        subLabelBn: rule.subLabelBn,
+      };
     }
   }
   return null;
+}
+
+const SALES_TAB_MAP: Readonly<Record<string, string>> = {
+  INVOICES: '/app/sales/invoices',
+  ORDERS: '/app/sales/orders',
+  QUOTES: '/app/sales/quotes',
+  CREDIT_NOTES: '/app/sales/credit-notes',
+  RECEIPTS: '/app/sales/receipts',
+  CUSTOMERS: '/app/sales/customers',
+  AGEING: '/app/sales/ageing',
+};
+
+const PURCHASES_TAB_MAP: Readonly<Record<string, string>> = {
+  INBOX: '/app/purchases/inbox',
+  BILLS: '/app/purchases/bills',
+  ORDERS: '/app/purchases/orders',
+  GRN: '/app/purchases/grn',
+  PAYMENTS: '/app/purchases/payments',
+  VENDORS: '/app/purchases/vendors',
+  APPROVALS: '/app/purchases/approvals',
+};
+
+const LEDGER_TAB_MAP: Readonly<Record<string, string>> = {
+  NEW: '/app/ledger/new',
+  JOURNALS: '/app/accounting/journals',
+  COA: '/app/accounting/coa',
+  TRIAL_BALANCE: '/app/accounting/trial-balance',
+  FIXED_ASSETS: '/app/accounting/fixed-assets',
+  PERIODS: '/app/ledger/periods',
+};
+
+const PAYROLL_TAB_MAP: Readonly<Record<string, string>> = {
+  RUNS: '/app/payroll/runs',
+  EMPLOYEES: '/app/payroll/employees',
+};
+
+const REPORTS_TAB_MAP: Readonly<Record<string, string>> = {
+  VAT_RETURN_DRAFT: '/app/reports/vat-return',
+  TRIAL_BALANCE: '/app/reports/trial-balance',
+  AR_AGEING: '/app/reports/ar-ageing',
+  AP_AGEING: '/app/reports/ap-ageing',
+};
+
+/**
+ * Map legacy `?tab=`, `?report=`, `?document=`, `?journal=`, and `?run=` query URLs on
+ * section root paths to canonical nested paths while preserving unrelated query params (`company`,
+ * `search`). Returns `null` when already canonical or no legacy query applies.
+ */
+export function resolveLegacyQueryRedirect(pathname: string, search: string): string | null {
+  if (!search) return null;
+  const normalised = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  const params = new URLSearchParams(search);
+  const tab = params.get('tab');
+  const nextNew = params.get('new');
+  let target: string | null = null;
+
+  if (normalised === '/app/sales') {
+    const receipt = params.get('receipt');
+    const doc = params.get('document');
+    if (receipt) {
+      target = `/app/sales/receipts/${encodeURIComponent(receipt)}`;
+      params.delete('receipt');
+      params.delete('tab');
+    } else if (doc && tab === 'CREDIT_NOTES') {
+      target = `/app/sales/credit-notes/${encodeURIComponent(doc)}`;
+      params.delete('document');
+      params.delete('tab');
+    } else if (doc) {
+      target = `/app/sales/invoices/${encodeURIComponent(doc)}`;
+      params.delete('document');
+      params.delete('tab');
+    } else if (nextNew === 'credit') {
+      target = '/app/sales/credit-notes/new';
+      params.delete('new');
+      params.delete('tab');
+    } else if (nextNew === '1' || nextNew === 'invoice') {
+      target = '/app/sales/new';
+      params.delete('new');
+      params.delete('tab');
+    } else if (tab && SALES_TAB_MAP[tab]) {
+      target = SALES_TAB_MAP[tab]!;
+      params.delete('tab');
+    }
+  } else if (normalised === '/app/purchases') {
+    const payment = params.get('payment');
+    const doc = params.get('document');
+    if (payment) {
+      target = `/app/purchases/payments/${encodeURIComponent(payment)}`;
+      params.delete('payment');
+      params.delete('tab');
+    } else if (doc) {
+      target = `/app/purchases/bills/${encodeURIComponent(doc)}`;
+      params.delete('document');
+      params.delete('tab');
+    } else if (nextNew === 'expense') {
+      target = '/app/purchases/expense/new';
+      params.delete('new');
+      params.delete('tab');
+    } else if (nextNew === '1' || nextNew === 'bill') {
+      target = '/app/purchases/new';
+      params.delete('new');
+      params.delete('tab');
+    } else if (tab && PURCHASES_TAB_MAP[tab]) {
+      target = PURCHASES_TAB_MAP[tab]!;
+      params.delete('tab');
+    }
+  } else if (normalised === '/app/ledger') {
+    const journal = params.get('journal');
+    if (journal) {
+      target = `/app/accounting/journals/${encodeURIComponent(journal)}`;
+      params.delete('journal');
+      params.delete('tab');
+    } else if (tab && LEDGER_TAB_MAP[tab]) {
+      target = LEDGER_TAB_MAP[tab]!;
+      params.delete('tab');
+    }
+  } else if (normalised === '/app/payroll') {
+    const run = params.get('run');
+    if (run) {
+      target = `/app/payroll/runs/${encodeURIComponent(run)}`;
+      params.delete('run');
+      params.delete('tab');
+    } else if (nextNew === '1') {
+      target = '/app/payroll/new';
+      params.delete('new');
+      params.delete('tab');
+    } else if (tab && PAYROLL_TAB_MAP[tab]) {
+      target = PAYROLL_TAB_MAP[tab]!;
+      params.delete('tab');
+    }
+  } else if (normalised === '/app/reports') {
+    const report = params.get('report') ?? tab;
+    if (report && REPORTS_TAB_MAP[report]) {
+      target = REPORTS_TAB_MAP[report]!;
+      params.delete('report');
+      params.delete('tab');
+    }
+  }
+
+  if (!target) return null;
+  const remaining = params.toString();
+  return remaining ? `${target}?${remaining}` : target;
 }
 
 export function navigationGroup(key: NavigationGroupKey): NavigationGroup {
@@ -389,7 +795,10 @@ export function navigationGroup(key: NavigationGroupKey): NavigationGroup {
 }
 
 export function isKnownApplicationPrefix(pathname: string): boolean {
-  return NAVIGATION_SECTIONS.some(
-    (section) => pathname === section.path || pathname.startsWith(`${section.path}/`),
+  return (
+    resolveNavigationPath(pathname) !== null ||
+    NAVIGATION_SECTIONS.some(
+      (section) => pathname === section.path || pathname.startsWith(`${section.path}/`),
+    )
   );
 }
