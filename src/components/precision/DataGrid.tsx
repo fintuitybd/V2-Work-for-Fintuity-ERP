@@ -501,7 +501,9 @@ export function DataGrid<T>({
         <div
           role="grid"
           aria-label={ariaLabel}
-          aria-rowcount={loading ? 1 + skeletonRowCount : 1 + sortedRows.length}
+          aria-rowcount={
+            loading ? 1 + skeletonRowCount : error || sortedRows.length === 0 ? 2 : 1 + sortedRows.length
+          }
           aria-colcount={visibleColumns.length + (selectable ? 1 : 0)}
           className="w-max min-w-full"
         >
@@ -606,10 +608,10 @@ export function DataGrid<T>({
           ) : error ? (
             <div role="rowgroup">
               <div role="row" aria-rowindex={2} style={{ gridTemplateColumns }} className="grid">
-                <div role="gridcell" style={{ gridColumn: '1 / -1' }} className="p-4">
+                <div role="gridcell" style={{ gridColumn: '1 / -1' }} className="max-w-full p-4">
                   <div
                     role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-danger-soft px-4 py-3 text-[13px] leading-5 text-[rgb(var(--ql-danger-ink))]"
+                    className="flex max-w-full flex-wrap items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-danger-soft px-4 py-3 text-[13px] leading-5 text-[rgb(var(--ql-danger-ink))]"
                   >
                     <span className="inline-flex items-center gap-2 font-medium">
                       <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />

@@ -456,7 +456,7 @@
     line-height: 1.75;
   }
 
-  .ql-theme :is(h1, h2, h3, h4) {
+  .ql-theme :where(h1, h2, h3, h4) {
     color: rgb(var(--ql-ink));
     letter-spacing: -0.015em;
   }
