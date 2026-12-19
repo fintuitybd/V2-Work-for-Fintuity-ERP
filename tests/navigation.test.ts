@@ -222,11 +222,7 @@ describe('role-aware navigation', () => {
       hasOrganisationPermission: () => true,
       excludedSections: ['PURCHASES'],
     });
-    expect(smeQuick.map((i) => i.href)).toEqual([
-      '/app/sales/new',
-      '/app/sales/receipts',
-      '/app/accounting/journals',
-    ]);
+    expect(smeQuick.map((i) => i.href)).toEqual(['/app/sales/new', '/app/sales/receipts', '/app/accounting/journals']);
   });
 
   it('has an English and Bangla label for every exposed navigation item', () => {

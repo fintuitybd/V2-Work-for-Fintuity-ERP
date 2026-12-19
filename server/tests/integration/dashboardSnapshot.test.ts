@@ -34,17 +34,94 @@ const COMPANY_PROFILE = {
 };
 
 const ACCOUNTS = [
-  { key: 'bank', code: '1010', nameEn: 'Main bank', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'BANK_MFS' },
-  { key: 'ar', code: '1200', nameEn: 'Trade receivables', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'AR' },
-  { key: 'inputVat', code: '1140', nameEn: 'Input VAT', accountType: 'ASSET', subCategory: 'CURRENT_ASSET', controlSubledger: 'VAT_CURRENT_ACCOUNT' },
-  { key: 'ap', code: '2110', nameEn: 'Trade payables', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'AP' },
-  { key: 'outputVat', code: '2120', nameEn: 'Output VAT', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
-  { key: 'vdsPayable', code: '2130', nameEn: 'VDS payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'VDS_PAYABLE' },
-  { key: 'tdsPayable', code: '2140', nameEn: 'TDS payable', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'TDS_PAYABLE' },
-  { key: 'reverseCharge', code: '2150', nameEn: 'Reverse charge VAT', accountType: 'LIABILITY', subCategory: 'CURRENT_LIABILITY', controlSubledger: 'NONE' },
-  { key: 'capital', code: '3010', nameEn: 'Share capital', accountType: 'EQUITY', subCategory: 'EQUITY_CAPITAL', controlSubledger: 'NONE' },
-  { key: 'revenue', code: '4010', nameEn: 'Service revenue', accountType: 'REVENUE', subCategory: 'OPERATING_REVENUE', controlSubledger: 'NONE' },
-  { key: 'expense', code: '5010', nameEn: 'Operating expense', accountType: 'EXPENSE', subCategory: 'OPERATING_EXPENSE', controlSubledger: 'NONE' },
+  {
+    key: 'bank',
+    code: '1010',
+    nameEn: 'Main bank',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'BANK_MFS',
+  },
+  {
+    key: 'ar',
+    code: '1200',
+    nameEn: 'Trade receivables',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'AR',
+  },
+  {
+    key: 'inputVat',
+    code: '1140',
+    nameEn: 'Input VAT',
+    accountType: 'ASSET',
+    subCategory: 'CURRENT_ASSET',
+    controlSubledger: 'VAT_CURRENT_ACCOUNT',
+  },
+  {
+    key: 'ap',
+    code: '2110',
+    nameEn: 'Trade payables',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'AP',
+  },
+  {
+    key: 'outputVat',
+    code: '2120',
+    nameEn: 'Output VAT',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'vdsPayable',
+    code: '2130',
+    nameEn: 'VDS payable',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'VDS_PAYABLE',
+  },
+  {
+    key: 'tdsPayable',
+    code: '2140',
+    nameEn: 'TDS payable',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'TDS_PAYABLE',
+  },
+  {
+    key: 'reverseCharge',
+    code: '2150',
+    nameEn: 'Reverse charge VAT',
+    accountType: 'LIABILITY',
+    subCategory: 'CURRENT_LIABILITY',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'capital',
+    code: '3010',
+    nameEn: 'Share capital',
+    accountType: 'EQUITY',
+    subCategory: 'EQUITY_CAPITAL',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'revenue',
+    code: '4010',
+    nameEn: 'Service revenue',
+    accountType: 'REVENUE',
+    subCategory: 'OPERATING_REVENUE',
+    controlSubledger: 'NONE',
+  },
+  {
+    key: 'expense',
+    code: '5010',
+    nameEn: 'Operating expense',
+    accountType: 'EXPENSE',
+    subCategory: 'OPERATING_EXPENSE',
+    controlSubledger: 'NONE',
+  },
 ] as const;
 
 describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service', () => {
@@ -209,28 +286,40 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     serviceItemId = itemRes.json().item.id;
 
     // Approve tax policies so sales & purchase posting work cleanly
-    const salesPolicy = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/sales/tax-policy/approval`, {
-      reviewerName: 'Tax Reviewer',
-      reviewerQualification: 'FCA',
-      sourceReference: 'Engagement 2026',
-      reviewedAt: '2026-07-01',
-      arControlAccountId: accounts.ar!.id,
-      outputVatAccountId: accounts.outputVat!.id,
-      rulePackVersion: 'bd-2026-v1',
-    });
+    const salesPolicy = await authed(
+      app,
+      ownerCookies,
+      'POST',
+      `/api/v1/companies/${companyId}/sales/tax-policy/approval`,
+      {
+        reviewerName: 'Tax Reviewer',
+        reviewerQualification: 'FCA',
+        sourceReference: 'Engagement 2026',
+        reviewedAt: '2026-07-01',
+        arControlAccountId: accounts.ar!.id,
+        outputVatAccountId: accounts.outputVat!.id,
+        rulePackVersion: 'bd-2026-v1',
+      },
+    );
     expect(salesPolicy.statusCode, salesPolicy.body).toBe(200);
 
-    const purchasePolicy = await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/purchases/tax-policy/approval`, {
-      reviewerName: 'Tax Reviewer',
-      reviewerQualification: 'FCA',
-      sourceReference: 'Engagement 2026',
-      reviewedAt: '2026-07-01',
-      inputVatAccountId: accounts.inputVat!.id,
-      vdsPayableAccountId: accounts.vdsPayable!.id,
-      tdsPayableAccountId: accounts.tdsPayable!.id,
-      reverseChargePayableAccountId: accounts.reverseCharge!.id,
-      rulePackVersion: 'bd-2026-v1',
-    });
+    const purchasePolicy = await authed(
+      app,
+      ownerCookies,
+      'POST',
+      `/api/v1/companies/${companyId}/purchases/tax-policy/approval`,
+      {
+        reviewerName: 'Tax Reviewer',
+        reviewerQualification: 'FCA',
+        sourceReference: 'Engagement 2026',
+        reviewedAt: '2026-07-01',
+        inputVatAccountId: accounts.inputVat!.id,
+        vdsPayableAccountId: accounts.vdsPayable!.id,
+        tdsPayableAccountId: accounts.tdsPayable!.id,
+        reverseChargePayableAccountId: accounts.reverseCharge!.id,
+        rulePackVersion: 'bd-2026-v1',
+      },
+    );
     expect(purchasePolicy.statusCode, purchasePolicy.body).toBe(200);
 
     // 1. Post prior-month cash journal (2026-07-10: DR Bank 100000.00, CR Capital 100000.00)
@@ -244,7 +333,9 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     });
     expect(j1.statusCode, j1.body).toBe(201);
     const j1Id = j1.json().journal.id as string;
-    expect((await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/journals/${j1Id}/submit`)).statusCode).toBe(200);
+    expect(
+      (await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/journals/${j1Id}/submit`)).statusCode,
+    ).toBe(200);
     expect(
       (
         await app.inject({
@@ -266,7 +357,9 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     });
     expect(j2.statusCode, j2.body).toBe(201);
     const j2Id = j2.json().journal.id as string;
-    expect((await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/journals/${j2Id}/submit`)).statusCode).toBe(200);
+    expect(
+      (await authed(app, ownerCookies, 'POST', `/api/v1/companies/${companyId}/journals/${j2Id}/submit`)).statusCode,
+    ).toBe(200);
     expect(
       (
         await app.inject({
@@ -467,7 +560,11 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     ).toBe(200);
 
     // 6. Bank statement with 2 UNMATCHED lines
-    const csv = ['date,description,reference,debit,credit,balance', '2026-08-11,Deposit 1,REF-1,0,5000.00,5000.00', '2026-08-12,Fee 1,REF-2,150.00,0,4850.00'].join('\n');
+    const csv = [
+      'date,description,reference,debit,credit,balance',
+      '2026-08-11,Deposit 1,REF-1,0,5000.00,5000.00',
+      '2026-08-12,Fee 1,REF-2,150.00,0,4850.00',
+    ].join('\n');
     const imp = await app.inject({
       method: 'POST',
       url: `/api/v1/companies/${companyId}/bank-accounts/${bankAccountId}/statements/import`,
@@ -671,12 +768,7 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     expect(smeSnap.inbox.pendingApprovalsCount).toBe(2);
 
     // Cross-tenant access -> 404
-    const crossRes = await authed(
-      app,
-      otherOwnerCookies,
-      'GET',
-      `/api/v1/companies/${companyId}/dashboard/snapshot`,
-    );
+    const crossRes = await authed(app, otherOwnerCookies, 'GET', `/api/v1/companies/${companyId}/dashboard/snapshot`);
     expect(crossRes.statusCode).toBe(404);
 
     // Invalid asOf -> 400

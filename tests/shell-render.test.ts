@@ -168,8 +168,20 @@ describe('production shell (Precision OS V3 6-hub shell)', () => {
 
   it('filters command palette rows and navigates keyboard index with wraparound', () => {
     const sample = [
-      { id: '1', kind: 'NAVIGATION' as const, label: 'Sales & receivables', detail: 'Invoices and receipts', href: '/app/sales' },
-      { id: '2', kind: 'ACTION' as const, label: 'New Journal', detail: 'Post journal entry', href: '/app/accounting/journals' },
+      {
+        id: '1',
+        kind: 'NAVIGATION' as const,
+        label: 'Sales & receivables',
+        detail: 'Invoices and receipts',
+        href: '/app/sales',
+      },
+      {
+        id: '2',
+        kind: 'ACTION' as const,
+        label: 'New Journal',
+        detail: 'Post journal entry',
+        href: '/app/accounting/journals',
+      },
       { id: '3', kind: 'ENTITY' as const, label: 'INV-0042', detail: 'Acme Corp', href: '/app/sales/invoices/42' },
     ];
     expect(filterPaletteRows(sample, 'journal')).toHaveLength(1);

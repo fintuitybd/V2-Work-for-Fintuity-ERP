@@ -15,25 +15,21 @@ const snapshotQuerySchema = z.object({
 });
 
 export const dashboardRoutes: FastifyPluginAsync = async (app) => {
-  app.get(
-    '/companies/:companyId/dashboard/snapshot',
-    { config: { auth: { mode: 'company' } } },
-    async (request) => {
-      const { companyId } = parseInput(companyParams, request.params);
-      const query = parseInput(snapshotQuerySchema, request.query);
-      if (query.asOf !== undefined && !isValidIsoDate(query.asOf)) {
-        throw new AppError(400, 'INVALID_DATE', 'Use a real date in YYYY-MM-DD format.');
-      }
+  app.get('/companies/:companyId/dashboard/snapshot', { config: { auth: { mode: 'company' } } }, async (request) => {
+    const { companyId } = parseInput(companyParams, request.params);
+    const query = parseInput(snapshotQuerySchema, request.query);
+    if (query.asOf !== undefined && !isValidIsoDate(query.asOf)) {
+      throw new AppError(400, 'INVALID_DATE', 'Use a real date in YYYY-MM-DD format.');
+    }
 
-      const auth = getAuth(request);
-      const snapshot = await getDashboardSnapshot(app.db, {
-        companyId,
-        permissions: auth.permissions,
-        pilotScopeProfile: app.pilotScopeProfile,
-        nodeEnv: app.nodeEnv,
-        ...(query.asOf !== undefined ? { asOf: query.asOf } : {}),
-      });
-      return { snapshot };
-    },
-  );
+    const auth = getAuth(request);
+    const snapshot = await getDashboardSnapshot(app.db, {
+      companyId,
+      permissions: auth.permissions,
+      pilotScopeProfile: app.pilotScopeProfile,
+      nodeEnv: app.nodeEnv,
+      ...(query.asOf !== undefined ? { asOf: query.asOf } : {}),
+    });
+    return { snapshot };
+  });
 };

@@ -114,9 +114,7 @@ describe('StatusPill', () => {
   it('renders all 5 semantic tones with >=12px text, tabular-nums, and WCAG contrast tokens', () => {
     const tones = ['success', 'warning', 'danger', 'neutral', 'info'] as const;
     for (const tone of tones) {
-      const html = renderToString(
-        createElement(StatusPill, { tone, size: 'sm', dot: true }, tone.toUpperCase()),
-      );
+      const html = renderToString(createElement(StatusPill, { tone, size: 'sm', dot: true }, tone.toUpperCase()));
       expect(html).toContain('text-[12px]');
       expect(html).toContain('leading-4');
       expect(html).toContain('tabular-nums');
@@ -349,10 +347,7 @@ describe('DataGrid', () => {
     });
     expect(sortedAsc.map((r) => r.id)).toEqual(['row-0', 'row-1', 'row-2', 'row-3', 'row-4']);
 
-    const visible = resolveVisibleColumns(
-      SAMPLE_COLUMNS,
-      new Set(['code', 'customer']),
-    );
+    const visible = resolveVisibleColumns(SAMPLE_COLUMNS, new Set(['code', 'customer']));
     expect(visible.map((c) => c.id)).toEqual(['code', 'amount', 'status']);
   });
 
@@ -431,5 +426,94 @@ describe('DataGrid', () => {
     // Plain cell <span> and null targets are not ignored
     expect(shouldIgnoreRowInteraction(makeTarget(null))).toBe(false);
     expect(shouldIgnoreRowInteraction(null)).toBe(false);
+  });
+
+  it('sorts signed numeric strings, bigint minor units, and pushes NaN/invalid Dates to the end', () => {
+    interface NumericSortRow {
+      id: string;
+      signedAmount: string;
+      minorUnits: bigint;
+      dateVal: Date;
+    }
+    const cols: DataGridColumn<NumericSortRow>[] = [
+      { id: 'signedAmount', header: 'Signed', sortable: true, cell: (r) => r.signedAmount },
+      { id: 'minorUnits', header: 'Minor', sortable: true, cell: (r) => String(r.minorUnits) },
+      {
+        id: 'dateVal',
+        header: 'Date',
+        sortable: true,
+        cell: (r) => (Number.isNaN(r.dateVal.getTime()) ? '—' : r.dateVal.toISOString()),
+      },
+    ];
+    const items: NumericSortRow[] = [
+      { id: 'a', signedAmount: '500', minorUnits: 500n, dateVal: new Date('2026-05-01') },
+      { id: 'b', signedAmount: '-100', minorUnits: -100n, dateVal: new Date('invalid') },
+      { id: 'c', signedAmount: '-500', minorUnits: -500n, dateVal: new Date('2026-01-01') },
+      { id: 'd', signedAmount: '0', minorUnits: 0n, dateVal: new Date('2026-03-01') },
+      { id: 'e', signedAmount: '100', minorUnits: 100n, dateVal: new Date('2026-02-01') },
+    ];
+
+    expect(sortGridRows(items, cols, { columnId: 'signedAmount', direction: 'asc' }).map((r) => r.id)).toEqual([
+      'c',
+      'b',
+      'd',
+      'e',
+      'a',
+    ]);
+    expect(sortGridRows(items, cols, { columnId: 'minorUnits', direction: 'desc' }).map((r) => r.id)).toEqual([
+      'a',
+      'e',
+      'd',
+      'b',
+      'c',
+    ]);
+    expect(sortGridRows(items, cols, { columnId: 'dateVal', direction: 'asc' }).map((r) => r.id)).toEqual([
+      'c',
+      'e',
+      'd',
+      'a',
+      'b',
+    ]);
+
+    // manualSorting preserves caller order even when sort is controlled
+    const manualHtml = renderToString(
+      createElement(DataGrid<NumericSortRow>, {
+        columns: cols,
+        rows: items,
+        getRowKey: (row) => row.id,
+        sort: { columnId: 'signedAmount', direction: 'asc' },
+        manualSorting: true,
+      }),
+    );
+    expect(manualHtml.indexOf('>500<')).toBeLessThan(manualHtml.indexOf('>-500<'));
+  });
+
+  it('clamps error/empty panels to scroll viewport and omits broken sticky top-0 on bulk bar', () => {
+    const selectedHtml = renderToString(
+      createElement(DataGrid<LedgerSampleRow>, {
+        columns: SAMPLE_COLUMNS,
+        rows: makeRows(3),
+        getRowKey: (row) => row.id,
+        selectable: true,
+        selectedRowKeys: new Set(['row-0']),
+      }),
+    );
+    const bulkIdx = selectedHtml.indexOf('aria-label="Bulk selection actions"');
+    expect(bulkIdx).toBeGreaterThan(-1);
+    const bulkSlice = selectedHtml.slice(bulkIdx, bulkIdx + 220);
+    expect(bulkSlice).not.toContain('sticky top-0');
+
+    const errorHtml = renderToString(
+      createElement(DataGrid<LedgerSampleRow>, {
+        columns: SAMPLE_COLUMNS,
+        rows: [],
+        getRowKey: (row) => row.id,
+        error: 'Network error',
+        onRetry: vi.fn(),
+      }),
+    );
+    expect(errorHtml).toContain('[container-type:inline-size]');
+    expect(errorHtml).toContain('max-w-[100cqw]');
+    expect(errorHtml).toContain('sticky start-0');
   });
 });

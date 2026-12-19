@@ -295,7 +295,7 @@ export function AppTopBar({
                       ? 'border-ql-border bg-ql-surface-muted text-ql-ink-muted'
                       : nextDeadline.daysRemaining >= 0
                         ? 'border-ql-warning/40 bg-ql-warning-soft text-ql-warning'
-                        : 'border-ql-danger/40 bg-ql-danger-soft text-ql-danger'
+                        : 'border-ql-danger/40 bg-ql-danger-soft text-[rgb(var(--ql-danger-ink))]'
                   }`}
                   title={L(
                     `Next statutory deadline: ${nextDeadline.titleEn} due on ${nextDeadline.adjustedDeadline}`,
@@ -507,7 +507,7 @@ export function AppTopBar({
                     role="menuitem"
                     onClick={() => void signOut()}
                     disabled={signingOut}
-                    className="flex min-h-9 w-full items-center gap-2 rounded-ql-control px-2.5 text-start text-[13px] font-semibold text-ql-danger hover:bg-ql-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:opacity-60"
+                    className="flex min-h-9 w-full items-center gap-2 rounded-ql-control px-2.5 text-start text-[13px] font-semibold text-[rgb(var(--ql-danger-ink))] hover:bg-ql-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus disabled:opacity-60"
                   >
                     <LogOut size={15} aria-hidden="true" />
                     {signingOut ? L('Signing out…', 'সাইন আউট হচ্ছে…') : L('Sign out', 'সাইন আউট')}

@@ -22,12 +22,12 @@ export interface DataGridColumn<T> {
   id: string;
   header: string;
   headerLabel?: ReactNode;
-  accessor?: (row: T, index: number) => string | number | boolean | null | undefined;
+  accessor?: (row: T, index: number) => string | number | bigint | boolean | null | undefined;
   cell: (row: T, index: number) => ReactNode;
   align?: 'start' | 'end' | 'center';
   numeric?: boolean;
   sortable?: boolean;
-  sortValue?: (row: T) => string | number | Date | null | undefined;
+  sortValue?: (row: T) => string | number | bigint | boolean | Date | null | undefined;
   hideable?: boolean;
   defaultVisible?: boolean;
   width?: string;
@@ -53,6 +53,7 @@ export interface DataGridProps<T> {
   sort?: DataGridSort | null;
   defaultSort?: DataGridSort | null;
   onSortChange?: (nextSort: DataGridSort | null) => void;
+  manualSorting?: boolean;
   selectable?: boolean;
   selectedRowKeys?: ReadonlySet<string>;
   onSelectedRowKeysChange?: (nextKeys: Set<string>) => void;
@@ -150,18 +151,56 @@ export function resolveVisibleColumns<T>(
   return columns.filter((col) => col.hideable === false || !hiddenColumnIds.has(col.id));
 }
 
+const SIGNED_INT_PATTERN = /^[+-]?\d+$/;
+const SIGNED_DECIMAL_PATTERN = /^[+-]?\d+\.\d+$/;
+
 function extractSortPrimitive<T>(
   row: T,
   index: number,
   column: DataGridColumn<T>,
-): string | number | boolean | Date | null | undefined {
+): string | number | bigint | boolean | Date | null | undefined {
   if (column.sortValue) return column.sortValue(row);
   if (column.accessor) return column.accessor(row, index);
-  return (row as Record<string, unknown>)[column.id] as string | number | boolean | Date | null | undefined;
+  if (row != null && typeof row === 'object' && Object.prototype.hasOwnProperty.call(row, column.id)) {
+    return (row as Record<string, unknown>)[column.id] as
+      | string
+      | number
+      | bigint
+      | boolean
+      | Date
+      | null
+      | undefined;
+  }
+  return undefined;
+}
+
+function isMissingSortValue(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value === 'number' && Number.isNaN(value)) return true;
+  if (value instanceof Date && Number.isNaN(value.getTime())) return true;
+  return false;
+}
+
+function toExactInteger(value: string | number | bigint): bigint | null {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) ? BigInt(value) : null;
+  }
+  const trimmed = value.trim();
+  return SIGNED_INT_PATTERN.test(trimmed) ? BigInt(trimmed) : null;
+}
+
+function toFiniteDecimal(value: string | number): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const trimmed = value.trim();
+  if (!SIGNED_DECIMAL_PATTERN.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /**
  * Deterministically sorts DataGrid rows by column definition and direction.
+ * Handles signed numeric strings, bigint minor units, and invalid Date/NaN safely.
  */
 export function sortGridRows<T>(
   rows: readonly T[],
@@ -181,20 +220,38 @@ export function sortGridRows<T>(
     .sort((a, b) => {
       const av = a.value;
       const bv = b.value;
-      if (av == null && bv == null) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
+      const aMissing = isMissingSortValue(av);
+      const bMissing = isMissingSortValue(bv);
+      if (aMissing && bMissing) return 0;
+      if (aMissing) return 1;
+      if (bMissing) return -1;
 
       if (av instanceof Date && bv instanceof Date) {
         return (av.getTime() - bv.getTime()) * factor;
       }
 
-      if (typeof av === 'number' && typeof bv === 'number') {
-        return (av - bv) * factor;
-      }
-
       if (typeof av === 'boolean' && typeof bv === 'boolean') {
         return (Number(av) - Number(bv)) * factor;
+      }
+
+      if (
+        (typeof av === 'bigint' || typeof av === 'number' || typeof av === 'string') &&
+        (typeof bv === 'bigint' || typeof bv === 'number' || typeof bv === 'string')
+      ) {
+        const ai = toExactInteger(av);
+        const bi = toExactInteger(bv);
+        if (ai !== null && bi !== null) {
+          return (ai < bi ? -1 : ai > bi ? 1 : 0) * factor;
+        }
+        const ad = typeof av === 'bigint' ? Number(av) : toFiniteDecimal(av) ?? toExactInteger(av);
+        const bd = typeof bv === 'bigint' ? Number(bv) : toFiniteDecimal(bv) ?? toExactInteger(bv);
+        if (ad !== null && bd !== null) {
+          const an = Number(ad);
+          const bn = Number(bd);
+          if (Number.isFinite(an) && Number.isFinite(bn)) {
+            return (an < bn ? -1 : an > bn ? 1 : 0) * factor;
+          }
+        }
       }
 
       return GRID_COLLATOR.compare(String(av), String(bv)) * factor;
@@ -223,6 +280,7 @@ export function DataGrid<T>({
   sort: controlledSort,
   defaultSort = null,
   onSortChange,
+  manualSorting = false,
   selectable = false,
   selectedRowKeys: controlledSelectedKeys,
   onSelectedRowKeysChange,
@@ -262,8 +320,8 @@ export function DataGrid<T>({
   );
 
   const sortedRows = useMemo(
-    () => sortGridRows(rows, columns, activeSort),
-    [rows, columns, activeSort],
+    () => (manualSorting ? [...rows] : sortGridRows(rows, columns, activeSort)),
+    [rows, columns, activeSort, manualSorting],
   );
 
   const effectiveActiveRowIndex =
@@ -476,7 +534,7 @@ export function DataGrid<T>({
         <div
           role="region"
           aria-label="Bulk selection actions"
-          className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-ql-border bg-ql-accent-soft px-4 py-2 text-[13px] leading-5 text-ql-ink"
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-ql-border bg-ql-accent-soft px-4 py-2 text-[13px] leading-5 text-ql-ink"
         >
           <span className="font-semibold tabular-nums">{`${totalSelectedCount} selected`}</span>
           <div className="flex flex-wrap items-center gap-2">
@@ -495,7 +553,7 @@ export function DataGrid<T>({
       <div
         ref={scrollRef}
         style={{ maxHeight: `${containerHeight}px` }}
-        className="overflow-auto"
+        className="overflow-auto [container-type:inline-size]"
         onKeyDown={handleGridKeyDown}
       >
         <div
@@ -586,6 +644,7 @@ export function DataGrid<T>({
                 <div
                   key={`skeleton-${rowIdx}`}
                   role="row"
+                  aria-rowindex={rowIdx + 2}
                   style={{ gridTemplateColumns, height: `${rowHeight}px` }}
                   className="grid items-center"
                 >
@@ -608,7 +667,11 @@ export function DataGrid<T>({
           ) : error ? (
             <div role="rowgroup">
               <div role="row" aria-rowindex={2} style={{ gridTemplateColumns }} className="grid">
-                <div role="gridcell" style={{ gridColumn: '1 / -1' }} className="max-w-full p-4">
+                <div
+                  role="gridcell"
+                  style={{ gridColumn: '1 / -1' }}
+                  className="sticky start-0 w-[min(100%,100cqw)] max-w-[100cqw] p-4"
+                >
                   <div
                     role="alert"
                     className="flex max-w-full flex-wrap items-center justify-between gap-3 rounded-ql-control border border-ql-border bg-ql-danger-soft px-4 py-3 text-[13px] leading-5 text-[rgb(var(--ql-danger-ink))]"
@@ -634,7 +697,11 @@ export function DataGrid<T>({
           ) : sortedRows.length === 0 ? (
             <div role="rowgroup">
               <div role="row" aria-rowindex={2} style={{ gridTemplateColumns }} className="grid">
-                <div role="gridcell" style={{ gridColumn: '1 / -1' }} className="px-6 py-10 text-center">
+                <div
+                  role="gridcell"
+                  style={{ gridColumn: '1 / -1' }}
+                  className="sticky start-0 w-[min(100%,100cqw)] max-w-[100cqw] px-6 py-10 text-center"
+                >
                   <div className="mx-auto max-w-md space-y-1.5">
                     <p className="text-[14px] font-semibold leading-5 text-ql-ink">{emptyTitle}</p>
                     {emptyDescription ? (

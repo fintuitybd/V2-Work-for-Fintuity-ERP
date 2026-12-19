@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import App from '../src/App';
 import { AuthProvider } from '../src/auth/AuthContext';
 import MarketingApp from '../src/marketing/MarketingApp';
+import { appQueryClient } from '../src/query/queryClient';
 import ProductionShell from '../src/shell/ProductionShell';
 
 function render(element: ReactElement): Promise<string> {
@@ -75,7 +76,7 @@ const views = [
           }),
         ),
       ),
-    copy: ['Fintuity Accounting Suite', 'Loading dashboard', 'ql-theme ql-app'],
+    copy: ['Command Center', 'People &amp; Reports', 'ql-theme ql-app'],
   },
 ];
 
@@ -90,3 +91,4 @@ for (const view of views) {
     process.exitCode = 1;
   }
 }
+appQueryClient.clear();
