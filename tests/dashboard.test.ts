@@ -1,211 +1,142 @@
-import { describe, expect, it } from 'vitest';
-import type { BankAccount, FiscalPeriod } from '../src/setup/api';
-import type { TrialBalance } from '../src/ledger/api';
-import {
-  canShowAllClear,
-  computeCashPosition,
-  computeOverdue,
-  deriveApprovalQueue,
-  deriveCloseReadinessSummary,
-  fiscalYearStartFor,
-  getFailedSourceKeys,
-  pickCurrentPeriod,
-  PRIORITY_QUEUE_SOURCES,
-  type DashboardSourceMap,
-} from '../src/pages/dashboard/dashboardData';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DashboardSnapshot } from '../src/dashboard/api';
+import DashboardPage, { dashboardSnapshotOptions } from '../src/pages/dashboard/DashboardPage';
+import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
+import { createAppQueryClient } from '../src/query/queryClient';
 
-function period(code: string, startDate: string, endDate: string, fiscalYearId = 'fy-1'): FiscalPeriod {
-  return {
-    id: `period-${code}`,
-    companyId: 'company-1',
-    fiscalYearId,
-    code,
-    label: code,
-    startDate,
-    endDate,
-    status: 'OPEN',
-    closedAt: null,
-    lockedAt: null,
-    reopenedReason: null,
-  };
+const companyId = 'company-1';
+
+vi.mock('../src/auth/AuthContext', () => ({
+  useAuth: () => ({
+    activeCompany: { id: 'company-1', legalName: 'Test Company Ltd' },
+    hasCompany: true,
+    hasCompanyPermission: () => true,
+    hasOrganisationPermission: () => true,
+  }),
+}));
+
+const snapshot: DashboardSnapshot = {
+  asOf: '2026-08-15',
+  generatedAt: '2026-08-15T10:00:00.000Z',
+  kpis: {
+    totalCashMinor: '12345',
+    arReceivableMinor: '9500',
+    arOverdueMinor: '7500',
+    apPayableMinor: '5000',
+    apDueThisWeekMinor: '3000',
+    netCashFlowMtdMinor: '-1500',
+  },
+  inbox: { pendingApprovalsCount: 1, unmatchedBankLinesCount: 0, overdueInvoicesCount: 1, upcomingFilingsCount: 0 },
+  inboxItems: {
+    approvals: [
+      {
+        id: 'approval-id',
+        kind: 'journal',
+        label: 'Month-end adjustment',
+        labelBn: null,
+        date: '2026-08-14',
+        amountMinor: null,
+      },
+    ],
+    banking: [],
+    receivables: [],
+    compliance: [],
+  },
+  closeProgress: { periodCode: '2026-08', checksPassed: 3, checksTotal: 5, status: 'SUBMITTED' },
+  sourceStatus: {
+    cash: { state: 'ok' },
+    receivables: { state: 'ok' },
+    payables: { state: 'ok' },
+    approvals: { state: 'ok' },
+    banking: { state: 'ok' },
+    compliance: { state: 'ok' },
+    close: { state: 'ok' },
+  },
+};
+
+const client = createAppQueryClient();
+
+afterEach(() => client.clear());
+
+function renderDashboard() {
+  return renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(AppPreferencesProvider, {
+        applyDocument: false,
+        children: createElement(MemoryRouter, null, createElement(DashboardPage)),
+      }),
+    ),
+  );
 }
 
-function bank(id: string, glAccountId: string, name: string): BankAccount {
-  return {
-    id,
-    companyId: 'company-1',
-    name,
-    kind: 'BANK',
-    provider: 'Test',
-    maskedNumber: '•••• 1',
-    branch: null,
-    currency: 'BDT',
-    glAccountId,
-    glAccountCode: '1010',
-    glAccountName: 'Bank',
-    openingPoisha: '0',
-    openingBdt: '0.00',
-    status: 'ACTIVE',
-    isPrincipal: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  };
-}
+describe('Precision Command Center', () => {
+  it('loads its complete snapshot from one company-scoped request', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ snapshot }));
+    const options = dashboardSnapshotOptions(companyId);
 
-function trial(rows: Array<{ accountId: string; debit: string; credit: string }>): Pick<TrialBalance, 'rows'> {
-  return {
-    rows: rows.map((row) => ({
-      accountId: row.accountId,
-      accountCode: '1010',
-      accountNameEn: 'Bank',
-      accountNameBn: null,
-      accountType: 'ASSET',
-      subCategory: 'CURRENT_ASSET',
-      openingDebitPoisha: '0',
-      openingCreditPoisha: '0',
-      openingNetPoisha: '0',
-      periodDebitPoisha: '0',
-      periodCreditPoisha: '0',
-      periodNetPoisha: '0',
-      closingDebitPoisha: row.debit,
-      closingCreditPoisha: row.credit,
-      closingNetPoisha: '0',
-    })),
-  };
-}
+    expect(options.queryKey).toEqual(['dashboard-snapshot', companyId]);
+    expect(dashboardSnapshotOptions('').enabled).toBe(false);
 
-describe('dashboard derivations', () => {
-  it('selects the period containing today, then the latest started period', () => {
-    const periods = [period('2026-07', '2026-07-01', '2026-07-31'), period('2026-08', '2026-08-01', '2026-08-31')];
-    expect(pickCurrentPeriod(periods, '2026-08-15')?.code).toBe('2026-08');
-    expect(pickCurrentPeriod(periods, '2026-09-10')?.code).toBe('2026-08');
-    expect(pickCurrentPeriod(periods, '2026-06-10')?.code).toBe('2026-07');
-    expect(pickCurrentPeriod([], '2026-08-15')).toBeNull();
+    await client.fetchQuery(options);
+    const html = renderDashboard();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(String(fetch.mock.calls[0]?.[0])).toContain('/companies/company-1/dashboard/snapshot');
+    expect(html).toContain('123.45');
+    expect(html).toContain('75.00 overdue');
+    expect(html).toContain('30.00 due this week');
+    expect(html).toContain('Net cash flow MTD');
+    expect(html).toContain('Month-end adjustment');
+    expect(html).toContain('/app/accounting/journals/approval-id');
+    expect(html).toContain('aria-valuenow="3"');
+    expect(html).not.toMatch(/Good (morning|afternoon|evening)/);
   });
 
-  it('sums only positive open items and counts overdue separately', () => {
-    const summary = computeOverdue([
-      { daysOverdue: 5, outstandingPoisha: '10000' },
-      { daysOverdue: 0, outstandingPoisha: '5000' },
-      { daysOverdue: 40, outstandingPoisha: '2500' },
-      { daysOverdue: 3, outstandingPoisha: '0' },
-      { daysOverdue: 2, outstandingPoisha: '-1500' },
-    ]);
-    expect(summary.openCount).toBe(3);
-    expect(summary.openPoisha).toBe(17500n);
-    expect(summary.overdueCount).toBe(2);
-    expect(summary.overduePoisha).toBe(12500n);
+  it('renders layout-matched KPI and inbox skeletons before the snapshot arrives', () => {
+    const html = renderDashboard();
+
+    expect(html).toContain('dashboard-kpis');
+    expect(html.match(/class="ql-skeleton/g)?.length).toBeGreaterThan(12);
+    expect(html).not.toContain('0.00');
+    expect(html).not.toContain('No items awaiting approval.');
   });
 
-  it('deduplicates cash accounts mapped to the same GL account', () => {
-    const cash = computeCashPosition(
-      [
-        bank('bank-1', 'gl-1', 'Main bank'),
-        bank('bank-2', 'gl-1', 'Duplicate mapping'),
-        bank('cash-1', 'gl-2', 'Cash'),
-      ],
-      trial([
-        { accountId: 'gl-1', debit: '120000', credit: '20000' },
-        { accountId: 'gl-2', debit: '30000', credit: '0' },
-      ]),
-    );
-    expect(cash?.entries).toHaveLength(2);
-    expect(cash?.totalPoisha).toBe(130000n);
+  it('renders a retryable error after one HTTP 500 without false balances or all-clear copy', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ code: 'INTERNAL_ERROR', message: 'Test internal message' }, { status: 500 }));
+
+    await expect(client.fetchQuery(dashboardSnapshotOptions(companyId))).rejects.toMatchObject({ status: 500 });
+    const html = renderDashboard();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('The dashboard could not be loaded.');
+    expect(html).toContain('Retry');
+    expect(html).not.toContain('0.00');
+    expect(html).not.toContain('Test internal message');
+    expect(html).not.toContain('No items awaiting approval.');
   });
 
-  it('returns no cash position when no account is configured', () => {
-    expect(computeCashPosition([], trial([]))).toBeNull();
-  });
+  it('keeps healthy sections visible and distinguishes a real zero from a degraded source', () => {
+    client.setQueryData(dashboardSnapshotOptions(companyId).queryKey, {
+      ...snapshot,
+      kpis: { ...snapshot.kpis, totalCashMinor: null, netCashFlowMtdMinor: null, apPayableMinor: '0' },
+      sourceStatus: { ...snapshot.sourceStatus, cash: { state: 'error', error: 'Deep provider failure' } },
+    } satisfies DashboardSnapshot);
 
-  it('uses the period fiscal year before guessing from today', () => {
-    const years = [
-      { id: 'fy-1', startDate: '2025-07-01', endDate: '2026-06-30' },
-      { id: 'fy-2', startDate: '2026-07-01', endDate: '2027-06-30' },
-    ];
-    expect(fiscalYearStartFor(years, period('2026-07', '2026-07-01', '2026-07-31', 'fy-2'), '2026-08-01')).toBe(
-      '2026-07-01',
-    );
-    expect(fiscalYearStartFor(years, null, '2026-02-01')).toBe('2025-07-01');
-    expect(fiscalYearStartFor([], null, '2026-02-01')).toBeNull();
-  });
+    const html = renderDashboard();
 
-  it('keeps failed approval sources explicitly unavailable instead of collapsing to zero', () => {
-    const failedPayments = deriveApprovalQueue({
-      canApprove: true,
-      canViewReports: true,
-      paymentApprovals: { state: 'failed', count: null },
-      submittedJournals: { state: 'loaded', count: 2 },
-      closeRuns: { state: 'loaded', count: 0 },
-    });
-    expect(failedPayments.applicable).toBe(true);
-    expect(failedPayments.payments).toBeNull();
-    expect(failedPayments.journals).toBe(2);
-    expect(failedPayments.closeRuns).toBe(0);
-    expect(failedPayments.knownTotal).toBe(2);
-    expect(failedPayments.exactTotal).toBeNull();
-    expect(failedPayments.hasUnavailableSource).toBe(true);
-    expect(failedPayments.unavailableSources).toEqual(['payments']);
-
-    const recovered = deriveApprovalQueue({
-      canApprove: true,
-      canViewReports: true,
-      paymentApprovals: { state: 'loaded', count: 1 },
-      submittedJournals: { state: 'loaded', count: 0 },
-      closeRuns: { state: 'loaded', count: 0 },
-    });
-    expect(recovered.hasUnavailableSource).toBe(false);
-    expect(recovered.exactTotal).toBe(1);
-    expect(recovered.payments).toBe(1);
-  });
-
-  it('gates all-clear on successful loads of applicable priority sources and isolates failed keys', () => {
-    const baseSources = Object.fromEntries(
-      PRIORITY_QUEUE_SOURCES.map((key) => [key, { state: 'loaded' as const }]),
-    ) as DashboardSourceMap;
-
-    expect(canShowAllClear(baseSources, 0)).toBe(true);
-    expect(canShowAllClear(baseSources, 1)).toBe(false);
-
-    const partialFailure: DashboardSourceMap = {
-      ...baseSources,
-      paymentApprovals: { state: 'failed', error: '503 Service Unavailable' },
-    };
-    expect(canShowAllClear(partialFailure, 0)).toBe(false);
-    expect(getFailedSourceKeys(partialFailure)).toEqual(['paymentApprovals']);
-
-    const operatorSources: DashboardSourceMap = {
-      ...baseSources,
-      paymentApprovals: { state: 'inaccessible' },
-      closeRuns: { state: 'inaccessible' },
-      receivables: { state: 'inaccessible' },
-      payables: { state: 'inaccessible' },
-      vat: { state: 'inaccessible' },
-    };
-    expect(canShowAllClear(operatorSources, 0)).toBe(true);
-  });
-
-  it('keeps close readiness independent of trial balance and marks failed close source unavailable', () => {
-    expect(deriveCloseReadinessSummary('failed', null).state).toBe('unavailable');
-    expect(deriveCloseReadinessSummary('inaccessible', null).state).toBe('inaccessible');
-    expect(deriveCloseReadinessSummary('loaded', null).state).toBe('not_started');
-
-    const blocked = deriveCloseReadinessSummary('loaded', {
-      status: 'OPEN',
-      checks: [
-        { applicable: true, blocking: true, passed: false },
-        { applicable: true, blocking: true, passed: true },
-      ],
-    });
-    expect(blocked.state).toBe('blocked');
-    expect(blocked.blockingCount).toBe(1);
-    expect(blocked.percent).toBe(50);
-
-    const ready = deriveCloseReadinessSummary('loaded', {
-      status: 'SUBMITTED',
-      checks: [{ applicable: true, blocking: true, passed: true }],
-    });
-    expect(ready.state).toBe('ready');
-    expect(ready.blockingCount).toBe(0);
-    expect(ready.percent).toBe(100);
+    expect(html).toContain('Some information could not be refreshed.');
+    expect(html).toContain('95.00');
+    expect(html).toContain('0.00');
+    expect(html).toContain('Unavailable');
+    expect(html).not.toContain('Deep provider failure');
   });
 });

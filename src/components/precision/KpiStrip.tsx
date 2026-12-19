@@ -97,7 +97,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
               key={item.id}
               className={`flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
             >
-              <p className="truncate text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
+              <p className="break-words text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
               <div
                 role="alert"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-ql-control bg-ql-danger-soft px-2.5 py-1.5 text-[12px] leading-4 text-[rgb(var(--ql-danger-ink))]"
@@ -130,7 +130,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
               key={item.id}
               className={`flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
             >
-              <p className="truncate text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
+              <p className="break-words text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
               <p className="ql-num text-[20px] font-semibold leading-7 tabular-nums text-ql-ink-subtle">—</p>
               <p className="text-[12px] leading-4 text-ql-ink-muted">{item.sublabel ?? mutedLabel}</p>
             </div>
@@ -139,7 +139,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
 
         const toneClass = VALUE_TONE_CLASSES[item.tone ?? 'default'];
         const valueElement = (
-          <p className={`ql-num truncate text-[20px] font-semibold leading-7 tabular-nums ${toneClass}`}>
+          <p className={`ql-num break-words text-[20px] font-semibold leading-7 tabular-nums ${toneClass}`}>
             {item.value}
           </p>
         );
@@ -149,7 +149,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
             key={item.id}
             className={`flex min-w-0 flex-col justify-between gap-1.5 bg-ql-surface py-3.5 ps-4 pe-4 ${cellBorderClass}`.trim()}
           >
-            <p className="truncate text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
+            <p className="break-words text-[12px] font-medium leading-4 text-ql-ink-muted">{item.label}</p>
             {item.href ? (
               <a
                 href={item.href}
@@ -161,7 +161,7 @@ export function KpiStrip({ items, ariaLabel = 'Key metrics', className = '' }: K
               valueElement
             )}
             {item.sublabel ? (
-              <p className="truncate text-[12px] leading-4 text-ql-ink-muted">{item.sublabel}</p>
+              <p className="break-words text-[12px] leading-4 text-ql-ink-muted">{item.sublabel}</p>
             ) : (
               <span className="h-4" aria-hidden="true" />
             )}

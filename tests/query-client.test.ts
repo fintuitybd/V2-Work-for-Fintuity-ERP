@@ -61,11 +61,17 @@ describe('TanStack Query v5 client and company-scoped keys', () => {
 
     client.setQueryData(keyA, { kpis: { totalCashMinor: '100' } });
     client.setQueryData(keyB, { kpis: { totalCashMinor: '200' } });
+    const dashboardA = queryKeys.dashboard.commandCenter('company-a');
+    const dashboardB = queryKeys.dashboard.commandCenter('company-b');
+    client.setQueryData(dashboardA, { kpis: { totalCashMinor: '75' } });
+    client.setQueryData(dashboardB, { kpis: { totalCashMinor: '125' } });
 
     await invalidateCompanyQueries(client, 'company-a');
 
     expect(client.getQueryData(keyA)).toBeUndefined();
     expect(client.getQueryState(keyB)?.isInvalidated).toBe(true);
+    expect(client.getQueryData(dashboardA)).toBeUndefined();
+    expect(client.getQueryState(dashboardB)?.isInvalidated).toBe(true);
   });
 
   it('fetches dashboard snapshot via dashboardApi.snapshot', async () => {

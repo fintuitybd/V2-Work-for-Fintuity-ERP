@@ -32,14 +32,19 @@ export function clearQueryClientCache(client: QueryClient): void {
 
 registerQueryCacheReset(() => clearQueryClientCache(appQueryClient));
 
-export async function invalidateCompanyQueries(
-  client: QueryClient,
-  previousCompanyId?: string | null,
-): Promise<void> {
+export async function invalidateCompanyQueries(client: QueryClient, previousCompanyId?: string | null): Promise<void> {
   if (previousCompanyId) {
     const previousKey = queryKeys.company(previousCompanyId);
-    await client.cancelQueries({ queryKey: previousKey });
+    const previousDashboardKey = queryKeys.dashboard.commandCenter(previousCompanyId);
+    await Promise.all([
+      client.cancelQueries({ queryKey: previousKey }),
+      client.cancelQueries({ queryKey: previousDashboardKey }),
+    ]);
     client.removeQueries({ queryKey: previousKey });
+    client.removeQueries({ queryKey: previousDashboardKey });
   }
-  await client.invalidateQueries({ queryKey: ['company'] });
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ['company'] }),
+    client.invalidateQueries({ queryKey: ['dashboard-snapshot'] }),
+  ]);
 }

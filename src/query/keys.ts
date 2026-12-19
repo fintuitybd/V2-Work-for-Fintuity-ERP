@@ -1,6 +1,7 @@
 export const queryKeys = {
   company: (companyId: string) => ['company', companyId] as const,
   dashboard: {
+    commandCenter: (companyId: string) => ['dashboard-snapshot', companyId] as const,
     snapshot: (companyId: string, asOf?: string) =>
       ['company', companyId, 'dashboard', 'snapshot', asOf ?? 'current'] as const,
   },

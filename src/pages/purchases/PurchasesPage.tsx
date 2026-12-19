@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -97,13 +97,19 @@ interface GrnFormLine {
 
 const WORKSPACE_TABS: readonly TabKey[] = ['BILLS', 'PO_GRN', 'PAYMENTS', 'AGEING', 'WITHHOLDING', 'TAX'];
 
-function parseRouteTarget(searchParams: URLSearchParams): {
+function parseRouteTarget(searchParams: URLSearchParams, pathname = ''): {
   tab: TabKey;
   paymentsSubTab: PaymentsSubTab;
   formMode: FormModeState | null;
 } {
   const requestedNew = searchParams.get('new');
   const requestedTab = searchParams.get('tab');
+  if (pathname === '/app/purchases/approvals' || pathname === '/app/purchases/payments') {
+    return { tab: 'PAYMENTS', paymentsSubTab: 'PAYMENTS', formMode: null };
+  }
+  if (pathname === '/app/purchases/new') {
+    return { tab: 'BILLS', paymentsSubTab: 'PAYMENTS', formMode: { docType: 'PURCHASE_BILL', editing: null } };
+  }
   if (requestedNew === 'expense' || requestedTab === 'NEW_EXPENSE') {
     return { tab: 'BILLS', paymentsSubTab: 'PAYMENTS', formMode: { docType: 'EXPENSE_VOUCHER', editing: null } };
   }
@@ -269,8 +275,9 @@ export default function PurchasesPage() {
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
+  const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialRoute = useMemo(() => parseRouteTarget(searchParams), [searchParams]);
+  const initialRoute = useMemo(() => parseRouteTarget(searchParams, pathname), [searchParams, pathname]);
   const requestedNew = searchParams.get('new');
   const requestedTab = searchParams.get('tab');
   const requestedDocument = searchParams.get('document');
@@ -454,6 +461,13 @@ export default function PurchasesPage() {
       setFormMode(null);
     }
   }, [requestedTab]);
+
+  useEffect(() => {
+    if (requestedTab || requestedNew || requestedDocument) return;
+    setTab(initialRoute.tab);
+    setPaymentsSubTab(initialRoute.paymentsSubTab);
+    setFormMode(initialRoute.formMode);
+  }, [initialRoute, requestedTab, requestedNew, requestedDocument]);
 
   useEffect(() => {
     if (!companyId || !requestedDocument) return;

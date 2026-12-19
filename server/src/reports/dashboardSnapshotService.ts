@@ -5,12 +5,30 @@ import { AppError } from '../errors.ts';
 import { loadAccountBalances } from './common.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
+type InboxPreviewRow = DashboardInboxItem & { total: number };
+const INBOX_PREVIEW_LIMIT = 8;
+
+function extractInboxPreview(rows: InboxPreviewRow[]) {
+  return {
+    count: rows[0]?.total ?? 0,
+    items: rows.map(({ total: _total, ...item }) => item),
+  };
+}
 
 export type SnapshotSourceState = 'ok' | 'inaccessible' | 'not_applicable' | 'error';
 
 export interface SnapshotSourceStatus {
   state: SnapshotSourceState;
   error?: string;
+}
+
+export interface DashboardInboxItem {
+  id: string;
+  kind: 'payment' | 'journal' | 'close' | 'bank_line' | 'invoice' | 'debit_note' | 'filing';
+  label: string | null;
+  labelBn: string | null;
+  date: string | null;
+  amountMinor: string | null;
 }
 
 export interface DashboardSnapshotDto {
@@ -29,6 +47,12 @@ export interface DashboardSnapshotDto {
     unmatchedBankLinesCount: number | null;
     overdueInvoicesCount: number | null;
     upcomingFilingsCount: number | null;
+  };
+  inboxItems: {
+    approvals: DashboardInboxItem[];
+    banking: DashboardInboxItem[];
+    receivables: DashboardInboxItem[];
+    compliance: DashboardInboxItem[];
   };
   closeProgress: {
     periodCode: string | null;
@@ -49,11 +73,16 @@ export interface DashboardSnapshotDto {
 
 export interface SnapshotSectionRunners {
   cash: () => Promise<{ totalCashMinor: string; netCashFlowMtdMinor: string }>;
-  receivables: () => Promise<{ arReceivableMinor: string; arOverdueMinor: string; overdueInvoicesCount: number }>;
+  receivables: () => Promise<{
+    arReceivableMinor: string;
+    arOverdueMinor: string;
+    overdueInvoicesCount: number;
+    items?: DashboardInboxItem[];
+  }>;
   payables: () => Promise<{ apPayableMinor: string; apDueThisWeekMinor: string }>;
-  approvals: () => Promise<{ pendingApprovalsCount: number }>;
-  banking: () => Promise<{ unmatchedBankLinesCount: number }>;
-  compliance: () => Promise<{ upcomingFilingsCount: number }>;
+  approvals: () => Promise<{ pendingApprovalsCount: number; items?: DashboardInboxItem[] }>;
+  banking: () => Promise<{ unmatchedBankLinesCount: number; items?: DashboardInboxItem[] }>;
+  compliance: () => Promise<{ upcomingFilingsCount: number; items?: DashboardInboxItem[] }>;
   close: () => Promise<{
     periodCode: string | null;
     checksPassed: number | null;
@@ -208,6 +237,7 @@ export async function getDashboardSnapshot(
             arReceivableMinor: null as string | null,
             arOverdueMinor: null as string | null,
             overdueInvoicesCount: null as number | null,
+            items: [] as DashboardInboxItem[],
           },
           status: { state: 'inaccessible' as const },
         })
@@ -215,6 +245,7 @@ export async function getDashboardSnapshot(
           arReceivableMinor: string | null;
           arOverdueMinor: string | null;
           overdueInvoicesCount: number | null;
+          items?: DashboardInboxItem[];
         }>(
           database,
           'receivables',
@@ -224,9 +255,10 @@ export async function getDashboardSnapshot(
               ar_receivable_minor: string;
               ar_overdue_minor: string;
               overdue_invoices_count: number;
+              items: DashboardInboxItem[];
             }>(
               `WITH open_invoices AS (
-                 SELECT d.due_date,
+                 SELECT d.id, d.document_no, d.doc_type, d.due_date,
                         (d.gross_poisha - COALESCE(a.allocated_poisha, 0) - COALESCE(caa.adv_allocated_poisha, 0)
                           - COALESCE(a.write_off_poisha, 0) - COALESCE(c.credited_poisha, 0)) AS outstanding_poisha
                    FROM sales_documents d
@@ -280,16 +312,34 @@ export async function getDashboardSnapshot(
                )
                SELECT COALESCE(SUM(outstanding_poisha), 0)::bigint::text AS ar_receivable_minor,
                       COALESCE(SUM(CASE WHEN due_date < $2::date THEN outstanding_poisha ELSE 0 END), 0)::bigint::text AS ar_overdue_minor,
-                      COUNT(*) FILTER (WHERE due_date < $2::date)::int AS overdue_invoices_count
+                      COUNT(*) FILTER (WHERE due_date < $2::date)::int AS overdue_invoices_count,
+                      COALESCE((
+                        SELECT jsonb_agg(jsonb_build_object(
+                          'id', preview.id,
+                          'kind', CASE WHEN preview.doc_type = 'DEBIT_NOTE' THEN 'debit_note' ELSE 'invoice' END,
+                          'label', preview.document_no,
+                          'labelBn', NULL::text,
+                          'date', preview.due_date::text,
+                          'amountMinor', preview.outstanding_poisha::text
+                        ) ORDER BY preview.due_date, preview.id)
+                          FROM (
+                            SELECT id, doc_type, document_no, due_date, outstanding_poisha
+                              FROM open_invoices
+                             WHERE outstanding_poisha > 0 AND due_date < $2::date
+                             ORDER BY due_date, id
+                             LIMIT $3
+                          ) preview
+                      ), '[]'::jsonb) AS items
                  FROM open_invoices
                 WHERE outstanding_poisha > 0`,
-              [companyId, asOf],
+              [companyId, asOf, INBOX_PREVIEW_LIMIT],
             );
             const row = res.rows[0];
             return {
               arReceivableMinor: row?.ar_receivable_minor ?? '0',
               arOverdueMinor: row?.ar_overdue_minor ?? '0',
               overdueInvoicesCount: row?.overdue_invoices_count ?? 0,
+              items: row?.items ?? [],
             };
           },
           { arReceivableMinor: null, arOverdueMinor: null, overdueInvoicesCount: null },
@@ -358,29 +408,42 @@ export async function getDashboardSnapshot(
   const runApprovals = () =>
     !(canApprove || canViewReports)
       ? Promise.resolve({
-          data: { pendingApprovalsCount: null as number | null },
+          data: { pendingApprovalsCount: null as number | null, items: [] as DashboardInboxItem[] },
           status: { state: 'inaccessible' as const },
         })
-      : runSection<{ pendingApprovalsCount: number | null }>(
+      : runSection<{ pendingApprovalsCount: number | null; items?: DashboardInboxItem[] }>(
           database,
           'approvals',
           async () => {
             if (sectionOverrides?.approvals) return sectionOverrides.approvals();
-            const res = await database.query<{ cnt: number }>(
-              `SELECT (
-                 CASE WHEN $2::boolean
-                      THEN (SELECT COUNT(*)::int FROM purchase_payment_approval_requests WHERE company_id = $1 AND status = 'PENDING')
-                      ELSE 0
-                 END +
-                 CASE WHEN $3::boolean
-                      THEN (SELECT COUNT(*)::int FROM journals WHERE company_id = $1 AND status = 'SUBMITTED') +
-                           (SELECT COUNT(*)::int FROM close_runs WHERE company_id = $1 AND status = 'SUBMITTED')
-                      ELSE 0
-                 END
-               ) AS cnt`,
-              [companyId, canApprove && !isServiceSme, canViewReports],
+            const res = await database.query<InboxPreviewRow>(
+              `WITH pending AS (
+                 SELECT id, 'payment' AS kind, NULL::text AS label, NULL::text AS label_bn,
+                        (requested_at AT TIME ZONE 'UTC')::date AS event_date, cash_poisha::text AS amount
+                   FROM purchase_payment_approval_requests
+                  WHERE company_id = $1 AND $2::boolean AND status = 'PENDING'
+                 UNION ALL
+                 SELECT id, 'journal', COALESCE(journal_number, narration_en),
+                        CASE WHEN journal_number IS NULL THEN narration_bn ELSE journal_number END,
+                        posting_date, NULL::text
+                   FROM journals
+                  WHERE company_id = $1 AND $3::boolean AND status = 'SUBMITTED'
+                 UNION ALL
+                 SELECT runs.id, 'close', periods.code, periods.code,
+                        (runs.submitted_at AT TIME ZONE 'UTC')::date, NULL::text
+                   FROM close_runs runs
+                   JOIN periods ON periods.company_id = runs.company_id AND periods.id = runs.period_id
+                  WHERE runs.company_id = $1 AND $3::boolean AND runs.status = 'SUBMITTED'
+               )
+               SELECT id, kind, label, label_bn AS "labelBn", event_date::text AS date,
+                      amount AS "amountMinor", COUNT(*) OVER ()::int AS total
+                 FROM pending
+                ORDER BY event_date NULLS LAST, id
+                LIMIT $4`,
+              [companyId, canApprove && !isServiceSme, canViewReports, INBOX_PREVIEW_LIMIT],
             );
-            return { pendingApprovalsCount: res.rows[0]?.cnt ?? 0 };
+            const { count, items } = extractInboxPreview(res.rows);
+            return { pendingApprovalsCount: count, items };
           },
           { pendingApprovalsCount: null },
           nodeEnv,
@@ -389,21 +452,27 @@ export async function getDashboardSnapshot(
   const runBanking = () =>
     !(canViewReports || canPost)
       ? Promise.resolve({
-          data: { unmatchedBankLinesCount: null as number | null },
+          data: { unmatchedBankLinesCount: null as number | null, items: [] as DashboardInboxItem[] },
           status: { state: 'inaccessible' as const },
         })
-      : runSection<{ unmatchedBankLinesCount: number | null }>(
+      : runSection<{ unmatchedBankLinesCount: number | null; items?: DashboardInboxItem[] }>(
           database,
           'banking',
           async () => {
             if (sectionOverrides?.banking) return sectionOverrides.banking();
-            const res = await database.query<{ cnt: number }>(
-              `SELECT COUNT(*)::int AS cnt
+            const res = await database.query<InboxPreviewRow>(
+              `SELECT id, 'bank_line' AS kind, description AS label, NULL::text AS "labelBn",
+                      value_date::text AS date, (credit_poisha - debit_poisha)::text AS "amountMinor",
+                      COUNT(*) OVER ()::int AS total
                  FROM bank_statement_lines
-                WHERE company_id = $1 AND status = 'UNMATCHED'`,
-              [companyId],
+                WHERE company_id = $1 AND status = 'UNMATCHED'
+                ORDER BY value_date, id
+                LIMIT $2`,
+              [companyId, INBOX_PREVIEW_LIMIT],
             );
-            return { unmatchedBankLinesCount: res.rows[0]?.cnt ?? 0 };
+            const { count, items } = extractInboxPreview(res.rows);
+            // Report permission matches the bank-line read endpoints. Posting-only access retains the summary count.
+            return { unmatchedBankLinesCount: count, items: canViewReports ? items : [] };
           },
           { unmatchedBankLinesCount: null },
           nodeEnv,
@@ -412,28 +481,33 @@ export async function getDashboardSnapshot(
   const runCompliance = () =>
     isServiceSme
       ? Promise.resolve({
-          data: { upcomingFilingsCount: null as number | null },
+          data: { upcomingFilingsCount: null as number | null, items: [] as DashboardInboxItem[] },
           status: { state: 'not_applicable' as const },
         })
       : !canViewReports
         ? Promise.resolve({
-            data: { upcomingFilingsCount: null as number | null },
+            data: { upcomingFilingsCount: null as number | null, items: [] as DashboardInboxItem[] },
             status: { state: 'inaccessible' as const },
           })
-        : runSection<{ upcomingFilingsCount: number | null }>(
+        : runSection<{ upcomingFilingsCount: number | null; items?: DashboardInboxItem[] }>(
             database,
             'compliance',
             async () => {
               if (sectionOverrides?.compliance) return sectionOverrides.compliance();
-              const res = await database.query<{ cnt: number }>(
-                `SELECT COUNT(*)::int AS cnt
-                   FROM compliance_calendar_events
-                  WHERE company_id = $1
-                    AND status IN ('PENDING', 'PREPARED', 'OVERDUE')
-                    AND adjusted_deadline <= ($2::date + INTERVAL '30 days')::date`,
-                [companyId, asOf],
+              const res = await database.query<InboxPreviewRow>(
+                `SELECT id, 'filing' AS kind, title_en AS label, title_bn AS "labelBn",
+                      adjusted_deadline::text AS date, NULL::text AS "amountMinor",
+                      COUNT(*) OVER ()::int AS total
+                 FROM compliance_calendar_events
+                WHERE company_id = $1
+                  AND status IN ('PENDING', 'PREPARED', 'OVERDUE')
+                  AND adjusted_deadline <= ($2::date + INTERVAL '30 days')::date
+                ORDER BY adjusted_deadline, id
+                LIMIT $3`,
+                [companyId, asOf, INBOX_PREVIEW_LIMIT],
               );
-              return { upcomingFilingsCount: res.rows[0]?.cnt ?? 0 };
+              const { count, items } = extractInboxPreview(res.rows);
+              return { upcomingFilingsCount: count, items };
             },
             { upcomingFilingsCount: null },
             nodeEnv,
@@ -564,6 +638,12 @@ export async function getDashboardSnapshot(
       unmatchedBankLinesCount: banking.data.unmatchedBankLinesCount,
       overdueInvoicesCount: receivables.data.overdueInvoicesCount,
       upcomingFilingsCount: compliance.data.upcomingFilingsCount,
+    },
+    inboxItems: {
+      approvals: approvals.data.items ?? [],
+      banking: banking.data.items ?? [],
+      receivables: receivables.data.items ?? [],
+      compliance: compliance.data.items ?? [],
     },
     closeProgress: {
       periodCode: close.data.periodCode,

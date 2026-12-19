@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Building2,
@@ -535,9 +535,13 @@ export default function LedgerPage() {
   const L = useCallback((en: string, bn: string): string => localized(locale, en, bn), [locale]);
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
+  const { pathname } = useLocation();
+  const { id: routeJournal } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
-  const requestedTab = tabFromQuery(searchParams.get('tab'));
-  const requestedJournal = searchParams.get('journal');
+  const legacyTab = tabFromQuery(searchParams.get('tab'));
+  const requestedTab =
+    pathname === '/app/ledger/new' ? 'NEW' : legacyTab ?? (pathname === '/app/accounting/journals' ? 'JOURNALS' : null);
+  const requestedJournal = routeJournal ?? searchParams.get('journal');
   const [tab, setTab] = useState<TabKey>(requestedTab ?? 'JOURNALS');
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
@@ -558,9 +562,8 @@ export default function LedgerPage() {
   }, [requestedTab]);
 
   useEffect(() => {
-    if (!requestedJournal) return;
     setSelectedJournalId(requestedJournal);
-    setTab('JOURNALS');
+    if (requestedJournal) setTab('JOURNALS');
   }, [requestedJournal]);
 
   const canPost = auth.hasCompanyPermission('POST_TO_GL');

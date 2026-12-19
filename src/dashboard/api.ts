@@ -7,6 +7,15 @@ export interface DashboardSourceStatus {
   error?: string;
 }
 
+export interface DashboardInboxItem {
+  id: string;
+  kind: 'payment' | 'journal' | 'close' | 'bank_line' | 'invoice' | 'debit_note' | 'filing';
+  label: string | null;
+  labelBn: string | null;
+  date: string | null;
+  amountMinor: string | null;
+}
+
 export interface DashboardSnapshot {
   asOf: string;
   generatedAt: string;
@@ -23,6 +32,12 @@ export interface DashboardSnapshot {
     unmatchedBankLinesCount: number | null;
     overdueInvoicesCount: number | null;
     upcomingFilingsCount: number | null;
+  };
+  inboxItems?: {
+    approvals: DashboardInboxItem[];
+    banking: DashboardInboxItem[];
+    receivables: DashboardInboxItem[];
+    compliance: DashboardInboxItem[];
   };
   closeProgress: {
     periodCode: string | null;

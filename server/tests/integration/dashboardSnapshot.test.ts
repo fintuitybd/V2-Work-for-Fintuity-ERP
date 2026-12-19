@@ -649,6 +649,19 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
 
     // Compliance: 2 open events within 30 days of 2026-08-15 (excludes FILED & >30d)
     expect(snapshot.inbox.upcomingFilingsCount).toBe(2);
+    expect(snapshot.inboxItems.approvals.map((item: { kind: string }) => item.kind).sort()).toEqual([
+      'close',
+      'journal',
+      'payment',
+    ]);
+    expect(snapshot.inboxItems.banking).toHaveLength(2);
+    expect(snapshot.inboxItems.receivables).toEqual([
+      expect.objectContaining({ kind: 'invoice', amountMinor: '300000', id: expect.any(String) }),
+    ]);
+    expect(snapshot.inboxItems.compliance).toHaveLength(2);
+    expect(snapshot.inboxItems.compliance[0]).toEqual(
+      expect.objectContaining({ kind: 'filing', labelBn: expect.any(String) }),
+    );
 
     // Close progress: 2026-08 run with 2 passed / 3 applicable (excludes applicable: false)
     expect(snapshot.closeProgress).toEqual({
@@ -667,6 +680,18 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
       compliance: { state: 'ok' },
       close: { state: 'ok' },
     });
+  });
+
+  it('retains the banking count without exposing bank-line details to a posting-only reader', async () => {
+    const snapshot = await getDashboardSnapshot(database.pool, {
+      companyId,
+      permissions: ['POST_TO_GL'],
+      asOf: '2026-08-15',
+      nodeEnv: 'test',
+    });
+
+    expect(snapshot.inbox.unmatchedBankLinesCount).toBe(2);
+    expect(snapshot.inboxItems.banking).toEqual([]);
   });
 
   it('returns authoritative zeroes and null closeProgress when a company has no bank accounts or periods', async () => {
@@ -765,6 +790,11 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
     expect(smeSnap.kpis.apPayableMinor).toBeNull();
     expect(smeSnap.kpis.apDueThisWeekMinor).toBeNull();
     expect(smeSnap.inbox.upcomingFilingsCount).toBeNull();
+    expect(smeSnap.inboxItems.compliance).toEqual([]);
+    expect(smeSnap.inboxItems.approvals.map((item: { kind: string }) => item.kind).sort()).toEqual([
+      'close',
+      'journal',
+    ]);
     expect(smeSnap.inbox.pendingApprovalsCount).toBe(2);
 
     // Cross-tenant access -> 404
