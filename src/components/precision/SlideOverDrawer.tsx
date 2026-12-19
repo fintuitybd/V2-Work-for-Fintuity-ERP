@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 export type SlideOverDrawerSize = 'md' | 'lg';
 export type SlideOverDrawerSide = 'end' | 'start';
@@ -46,11 +46,23 @@ export function SlideOverDrawer({
   portal = true,
   className = '',
 }: SlideOverDrawerProps) {
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+
   const drawerNodes = (
     <>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-ql-ink/30 transition-opacity duration-[200ms] ease-ql-out motion-reduce:transition-none [.hc_&]:bg-black/60" />
       <Dialog.Content
         {...(description ? {} : { 'aria-describedby': undefined })}
+        onOpenAutoFocus={() => {
+          const activeElement = document.activeElement;
+          restoreFocusRef.current = activeElement instanceof HTMLElement ? activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          // Controlled drawers are opened by page controls outside the Radix root.
+          event.preventDefault();
+          restoreFocusRef.current?.focus({ preventScroll: true });
+          restoreFocusRef.current = null;
+        }}
         className={`fixed inset-y-0 z-50 flex w-full flex-col border-ql-border bg-ql-surface shadow-ql-popover outline-none transition-transform duration-[200ms] ease-ql-out motion-reduce:transition-none [.hc_&]:border-2 [.hc_&]:border-ql-border-strong ${SIZE_CLASSES[size]} ${SIDE_CLASSES[side]} ${className}`.trim()}
       >
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-ql-border px-5 py-4">

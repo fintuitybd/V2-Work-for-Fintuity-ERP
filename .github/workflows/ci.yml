@@ -37,6 +37,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://ledgervault:ledgervault_ci_only@127.0.0.1:5432/ledgervault_ci
       TEST_DATABASE_URL: postgresql://ledgervault:ledgervault_ci_only@127.0.0.1:5432/ledgervault_ci
+      PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
+      PG_RESTORE: /usr/lib/postgresql/16/bin/pg_restore
 
     steps:
       - name: Check out repository
@@ -66,6 +68,13 @@ jobs:
       - name: Frontend unit and smoke tests
         run: npm test
 
+      - name: Install PostgreSQL 16 client tools for server tests and backup-restore parity
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-16
+
       - name: Server unit and integration tests
         run: npm run test:server
 
@@ -82,17 +91,7 @@ jobs:
       - name: Smoke test server rendering
         run: npm run selfcheck:render
 
-      - name: Install PostgreSQL 16 client tools for backup-restore parity
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-client-16
-
       - name: Backup and restore drill
-        env:
-          PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
-          PG_RESTORE: /usr/lib/postgresql/16/bin/pg_restore
         run: npm run drill:backup-restore
 
       - name: Dependency vulnerability audit (production dependencies, high/critical)

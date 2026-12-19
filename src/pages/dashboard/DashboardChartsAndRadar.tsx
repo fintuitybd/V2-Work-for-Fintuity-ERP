@@ -1065,7 +1065,7 @@ export function BangladeshTaxRadarCard({
                   <span
                     className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${
                       item.daysLeft <= 3
-                        ? 'bg-ql-danger-soft text-ql-danger'
+                        ? 'bg-ql-danger-soft text-[rgb(var(--ql-danger-ink))]'
                         : item.daysLeft <= 7
                           ? 'bg-ql-warning-soft text-ql-warning'
                           : 'bg-ql-accent-soft text-ql-accent'

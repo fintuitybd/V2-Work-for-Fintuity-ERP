@@ -116,10 +116,6 @@ function todayIso(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 function greetingPrefixLabel(L: (en: string, bn: string) => string): string {
   const hour = new Date().getHours();
   if (hour < 12) return L('Good morning', 'সুপ্রভাত');
@@ -142,6 +138,10 @@ export default function DashboardPage() {
   const auth = useAuth();
   const { locale, money, numeralScript } = usePreferences();
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
+  const errorText = useCallback(
+    (error: unknown, en: string, bn: string) => L(error instanceof Error && error.message ? error.message : en, bn),
+    [L],
+  );
   const company = auth.activeCompany;
   const companyId = company?.id ?? '';
   const role = company?.role ?? null;
@@ -226,7 +226,7 @@ export default function DashboardPage() {
         sources[key] = { state: 'loaded', loadedAt: new Date().toISOString() };
         return result;
       } catch (error) {
-        const msg = errorText(error, L('could not be loaded', 'লোড করা যায়নি'));
+        const msg = errorText(error, 'could not be loaded', 'লোড করা যায়নি');
         sources[key] = { state: 'failed', error: msg };
         warnings.push(`${sourceLabel(key)}: ${msg}`);
         return null;
@@ -319,7 +319,7 @@ export default function DashboardPage() {
             sources.unmatchedBankLines = { state: 'loaded', loadedAt: new Date().toISOString() };
           } catch (error) {
             if (activeCompanyIdRef.current !== targetCompanyId) return;
-            const msg = errorText(error, L('could not be loaded', 'লোড করা যায়নি'));
+            const msg = errorText(error, 'could not be loaded', 'লোড করা যায়নি');
             sources.unmatchedBankLines = { state: 'failed', error: msg };
             warnings.push(`${sourceLabel('unmatchedBankLines')}: ${msg}`);
           }
@@ -402,14 +402,14 @@ export default function DashboardPage() {
       });
     } catch (error) {
       if (activeCompanyIdRef.current !== targetCompanyId) return;
-      setFatalError(errorText(error, L('Could not load your overview right now.', 'এই মুহূর্তে সারসংক্ষেপ লোড করা যায়নি।')));
+      setFatalError(errorText(error, 'Could not load your overview right now.', 'এই মুহূর্তে সারসংক্ষেপ লোড করা যায়নি।'));
       setData(null);
     } finally {
       if (activeCompanyIdRef.current === targetCompanyId) {
         setLoading(false);
       }
     }
-  }, [L, canApprove, canReadDocs, canViewReports, companyId, isServiceSmePilot, sourceLabel]);
+  }, [canApprove, canReadDocs, canViewReports, companyId, errorText, isServiceSmePilot, sourceLabel]);
 
   const retryMissingSections = useCallback(async (): Promise<void> => {
     if (!companyId || !data || retryingMissing) return;
@@ -458,7 +458,7 @@ export default function DashboardPage() {
         } catch (error) {
           nextSources[key] = {
             state: 'failed',
-            error: errorText(error, L('could not be loaded', 'লোড করা যায়নি')),
+            error: errorText(error, 'could not be loaded', 'লোড করা যায়নি'),
           };
           return null;
         }
@@ -670,7 +670,7 @@ export default function DashboardPage() {
               if (activeCompanyIdRef.current !== targetCompanyId) return;
               nextSources.unmatchedBankLines = {
                 state: 'failed',
-                error: errorText(error, L('could not be loaded', 'লোড করা যায়নি')),
+                error: errorText(error, 'could not be loaded', 'লোড করা যায়নি'),
               };
             }
           }
@@ -730,7 +730,7 @@ export default function DashboardPage() {
         setRetryingMissing(false);
       }
     }
-  }, [L, canApprove, canReadDocs, canViewReports, companyId, data, isServiceSmePilot, retryingMissing, sourceLabel]);
+  }, [L, canApprove, canReadDocs, canViewReports, companyId, data, errorText, isServiceSmePilot, retryingMissing, sourceLabel]);
 
   useEffect(() => {
     void load();

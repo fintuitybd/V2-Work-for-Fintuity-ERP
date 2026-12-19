@@ -421,8 +421,8 @@ export function AppTopBar({
                               : 'border-ql-border bg-ql-surface text-ql-ink-muted hover:bg-ql-surface-muted hover:text-ql-ink'
                           }`}
                         >
-                          {active ? <Check size={12} aria-hidden="true" /> : null}
-                          <span className="truncate">{L(opt.en, opt.bn)}</span>
+                          {active ? <Check size={12} className="shrink-0" aria-hidden="true" /> : null}
+                          <span className="min-w-0 whitespace-normal">{L(opt.en, opt.bn)}</span>
                         </button>
                       );
                     })}
