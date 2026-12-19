@@ -66,10 +66,20 @@ function statusChip(status: CloseRun['status']): string {
   }
 }
 
+export function selectCloseRun<T extends Pick<CloseRun, 'id' | 'periodId'>>(
+  runs: readonly T[],
+  periodId: string,
+  runId?: string,
+): T | null {
+  return runs.find((run) => run.periodId === periodId && (!runId || run.id === runId)) ?? null;
+}
+
 export default function ClosePage({
   initialView,
+  initialTarget,
 }: {
   initialView?: { periods: FiscalPeriod[]; runs: CloseRun[]; periodId?: string };
+  initialTarget?: { periodId: string; runId: string };
 }) {
   const { locale, money } = usePreferences();
   const auth = useAuth();
@@ -90,7 +100,7 @@ export default function ClosePage({
   const [yearEndConfirmOpen, setYearEndConfirmOpen] = useState(false);
   const [yearEndResult, setYearEndResult] = useState<FiscalYearCloseResult | null>(null);
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
-  const [periodId, setPeriodId] = useState(initialView?.periodId ?? initialView?.periods[0]?.id ?? '');
+  const [periodId, setPeriodId] = useState(initialTarget?.periodId ?? initialView?.periodId ?? initialView?.periods[0]?.id ?? '');
   const [runs, setRuns] = useState<CloseRun[]>(initialView?.runs ?? []);
   const [suspenseItems, setSuspenseItems] = useState<SuspenseItem[]>([]);
   const [suspenseRequests, setSuspenseRequests] = useState<SuspenseResolution[]>([]);
@@ -113,7 +123,8 @@ export default function ClosePage({
   const [notice, setNotice] = useState<string | null>(null);
 
   const selectedPeriod = periods.find((period) => period.id === periodId) ?? null;
-  const selectedRun = runs[0] ?? null;
+  const targetedRunId = periodId === initialTarget?.periodId ? initialTarget.runId : undefined;
+  const selectedRun = selectCloseRun(runs, periodId, targetedRunId);
   const activeChecks = selectedRun?.checks ?? [];
   const failedChecks = activeChecks.filter((check) => check.applicable && !check.passed);
   const passedCount = activeChecks.filter((check) => check.applicable && check.passed).length;
@@ -136,7 +147,7 @@ export default function ClosePage({
       setSuspenseRequests(suspenseResponse.suspense.requests);
       setSuspenseAccounts(suspenseResponse.suspense.accounts);
       setPeriodId((current) => {
-        if (current && periodResponse.periods.some((period) => period.id === current)) return current;
+        if (current && (current === initialTarget?.periodId || periodResponse.periods.some((period) => period.id === current))) return current;
         const open = periodResponse.periods.find((period) => period.status === 'OPEN');
         return open?.id ?? periodResponse.periods[0]?.id ?? '';
       });
@@ -152,23 +163,26 @@ export default function ClosePage({
     } finally {
       setLoading(false);
     }
-  }, [companyId]);
+  }, [companyId, initialTarget?.periodId]);
 
   const loadRuns = useCallback(async () => {
-    if (!companyId || !periodId) {
+    if (!companyId || !selectedPeriod) {
       setRuns([]);
       return;
     }
     try {
       const response = await closeApi.list(companyId, periodId);
       setRuns(response.closeRuns);
-      const latest = response.closeRuns[0];
-      setEvidenceReference(latest?.evidenceReference ?? '');
-      setEvidenceNote(latest?.evidenceNote ?? '');
+      const run = selectCloseRun(response.closeRuns, periodId, targetedRunId);
+      setEvidenceReference(run?.evidenceReference ?? '');
+      setEvidenceNote(run?.evidenceNote ?? '');
+      if (targetedRunId && !run) {
+        setError(L('This close run is unavailable in the selected period.', 'নির্বাচিত হিসাবকালে এই সমাপনী রান উপলব্ধ নয়।'));
+      }
     } catch (caught) {
       setError(apiErrorMessage(caught));
     }
-  }, [companyId, periodId]);
+  }, [companyId, periodId, selectedPeriod, targetedRunId, L]);
 
   useEffect(() => {
     void loadBase();
@@ -203,7 +217,7 @@ export default function ClosePage({
 
   const createRun = () =>
     runAction(async () => {
-      if (!periodId) return;
+      if (!selectedPeriod || targetedRunId) return;
       const response = await closeApi.create(companyId, periodId);
       setRuns([response.closeRun, ...runs]);
       await reload(L('Close run prepared from the current control results.', 'বর্তমান নিয়ন্ত্রণ ফলাফল থেকে সমাপনী রান প্রস্তুত হয়েছে।'));
@@ -213,7 +227,7 @@ export default function ClosePage({
     runAction(async () => {
       if (!selectedRun) return;
       const response = await closeApi.refresh(companyId, selectedRun.id);
-      setRuns([response.closeRun, ...runs.slice(1)]);
+      setRuns((entries) => entries.map((entry) => entry.id === response.closeRun.id ? response.closeRun : entry));
       setNotice(L('Control results recalculated.', 'নিয়ন্ত্রণ ফলাফল পুনঃগণনা হয়েছে।'));
     }, L('Control results recalculated.', 'নিয়ন্ত্রণ ফলাফল পুনঃগণনা হয়েছে।'));
 
@@ -226,7 +240,7 @@ export default function ClosePage({
         evidenceReference.trim(),
         evidenceNote.trim() || undefined,
       );
-      setRuns([response.closeRun, ...runs.slice(1)]);
+      setRuns((entries) => entries.map((entry) => entry.id === response.closeRun.id ? response.closeRun : entry));
       setNotice(L('Close sent for reviewer approval.', 'সমাপনী পর্যালোচকের অনুমোদনের জন্য পাঠানো হয়েছে।'));
     }, L('Close submitted.', 'সমাপনী জমা হয়েছে।'));
 
@@ -234,7 +248,7 @@ export default function ClosePage({
     if (!selectedRun) return;
     void runAction(async () => {
       const response = await closeApi.decide(companyId, selectedRun.id, action, decisionReason.trim());
-      setRuns([response.closeRun, ...runs.slice(1)]);
+      setRuns((entries) => entries.map((entry) => entry.id === response.closeRun.id ? response.closeRun : entry));
       if (action === 'APPROVE') await loadBase();
       setDecisionOpen(null);
       setDecisionReason('');
@@ -449,7 +463,7 @@ export default function ClosePage({
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {canPrepare && !selectedRun ? (
+          {canPrepare && selectedPeriod && !targetedRunId && !selectedRun ? (
             <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={busy || !periodId} onClick={() => void createRun()}>
               <FileCheck2 size={15} /> {L('Prepare close run', 'সমাপনী রান প্রস্তুত')}
             </button>

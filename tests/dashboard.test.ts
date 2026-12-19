@@ -3,10 +3,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DashboardSnapshot } from '../src/dashboard/api';
+import type { DashboardInboxItem, DashboardSnapshot } from '../src/dashboard/api';
+import { selectReconcileBankAccount } from '../src/pages/banking/BankingPage';
+import { selectCloseRun } from '../src/pages/close/ClosePage';
+import { inboxItemHref } from '../src/pages/dashboard/ActionInbox';
 import DashboardPage, { dashboardSnapshotOptions } from '../src/pages/dashboard/DashboardPage';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import { createAppQueryClient } from '../src/query/queryClient';
+import { resolveNavigationPath } from '../src/shell/navigation';
 
 const companyId = 'company-1';
 
@@ -138,5 +142,42 @@ describe('Precision Command Center', () => {
     expect(html).toContain('0.00');
     expect(html).toContain('Unavailable');
     expect(html).not.toContain('Deep provider failure');
+  });
+});
+
+describe('record-specific inbox navigation', () => {
+  const item = { label: null, labelBn: null, date: null, amountMinor: null } satisfies Omit<
+    DashboardInboxItem,
+    'id' | 'kind'
+  >;
+
+  it('opens the requested line in its bank account instead of the company principal bank', () => {
+    const bankAccountId = 'second-bank';
+    const href = inboxItemHref({ ...item, id: 'fee-19', kind: 'bank_line', bankAccountId });
+    const accounts = [
+      { id: 'default-bank', isPrincipal: true, status: 'ACTIVE' },
+      { id: bankAccountId, isPrincipal: false, status: 'ACTIVE' },
+    ] as const;
+
+    expect(href).toBe('/app/banking/reconcile/second-bank/fee-19');
+    expect(resolveNavigationPath(href)?.section.key).toBe('BANKING');
+    expect(selectReconcileBankAccount(accounts, bankAccountId, bankAccountId)).toBe(bankAccountId);
+    expect(selectReconcileBankAccount(accounts, '')).toBe('default-bank');
+    expect(selectReconcileBankAccount(accounts, 'unavailable-bank', 'unavailable-bank')).toBe('unavailable-bank');
+  });
+
+  it('selects the requested close run in its period even when another run is listed first', () => {
+    const periodId = 'november';
+    const href = inboxItemHref({ ...item, id: 'review-november', kind: 'close', periodId });
+    const runs = [
+      { id: 'prepare-december', periodId: 'december' },
+      { id: 'rerun-november', periodId },
+      { id: 'review-november', periodId },
+    ];
+    expect(href).toBe('/app/accounting/close/november/review-november');
+    expect(resolveNavigationPath(href)?.section.key).toBe('CLOSE');
+    expect(selectCloseRun(runs, periodId, 'review-november')).toBe(runs[2]);
+    expect(selectCloseRun(runs, periodId)).toBe(runs[1]);
+    expect(selectCloseRun(runs, periodId, 'prepare-december')).toBeNull();
   });
 });

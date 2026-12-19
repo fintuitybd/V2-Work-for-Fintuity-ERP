@@ -32,20 +32,34 @@ function iconFor(kind: string) {
   return <Landmark size={15} />;
 }
 
-export default function BankingPage() {
+export function selectReconcileBankAccount(
+  accounts: readonly Pick<BankAccount, 'id' | 'isPrincipal' | 'status'>[],
+  current: string,
+  requested?: string,
+): string {
+  if (current && (current === requested || accounts.some((bank) => bank.id === current))) return current;
+  return accounts.find((bank) => bank.isPrincipal && bank.status === 'ACTIVE')?.id ??
+    accounts.find((bank) => bank.status === 'ACTIVE')?.id ??
+    accounts[0]?.id ??
+    '';
+}
+
+export default function BankingPage({
+  initialTarget,
+}: { initialTarget?: { bankAccountId: string; lineId: string } } = {}) {
   const auth = useAuth();
   const { locale } = usePreferences();
   const companyId = auth.activeCompany?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [tab, setTab] = useState<WorkspaceTab>('RECONCILE');
-  const [reconcileView, setReconcileView] = useState<ReconcileView>('FEED');
+  const [reconcileView, setReconcileView] = useState<ReconcileView>(initialTarget ? 'WORKBENCH' : 'FEED');
   const [accountsView, setAccountsView] = useState<AccountsView>('TRANSFERS');
   const [instrumentsView, setInstrumentsView] = useState<InstrumentsView>('PDC_CHEQUES');
   const [banks, setBanks] = useState<BankAccount[]>([]);
   const [accounts, setAccounts] = useState<SetupAccount[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
-  const [selectedBankId, setSelectedBankId] = useState('');
+  const [selectedBankId, setSelectedBankId] = useState(initialTarget?.bankAccountId ?? '');
   const [periodId, setPeriodId] = useState('');
   const [bankSummaries, setBankSummaries] = useState<Record<string, BankLineSummary>>({});
   const [refreshKey, setRefreshKey] = useState(0);
@@ -92,15 +106,7 @@ export default function BankingPage() {
       setAccounts(accountResponse.accounts);
       setPeriods(periodResponse.periods);
       setParties(partyResponse.parties);
-      setSelectedBankId((current) => {
-        if (current && bankResponse.bankAccounts.some((bank) => bank.id === current)) return current;
-        return (
-          bankResponse.bankAccounts.find((bank) => bank.isPrincipal && bank.status === 'ACTIVE')?.id ??
-          bankResponse.bankAccounts.find((bank) => bank.status === 'ACTIVE')?.id ??
-          bankResponse.bankAccounts[0]?.id ??
-          ''
-        );
-      });
+      setSelectedBankId((current) => selectReconcileBankAccount(bankResponse.bankAccounts, current, initialTarget?.bankAccountId));
       setPeriodId((current) => {
         if (current && periodResponse.periods.some((period) => period.id === current)) return current;
         const today = new Date().toISOString().slice(0, 10);
@@ -116,7 +122,7 @@ export default function BankingPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId]);
+  }, [companyId, initialTarget?.bankAccountId]);
 
   useEffect(() => {
     void loadRefs();
@@ -400,6 +406,8 @@ export default function BankingPage() {
             />
           ) : reconcileView === 'WORKBENCH' ? (
             <LineWorkbenchPanel
+              key={selectedBank.id}
+              initialLineId={selectedBank.id === initialTarget?.bankAccountId ? initialTarget.lineId : undefined}
               companyId={companyId}
               bank={selectedBank}
               accounts={accounts}

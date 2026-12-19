@@ -68,6 +68,7 @@ function bdtStringToPoisha(value: string): bigint | null {
 }
 
 export function LineWorkbenchPanel({
+  initialLineId,
   companyId,
   bank,
   accounts,
@@ -79,6 +80,7 @@ export function LineWorkbenchPanel({
   onChanged,
   onSummaryChange,
 }: {
+  initialLineId?: string;
   companyId: string;
   bank: BankAccount;
   accounts: SetupAccount[];
@@ -98,7 +100,7 @@ export function LineWorkbenchPanel({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('MATCH');
   const [lineSummary, setLineSummary] = useState<BankLineSummary | null>(null);
-  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(initialLineId ?? null);
   const [selectedLine, setSelectedLine] = useState<BankStatementLine | null>(null);
   const [matches, setMatches] = useState<BankStatementMatch[]>([]);
   const [glRequests, setGlRequests] = useState<BankGlRequest[]>([]);
@@ -179,7 +181,7 @@ export function LineWorkbenchPanel({
         onSummaryChange?.(summary);
       }
       setSelectedLineId((current) => {
-        if (current && response.entries.some((line) => line.id === current)) return current;
+        if (current && (current === initialLineId || response.entries.some((line) => line.id === current))) return current;
         return response.entries.find((line) => line.status !== 'MATCHED')?.id ?? response.entries[0]?.id ?? null;
       });
     } catch (caught) {
@@ -187,7 +189,7 @@ export function LineWorkbenchPanel({
     } finally {
       setLoading(false);
     }
-  }, [companyId, bank.id, statusFilter, canView, onSummaryChange]);
+  }, [companyId, bank.id, statusFilter, canView, onSummaryChange, initialLineId]);
 
   useEffect(() => {
     setLineSummary(null);
@@ -198,7 +200,7 @@ export function LineWorkbenchPanel({
   }, [loadLines, refreshKey]);
 
   const loadDetail = useCallback(async () => {
-    if (!companyId || !selectedLineId) {
+    if (!companyId || !selectedLineId || !canView) {
       setSelectedLine(null);
       setMatches([]);
       setGlRequests([]);
@@ -213,6 +215,11 @@ export function LineWorkbenchPanel({
         bankingApi.candidates(companyId, selectedLineId, { windowDays, limit: 20 }),
         bankingApi.feeForLine(companyId, selectedLineId),
       ]);
+      if (detail.line.bankAccountId !== bank.id) {
+        setSelectedLine(null);
+        setError(locale === 'bn-BD' ? 'বিবরণীর লাইনটি এই ব্যাংক হিসাবের নয়।' : 'The statement line does not belong to this bank account.');
+        return;
+      }
       setSelectedLine(detail.line);
       setMatches(detail.matches);
       setGlRequests(detail.glRequests);
@@ -224,9 +231,10 @@ export function LineWorkbenchPanel({
           : candidateResponse.candidates[0]?.journalLineId ?? '',
       );
     } catch (caught) {
+      setSelectedLine(null);
       setError(apiErrorMessage(caught));
     }
-  }, [companyId, selectedLineId, windowDays]);
+  }, [companyId, selectedLineId, windowDays, canView, bank.id, locale]);
 
   useEffect(() => {
     void loadDetail();

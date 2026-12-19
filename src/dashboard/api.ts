@@ -14,6 +14,8 @@ export interface DashboardInboxItem {
   labelBn: string | null;
   date: string | null;
   amountMinor: string | null;
+  bankAccountId?: string;
+  periodId?: string | null;
 }
 
 export interface DashboardSnapshot {

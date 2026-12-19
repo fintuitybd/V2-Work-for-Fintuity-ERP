@@ -99,6 +99,23 @@ const queueLinks = {
 const inlineLinkClass =
   'inline-flex items-center gap-1 rounded-ql-control text-[12px] font-semibold text-ql-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus';
 
+export function inboxItemHref(item: DashboardInboxItem): string {
+  const { path } = targets[item.kind];
+  const record = encodeURIComponent(item.id);
+  switch (item.kind) {
+    case 'journal':
+    case 'invoice':
+    case 'debit_note':
+      return `${path}/${record}`;
+    case 'bank_line':
+      return item.bankAccountId ? `${path}/${encodeURIComponent(item.bankAccountId)}/${record}` : path;
+    case 'close':
+      return item.periodId ? `${path}/${encodeURIComponent(item.periodId)}/${record}` : path;
+    default:
+      return path;
+  }
+}
+
 interface ActionInboxProps {
   snapshot?: DashboardSnapshot;
   pending: boolean;
@@ -222,11 +239,10 @@ export function ActionInbox({ snapshot, pending, access }: ActionInboxProps) {
                   const target = targets[item.kind];
                   const title =
                     (locale === 'bn-BD' ? item.labelBn || item.label : item.label) || localized(target.title);
-                  const recordPath = item.kind === 'journal' || item.kind === 'invoice' || item.kind === 'debit_note';
-                  const href = recordPath ? `${target.path}/${encodeURIComponent(item.id)}` : target.path;
+                  const href = inboxItemHref(item);
                   return (
                     <li
-                      key={item.id}
+                      key={`${item.kind}:${item.id}`}
                       className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]"
                     >
                       <div className="min-w-0 flex-1 basis-28">

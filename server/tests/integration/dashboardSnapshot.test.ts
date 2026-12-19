@@ -655,6 +655,12 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
       'payment',
     ]);
     expect(snapshot.inboxItems.banking).toHaveLength(2);
+    expect(snapshot.inboxItems.banking).toEqual(
+      expect.arrayContaining([expect.objectContaining({ bankAccountId, kind: 'bank_line' })]),
+    );
+    expect(snapshot.inboxItems.approvals).toEqual(
+      expect.arrayContaining([expect.objectContaining({ periodId: expect.any(String), kind: 'close' })]),
+    );
     expect(snapshot.inboxItems.receivables).toEqual([
       expect.objectContaining({ kind: 'invoice', amountMinor: '300000', id: expect.any(String) }),
     ]);

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -106,6 +106,9 @@ function parseRouteTarget(searchParams: URLSearchParams, pathname = ''): {
   const requestedTab = searchParams.get('tab');
   if (pathname === '/app/purchases/approvals' || pathname === '/app/purchases/payments') {
     return { tab: 'PAYMENTS', paymentsSubTab: 'PAYMENTS', formMode: null };
+  }
+  if (pathname === '/app/purchases/expense/new') {
+    return { tab: 'BILLS', paymentsSubTab: 'PAYMENTS', formMode: { docType: 'EXPENSE_VOUCHER', editing: null } };
   }
   if (pathname === '/app/purchases/new') {
     return { tab: 'BILLS', paymentsSubTab: 'PAYMENTS', formMode: { docType: 'PURCHASE_BILL', editing: null } };
@@ -276,6 +279,7 @@ export default function PurchasesPage() {
   const companyId = company?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const { pathname } = useLocation();
+  const previousPathname = useRef(pathname);
   const [searchParams, setSearchParams] = useSearchParams();
   const initialRoute = useMemo(() => parseRouteTarget(searchParams, pathname), [searchParams, pathname]);
   const requestedNew = searchParams.get('new');
@@ -463,11 +467,12 @@ export default function PurchasesPage() {
   }, [requestedTab]);
 
   useEffect(() => {
-    if (requestedTab || requestedNew || requestedDocument) return;
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
     setTab(initialRoute.tab);
     setPaymentsSubTab(initialRoute.paymentsSubTab);
     setFormMode(initialRoute.formMode);
-  }, [initialRoute, requestedTab, requestedNew, requestedDocument]);
+  }, [initialRoute, pathname]);
 
   useEffect(() => {
     if (!companyId || !requestedDocument) return;

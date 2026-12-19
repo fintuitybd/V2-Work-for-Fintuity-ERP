@@ -29,6 +29,8 @@ export interface DashboardInboxItem {
   labelBn: string | null;
   date: string | null;
   amountMinor: string | null;
+  bankAccountId?: string;
+  periodId?: string | null;
 }
 
 export interface DashboardSnapshotDto {
@@ -419,24 +421,25 @@ export async function getDashboardSnapshot(
             const res = await database.query<InboxPreviewRow>(
               `WITH pending AS (
                  SELECT id, 'payment' AS kind, NULL::text AS label, NULL::text AS label_bn,
-                        (requested_at AT TIME ZONE 'UTC')::date AS event_date, cash_poisha::text AS amount
+                        (requested_at AT TIME ZONE 'UTC')::date AS event_date, cash_poisha::text AS amount,
+                        NULL::uuid AS period_id
                    FROM purchase_payment_approval_requests
                   WHERE company_id = $1 AND $2::boolean AND status = 'PENDING'
                  UNION ALL
                  SELECT id, 'journal', COALESCE(journal_number, narration_en),
                         CASE WHEN journal_number IS NULL THEN narration_bn ELSE journal_number END,
-                        posting_date, NULL::text
+                        posting_date, NULL::text, NULL::uuid
                    FROM journals
                   WHERE company_id = $1 AND $3::boolean AND status = 'SUBMITTED'
                  UNION ALL
                  SELECT runs.id, 'close', periods.code, periods.code,
-                        (runs.submitted_at AT TIME ZONE 'UTC')::date, NULL::text
+                        (runs.submitted_at AT TIME ZONE 'UTC')::date, NULL::text, runs.period_id
                    FROM close_runs runs
                    JOIN periods ON periods.company_id = runs.company_id AND periods.id = runs.period_id
                   WHERE runs.company_id = $1 AND $3::boolean AND runs.status = 'SUBMITTED'
                )
                SELECT id, kind, label, label_bn AS "labelBn", event_date::text AS date,
-                      amount AS "amountMinor", COUNT(*) OVER ()::int AS total
+                      amount AS "amountMinor", period_id AS "periodId", COUNT(*) OVER ()::int AS total
                  FROM pending
                 ORDER BY event_date NULLS LAST, id
                 LIMIT $4`,
@@ -463,6 +466,7 @@ export async function getDashboardSnapshot(
             const res = await database.query<InboxPreviewRow>(
               `SELECT id, 'bank_line' AS kind, description AS label, NULL::text AS "labelBn",
                       value_date::text AS date, (credit_poisha - debit_poisha)::text AS "amountMinor",
+                      bank_account_id AS "bankAccountId",
                       COUNT(*) OVER ()::int AS total
                  FROM bank_statement_lines
                 WHERE company_id = $1 AND status = 'UNMATCHED'
