@@ -773,6 +773,10 @@ export const purchaseApi = {
       `/companies/${companyId}/purchases/payment-approvals${suffix ? `?${suffix}` : ''}`,
     );
   },
+  paymentApproval: (companyId: string, requestId: string) =>
+    apiRequest<{ approvalRequest: PurchasePaymentApproval }>(
+      `/companies/${companyId}/purchases/payment-approvals/${encodeURIComponent(requestId)}`,
+    ),
   approvePayment: (companyId: string, requestId: string, reason: string) =>
     apiRequest<{ payment: PurchasePayment }>(
       `/companies/${companyId}/purchases/payment-approvals/${requestId}/approve`,

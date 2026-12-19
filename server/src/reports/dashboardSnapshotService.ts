@@ -465,7 +465,7 @@ export async function getDashboardSnapshot(
             if (sectionOverrides?.banking) return sectionOverrides.banking();
             const res = await database.query<InboxPreviewRow>(
               `SELECT id, 'bank_line' AS kind, description AS label, NULL::text AS "labelBn",
-                      value_date::text AS date, (credit_poisha - debit_poisha)::text AS "amountMinor",
+                      value_date::text AS date, (debit_poisha - credit_poisha)::text AS "amountMinor",
                       bank_account_id AS "bankAccountId",
                       COUNT(*) OVER ()::int AS total
                  FROM bank_statement_lines

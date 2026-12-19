@@ -655,6 +655,10 @@ describe.skipIf(!databaseAvailable)('Phase 02 /dashboard/snapshot API & service'
       'payment',
     ]);
     expect(snapshot.inboxItems.banking).toHaveLength(2);
+    expect(snapshot.inboxItems.banking).toEqual([
+      expect.objectContaining({ bankAccountId, label: 'Deposit 1', amountMinor: '500000' }),
+      expect.objectContaining({ bankAccountId, label: 'Fee 1', amountMinor: '-15000' }),
+    ]);
     expect(snapshot.inboxItems.banking).toEqual(
       expect.arrayContaining([expect.objectContaining({ bankAccountId, kind: 'bank_line' })]),
     );

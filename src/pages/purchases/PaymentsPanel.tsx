@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Ban, Calculator, CreditCard, Printer, RefreshCw, RotateCcw } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
@@ -27,7 +28,17 @@ import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../set
 import type { PurchaseRefs } from './purchasesRefs';
 import { EmptyState, SectionCard, TERRA_THEAD_ROW_CLASS, capsTrackingClass, formatDate, newKey, thLabelClass } from './purchasesUi';
 
+export async function loadPaymentApprovalEntries(companyId: string, requestId?: string) {
+  if (requestId) {
+    const { approvalRequest } = await purchaseApi.paymentApproval(companyId, requestId);
+    return [approvalRequest];
+  }
+  const { entries } = await purchaseApi.paymentApprovals(companyId, { status: 'PENDING', limit: 100 });
+  return entries;
+}
+
 export function PaymentsPanel({
+  approvalRequestId,
   companyId,
   refs,
   seed,
@@ -37,6 +48,7 @@ export function PaymentsPanel({
   canViewReports,
   onChanged,
 }: {
+  approvalRequestId?: string;
   companyId: string;
   refs: PurchaseRefs;
   seed: { partyId: string; documentId: string; key: number } | null;
@@ -64,6 +76,8 @@ export function PaymentsPanel({
   const [attachmentReference, setAttachmentReference] = useState('');
   const [narrationEn, setNarrationEn] = useState('');
   const [approvals, setApprovals] = useState<PurchasePaymentApproval[]>([]);
+  const [approvalLoading, setApprovalLoading] = useState(Boolean(approvalRequestId));
+  const [approvalError, setApprovalError] = useState(false);
   const [approvalReason, setApprovalReason] = useState('');
   const [allocationAmounts, setAllocationAmounts] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<PaymentPreview | null>(null);
@@ -78,7 +92,7 @@ export function PaymentsPanel({
   const [reversalReason, setReversalReason] = useState('');
 
   const loadPayments = useCallback(async () => {
-    if (!companyId) return;
+    if (!companyId || approvalRequestId) return;
     setLoading(true);
     setError(null);
     try {
@@ -89,7 +103,7 @@ export function PaymentsPanel({
     } finally {
       setLoading(false);
     }
-  }, [companyId]);
+  }, [companyId, approvalRequestId]);
 
   useEffect(() => {
     void loadPayments();
@@ -97,13 +111,19 @@ export function PaymentsPanel({
 
   const loadApprovals = useCallback(async () => {
     if (!companyId || !canViewReports) return;
-    try {
-      const response = await purchaseApi.paymentApprovals(companyId, { status: 'PENDING', limit: 100 });
-      setApprovals(response.entries);
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
+    if (approvalRequestId) {
+      setApprovalLoading(true);
+      setApprovalError(false);
     }
-  }, [companyId, canViewReports]);
+    try {
+      setApprovals(await loadPaymentApprovalEntries(companyId, approvalRequestId));
+    } catch (caught) {
+      if (approvalRequestId) setApprovalError(true);
+      else setError(apiErrorMessage(caught));
+    } finally {
+      if (approvalRequestId) setApprovalLoading(false);
+    }
+  }, [companyId, canViewReports, approvalRequestId]);
 
   useEffect(() => {
     void loadApprovals();
@@ -465,6 +485,132 @@ export function PaymentsPanel({
     refs.bankAccounts.find((account) => account.id === bankAccountId)?.kind ?? '',
   );
 
+  const approvalPanel = canViewReports ? (
+    <SectionCard
+      title={approvalRequestId
+        ? localized(locale, 'Payment approval request', 'পরিশোধ অনুমোদনের অনুরোধ')
+        : localized(locale, 'Payment approvals', 'পরিশোধ অনুমোদন')}
+      action={
+        <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void loadApprovals()} disabled={approvalLoading}>
+          <RefreshCw size={15} /> {approvalError ? localized(locale, 'Retry', 'আবার চেষ্টা করুন') : localized(locale, 'Refresh', 'রিফ্রেশ')}
+        </button>
+      }
+    >
+      <Notice
+        message={localized(
+          locale,
+          'Payments at or above your approval threshold route to a second reviewer or controller before posting, keeping high-value disbursements dual-controlled.',
+          'অনুমোদন সীমার সমান বা বেশি পরিশোধ পোস্ট হওয়ার আগে দ্বিতীয় নিরীক্ষকের অনুমোদনের জন্য পাঠানো হয়, যাতে উচ্চ-মূল্যের পরিশোধ নিরাপদ থাকে।',
+        )}
+        tone="info"
+      />
+      <label className="mt-3 block max-w-xl">
+        <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted">
+          {localized(locale, 'Approval or rejection reason', 'অনুমোদন বা বাতিলের কারণ')}
+        </span>
+        <input
+          className={INPUT_CLASS}
+          value={approvalReason}
+          maxLength={500}
+          onChange={(event) => setApprovalReason(event.target.value)}
+          placeholder={localized(locale, 'At least 3 characters', 'ন্যূনতম ৩ অক্ষর')}
+        />
+      </label>
+      <div className="mt-4">
+        {approvalLoading ? (
+          <div aria-busy="true" aria-label={localized(locale, 'Loading payment approval', 'পরিশোধ অনুমোদন লোড হচ্ছে')}>
+            <div className="ql-skeleton h-10 w-full" aria-hidden="true" />
+          </div>
+        ) : approvalError ? (
+          <ErrorBanner message={localized(locale, 'The payment approval could not be loaded.', 'পরিশোধ অনুমোদন লোড করা যায়নি।')} />
+        ) : approvals.length === 0 ? (
+          <EmptyState
+            title={localized(locale, 'No pending payment approvals', 'অপেক্ষমান অনুমোদন নেই')}
+            hint={localized(locale, 'High-value payments waiting for a different controller appear here.', 'ভিন্ন কন্ট্রোলারের অনুমোদনের অপেক্ষায় থাকা উচ্চ-মূল্যের পরিশোধ এখানে দেখা যায়।')}
+          />
+        ) : (
+          <DataTableContainer>
+            <table className="ql-table w-full min-w-[1000px] text-left text-[13px]">
+              <caption className="sr-only">
+                  {approvalRequestId
+                    ? localized(locale, 'Payment approval request', 'পরিশোধ অনুমোদনের অনুরোধ')
+                    : localized(locale, 'Pending payment approvals', 'অপেক্ষমান পরিশোধ অনুমোদন তালিকা')}
+                </caption>
+              <thead>
+                <tr className={TERRA_THEAD_ROW_CLASS}>
+                  <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Requested by', 'অনুরোধকারী')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Supplier', 'সরবরাহকারী')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Date', 'তারিখ')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Cash', 'নগদ')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'VDS', 'ভিডিএস')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'TDS', 'টিডিএস')}</th>
+                  <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</th>
+                  <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Reference', 'রেফারেন্স')}</th>
+                  <th scope="col" className="!bg-transparent"><span className="sr-only">{localized(locale, 'Actions', 'কার্যক্রম')}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {approvals.map((approval) => (
+                  <tr key={approval.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
+                    <td className="text-ql-ink-muted">
+                      {approval.requestedByName}
+                      <span className="block text-[12px] text-ql-ink-muted">{formatDate(approval.requestedAt.slice(0, 10))}</span>
+                    </td>
+                    <td className="font-medium text-ql-ink">
+                        {approval.partyNameEn}
+                        {approvalRequestId ? (
+                          <span className="block text-[12px] text-ql-ink-muted">{humanizeEnumLabel(approval.status, locale)}</span>
+                        ) : null}
+                      </td>
+                    <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(approval.paymentDate)}</td>
+                    <td className="ql-num text-right font-medium text-ql-ink">{approval.amountBdt}</td>
+                    <td className="ql-num text-right">{approval.vdsBdt}</td>
+                    <td className="ql-num text-right">{approval.tdsBdt}</td>
+                    <td className="ql-num text-right">{approval.allocatedBdt}</td>
+                    <td className="ql-num text-ql-ink-muted">{approval.reference ?? '—'}</td>
+                    <td>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-primary min-h-10 text-[12px]"
+                          disabled={!canApprove || approval.status !== 'PENDING' || busy || approvalReason.trim().length < 3}
+                          onClick={() => void approve(approval)}
+                        >
+                          {localized(locale, 'Approve', 'অনুমোদন')}
+                        </button>
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-ghost min-h-10 text-[12px] text-ql-danger"
+                          disabled={!canApprove || approval.status !== 'PENDING' || busy || approvalReason.trim().length < 3}
+                          onClick={() => void reject(approval)}
+                        >
+                          {localized(locale, 'Reject', 'বাতিল')}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </DataTableContainer>
+        )}
+      </div>
+    </SectionCard>
+  ) : null;
+
+  if (approvalRequestId) {
+    return (
+      <div className="space-y-3">
+        <Link to="/app/purchases/approvals" className="ql-btn ql-btn-secondary ql-btn-sm">
+          {localized(locale, 'All payment approvals', 'সব পরিশোধ অনুমোদন')}
+        </Link>
+        {error ? <ErrorBanner message={error} /> : null}
+        {notice ? <Notice message={notice} tone="success" /> : null}
+        {approvalPanel ?? <Notice message={localized(locale, 'Your role cannot view payment approvals.', 'আপনার ভূমিকা থেকে পরিশোধ অনুমোদন দেখা যায় না।')} tone="warning" />}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <SectionCard
@@ -676,101 +822,7 @@ export function PaymentsPanel({
         </SectionCard>
       ) : null}
 
-      {canViewReports ? (
-        <SectionCard
-          title={localized(locale, 'Payment approvals', 'পরিশোধ অনুমোদন')}
-          action={
-            <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void loadApprovals()}>
-              <RefreshCw size={15} /> {localized(locale, 'Refresh', 'রিফ্রেশ')}
-            </button>
-          }
-        >
-          <Notice
-            message={localized(
-              locale,
-              'Payments at or above your approval threshold route to a second reviewer or controller before posting, keeping high-value disbursements dual-controlled.',
-              'অনুমোদন সীমার সমান বা বেশি পরিশোধ পোস্ট হওয়ার আগে দ্বিতীয় নিরীক্ষকের অনুমোদনের জন্য পাঠানো হয়, যাতে উচ্চ-মূল্যের পরিশোধ নিরাপদ থাকে।',
-            )}
-            tone="info"
-          />
-          <label className="mt-3 block max-w-xl">
-            <span className="mb-1 block text-[12px] font-semibold text-ql-ink-muted">
-              {localized(locale, 'Approval or rejection reason', 'অনুমোদন বা বাতিলের কারণ')}
-            </span>
-            <input
-              className={INPUT_CLASS}
-              value={approvalReason}
-              maxLength={500}
-              onChange={(event) => setApprovalReason(event.target.value)}
-              placeholder={localized(locale, 'At least 3 characters', 'ন্যূনতম ৩ অক্ষর')}
-            />
-          </label>
-          <div className="mt-4">
-            {approvals.length === 0 ? (
-              <EmptyState
-                title={localized(locale, 'No pending payment approvals', 'অপেক্ষমান অনুমোদন নেই')}
-                hint={localized(locale, 'High-value payments waiting for a different controller appear here.', 'ভিন্ন কন্ট্রোলারের অনুমোদনের অপেক্ষায় থাকা উচ্চ-মূল্যের পরিশোধ এখানে দেখা যায়।')}
-              />
-            ) : (
-              <DataTableContainer>
-                <table className="ql-table w-full min-w-[1000px] text-left text-[13px]">
-                  <caption className="sr-only">{localized(locale, 'Pending payment approvals', 'অপেক্ষমান পরিশোধ অনুমোদন তালিকা')}</caption>
-                  <thead>
-                    <tr className={TERRA_THEAD_ROW_CLASS}>
-                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Requested by', 'অনুরোধকারী')}</th>
-                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Supplier', 'সরবরাহকারী')}</th>
-                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Date', 'তারিখ')}</th>
-                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'Cash', 'নগদ')}</th>
-                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'VDS', 'ভিডিএস')}</th>
-                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'TDS', 'টিডিএস')}</th>
-                      <th scope="col" className={thLabelClass(locale, 'right')}>{localized(locale, 'AP allocation', 'প্রদেয় বরাদ্দ')}</th>
-                      <th scope="col" className={thLabelClass(locale)}>{localized(locale, 'Reference', 'রেফারেন্স')}</th>
-                      <th scope="col" className="!bg-transparent"><span className="sr-only">{localized(locale, 'Actions', 'কার্যক্রম')}</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {approvals.map((approval) => (
-                      <tr key={approval.id} className="hover:bg-[#FAFBF9] dark:hover:bg-ql-surface-muted/50">
-                        <td className="text-ql-ink-muted">
-                          {approval.requestedByName}
-                          <span className="block text-[12px] text-ql-ink-muted">{formatDate(approval.requestedAt.slice(0, 10))}</span>
-                        </td>
-                        <td className="font-medium text-ql-ink">{approval.partyNameEn}</td>
-                        <td className="whitespace-nowrap text-ql-ink-muted">{formatDate(approval.paymentDate)}</td>
-                        <td className="ql-num text-right font-medium text-ql-ink">{approval.amountBdt}</td>
-                        <td className="ql-num text-right">{approval.vdsBdt}</td>
-                        <td className="ql-num text-right">{approval.tdsBdt}</td>
-                        <td className="ql-num text-right">{approval.allocatedBdt}</td>
-                        <td className="ql-num text-ql-ink-muted">{approval.reference ?? '—'}</td>
-                        <td>
-                          <div className="flex flex-wrap justify-end gap-1">
-                            <button
-                              type="button"
-                              className="ql-btn ql-btn-primary min-h-10 text-[12px]"
-                              disabled={!canApprove || busy || approvalReason.trim().length < 3}
-                              onClick={() => void approve(approval)}
-                            >
-                              {localized(locale, 'Approve', 'অনুমোদন')}
-                            </button>
-                            <button
-                              type="button"
-                              className="ql-btn ql-btn-ghost min-h-10 text-[12px] text-ql-danger"
-                              disabled={!canApprove || busy || approvalReason.trim().length < 3}
-                              onClick={() => void reject(approval)}
-                            >
-                              {localized(locale, 'Reject', 'বাতিল')}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </DataTableContainer>
-            )}
-          </div>
-        </SectionCard>
-      ) : null}
+      {approvalPanel}
 
       <SectionCard title={localized(locale, 'New supplier payment', 'নতুন সরবরাহকারী পরিশোধ')}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

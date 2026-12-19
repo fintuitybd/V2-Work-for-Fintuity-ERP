@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -104,7 +104,7 @@ function parseRouteTarget(searchParams: URLSearchParams, pathname = ''): {
 } {
   const requestedNew = searchParams.get('new');
   const requestedTab = searchParams.get('tab');
-  if (pathname === '/app/purchases/approvals' || pathname === '/app/purchases/payments') {
+  if (pathname === '/app/purchases/approvals' || pathname.startsWith('/app/purchases/approvals/') || pathname === '/app/purchases/payments') {
     return { tab: 'PAYMENTS', paymentsSubTab: 'PAYMENTS', formMode: null };
   }
   if (pathname === '/app/purchases/expense/new') {
@@ -279,6 +279,7 @@ export default function PurchasesPage() {
   const companyId = company?.id ?? '';
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const { pathname } = useLocation();
+  const { approvalRequestId } = useParams<{ approvalRequestId: string }>();
   const previousPathname = useRef(pathname);
   const [searchParams, setSearchParams] = useSearchParams();
   const initialRoute = useMemo(() => parseRouteTarget(searchParams, pathname), [searchParams, pathname]);
@@ -1455,6 +1456,8 @@ export default function PurchasesPage() {
           </div>
           {paymentsSubTab === 'PAYMENTS' ? (
             <PaymentsPanel
+              key={approvalRequestId ?? 'supplier-payments'}
+              approvalRequestId={approvalRequestId}
               companyId={companyId}
               refs={refs}
               seed={null}

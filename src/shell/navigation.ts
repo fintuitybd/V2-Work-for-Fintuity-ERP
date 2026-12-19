@@ -597,6 +597,7 @@ const CANONICAL_STATIC_MAP = new Map<string, CanonicalRouteRule>(
 );
 
 const CANONICAL_PATTERN_ROUTES: readonly PatternRouteRule[] = [
+  { pattern: /^\/app\/purchases\/approvals\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Payment approval', subLabelBn: 'পরিশোধ অনুমোদন' },
   { pattern: /^\/app\/banking\/reconcile\/[^/]+\/[^/]+$/, section: 'BANKING', subLabelEn: 'Reconcile', subLabelBn: 'মিলকরণ' },
   { pattern: /^\/app\/accounting\/close\/[^/]+\/[^/]+$/, section: 'CLOSE', subLabelEn: 'Close & controls', subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ' },
   { pattern: /^\/app\/sales\/invoices\/[^/]+$/, section: 'SALES', subLabelEn: 'Invoice detail', subLabelBn: 'চালান বিবরণ' },

@@ -8,6 +8,7 @@ import { selectReconcileBankAccount } from '../src/pages/banking/BankingPage';
 import { selectCloseRun } from '../src/pages/close/ClosePage';
 import { inboxItemHref } from '../src/pages/dashboard/ActionInbox';
 import DashboardPage, { dashboardSnapshotOptions } from '../src/pages/dashboard/DashboardPage';
+import { loadPaymentApprovalEntries } from '../src/pages/purchases/PaymentsPanel';
 import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import { createAppQueryClient } from '../src/query/queryClient';
 import { resolveNavigationPath } from '../src/shell/navigation';
@@ -164,6 +165,29 @@ describe('record-specific inbox navigation', () => {
     expect(selectReconcileBankAccount(accounts, bankAccountId, bankAccountId)).toBe(bankAccountId);
     expect(selectReconcileBankAccount(accounts, '')).toBe('default-bank');
     expect(selectReconcileBankAccount(accounts, 'unavailable-bank', 'unavailable-bank')).toBe('unavailable-bank');
+  });
+
+  it('deep-links an older payment approval outside the current 100 and retries its detail request', async () => {
+    const oldRequest = { id: 'older-request', reference: 'Outside the approval queue' };
+    const currentQueue = Array.from({ length: 100 }, (_, index) => ({ id: `newer-request-${index}` }));
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ entries: currentQueue, total: 101, limit: 100, offset: 0 }))
+      .mockResolvedValueOnce(Response.json({ message: 'Temporary failure' }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ approvalRequest: oldRequest }));
+
+    const href = inboxItemHref({ ...item, id: oldRequest.id, kind: 'payment' });
+    expect(href).toBe('/app/purchases/approvals/older-request');
+    expect(resolveNavigationPath(href)?.section.key).toBe('PURCHASES');
+    expect(await loadPaymentApprovalEntries(companyId)).toEqual(currentQueue);
+    await expect(loadPaymentApprovalEntries(companyId, oldRequest.id)).rejects.toMatchObject({ status: 500 });
+    expect(await loadPaymentApprovalEntries(companyId, oldRequest.id)).toEqual([oldRequest]);
+
+    expect(fetch.mock.calls.map(([url]) => String(url).replace(/^.*\/companies\//, '/companies/'))).toEqual([
+      '/companies/company-1/purchases/payment-approvals?status=PENDING&limit=100',
+      '/companies/company-1/purchases/payment-approvals/older-request',
+      '/companies/company-1/purchases/payment-approvals/older-request',
+    ]);
   });
 
   it('selects the requested close run in its period even when another run is listed first', () => {

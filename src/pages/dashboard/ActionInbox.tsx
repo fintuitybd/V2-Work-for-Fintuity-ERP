@@ -103,6 +103,7 @@ export function inboxItemHref(item: DashboardInboxItem): string {
   const { path } = targets[item.kind];
   const record = encodeURIComponent(item.id);
   switch (item.kind) {
+    case 'payment':
     case 'journal':
     case 'invoice':
     case 'debit_note':
