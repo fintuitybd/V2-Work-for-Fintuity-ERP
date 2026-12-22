@@ -1,16 +1,17 @@
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { AgeingPanel } from './AgeingPanel';
 import { SalesViewState } from './SalesViewState';
-import { useSalesReferences } from './salesWorkstation';
+import { salesPaths, useSalesReferences } from './salesWorkstation';
 
 export function SalesAgeingView() {
   const auth = useAuth();
   const { locale } = usePreferences();
   const location = useLocation();
   const refs = useSalesReferences();
-  const initialPartyId = (location.state as { customerId?: string } | null)?.customerId;
+  const [params] = useSearchParams();
+  const statementCustomerId = params.get('customer') || (location.state as { customerId?: string } | null)?.customerId;
   if (!auth.hasCompanyPermission('VIEW_REPORTS')) {
     return (
       <p className="rounded-ql-card border border-ql-border bg-ql-surface p-4 text-sm text-ql-ink-muted">
@@ -21,5 +22,19 @@ export function SalesAgeingView() {
     );
   }
   if (!refs.data) return <SalesViewState error={refs.isError} onRetry={() => void refs.refetch()} />;
-  return <AgeingPanel companyId={auth.activeCompany?.id ?? ''} refs={refs.data} initialPartyId={initialPartyId} />;
+  return (
+    <div className="min-w-0 space-y-3">
+      {statementCustomerId ? (
+        <Link to={salesPaths.ageing} className="ql-btn ql-btn-secondary ql-btn-sm">
+          {locale === 'bn-BD' ? 'সব প্রাপ্য এজিং' : 'All receivables ageing'}
+        </Link>
+      ) : null}
+      <AgeingPanel
+        key={statementCustomerId ?? 'ageing'}
+        companyId={auth.activeCompany?.id ?? ''}
+        refs={refs.data}
+        statementCustomerId={statementCustomerId}
+      />
+    </div>
+  );
 }

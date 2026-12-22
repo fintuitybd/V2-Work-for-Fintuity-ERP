@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Download, FilePlus2, Search } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import {
   DataGrid,
@@ -22,7 +22,13 @@ import {
 } from '../../sales/api';
 import { DocumentDetailPanel } from './DocumentDetailPanel';
 import { SalesSummarySection } from './SalesSummarySection';
-import { salesDocumentOptions, salesDocumentPath, salesPaths, useSalesChanges } from './salesWorkstation';
+import {
+  salesDocumentOptions,
+  salesDocumentPath,
+  salesDocumentRedirect,
+  salesPaths,
+  useSalesChanges,
+} from './salesWorkstation';
 import { docTypeLabel, todayIso } from './salesUi';
 
 const PAGE_SIZE = 25;
@@ -272,9 +278,12 @@ export function SalesDocumentsView({
   };
 
   const closeDrawer = () => {
-    if (location.state?.salesList === base) navigate(-1);
+    if (location.state?.salesList) navigate(-1);
     else navigate(base, { replace: true });
   };
+
+  const redirect = detail.data && salesDocumentRedirect(detail.data, location.pathname);
+  if (redirect) return <Navigate to={{ pathname: redirect, search: location.search }} state={location.state} replace />;
 
   return (
     <div className="min-w-0 space-y-4">
@@ -475,6 +484,10 @@ export function SalesDocumentsView({
             canApprove={auth.hasCompanyPermission('APPROVE_HIGH_VALUE')}
             canReverse={auth.hasCompanyPermission('REVERSE_POSTED_JOURNAL')}
             bankAccounts={bankAccounts.data?.bankAccounts ?? []}
+            bankLookupState={
+              bankAccounts.isError ? 'error' : bankAccounts.isPending || bankAccounts.isFetching ? 'pending' : 'ready'
+            }
+            onRetryBankAccounts={() => void bankAccounts.refetch()}
             onBack={closeDrawer}
             onEdit={() => navigate(`${salesDocumentPath(detail.data!)}/edit`)}
             onChanged={(updated) => {

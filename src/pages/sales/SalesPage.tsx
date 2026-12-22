@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { lazy } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
@@ -6,7 +7,6 @@ import { usePreferences } from '../../preferences/AppPreferences';
 import { queryKeys } from '../../query/keys';
 import { salesApi, type SalesDocumentType } from '../../sales/api';
 import { setupApi } from '../../setup/api';
-import { InvoiceComposer } from './InvoiceComposer';
 import { SalesAgeingView } from './SalesAgeingView';
 import { SalesCustomersView } from './SalesCustomersView';
 import { SalesInvoicesView } from './SalesInvoicesView';
@@ -22,6 +22,10 @@ import {
 } from './salesWorkstation';
 import { TaxPolicyPanel } from './TaxPolicyPanel';
 import { VatRegisterPanel } from './VatRegisterPanel';
+
+const InvoiceComposer = lazy(() =>
+  import('./InvoiceComposer').then(({ InvoiceComposer }) => ({ default: InvoiceComposer })),
+);
 
 const routes = [
   ['invoices', 'Invoices', 'চালান'],

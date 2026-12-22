@@ -28,6 +28,23 @@ export function salesDocumentPath(document: Pick<SalesDocument, 'docType' | 'id'
   return `${routes[document.docType]}/${encodeURIComponent(document.id)}`;
 }
 
+export function salesDocumentRedirect(document: Pick<SalesDocument, 'docType' | 'id'>, pathname: string) {
+  const canonical = salesDocumentPath(document);
+  return pathname.replace(/\/+$/, '') === canonical ? null : canonical;
+}
+
+export function customerStatementPath(partyId: string) {
+  return `${salesPaths.ageing}?${new URLSearchParams({ customer: partyId })}`;
+}
+
+export function customerStatementOptions(companyId: string, partyId: string, from: string, to: string) {
+  return queryOptions({
+    queryKey: [...queryKeys.sales.all(companyId), 'statement', partyId, from, to],
+    queryFn: async () => (await salesApi.statement(companyId, partyId, from, to)).statement,
+    enabled: Boolean(companyId && partyId && from && to),
+  });
+}
+
 export function salesDocumentOptions(companyId: string, documentId: string | undefined) {
   return queryOptions({
     queryKey: [...queryKeys.sales.all(companyId), 'document', documentId],

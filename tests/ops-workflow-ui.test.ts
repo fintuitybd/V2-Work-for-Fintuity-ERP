@@ -1,12 +1,19 @@
 import type { SalesDocumentSummary, SalesTaxPolicy } from '../src/sales/api';
-import { salesDocumentPath } from '../src/pages/sales/salesWorkstation';
+import {
+  customerStatementOptions,
+  customerStatementPath,
+  salesDocumentPath,
+  salesDocumentRedirect,
+} from '../src/pages/sales/salesWorkstation';
+import { receiptDestination } from '../src/pages/sales/DocumentDetailPanel';
+import { createAppQueryClient } from '../src/query/queryClient';
 import { salesCsv, salesSettlementLabel } from '../src/pages/sales/SalesDocumentsView';
 import { effectiveSalesVatRate } from '../src/pages/sales/InvoiceComposer';
 import { resolveLegacyQueryRedirect, resolveNavigationPath } from '../src/shell/navigation';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/auth/api';
 import { AuthProvider, createDemoMe } from '../src/auth/AuthContext';
 import type { MeResponse } from '../src/auth/types';
@@ -820,6 +827,43 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
 });
 
 describe('Sales workstation contracts', () => {
+  it('carries the exact customer into the statement query, even outside the list page', async () => {
+    const customer = 'different-customer-101';
+    const path = customerStatementPath(customer);
+    const customerFromUrl = new URL(path, 'https://example.test').searchParams.get('customer')!;
+    const statement = { partyId: customer, partyNameEn: 'Exact customer', lines: [] };
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ statement }));
+    const client = createAppQueryClient();
+    try {
+      expect(
+        await client.fetchQuery(customerStatementOptions('company-1', customerFromUrl, '2026-01-01', '2026-12-31')),
+      ).toEqual(statement);
+      expect(String(fetch.mock.calls[0]?.[0])).toContain(
+        '/companies/company-1/sales/customer-statement?partyId=different-customer-101',
+      );
+      expect(customerStatementOptions('company-1', '', '', '').enabled).toBe(false);
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('canonicalizes unmatched document types without moving debit notes out of invoices', () => {
+    expect(salesDocumentRedirect({ id: 'credit-1', docType: 'CREDIT_NOTE' }, '/app/sales/invoices/credit-1')).toBe(
+      '/app/sales/credit-notes/credit-1',
+    );
+    expect(salesDocumentRedirect({ id: 'quote-1', docType: 'SALES_QUOTATION' }, '/app/sales/invoices/quote-1')).toBe(
+      '/app/sales/quotes/quote-1',
+    );
+    expect(salesDocumentRedirect({ id: 'debit-1', docType: 'DEBIT_NOTE' }, '/app/sales/invoices/debit-1')).toBeNull();
+  });
+
+  it('waits for usable payment-account results before routing receipt entry', () => {
+    expect(receiptDestination('pending', [])).toBeNull();
+    expect(receiptDestination('error', [{ status: 'ACTIVE' }])).toBeNull();
+    expect(receiptDestination('ready', [{ status: 'INACTIVE' }])).toBe('receipts');
+    expect(receiptDestination('ready', [{ status: 'ACTIVE' }])).toBe('inline');
+  });
+
   it('keeps debit notes on the canonical invoice detail route and resolves retained Sales routes', () => {
     expect(salesDocumentPath({ docType: 'DEBIT_NOTE', id: 'note-1' })).toBe('/app/sales/invoices/note-1');
     for (const route of [

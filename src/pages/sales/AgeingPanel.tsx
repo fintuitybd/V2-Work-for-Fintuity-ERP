@@ -1,12 +1,14 @@
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, FileSearch } from 'lucide-react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
-import { salesApi, type ArAgeing, type CustomerStatement } from '../../sales/api';
+import { salesApi, type ArAgeing } from '../../sales/api';
 import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import type { SalesRefs } from './salesRefs';
+import { customerStatementOptions } from './salesWorkstation';
 import { ageingBucketLabel } from '../shared/bdTaxScenarios';
 import { EmptyState, SALES_INPUT, SALES_SELECT, TERRA_THEAD_ROW_CLASS, capsTrackingClass, formatDate, thLabelClass, todayIso } from './salesUi';
 
@@ -79,20 +81,25 @@ function bdt(value: string): string {
   }
 }
 
-export function AgeingPanel({ companyId, refs, initialPartyId = '' }: { companyId: string; refs: SalesRefs; initialPartyId?: string }) {
+export function AgeingPanel({ companyId, refs, statementCustomerId = '' }: { companyId: string; refs: SalesRefs; statementCustomerId?: string }) {
   const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [asOf, setAsOf] = useState(todayIso());
-  const [partyId, setPartyId] = useState(initialPartyId);
+  const [partyId, setPartyId] = useState('');
   const [ageing, setAgeing] = useState<ArAgeing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [statementPartyId, setStatementPartyId] = useState('');
-  const [statementFrom, setStatementFrom] = useState('');
-  const [statementTo, setStatementTo] = useState(todayIso());
-  const [statement, setStatement] = useState<CustomerStatement | null>(null);
-  const [statementLoading, setStatementLoading] = useState(false);
-  const [statementError, setStatementError] = useState<string | null>(null);
+  const initialDate = todayIso();
+  const yearStart = `${initialDate.slice(0, 4)}-01-01`;
+  const [statementPartyId, setStatementPartyId] = useState(statementCustomerId);
+  const [statementFrom, setStatementFrom] = useState(statementCustomerId ? yearStart : '');
+  const [statementTo, setStatementTo] = useState(initialDate);
+  const [request, setRequest] = useState({ partyId: statementCustomerId, from: statementCustomerId ? yearStart : '', to: initialDate });
+  const [statementValidation, setStatementValidation] = useState<string | null>(null);
+  const statementQuery = useQuery(customerStatementOptions(companyId, request.partyId, request.from, request.to));
+  const statementLoading = statementQuery.isFetching;
+  const statement = statementQuery.data;
+  const statementError = statementValidation ?? (statementQuery.isError ? L('The customer statement could not be loaded.', 'গ্রাহক বিবরণী লোড করা যায়নি।') : null);
   const customers = refs.parties.filter((party) => party.type === 'CUSTOMER' || party.type === 'BOTH');
 
   const bucketStats = useMemo(() => {
@@ -135,24 +142,20 @@ export function AgeingPanel({ companyId, refs, initialPartyId = '' }: { companyI
   }, [asOf, companyId, partyId]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!statementCustomerId) void load();
+  }, [load, statementCustomerId]);
 
-  const loadStatement = async () => {
-    if (!statementPartyId || !statementFrom || !statementTo) {
-      setStatementError(L('Choose a customer and a complete date range.', 'গ্রাহক ও সম্পূর্ণ তারিখ পরিসর নির্বাচন করুন।'));
+  const loadStatement = () => {
+    if (!statementPartyId || !statementFrom || !statementTo || statementFrom > statementTo) {
+      setStatementValidation(L('Choose a customer and a valid date range.', 'গ্রাহক ও সঠিক তারিখ পরিসর নির্বাচন করুন।'));
       return;
     }
-    setStatementLoading(true);
-    setStatementError(null);
-    try {
-      const response = await salesApi.statement(companyId, statementPartyId, statementFrom, statementTo);
-      setStatement(response.statement);
-    } catch (caught) {
-      setStatementError(apiErrorMessage(caught));
-    } finally {
-      setStatementLoading(false);
+    setStatementValidation(null);
+    if (request.partyId === statementPartyId && request.from === statementFrom && request.to === statementTo) {
+      void statementQuery.refetch();
+      return;
     }
+    setRequest({ partyId: statementPartyId, from: statementFrom, to: statementTo });
   };
 
   const exportAgeing = () => {
@@ -196,7 +199,7 @@ export function AgeingPanel({ companyId, refs, initialPartyId = '' }: { companyI
 
   return (
     <div className="space-y-4">
-      <section className="ql-card p-4 sm:p-6">
+      {!statementCustomerId ? <section className="ql-card p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">{L('AR ageing and control proof', 'এআর এজিং ও নিয়ন্ত্রণ প্রমাণ')}</h2>
@@ -401,7 +404,7 @@ export function AgeingPanel({ companyId, refs, initialPartyId = '' }: { companyI
             ) : null}
           </>
         ) : null}
-      </section>
+      </section> : null}
 
       <section className="ql-card p-4 sm:p-6">
         <div className="flex items-center gap-2">
@@ -414,6 +417,9 @@ export function AgeingPanel({ companyId, refs, initialPartyId = '' }: { companyI
             {L('Customer', 'গ্রাহক')}
             <select value={statementPartyId} onChange={(event) => setStatementPartyId(event.target.value)} className={`${SALES_SELECT} mt-1`}>
               <option value="">{L('Choose a customer', 'গ্রাহক নির্বাচন করুন')}</option>
+              {statementCustomerId && !customers.some((customer) => customer.id === statementCustomerId) ? (
+                <option value={statementCustomerId}>{statement?.partyNameEn ?? L('Selected customer', 'নির্বাচিত গ্রাহক')}</option>
+              ) : null}
               {customers.map((party) => <option key={party.id} value={party.id}>{party.code} · {party.nameEn}</option>)}
             </select>
           </label>

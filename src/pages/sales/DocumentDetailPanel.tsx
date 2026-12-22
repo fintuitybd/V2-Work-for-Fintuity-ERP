@@ -60,6 +60,13 @@ function bdt(value: string | undefined): string {
   }
 }
 
+type ReceiptBankLookupState = 'pending' | 'ready' | 'error';
+
+export function receiptDestination(state: ReceiptBankLookupState, accounts: readonly Pick<BankAccount, 'status'>[]) {
+  if (state !== 'ready') return null;
+  return accounts.some((account) => account.status === 'ACTIVE') ? 'inline' : 'receipts';
+}
+
 export function DocumentDetailPanel({
   companyId,
   document,
@@ -72,6 +79,8 @@ export function DocumentDetailPanel({
   onChanged,
   onNewReceipt,
   bankAccounts = [],
+  bankLookupState = 'ready',
+  onRetryBankAccounts,
   onReceiptRecorded,
 }: {
   companyId: string;
@@ -85,6 +94,8 @@ export function DocumentDetailPanel({
   onChanged: (document: SalesDocument) => void;
   onNewReceipt?: (document: SalesDocument) => void;
   bankAccounts?: BankAccount[];
+  bankLookupState?: ReceiptBankLookupState;
+  onRetryBankAccounts?: () => void;
   onReceiptRecorded?: () => void;
 }) {
   const { locale } = usePreferences();
@@ -290,11 +301,12 @@ export function DocumentDetailPanel({
   const openPoisha = toBigIntSafe(document.arOutstandingPoisha);
   const isReversed = document.status === 'REVERSED';
   const receiptPayable = isPosted && !isCredit && canPost && openPoisha > 0n;
-  const hasActiveBank = bankAccounts.some((bank) => bank.status === 'ACTIVE');
+  const destination = receiptDestination(bankLookupState, bankAccounts);
+  const canOpenReceipt = destination === 'inline' || (destination === 'receipts' && Boolean(onNewReceipt));
 
   const openReceipt = () => {
-    if (!hasActiveBank && onNewReceipt) onNewReceipt(document);
-    else setReceiptDrawerOpen(true);
+    if (destination === 'inline') setReceiptDrawerOpen(true);
+    if (destination === 'receipts') onNewReceipt?.(document);
   };
 
   const handleReceiptRecorded = async (receiptNumber: string) => {
@@ -368,6 +380,7 @@ export function DocumentDetailPanel({
       label: L('Record Receipt', 'রিসিট রেকর্ড'),
       icon: <Receipt size={15} />,
       onClick: openReceipt,
+      disabled: !canOpenReceipt,
     });
   }
   const primaryAction: DocumentAction = { ...(flowActions[0] ?? printAction), tone: 'primary' };
@@ -419,9 +432,9 @@ export function DocumentDetailPanel({
           id: 'ar',
           label: L('AR Outstanding', 'এআর বাকি'),
           value: document.arOutstandingPoisha === null ? '—' : formatPoishaBdt(openPoisha, locale),
-          onClick: receiptPayable ? openReceipt : undefined,
-          active: receiptPayable,
-          badge: receiptPayable ? L('Collect', 'আদায়') : undefined,
+          onClick: receiptPayable && canOpenReceipt ? openReceipt : undefined,
+          active: receiptPayable && canOpenReceipt,
+          badge: receiptPayable && canOpenReceipt ? L('Collect', 'আদায়') : undefined,
         }]),
     {
       id: 'journal',
@@ -461,6 +474,15 @@ export function DocumentDetailPanel({
         steps={steps}
         smartButtons={smartButtons}
       />
+      {receiptPayable && bankLookupState === 'pending' ? (
+        <div role="status" className="text-[13px] text-ql-ink-muted">{L('Loading payment accounts…', 'পরিশোধের হিসাব লোড হচ্ছে…')}</div>
+      ) : null}
+      {receiptPayable && bankLookupState === 'error' ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-ql-card border border-ql-border bg-ql-surface-muted p-3 text-sm">
+          <span>{L('Payment accounts could not be loaded.', 'পরিশোধের হিসাব লোড করা যায়নি।')}</span>
+          <button type="button" className="ql-btn ql-btn-secondary ql-btn-sm" onClick={onRetryBankAccounts}>{L('Retry', 'আবার চেষ্টা করুন')}</button>
+        </div>
+      ) : null}
       <section className="ql-card p-4 sm:p-5">
 
         {document.status === 'REVERSED' ? (

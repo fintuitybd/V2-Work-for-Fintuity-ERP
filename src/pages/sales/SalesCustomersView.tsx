@@ -7,7 +7,7 @@ import { localized } from '../../core/i18n';
 import { masterApi, type Party } from '../../masters/api';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { queryKeys } from '../../query/keys';
-import { salesPaths } from './salesWorkstation';
+import { customerStatementPath } from './salesWorkstation';
 
 const PAGE_SIZE = 25;
 
@@ -70,8 +70,7 @@ export function SalesCustomersView() {
             width: 'minmax(120px, 0.8fr)',
             cell: (party: Party) => (
               <Link
-                to={salesPaths.ageing}
-                state={{ customerId: party.id }}
+                to={customerStatementPath(party.id)}
                 className="rounded-ql-control font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
               >
                 {L('View statement', 'বিবরণী দেখুন')}
