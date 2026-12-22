@@ -4,22 +4,23 @@
 
 ## Current Pointer (Parsed by `scripts/session-preflight.mjs`)
 
-- **Active Phase:** `PHASE_03B`
-- **Active Task:** `Task 4 — Keyboard-First Bank Reconciliation`
-- **Last Verified SHA:** `9c0c375`
+- **Active Phase:** `PHASE_03C`
+- **Active Task:** `Task 5 — Accounting, Statement Studio, Payroll & Settings`
+- **Last Verified SHA:** `ad02e09`
 - **Active Prompt File:** `docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_03_FRONTEND_REDESIGN_WORKSTATIONS.md`
-- **Next Action:** `Complete Task 4 on feat/phase-03b-spend-banking and run the Slice 3B gate.`
+- **Next Action:** `Start Slice 3C from the checked-in Phase 03B checkpoint or its integrated equivalent.`
 
 ---
 
 ## Active Copy-Paste Prompt for Next Fresh Session
 
 ```text
-Continue Fintuity World-Stage ERP Phase 03B in C:\Fintuity\V2-Work-for-Fintuity-ERP.
-1. Run npm run preflight first. Confirm 41 SQL migrations and the Task 3 checkpoint with code SHA 9c0c375.
-2. Load erp-session-orchestrator and erp-workstation-ux. Read EXECUTION_STATE.md, DESIGN.md, and only Slice 3B in PHASE_03_FRONTEND_REDESIGN_WORKSTATIONS.md.
-3. Continue feat/phase-03b-spend-banking with Task 4. Keep one active implementer and review code with spec-reviewer followed by code-reviewer.
-4. Run the Slice 3B Vitest selectors, impeccable detector, and live ERP browser QA for Purchases and Banking. Commit and checkpoint Task 4, then mark 03B DONE and provide the Phase 03C prompt when verification passes.
+Continue Fintuity World-Stage ERP Phase 03C in C:\Fintuity\V2-Work-for-Fintuity-ERP.
+1. Run npm run preflight first. Confirm a clean worktree, 41 SQL migrations, and Phase 03B DONE with verified code SHA ad02e09.
+2. Load .agents/skills/erp-session-orchestrator/SKILL.md and .agents/skills/erp-workstation-ux/SKILL.md. Read EXECUTION_STATE.md, DESIGN.md, and only Slice 3C of docs/superpowers/plans/2026-12-02-world-stage-erp/prompts/PHASE_03_FRONTEND_REDESIGN_WORKSTATIONS.md.
+3. Create feat/phase-03c-accounting-reports from the checked-in Phase 03B checkpoint on feat/phase-03b-spend-banking, or from main if it already contains that checkpoint.
+4. Complete the Accounting, Statement Studio, Payroll, and Settings redesign, then retire the split-brain demo engine and finish Practice Cockpit as specified in Slice 3C. Keep one active implementer and review each task with spec-reviewer followed by code-reviewer. Commit and checkpoint EXECUTION_STATE.md after every task.
+5. Run the Slice 3C and Phase 03 final gates, including live ERP browser QA and final review. When green, mark 03C and Phase 03 DONE and provide the Phase 04 prompt.
 ```
 
 ---
@@ -32,8 +33,8 @@ Continue Fintuity World-Stage ERP Phase 03B in C:\Fintuity\V2-Work-for-Fintuity-
 | **01**  | Postgres `FORCE RLS`, Period Cubes, >1k Assets, `pg-boss`, S3 Vault                          |  `DONE`   | `ff2a83c` | `74111a9` | Tasks 1–4 + `final-reviewer` (`ff2a83c..e98fe90`) + `re-reviewer` (`e98fe90..74111a9`) ✅ (`typecheck`/`lint`/`check:secrets`/`drill:backup-restore` exit 0; `npm test` 44 files 297/297; `test:server` 49 files 392/392)                                                                                                                                                                                                                                                                                                                                                                                         |
 | **02**  | Precision OS V3 Tokens, TanStack Query, 6-Hub Shell, Virtual DataGrid, `/dashboard/snapshot` |  `DONE`   | `ba483be` | `10bc711` | PostgreSQL 16.15 on dc995b2 passed migrate (41/41), test:server (397/397), drill:backup-restore (103 tables, grants and FORCE RLS), selfcheck:render, build and check:bundle (127/127). Live /app QA on 10bc711 passed typecheck, targeted tests (32/32), detect=[], console=0 after sign-in, 1440/768/375, Light/Dark/.hc, EN/BN, contrast, keyboard, grid sort/overflow, drawer focus and injected-error recovery.                                                                                                                                                                                              |
 | **03A** | Redesigned Command Center (`/app`) + Sales/AR Workstation                                    |  `DONE`   | `3c0c409` | `84bf2b1` | Task 1 checkpoint c677161 and Task 2 code 84bf2b1, with sequential spec and code approval. Sales nested views, invoice grid/composer, receipt drawer, and shared dated receivables. Typecheck, scoped lint, 37/37 slice tests, 22/22 PostgreSQL 16.15 Sales/Dashboard tests, detect=[], selfcheck:render, build, and check:bundle (126/126) passed. Live QA: console=0, 1440/768/375, Light/Dark/.hc, EN/BN, contrast, keyboard/drawer focus, grid overflow/pagination/sort/CSV, 500/retry, statement/debit deep links, configured VAT save, and distinct repeated receipts with Paid and Command Center refresh. |
-| **03B** | Spend/AP Split-Screen PDF+OCR Studio + 1-Key Banking Reconcile Queue | `IN PROGRESS` | `008e07f` | `9c0c375` | Task 3 implemented and approved by spec-reviewer then code-reviewer. Typecheck, scoped lint, 30/30 UI and purity checks, 19/19 PostgreSQL purchases/vault tests, detect=[], and 129 bundle budgets passed during Task 3. Live Purchases 1440/768/375, light/dark/hc, EN/BN, PDF drop and zoom, keyboard coding, matching, attachment link, payment drawer and 500/retry passed. Final slice reruns pending. |
-| **03C** | Accounting/Reports/Payroll/Settings Redesign + Retire 30K Demo + Practice Cockpit            | `PENDING` |     —     |     —     | Blocked on Phase 03B                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **03B** | Spend/AP split document coding + keyboard-first bank reconciliation | `DONE` | `008e07f` | `ad02e09` | Task 3 and Task 4 passed sequential spec and code review. Typecheck and scoped lint exit 0. Requested Vitest selectors 32/32, dashboard/purity/CSP 14/14, PostgreSQL integration 29/29, impeccable detect=[], render smoke, production build, bundle and built-security checks passed. UI QA: console=0, no unexpected API errors, viewports=1440/768/375 PASS, themes=light/dark/hc PASS, locales=en/BN PASS, keyboard and injected error recovery PASS. |
+| **03C** | Accounting/Reports/Payroll/Settings Redesign + Retire 30K Demo + Practice Cockpit | `PENDING` | — | — | Ready for Task 5 after the checked-in Phase 03B checkpoint. |
 | **04**  | Passkeys/MFA, SAML/OIDC SSO, SCIM, Custom RBAC/ABAC, OpenAPI v2, Webhooks, PDF/A-3, OTel     | `PENDING` |     —     |     —     | Blocked on Phase 03C                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **05**  | ISO 4217 Multi-Currency (IAS 21), Multi-Book, N-Dimensions, Multi-Entity Consolidation       | `PENDING` |     —     |     —     | Blocked on Phase 04                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **06**  | `CountryLocalizationPack` SDK (`@fintuity/pack-bd`), ICU i18n + RTL, Global Tax/E-Invoicing  | `PENDING` |     —     |     —     | Blocked on Phase 05                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -67,6 +68,8 @@ Continue Fintuity World-Stage ERP Phase 03B in C:\Fintuity\V2-Work-for-Fintuity-
 ## Phase 03B Task Checkpoints
 
 - **Task 3** `008e07f..9c0c375` adds the nested Purchases views, bill inbox and authenticated vault preview, coding sheet and PO/GRN match preview, plus attachment-link recovery on the saved draft route. The supplier payment drawer and payment workflow were exercised live. Source review approved the final recovery fix. Next task is the Banking queue.
+
+- **Task 4** `74c0ea0..ad02e09` adds nested Banking routes, account switching, a paged two-column statement queue, J/K/Enter/C/T shortcuts, optimistic match rollback and stable queue transfer replay. Spec and code re-reviews approved the financial, focus, and build fixes. Production browser QA exercised keyboard selection, a real match after injected rollback, draft journal creation, transfer direction and replay, bank switching, deep links, empty/loading states, Bangla 500/retry, and palette navigation. Purchases QA also exercised link recovery across reload for a saved draft, image/PDF previews, and a partial payment. The separate end-of-slice reviewer could not run because agent credits were exhausted. The task-level reviewers approved the final changes, and the session owner checked the integrated diff and gates.
 
 ---
 
