@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { usePreferences } from '../../preferences/AppPreferences';
-
-GlobalWorkerOptions.workerSrc = workerUrl;
 
 export default function PdfPreview({ blob, zoom }: { blob: Blob; zoom: number }) {
   const { locale } = usePreferences();
@@ -17,12 +14,17 @@ export default function PdfPreview({ blob, zoom }: { blob: Blob; zoom: number })
 
   useEffect(() => {
     let active = true;
-    let loading: ReturnType<typeof getDocument> | undefined;
+    let loading: PDFDocumentLoadingTask | undefined;
     void (async () => {
       try {
-        const bytes = await blob.arrayBuffer();
+        const [bytes, pdfjs, worker] = await Promise.all([
+          blob.arrayBuffer(),
+          import('pdfjs-dist'),
+          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+        ]);
         if (!active) return;
-        loading = getDocument({ data: bytes, enableXfa: false, useWasm: false });
+        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+        loading = pdfjs.getDocument({ data: bytes, enableXfa: false, useWasm: false });
         const result = await loading.promise;
         if (active) setPdf(result);
       } catch {

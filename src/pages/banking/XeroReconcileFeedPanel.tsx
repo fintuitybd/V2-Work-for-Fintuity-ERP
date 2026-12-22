@@ -347,12 +347,14 @@ export function XeroReconcileFeedPanel({
       </p>
     );
   const selectView = (view: QueueView) => {
+    focusActionForLine.current = '';
     setSelection({ view, offset: 0 });
     setActiveId('');
     mutation.reset();
     setNotice('');
   };
   const page = (offset: number) => {
+    focusActionForLine.current = '';
     setSelection({ view: selection.view, offset });
     setActiveId('');
     mutation.reset();
@@ -369,6 +371,7 @@ export function XeroReconcileFeedPanel({
         : Boolean(draft.transferBankId) && canTransferLine;
   const selectLine = (lineId: string) => {
     if (lineId === active?.id) return;
+    focusActionForLine.current = '';
     setActiveId(lineId);
     mutation.reset();
     setNotice('');
