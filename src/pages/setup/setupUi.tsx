@@ -1,14 +1,8 @@
-import {
-  cloneElement,
-  isValidElement,
-  useId,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
-import { CircleAlert, CheckCircle2, Info } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Info } from 'lucide-react';
+import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from 'react';
 import { ApiError } from '../../auth/api';
-import { localized, type Locale } from '../../core/i18n';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
+import { localized, type Locale } from '../../core/i18n';
 
 export const INPUT_CLASS = 'ql-input min-h-9 w-full py-1.5 text-[13px]';
 export const SELECT_CLASS = 'ql-select min-h-9 w-full py-1.5 text-[13px]';
@@ -45,9 +39,7 @@ export function Field({
       (childElement.type === 'input' || childElement.type === 'select' || childElement.type === 'textarea');
     const existingId = typeof childElement.props.id === 'string' ? childElement.props.id : undefined;
     const existingDescribedBy =
-      typeof childElement.props['aria-describedby'] === 'string'
-        ? childElement.props['aria-describedby']
-        : undefined;
+      typeof childElement.props['aria-describedby'] === 'string' ? childElement.props['aria-describedby'] : undefined;
 
     if (isNativeControl || existingId) {
       const inputId = existingId ?? generatedId;
@@ -115,21 +107,31 @@ export function ErrorBanner({
   message,
   details,
   locale,
+  onRetry,
 }: {
   message: string;
   details?: unknown;
   locale?: Locale;
+  onRetry?: () => void;
 }) {
   const rows = importErrorRows(details);
   const resolvedLocale = activeLocale(locale);
   const L = (en: string, bn: string) => localized(resolvedLocale, en, bn);
 
   return (
-    <div role="alert" className="rounded-ql border border-ql-danger/35 bg-ql-danger-soft px-3.5 py-2.5 text-[13px] text-ql-danger">
+    <div
+      role="alert"
+      className="rounded-ql border border-ql-danger/35 bg-ql-danger-soft px-3.5 py-2.5 text-[13px] text-ql-danger"
+    >
       <p className="flex items-start gap-2 font-semibold">
         <CircleAlert size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>{message}</span>
       </p>
+      {onRetry ? (
+        <button type="button" className="ql-btn ql-btn-secondary mt-2" onClick={onRetry}>
+          {L('Retry', 'আবার চেষ্টা করুন')}
+        </button>
+      ) : null}
       {rows.length > 0 ? (
         <ul className="mt-2 max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-[12px]">
           {rows.slice(0, 40).map((row, index) => (
@@ -151,11 +153,13 @@ export function Notice({ message, tone = 'info' }: { message: string; tone?: 'in
       : tone === 'warning'
         ? 'border-ql-warning/35 bg-ql-warning-soft text-ql-ink'
         : 'border-ql-border bg-ql-surface-muted text-ql-ink-muted';
-  const iconTone =
-    tone === 'success' ? 'text-ql-success' : tone === 'warning' ? 'text-ql-warning' : 'text-ql-brand';
+  const iconTone = tone === 'success' ? 'text-ql-success' : tone === 'warning' ? 'text-ql-warning' : 'text-ql-brand';
   const Icon = tone === 'success' ? CheckCircle2 : tone === 'warning' ? CircleAlert : Info;
   return (
-    <div role="status" className={`flex items-start gap-2 rounded-ql border px-3.5 py-2.5 text-[13px] leading-relaxed ${styles}`}>
+    <div
+      role="status"
+      className={`flex items-start gap-2 rounded-ql border px-3.5 py-2.5 text-[13px] leading-relaxed ${styles}`}
+    >
       <Icon size={15} className={`mt-0.5 shrink-0 ${iconTone}`} aria-hidden="true" />
       <span>{message}</span>
     </div>

@@ -1,10 +1,10 @@
+import ExcelJS from 'exceljs';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import ExcelJS from 'exceljs';
-import { AppError } from '../errors.ts';
-import { withReadOnlySnapshot, withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
 import { formatPoishaAsBdt } from '../company/money.ts';
+import { withReadOnlySnapshot, withTransaction } from '../db/transaction.ts';
+import { AppError } from '../errors.ts';
 import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
 import { sanitizeCellValue } from './export.ts';
 import { resolveNoteRef } from './statements.ts';
@@ -85,6 +85,8 @@ export interface StatementDrillDownLevel1Account {
 
 export interface StatementDrillDownLevel2Journal {
   journalId: string;
+  sourceDocumentId?: string | null;
+  sourceDocumentType?: 'sales_document' | 'purchase_document';
   journalNumber: string;
   postingDate: string;
   sourceModule: string;
@@ -1322,6 +1324,7 @@ export async function getStatementDrillDown(
     noteRef?: string;
     accountCode?: string;
     accountId?: string;
+    branchId?: string;
     fromDate: string;
     toDate: string;
   },
@@ -1341,7 +1344,7 @@ export async function getStatementDrillDown(
     }>(
       `SELECT id, code, name_en, sub_category, ifrs_category, account_type, statement_note_ref
          FROM accounts
-        WHERE company_id = $1 AND is_active = true
+        WHERE company_id = $1
         ORDER BY code ASC`,
       [companyId],
     );
@@ -1382,8 +1385,9 @@ export async function getStatementDrillDown(
           AND jl.account_id = ANY($2::uuid[])
           AND j.posting_date < $3::date
           AND j.status IN ('POSTED', 'REVERSED')
+          AND ($4::text IS NULL OR CASE WHEN $4 = 'UNASSIGNED' THEN j.branch_id IS NULL ELSE j.branch_id::text = $4 END)
         GROUP BY jl.account_id`,
-      [companyId, targetAccountIds, fromDate],
+      [companyId, targetAccountIds, fromDate, input.branchId ?? null],
     );
     const openingMap = new Map(
       openingQuery.rows.map((r) => [r.account_id, { debit: BigInt(r.total_debit), credit: BigInt(r.total_credit) }]),
@@ -1404,8 +1408,9 @@ export async function getStatementDrillDown(
           AND j.posting_date >= $3::date
           AND j.posting_date <= $4::date
           AND j.status IN ('POSTED', 'REVERSED')
+          AND ($5::text IS NULL OR CASE WHEN $5 = 'UNASSIGNED' THEN j.branch_id IS NULL ELSE j.branch_id::text = $5 END)
         GROUP BY jl.account_id`,
-      [companyId, targetAccountIds, fromDate, toDate],
+      [companyId, targetAccountIds, fromDate, toDate, input.branchId ?? null],
     );
     const periodMap = new Map(
       periodQuery.rows.map((r) => [r.account_id, { debit: BigInt(r.total_debit), credit: BigInt(r.total_credit) }]),
@@ -1452,6 +1457,7 @@ export async function getStatementDrillDown(
       journal_number: string;
       posting_date: Date;
       source_module: string;
+      source_doc_id: string | null;
       narration_en: string;
       account_code: string;
       debit_poisha: string;
@@ -1462,7 +1468,7 @@ export async function getStatementDrillDown(
       entry_hash: string | null;
       prev_hash: string | null;
     }>(
-      `SELECT j.id AS journal_id, j.journal_number, j.posting_date, j.source_module, j.narration_en,
+      `SELECT j.id AS journal_id, j.journal_number, j.posting_date, j.source_module, j.source_doc_id, j.narration_en,
               a.code AS account_code, jl.debit_poisha::text AS debit_poisha,
               jl.credit_poisha::text AS credit_poisha, jl.party_reference, jl.party_name, jl.id AS line_id,
               j.entry_hash, j.prev_hash
@@ -1474,9 +1480,10 @@ export async function getStatementDrillDown(
           AND j.posting_date >= $3::date
           AND j.posting_date <= $4::date
           AND j.status IN ('POSTED', 'REVERSED')
+          AND ($5::text IS NULL OR CASE WHEN $5 = 'UNASSIGNED' THEN j.branch_id IS NULL ELSE j.branch_id::text = $5 END)
         ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC, jl.line_no ASC
         LIMIT 1000`,
-      [companyId, targetAccountIds, fromDate, toDate],
+      [companyId, targetAccountIds, fromDate, toDate, input.branchId ?? null],
     );
     const chainVerification = await verifyCompanyJournalHashChain(db, companyId);
 
@@ -1484,6 +1491,13 @@ export async function getStatementDrillDown(
       const postDateStr = formatDatabaseDate(row.posting_date);
       return {
         journalId: row.journal_id,
+        sourceDocumentId: row.source_doc_id,
+        sourceDocumentType:
+          row.source_module === 'SALES'
+            ? 'sales_document'
+            : row.source_module === 'PURCHASES'
+              ? 'purchase_document'
+              : undefined,
         journalNumber: row.journal_number,
         postingDate: postDateStr,
         sourceModule: row.source_module,

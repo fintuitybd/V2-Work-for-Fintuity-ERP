@@ -1,3 +1,4 @@
+import { ledgerPaths, reportPaths } from './workstationPaths';
 // Production navigation for the server-backed application.
 //
 // This module is deliberately free of React and API imports so the role-aware navigation can be
@@ -9,13 +10,7 @@ import type { ServerPermission } from '../auth/types';
 export type NavigationGroupKey = 'OPERATIONS' | 'ACCOUNTING' | 'CONTROL' | 'ADMIN';
 
 export type NavigationHubKey =
-  | 'COMMAND_CENTER'
-  | 'SALES'
-  | 'PURCHASES'
-  | 'BANKING'
-  | 'ACCOUNTING'
-  | 'PEOPLE_REPORTS'
-  | 'SETTINGS';
+  'COMMAND_CENTER' | 'SALES' | 'PURCHASES' | 'BANKING' | 'ACCOUNTING' | 'PEOPLE_REPORTS' | 'SETTINGS';
 
 export const PRIMARY_HUB_KEYS: readonly NavigationHubKey[] = [
   'COMMAND_CENTER',
@@ -481,8 +476,7 @@ export function getQuickCreateItems(access: NavigationAccess): QuickCreateItem[]
   if (!access.hasCompany) return [];
   return QUICK_CREATE_DEFINITIONS.filter(
     ({ item, companyPermission }) =>
-      canAccessSection(SECTION_BY_KEY[item.section], access) &&
-      access.hasCompanyPermission(companyPermission),
+      canAccessSection(SECTION_BY_KEY[item.section], access) && access.hasCompanyPermission(companyPermission),
   ).map(({ item }) => item);
 }
 
@@ -513,6 +507,8 @@ interface PatternRouteRule {
 }
 
 const ROOT_REDIRECTS: Readonly<Record<string, { section: SectionKey; redirectTo: string }>> = {
+  '/app/payroll': { section: 'PAYROLL', redirectTo: '/app/payroll/runs' },
+  '/app/reports': { section: 'REPORTS', redirectTo: reportPaths.PROFIT_AND_LOSS },
   '/app/home': { section: 'HOME', redirectTo: '/app' },
   '/app/accounting': { section: 'LEDGER', redirectTo: '/app/accounting/journals' },
   '/app/settings': { section: 'SETUP', redirectTo: '/app/settings/company' },
@@ -527,7 +523,12 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/sales/orders', section: 'SALES', subLabelEn: 'Orders', subLabelBn: 'অর্ডার' },
   { path: '/app/sales/quotes', section: 'SALES', subLabelEn: 'Quotes', subLabelBn: 'কোটেশন' },
   { path: '/app/sales/credit-notes', section: 'SALES', subLabelEn: 'Credit notes', subLabelBn: 'ক্রেডিট নোট' },
-  { path: '/app/sales/credit-notes/new', section: 'SALES', subLabelEn: 'New credit note', subLabelBn: 'নতুন ক্রেডিট নোট' },
+  {
+    path: '/app/sales/credit-notes/new',
+    section: 'SALES',
+    subLabelEn: 'New credit note',
+    subLabelBn: 'নতুন ক্রেডিট নোট',
+  },
   { path: '/app/sales/receipts', section: 'SALES', subLabelEn: 'Receipts', subLabelBn: 'প্রাপ্তি' },
   { path: '/app/sales/customers', section: 'SALES', subLabelEn: 'Customers', subLabelBn: 'গ্রাহক' },
   { path: '/app/sales/ageing', section: 'SALES', subLabelEn: 'AR ageing', subLabelBn: 'প্রাপ্য এজিং' },
@@ -557,6 +558,16 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/banking/forecast', section: 'BANKING', subLabelEn: 'Cash forecast', subLabelBn: 'নগদ পূর্বাভাস' },
   { path: '/app/banking/treasury', section: 'TREASURY', subLabelEn: 'Treasury', subLabelBn: 'কোষাগার' },
   { path: '/app/treasury', section: 'TREASURY' },
+  { path: '/app/banking/treasury/liabilities', section: 'TREASURY', subLabelEn: 'Liabilities', subLabelBn: 'দায়' },
+  {
+    path: '/app/banking/treasury/summary',
+    section: 'TREASURY',
+    subLabelEn: 'Challan summary',
+    subLabelBn: 'চালান সারসংক্ষেপ',
+  },
+  { path: '/app/banking/treasury/challans', section: 'TREASURY', subLabelEn: 'Challans', subLabelBn: 'চালান' },
+  { path: '/app/banking/treasury/certificates', section: 'TREASURY', subLabelEn: 'Certificates', subLabelBn: 'সনদ' },
+  { path: '/app/banking/treasury/proof', section: 'TREASURY', subLabelEn: 'Deposit proof', subLabelBn: 'জমার প্রমাণ' },
   // Accounting (nested + legacy direct routes)
   { path: '/app/accounting/journals', section: 'LEDGER', subLabelEn: 'Journals', subLabelBn: 'জার্নাল' },
   { path: '/app/accounting/coa', section: 'LEDGER', subLabelEn: 'Chart of accounts', subLabelBn: 'হিসাবের চার্ট' },
@@ -564,8 +575,17 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/accounting/fixed-assets', section: 'LEDGER', subLabelEn: 'Fixed assets', subLabelBn: 'স্থায়ী সম্পদ' },
   { path: '/app/accounting/inventory', section: 'INVENTORY', subLabelEn: 'Inventory', subLabelBn: 'মজুদ' },
   { path: '/app/accounting/masters', section: 'MASTERS', subLabelEn: 'Master data', subLabelBn: 'মাস্টার ডেটা' },
-  { path: '/app/accounting/close', section: 'CLOSE', subLabelEn: 'Close & controls', subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ' },
+  {
+    path: '/app/accounting/close',
+    section: 'CLOSE',
+    subLabelEn: 'Close & controls',
+    subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ',
+  },
   { path: '/app/accounting/audit', section: 'AUDIT', subLabelEn: 'Audit log', subLabelBn: 'অডিট লগ' },
+  { path: ledgerPaths.NEW, section: 'LEDGER', subLabelEn: 'New journal', subLabelBn: 'নতুন জার্নাল' },
+  { path: ledgerPaths.PERIODS, section: 'LEDGER', subLabelEn: 'Periods', subLabelBn: 'হিসাবকাল' },
+  { path: ledgerPaths.OPENING, section: 'LEDGER', subLabelEn: 'Opening balances', subLabelBn: 'উদ্বোধনী ব্যালেন্স' },
+  { path: ledgerPaths.RECURRING, section: 'LEDGER', subLabelEn: 'Recurring journals', subLabelBn: 'পৌনঃপুনিক জার্নাল' },
   { path: '/app/ledger', section: 'LEDGER' },
   { path: '/app/ledger/new', section: 'LEDGER', subLabelEn: 'New journal', subLabelBn: 'নতুন জার্নাল' },
   { path: '/app/ledger/trial-balance', section: 'LEDGER', subLabelEn: 'Trial balance', subLabelBn: 'রেওয়ামিল' },
@@ -580,10 +600,113 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/payroll/runs', section: 'PAYROLL', subLabelEn: 'Runs', subLabelBn: 'রান' },
   { path: '/app/payroll/employees', section: 'PAYROLL', subLabelEn: 'Employees', subLabelBn: 'কর্মী' },
   { path: '/app/reports', section: 'REPORTS' },
-  { path: '/app/reports/vat-return', section: 'REPORTS', subLabelEn: 'VAT return', subLabelBn: 'ভ্যাট রিটার্ন' },
-  { path: '/app/reports/trial-balance', section: 'REPORTS', subLabelEn: 'Trial balance', subLabelBn: 'রেওয়ামিল' },
-  { path: '/app/reports/ar-ageing', section: 'REPORTS', subLabelEn: 'AR ageing', subLabelBn: 'প্রাপ্য এজিং' },
-  { path: '/app/reports/ap-ageing', section: 'REPORTS', subLabelEn: 'AP ageing', subLabelBn: 'প্রদেয় এজিং' },
+  {
+    path: reportPaths.PROFIT_AND_LOSS,
+    section: 'REPORTS',
+    subLabelEn: 'Profit or loss',
+    subLabelBn: 'মুনাফা বা ক্ষতি',
+  },
+  {
+    path: reportPaths.BALANCE_SHEET,
+    section: 'REPORTS',
+    subLabelEn: 'Financial position',
+    subLabelBn: 'আর্থিক অবস্থান',
+  },
+  { path: reportPaths.CASH_FLOW, section: 'REPORTS', subLabelEn: 'Cash flows', subLabelBn: 'নগদ প্রবাহ' },
+  {
+    path: reportPaths.CHANGES_IN_EQUITY,
+    section: 'REPORTS',
+    subLabelEn: 'Changes in equity',
+    subLabelBn: 'ইকুইটির পরিবর্তন',
+  },
+  { path: reportPaths.TRIAL_BALANCE, section: 'REPORTS', subLabelEn: 'Trial balance', subLabelBn: 'রেওয়ামিল' },
+  {
+    path: reportPaths.CFO_ANALYTICS,
+    section: 'REPORTS',
+    subLabelEn: 'Financial ratios & analysis',
+    subLabelBn: 'আর্থিক অনুপাত ও বিশ্লেষণ',
+  },
+  {
+    path: reportPaths.VAT_RETURN_DRAFT,
+    section: 'REPORTS',
+    subLabelEn: 'Mushak 9.1 VAT Return',
+    subLabelBn: 'মূসক ৯.১ ভ্যাট রিটার্ন',
+  },
+  {
+    path: reportPaths.VAT_PURCHASE_REGISTER,
+    section: 'REPORTS',
+    subLabelEn: 'VAT purchase (6.1)',
+    subLabelBn: 'ভ্যাট ক্রয় (৬.১)',
+  },
+  {
+    path: reportPaths.VAT_SALES_REGISTER,
+    section: 'REPORTS',
+    subLabelEn: 'VAT sales (6.2)',
+    subLabelBn: 'ভ্যাট বিক্রয় (৬.২)',
+  },
+  {
+    path: reportPaths.MUSHAK_6_2_1,
+    section: 'REPORTS',
+    subLabelEn: 'Mushak 6.2.1 (Trading)',
+    subLabelBn: 'মূসক ৬.২.১ (ট্রেডিং)',
+  },
+  {
+    path: reportPaths.MUSHAK_6_5,
+    section: 'REPORTS',
+    subLabelEn: 'Mushak 6.5 transfer',
+    subLabelBn: 'মূসক ৬.৫ স্থানান্তর',
+  },
+  {
+    path: reportPaths.MUSHAK_6_8,
+    section: 'REPORTS',
+    subLabelEn: 'Mushak 6.8 debit notes',
+    subLabelBn: 'মূসক ৬.৮ ডেবিট নোট',
+  },
+  {
+    path: reportPaths.MUSHAK_6_10,
+    section: 'REPORTS',
+    subLabelEn: 'Mushak 6.10 (>200k)',
+    subLabelBn: 'মূসক ৬.১০ (>২ লাখ)',
+  },
+  {
+    path: reportPaths.WITHHOLDING_REGISTER,
+    section: 'REPORTS',
+    subLabelEn: 'VDS/TDS register',
+    subLabelBn: 'ভিডিএস/টিডিএস রেজিস্টার',
+  },
+  {
+    path: reportPaths.CORPORATE_TAX,
+    section: 'REPORTS',
+    subLabelEn: 'Corporate tax (s.30 / s.163)',
+    subLabelBn: 'কর্পোরেট কর (ধারা ৩০ / ১৬৩)',
+  },
+  {
+    path: reportPaths.SECTION_177_RETURN,
+    section: 'REPORTS',
+    subLabelEn: 'Monthly TDS (ITA s.177)',
+    subLabelBn: 'মাসিক টিডিএস (ধারা ১৭৭)',
+  },
+  {
+    path: reportPaths.QUARTERLY_TAX_RETURN,
+    section: 'REPORTS',
+    subLabelEn: 'Quarterly return (Q1–Q4)',
+    subLabelBn: 'ত্রৈমাসিক রিটার্ন (Q1–Q4)',
+  },
+  { path: reportPaths.GENERAL_LEDGER, section: 'REPORTS', subLabelEn: 'GL detail', subLabelBn: 'জিএল বিবরণ' },
+  { path: reportPaths.AR_AGEING, section: 'REPORTS', subLabelEn: 'Receivables ageing', subLabelBn: 'প্রাপ্য এজিং' },
+  { path: reportPaths.AP_AGEING, section: 'REPORTS', subLabelEn: 'Payables ageing', subLabelBn: 'প্রদেয় এজিং' },
+  {
+    path: reportPaths.STOCK_VALUATION,
+    section: 'REPORTS',
+    subLabelEn: 'Stock valuation',
+    subLabelBn: 'স্টক মূল্যায়ন',
+  },
+  {
+    path: reportPaths.JOURNAL_LISTING,
+    section: 'REPORTS',
+    subLabelEn: 'Journal listing',
+    subLabelBn: 'জার্নাল তালিকা',
+  },
   { path: '/app/compliance', section: 'COMPLIANCE' },
   // Settings (nested + legacy direct routes)
   { path: '/app/settings/company', section: 'SETUP', subLabelEn: 'Company', subLabelBn: 'কোম্পানি' },
@@ -591,7 +714,12 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/settings/team', section: 'TEAM', subLabelEn: 'Team & access', subLabelBn: 'টিম ও প্রবেশাধিকার' },
   { path: '/app/settings/security', section: 'ACCOUNT', subLabelEn: 'Security', subLabelBn: 'নিরাপত্তা' },
   { path: '/app/settings/integrations', section: 'SETUP', subLabelEn: 'Integrations', subLabelBn: 'ইন্টিগ্রেশন' },
-  { path: '/app/settings/account', section: 'ACCOUNT', subLabelEn: 'Account & sessions', subLabelBn: 'অ্যাকাউন্ট ও সেশন' },
+  {
+    path: '/app/settings/account',
+    section: 'ACCOUNT',
+    subLabelEn: 'Account & sessions',
+    subLabelBn: 'অ্যাকাউন্ট ও সেশন',
+  },
   { path: '/app/setup', section: 'SETUP' },
   { path: '/app/team', section: 'TEAM' },
   { path: '/app/account', section: 'ACCOUNT' },
@@ -602,19 +730,90 @@ const CANONICAL_STATIC_MAP = new Map<string, CanonicalRouteRule>(
 );
 
 const CANONICAL_PATTERN_ROUTES: readonly PatternRouteRule[] = [
-  { pattern: /^\/app\/sales\/(?:invoices|orders|quotes|credit-notes)\/[^/]+\/edit$/, section: 'SALES', subLabelEn: 'Edit draft', subLabelBn: 'খসড়া সম্পাদনা' },
-  { pattern: /^\/app\/sales\/orders\/[^/]+$/, section: 'SALES', subLabelEn: 'Pro forma detail', subLabelBn: 'প্রোফর্মার বিবরণ' },
-  { pattern: /^\/app\/sales\/quotes\/[^/]+$/, section: 'SALES', subLabelEn: 'Quote detail', subLabelBn: 'কোটেশনের বিবরণ' },
-  { pattern: /^\/app\/purchases\/approvals\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Payment approval', subLabelBn: 'পরিশোধ অনুমোদন' },
-  { pattern: /^\/app\/banking\/reconcile\/[^/]+\/[^/]+$/, section: 'BANKING', subLabelEn: 'Reconcile', subLabelBn: 'মিলকরণ' },
-  { pattern: /^\/app\/accounting\/close\/[^/]+\/[^/]+$/, section: 'CLOSE', subLabelEn: 'Close & controls', subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ' },
-  { pattern: /^\/app\/sales\/invoices\/[^/]+$/, section: 'SALES', subLabelEn: 'Invoice detail', subLabelBn: 'চালান বিবরণ' },
-  { pattern: /^\/app\/sales\/credit-notes\/[^/]+$/, section: 'SALES', subLabelEn: 'Credit note', subLabelBn: 'ক্রেডিট নোট' },
-  { pattern: /^\/app\/sales\/receipts\/[^/]+$/, section: 'SALES', subLabelEn: 'Receipt detail', subLabelBn: 'প্রাপ্তি বিবরণ' },
-  { pattern: /^\/app\/purchases\/bills\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Bill detail', subLabelBn: 'বিল বিবরণ' },
-  { pattern: /^\/app\/purchases\/payments\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Payment detail', subLabelBn: 'পরিশোধ বিবরণ' },
-  { pattern: /^\/app\/accounting\/journals\/[^/]+$/, section: 'LEDGER', subLabelEn: 'Journal detail', subLabelBn: 'জার্নাল বিবরণ' },
-  { pattern: /^\/app\/ledger\/journals\/[^/]+$/, section: 'LEDGER', subLabelEn: 'Journal detail', subLabelBn: 'জার্নাল বিবরণ' },
+  {
+    pattern: /^\/app\/accounting\/journals\/[^/]+\/edit$/,
+    section: 'LEDGER',
+    subLabelEn: 'Edit journal',
+    subLabelBn: 'জার্নাল সম্পাদনা',
+  },
+  {
+    pattern: /^\/app\/sales\/(?:invoices|orders|quotes|credit-notes)\/[^/]+\/edit$/,
+    section: 'SALES',
+    subLabelEn: 'Edit draft',
+    subLabelBn: 'খসড়া সম্পাদনা',
+  },
+  {
+    pattern: /^\/app\/sales\/orders\/[^/]+$/,
+    section: 'SALES',
+    subLabelEn: 'Pro forma detail',
+    subLabelBn: 'প্রোফর্মার বিবরণ',
+  },
+  {
+    pattern: /^\/app\/sales\/quotes\/[^/]+$/,
+    section: 'SALES',
+    subLabelEn: 'Quote detail',
+    subLabelBn: 'কোটেশনের বিবরণ',
+  },
+  {
+    pattern: /^\/app\/purchases\/approvals\/[^/]+$/,
+    section: 'PURCHASES',
+    subLabelEn: 'Payment approval',
+    subLabelBn: 'পরিশোধ অনুমোদন',
+  },
+  {
+    pattern: /^\/app\/banking\/reconcile\/[^/]+\/[^/]+$/,
+    section: 'BANKING',
+    subLabelEn: 'Reconcile',
+    subLabelBn: 'মিলকরণ',
+  },
+  {
+    pattern: /^\/app\/accounting\/close\/[^/]+\/[^/]+$/,
+    section: 'CLOSE',
+    subLabelEn: 'Close & controls',
+    subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ',
+  },
+  {
+    pattern: /^\/app\/sales\/invoices\/[^/]+$/,
+    section: 'SALES',
+    subLabelEn: 'Invoice detail',
+    subLabelBn: 'চালান বিবরণ',
+  },
+  {
+    pattern: /^\/app\/sales\/credit-notes\/[^/]+$/,
+    section: 'SALES',
+    subLabelEn: 'Credit note',
+    subLabelBn: 'ক্রেডিট নোট',
+  },
+  {
+    pattern: /^\/app\/sales\/receipts\/[^/]+$/,
+    section: 'SALES',
+    subLabelEn: 'Receipt detail',
+    subLabelBn: 'প্রাপ্তি বিবরণ',
+  },
+  {
+    pattern: /^\/app\/purchases\/bills\/[^/]+$/,
+    section: 'PURCHASES',
+    subLabelEn: 'Bill detail',
+    subLabelBn: 'বিল বিবরণ',
+  },
+  {
+    pattern: /^\/app\/purchases\/payments\/[^/]+$/,
+    section: 'PURCHASES',
+    subLabelEn: 'Payment detail',
+    subLabelBn: 'পরিশোধ বিবরণ',
+  },
+  {
+    pattern: /^\/app\/accounting\/journals\/[^/]+$/,
+    section: 'LEDGER',
+    subLabelEn: 'Journal detail',
+    subLabelBn: 'জার্নাল বিবরণ',
+  },
+  {
+    pattern: /^\/app\/ledger\/journals\/[^/]+$/,
+    section: 'LEDGER',
+    subLabelEn: 'Journal detail',
+    subLabelBn: 'জার্নাল বিবরণ',
+  },
   { pattern: /^\/app\/payroll\/runs\/[^/]+$/, section: 'PAYROLL', subLabelEn: 'Run detail', subLabelBn: 'রান বিবরণ' },
 ];
 
@@ -692,14 +891,7 @@ const PURCHASES_TAB_MAP: Readonly<Record<string, string>> = {
   APPROVALS: '/app/purchases/approvals',
 };
 
-const LEDGER_TAB_MAP: Readonly<Record<string, string>> = {
-  NEW: '/app/ledger/new',
-  JOURNALS: '/app/accounting/journals',
-  COA: '/app/accounting/coa',
-  TRIAL_BALANCE: '/app/accounting/trial-balance',
-  FIXED_ASSETS: '/app/accounting/fixed-assets',
-  PERIODS: '/app/ledger/periods',
-};
+const LEDGER_TAB_MAP: Readonly<Record<string, string>> = ledgerPaths;
 
 const PAYROLL_TAB_MAP: Readonly<Record<string, string>> = {
   RUNS: '/app/payroll/runs',
@@ -707,10 +899,8 @@ const PAYROLL_TAB_MAP: Readonly<Record<string, string>> = {
 };
 
 const REPORTS_TAB_MAP: Readonly<Record<string, string>> = {
-  VAT_RETURN_DRAFT: '/app/reports/vat-return',
-  TRIAL_BALANCE: '/app/reports/trial-balance',
-  AR_AGEING: '/app/reports/ar-ageing',
-  AP_AGEING: '/app/reports/ap-ageing',
+  ...reportPaths,
+  WITHHOLDING_RETURN: reportPaths.SECTION_177_RETURN,
 };
 
 /**
@@ -775,11 +965,15 @@ export function resolveLegacyQueryRedirect(pathname: string, search: string): st
       target = PURCHASES_TAB_MAP[tab]!;
       params.delete('tab');
     }
-  } else if (normalised === '/app/ledger') {
+  } else if (normalised === '/app/ledger' || normalised === '/app/accounting') {
     const journal = params.get('journal');
     if (journal) {
       target = `/app/accounting/journals/${encodeURIComponent(journal)}`;
       params.delete('journal');
+      params.delete('tab');
+    } else if (nextNew === '1') {
+      target = ledgerPaths.NEW;
+      params.delete('new');
       params.delete('tab');
     } else if (tab && LEDGER_TAB_MAP[tab]) {
       target = LEDGER_TAB_MAP[tab]!;
@@ -820,8 +1014,6 @@ export function navigationGroup(key: NavigationGroupKey): NavigationGroup {
 export function isKnownApplicationPrefix(pathname: string): boolean {
   return (
     resolveNavigationPath(pathname) !== null ||
-    NAVIGATION_SECTIONS.some(
-      (section) => pathname === section.path || pathname.startsWith(`${section.path}/`),
-    )
+    NAVIGATION_SECTIONS.some((section) => pathname === section.path || pathname.startsWith(`${section.path}/`))
   );
 }

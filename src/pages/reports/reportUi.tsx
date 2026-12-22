@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, Info, ShieldAlert } from 'lucide-react';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { localized } from '../../core/i18n';
 import { formatPoisha } from '../../core/money';
-import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import type {
   ReportCheck,
   ReportException,
@@ -12,43 +12,25 @@ import type {
 
 type MoneyFn = (poisha: bigint, options?: { sign?: boolean; symbol?: boolean }) => string;
 
-export function reportReviewLabel(status: ReportReviewStatus | string | null | undefined, locale: 'en-BD' | 'bn-BD'): string {
+export function reportReviewLabel(
+  status: ReportReviewStatus | string | null | undefined,
+  locale: 'en-BD' | 'bn-BD',
+): string {
   if (status === 'PENDING_TAX_COUNSEL') {
     return localized(locale, 'Ready for Tax Review', 'কর পর্যালোচনার জন্য প্রস্তুত');
   }
   return humanizeEnumLabel(status, locale);
 }
 
-export function ReportAmount({
-  value,
-  money,
-  muted = false,
-}: {
-  value: string;
-  money: MoneyFn;
-  muted?: boolean;
-}) {
+export function ReportAmount({ value, money, muted = false }: { value: string; money: MoneyFn; muted?: boolean }) {
   const poisha = BigInt(value);
   if (poisha === 0n) return <span className="ql-num text-ql-ink-subtle">—</span>;
-  return (
-    <span className={`ql-num ${muted ? 'text-ql-ink-muted' : 'text-ql-ink'}`}>
-      {money(poisha)}
-    </span>
-  );
+  return <span className={`ql-num ${muted ? 'text-ql-ink-muted' : 'text-ql-ink'}`}>{money(poisha)}</span>;
 }
 
-export function TemplateBadge({
-  template,
-  locale,
-}: {
-  template: ReportTemplate;
-  locale: 'en-BD' | 'bn-BD';
-}) {
+export function TemplateBadge({ template, locale }: { template: ReportTemplate; locale: 'en-BD' | 'bn-BD' }) {
   const status = template.reviewStatus;
-  const tone =
-    status === 'APPROVED'
-      ? 'ql-badge-success'
-      : 'ql-badge-warn';
+  const tone = status === 'APPROVED' ? 'ql-badge-success' : 'ql-badge-warn';
   const label =
     status === 'APPROVED'
       ? localized(locale, 'Template approved', 'টেমপ্লেট অনুমোদিত')
@@ -62,21 +44,11 @@ export function TemplateBadge({
   );
 }
 
-export function ReviewStatusBadge({
-  status,
-  locale,
-}: {
-  status: ReportReviewStatus;
-  locale: 'en-BD' | 'bn-BD';
-}) {
+export function ReviewStatusBadge({ status, locale }: { status: ReportReviewStatus; locale: 'en-BD' | 'bn-BD' }) {
   if (status === 'APPROVED') {
     return <span className="ql-badge ql-badge-success">{localized(locale, 'Approved', 'অনুমোদিত')}</span>;
   }
-  return (
-    <span className="ql-badge ql-badge-warn">
-      {reportReviewLabel(status, locale)}
-    </span>
-  );
+  return <span className="ql-badge ql-badge-warn">{reportReviewLabel(status, locale)}</span>;
 }
 
 export function CheckList({
@@ -100,7 +72,17 @@ export function CheckList({
         return (
           <div key={check.key} className={`rounded-xl border p-3 ${tone}`}>
             <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ql-ink">
-              <Icon size={13} className={check.passed ? 'mt-0.5 text-ql-success' : check.blocksExport ? 'mt-0.5 text-ql-danger' : 'mt-0.5 text-ql-warning'} aria-hidden />
+              <Icon
+                size={13}
+                className={
+                  check.passed
+                    ? 'mt-0.5 text-ql-success'
+                    : check.blocksExport
+                      ? 'mt-0.5 text-ql-danger'
+                      : 'mt-0.5 text-ql-warning'
+                }
+                aria-hidden
+              />
               <span>{localized(locale, check.labelEn, check.labelBn)}</span>
             </p>
             <p className="mt-1 text-[12px] leading-relaxed text-ql-ink-muted">
@@ -109,7 +91,9 @@ export function CheckList({
             {check.differencePoisha !== null && check.differencePoisha !== '0' ? (
               <p className="ql-num mt-1 text-[12px] font-semibold text-ql-danger">
                 {localized(locale, 'Difference', 'পার্থক্য')}:{' '}
-                {money ? money(BigInt(check.differencePoisha)) : formatPoisha(BigInt(check.differencePoisha), { locale })}
+                {money
+                  ? money(BigInt(check.differencePoisha))
+                  : formatPoisha(BigInt(check.differencePoisha), { locale })}
               </p>
             ) : null}
           </div>
@@ -119,18 +103,13 @@ export function CheckList({
   );
 }
 
-export function ExceptionList({
-  exceptions,
-  locale,
-}: {
-  exceptions: ReportException[];
-  locale: 'en-BD' | 'bn-BD';
-}) {
+export function ExceptionList({ exceptions, locale }: { exceptions: ReportException[]; locale: 'en-BD' | 'bn-BD' }) {
   if (exceptions.length === 0) {
     return (
       <div className="rounded-xl border border-ql-success/35 bg-ql-success-soft p-3 text-[12px] text-ql-ink">
         <p className="flex items-center gap-1.5 font-semibold">
-          <CircleCheck size={13} className="text-ql-success" aria-hidden /> {localized(locale, 'No exceptions recorded', 'কোনো ব্যতিক্রম নেই')}
+          <CircleCheck size={13} className="text-ql-success" aria-hidden />{' '}
+          {localized(locale, 'No exceptions recorded', 'কোনো ব্যতিক্রম নেই')}
         </p>
       </div>
     );
@@ -143,7 +122,11 @@ export function ExceptionList({
           className={`rounded-xl border p-3 ${entry.severity === 'BLOCKER' ? 'border-ql-danger/35 bg-ql-danger-soft' : entry.severity === 'WARNING' ? 'border-ql-warning/35 bg-ql-warning-soft' : 'border-ql-border bg-ql-surface-muted/40'}`}
         >
           <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ql-ink">
-            {entry.severity === 'BLOCKER' ? <CircleAlert size={13} className="mt-0.5 text-ql-danger" aria-hidden /> : <Info size={13} className="mt-0.5 text-ql-warning" aria-hidden />}
+            {entry.severity === 'BLOCKER' ? (
+              <CircleAlert size={13} className="mt-0.5 text-ql-danger" aria-hidden />
+            ) : (
+              <Info size={13} className="mt-0.5 text-ql-warning" aria-hidden />
+            )}
             <span>{humanizeEnumLabel(entry.code, locale)}</span>
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-ql-ink-muted">
@@ -188,9 +171,15 @@ export function SectionTable({
           <caption className="sr-only">{localized(locale, section.titleEn, section.titleBn)}</caption>
           <thead>
             <tr>
-              <th scope="col" className="text-left">{localized(locale, 'Account', 'হিসাব')}</th>
-              <th scope="col" className="text-right">{currentLabel}</th>
-              <th scope="col" className="text-right">{comparativeLabel}</th>
+              <th scope="col" className="text-left">
+                {localized(locale, 'Account', 'হিসাব')}
+              </th>
+              <th scope="col" className="text-right">
+                {currentLabel}
+              </th>
+              <th scope="col" className="text-right">
+                {comparativeLabel}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -202,16 +191,20 @@ export function SectionTable({
               </tr>
             ) : (
               section.lines.map((line) => (
-                <tr key={`${section.key}:${line.accountId ?? line.accountNameEn}`} className="transition-colors hover:bg-ql-brand-soft/25">
+                <tr
+                  key={`${section.key}:${line.accountId ?? line.accountNameEn}`}
+                  className="transition-colors hover:bg-ql-brand-soft/25"
+                >
                   <td>
                     <span className="ql-num text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
-                    {onDrillDown ? (
+                    {onDrillDown &&
+                    (line.accountId || line.noteRef || (line.kind === 'ACCOUNT' && line.accountCode)) ? (
                       <button
                         type="button"
                         onClick={() =>
                           onDrillDown({
-                            noteRef: line.note ?? undefined,
-                            accountCode: line.accountCode ?? undefined,
+                            noteRef: line.noteRef ?? undefined,
+                            accountCode: line.kind === 'ACCOUNT' ? (line.accountCode ?? undefined) : undefined,
                             accountId: line.accountId ?? undefined,
                             title: line.accountNameEn,
                           })
@@ -229,14 +222,16 @@ export function SectionTable({
                         {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                       </button>
                     ) : (
-                      <span className="text-ql-ink">{localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}</span>
+                      <span className="text-ql-ink">
+                        {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
+                      </span>
                     )}
-                    {line.note && onDrillDown ? (
+                    {line.noteRef && onDrillDown ? (
                       <button
                         type="button"
                         onClick={() =>
                           onDrillDown({
-                            noteRef: line.note!,
+                            noteRef: line.noteRef!,
                             title: `${line.note} — ${localized(locale, 'Drill-down', 'বিস্তারিত')}`,
                           })
                         }
@@ -251,19 +246,30 @@ export function SectionTable({
                       </span>
                     ) : null}
                   </td>
-                  <td className="text-right"><ReportAmount value={line.amountPoisha} money={money} /></td>
-                  <td className="text-right"><ReportAmount value={line.comparativePoisha} money={money} muted /></td>
+                  <td className="text-right">
+                    <ReportAmount value={line.amountPoisha} money={money} />
+                  </td>
+                  <td className="text-right">
+                    <ReportAmount value={line.comparativePoisha} money={money} muted />
+                  </td>
                 </tr>
               ))
             )}
           </tbody>
           <tfoot>
             <tr className="border-t border-ql-border border-b-[3px] border-double bg-ql-surface-muted/45">
-              <th scope="row" className={`text-right text-[12px] font-semibold text-ql-ink-muted ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.04em]'}`}>
+              <th
+                scope="row"
+                className={`text-right text-[12px] font-semibold text-ql-ink-muted ${locale === 'bn-BD' ? '' : 'uppercase tracking-[0.04em]'}`}
+              >
                 {localized(locale, 'Section total', 'অংশের মোট')}
               </th>
-              <td className="text-right font-bold text-ql-ink"><ReportAmount value={section.totalPoisha} money={money} /></td>
-              <td className="text-right"><ReportAmount value={section.comparativeTotalPoisha} money={money} muted /></td>
+              <td className="text-right font-bold text-ql-ink">
+                <ReportAmount value={section.totalPoisha} money={money} />
+              </td>
+              <td className="text-right">
+                <ReportAmount value={section.comparativeTotalPoisha} money={money} muted />
+              </td>
             </tr>
           </tfoot>
         </table>
@@ -275,17 +281,20 @@ export function SectionTable({
           </p>
         ) : (
           section.lines.map((line) => (
-            <div key={`${section.key}:${line.accountId ?? line.accountNameEn}`} className="ql-card space-y-1 p-2.5 text-[12px]">
+            <div
+              key={`${section.key}:${line.accountId ?? line.accountNameEn}`}
+              className="ql-card space-y-1 p-2.5 text-[12px]"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <span className="ql-num text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
-                  {onDrillDown ? (
+                  {onDrillDown && (line.accountId || line.noteRef || (line.kind === 'ACCOUNT' && line.accountCode)) ? (
                     <button
                       type="button"
                       onClick={() =>
                         onDrillDown({
-                          noteRef: line.note ?? undefined,
-                          accountCode: line.accountCode ?? undefined,
+                          noteRef: line.noteRef ?? undefined,
+                          accountCode: line.kind === 'ACCOUNT' ? (line.accountCode ?? undefined) : undefined,
                           accountId: line.accountId ?? undefined,
                           title: line.accountNameEn,
                         })
@@ -303,14 +312,16 @@ export function SectionTable({
                       {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                     </button>
                   ) : (
-                    <span className="text-ql-ink">{localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}</span>
+                    <span className="text-ql-ink">
+                      {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
+                    </span>
                   )}
-                  {line.note && onDrillDown ? (
+                  {line.noteRef && onDrillDown ? (
                     <button
                       type="button"
                       onClick={() =>
                         onDrillDown({
-                          noteRef: line.note!,
+                          noteRef: line.noteRef!,
                           title: `${line.note} — ${localized(locale, 'Drill-down', 'বিস্তারিত')}`,
                         })
                       }
@@ -328,12 +339,16 @@ export function SectionTable({
               </div>
               <div className="flex items-center justify-between border-t border-ql-border/60 pt-1">
                 <span className="text-[12px] text-ql-ink-muted">{currentLabel}:</span>
-                <span className="ql-num font-semibold text-ql-ink"><ReportAmount value={line.amountPoisha} money={money} /></span>
+                <span className="ql-num font-semibold text-ql-ink">
+                  <ReportAmount value={line.amountPoisha} money={money} />
+                </span>
               </div>
               {line.comparativePoisha ? (
                 <div className="flex items-center justify-between text-[12px] text-ql-ink-muted">
                   <span>{comparativeLabel}:</span>
-                  <span className="ql-num"><ReportAmount value={line.comparativePoisha} money={money} muted /></span>
+                  <span className="ql-num">
+                    <ReportAmount value={line.comparativePoisha} money={money} muted />
+                  </span>
                 </div>
               ) : null}
             </div>
@@ -344,7 +359,15 @@ export function SectionTable({
   );
 }
 
-export function ReportEmpty({ messageEn, messageBn, locale }: { messageEn: string; messageBn: string; locale: 'en-BD' | 'bn-BD' }) {
+export function ReportEmpty({
+  messageEn,
+  messageBn,
+  locale,
+}: {
+  messageEn: string;
+  messageBn: string;
+  locale: 'en-BD' | 'bn-BD';
+}) {
   return (
     <div className="rounded-xl border border-ql-border bg-ql-surface-muted/40 p-6 text-center text-[13px] text-ql-ink-muted">
       {localized(locale, messageEn, messageBn)}

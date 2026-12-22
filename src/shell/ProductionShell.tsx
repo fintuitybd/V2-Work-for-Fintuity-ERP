@@ -1,3 +1,5 @@
+import { SettingsLayout } from '../pages/setup/SettingsLayout';
+import { reportPaths } from './workstationPaths';
 // Fintuity Accounting Suite — Precision OS V3 authenticated shell.
 //
 // The shell owns navigation, the role-aware frame, nested routing, and the company context.
@@ -5,6 +7,8 @@
 // Permissions are checked again on the server for every read and write; this layer only avoids
 // opening an obviously forbidden screen.
 
+import { QueryClientContext, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { Keyboard } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -16,18 +20,16 @@ import {
   type ComponentType,
   type LazyExoticComponent,
 } from 'react';
-import { QueryClientContext, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import {
   Navigate,
   Outlet,
   Route,
   Routes,
-  useParams,
   useLocation,
+  useParams,
   useResolvedPath,
   useSearchParams,
 } from 'react-router-dom';
-import { Keyboard } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { BRAND_NAME } from '../components/brand/FintuityBrand';
 import { AppPreferencesProvider, usePreferences } from '../preferences/AppPreferences';
@@ -35,12 +37,12 @@ import { appQueryClient, invalidateCompanyQueries } from '../query/queryClient';
 import { AppSidebar } from './AppSidebar';
 import { AppToastStack } from './AppToastStack';
 import { AppTopBar } from './AppTopBar';
-import { sectionBoundaryKey, sanitizeSearchParamsOnCompanySwitch } from './clientSwitch';
+import { sanitizeSearchParamsOnCompanySwitch, sectionBoundaryKey } from './clientSwitch';
 import {
-  SECTION_BY_KEY,
   canAccessSection,
   resolveLegacyQueryRedirect,
   resolveNavigationPath,
+  SECTION_BY_KEY,
   type SectionKey,
 } from './navigation';
 import { NotFoundPage, PermissionDeniedPage, RouteErrorBoundary, RouteLoading } from './RouteStates';
@@ -205,7 +207,10 @@ function ShellLayout() {
       publishToast({
         tone: 'error',
         title: L('Company could not be opened', 'কোম্পানি খোলা যায়নি'),
-        message: error instanceof Error ? error.message : L('The requested company is not available.', 'অনুরোধকৃত কোম্পানি উপলব্ধ নয়।'),
+        message:
+          error instanceof Error
+            ? error.message
+            : L('The requested company is not available.', 'অনুরোধকৃত কোম্পানি উপলব্ধ নয়।'),
       });
     });
   }, [auth, L, publishToast, searchParams]);
@@ -302,10 +307,7 @@ function ShellLayout() {
             onOpenShortcuts={() => setShortcutsOpen(true)}
             menuTriggerRef={menuTriggerRef}
           />
-          <main
-            id="main-content"
-            className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-6"
-          >
+          <main id="main-content" className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
             {legacyRedirect ? <Navigate to={legacyRedirect} replace /> : <Outlet />}
           </main>
           <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 border-t border-ql-border px-4 py-3 text-[12px] text-ql-ink-muted sm:px-6 lg:px-8">
@@ -384,11 +386,19 @@ const NESTED_SECTION_ROUTES = (
     {/* Banking & Treasury */}
     <Route path="banking/*" element={<SectionRoute sectionKey="BANKING" />} />
     <Route path="banking/treasury" element={<SectionRoute sectionKey="TREASURY" />} />
+    {['liabilities', 'summary', 'challans', 'certificates', 'proof'].map((view) => (
+      <Route key={view} path={`banking/treasury/${view}`} element={<SectionRoute sectionKey="TREASURY" />} />
+    ))}
     <Route path="treasury" element={<SectionRoute sectionKey="TREASURY" />} />
 
     {/* Accounting */}
     <Route path="accounting" element={<Navigate to="/app/accounting/journals" replace />} />
     <Route path="accounting/journals" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/journals/new" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/journals/:id/edit" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/recurring" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/periods" element={<SectionRoute sectionKey="LEDGER" />} />
+    <Route path="accounting/opening-balances" element={<SectionRoute sectionKey="LEDGER" />} />
     <Route path="accounting/journals/:id" element={<SectionRoute sectionKey="LEDGER" />} />
     <Route path="accounting/coa" element={<SectionRoute sectionKey="LEDGER" />} />
     <Route path="accounting/trial-balance" element={<SectionRoute sectionKey="LEDGER" />} />
@@ -409,26 +419,29 @@ const NESTED_SECTION_ROUTES = (
     <Route path="audit" element={<SectionRoute sectionKey="AUDIT" />} />
 
     {/* People & Reports */}
-    <Route path="payroll" element={<SectionRoute sectionKey="PAYROLL" />} />
+    <Route path="payroll" element={<Navigate to="/app/payroll/runs" replace />} />
     <Route path="payroll/new" element={<SectionRoute sectionKey="PAYROLL" />} />
     <Route path="payroll/runs" element={<SectionRoute sectionKey="PAYROLL" />} />
     <Route path="payroll/runs/:id" element={<SectionRoute sectionKey="PAYROLL" />} />
     <Route path="payroll/employees" element={<SectionRoute sectionKey="PAYROLL" />} />
-    <Route path="reports" element={<SectionRoute sectionKey="REPORTS" />} />
-    <Route path="reports/vat-return" element={<SectionRoute sectionKey="REPORTS" />} />
-    <Route path="reports/trial-balance" element={<SectionRoute sectionKey="REPORTS" />} />
-    <Route path="reports/ar-ageing" element={<SectionRoute sectionKey="REPORTS" />} />
-    <Route path="reports/ap-ageing" element={<SectionRoute sectionKey="REPORTS" />} />
+    <Route path="reports">
+      <Route index element={<Navigate to={reportPaths.PROFIT_AND_LOSS} replace />} />
+      {Object.values(reportPaths).map((path) => (
+        <Route key={path} path={path.split('/').at(-1)} element={<SectionRoute sectionKey="REPORTS" />} />
+      ))}
+    </Route>
     <Route path="compliance" element={<SectionRoute sectionKey="COMPLIANCE" />} />
 
     {/* Settings */}
-    <Route path="settings" element={<Navigate to="/app/settings/company" replace />} />
-    <Route path="settings/company" element={<SectionRoute sectionKey="SETUP" />} />
-    <Route path="settings/tax" element={<SectionRoute sectionKey="SETUP" />} />
-    <Route path="settings/team" element={<SectionRoute sectionKey="TEAM" />} />
-    <Route path="settings/security" element={<SectionRoute sectionKey="ACCOUNT" />} />
-    <Route path="settings/integrations" element={<SectionRoute sectionKey="SETUP" />} />
-    <Route path="settings/account" element={<SectionRoute sectionKey="ACCOUNT" />} />
+    <Route path="settings" element={<SettingsLayout />}>
+      <Route index element={<Navigate to="company" replace />} />
+      <Route path="company" element={<SectionRoute sectionKey="SETUP" />} />
+      <Route path="tax" element={<SectionRoute sectionKey="SETUP" />} />
+      <Route path="team" element={<SectionRoute sectionKey="TEAM" />} />
+      <Route path="security" element={<SectionRoute sectionKey="ACCOUNT" />} />
+      <Route path="integrations" element={<SectionRoute sectionKey="SETUP" />} />
+      <Route path="account" element={<SectionRoute sectionKey="ACCOUNT" />} />
+    </Route>
     <Route path="setup" element={<SectionRoute sectionKey="SETUP" />} />
     <Route path="team" element={<SectionRoute sectionKey="TEAM" />} />
     <Route path="account" element={<SectionRoute sectionKey="ACCOUNT" />} />

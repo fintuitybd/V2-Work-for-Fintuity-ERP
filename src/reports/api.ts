@@ -54,6 +54,7 @@ export interface ReportLine {
   comparativePoisha: string;
   kind: 'ACCOUNT' | 'DERIVED';
   note: string | null;
+  noteRef?: string | null;
 }
 
 export interface ReportSection {
@@ -300,17 +301,9 @@ export interface Mushak621Report extends ReportEnvelope {
 }
 
 export type ServerCorporateTaxEntityProfile =
-  | 'NON_PUBLIC_COMPANY'
-  | 'PUBLIC_LISTED'
-  | 'OPC'
-  | 'RMG_EXPORT'
-  | 'BANK_NBFI';
+  'NON_PUBLIC_COMPANY' | 'PUBLIC_LISTED' | 'OPC' | 'RMG_EXPORT' | 'BANK_NBFI';
 
-export type CorporateTaxEntityProfile =
-  | 'NON_LISTED_27_5'
-  | 'LISTED_20'
-  | 'RMG_12'
-  | ServerCorporateTaxEntityProfile;
+export type CorporateTaxEntityProfile = 'NON_LISTED_27_5' | 'LISTED_20' | 'RMG_12' | ServerCorporateTaxEntityProfile;
 
 export interface CorporateTaxScheduleDto {
   companyId: string;
@@ -453,7 +446,13 @@ export interface WithholdingRegister extends ReportEnvelope {
   rows: Array<Record<string, string | number | null>>;
   lineCount: number;
   totals: Array<{ taxType: string; status: string; amountPoisha: string; count: number }>;
-  deposits: Array<{ challanId: string; challanNumber: string; depositDate: string; status: string; totalPoisha: string }>;
+  deposits: Array<{
+    challanId: string;
+    challanNumber: string;
+    depositDate: string;
+    status: string;
+    totalPoisha: string;
+  }>;
 }
 
 export interface StockValuation extends ReportEnvelope {
@@ -511,9 +510,24 @@ export interface JournalListingReport extends ReportEnvelope {
 
 export interface ReportCatalog {
   company: { id: string; legalName: string; bin: string | null };
-  periods: Array<{ id: string; code: string; label: string; startDate: string; endDate: string; status: string; fiscalYearId: string }>;
+  periods: Array<{
+    id: string;
+    code: string;
+    label: string;
+    startDate: string;
+    endDate: string;
+    status: string;
+    fiscalYearId: string;
+  }>;
   fiscalYears: Array<{ id: string; label: string; startDate: string; endDate: string; status: string }>;
-  branches: Array<{ id: string; code: string; nameEn: string; nameBn: string | null; isPrincipal: boolean; status: string }>;
+  branches: Array<{
+    id: string;
+    code: string;
+    nameEn: string;
+    nameBn: string | null;
+    isPrincipal: boolean;
+    status: string;
+  }>;
   templates: ReportTemplate[];
   definitions: Array<{
     key: string;
@@ -621,6 +635,8 @@ export interface StatementDrillDownLevel1Account {
 
 export interface StatementDrillDownLevel2Journal {
   journalId: string;
+  sourceDocumentId?: string | null;
+  sourceDocumentType?: 'sales_document' | 'purchase_document';
   journalNumber: string;
   postingDate: string;
   sourceModule: string;
@@ -757,14 +773,10 @@ const LEGACY_CORPORATE_TAX_PROFILE_ALIASES: Record<
   RMG_12: 'RMG_EXPORT',
 };
 
-function mapCorporateTaxProfile(
-  profile?: CorporateTaxEntityProfile,
-): ServerCorporateTaxEntityProfile | undefined {
+function mapCorporateTaxProfile(profile?: CorporateTaxEntityProfile): ServerCorporateTaxEntityProfile | undefined {
   if (!profile) return undefined;
   if (profile in LEGACY_CORPORATE_TAX_PROFILE_ALIASES) {
-    return LEGACY_CORPORATE_TAX_PROFILE_ALIASES[
-      profile as keyof typeof LEGACY_CORPORATE_TAX_PROFILE_ALIASES
-    ];
+    return LEGACY_CORPORATE_TAX_PROFILE_ALIASES[profile as keyof typeof LEGACY_CORPORATE_TAX_PROFILE_ALIASES];
   }
   return profile as ServerCorporateTaxEntityProfile;
 }
@@ -877,13 +889,13 @@ export function getItaSection30Audit(
 }
 
 export const reportsApi = {
-  catalog: (companyId: string) =>
-    apiRequest<{ catalog: ReportCatalog }>(`/companies/${companyId}/reports/catalog`),
+  catalog: (companyId: string) => apiRequest<{ catalog: ReportCatalog }>(`/companies/${companyId}/reports/catalog`),
 
   run: <T extends ReportEnvelope>(companyId: string, key: ReportKey, query: ReportQuery, accountId?: string) => {
-    const path = key === 'GENERAL_LEDGER' && accountId
-      ? `/companies/${companyId}/reports/general-ledger/${accountId}${queryString(query)}`
-      : `/companies/${companyId}/reports/${PATHS[key]}${queryString(query)}`;
+    const path =
+      key === 'GENERAL_LEDGER' && accountId
+        ? `/companies/${companyId}/reports/general-ledger/${accountId}${queryString(query)}`
+        : `/companies/${companyId}/reports/${PATHS[key]}${queryString(query)}`;
     return apiRequest<{ report: T }>(path);
   },
 
@@ -904,7 +916,11 @@ export const reportsApi = {
       body: input,
     }),
 
-  exportCsv: async (companyId: string, key: ReportKey, query: ReportQuery): Promise<{ text: string; filename: string | null }> => {
+  exportCsv: async (
+    companyId: string,
+    key: ReportKey,
+    query: ReportQuery,
+  ): Promise<{ text: string; filename: string | null }> => {
     const response = await fetch(`${API_BASE}/companies/${companyId}/reports/export/${key}${queryString(query)}`, {
       credentials: 'include',
       headers: { accept: 'text/csv' },
@@ -924,21 +940,24 @@ export const reportsApi = {
     };
   },
 
-  auditExport: (companyId: string, input: {
-    reportKey: ReportKey;
-    format: 'XLSX' | 'PDF' | 'PRINT';
-    periodId?: string;
-    from?: string;
-    to?: string;
-    asOf?: string;
-    comparativePeriodId?: string;
-    comparativeFrom?: string;
-    comparativeTo?: string;
-    comparativeAsOf?: string;
-    branchId?: string;
-    accountId?: string;
-    rowCount?: number;
-  }) =>
+  auditExport: (
+    companyId: string,
+    input: {
+      reportKey: ReportKey;
+      format: 'XLSX' | 'PDF' | 'PRINT';
+      periodId?: string;
+      from?: string;
+      to?: string;
+      asOf?: string;
+      comparativePeriodId?: string;
+      comparativeFrom?: string;
+      comparativeTo?: string;
+      comparativeAsOf?: string;
+      branchId?: string;
+      accountId?: string;
+      rowCount?: number;
+    },
+  ) =>
     apiRequest<{ audited: boolean }>(`/companies/${companyId}/reports/export-audit`, {
       method: 'POST',
       body: input,
@@ -979,7 +998,7 @@ export const reportsApi = {
 
   statementDrillDown: (
     companyId: string,
-    query: { noteRef?: string; accountCode?: string; accountId?: string; from: string; to: string },
+    query: { noteRef?: string; accountCode?: string; accountId?: string; branchId?: string; from: string; to: string },
   ) =>
     apiRequest<{ drillDown: StatementDrillDown }>(
       `/companies/${companyId}/reports/statements/drill-down${queryString(query)}`,

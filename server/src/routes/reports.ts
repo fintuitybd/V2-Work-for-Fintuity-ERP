@@ -1,20 +1,21 @@
-import { createHash } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
+import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
-import { AppError } from '../errors.ts';
-import { parseInput } from '../validation.ts';
+import { writeAuditEvent } from '../auth/audit.ts';
 import { getAuth } from '../auth/context.ts';
 import { createPilotExclusionError, resolveReportKeyExclusion } from '../auth/pilotScope.ts';
 import { truncateUserAgent } from '../auth/tokens.ts';
-import { writeAuditEvent } from '../auth/audit.ts';
-import { withReadOnlySnapshot } from '../db/transaction.ts';
 import { formatDatabaseDate } from '../company/dates.ts';
+import { withReadOnlySnapshot } from '../db/transaction.ts';
+import { AppError } from '../errors.ts';
+import { JOURNAL_SOURCE_MODULES, JOURNAL_STATUSES } from '../ledger/constants.ts';
 import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
+import { getReportCatalog, reportReviewStatusFor } from '../reports/catalog.ts';
 import { loadFiscalYear } from '../reports/common.ts';
 import { REPORT_DEFINITIONS } from '../reports/definitions.ts';
-import { getReportCatalog, reportReviewStatusFor } from '../reports/catalog.ts';
-import { type CsvExportProvenanceContext, exportReportCsv, generateNineTabAuditPack } from '../reports/export.ts';
+import { exportReportCsv, generateNineTabAuditPack, type CsvExportProvenanceContext } from '../reports/export.ts';
+import { getCorporateTaxSchedule, getItaSection30Audit } from '../reports/incomeTaxService.ts';
 import {
   buildCsvScopeKey,
   getIssuedReportVersion,
@@ -23,8 +24,6 @@ import {
   recordIssuedReportVersion,
   reproduceIssuedReportArtifact,
 } from '../reports/issuedEvidenceService.ts';
-import { REPORT_TEMPLATES } from '../reports/templates.ts';
-import { JOURNAL_SOURCE_MODULES, JOURNAL_STATUSES } from '../ledger/constants.ts';
 import {
   createMushak65Transfer,
   getApAgeingReport,
@@ -39,7 +38,6 @@ import {
   getVatReturnDraft,
   getWithholdingRegisterReport,
 } from '../reports/registers.ts';
-import { getCorporateTaxSchedule, getItaSection30Audit } from '../reports/incomeTaxService.ts';
 import {
   getBalanceSheetReport,
   getCashFlowReport,
@@ -49,16 +47,18 @@ import {
   getProfitAndLossReport,
   getTrialBalanceReport,
 } from '../reports/statements.ts';
+import { REPORT_TEMPLATES } from '../reports/templates.ts';
+import type { JournalListingDto, ReportEnvelope, VatRegisterReportDto } from '../reports/types.ts';
 import {
   exportSection177Excel,
-  redactSection177SalaryPii,
   generateSection177Return,
   getSection177Return,
   getStatementDrillDown,
+  redactSection177SalaryPii,
   submitSection177Return,
   verifySection177Return,
 } from '../reports/withholdingService.ts';
-import type { JournalListingDto, ReportEnvelope, VatRegisterReportDto } from '../reports/types.ts';
+import { parseInput } from '../validation.ts';
 
 const companyParams = z.object({ companyId: z.string().uuid() });
 const auditPackParams = z.object({ companyId: z.string().uuid(), fiscalYearId: z.string().uuid() });
@@ -179,6 +179,7 @@ const section177ReturnParams = z.object({
 });
 
 const drillDownQuery = z.object({
+  branchId: branchSchema,
   noteRef: z.string().optional(),
   accountCode: z.string().optional(),
   accountId: z.string().uuid().optional(),
@@ -1112,6 +1113,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
           noteRef: query.noteRef,
           accountCode: query.accountCode,
           accountId: query.accountId,
+          branchId: query.branchId,
           fromDate: query.from,
           toDate: query.to,
         }),

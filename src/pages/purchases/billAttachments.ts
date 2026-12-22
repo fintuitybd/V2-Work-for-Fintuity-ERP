@@ -29,7 +29,9 @@ export function getBillFileType(file: File) {
   const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
   return Object.values(MIME_BY_EXTENSION).includes(file.type)
     ? file.type
-    : (!file.type || file.type === 'application/octet-stream') ? MIME_BY_EXTENSION[extension] : undefined;
+    : !file.type || file.type === 'application/octet-stream'
+      ? MIME_BY_EXTENSION[extension]
+      : undefined;
 }
 
 const path = (companyId: string) => '/companies/' + companyId + '/attachments';
@@ -40,10 +42,12 @@ export function uploadBillFile(companyId: string, file: File, mimeType: string) 
     reader.onerror = () => reject(reader.error);
     reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
     reader.readAsDataURL(file);
-  }).then((contentBase64) => apiRequest<{ attachment: BillAttachment }>(path(companyId), {
-    method: 'POST',
-    body: { fileName: file.name, mimeType, contentBase64 },
-  }));
+  }).then((contentBase64) =>
+    apiRequest<{ attachment: BillAttachment }>(path(companyId), {
+      method: 'POST',
+      body: { fileName: file.name, mimeType, contentBase64 },
+    }),
+  );
 }
 
 export function linkBillFile(companyId: string, attachmentId: string, documentId: string) {
@@ -53,26 +57,39 @@ export function linkBillFile(companyId: string, attachmentId: string, documentId
   });
 }
 
-export const billFileInboxOptions = (companyId: string, offset: number) => queryOptions({
-  queryKey: [...purchaseKey(companyId), 'attachments', 'inbox', offset],
-  queryFn: ({ signal }) => apiRequest<AttachmentPage>(
-    path(companyId) + '?unlinkedBillFiles=true&limit=' + INBOX_PAGE_SIZE + '&offset=' + offset,
-    { signal },
-  ),
-});
+export const billFileInboxOptions = (companyId: string, offset: number) =>
+  queryOptions({
+    queryKey: [...purchaseKey(companyId), 'attachments', 'inbox', offset],
+    queryFn: ({ signal }) =>
+      apiRequest<AttachmentPage>(
+        path(companyId) + '?unlinkedBillFiles=true&limit=' + INBOX_PAGE_SIZE + '&offset=' + offset,
+        { signal },
+      ),
+  });
 
-export const linkedBillFilesOptions = (companyId: string, documentId?: string | null) => queryOptions({
-  queryKey: [...purchaseKey(companyId), 'attachments', 'document', documentId],
-  queryFn: ({ signal }) => apiRequest<AttachmentPage>(
-    path(companyId) + '?entityType=purchase_document&entityId=' + encodeURIComponent(documentId!),
-    { signal },
-  ),
-  enabled: Boolean(documentId),
-});
+export const linkedFilesOptions = (
+  companyId: string,
+  entityType: 'journal' | 'sales_document' | 'purchase_document',
+  documentId?: string | null,
+) =>
+  queryOptions({
+    queryKey: [...purchaseKey(companyId), 'attachments', entityType, documentId],
+    queryFn: ({ signal }) =>
+      apiRequest<AttachmentPage>(
+        path(companyId) + '?entityType=' + entityType + '&entityId=' + encodeURIComponent(documentId!),
+        { signal },
+      ),
+    enabled: Boolean(documentId),
+  });
 
-export const billFileContentOptions = (companyId: string, attachmentId: string) => queryOptions({
-  queryKey: [...purchaseKey(companyId), 'attachment-content', attachmentId],
-  queryFn: ({ signal }) => apiRequest<Blob>(path(companyId) + '/' + attachmentId + '/download', { signal, responseType: 'blob' }),
-  staleTime: Infinity,
-  gcTime: 0,
-});
+export const linkedBillFilesOptions = (companyId: string, documentId?: string | null) =>
+  linkedFilesOptions(companyId, 'purchase_document', documentId);
+
+export const billFileContentOptions = (companyId: string, attachmentId: string) =>
+  queryOptions({
+    queryKey: [...purchaseKey(companyId), 'attachment-content', attachmentId],
+    queryFn: ({ signal }) =>
+      apiRequest<Blob>(path(companyId) + '/' + attachmentId + '/download', { signal, responseType: 'blob' }),
+    staleTime: Infinity,
+    gcTime: 0,
+  });
