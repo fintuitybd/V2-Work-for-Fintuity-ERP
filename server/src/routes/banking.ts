@@ -174,6 +174,7 @@ const importSchema = previewSchema.extend({
 
 const lineListQuery = z.object({
   status: z.enum(['UNMATCHED', 'PARTIALLY_MATCHED', 'MATCHED', 'CATEGORIZED', 'EXCLUDED']).optional(),
+  view: z.enum(['pending', 'reconciled']).optional(),
   from: z.string().min(10).max(10).optional(),
   to: z.string().min(10).max(10).optional(),
   q: z.string().trim().max(100).optional(),
@@ -473,6 +474,7 @@ export const bankingRoutes: FastifyPluginAsync = async (app) => {
       const query = parseInput(lineListQuery, request.query);
       return listBankStatementLines(app.db, params.companyId, params.bankAccountId, {
         ...(query.status ? { status: query.status } : {}),
+        ...(query.view ? { view: query.view } : {}),
         ...(query.from ? { from: query.from } : {}),
         ...(query.to ? { to: query.to } : {}),
         ...(query.q ? { q: query.q } : {}),

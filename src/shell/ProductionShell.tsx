@@ -103,8 +103,7 @@ function SectionRoute({ sectionKey }: { sectionKey: SectionKey }) {
   const L = useCallback((en: string, bn: string) => (locale === 'bn-BD' ? bn : en), [locale]);
   const section = SECTION_BY_KEY[sectionKey];
   const SectionPage = PAGES[sectionKey];
-  const { bankAccountId, lineId, periodId, runId } = useParams();
-  const bankTarget = bankAccountId && lineId ? { bankAccountId, lineId } : undefined;
+  const { periodId, runId } = useParams();
   const closeTarget = periodId && runId ? { periodId, runId } : undefined;
 
   if (!canAccessSection(section, auth)) {
@@ -122,9 +121,7 @@ function SectionRoute({ sectionKey }: { sectionKey: SectionKey }) {
       reloadLabel={L('Reload page', 'পৃষ্ঠা পুনরায় লোড')}
     >
       <Suspense fallback={<RouteLoading label={L('Loading', 'লোড হচ্ছে')} />}>
-        {sectionKey === 'BANKING' && bankTarget ? (
-          <BankingPage key={bankTarget.lineId} initialTarget={bankTarget} />
-        ) : sectionKey === 'CLOSE' && closeTarget ? (
+        {sectionKey === 'CLOSE' && closeTarget ? (
           <ClosePage key={closeTarget.runId} initialTarget={closeTarget} />
         ) : (
           <SectionPage />
@@ -385,14 +382,7 @@ const NESTED_SECTION_ROUTES = (
     <Route path="purchases/*" element={<SectionRoute sectionKey="PURCHASES" />} />
 
     {/* Banking & Treasury */}
-    <Route path="banking" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/accounts" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/reconcile" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/reconcile/:bankAccountId/:lineId" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/transfers" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/cheques" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/petty-cash" element={<SectionRoute sectionKey="BANKING" />} />
-    <Route path="banking/forecast" element={<SectionRoute sectionKey="BANKING" />} />
+    <Route path="banking/*" element={<SectionRoute sectionKey="BANKING" />} />
     <Route path="banking/treasury" element={<SectionRoute sectionKey="TREASURY" />} />
     <Route path="treasury" element={<SectionRoute sectionKey="TREASURY" />} />
 

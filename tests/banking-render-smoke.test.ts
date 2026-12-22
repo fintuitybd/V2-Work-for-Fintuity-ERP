@@ -1,4 +1,5 @@
 import { createElement, type ComponentType, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -142,7 +143,8 @@ function Providers({ children }: { children: ReactNode }) {
 }
 
 function RouterProviders({ children }: { children: ReactNode }) {
-  return createElement(Providers, null, createElement(MemoryRouter, null, children));
+  const client = new QueryClient();
+  return createElement(Providers, null, createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, children)));
 }
 
 describe('banking screen render smoke', () => {

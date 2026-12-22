@@ -1033,6 +1033,7 @@ export async function listBankStatementLines(
   bankAccountId: string,
   options: {
     status?: string;
+    view?: 'pending' | 'reconciled';
     from?: string;
     to?: string;
     q?: string;
@@ -1058,6 +1059,8 @@ export async function listBankStatementLines(
     values.push(options.status);
     where.push(`l.status = $${values.length}`);
   }
+  if (options.view === 'pending') where.push("l.status IN ('UNMATCHED', 'PARTIALLY_MATCHED')");
+  if (options.view === 'reconciled') where.push("l.status IN ('MATCHED', 'CATEGORIZED')");
   if (options.from) {
     values.push(options.from);
     where.push(`l.value_date >= $${values.length}::date`);
@@ -1085,7 +1088,7 @@ export async function listBankStatementLines(
        FROM bank_statement_lines l
        LEFT JOIN users u ON u.id = l.exception_owner_id
       WHERE ${where.join(' AND ')}
-      ORDER BY l.value_date DESC, l.line_no DESC, l.created_at DESC
+      ORDER BY l.value_date DESC, l.line_no DESC, l.created_at DESC, l.id DESC
       LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
     values,
   );

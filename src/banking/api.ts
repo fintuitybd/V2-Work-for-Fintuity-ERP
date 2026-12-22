@@ -407,6 +407,7 @@ export const bankingApi = {
     bankAccountId: string,
     query: {
       status?: BankLineStatus;
+      view?: 'pending' | 'reconciled';
       from?: string;
       to?: string;
       q?: string;

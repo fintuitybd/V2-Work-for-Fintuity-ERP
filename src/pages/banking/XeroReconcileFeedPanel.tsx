@@ -1,320 +1,663 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Check, FilePlus2, RefreshCw, Wrench } from 'lucide-react';
-import { bankingApi, type BankMatchType, type BankStatementLine, type MatchCandidate } from '../../banking/api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { bankingApi, type BankStatementLine, type MatchCandidate } from '../../banking/api';
 import type { Party } from '../../masters/api';
 import { usePreferences } from '../../preferences/AppPreferences';
+import { queryKeys } from '../../query/keys';
 import type { BankAccount, SetupAccount } from '../../setup/api';
-import { apiErrorMessage, ErrorBanner, INPUT_CLASS, Notice, poishaToBdtString } from '../setup/setupUi';
-import type { BankLineSummary } from './LineWorkbenchPanel';
+import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, poishaToBdtString } from '../setup/setupUi';
 import { formatDate, newKey, statusChip } from './bankingUi';
 
-type FeedMode = 'MATCH' | 'CREATE' | 'TRANSFER';
-type FeedFilter = 'PENDING' | 'ALL' | 'MATCHED';
-interface RowDraft { mode: FeedMode; candidateId: string; primaryAccountId: string; partyId: string; glReason: string; transferBankId: string; transferRef: string; }
-const DEFAULT_DRAFT: RowDraft = { mode: 'MATCH', candidateId: '', primaryAccountId: '', partyId: '', glReason: '', transferBankId: '', transferRef: '' };
-const lineTotalPoisha = (line: BankStatementLine): bigint => BigInt(line.debitPoisha) + BigInt(line.creditPoisha);
-const minBigInt = (a: bigint, b: bigint): bigint => (a < b ? a : b);
-function resolveMatchType(c: MatchCandidate, remaining: bigint): BankMatchType {
-  return c.usesOtherStatementLines ? 'SPLIT' : BigInt(c.availablePoisha) < remaining ? 'PARTIAL' : c.suggestedType === 'EXACT' ? 'EXACT' : 'MANUAL';
+const PAGE_SIZE = 20;
+const EMPTY_LINES: BankStatementLine[] = [];
+type QueueView = 'pending' | 'all' | 'reconciled';
+type ActionMode = 'match' | 'create' | 'transfer';
+type LinePage = Awaited<ReturnType<typeof bankingApi.lines>>;
+
+const MODE_LABELS = [
+  ['match', 'Match', 'মেলান'],
+  ['create', 'Create', 'তৈরি করুন'],
+  ['transfer', 'Transfer', 'স্থানান্তর'],
+] as const;
+
+interface Draft {
+  mode: ActionMode;
+  candidateId: string;
+  accountId: string;
+  partyId: string;
+  reason: string;
+  transferBankId: string;
+  reference: string;
+}
+const DEFAULT_DRAFT: Draft = {
+  mode: 'match',
+  candidateId: '',
+  accountId: '',
+  partyId: '',
+  reason: '',
+  transferBankId: '',
+  reference: '',
+};
+
+type QueueOperation =
+  | { kind: 'match'; line: BankStatementLine; candidate: MatchCandidate; remaining: bigint; allocation: bigint }
+  | { kind: 'create'; line: BankStatementLine; input: Parameters<typeof bankingApi.createGl>[2]; key: string }
+  | { kind: 'transfer'; line: BankStatementLine; input: Parameters<typeof bankingApi.createTransfer>[1]; key: string };
+
+function isPending(line: BankStatementLine) {
+  return line.status === 'UNMATCHED' || line.status === 'PARTIALLY_MATCHED';
 }
 
-export interface XeroReconcileFeedProps {
-  companyId: string; bank: BankAccount; banks: BankAccount[]; accounts: SetupAccount[]; parties: Party[];
-  canPost: boolean; canView: boolean; refreshKey: number; onChanged: () => void;
-  onSummaryChange?: (summary: BankLineSummary) => void; onOpenWorkbench: (lineId?: string) => void;
+function lineAmount(line: BankStatementLine) {
+  return BigInt(line.debitPoisha) + BigInt(line.creditPoisha);
+}
+
+export function optimisticReconcilePage(page: LinePage, view: QueueView, lineId: string, full: boolean): LinePage {
+  if (!page.entries.some((line) => line.id === lineId)) return page;
+  if (view === 'pending' && full) {
+    return { ...page, total: page.total - 1, entries: page.entries.filter((line) => line.id !== lineId) };
+  }
+  return {
+    ...page,
+    entries: page.entries.map((line) =>
+      line.id === lineId ? { ...line, status: full ? 'MATCHED' : 'PARTIALLY_MATCHED' } : line,
+    ),
+  };
 }
 
 export function XeroReconcileFeedPanel({
-  companyId, bank, banks, accounts, parties, canPost, canView, refreshKey, onChanged, onSummaryChange, onOpenWorkbench,
-}: XeroReconcileFeedProps) {
+  companyId,
+  bank,
+  banks,
+  accounts,
+  parties,
+  canPost,
+  canView,
+}: {
+  companyId: string;
+  bank: BankAccount;
+  banks: BankAccount[];
+  accounts: SetupAccount[];
+  parties: Party[];
+  canPost: boolean;
+  canView: boolean;
+}) {
   const { locale, money } = usePreferences();
   const L = (en: string, bn: string) => (locale === 'bn-BD' ? bn : en);
-  const [lines, setLines] = useState<BankStatementLine[]>([]);
-  const [filter, setFilter] = useState<FeedFilter>('PENDING');
-  const [candidatesByLine, setCandidatesByLine] = useState<Record<string, MatchCandidate[]>>({});
-  const [remainingByLine, setRemainingByLine] = useState<Record<string, string>>({});
-  const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
-  const [loading, setLoading] = useState(false);
-  const [busyLineId, setBusyLineId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const formatError = (error: unknown) =>
+    L(apiErrorMessage(error, locale), 'ব্যাংকিং অনুরোধটি সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।');
+  const client = useQueryClient();
+  const companyKey = queryKeys.banking.all(companyId);
+  const linesKey = [...companyKey, 'queue', bank.id];
+  const [selection, setSelection] = useState<{ view: QueueView; offset: number }>({ view: 'pending', offset: 0 });
+  const queryKey = [...linesKey, selection.view, selection.offset];
+  const [activeId, setActiveId] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [notice, setNotice] = useState('');
+  const root = useRef<HTMLElement>(null);
+  const queue = useRef<HTMLDivElement>(null);
+  const submitting = useRef(false);
+  const replay = useRef(new Map<string, { fingerprint: string; key: string }>());
 
-  const glAccounts = useMemo(
-    () => accounts.filter((a) => a.isActive && a.id !== bank.glAccountId && a.accountType !== 'EQUITY'),
-    [accounts, bank.glAccountId],
-  );
-  const transferTargets = useMemo(() => banks.filter((b) => b.status === 'ACTIVE' && b.id !== bank.id), [banks, bank.id]);
+  const lines = useQuery({
+    queryKey,
+    queryFn: () =>
+      bankingApi.lines(companyId, bank.id, {
+        view: selection.view === 'all' ? undefined : selection.view,
+        offset: selection.offset,
+        limit: PAGE_SIZE,
+      }),
+    enabled: canView,
+  });
+  const entries = lines.data?.entries ?? EMPTY_LINES;
+  const active = entries.find((line) => line.id === activeId) ?? entries[0];
+  const draft = active ? (drafts[active.id] ?? DEFAULT_DRAFT) : DEFAULT_DRAFT;
+  const candidates = useQuery({
+    queryKey: [...companyKey, 'candidates', active?.id],
+    queryFn: () => bankingApi.candidates(companyId, active!.id, { windowDays: 7, limit: 6 }),
+    enabled: Boolean(canView && active && isPending(active)),
+  });
+  const choices = candidates.data?.candidates ?? [];
+  const top = choices[0];
+  const candidate = draft.candidateId ? choices.find((entry) => entry.journalLineId === draft.candidateId) : top;
+  const remaining = candidates.data ? BigInt(candidates.data.remainingPoisha) : 0n;
+  const writable = canPost && bank.status === 'ACTIVE';
 
-  const loadFeed = useCallback(async () => {
-    if (!companyId || !bank.id || !canView) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await bankingApi.lines(companyId, bank.id, { limit: 200 });
-      setLines(res.entries);
-      onSummaryChange?.({
-        bankId: bank.id,
-        total: res.entries.length,
-        matched: res.entries.filter((e) => e.status === 'MATCHED').length,
-        partial: res.entries.filter((e) => e.status === 'PARTIALLY_MATCHED').length,
-        unmatched: res.entries.filter((e) => e.status === 'UNMATCHED').length,
-        categorized: res.entries.filter((e) => e.status === 'CATEGORIZED').length,
-        excluded: res.entries.filter((e) => e.status === 'EXCLUDED').length,
-      });
-      const pending = res.entries.filter((e) => e.status === 'UNMATCHED' || e.status === 'PARTIALLY_MATCHED').slice(0, 15);
-      if (pending.length === 0) {
-        setCandidatesByLine({});
-        setRemainingByLine({});
-        return;
-      }
-      const settled = await Promise.allSettled(pending.map((line) => bankingApi.candidates(companyId, line.id, { windowDays: 7, limit: 6 })));
-      const nextCands: Record<string, MatchCandidate[]> = {};
-      const nextRem: Record<string, string> = {};
-      settled.forEach((result, idx) => {
-        const line = pending[idx];
-        if (line && result.status === 'fulfilled') {
-          nextCands[line.id] = result.value.candidates;
-          nextRem[line.id] = result.value.remainingPoisha;
-        }
-      });
-      setCandidatesByLine(nextCands);
-      setRemainingByLine(nextRem);
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
-    } finally {
-      setLoading(false);
-    }
-  }, [companyId, bank.id, canView, onSummaryChange]);
-
-  useEffect(() => {
-    void loadFeed();
-  }, [loadFeed, refreshKey]);
-
-  const visibleLines = useMemo(() => {
-    if (filter === 'PENDING') return lines.filter((l) => l.status === 'UNMATCHED' || l.status === 'PARTIALLY_MATCHED');
-    if (filter === 'MATCHED') return lines.filter((l) => l.status === 'MATCHED' || l.status === 'CATEGORIZED');
-    return lines;
-  }, [lines, filter]);
-
-  const getDraft = (lineId: string): RowDraft => drafts[lineId] ?? DEFAULT_DRAFT;
-  const patchDraft = (lineId: string, patch: Partial<RowDraft>) =>
-    setDrafts((prev) => ({ ...prev, [lineId]: { ...(prev[lineId] ?? DEFAULT_DRAFT), ...patch } }));
-
-  const fetchCandidatesForLine = async (lineId: string) => {
-    try {
-      const res = await bankingApi.candidates(companyId, lineId, { windowDays: 7, limit: 6 });
-      setCandidatesByLine((prev) => ({ ...prev, [lineId]: res.candidates }));
-      setRemainingByLine((prev) => ({ ...prev, [lineId]: res.remainingPoisha }));
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
-    }
+  const patchDraft = (lineId: string, next: Partial<Draft>) => {
+    setDrafts((previous) => ({ ...previous, [lineId]: { ...(previous[lineId] ?? DEFAULT_DRAFT), ...next } }));
   };
 
-  const handleOk = async (line: BankStatementLine) => {
-    if (!canPost) return;
-    const draft = getDraft(line.id);
-    const cands = candidatesByLine[line.id] ?? [];
-    const candidate = cands.find((c) => c.journalLineId === draft.candidateId) ?? cands[0] ?? null;
-    const remaining = BigInt(remainingByLine[line.id] ?? lineTotalPoisha(line).toString());
-    const amountBdt = poishaToBdtString(lineTotalPoisha(line).toString());
-    setBusyLineId(line.id);
-    setError(null);
-    setNotice(null);
-    try {
-      if (draft.mode === 'MATCH') {
-        if (!candidate) {
-          setError(L('Select a candidate or switch to Create / Transfer.', 'একটি প্রার্থী নির্বাচন করুন অথবা Create / Transfer-এ যান।'));
-          return;
+  const mutation = useMutation({
+    mutationFn: async (operation: QueueOperation) => {
+      switch (operation.kind) {
+        case 'create':
+          return bankingApi.createGl(companyId, operation.line.id, operation.input, operation.key);
+        case 'transfer':
+          return bankingApi.createTransfer(companyId, operation.input, operation.key);
+        case 'match': {
+          const { candidate: chosen, remaining: amountLeft, allocation, line } = operation;
+          return bankingApi.match(companyId, line.id, {
+            allocations: [
+              {
+                journalId: chosen.journalId,
+                journalLineId: chosen.journalLineId,
+                amount: poishaToBdtString(allocation.toString()),
+              },
+            ],
+            matchType: chosen.usesOtherStatementLines
+              ? 'SPLIT'
+              : allocation < amountLeft
+                ? 'PARTIAL'
+                : chosen.suggestedType === 'EXACT'
+                  ? 'EXACT'
+                  : 'MANUAL',
+            reason: chosen.reason.trim().length >= 3 ? chosen.reason.trim() : 'Matched in reconciliation queue',
+          });
         }
-        const allocPoisha = minBigInt(BigInt(candidate.availablePoisha), remaining);
-        const res = await bankingApi.match(companyId, line.id, {
-          allocations: [{ journalId: candidate.journalId, journalLineId: candidate.journalLineId, amount: poishaToBdtString(allocPoisha.toString()) }],
-          matchType: resolveMatchType(candidate, remaining),
-          reason: candidate.reason?.trim().length >= 3 ? candidate.reason.trim() : 'Matched in reconciliation feed',
-        });
-        setNotice(L(`Line #${res.line.lineNo} matched (${res.line.status}).`, `লাইন #${res.line.lineNo} মিলিত হয়েছে।`));
-      } else if (draft.mode === 'CREATE') {
-        if (!draft.primaryAccountId || draft.glReason.trim().length < 3) {
-          setError(L('Choose an account and enter a reason (min 3 chars).', 'হিসাব নির্বাচন করুন এবং কমপক্ষে ৩ অক্ষরের কারণ লিখুন।'));
-          return;
+      }
+    },
+    onMutate: async (operation) => {
+      setNotice('');
+      if (operation.kind !== 'match') return;
+      await client.cancelQueries({ queryKey, exact: true });
+      const before = client.getQueryData<LinePage>(queryKey);
+      if (before) {
+        const full = operation.allocation === operation.remaining;
+        if (full && selection.view === 'pending') {
+          const index = before.entries.findIndex((line) => line.id === operation.line.id);
+          setActiveId((before.entries[index + 1] ?? before.entries[index - 1])?.id ?? '');
         }
-        const res = await bankingApi.createGl(
-          companyId, line.id,
-          { amount: amountBdt, primaryAccountId: draft.primaryAccountId, partyId: draft.partyId || null, reason: draft.glReason.trim() },
-          newKey('feed-gl'),
+        client.setQueryData(queryKey, optimisticReconcilePage(before, selection.view, operation.line.id, full));
+      }
+      return { before };
+    },
+    onError: (_error, operation, snapshot) => {
+      if (snapshot?.before && client.getQueryState(queryKey)) client.setQueryData(queryKey, snapshot.before);
+      setActiveId(operation.line.id);
+    },
+    onSuccess: (_result, operation) => {
+      replay.current.delete(operation.kind + ':' + operation.line.id);
+      if (operation.kind === 'match') {
+        setNotice(L('Match saved.', 'মিল সংরক্ষিত হয়েছে।'));
+      } else if (operation.kind === 'create') {
+        setNotice(
+          L(
+            'Draft journal created. Review it in the line workbench.',
+            'খসড়া জার্নাল তৈরি হয়েছে। লাইন ওয়ার্কবেঞ্চে পর্যালোচনা করুন।',
+          ),
         );
-        setNotice(L(`Draft journal ${res.request.journalNumber ?? ''} created for approval.`, 'অনুমোদনের জন্য খসড়া জার্নাল তৈরি হয়েছে।'));
       } else {
-        if (!draft.transferBankId) {
-          setError(L('Select the counterparty bank or MFS account.', 'অপর ব্যাংক বা এমএফএস হিসাব নির্বাচন করুন।'));
-          return;
-        }
-        const isIncoming = BigInt(line.debitPoisha) > 0n;
-        const res = await bankingApi.createTransfer(companyId, {
-          fromBankAccountId: isIncoming ? draft.transferBankId : bank.id,
-          toBankAccountId: isIncoming ? bank.id : draft.transferBankId,
-          transferDate: line.valueDate.slice(0, 10),
-          amount: amountBdt,
-          reference: (draft.transferRef || line.reference || `FEED-${line.lineNo}`).trim(),
-          narration: line.description.slice(0, 200) || null,
-        }, newKey('feed-xfer'));
-        patchDraft(line.id, { mode: 'MATCH', transferRef: '' });
-        setNotice(L(`Transfer ${res.transfer.transferNumber} posted — click OK to match the new journal.`, `স্থানান্তর ${res.transfer.transferNumber} পোস্ট হয়েছে — মেলাতে OK চাপুন।`));
+        patchDraft(operation.line.id, { mode: 'match', transferBankId: '', reference: '' });
+        setNotice(
+          L(
+            'Transfer posted. Select its journal to match the line.',
+            'স্থানান্তর পোস্ট হয়েছে। লাইন মেলাতে জার্নালটি নির্বাচন করুন।',
+          ),
+        );
       }
-      await loadFeed();
-      onChanged();
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
-    } finally {
-      setBusyLineId(null);
-    }
-  };
+    },
+    onSettled: async (_data, error) => {
+      try {
+        if (!error)
+          await Promise.all([
+            client.invalidateQueries({ queryKey: linesKey }),
+            client.invalidateQueries({ queryKey: [...companyKey, 'candidates'] }),
+            client.invalidateQueries({ queryKey: queryKeys.dashboard.commandCenter(companyId) }),
+          ]);
+      } finally {
+        submitting.current = false;
+      }
+    },
+  });
 
-  if (!canView) {
-    return <Notice message={L('Your role cannot view bank statement lines.', 'আপনার ভূমিকায় ব্যাংক বিবরণীর লাইন দেখার অনুমতি নেই।')} tone="warning" />;
+  function submit(line: BankStatementLine, mode: ActionMode, chosen = candidate) {
+    if (!writable || submitting.current || !isPending(line)) return;
+    let operation: QueueOperation;
+    if (mode === 'match') {
+      if (!chosen || candidates.isFetching || candidates.isError || remaining <= 0n) return;
+      const available = BigInt(chosen.availablePoisha);
+      const allocation = available < remaining ? available : remaining;
+      if (allocation <= 0n) return;
+      operation = { kind: mode, line, candidate: chosen, remaining, allocation };
+    } else {
+      if (remaining <= 0n || candidates.isFetching || candidates.isError) return;
+      const amount = poishaToBdtString(remaining.toString());
+      const fingerprint = JSON.stringify([remaining.toString(), draft]);
+      const slot = mode + ':' + line.id;
+      const previous = replay.current.get(slot);
+      const key = previous?.fingerprint === fingerprint ? previous.key : newKey('queue-' + mode);
+      if (mode === 'create') {
+        if (!draft.accountId || draft.reason.trim().length < 3) return;
+        operation = {
+          kind: mode,
+          line,
+          key,
+          input: {
+            amount,
+            primaryAccountId: draft.accountId,
+            partyId: draft.partyId || null,
+            reason: draft.reason.trim(),
+          },
+        };
+      } else {
+        if (!draft.transferBankId || line.status !== 'UNMATCHED') return;
+        const incoming = BigInt(line.debitPoisha) > 0n;
+        operation = {
+          kind: mode,
+          line,
+          key,
+          input: {
+            amount: poishaToBdtString(lineAmount(line).toString()),
+            fromBankAccountId: incoming ? draft.transferBankId : bank.id,
+            toBankAccountId: incoming ? bank.id : draft.transferBankId,
+            transferDate: line.valueDate.slice(0, 10),
+            reference: draft.reference.trim() || line.reference || 'BANK-' + line.id,
+            narration: line.description.slice(0, 200),
+          },
+        };
+      }
+      replay.current.set(slot, { fingerprint, key });
+    }
+    submitting.current = true;
+    if (mode === 'match') queue.current?.focus({ preventScroll: true });
+    mutation.mutate(operation);
   }
 
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (
+      !active ||
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.repeat ||
+      submitting.current ||
+      event.nativeEvent.isComposing
+    )
+      return;
+    if (
+      !(event.target instanceof HTMLElement) ||
+      event.target.closest('input, select, textarea, [contenteditable], [role=combobox]')
+    )
+      return;
+    const key = event.key.toLowerCase();
+    if (key === 'j' || key === 'k') {
+      const current = entries.indexOf(active);
+      const next = Math.max(0, Math.min(entries.length - 1, current + (key === 'j' ? 1 : -1)));
+      setActiveId(entries[next]!.id);
+      root.current?.querySelectorAll<HTMLButtonElement>('[data-bank-queue-line]')[next]?.focus();
+      event.preventDefault();
+    } else if (writable && isPending(active) && (key === 'c' || key === 't')) {
+      patchDraft(active.id, { mode: key === 'c' ? 'create' : 'transfer' });
+      requestAnimationFrame(() => root.current?.querySelector<HTMLSelectElement>('[data-action-input]')?.focus());
+      event.preventDefault();
+    } else if (
+      key === 'enter' &&
+      draft.mode === 'match' &&
+      (event.target === queue.current || event.target.hasAttribute('data-bank-queue-line'))
+    ) {
+      if (writable && top) {
+        event.preventDefault();
+        submit(active, 'match', top);
+      }
+    }
+  }
+
+  if (!canView)
+    return (
+      <p className="text-sm text-ql-ink-muted">
+        {L('Your role cannot view bank statement lines.', 'আপনার ভূমিকায় ব্যাংক বিবরণীর লাইন দেখা যাবে না।')}
+      </p>
+    );
+  const selectView = (view: QueueView) => {
+    setSelection({ view, offset: 0 });
+    setActiveId('');
+    mutation.reset();
+    setNotice('');
+  };
+  const page = (offset: number) => {
+    setSelection({ view: selection.view, offset });
+    setActiveId('');
+    mutation.reset();
+    setNotice('');
+  };
+  const pending = Boolean(active && isPending(active));
+  const busy = mutation.isPending;
+  const ready = pending && writable && !busy && !candidates.isFetching && !candidates.isError && remaining > 0n;
+  const modeReady =
+    draft.mode === 'match'
+      ? Boolean(candidate)
+      : draft.mode === 'create'
+        ? Boolean(draft.accountId && draft.reason.trim().length >= 3)
+        : Boolean(draft.transferBankId) && active?.status === 'UNMATCHED';
+
   return (
-    <section className="ql-apple-card rounded-ql-card overflow-hidden">
-      <div className="ql-card-header">
+    <section
+      ref={root}
+      onKeyDown={onKeyDown}
+      aria-label={L('Reconciliation queue', 'মিলকরণ তালিকা')}
+      className="ql-card min-w-0 space-y-3 p-3 sm:p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold text-ql-ink">{bank.name} · {L('Reconcile Feed', 'মিলকরণ ফিড')}</h2>
-          <p className="mt-0.5 text-xs text-ql-ink-muted">
-            <span className="ql-num font-medium text-ql-ink">{bank.glAccountCode}</span> · {bank.maskedNumber ?? '—'}
+          <h2 className="text-base font-semibold text-ql-ink">{L('Reconciliation queue', 'মিলকরণ তালিকা')}</h2>
+          <p className="text-xs text-ql-ink-muted">
+            {writable
+              ? L(
+                  'J / K Move · Enter Match top suggestion · C Create · T Transfer',
+                  'J / K সরান · Enter প্রথম প্রস্তাব মেলান · C তৈরি · T স্থানান্তর',
+                )
+              : L('J / K Move', 'J / K সরান')}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="ql-seg" role="tablist" aria-label={L('Feed filter', 'ফিড ফিল্টার')}>
-            {([['PENDING', 'To reconcile', 'বাকি'], ['ALL', 'All', 'সকল'], ['MATCHED', 'Reconciled', 'মিলিত']] as const).map(([key, en, bn]) => (
-              <button key={key} type="button" role="tab" aria-selected={filter === key} data-active={filter === key} onClick={() => setFilter(key)} className="ql-seg-item text-xs">
-                {L(en, bn)}
-              </button>
-            ))}
-          </div>
-          <button type="button" onClick={() => void loadFeed()} disabled={loading} className="ql-btn ql-btn-secondary min-h-10 text-xs">
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" /> {L('Refresh', 'রিফ্রেশ')}
-          </button>
-          <button type="button" onClick={() => onOpenWorkbench()} className="ql-btn ql-btn-ghost min-h-10 text-xs">
-            <Wrench size={14} aria-hidden="true" /> {L('Line Workbench', 'লাইন ওয়ার্কবেঞ্চ')}
-          </button>
+        <div role="group" aria-label={L('Statement filter', 'বিবরণী ফিল্টার')} className="ql-seg flex-wrap">
+          {(
+            [
+              ['pending', 'To reconcile', 'মিলকরণ বাকি'],
+              ['all', 'All', 'সব'],
+              ['reconciled', 'Reconciled', 'মিল হয়েছে'],
+            ] as const
+          ).map(([view, en, bn]) => (
+            <button
+              type="button"
+              key={view}
+              className="ql-seg-item"
+              aria-pressed={selection.view === view}
+              data-active={selection.view === view}
+              disabled={busy}
+              onClick={() => selectView(view)}
+            >
+              {L(en, bn)}
+            </button>
+          ))}
         </div>
       </div>
-
-      {error ? <div className="px-4 pt-3"><ErrorBanner message={error} /></div> : null}
-      {notice ? <div className="px-4 pt-3"><Notice message={notice} tone="success" /></div> : null}
-
-      <div className="space-y-3 p-4">
-        {loading && lines.length === 0 ? (
-          <div className="space-y-3" aria-busy="true" aria-label={L('Loading feed', 'ফিড লোড হচ্ছে')}>
-            <div className="ql-skeleton h-20 w-full rounded-ql-card" />
-            <div className="ql-skeleton h-20 w-full rounded-ql-card" />
-          </div>
-        ) : visibleLines.length === 0 ? (
-          <div className="rounded-ql-card border border-dashed border-ql-border px-4 py-10 text-center text-[13px] text-ql-ink-muted">
-            {L('No statement lines in this view. Import a statement or switch filters.', 'এই দৃশ্যে কোনো বিবরণীর লাইন নেই। স্টেটমেন্ট আমদানি করুন বা ফিল্টার পরিবর্তন করুন।')}
-          </div>
-        ) : (
-          visibleLines.map((line) => {
-            const isDebit = BigInt(line.debitPoisha) > 0n;
-            const amount = lineTotalPoisha(line);
-            const pending = line.status === 'UNMATCHED' || line.status === 'PARTIALLY_MATCHED';
-            const draft = getDraft(line.id);
-            const cands = candidatesByLine[line.id] ?? [];
-            const selectedCand = cands.find((c) => c.journalLineId === draft.candidateId) ?? cands[0] ?? null;
-            const ready = pending && (
-              (draft.mode === 'MATCH' && Boolean(selectedCand)) ||
-              (draft.mode === 'CREATE' && Boolean(draft.primaryAccountId && draft.glReason.trim().length >= 3)) ||
-              (draft.mode === 'TRANSFER' && Boolean(draft.transferBankId))
-            );
-            return (
-              <article key={line.id} className="grid gap-3 rounded-ql-card border border-ql-border bg-ql-surface-muted/30 p-3.5 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.15fr)] lg:items-center">
-                <div className="min-w-0 space-y-1.5 rounded-ql-control border border-ql-border bg-ql-surface p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="ql-num text-xs font-medium text-ql-ink-muted">{formatDate(line.valueDate)}</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="ql-badge ql-badge-neutral text-xs">{isDebit ? L('Received', 'জমা') : L('Spent', 'খরচ')}</span>
+      {mutation.isError && <ErrorBanner message={formatError(mutation.error)} locale={locale} />}
+      {notice && (
+        <p role="status" className="text-sm text-ql-ink">
+          {notice}
+        </p>
+      )}
+      {lines.isError ? (
+        <div className="space-y-2">
+          <ErrorBanner message={formatError(lines.error)} locale={locale} />
+          <button type="button" className="ql-btn ql-btn-secondary" onClick={() => void lines.refetch()}>
+            {L('Retry', 'আবার চেষ্টা করুন')}
+          </button>
+        </div>
+      ) : (
+        <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div
+            ref={queue}
+            tabIndex={0}
+            role="group"
+            aria-label={L('Statement lines', 'বিবরণীর লাইন')}
+            className="min-w-0 space-y-2 rounded-ql-control"
+          >
+            {lines.isPending ? (
+              <div className="space-y-2" aria-busy="true">
+                {Array.from({ length: 5 }, (_, i) => (
+                  <div key={i} className="ql-skeleton h-12 rounded-ql-control" />
+                ))}
+              </div>
+            ) : entries.length ? (
+              <ul className="max-h-[34rem] overflow-auto rounded-ql-control border border-ql-border divide-y divide-ql-border">
+                {entries.map((line) => (
+                  <li key={line.id} className="min-w-0">
+                    <button
+                      type="button"
+                      data-bank-queue-line
+                      aria-pressed={line.id === active?.id}
+                      aria-keyshortcuts="J K Enter C T"
+                      disabled={busy}
+                      onClick={() => {
+                        setActiveId(line.id);
+                        mutation.reset();
+                        setNotice('');
+                      }}
+                      className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-start hover:bg-ql-surface-muted aria-[pressed=true]:bg-ql-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ql-focus"
+                    >
+                      <span className="min-w-0 max-w-full break-words text-[13px] font-medium">{line.description}</span>
+                      <span className="ql-num ql-money text-[13px] font-semibold">
+                        {BigInt(line.debitPoisha) > 0n ? '+' : '−'}
+                        {money(lineAmount(line))}
+                      </span>
+                      <span className="ql-num text-xs text-ql-ink-muted">
+                        {formatDate(line.valueDate)}
+                        {line.reference ? ' · ' + line.reference : ''}
+                      </span>
                       {statusChip(line.status, locale)}
-                    </div>
-                  </div>
-                  <p className="break-words text-[14px] font-semibold text-ql-ink">{line.description}</p>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 pt-0.5">
-                    <span className="ql-num text-xs text-ql-ink-muted">{line.reference ?? L('No reference', 'রেফারেন্স নেই')}</span>
-                    <span className={`ql-num ql-money text-[16px] font-semibold ${isDebit ? 'text-ql-success' : 'text-ql-danger'}`}>
-                      {isDebit ? '+' : '−'}{money(amount)}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-center">
-                  {pending ? (
-                    <button type="button" disabled={!canPost || !ready || busyLineId === line.id} onClick={() => void handleOk(line)} className={`ql-btn min-h-11 min-w-[78px] text-[13px] font-semibold ${ready && canPost ? 'ql-btn-accent' : 'ql-btn-secondary opacity-65'}`}>
-                      <Check size={15} aria-hidden="true" /> {busyLineId === line.id ? '…' : 'OK'}
                     </button>
-                  ) : (
-                    <span className="ql-badge ql-badge-success text-xs">{L('Settled', 'নিষ্পন্ন')}</span>
-                  )}
-                </div>
-                <div className="min-w-0 space-y-2.5 rounded-ql-control border border-ql-border bg-ql-surface p-3">
-                  <div className="ql-seg flex-wrap" role="tablist" aria-label={L('Line action mode', 'লাইন কার্যপদ্ধতি')}>
-                    {([['MATCH', 'Match', 'মেলান', ArrowRightLeft], ['CREATE', 'Create', 'তৈরি', FilePlus2], ['TRANSFER', 'Transfer', 'স্থানান্তর', RefreshCw]] as const).map(([mode, en, bn, Icon]) => (
-                      <button key={mode} type="button" role="tab" aria-selected={draft.mode === mode} data-active={draft.mode === mode} onClick={() => patchDraft(line.id, { mode })} className="ql-seg-item text-xs">
-                        <Icon size={12} aria-hidden="true" /> {L(en, bn)}
-                      </button>
-                    ))}
-                    <button type="button" onClick={() => onOpenWorkbench(line.id)} className="ql-seg-item text-xs">
-                      <Wrench size={12} aria-hidden="true" /> {L('Workbench', 'ওয়ার্কবেঞ্চ')}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-ql-control border border-ql-border p-3 text-sm text-ql-ink-muted">
+                {L(
+                  'No statement lines in this view. Import a statement or choose another filter.',
+                  'এই দৃশ্যে কোনো লাইন নেই। বিবরণী আমদানি করুন অথবা অন্য ফিল্টার বাছুন।',
+                )}
+              </p>
+            )}
+            {lines.data && (selection.offset > 0 || lines.data.total > PAGE_SIZE) && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="ql-btn ql-btn-secondary ql-btn-sm"
+                  onClick={() => page(selection.offset - PAGE_SIZE)}
+                  disabled={selection.offset === 0 || busy}
+                >
+                  {L('Previous', 'আগের পৃষ্ঠা')}
+                </button>
+                <button
+                  type="button"
+                  className="ql-btn ql-btn-secondary ql-btn-sm"
+                  onClick={() => page(selection.offset + PAGE_SIZE)}
+                  disabled={selection.offset + PAGE_SIZE >= lines.data.total || busy}
+                >
+                  {L('Next', 'পরের পৃষ্ঠা')}
+                </button>
+              </div>
+            )}
+          </div>
+          {active && (
+            <div className="min-w-0 space-y-3 rounded-ql-control border border-ql-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="min-w-0 break-words text-sm font-semibold">{active.description}</h3>
+                <Link
+                  to={'/app/banking/reconcile/' + bank.id + '/' + active.id}
+                  className="ql-btn ql-btn-secondary ql-btn-sm"
+                >
+                  {L('Line workbench', 'লাইন ওয়ার্কবেঞ্চ')}
+                </Link>
+              </div>
+              {pending && (
+                <div role="group" aria-label={L('Line action', 'লাইনের কাজ')} className="ql-seg flex-wrap">
+                  {MODE_LABELS.map(([mode, en, bn]) => (
+                    <button
+                      type="button"
+                      key={mode}
+                      disabled={busy || (mode !== 'match' && !writable)}
+                      aria-pressed={draft.mode === mode}
+                      data-active={draft.mode === mode}
+                      className="ql-seg-item"
+                      onClick={() => {
+                        patchDraft(active.id, { mode });
+                        mutation.reset();
+                      }}
+                    >
+                      {L(en, bn)}
                     </button>
-                  </div>
-                  {!pending ? (
-                    <p className="text-xs text-ql-ink-muted">{L('Already reconciled. Open Workbench to inspect links or unmatch.', 'ইতিমধ্যে সমন্বিত। বিস্তারিত বা আনম্যাচ করতে ওয়ার্কবেঞ্চ খুলুন।')}</p>
-                  ) : draft.mode === 'MATCH' ? (
-                    selectedCand ? (
-                      <div className="space-y-1.5 text-xs">
-                        {cands.length > 1 ? (
-                          <select className="ql-select min-h-9 w-full text-xs" value={selectedCand.journalLineId} onChange={(e) => patchDraft(line.id, { candidateId: e.target.value })}>
-                            {cands.map((c) => <option key={c.journalLineId} value={c.journalLineId}>{c.journalNumber ?? c.journalId.slice(0, 8)} · {c.partyName ?? c.narration} · {money(BigInt(c.availablePoisha))} ({c.score}%)</option>)}
+                  ))}
+                </div>
+              )}
+              {!pending ? (
+                <p className="text-sm text-ql-ink-muted">
+                  {L('Open the line workbench to review this line.', 'লাইনটি দেখতে ওয়ার্কবেঞ্চ খুলুন।')}
+                </p>
+              ) : candidates.isError ? (
+                <div className="space-y-2">
+                  <ErrorBanner message={formatError(candidates.error)} locale={locale} />
+                  <button type="button" className="ql-btn ql-btn-secondary" onClick={() => void candidates.refetch()}>
+                    {L('Retry suggestions', 'প্রস্তাবের জন্য আবার চেষ্টা করুন')}
+                  </button>
+                </div>
+              ) : candidates.isPending ? (
+                <div className="ql-skeleton h-20 rounded-ql-control" aria-busy="true" />
+              ) : (
+                <div className="space-y-3">
+                  {draft.mode === 'match' ? (
+                    choices.length ? (
+                      <>
+                        <Field label={L('Journal suggestion', 'জার্নাল প্রস্তাব')}>
+                          <select
+                            className={INPUT_CLASS}
+                            disabled={busy}
+                            value={candidate?.journalLineId ?? ''}
+                            onChange={(event) => patchDraft(active.id, { candidateId: event.target.value })}
+                          >
+                            {!candidate && (
+                              <option value="" disabled>
+                                {L('Select a current suggestion', 'বর্তমান প্রস্তাব থেকে নির্বাচন করুন')}
+                              </option>
+                            )}
+                            {choices.map((choice) => (
+                              <option key={choice.journalLineId} value={choice.journalLineId}>
+                                {choice.journalNumber ?? choice.journalId.slice(0, 8)} ·{' '}
+                                {choice.partyName ?? choice.narration} · {money(BigInt(choice.availablePoisha))}
+                              </option>
+                            ))}
                           </select>
-                        ) : null}
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ql-accent/35 bg-ql-accent-soft/20 px-2.5 py-2">
-                          <div className="min-w-0">
-                            <p className="ql-num font-semibold text-ql-ink">{selectedCand.journalNumber ?? selectedCand.journalId.slice(0, 8)} · {selectedCand.partyName ?? selectedCand.narration}</p>
-                            <p className="text-xs text-ql-ink-muted">{formatDate(selectedCand.postingDate)} · {selectedCand.reason}</p>
-                          </div>
-                          <span className="ql-num ql-money font-semibold text-ql-accent">{money(BigInt(selectedCand.availablePoisha))}</span>
-                        </div>
-                      </div>
+                        </Field>
+                        {candidate && (
+                          <p className="ql-num text-sm text-ql-ink-muted">
+                            {formatDate(candidate.postingDate)} · {money(BigInt(candidate.availablePoisha))}
+                          </p>
+                        )}
+                      </>
                     ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ql-ink-muted">
-                        <span>{L('No candidate in 7d window.', '৭ দিনে কোনো প্রার্থী পাওয়া যায়নি।')}</span>
-                        <button type="button" onClick={() => void fetchCandidatesForLine(line.id)} className="ql-btn ql-btn-ghost min-h-9 text-xs">{L('Search again', 'আবার খুঁজুন')}</button>
-                      </div>
+                      <p className="text-sm text-ql-ink-muted">
+                        {L(
+                          'No matching journal found within 7 days.',
+                          '৭ দিনের মধ্যে কোনো মিলযুক্ত জার্নাল পাওয়া যায়নি।',
+                        )}
+                      </p>
                     )
-                  ) : draft.mode === 'CREATE' ? (
-                    <div className="grid gap-2 sm:grid-cols-3">
-                      <select className={INPUT_CLASS} value={draft.primaryAccountId} onChange={(e) => patchDraft(line.id, { primaryAccountId: e.target.value })} aria-label={L('GL account', 'জিএল হিসাব')}>
-                        <option value="">{L('Choose GL account *', 'জিএল হিসাব *')}</option>
-                        {glAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.nameEn}</option>)}
-                      </select>
-                      <select className={INPUT_CLASS} value={draft.partyId} onChange={(e) => patchDraft(line.id, { partyId: e.target.value })} aria-label={L('Party', 'পক্ষ')}>
-                        <option value="">{L('Party (optional)', 'পক্ষ (ঐচ্ছিক)')}</option>
-                        {parties.map((p) => <option key={p.id} value={p.id}>{p.nameEn}</option>)}
-                      </select>
-                      <input className={INPUT_CLASS} placeholder={L('Reason (min 3 chars) *', 'কারণ (কমপক্ষে ৩ অক্ষর) *')} value={draft.glReason} onChange={(e) => patchDraft(line.id, { glReason: e.target.value })} />
-                    </div>
+                  ) : draft.mode === 'create' ? (
+                    <>
+                      <Field label={L('GL account', 'জিএল হিসাব')} required>
+                        <select
+                          data-action-input
+                          className={INPUT_CLASS}
+                          disabled={busy}
+                          value={draft.accountId}
+                          onChange={(event) => patchDraft(active.id, { accountId: event.target.value })}
+                        >
+                          <option value="">{L('Select an account', 'হিসাব নির্বাচন করুন')}</option>
+                          {accounts
+                            .filter(
+                              (account) =>
+                                account.isActive && account.id !== bank.glAccountId && account.accountType !== 'EQUITY',
+                            )
+                            .map((account) => (
+                              <option key={account.id} value={account.id}>
+                                {account.code} — {account.nameEn}
+                              </option>
+                            ))}
+                        </select>
+                      </Field>
+                      <Field label={L('Party', 'পক্ষ')}>
+                        <select
+                          className={INPUT_CLASS}
+                          disabled={busy}
+                          value={draft.partyId}
+                          onChange={(event) => patchDraft(active.id, { partyId: event.target.value })}
+                        >
+                          <option value="">{L('No party', 'পক্ষ নেই')}</option>
+                          {parties.map((party) => (
+                            <option key={party.id} value={party.id}>
+                              {L(party.nameEn, party.nameBn || party.nameEn)}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label={L('Reason', 'কারণ')} required>
+                        <input
+                          className={INPUT_CLASS}
+                          disabled={busy}
+                          value={draft.reason}
+                          onChange={(event) => patchDraft(active.id, { reason: event.target.value })}
+                        />
+                      </Field>
+                      <Link
+                        to="/app/banking/accounts/fee-rules"
+                        className="text-sm font-medium text-ql-accent underline"
+                      >
+                        {L('Bank fee rules', 'ব্যাংক ফি নিয়ম')}
+                      </Link>
+                    </>
                   ) : (
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <select className={INPUT_CLASS} value={draft.transferBankId} onChange={(e) => patchDraft(line.id, { transferBankId: e.target.value })} aria-label={L('Counterparty account', 'অপর হিসাব')}>
-                        <option value="">{isDebit ? L('From account *', 'উৎস হিসাব *') : L('To account *', 'গন্তব্য হিসাব *')}</option>
-                        {transferTargets.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.glAccountCode})</option>)}
-                      </select>
-                      <input className={`${INPUT_CLASS} ql-num`} placeholder={L('Transfer ref (optional)', 'রেফারেন্স (ঐচ্ছিক)')} value={draft.transferRef} onChange={(e) => patchDraft(line.id, { transferRef: e.target.value })} />
-                    </div>
+                    <>
+                      <Field label={L('Counterparty account', 'অপর হিসাব')} required>
+                        <select
+                          data-action-input
+                          className={INPUT_CLASS}
+                          disabled={busy}
+                          value={draft.transferBankId}
+                          onChange={(event) => patchDraft(active.id, { transferBankId: event.target.value })}
+                        >
+                          <option value="">{L('Select an account', 'হিসাব নির্বাচন করুন')}</option>
+                          {banks
+                            .filter((target) => target.status === 'ACTIVE' && target.id !== bank.id)
+                            .map((target) => (
+                              <option key={target.id} value={target.id}>
+                                {target.name} ({target.glAccountCode})
+                              </option>
+                            ))}
+                        </select>
+                      </Field>
+                      <Field label={L('Transfer reference', 'স্থানান্তর রেফারেন্স')}>
+                        <input
+                          className={INPUT_CLASS}
+                          disabled={busy}
+                          value={draft.reference}
+                          onChange={(event) => patchDraft(active.id, { reference: event.target.value })}
+                        />
+                      </Field>
+                      {active.status === 'PARTIALLY_MATCHED' && (
+                        <p className="text-sm text-ql-ink-muted">
+                          {L(
+                            'Use the workbench to allocate the remaining amount.',
+                            'অবশিষ্ট টাকা বরাদ্দ করতে ওয়ার্কবেঞ্চ ব্যবহার করুন।',
+                          )}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {writable && (draft.mode !== 'match' || candidate) && (
+                    <button
+                      type="button"
+                      className="ql-btn ql-btn-primary"
+                      disabled={!ready || !modeReady}
+                      onClick={() => submit(active, draft.mode)}
+                    >
+                      {busy
+                        ? L('Saving…', 'সংরক্ষণ হচ্ছে…')
+                        : draft.mode === 'match'
+                          ? L('Confirm match', 'মিল নিশ্চিত করুন')
+                          : draft.mode === 'create'
+                            ? L('Create draft journal', 'খসড়া জার্নাল তৈরি করুন')
+                            : L('Post transfer', 'স্থানান্তর পোস্ট করুন')}
+                    </button>
                   )}
                 </div>
-              </article>
-            );
-          })
-        )}
-      </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
