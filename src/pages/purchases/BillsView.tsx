@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { PurchaseDocumentType } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
@@ -35,6 +35,7 @@ export function BillsView() {
 }
 
 export function BillComposer({ type = 'PURCHASE_BILL' }: { type?: PurchaseDocumentType }) {
+  const client = useQueryClient();
   const { id } = useParams();
   const navigate = useNavigate();
   const { key, state } = useLocation();
@@ -55,7 +56,8 @@ export function BillComposer({ type = 'PURCHASE_BILL' }: { type?: PurchaseDocume
     docType={document?.docType ?? seed?.docType ?? type} initialDocument={document}
     initialPoId={seed?.poId} initialGrnId={seed?.grnId} initialPartyId={seed?.partyId}
     attachmentsEnabled initialAttachment={seed?.attachment} initialLinkFailed={seed?.attachmentLinkFailed}
-    onAttachmentLinkFailed={id ? undefined : (saved, attachment) => {
+    onAttachmentLinkFailed={(saved, attachment) => {
+      client.setQueryData([...purchaseKey(companyId), 'document', saved.id], { document: saved });
       navigate(BASE + '/bills/' + saved.id + '/edit', { replace: true, state: { attachment, attachmentLinkFailed: true } });
     }}
     onSaved={(saved) => { onChanged(); navigate(BASE + '/bills/' + saved.id, { replace: true }); }}

@@ -715,7 +715,6 @@ export function PurchaseFormPanel({
         }
       }
       setLinkFailed(false);
-      setSavedFingerprint(fingerprint);
       setSavedAt(new Date());
       setNotice(
         initialDocument
@@ -802,6 +801,7 @@ export function PurchaseFormPanel({
         }
       }}
     >
+      <fieldset className="min-w-0" disabled={saving}>
       {unsavedGuardDialog}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -1690,6 +1690,7 @@ export function PurchaseFormPanel({
             )}
           </p>}
       </div>
+      </fieldset>
     </section>
   );
   if (!attachmentsEnabled) return coding;
