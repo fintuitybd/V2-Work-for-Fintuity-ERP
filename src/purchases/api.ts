@@ -562,6 +562,7 @@ export interface PurchaseOrderLine {
   lineNo: number;
   itemId: string | null;
   descriptionEn: string;
+  unit: string;
   quantityOrdered: string;
   quantityReceived: string;
   quantityBilled: string;
@@ -617,6 +618,7 @@ export interface GoodsReceivedNoteLine {
   id: string;
   poLineId: string | null;
   itemId: string;
+  unit: string;
   quantityReceived: string;
   quantityAccepted: string;
   quantityRejected: string;

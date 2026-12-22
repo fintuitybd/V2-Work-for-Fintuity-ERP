@@ -69,25 +69,28 @@ export function poStatusTone(status: string): string {
 }
 
 
-type MatchBillLine = Pick<PurchaseDocumentLine, 'itemId' | 'descriptionEn' | 'quantity' | 'unitPricePoisha'>;
+type MatchBillLine = Pick<PurchaseDocumentLine, 'itemId' | 'descriptionEn' | 'quantity' | 'unit' | 'unitPricePoisha'>;
 type MatchBill = Pick<PurchaseDocument, 'poId' | 'grnId' | 'partyId' | 'status' | 'grossPoisha'> & {
   lines: readonly MatchBillLine[];
 };
 
 type MatchBadge = { label: string; className: string };
 
-function findMatchingPoLine(
-  docLine: MatchBillLine,
-  poLines: PurchaseOrder['lines'],
-): PurchaseOrder['lines'][number] | undefined {
-  if (docLine.itemId) {
-    return (
-      poLines.find((pl) => pl.itemId === docLine.itemId && pl.descriptionEn === docLine.descriptionEn) ??
-      poLines.find((pl) => pl.itemId === docLine.itemId) ??
-      poLines.find((pl) => pl.itemId === null && pl.descriptionEn === docLine.descriptionEn)
-    );
-  }
-  return poLines.find((pl) => pl.descriptionEn === docLine.descriptionEn);
+function matchText(text: string): string {
+  return text.trim().toLowerCase();
+}
+
+function sameUnit(a: string, b: string): boolean {
+  return Boolean(a.trim()) && matchText(a) === matchText(b);
+}
+
+function findMatchingPoLine(docLine: MatchBillLine, poLines: PurchaseOrder['lines']) {
+  const unitMatches = (line: PurchaseOrder['lines'][number]) => sameUnit(line.unit, docLine.unit);
+  const descriptionMatches = (line: PurchaseOrder['lines'][number]) =>
+    matchText(line.descriptionEn) === matchText(docLine.descriptionEn);
+  const sameItem = docLine.itemId ? poLines.filter((line) => line.itemId === docLine.itemId && unitMatches(line)) : [];
+  return sameItem.find(descriptionMatches) ?? sameItem[0] ??
+    poLines.find((line) => line.itemId === null && descriptionMatches(line) && unitMatches(line));
 }
 
 /** 3-way match (PO ↔ GRN ↔ Bill) checking GRN status and line quantities/prices. */
@@ -122,10 +125,10 @@ export function threeWayMatchBadge(
     };
   }
   if (
-    grn &&
+    (po && po.partyId !== document.partyId) || (grn &&
     (grn.partyId !== document.partyId ||
       (po && grn.poId && grn.poId !== po.id) ||
-      (!document.poId && grn.poId))
+      (!document.poId && grn.poId)))
   ) {
     return {
       label: L('3-Way Variance (PO/GRN Mismatch)', '৩-পথ পার্থক্য (পিও/জিআরএন অমিল)'),
@@ -137,22 +140,6 @@ export function threeWayMatchBadge(
   }
 
   if (po || grn) {
-    const grnAcceptedByKey = new Map<string, bigint>();
-    if (grn) {
-      for (const gl of grn.lines) {
-        let key: string;
-        if (po && gl.poLineId && po.lines.some((pl) => pl.id === gl.poLineId)) {
-          key = `po:${gl.poLineId}`;
-        } else if (po) {
-          const matchedPo = po.lines.find((pl) => pl.itemId === gl.itemId);
-          key = matchedPo ? `po:${matchedPo.id}` : `item:${gl.itemId}`;
-        } else {
-          key = `item:${gl.itemId}`;
-        }
-        grnAcceptedByKey.set(key, (grnAcceptedByKey.get(key) ?? 0n) + parseQtyScaled4(gl.quantityAccepted));
-      }
-    }
-
     const addedByPoLine = new Map<string, bigint>();
     const addedByGrnKey = new Map<string, bigint>();
 
@@ -187,14 +174,14 @@ export function threeWayMatchBadge(
       }
 
       if (grn) {
-        const grnKey = matchedPoLine
-          ? `po:${matchedPoLine.id}`
-          : docLine.itemId
-            ? `item:${docLine.itemId}`
-            : `desc:${docLine.descriptionEn}`;
+        const receipts = grn.lines.filter((receipt) =>
+          docLine.itemId === receipt.itemId && sameUnit(docLine.unit, receipt.unit) &&
+          (!matchedPoLine || !receipt.poLineId || receipt.poLineId === matchedPoLine.id),
+        );
+        const grnKey = matchedPoLine ? matchedPoLine.id : docLine.itemId + ':' + matchText(docLine.unit);
         const nextGrnAdded = (addedByGrnKey.get(grnKey) ?? 0n) + qty;
         addedByGrnKey.set(grnKey, nextGrnAdded);
-        const grnAccepted = grnAcceptedByKey.get(grnKey) ?? 0n;
+        const grnAccepted = receipts.reduce((total, receipt) => total + parseQtyScaled4(receipt.quantityAccepted), 0n);
         if (grnAccepted <= 0n || nextGrnAdded > grnAccepted) {
           return { label: L('3-Way Variance', '৩-পথ পার্থক্য'), className: 'ql-badge ql-badge-warning' };
         }

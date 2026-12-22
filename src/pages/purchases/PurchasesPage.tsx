@@ -5,7 +5,6 @@ import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { Notice } from '../setup/setupUi';
-import { BillComposer, BillsView } from './BillsView';
 import { GrnView } from './GrnView';
 import { PaymentsView } from './PaymentsView';
 import { PurchaseOrdersView } from './PurchaseOrdersView';
@@ -17,6 +16,8 @@ import { VendorsView } from './VendorsView';
 export { GrnCreateBillAction } from './GrnView';
 export { buildGrnLinesFromPo } from './purchaseOrderMatching';
 
+const BillsView = lazy(() => import('./BillsView').then(({ BillsView }) => ({ default: BillsView })));
+const BillComposer = lazy(() => import('./BillsView').then(({ BillComposer }) => ({ default: BillComposer })));
 const AgeingAndStatementPanel = lazy(() => import('./PayablesPanel').then(({ AgeingAndStatementPanel }) => ({ default: AgeingAndStatementPanel })));
 const WithholdingPanel = lazy(() => import('./PayablesPanel').then(({ WithholdingPanel }) => ({ default: WithholdingPanel })));
 const TaxPolicyPanel = lazy(() => import('./TaxPolicyPanel').then(({ TaxPolicyPanel }) => ({ default: TaxPolicyPanel })));

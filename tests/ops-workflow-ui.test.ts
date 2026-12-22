@@ -188,6 +188,7 @@ function makePo(overrides: Partial<PurchaseOrder> = {}): PurchaseOrder {
         lineNo: 1,
         itemId: ITEM_ID,
         descriptionEn: 'Combed Cotton Yarn',
+        unit: 'kg',
         quantityOrdered: '10.0000',
         quantityReceived: '10.0000',
         quantityBilled: '0.0000',
@@ -221,6 +222,7 @@ function makeGrn(overrides: Partial<GoodsReceivedNote> = {}): GoodsReceivedNote 
         id: '00000000-0000-4000-8000-000000000602',
         poLineId: PO_LINE_ID,
         itemId: ITEM_ID,
+        unit: 'kg',
         quantityReceived: '10.0000',
         quantityAccepted: '10.0000',
         quantityRejected: '0.0000',
@@ -445,6 +447,12 @@ describe('purchases 3-way match, GRN guardrails & Mushak 6.8 parity', () => {
     expect(threeWayMatchBadge(null, null, makePurchaseDoc({ poId: null, grnId: null }), L).label).toBe(
       'Direct Bill (No PO/GRN)',
     );
+
+    const draftLine = makePurchaseDoc().lines[0]!;
+    for (const altered of [{ unit: 'box' }, { itemId: 'unexpected-item' }]) {
+      const mismatched = makePurchaseDoc({ lines: [{ ...draftLine, ...altered }] });
+      expect(threeWayMatchBadge(po, receivedGrn, mismatched, L).label).toBe('3-Way Variance');
+    }
 
     const matched = threeWayMatchBadge(po, receivedGrn, makePurchaseDoc(), L);
     expect(matched.label).toBe('3-Way Matched');

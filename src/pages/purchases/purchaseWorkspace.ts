@@ -30,6 +30,19 @@ export function usePurchaseWorkspace() {
 
 export const purchaseKey = queryKeys.purchases.all;
 
+async function loadReferencePages<T>(
+  load: (page: number) => Promise<{ entries: T[]; total: number }>,
+): Promise<T[]> {
+  const first = await load(1);
+  const entries = [...first.entries];
+  const pageCount = Math.ceil(first.total / 100);
+  for (let page = 2; page <= pageCount; page += 1) {
+    const result = await load(page);
+    entries.push(...result.entries);
+  }
+  return entries;
+}
+
 export function useChangedPurchases(companyId: string) {
   const client = useQueryClient();
   return () => {
@@ -45,16 +58,22 @@ export function refsOptions(companyId: string) {
     staleTime: 60_000,
     queryFn: async (): Promise<PurchaseRefs> => {
       const [parties, items, branches, warehouses, accounts, bankAccounts] = await Promise.all([
-        masterApi.parties(companyId, { types: ['SUPPLIER', 'BOTH'], pageSize: 100 }),
-        masterApi.items(companyId, { includeInactive: false, pageSize: 100 }),
+        loadReferencePages(async (page) => {
+          const { parties, total } = await masterApi.parties(companyId, { types: ['SUPPLIER', 'BOTH'], page, pageSize: 100 });
+          return { entries: parties, total };
+        }),
+        loadReferencePages(async (page) => {
+          const { items, total } = await masterApi.items(companyId, { includeInactive: false, page, pageSize: 100 });
+          return { entries: items, total };
+        }),
         masterApi.branches(companyId, false),
         masterApi.warehouses(companyId, { includeInactive: false }),
         setupApi.accounts(companyId),
         setupApi.bankAccounts(companyId),
       ]);
       return {
-        suppliers: parties.parties,
-        items: items.items,
+        suppliers: parties,
+        items,
         branches: branches.branches,
         warehouses: warehouses.warehouses,
         accounts: accounts.accounts,
