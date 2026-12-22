@@ -20,6 +20,7 @@ import {
 import { ReconciliationPanel } from '../src/pages/banking/ReconciliationPanel';
 import { FeeRulesPanel } from '../src/pages/banking/FeeRulesPanel';
 import { TransfersPanel } from '../src/pages/banking/TransfersPanel';
+import { reconcileMatchType } from '../src/pages/banking/XeroReconcileFeedPanel';
 
 const DemoAuthProvider = AuthProvider as ComponentType<{
   demoModeOverride?: boolean;
@@ -144,10 +145,22 @@ function Providers({ children }: { children: ReactNode }) {
 
 function RouterProviders({ children }: { children: ReactNode }) {
   const client = new QueryClient();
-  return createElement(Providers, null, createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, children)));
+  return createElement(
+    Providers,
+    null,
+    createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, children)),
+  );
 }
 
 describe('banking screen render smoke', () => {
+  it('completes partially matched lines without submitting a second exact match', () => {
+    const line = { debitPoisha: '0', creditPoisha: '12500', status: 'PARTIALLY_MATCHED' } as const;
+    const suggestion = { usesOtherStatementLines: false, suggestedType: 'EXACT' } as const;
+    expect(reconcileMatchType(line, suggestion, 2500n, 2500n)).toBe('PARTIAL');
+    expect(reconcileMatchType(line, { ...suggestion, usesOtherStatementLines: true }, 2500n, 2500n)).toBe('SPLIT');
+    expect(reconcileMatchType({ ...line, status: 'UNMATCHED' }, suggestion, 12500n, 12500n)).toBe('EXACT');
+  });
+
   it('renders the server-backed banking shell', () => {
     const html = renderToString(createElement(RouterProviders, null, createElement(BankingPage)));
     expect(html.length).toBeGreaterThan(200);

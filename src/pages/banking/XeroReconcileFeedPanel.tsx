@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { bankingApi, type BankStatementLine, type MatchCandidate } from '../../banking/api';
 import type { Party } from '../../masters/api';
@@ -43,14 +43,25 @@ const DEFAULT_DRAFT: Draft = {
 type QueueOperation =
   | { kind: 'match'; line: BankStatementLine; candidate: MatchCandidate; remaining: bigint; allocation: bigint }
   | { kind: 'create'; line: BankStatementLine; input: Parameters<typeof bankingApi.createGl>[2]; key: string }
-  | { kind: 'transfer'; line: BankStatementLine; input: Parameters<typeof bankingApi.createTransfer>[1]; key: string };
+  | { kind: 'transfer'; line: BankStatementLine; input: Parameters<typeof bankingApi.createTransfer>[1] };
 
 function isPending(line: BankStatementLine) {
   return line.status === 'UNMATCHED' || line.status === 'PARTIALLY_MATCHED';
 }
 
-function lineAmount(line: BankStatementLine) {
+function lineAmount(line: Pick<BankStatementLine, 'debitPoisha' | 'creditPoisha'>) {
   return BigInt(line.debitPoisha) + BigInt(line.creditPoisha);
+}
+
+export function reconcileMatchType(
+  line: Pick<BankStatementLine, 'status' | 'debitPoisha' | 'creditPoisha'>,
+  candidate: Pick<MatchCandidate, 'usesOtherStatementLines' | 'suggestedType'>,
+  remaining: bigint,
+  allocation: bigint,
+) {
+  if (candidate.usesOtherStatementLines) return 'SPLIT';
+  if (line.status === 'PARTIALLY_MATCHED' || remaining < lineAmount(line) || allocation < remaining) return 'PARTIAL';
+  return candidate.suggestedType === 'EXACT' ? 'EXACT' : 'MANUAL';
 }
 
 export function optimisticReconcilePage(page: LinePage, view: QueueView, lineId: string, full: boolean): LinePage {
@@ -99,6 +110,7 @@ export function XeroReconcileFeedPanel({
   const queue = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
   const replay = useRef(new Map<string, { fingerprint: string; key: string }>());
+  const focusActionForLine = useRef('');
 
   const lines = useQuery({
     queryKey,
@@ -123,6 +135,14 @@ export function XeroReconcileFeedPanel({
   const candidate = draft.candidateId ? choices.find((entry) => entry.journalLineId === draft.candidateId) : top;
   const remaining = candidates.data ? BigInt(candidates.data.remainingPoisha) : 0n;
   const writable = canPost && bank.status === 'ACTIVE';
+  const canTransferLine =
+    active?.status === 'UNMATCHED' && candidates.data?.line.status === 'UNMATCHED' && remaining === lineAmount(active);
+
+  useEffect(() => {
+    if (!active || focusActionForLine.current !== active.id || candidates.isPending) return;
+    focusActionForLine.current = '';
+    root.current?.querySelector<HTMLSelectElement>('[data-action-input]')?.focus();
+  }, [active, candidates.isPending, draft.mode]);
 
   const patchDraft = (lineId: string, next: Partial<Draft>) => {
     setDrafts((previous) => ({ ...previous, [lineId]: { ...(previous[lineId] ?? DEFAULT_DRAFT), ...next } }));
@@ -134,7 +154,7 @@ export function XeroReconcileFeedPanel({
         case 'create':
           return bankingApi.createGl(companyId, operation.line.id, operation.input, operation.key);
         case 'transfer':
-          return bankingApi.createTransfer(companyId, operation.input, operation.key);
+          return bankingApi.createTransfer(companyId, operation.input, 'queue-transfer-' + operation.line.id);
         case 'match': {
           const { candidate: chosen, remaining: amountLeft, allocation, line } = operation;
           return bankingApi.match(companyId, line.id, {
@@ -145,13 +165,7 @@ export function XeroReconcileFeedPanel({
                 amount: poishaToBdtString(allocation.toString()),
               },
             ],
-            matchType: chosen.usesOtherStatementLines
-              ? 'SPLIT'
-              : allocation < amountLeft
-                ? 'PARTIAL'
-                : chosen.suggestedType === 'EXACT'
-                  ? 'EXACT'
-                  : 'MANUAL',
+            matchType: reconcileMatchType(line, chosen, amountLeft, allocation),
             reason: chosen.reason.trim().length >= 3 ? chosen.reason.trim() : 'Matched in reconciliation queue',
           });
         }
@@ -176,19 +190,28 @@ export function XeroReconcileFeedPanel({
       if (snapshot?.before && client.getQueryState(queryKey)) client.setQueryData(queryKey, snapshot.before);
       setActiveId(operation.line.id);
     },
-    onSuccess: (_result, operation) => {
-      replay.current.delete(operation.kind + ':' + operation.line.id);
+    onSuccess: (result, operation) => {
       if (operation.kind === 'match') {
         setNotice(L('Match saved.', 'মিল সংরক্ষিত হয়েছে।'));
       } else if (operation.kind === 'create') {
+        replay.current.delete(operation.line.id);
         setNotice(
           L(
             'Draft journal created. Review it in the line workbench.',
             'খসড়া জার্নাল তৈরি হয়েছে। লাইন ওয়ার্কবেঞ্চে পর্যালোচনা করুন।',
           ),
         );
-      } else {
+      } else if ('transfer' in result) {
         patchDraft(operation.line.id, { mode: 'match', transferBankId: '', reference: '' });
+        if (result.replayed) {
+          setNotice(
+            L(
+              `Transfer ${result.transfer.transferNumber} already exists for this line. Review it in Transfers.`,
+              `এই লাইনের জন্য ${result.transfer.transferNumber} স্থানান্তর আগে তৈরি হয়েছে। স্থানান্তর তালিকায় দেখুন।`,
+            ),
+          );
+          return;
+        }
         setNotice(
           L(
             'Transfer posted. Select its journal to match the line.',
@@ -197,14 +220,13 @@ export function XeroReconcileFeedPanel({
         );
       }
     },
-    onSettled: async (_data, error) => {
+    onSettled: async () => {
       try {
-        if (!error)
-          await Promise.all([
-            client.invalidateQueries({ queryKey: linesKey }),
-            client.invalidateQueries({ queryKey: [...companyKey, 'candidates'] }),
-            client.invalidateQueries({ queryKey: queryKeys.dashboard.commandCenter(companyId) }),
-          ]);
+        await Promise.all([
+          client.invalidateQueries({ queryKey: linesKey }),
+          client.invalidateQueries({ queryKey: [...companyKey, 'candidates'] }),
+          client.invalidateQueries({ queryKey: queryKeys.dashboard.commandCenter(companyId) }),
+        ]);
       } finally {
         submitting.current = false;
       }
@@ -212,43 +234,53 @@ export function XeroReconcileFeedPanel({
   });
 
   function submit(line: BankStatementLine, mode: ActionMode, chosen = candidate) {
-    if (!writable || submitting.current || !isPending(line)) return;
+    const checked = candidates.data?.line;
+    if (
+      !writable ||
+      submitting.current ||
+      !isPending(line) ||
+      checked?.id !== line.id ||
+      !isPending(checked) ||
+      candidates.isFetching ||
+      candidates.isError ||
+      remaining <= 0n
+    )
+      return;
     let operation: QueueOperation;
     if (mode === 'match') {
-      if (!chosen || candidates.isFetching || candidates.isError || remaining <= 0n) return;
+      if (!chosen) return;
       const available = BigInt(chosen.availablePoisha);
       const allocation = available < remaining ? available : remaining;
       if (allocation <= 0n) return;
-      operation = { kind: mode, line, candidate: chosen, remaining, allocation };
+      operation = { kind: mode, line: checked, candidate: chosen, remaining, allocation };
     } else {
-      if (remaining <= 0n || candidates.isFetching || candidates.isError) return;
       const amount = poishaToBdtString(remaining.toString());
-      const fingerprint = JSON.stringify([remaining.toString(), draft]);
-      const slot = mode + ':' + line.id;
-      const previous = replay.current.get(slot);
-      const key = previous?.fingerprint === fingerprint ? previous.key : newKey('queue-' + mode);
       if (mode === 'create') {
         if (!draft.accountId || draft.reason.trim().length < 3) return;
+        const input = {
+          amount,
+          primaryAccountId: draft.accountId,
+          partyId: draft.partyId || null,
+          reason: draft.reason.trim(),
+        };
+        const fingerprint = JSON.stringify(input);
+        const previous = replay.current.get(line.id);
+        const key = previous?.fingerprint === fingerprint ? previous.key : newKey('queue-create');
+        replay.current.set(line.id, { fingerprint, key });
         operation = {
           kind: mode,
           line,
           key,
-          input: {
-            amount,
-            primaryAccountId: draft.accountId,
-            partyId: draft.partyId || null,
-            reason: draft.reason.trim(),
-          },
+          input,
         };
       } else {
-        if (!draft.transferBankId || line.status !== 'UNMATCHED') return;
+        if (!draft.transferBankId || !canTransferLine) return;
         const incoming = BigInt(line.debitPoisha) > 0n;
         operation = {
           kind: mode,
           line,
-          key,
           input: {
-            amount: poishaToBdtString(lineAmount(line).toString()),
+            amount,
             fromBankAccountId: incoming ? draft.transferBankId : bank.id,
             toBankAccountId: incoming ? bank.id : draft.transferBankId,
             transferDate: line.valueDate.slice(0, 10),
@@ -257,7 +289,6 @@ export function XeroReconcileFeedPanel({
           },
         };
       }
-      replay.current.set(slot, { fingerprint, key });
     }
     submitting.current = true;
     if (mode === 'match') queue.current?.focus({ preventScroll: true });
@@ -292,8 +323,10 @@ export function XeroReconcileFeedPanel({
       root.current?.querySelectorAll<HTMLButtonElement>('[data-bank-queue-line]')[next]?.focus();
       event.preventDefault();
     } else if (writable && isPending(active) && (key === 'c' || key === 't')) {
+      const input = root.current?.querySelector<HTMLSelectElement>('[data-action-input]');
+      if (input && draft.mode === (key === 'c' ? 'create' : 'transfer')) input.focus();
+      else focusActionForLine.current = active.id;
       patchDraft(active.id, { mode: key === 'c' ? 'create' : 'transfer' });
-      requestAnimationFrame(() => root.current?.querySelector<HTMLSelectElement>('[data-action-input]')?.focus());
       event.preventDefault();
     } else if (
       key === 'enter' &&
@@ -333,12 +366,16 @@ export function XeroReconcileFeedPanel({
       ? Boolean(candidate)
       : draft.mode === 'create'
         ? Boolean(draft.accountId && draft.reason.trim().length >= 3)
-        : Boolean(draft.transferBankId) && active?.status === 'UNMATCHED';
+        : Boolean(draft.transferBankId) && canTransferLine;
   const selectLine = (lineId: string) => {
     if (lineId === active?.id) return;
     setActiveId(lineId);
     mutation.reset();
     setNotice('');
+  };
+  const refresh = () => {
+    void lines.refetch();
+    if (active && isPending(active)) void candidates.refetch();
   };
 
   return (
@@ -360,26 +397,36 @@ export function XeroReconcileFeedPanel({
               : L('J / K Move', 'J / K সরান')}
           </p>
         </div>
-        <div role="group" aria-label={L('Statement filter', 'বিবরণী ফিল্টার')} className="ql-seg flex-wrap">
-          {(
-            [
-              ['pending', 'To reconcile', 'মিলকরণ বাকি'],
-              ['all', 'All', 'সব'],
-              ['reconciled', 'Reconciled', 'মিল হয়েছে'],
-            ] as const
-          ).map(([view, en, bn]) => (
-            <button
-              type="button"
-              key={view}
-              className="ql-seg-item"
-              aria-pressed={selection.view === view}
-              data-active={selection.view === view}
-              disabled={busy}
-              onClick={() => selectView(view)}
-            >
-              {L(en, bn)}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="ql-btn ql-btn-secondary ql-btn-sm"
+            disabled={busy || lines.isFetching}
+            onClick={refresh}
+          >
+            {L('Refresh queue', 'তালিকা হালনাগাদ করুন')}
+          </button>
+          <div role="group" aria-label={L('Statement filter', 'বিবরণী ফিল্টার')} className="ql-seg flex-wrap">
+            {(
+              [
+                ['pending', 'To reconcile', 'মিলকরণ বাকি'],
+                ['all', 'All', 'সব'],
+                ['reconciled', 'Reconciled', 'মিল হয়েছে'],
+              ] as const
+            ).map(([view, en, bn]) => (
+              <button
+                type="button"
+                key={view}
+                className="ql-seg-item"
+                aria-pressed={selection.view === view}
+                data-active={selection.view === view}
+                disabled={busy}
+                onClick={() => selectView(view)}
+              >
+                {L(en, bn)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       {mutation.isError && <ErrorBanner message={formatError(mutation.error)} locale={locale} />}
