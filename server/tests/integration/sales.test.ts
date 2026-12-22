@@ -1887,6 +1887,36 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     const paid = await createInvoiceAndPost(
       invoiceBody({ dueDate: '2026-11-20', lines: [{ ...serviceLine, unitPrice: '40.00' }] }),
     );
+    const debitBody = invoiceBody({
+      docType: 'DEBIT_NOTE',
+      originalDocumentId: overdue.id,
+      creditReason: 'Price adjustment',
+      dueDate: '2026-11-20',
+      lines: [{ ...serviceLine, unitPrice: '60.00' }],
+    });
+    const debitDraft = await createDraft(debitBody);
+    expect(debitDraft.statusCode, debitDraft.body).toBe(201);
+    const debitId = debitDraft.json().document.id as string;
+    const updatedDebit = await authed(
+      app,
+      fixture.accountantCookies,
+      'PATCH',
+      `${workbenchRoot}/documents/${debitId}`,
+      {
+        ...debitBody,
+        creditReason: 'Corrected price adjustment',
+      },
+    );
+    expect(updatedDebit.statusCode, updatedDebit.body).toBe(200);
+    expect(updatedDebit.json().document).toMatchObject({
+      originalDocumentId: overdue.id,
+      creditReason: 'Corrected price adjustment',
+    });
+    const postedDebit = await postDocument(debitId);
+    expect(postedDebit.statusCode, postedDebit.body).toBe(200);
+    const debit = postedDebit.json().document;
+    expect(debit.arOutstandingPoisha).toBe('6900');
+
     const draft = await createDraft(invoiceBody({ lines: [{ ...serviceLine, unitPrice: '50.00' }] }));
     expect(draft.statusCode, draft.body).toBe(201);
 
@@ -1917,6 +1947,7 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
 
     for (const [status, document, openAmount] of [
       ['OVERDUE', overdue, '2300'],
+      ['OVERDUE', debit, '6900'],
       ['AWAITING_PAYMENT', awaiting, '3450'],
       ['PAID', paid, '0'],
     ] as const) {
@@ -1924,6 +1955,23 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
       expect(result.total).toBe(1);
       expect(result.entries).toEqual([expect.objectContaining({ id: document.id, outstandingPoisha: openAmount })]);
     }
+    const unpaidEarlier = await list({ asOf: '2026-11-19', settlement: 'AWAITING_PAYMENT', search: paid.documentNo });
+    expect(unpaidEarlier.entries).toEqual([expect.objectContaining({ id: paid.id, outstandingPoisha: '4600' })]);
+    expect((await list({ asOf: '2026-11-19', settlement: 'PAID', search: paid.documentNo })).total).toBe(0);
+    for (const [id, asOf, balance] of [
+      [paid.id, '2026-11-19', '4600'],
+      [debitId, '2026-12-01', '6900'],
+    ]) {
+      const detail = await authed(
+        app,
+        fixture.accountantCookies,
+        'GET',
+        `${workbenchRoot}/documents/${id}?asOf=${asOf}`,
+      );
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().document.arOutstandingPoisha).toBe(balance);
+    }
+
     const draftList = await list({ settlement: 'DRAFT' });
     expect(draftList.entries).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: draft.json().document.id })]),

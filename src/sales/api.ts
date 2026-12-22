@@ -547,8 +547,10 @@ export const salesApi = {
     apiRequest<{ entries: SalesDocumentSummary[]; total: number; limit: number; offset: number }>(
       `/companies/${companyId}/sales/documents${queryString(options)}`,
     ),
-  document: (companyId: string, documentId: string) =>
-    apiRequest<{ document: SalesDocument }>(`/companies/${companyId}/sales/documents/${documentId}`),
+  document: (companyId: string, documentId: string, asOf?: string) =>
+    apiRequest<{ document: SalesDocument }>(
+      `/companies/${companyId}/sales/documents/${documentId}${queryString({ asOf })}`,
+    ),
   createDraft: (companyId: string, input: SalesDraftInput, idempotencyKey: string) =>
     apiRequest<{ document: SalesDocument; replayed: boolean }>(`/companies/${companyId}/sales/documents`, {
       method: 'POST',

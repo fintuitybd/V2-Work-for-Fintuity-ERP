@@ -300,7 +300,7 @@ export function DocumentDetailPanel({
 
   const openPoisha = toBigIntSafe(document.arOutstandingPoisha);
   const isReversed = document.status === 'REVERSED';
-  const receiptPayable = isPosted && !isCredit && canPost && openPoisha > 0n;
+  const receiptPayable = isPosted && document.docType === 'SALES_INVOICE' && canPost && openPoisha > 0n;
   const destination = receiptDestination(bankLookupState, bankAccounts);
   const canOpenReceipt = destination === 'inline' || (destination === 'receipts' && Boolean(onNewReceipt));
 

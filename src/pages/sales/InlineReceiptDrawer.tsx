@@ -35,6 +35,21 @@ function safeBdtToPoisha(raw: string): bigint {
 
 const LABEL = 'mb-1 block text-[12.5px] font-semibold text-ql-ink-muted';
 
+type PendingReceipt = { payload: string; key: string };
+
+export async function postInlineSalesReceipt(
+  request: { current: PendingReceipt | null },
+  companyId: string,
+  input: Parameters<typeof salesApi.postReceipt>[1],
+) {
+  const payload = JSON.stringify(input);
+  if (request.current?.payload !== payload)
+    request.current = { payload, key: newIdempotencyKey('inline-sales-receipt') };
+  const response = await salesApi.postReceipt(companyId, input, request.current.key);
+  request.current = null;
+  return response.receipt;
+}
+
 export function InlineReceiptDrawer({
   open,
   onClose,
@@ -60,7 +75,8 @@ export function InlineReceiptDrawer({
   const [narrationEn, setNarrationEn] = useState(`Receipt against ${document.documentNo ?? 'Sales Invoice'}`);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const requestKey = useRef<{ payload: string; key: string } | null>(null);
+  const requestKey = useRef<PendingReceipt | null>(null);
+  const submitting = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -87,6 +103,7 @@ export function InlineReceiptDrawer({
     setAmount(formatPoishaInput(openPoisha > tdsPoisha + vdsPoisha ? openPoisha - tdsPoisha - vdsPoisha : 0n));
 
   const submit = async () => {
+    if (submitting.current) return;
     if (!bankAccountId) {
       setError(L('Select a bank or cash account.', 'একটি ব্যাংক বা নগদ অ্যাকাউন্ট নির্বাচন করুন।'));
       return;
@@ -106,6 +123,7 @@ export function InlineReceiptDrawer({
       );
       return;
     }
+    submitting.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -123,15 +141,13 @@ export function InlineReceiptDrawer({
         narrationEn: narrationEn.trim() || null,
         allocations: [{ documentId: document.id, amount: formatPoishaInput(totalSettledPoisha) }],
       };
-      const payload = JSON.stringify(input);
-      if (requestKey.current?.payload !== payload)
-        requestKey.current = { payload, key: newIdempotencyKey('inline-sales-receipt') };
-      const response = await salesApi.postReceipt(companyId, input, requestKey.current.key);
-      onRecorded(response.receipt);
+      const receipt = await postInlineSalesReceipt(requestKey, companyId, input);
+      onRecorded(receipt);
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };

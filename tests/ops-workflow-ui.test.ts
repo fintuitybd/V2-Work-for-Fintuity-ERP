@@ -8,7 +8,8 @@ import {
 import { receiptDestination } from '../src/pages/sales/DocumentDetailPanel';
 import { createAppQueryClient } from '../src/query/queryClient';
 import { salesCsv, salesSettlementLabel } from '../src/pages/sales/SalesDocumentsView';
-import { effectiveSalesVatRate } from '../src/pages/sales/InvoiceComposer';
+import { effectiveSalesVatRate, salesAdjustmentFields } from '../src/pages/sales/InvoiceComposer';
+import { postInlineSalesReceipt } from '../src/pages/sales/InlineReceiptDrawer';
 import { resolveLegacyQueryRedirect, resolveNavigationPath } from '../src/shell/navigation';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -827,6 +828,42 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
 });
 
 describe('Sales workstation contracts', () => {
+  it('retries an ambiguous partial receipt with the same key and starts a new key after success', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('Connection reset after submitting'))
+      .mockResolvedValueOnce(Response.json({ receipt: { id: 'first' }, replayed: true }))
+      .mockResolvedValueOnce(Response.json({ receipt: { id: 'second' }, replayed: false }));
+    const pending = { current: null };
+    const input = {
+      receiptDate: '2026-12-15',
+      partyId: 'customer',
+      bankAccountId: 'bank',
+      amount: '10.00',
+      allocations: [{ documentId: 'invoice', amount: '10.00' }],
+    };
+    await expect(postInlineSalesReceipt(pending, 'company', input)).rejects.toThrow();
+    expect(pending.current).not.toBeNull();
+    expect(await postInlineSalesReceipt(pending, 'company', input)).toEqual({ id: 'first' });
+    expect(pending.current).toBeNull();
+    expect(await postInlineSalesReceipt(pending, 'company', input)).toEqual({ id: 'second' });
+    const keys = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('idempotency-key'));
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
+
+  it('preserves original invoice and reason when editing debit-note drafts', () => {
+    expect(salesAdjustmentFields('DEBIT_NOTE', 'invoice-1', '  Corrected price  ')).toEqual({
+      originalDocumentId: 'invoice-1',
+      creditReason: 'Corrected price',
+    });
+    expect(salesAdjustmentFields('SALES_INVOICE', 'invoice-1', 'ignore')).toEqual({
+      originalDocumentId: null,
+      creditReason: null,
+    });
+  });
+
   it('carries the exact customer into the statement query, even outside the list page', async () => {
     const customer = 'different-customer-101';
     const path = customerStatementPath(customer);

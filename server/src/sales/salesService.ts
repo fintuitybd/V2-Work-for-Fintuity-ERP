@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../errors.ts';
+import { datedSalesReceivablesSql } from './datedReceivablesSql.ts';
 import { writeAuditEvent } from '../auth/audit.ts';
 import { withTransaction } from '../db/transaction.ts';
 import { formatDatabaseDate, formatIsoDate, isValidIsoDate, parseIsoDate } from '../company/dates.ts';
@@ -1210,6 +1211,7 @@ export async function getSalesDocument(
   database: Queryable,
   companyId: string,
   documentId: string,
+  asOf?: string,
 ): Promise<SalesDocumentDto> {
   const row = await loadDocumentRow(database, companyId, documentId);
   const linesResult = await database.query<DocumentLineRow>(LINE_SELECT, [companyId, documentId]);
@@ -1219,13 +1221,27 @@ export async function getSalesDocument(
   const gross = BigInt(row.gross_poisha);
   const approvalRequired = threshold > 0n && gross >= threshold;
   let arOutstanding: string | null = null;
-  if ((row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE') && row.status === 'POSTED') {
-    const ar = await database.query<{ outstanding_poisha: string }>(
-      `SELECT outstanding_poisha::text AS outstanding_poisha FROM sales_ar_open_items
-        WHERE company_id = $1 AND document_id = $2`,
-      [companyId, documentId],
-    );
-    arOutstanding = ar.rows[0]?.outstanding_poisha ?? null;
+  if (
+    (row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE') &&
+    (row.status === 'POSTED' || (asOf && row.status === 'REVERSED'))
+  ) {
+    if (!asOf && row.doc_type === 'DEBIT_NOTE') {
+      // The legacy current-balance endpoint has no debit-note allocation workflow.
+      arOutstanding = row.gross_poisha;
+    } else {
+      const ar = asOf
+        ? await database.query<{ outstanding_poisha: string }>(
+            `SELECT outstanding_poisha::text AS outstanding_poisha
+                 FROM (${datedSalesReceivablesSql}) balances WHERE id = $3`,
+            [companyId, asOf, documentId],
+          )
+        : await database.query<{ outstanding_poisha: string }>(
+            `SELECT outstanding_poisha::text AS outstanding_poisha FROM sales_ar_open_items
+                WHERE company_id = $1 AND document_id = $2`,
+            [companyId, documentId],
+          );
+      arOutstanding = ar.rows[0]?.outstanding_poisha ?? null;
+    }
   }
   let taxPreview = row.tax_snapshot_json ?? {};
   if (row.status === 'DRAFT' && (row.doc_type === 'SALES_INVOICE' || row.doc_type === 'DEBIT_NOTE')) {
@@ -1344,7 +1360,10 @@ export async function listSalesDocuments(
 ): Promise<{ entries: SalesDocumentSummaryDto[]; total: number; limit: number; offset: number }> {
   const limit = Math.min(Math.max(filters.limit ?? 25, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
-  const params: unknown[] = [companyId];
+  const dated = Boolean(filters.asOf || (filters.settlement && filters.settlement !== 'DRAFT'));
+  const asOf = filters.asOf ?? new Date().toISOString().slice(0, 10);
+  if (dated && !isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real date in YYYY-MM-DD format.');
+  const params: unknown[] = dated ? [companyId, asOf] : [companyId];
   const where = ['d.company_id = $1'];
   const add = (sql: string, value: unknown) => {
     params.push(value);
@@ -1355,12 +1374,12 @@ export async function listSalesDocuments(
   if (filters.settlement === 'DRAFT') {
     where.push("d.status = 'DRAFT'");
   } else if (filters.settlement === 'PAID') {
-    where.push("d.status = 'POSTED'", 'o.outstanding_poisha <= 0');
+    where.push('o.outstanding_poisha <= 0');
   } else if (filters.settlement) {
-    const asOf = filters.asOf ?? new Date().toISOString().slice(0, 10);
-    if (!isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real date in YYYY-MM-DD format.');
-    where.push("d.status = 'POSTED'", 'o.outstanding_poisha > 0');
-    add(filters.settlement === 'OVERDUE' ? 'd.due_date < ?::date' : 'd.due_date >= ?::date', asOf);
+    where.push(
+      'o.outstanding_poisha > 0',
+      filters.settlement === 'OVERDUE' ? 'd.due_date < $2::date' : 'd.due_date >= $2::date',
+    );
   }
   if (filters.status) add('d.status = ?', filters.status);
   if (filters.partyId) add('d.party_id = ?', filters.partyId);
@@ -1373,21 +1392,26 @@ export async function listSalesDocuments(
         OR p.name_en ILIKE $${params.length} OR p.name_bn ILIKE $${params.length} OR p.code ILIKE $${params.length})`,
     );
   }
-  const settlementJoin = 'LEFT JOIN sales_ar_open_items o ON o.company_id = d.company_id AND o.document_id = d.id';
+  const settlementJoin = dated
+    ? `LEFT JOIN (${datedSalesReceivablesSql}) o ON o.company_id = d.company_id AND o.id = d.id`
+    : 'LEFT JOIN sales_ar_open_items o ON o.company_id = d.company_id AND o.document_id = d.id';
+  const outstanding = dated
+    ? 'o.outstanding_poisha'
+    : "CASE WHEN d.doc_type = 'DEBIT_NOTE' AND d.status = 'POSTED' THEN d.gross_poisha ELSE o.outstanding_poisha END";
   const sortColumns: Record<(typeof SALES_DOCUMENT_SORTS)[number], string> = {
     number: 'COALESCE(d.document_no, d.statutory_serial)',
     customer: 'p.name_en',
     date: 'd.doc_date',
     dueDate: 'd.due_date',
     gross: 'd.gross_poisha',
-    outstanding: 'o.outstanding_poisha',
+    outstanding,
   };
   const sortColumn = filters.sort ? sortColumns[filters.sort] : sortColumns.date;
   const direction = filters.direction === 'asc' ? 'ASC' : 'DESC';
   const countResult = await database.query<{ total: string }>(
     `SELECT count(*)::text AS total
        FROM sales_documents d JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
-       ${filters.settlement && filters.settlement !== 'DRAFT' ? settlementJoin : ''}
+       ${dated ? settlementJoin : ''}
       WHERE ${where.join(' AND ')}`,
     params,
   );
@@ -1419,7 +1443,7 @@ export async function listSalesDocuments(
             d.doc_date, d.due_date, d.currency,
             d.subtotal_poisha::text AS subtotal_poisha, d.vat_poisha::text AS vat_poisha,
             d.gross_poisha::text AS gross_poisha,
-            o.outstanding_poisha::text AS outstanding_poisha,
+            (${outstanding})::text AS outstanding_poisha,
             od.document_no AS original_document_no, d.credit_reason, d.converted_to_invoice_id, d.created_at
        FROM sales_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id

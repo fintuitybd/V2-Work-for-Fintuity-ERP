@@ -45,10 +45,11 @@ export function customerStatementOptions(companyId: string, partyId: string, fro
   });
 }
 
-export function salesDocumentOptions(companyId: string, documentId: string | undefined) {
+export function salesDocumentOptions(companyId: string, documentId: string | undefined, asOf?: string) {
+  const documentKey = [...queryKeys.sales.all(companyId), 'document', documentId];
   return queryOptions({
-    queryKey: [...queryKeys.sales.all(companyId), 'document', documentId],
-    queryFn: async () => (await salesApi.document(companyId, documentId!)).document,
+    queryKey: asOf ? [...documentKey, asOf] : documentKey,
+    queryFn: async () => (await salesApi.document(companyId, documentId!, asOf)).document,
     enabled: Boolean(companyId && documentId),
   });
 }

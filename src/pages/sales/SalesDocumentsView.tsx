@@ -46,8 +46,7 @@ export function salesSettlementLabel(
   row: SalesDocumentSummary,
   asOf: string,
 ): StatusTab | 'APPROVED' | 'POSTED' | 'CONVERTED' | 'REVERSED' {
-  if (row.status !== 'POSTED') return row.status;
-  if (row.outstandingPoisha == null) return 'POSTED';
+  if (row.outstandingPoisha == null) return row.status;
   if (BigInt(row.outstandingPoisha) <= 0n) return 'PAID';
   return row.dueDate < asOf ? 'OVERDUE' : 'AWAITING_PAYMENT';
 }
@@ -139,7 +138,7 @@ export function SalesDocumentsView({
     queryFn: () => salesApi.summary(companyId, asOf),
     enabled: Boolean(companyId && invoiceStatuses && canViewReports),
   });
-  const detail = useQuery(salesDocumentOptions(companyId, documentId));
+  const detail = useQuery(salesDocumentOptions(companyId, documentId, asOf));
   const bankAccounts = useQuery({
     queryKey: [...queryKeys.sales.all(companyId), 'receipt-accounts'],
     queryFn: async () => (await import('../../setup/api')).setupApi.bankAccounts(companyId),
@@ -147,7 +146,8 @@ export function SalesDocumentsView({
       companyId &&
       documentId &&
       canPost &&
-      detail.data?.status === 'POSTED' &&
+      detail.data?.docType === 'SALES_INVOICE' &&
+      detail.data.status === 'POSTED' &&
       (detail.data.arOutstandingPoisha ?? '0') !== '0',
     ),
   });

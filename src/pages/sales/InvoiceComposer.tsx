@@ -138,6 +138,14 @@ function fromDocument(document: SalesDocument, useAsCreditSource = false): FormL
   }));
 }
 
+export function salesAdjustmentFields(docType: SalesDocumentType, originalDocumentId: string, reason: string) {
+  const adjustment = docType === 'CREDIT_NOTE' || docType === 'DEBIT_NOTE';
+  return {
+    originalDocumentId: adjustment ? originalDocumentId : null,
+    creditReason: adjustment ? reason.trim() : null,
+  };
+}
+
 export function InvoiceComposer({
   companyId,
   refs,
@@ -172,6 +180,7 @@ export function InvoiceComposer({
     }
   }, [docType, initialDocument]);
   const isCredit = activeDocType === 'CREDIT_NOTE';
+  const isDebitNote = activeDocType === 'DEBIT_NOTE';
   const [partyId, setPartyId] = useState(initialDocument?.partyId ?? '');
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
@@ -490,8 +499,7 @@ export function InvoiceComposer({
       paymentTermsDays: isCredit ? 0 : Number(paymentTermsDays) || 0,
       narrationEn: narrationEn.trim(),
       attachmentReference: attachmentReference.trim() || null,
-      creditReason: isCredit ? creditReason.trim() : null,
-      originalDocumentId: isCredit ? originalDocumentId : null,
+      ...salesAdjustmentFields(activeDocType, originalDocumentId, creditReason),
       creditLimitOverride: liveCalculation.isCreditLimitExceeded ? creditLimitOverride : undefined,
       creditLimitOverrideReason:
         liveCalculation.isCreditLimitExceeded && creditLimitOverride
@@ -541,13 +549,13 @@ export function InvoiceComposer({
     if (!narrationEn.trim()) {
       next.push({ field: 'narration', message: L('Enter a narration.', 'একটি বিবরণ লিখুন।') });
     }
-    if (isCredit && !originalDocumentId) {
+    if ((isCredit || isDebitNote) && !originalDocumentId) {
       next.push({ field: 'original', message: L('Choose the original posted invoice.', 'মূল পোস্টকৃত চালান নির্বাচন করুন।') });
     }
-    if (isCredit && creditReason.trim().length < 3) {
+    if ((isCredit || isDebitNote) && creditReason.trim().length < 3) {
       next.push({
         field: 'creditReason',
-        message: L('Enter a credit-note reason of at least 3 characters.', 'অন্তত ৩ অক্ষরের ক্রেডিট নোটের কারণ লিখুন।'),
+        message: L('Enter an adjustment reason of at least 3 characters.', 'অন্তত ৩ অক্ষরের সমন্বয়ের কারণ লিখুন।'),
       });
     }
     if (!isCredit && !lines.some((line) => line.revenueAccountId && Number(line.unitPrice) > 0)) {
@@ -566,7 +574,7 @@ export function InvoiceComposer({
       });
     }
     return next;
-  }, [L, creditReason, isCredit, lines, narrationEn, originalDocumentId, partyId]);
+  }, [L, creditReason, isCredit, isDebitNote, lines, narrationEn, originalDocumentId, partyId]);
   const canAutosave = validationErrors.length === 0;
   const fieldErrors = useMemo(() => {
     const map = new Map<string, string>();
@@ -992,10 +1000,17 @@ export function InvoiceComposer({
                   />
                 </div>
               </>
-            ) : (
+            ) : null}
+            {isDebitNote ? (
+              <div className="ql-sheet-meta-cell">
+                <label htmlFor="invoice-original" className="ql-sheet-meta-label">{L('Original invoice', 'মূল চালান')}</label>
+                <input id="invoice-original" value={initialDocument?.originalDocumentNo ?? originalDocumentId} readOnly />
+              </div>
+            ) : null}
+            {isCredit || isDebitNote ? (
               <div className="ql-sheet-meta-cell xl:col-span-2">
                 <label htmlFor="invoice-credit-reason" className="ql-sheet-meta-label">
-                  {L('Credit reason', 'ক্রেডিটের কারণ')} *
+                  {isDebitNote ? L('Debit note reason', 'ডেবিট নোটের কারণ') : L('Credit reason', 'ক্রেডিটের কারণ')} *
                 </label>
                 <input
                   id="invoice-credit-reason"
@@ -1010,7 +1025,7 @@ export function InvoiceComposer({
                   <span id="invoice-credit-reason-error" className="ql-field-error">{fieldErrors.get('creditReason')}</span>
                 ) : null}
               </div>
-            )}
+            ) : null}
             <div className="ql-sheet-meta-cell xl:col-span-2">
               <label htmlFor="invoice-narration" className="ql-sheet-meta-label">
                 {L('Narration', 'বিবরণ')} *

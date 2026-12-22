@@ -397,7 +397,8 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     { config: { auth: { mode: 'company' } } },
     async (request) => {
       const params = parseInput(documentParams, request.params);
-      return { document: await getSalesDocument(app.db, params.companyId, params.documentId) };
+      const { asOf } = parseInput(z.object({ asOf: z.string().refine(isValidIsoDate).optional() }), request.query);
+      return { document: await getSalesDocument(app.db, params.companyId, params.documentId, asOf) };
     },
   );
 
