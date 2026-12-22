@@ -1,6 +1,19 @@
 import { localized } from '../../core/i18n';
-import { type BalanceSheetReport, type CashFlowReport, type ProfitAndLossReport } from '../../reports/api';
+import { addDays } from '../../core/money';
+import type { BalanceSheetReport, CashFlowReport, ProfitAndLossReport, ReportScope, StatementDrillDownTarget } from '../../reports/api';
 import { type TabKey } from './reportOptions';
+
+export function statementEvidenceDates(
+  scope: Pick<ReportScope, 'from' | 'to' | 'asOf'>,
+  evidencePeriod?: StatementDrillDownTarget['evidencePeriod'],
+): { from: string; to: string } | null {
+  const end = scope.to ?? scope.asOf;
+  if (!end) return null;
+  if (evidencePeriod === 'opening' && scope.from) {
+    return { from: '0001-01-01', to: addDays(scope.from, -1) };
+  }
+  return { from: evidencePeriod === 'closing' ? '0001-01-01' : (scope.from ?? '0001-01-01'), to: end };
+}
 
 export function statementTotals(
   tab: TabKey,

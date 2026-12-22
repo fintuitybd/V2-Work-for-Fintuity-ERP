@@ -62,7 +62,11 @@ export function ReportBody({
             currentLabel={L('Current', 'চলতি')}
             comparativeLabel={L('Comparative', 'তুলনামূলক')}
             onDrillAccount={onDrillAccount}
-            onDrillDown={onDrillDown}
+            onDrillDown={
+              tab === 'CASH_FLOW' && onDrillDown
+                ? (target) => onDrillDown({ ...target, sourceLedger: true })
+                : onDrillDown
+            }
           />
         ))}
         {tab === 'CASH_FLOW' ? (

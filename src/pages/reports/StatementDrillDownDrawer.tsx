@@ -62,6 +62,7 @@ export function StatementDrillDownDrawer({
     (target?.accountCode
       ? L(`Account ${target.accountCode}`, `হিসাব ${target.accountCode}`)
       : L('Statement line drill-down', 'বিবরণী লাইন বিশ্লেষণ'));
+  const dateLabel = period.from === '0001-01-01' ? period.to : `${period.from} – ${period.to}`;
 
   return (
     <SlideOverDrawer
@@ -71,7 +72,7 @@ export function StatementDrillDownDrawer({
       }}
       size="lg"
       title={headerTitle}
-      description={`${target?.sourceLedger ? L('Ledger evidence for the calculation', 'গণনার খতিয়ান প্রমাণ') : L('Ledger evidence', 'খতিয়ান প্রমাণ')} · ${period.to}`}
+      description={`${target?.sourceLedger ? L('Related ledger activity. Journal totals may differ from the calculated line.', 'সংশ্লিষ্ট খতিয়ানের কার্যক্রম। জার্নালের মোট গণনাকৃত লাইন থেকে ভিন্ন হতে পারে।') : L('Ledger evidence', 'খতিয়ান প্রমাণ')} · ${dateLabel}`}
       closeLabel={L('Close', 'বন্ধ করুন')}
     >
       <div className="space-y-4">

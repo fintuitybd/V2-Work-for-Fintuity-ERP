@@ -228,7 +228,7 @@ export function SectionTable({
                         {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                       </span>
                     )}
-                    {line.noteRef && onDrillDown ? (
+                    {line.note && line.noteRef && onDrillDown ? (
                       <button
                         type="button"
                         onClick={() =>
@@ -320,7 +320,7 @@ export function SectionTable({
                       {localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn)}
                     </span>
                   )}
-                  {line.noteRef && onDrillDown ? (
+                  {line.note && line.noteRef && onDrillDown ? (
                     <button
                       type="button"
                       onClick={() =>

@@ -8,6 +8,7 @@ import { AppPreferencesProvider } from '../src/preferences/AppPreferences';
 import { formatPoisha } from '../src/core/money';
 import type { Challan, CommercialDoc, VdsCertificate } from '../src/core/types';
 import ReportsPage from '../src/pages/reports/ReportsPage';
+import { statementEvidenceDates } from '../src/pages/reports/reportFormat';
 import { ReportPrintPreviewSheet } from '../src/pages/reports/ReportPrintModal';
 import VatMushakRegistersPanel from '../src/pages/reports/VatMushakRegistersPanel';
 import CorporateTaxItaPanel from '../src/pages/reports/CorporateTaxItaPanel';
@@ -540,6 +541,16 @@ function makeWithholdingReturn(): WithholdingReturn {
 }
 
 describe('reports screen render smoke', () => {
+  it('keeps range evidence within the selected dates and traces as-of balances cumulatively', () => {
+    const december = { from: '2026-12-01', to: '2026-12-31', asOf: '2026-12-31' };
+    expect(statementEvidenceDates(december)).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+    expect(statementEvidenceDates(december, 'opening')).toEqual({ from: '0001-01-01', to: '2026-11-30' });
+    expect(statementEvidenceDates({ from: null, to: null, asOf: '2026-12-31' })).toEqual({
+      from: '0001-01-01',
+      to: '2026-12-31',
+    });
+  });
+
   it('renders the reports shell with the unaudited/management-accounts status', () => {
     const html = renderToString(createElement(Harness));
     expect(html.length).toBeGreaterThan(1000);

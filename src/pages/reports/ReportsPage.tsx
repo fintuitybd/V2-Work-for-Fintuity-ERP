@@ -1,13 +1,13 @@
 import { lazy, Suspense } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
-import { addDays } from '../../core/money';
 import { PageHeader } from '../../shell/PageHeader';
 import { ErrorBanner, Notice } from '../setup/setupUi';
 import { JournalEvidenceModal } from './JournalEvidenceModal';
 import { StatementDrillDownDrawer } from './StatementDrillDownDrawer';
 import { StatementFilters } from './StatementFilters';
 import { StatementReportPanel } from './StatementReportPanel';
+import { statementEvidenceDates } from './reportFormat';
 import { reportKey } from './reportOptions';
 
 const ReportPrintModal = lazy(async () => {
@@ -142,13 +142,7 @@ function StatementStudio() {
     );
   }
 
-  const scopedFrom = report?.scope.from ?? from;
-  const evidencePeriod = drillDownTarget?.evidencePeriod;
-  const drillTo =
-    evidencePeriod === 'opening' && scopedFrom
-      ? addDays(scopedFrom, -1)
-      : (report?.scope.asOf ?? report?.scope.to ?? to);
-  const drillFrom = report?.scope.asOf || evidencePeriod ? '0001-01-01' : scopedFrom;
+  const evidenceDates = report && statementEvidenceDates(report.scope, drillDownTarget?.evidencePeriod);
 
   return (
     <div className="space-y-4">
@@ -340,12 +334,12 @@ function StatementStudio() {
         onClose={() => setEvidenceJournalId(null)}
       />
 
-      {drillDownTarget && report ? (
+      {drillDownTarget && report && evidenceDates ? (
         <StatementDrillDownDrawer
           companyId={companyId}
           target={drillDownTarget}
           branchId={report.scope.branchScope === 'UNASSIGNED' ? 'UNASSIGNED' : (report.scope.branchId ?? undefined)}
-          period={{ from: drillFrom, to: drillTo }}
+          period={evidenceDates}
           onClose={() => setDrillDownTarget(null)}
         />
       ) : null}
