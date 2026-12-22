@@ -25,7 +25,7 @@ export interface ChallanBucket {
   taxPoisha: bigint;
   pendingPoisha: bigint;
   depositedPoisha: bigint;
-  items: typeof filtered;
+  items: TreasuryLiability[];
 }
 
 export function ChallanSummaryPanel({

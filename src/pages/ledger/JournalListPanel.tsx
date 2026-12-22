@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, FilePlus2 } from 'lucide-react';
 import { useState } from 'react';
 import { DataGrid, type DataGridColumn } from '../../components/precision/DataGrid';
+import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { localized } from '../../core/i18n';
 import { ledgerApi, type JournalSummary } from '../../ledger/api';
 import { usePreferences } from '../../preferences/AppPreferences';
