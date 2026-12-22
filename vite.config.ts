@@ -76,6 +76,8 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: 'es2022',
+      // Keep small font subsets as same-origin files under font-src 'self'.
+      assetsInlineLimit: 0,
       chunkSizeWarningLimit: 1600,
       rollupOptions: {
         output: {
