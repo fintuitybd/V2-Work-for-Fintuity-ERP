@@ -1,10 +1,11 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { BILL_FILE_ACCEPT, BILL_FILE_LIMIT, getBillFileType, uploadBillFile, type BillAttachment } from './billAttachments';
+import { purchaseKey } from './purchaseWorkspace';
 
 export function BillUploadZone({
   companyId, onUploaded, disabled = false, onUploadPending,
@@ -15,6 +16,7 @@ export function BillUploadZone({
   onUploadPending?: (pending: boolean) => void;
 }) {
   const { locale } = usePreferences();
+  const client = useQueryClient();
   const L = (en: string, bn: string) => localized(locale, en, bn);
   const input = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
@@ -22,10 +24,11 @@ export function BillUploadZone({
   const [invalid, setInvalid] = useState<string | null>(null);
   const upload = useMutation({
     mutationFn: ({ file, mimeType }: { file: File; mimeType: string }) => uploadBillFile(companyId, file, mimeType),
-    onSuccess: ({ attachment }) => onUploaded(attachment),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: [...purchaseKey(companyId), 'attachments', 'inbox'] });
+    },
     onSettled: () => {
       pending.current = false;
-      onUploadPending?.(false);
     },
   });
 
@@ -47,7 +50,10 @@ export function BillUploadZone({
     pending.current = true;
     setLastFile(file);
     onUploadPending?.(true);
-    upload.mutate({ file, mimeType });
+    upload.mutate({ file, mimeType }, {
+      onSuccess: ({ attachment }) => onUploaded(attachment),
+      onSettled: () => onUploadPending?.(false),
+    });
   };
 
   return (

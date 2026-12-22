@@ -3,13 +3,12 @@ import { Link, useNavigate } from 'react-router-dom';
 import { billFileInboxOptions, INBOX_PAGE_SIZE, type BillAttachment } from './billAttachments';
 import { BillUploadZone } from './BillUploadZone';
 import { formatDate, PurchaseQueryError } from './purchasesUi';
-import { useChangedPurchases, usePurchaseWorkspace } from './purchaseWorkspace';
+import { usePurchaseWorkspace } from './purchaseWorkspace';
 import { useState } from 'react';
 
 export function SpendInboxView() {
   const { companyId, canCreateDraft, L, locale } = usePurchaseWorkspace();
   const navigate = useNavigate();
-  const onChanged = useChangedPurchases(companyId);
   const [offset, setOffset] = useState(0);
   const queue = useQuery(billFileInboxOptions(companyId, offset));
   const open = (attachment: BillAttachment) => navigate('/app/purchases/new', { state: { attachment } });
@@ -17,7 +16,7 @@ export function SpendInboxView() {
   return (
     <section className="ql-card space-y-3 p-4">
       <h2 className="text-base font-semibold text-ql-ink">{L('Bill inbox', 'বিল ইনবক্স')}</h2>
-      {canCreateDraft && <BillUploadZone companyId={companyId} onUploaded={(attachment) => { onChanged(); open(attachment); }} />}
+      {canCreateDraft && <BillUploadZone companyId={companyId} onUploaded={open} />}
       {queue.isPending ? <div className="ql-skeleton h-28 rounded-ql-card" aria-busy="true" /> : null}
       {queue.isError ? <PurchaseQueryError error={queue.error} locale={locale} retry={() => void queue.refetch()} /> : null}
       {queue.data?.attachments.length === 0 && <p className="text-sm text-ql-ink-muted">

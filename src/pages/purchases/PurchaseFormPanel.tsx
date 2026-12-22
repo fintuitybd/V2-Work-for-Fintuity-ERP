@@ -112,6 +112,8 @@ export function PurchaseFormPanel({
   defaultGlDrawerOpen = false,
   attachmentsEnabled = false,
   initialAttachment,
+  initialLinkFailed = false,
+  onAttachmentLinkFailed,
   onSaved,
   onCancel,
 }: {
@@ -125,6 +127,8 @@ export function PurchaseFormPanel({
   defaultGlDrawerOpen?: boolean;
   attachmentsEnabled?: boolean;
   initialAttachment?: BillAttachment;
+  initialLinkFailed?: boolean;
+  onAttachmentLinkFailed?: (document: PurchaseDocument, attachment: BillAttachment) => void;
   onSaved: (document: PurchaseDocument) => void;
   onCancel: () => void;
 }) {
@@ -173,7 +177,12 @@ export function PurchaseFormPanel({
   const linkedFiles = useQuery(linkedBillFilesOptions(companyId, attachmentsEnabled ? initialDocument?.id : null));
   const [attachment, setAttachment] = useState(initialAttachment);
   const [uploading, setUploading] = useState(false);
-  const [linkFailed, setLinkFailed] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(initialLinkFailed);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
   const [dueDate, setDueDate] = useState(
@@ -603,14 +612,14 @@ export function PurchaseFormPanel({
   const fingerprint = useMemo(() => JSON.stringify(payload), [payload]);
   const validationErrors = useMemo(() => {
     const next: Array<{ field: string; message: string }> = [];
-    if (!partyId) next.push({ field: 'party', message: 'Choose a supplier.' });
-    if (!supplierInvoiceNo.trim()) next.push({ field: 'supplierInvoice', message: 'Enter the supplier invoice or receipt number.' });
-    if (lines.length === 0) next.push({ field: 'lines', message: 'Add at least one line.' });
+    if (!partyId) next.push({ field: 'party', message: L('Choose a supplier.', 'সরবরাহকারী নির্বাচন করুন।') });
+    if (!supplierInvoiceNo.trim()) next.push({ field: 'supplierInvoice', message: L('Enter the supplier invoice or receipt number.', 'সরবরাহকারীর চালান বা রসিদ নম্বর লিখুন।') });
+    if (lines.length === 0) next.push({ field: 'lines', message: L('Add at least one line.', 'অন্তত একটি সারি যোগ করুন।') });
     if (!lines.some((line) => line.accountId && Number(line.quantity) > 0)) {
-      next.push({ field: 'lines', message: 'Each saved line needs a positive quantity and an inventory or expense account.' });
+      next.push({ field: 'lines', message: L('Each saved line needs a positive quantity and an inventory or expense account.', 'প্রতি সারিতে ধনাত্মক পরিমাণ ও একটি মজুদ বা ব্যয় হিসাব দিন।') });
     }
     return next;
-  }, [lines, partyId, supplierInvoiceNo]);
+  }, [L, lines, partyId, supplierInvoiceNo]);
   const canAutosave = validationErrors.length === 0;
   const initialisedRef = useRef(false);
   const autosaveRef = useRef<() => Promise<void>>(async () => undefined);
@@ -695,11 +704,13 @@ export function PurchaseFormPanel({
         ? await purchaseApi.updateDocument(companyId, savedDocumentId, payload)
         : await purchaseApi.createDocument(companyId, payload, draftKeyRef.current);
       setSavedDocumentId(result.document.id);
+      setSavedFingerprint(fingerprint);
       if (attachment) {
         try {
           await linkBillFile(companyId, attachment.id, result.document.id);
         } catch (caught) {
           setLinkFailed(true);
+          if (mounted.current) onAttachmentLinkFailed?.(result.document, attachment);
           throw caught;
         }
       }
@@ -717,7 +728,11 @@ export function PurchaseFormPanel({
               'খসড়া সংরক্ষিত হয়েছে। নিচে ভ্যাট রেয়াত, উৎসে কর ও নিট প্রদেয় পর্যালোচনা করুন।',
             ),
       );
-      onSaved(result.document);
+      if (mounted.current) {
+        onSaved(result.document);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: purchaseKey(companyId) });
+      }
     } catch (caught) {
       setError(apiErrorMessage(caught, locale));
       if (caught instanceof ApiError) {
@@ -1684,10 +1699,7 @@ export function PurchaseFormPanel({
         {previewFile && <BillAttachmentPreview attachment={previewFile} companyId={companyId} />}
         {linkedFiles.isError && <PurchaseQueryError error={linkedFiles.error} locale={locale} retry={() => void linkedFiles.refetch()} />}
         {linkedFiles.fetchStatus === 'fetching' && !previewFile && <div className="ql-skeleton h-44 rounded-ql-card" aria-busy="true" />}
-        <BillUploadZone companyId={companyId} disabled={saving || linkFailed} onUploadPending={setUploading} onUploaded={(file) => {
-          setAttachment(file);
-          void queryClient.invalidateQueries({ queryKey: [...purchaseKey(companyId), 'attachments', 'inbox'] });
-        }} />
+        <BillUploadZone companyId={companyId} disabled={saving || linkFailed} onUploadPending={setUploading} onUploaded={setAttachment} />
       </>
     }>{coding}</SplitPdfCodingPane>
   );

@@ -16,6 +16,7 @@ export interface BillSeed {
   grnId?: string;
   partyId?: string;
   attachment?: BillAttachment;
+  attachmentLinkFailed?: boolean;
   docType?: PurchaseDocumentType;
 }
 
@@ -36,7 +37,7 @@ export function BillsView() {
 export function BillComposer({ type = 'PURCHASE_BILL' }: { type?: PurchaseDocumentType }) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { key, state } = useLocation();
   const seed = state as BillSeed | null;
   const { companyId, refs, locale, canCreateDraft } = usePurchaseWorkspace();
   const onChanged = useChangedPurchases(companyId);
@@ -46,14 +47,17 @@ export function BillComposer({ type = 'PURCHASE_BILL' }: { type?: PurchaseDocume
     enabled: Boolean(id && canCreateDraft),
   });
   if (!canCreateDraft) return <Navigate to={BASE + '/bills'} replace />;
-  if (id && existing.isError) return <PurchaseQueryError error={existing.error} locale={locale} retry={() => void existing.refetch()} />;
+  if (id && !existing.data && existing.isError) return <PurchaseQueryError error={existing.error} locale={locale} retry={() => void existing.refetch()} />;
   if (id && !existing.data) return <div className="ql-skeleton h-48 rounded-ql-card" aria-busy="true" />;
   const document = existing.data?.document;
   if (document && document.status !== 'DRAFT') return <Navigate to={BASE + '/bills/' + document.id} replace />;
-  return <PurchaseFormPanel key={id ?? type} companyId={companyId} refs={refs}
+  return <PurchaseFormPanel key={key} companyId={companyId} refs={refs}
     docType={document?.docType ?? seed?.docType ?? type} initialDocument={document}
     initialPoId={seed?.poId} initialGrnId={seed?.grnId} initialPartyId={seed?.partyId}
-    attachmentsEnabled initialAttachment={seed?.attachment}
+    attachmentsEnabled initialAttachment={seed?.attachment} initialLinkFailed={seed?.attachmentLinkFailed}
+    onAttachmentLinkFailed={id ? undefined : (saved, attachment) => {
+      navigate(BASE + '/bills/' + saved.id + '/edit', { replace: true, state: { attachment, attachmentLinkFailed: true } });
+    }}
     onSaved={(saved) => { onChanged(); navigate(BASE + '/bills/' + saved.id, { replace: true }); }}
     onCancel={() => navigate(id ? BASE + '/bills/' + id : seed?.attachment ? BASE + '/inbox' : BASE + '/bills')} />;
 }

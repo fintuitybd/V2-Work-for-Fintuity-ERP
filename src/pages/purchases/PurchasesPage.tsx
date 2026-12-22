@@ -94,7 +94,7 @@ export default function PurchasesPage() {
   const companyId = auth.activeCompany?.id ?? '';
   const refs = useQuery(refsOptions(companyId));
   if (!companyId) return <Notice message={L('Choose a company to work with purchases.', 'ক্রয়ের কাজ করতে একটি কোম্পানি নির্বাচন করুন।')} />;
-  if (refs.isError) return <PurchaseQueryError error={refs.error} locale={locale} retry={() => void refs.refetch()} />;
+  if (!refs.data && refs.isError) return <PurchaseQueryError error={refs.error} locale={locale} retry={() => void refs.refetch()} />;
   if (!refs.data) return <section aria-label={L('Loading purchases', 'ক্রয় তথ্য লোড হচ্ছে')} aria-busy="true" className="space-y-3">
     <div className="ql-skeleton h-12 rounded-ql-card" />
     <div className="ql-skeleton h-32 rounded-ql-card" />
@@ -111,7 +111,10 @@ export default function PurchasesPage() {
       canManageSettings: auth.hasCompanyPermission('MANAGE_COMPANY_SETTINGS'),
       canApprove: auth.hasCompanyPermission('APPROVE_HIGH_VALUE'),
     }}>
-      <PurchaseRoutes />
+      <div className="min-w-0 space-y-3">
+        {refs.isError && <PurchaseQueryError error={refs.error} locale={locale} retry={() => void refs.refetch()} />}
+        <PurchaseRoutes />
+      </div>
     </PurchaseWorkspaceContext.Provider>
   );
 }

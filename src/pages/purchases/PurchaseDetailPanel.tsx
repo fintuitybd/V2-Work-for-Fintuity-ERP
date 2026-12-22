@@ -234,6 +234,7 @@ export function PurchaseDetailPanel({
   const [busy, setBusy] = useState(false);
   const [voucherOpen, setVoucherOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [attachmentId, setAttachmentId] = useState('');
   const closePayment = useCallback(() => setPayOpen(false), []);
 
   const voucherData = useMemo<InstitutionalVoucherData | null>(() => {
@@ -261,6 +262,8 @@ export function PurchaseDetailPanel({
   const orders = useQuery({ ...orderOptions(companyId, document?.partyId), enabled: Boolean(document?.poId) });
   const receipts = useQuery({ ...grnOptions(companyId, document?.partyId), enabled: Boolean(document?.grnId) });
   const attachments = useQuery(linkedBillFilesOptions(companyId, showAttachments ? documentId : null));
+  const billFiles = attachments.data?.attachments ?? [];
+  const sourceFile = billFiles.find((file) => file.id === attachmentId) ?? billFiles[0];
   const linkedPo = orders.data?.entries.find((po) => po.id === document?.poId) ?? initialPo;
   const linkedGrn = receipts.data?.entries.find((grn) => grn.id === document?.grnId) ?? initialGrn;
 
@@ -495,12 +498,15 @@ export function PurchaseDetailPanel({
         if (receipts.isError) void receipts.refetch();
       }} />}
       {showAttachments && attachments.isError && <PurchaseQueryError error={attachments.error} locale={locale} retry={() => void attachments.refetch()} />}
-      {showAttachments && attachments.data?.attachments.length ? (
+      {showAttachments && sourceFile ? (
         <SectionCard title={L('Bill attachments', 'বিলের সংযুক্তি')}>
-          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-            {attachments.data.attachments.map((attachment) => (
-              <BillAttachmentPreview key={attachment.id} attachment={attachment} companyId={companyId} />
-            ))}
+          <div className="min-w-0 space-y-2">
+            {billFiles.length > 1 && (
+              <select className={INPUT_CLASS} aria-label={L('Bill source file', 'বিলের উৎস ফাইল')} value={sourceFile.id} onChange={(event) => setAttachmentId(event.target.value)}>
+                {billFiles.map((file) => <option key={file.id} value={file.id}>{file.fileName}</option>)}
+              </select>
+            )}
+            <BillAttachmentPreview key={sourceFile.id} attachment={sourceFile} companyId={companyId} />
           </div>
         </SectionCard>
       ) : null}
