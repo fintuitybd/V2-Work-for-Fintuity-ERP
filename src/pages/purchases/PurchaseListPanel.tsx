@@ -1,36 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { purchaseKey } from './purchaseWorkspace';
+import { useCallback, useMemo, useState } from 'react';
 import { AlertTriangle, FileText, RefreshCw, Search, X } from 'lucide-react';
-import type { PurchaseDocumentStatus, PurchaseDocumentSummary, PurchaseDocumentType } from '../../purchases/api';
+import type { PurchaseDocumentStatus, PurchaseDocumentType } from '../../purchases/api';
 import { purchaseApi } from '../../purchases/api';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DataTableContainer } from '../../components/ui/DataTable';
 import { toBigIntSafe } from '../../components/ui/WorkstationVisuals';
-import { apiErrorMessage, ErrorBanner, INPUT_CLASS } from '../setup/setupUi';
+import { INPUT_CLASS } from '../setup/setupUi';
 import { ColumnPicker, SavedViews, loadVisibleColumns, saveVisibleColumns } from '../tables/TableControls';
-import { EmptyState, SectionCard, TERRA_THEAD_ROW_CLASS, daysOverdueCount, docTypeLabel, formatDate, statusChip, thLabelClass } from './purchasesUi';
+import { PurchaseQueryError, EmptyState, SectionCard, TERRA_THEAD_ROW_CLASS, daysOverdueCount, docTypeLabel, formatDate, statusChip, thLabelClass } from './purchasesUi';
 
 const ALL_COLUMNS = ['document', 'supplier', 'supplierInvoice', 'date', 'due', 'gross', 'outstanding', 'status'] as const;
 type ColumnKey = (typeof ALL_COLUMNS)[number];
 
 export function PurchaseListPanel({
   companyId,
-  refreshKey,
   onSelect,
   onCreate,
 }: {
   companyId: string;
-  refreshKey: number;
   onSelect: (documentId: string) => void;
-  onCreate: (type: PurchaseDocumentType) => void;
+  onCreate?: (type: PurchaseDocumentType) => void;
 }) {
-  const [entries, setEntries] = useState<PurchaseDocumentSummary[]>([]);
-  const [total, setTotal] = useState(0);
   const [type, setType] = useState<'' | PurchaseDocumentType>('');
   const [status, setStatus] = useState<'' | PurchaseDocumentStatus>('');
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [visibleColumns, setVisibleColumns] = useState<ColumnKey[]>(() =>
     loadVisibleColumns('purchase-documents', ALL_COLUMNS),
@@ -54,30 +50,20 @@ export function PurchaseListPanel({
   const visibleSet = useMemo(() => new Set(visibleColumns), [visibleColumns]);
   const currentViewState = useMemo(() => ({ type, status, search }), [search, status, type]);
 
-  const load = useCallback(async () => {
-    if (!companyId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await purchaseApi.documents(companyId, {
-        ...(type ? { type } : {}),
-        ...(status ? { status } : {}),
-        ...(search.trim() ? { search: search.trim() } : {}),
-        limit,
-        offset,
-      });
-      setEntries(response.entries);
-      setTotal(response.total);
-    } catch (caught) {
-      setError(apiErrorMessage(caught));
-    } finally {
-      setLoading(false);
-    }
-  }, [companyId, type, status, search, offset]);
-
-  useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
+  const filters = {
+    ...(type ? { type } : {}),
+    ...(status ? { status } : {}),
+    ...(search.trim() ? { search: search.trim() } : {}),
+    limit,
+    offset,
+  };
+  const query = useQuery({
+    queryKey: [...purchaseKey(companyId), 'documents', filters],
+    queryFn: () => purchaseApi.documents(companyId, filters),
+  });
+  const { entries = [], total = 0 } = query.data ?? {};
+  const loading = query.isPending;
+  const load = () => query.refetch();
 
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
@@ -105,12 +91,12 @@ export function PurchaseListPanel({
           <button type="button" className="ql-btn ql-btn-secondary min-h-10 text-[12.5px]" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {L('Refresh', 'রিফ্রেশ')}
           </button>
-          <button type="button" className="ql-btn ql-btn-secondary min-h-10 text-[13px]" onClick={() => onCreate('EXPENSE_VOUCHER')}>
+          {onCreate && <><button type="button" className="ql-btn ql-btn-secondary min-h-10 text-[13px]" onClick={() => onCreate('EXPENSE_VOUCHER')}>
             <FileText size={15} /> {L('Expense voucher', 'ব্যয় ভাউচার')}
           </button>
           <button type="button" className="ql-btn ql-btn-primary min-h-10 text-[13px]" onClick={() => onCreate('PURCHASE_BILL')}>
             <FileText size={15} /> {L('New supplier bill', 'নতুন সরবরাহকারী বিল')}
-          </button>
+          </button></>}
         </div>
       }
     >
@@ -199,10 +185,8 @@ export function PurchaseListPanel({
         />
       </div>
 
-      {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
-
       <div className="mt-4">
-        {loading && entries.length === 0 ? (
+        {query.isError ? <PurchaseQueryError error={query.error} locale={locale} retry={() => void load()} /> : loading ? (
           <div className="space-y-2.5" aria-busy="true" aria-label={L('Loading purchase documents', 'ক্রয় ডকুমেন্ট লোড হচ্ছে')}>
             <div className="ql-skeleton h-10 w-full rounded-ql-control" />
             <div className="ql-skeleton h-12 w-full rounded-ql-control" />

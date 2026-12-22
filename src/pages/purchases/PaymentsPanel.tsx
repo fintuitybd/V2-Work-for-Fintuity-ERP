@@ -39,6 +39,8 @@ export async function loadPaymentApprovalEntries(companyId: string, requestId?: 
 
 export function PaymentsPanel({
   approvalRequestId,
+  paymentId,
+  approvalsOnly = false,
   companyId,
   refs,
   seed,
@@ -49,6 +51,8 @@ export function PaymentsPanel({
   onChanged,
 }: {
   approvalRequestId?: string;
+  paymentId?: string;
+  approvalsOnly?: boolean;
   companyId: string;
   refs: PurchaseRefs;
   seed: { partyId: string; documentId: string; key: number } | null;
@@ -76,7 +80,7 @@ export function PaymentsPanel({
   const [attachmentReference, setAttachmentReference] = useState('');
   const [narrationEn, setNarrationEn] = useState('');
   const [approvals, setApprovals] = useState<PurchasePaymentApproval[]>([]);
-  const [approvalLoading, setApprovalLoading] = useState(Boolean(approvalRequestId));
+  const [approvalLoading, setApprovalLoading] = useState(Boolean(approvalRequestId || approvalsOnly));
   const [approvalError, setApprovalError] = useState(false);
   const [approvalReason, setApprovalReason] = useState('');
   const [allocationAmounts, setAllocationAmounts] = useState<Record<string, string>>({});
@@ -92,7 +96,7 @@ export function PaymentsPanel({
   const [reversalReason, setReversalReason] = useState('');
 
   const loadPayments = useCallback(async () => {
-    if (!companyId || approvalRequestId) return;
+    if (!companyId || approvalRequestId || approvalsOnly || paymentId) return;
     setLoading(true);
     setError(null);
     try {
@@ -103,7 +107,7 @@ export function PaymentsPanel({
     } finally {
       setLoading(false);
     }
-  }, [companyId, approvalRequestId]);
+  }, [companyId, approvalRequestId, approvalsOnly, paymentId]);
 
   useEffect(() => {
     void loadPayments();
@@ -111,19 +115,19 @@ export function PaymentsPanel({
 
   const loadApprovals = useCallback(async () => {
     if (!companyId || !canViewReports) return;
-    if (approvalRequestId) {
+    if (approvalRequestId || approvalsOnly) {
       setApprovalLoading(true);
       setApprovalError(false);
     }
     try {
       setApprovals(await loadPaymentApprovalEntries(companyId, approvalRequestId));
     } catch (caught) {
-      if (approvalRequestId) setApprovalError(true);
+      if (approvalRequestId || approvalsOnly) setApprovalError(true);
       else setError(apiErrorMessage(caught));
     } finally {
-      if (approvalRequestId) setApprovalLoading(false);
+      if (approvalRequestId || approvalsOnly) setApprovalLoading(false);
     }
-  }, [companyId, canViewReports, approvalRequestId]);
+  }, [companyId, canViewReports, approvalRequestId, approvalsOnly]);
 
   useEffect(() => {
     void loadApprovals();
@@ -292,17 +296,23 @@ export function PaymentsPanel({
     }
   };
 
-  const openPayment = async (paymentId: string) => {
+  const openPayment = useCallback(async (id: string) => {
     setError(null);
     setNotice(null);
     try {
-      const response = await purchaseApi.payment(companyId, paymentId);
+      const response = await purchaseApi.payment(companyId, id);
       setSelected(response.payment);
       setReversalOpen(false);
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      setError(apiErrorMessage(caught, locale));
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [companyId, locale]);
+
+  useEffect(() => {
+    if (paymentId) void openPayment(paymentId);
+  }, [openPayment, paymentId]);
 
   const printPaymentSummary = async (summary: PurchasePaymentSummary, ev: React.MouseEvent) => {
     ev.stopPropagation();
@@ -598,12 +608,12 @@ export function PaymentsPanel({
     </SectionCard>
   ) : null;
 
-  if (approvalRequestId) {
+  if (approvalRequestId || approvalsOnly) {
     return (
       <div className="space-y-3">
-        <Link to="/app/purchases/approvals" className="ql-btn ql-btn-secondary ql-btn-sm">
+        {approvalRequestId && <Link to="/app/purchases/approvals" className="ql-btn ql-btn-secondary ql-btn-sm">
           {localized(locale, 'All payment approvals', 'সব পরিশোধ অনুমোদন')}
-        </Link>
+        </Link>}
         {error ? <ErrorBanner message={error} /> : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {approvalPanel ?? <Notice message={localized(locale, 'Your role cannot view payment approvals.', 'আপনার ভূমিকা থেকে পরিশোধ অনুমোদন দেখা যায় না।')} tone="warning" />}
@@ -616,7 +626,7 @@ export function PaymentsPanel({
       <SectionCard
         title={localized(locale, 'Supplier payments', 'সরবরাহকারী পরিশোধ')}
         action={
-          <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void loadPayments()}>
+          <button type="button" className="ql-btn ql-btn-secondary min-h-11 text-[13px]" onClick={() => void (paymentId ? openPayment(paymentId) : loadPayments())}>
             <RefreshCw size={15} /> {localized(locale, 'Refresh', 'রিফ্রেশ')}
           </button>
         }
@@ -630,6 +640,8 @@ export function PaymentsPanel({
               <div className="ql-skeleton h-10 w-full" />
               <div className="ql-skeleton h-10 w-3/4" />
             </div>
+          ) : paymentId ? (
+            <Link to="/app/purchases/payments" className="ql-btn ql-btn-secondary">{localized(locale, 'All supplier payments', 'সব সরবরাহকারী পরিশোধ')}</Link>
           ) : entries.length === 0 ? (
             <EmptyState
               title={localized(locale, 'No supplier payments', 'কোনো সরবরাহকারী পরিশোধ নেই')}

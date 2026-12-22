@@ -382,19 +382,7 @@ const NESTED_SECTION_ROUTES = (
     <Route path="sales/tax-policy" element={<SectionRoute sectionKey="SALES" />} />
 
     {/* Purchases */}
-    <Route path="purchases" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/new" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/expense/new" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/inbox" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/bills" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/bills/:id" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/orders" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/grn" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/payments" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/payments/:id" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/vendors" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/approvals" element={<SectionRoute sectionKey="PURCHASES" />} />
-    <Route path="purchases/approvals/:approvalRequestId" element={<SectionRoute sectionKey="PURCHASES" />} />
+    <Route path="purchases/*" element={<SectionRoute sectionKey="PURCHASES" />} />
 
     {/* Banking & Treasury */}
     <Route path="banking" element={<SectionRoute sectionKey="BANKING" />} />

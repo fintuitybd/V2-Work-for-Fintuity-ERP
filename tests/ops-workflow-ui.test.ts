@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SalesDocumentSummary, SalesTaxPolicy } from '../src/sales/api';
 import {
   customerStatementOptions,
@@ -67,7 +68,7 @@ function Providers({ children }: { children: ReactNode }) {
       { demoMode: true },
       createElement(AppPreferencesProvider, {
         applyDocument: false,
-        children: createElement(MemoryRouter, null, children),
+        children: createElement(QueryClientProvider, { client: new QueryClient() }, createElement(MemoryRouter, null, children)),
       }),
     ),
   );
@@ -600,7 +601,7 @@ describe('purchases 3-way match, GRN guardrails & Mushak 6.8 parity', () => {
     expect(receivedHtml).not.toContain('disabled=""');
 
     const pageHtml = renderToString(createElement(Providers, null, createElement(PurchasesPage)));
-    expect(pageHtml.length).toBeGreaterThan(400);
+    expect(pageHtml).toContain('aria-label="Loading purchases"');
     expect(pageHtml).not.toContain('undefined');
   });
 });

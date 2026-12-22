@@ -62,7 +62,7 @@ export function buildCsp(hashes: readonly string[], options: CspOptions = {}): s
     "media-src 'self'",
     "object-src 'none'",
     "frame-src 'none'",
-    "worker-src 'none'",
+    "worker-src 'self'",
     "base-uri 'self'",
     "form-action 'self'",
   ];

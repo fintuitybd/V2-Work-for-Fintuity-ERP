@@ -61,6 +61,9 @@ interface RequestOptions {
   headers?: Record<string, string>;
   /** Set false for the login endpoint, where 401 means bad credentials, not an expired session. */
   authFailureEvent?: boolean;
+  /** Preserve binary responses and the standard auth/error handling. */
+  responseType?: 'blob';
+  signal?: AbortSignal;
 }
 
 const recentMutationKeys = new Map<string, { key: string; expiresAt: number }>();
@@ -116,10 +119,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     method,
     credentials: 'include',
     headers,
+    signal: options.signal,
     ...(options.body === undefined ? {} : { body: serializedBody }),
   });
 
   if (response.status === 204) return undefined as T;
+  if (response.ok && options.responseType === 'blob') return (await response.blob()) as T;
 
   const contentType = response.headers.get('content-type') ?? '';
   const payload = contentType.includes('application/json') ? await response.json().catch(() => null) : null;

@@ -2,11 +2,20 @@ import type { ReactNode } from 'react';
 import { humanizeEnumLabel } from '../../components/ui/WorkstationVisuals';
 import { localized, type Locale } from '../../core/i18n';
 import type { PurchaseDocumentStatus, PurchaseDocumentType } from '../../purchases/api';
+import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
+
+export function PurchaseQueryError({ error, locale, retry }: { error: unknown; locale: Locale; retry: () => void }) {
+  return (
+    <div className="space-y-2">
+      <ErrorBanner message={locale === 'bn-BD' ? 'তথ্য লোড করা যায়নি।' : apiErrorMessage(error, locale)} locale={locale} />
+      <button type="button" className="ql-btn ql-btn-secondary" onClick={retry}>{localized(locale, 'Retry', 'আবার চেষ্টা করুন')}</button>
+    </div>
+  );
+}
 
 export const PURCHASE_INPUT = 'ql-input min-h-11 w-full text-[14px]';
 export const PURCHASE_SELECT = 'ql-select min-h-11 w-full text-[14px]';
-export const TERRA_THEAD_ROW_CLASS =
-  'bg-[#FAFBF9] dark:bg-ql-surface-muted/80 [.hc_&]:bg-ql-surface-muted';
+export const TERRA_THEAD_ROW_CLASS = 'bg-ql-surface-muted';
 
 export function capsTrackingClass(locale: Locale): string {
   return locale === 'en-BD' ? 'uppercase tracking-[0.06em]' : '';

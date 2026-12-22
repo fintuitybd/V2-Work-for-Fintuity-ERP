@@ -676,6 +676,13 @@ const SALES_TAB_MAP: Readonly<Record<string, string>> = {
 };
 
 const PURCHASES_TAB_MAP: Readonly<Record<string, string>> = {
+  PO_GRN: '/app/purchases/orders',
+  ADVANCES: '/app/purchases/payments/advances',
+  AGEING: '/app/purchases/ageing',
+  WITHHOLDING: '/app/purchases/withholding',
+  TAX: '/app/purchases/tax-policy',
+  NEW_BILL: '/app/purchases/new',
+  NEW_EXPENSE: '/app/purchases/expense/new',
   INBOX: '/app/purchases/inbox',
   BILLS: '/app/purchases/bills',
   ORDERS: '/app/purchases/orders',

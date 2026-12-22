@@ -676,6 +676,7 @@ export async function linkAttachment(pool: Pool, input: LinkAttachmentInput): Pr
 
 export interface ListAttachmentsInput {
   companyId: string;
+  unlinkedBillFiles?: boolean;
   entityType?: AttachmentEntityType;
   entityId?: string;
   limit?: number;
@@ -762,15 +763,22 @@ export async function listAttachments(pool: Pool, input: ListAttachmentsInput): 
       };
     }
 
+    const billInboxFilter = input.unlinkedBillFiles
+      ? `AND mime_type IN ('application/pdf', 'image/jpeg', 'image/png')
+         AND NOT EXISTS (
+           SELECT 1 FROM attachment_links al
+           WHERE al.company_id = attachments.company_id AND al.attachment_id = attachments.id
+         )`
+      : '';
     const countRes = await client.query<{ total: string }>(
-      `SELECT count(*)::text AS total FROM attachments WHERE company_id = $1::uuid`,
+      `SELECT count(*)::text AS total FROM attachments WHERE company_id = $1::uuid ${billInboxFilter}`,
       [input.companyId],
     );
     const rowsRes = await client.query<AttachmentRow>(
       `SELECT *
          FROM attachments
-        WHERE company_id = $1::uuid
-        ORDER BY created_at DESC
+        WHERE company_id = $1::uuid ${billInboxFilter}
+        ORDER BY created_at DESC, id DESC
         LIMIT $2 OFFSET $3`,
       [input.companyId, limit, offset],
     );

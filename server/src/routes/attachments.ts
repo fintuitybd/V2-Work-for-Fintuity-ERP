@@ -64,10 +64,18 @@ const listQuerySchema = z
   .object({
     entityType: z.enum(ATTACHMENT_ENTITY_TYPES).optional(),
     entityId: z.string().uuid().optional(),
+    unlinkedBillFiles: z.literal('true').optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
     offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
   })
   .superRefine((query, ctx) => {
+    if (query.unlinkedBillFiles && (query.entityId || query.entityType)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['unlinkedBillFiles'],
+        message: 'Unlinked bill files cannot be filtered by a linked entity.',
+      });
+    }
     if (query.entityId && !query.entityType) {
       ctx.addIssue({
         code: 'custom',
@@ -262,6 +270,7 @@ export const attachmentRoutes: FastifyPluginAsync<AttachmentRoutesOptions> = asy
         companyId,
         ...(query.entityType ? { entityType: query.entityType } : {}),
         ...(query.entityId ? { entityId: query.entityId } : {}),
+        ...(query.unlinkedBillFiles ? { unlinkedBillFiles: true } : {}),
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
         ...(query.offset !== undefined ? { offset: query.offset } : {}),
       });

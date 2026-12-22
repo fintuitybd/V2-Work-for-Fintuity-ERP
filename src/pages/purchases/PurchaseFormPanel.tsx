@@ -1,3 +1,10 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { SplitPdfCodingPane } from '../../components/precision/SplitPdfCodingPane';
+import { BillAttachmentPreview } from './BillAttachmentPreview';
+import { BillUploadZone } from './BillUploadZone';
+import { linkedBillFilesOptions, linkBillFile, type BillAttachment } from './billAttachments';
+import { threeWayMatchBadge } from './purchaseOrderMatching';
+import { grnOptions, orderOptions, purchaseKey } from './purchaseWorkspace';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CheckCircle2, Plus, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
@@ -7,11 +14,9 @@ import type { TaxCategory } from '../../core/types';
 import { usePreferences } from '../../preferences/AppPreferences';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import type {
-  GoodsReceivedNote,
   PurchaseDocument,
   PurchaseDocumentType,
   PurchaseDraftInput,
-  PurchaseOrder,
   PurchasePaymentMethod,
   PurchaseTdsNature,
 } from '../../purchases/api';
@@ -43,7 +48,7 @@ import {
 import { apiErrorMessage, ErrorBanner, Field, INPUT_CLASS, Notice } from '../setup/setupUi';
 import { evaluatePurchaseSec46Status } from '../shared/bdTaxScenarios';
 import type { PurchaseRefs } from './purchasesRefs';
-import { addDaysIso, formatDate, newKey, todayIso } from './purchasesUi';
+import { addDaysIso, formatDate, newKey, PurchaseQueryError, todayIso } from './purchasesUi';
 
 const TAX_CATEGORY_OPTIONS = [
   ['STANDARD_15', 'Standard 15% VAT', 'স্ট্যান্ডার্ড ১৫% ভ্যাট'],
@@ -158,6 +163,8 @@ export function PurchaseFormPanel({
   initialGrnId,
   initialPartyId,
   defaultGlDrawerOpen = false,
+  attachmentsEnabled = false,
+  initialAttachment,
   onSaved,
   onCancel,
 }: {
@@ -169,6 +176,8 @@ export function PurchaseFormPanel({
   initialGrnId?: string | null;
   initialPartyId?: string | null;
   defaultGlDrawerOpen?: boolean;
+  attachmentsEnabled?: boolean;
+  initialAttachment?: BillAttachment;
   onSaved: (document: PurchaseDocument) => void;
   onCancel: () => void;
 }) {
@@ -208,8 +217,16 @@ export function PurchaseFormPanel({
   const [partyId, setPartyId] = useState(initPartyId);
   const [poId, setPoId] = useState(initialDocument?.poId ?? initialPoId ?? '');
   const [grnId, setGrnId] = useState(initialDocument?.grnId ?? initialGrnId ?? '');
-  const [partyPos, setPartyPos] = useState<PurchaseOrder[]>([]);
-  const [partyGrns, setPartyGrns] = useState<GoodsReceivedNote[]>([]);
+  const queryClient = useQueryClient();
+  const canLoadMatches = Boolean(activeDocType === 'PURCHASE_BILL' && partyId && companyId);
+  const orders = useQuery({ ...orderOptions(companyId, partyId), enabled: canLoadMatches });
+  const receipts = useQuery({ ...grnOptions(companyId, partyId), enabled: canLoadMatches });
+  const partyPos = orders.data?.entries ?? [];
+  const partyGrns = receipts.data?.entries ?? [];
+  const linkedFiles = useQuery(linkedBillFilesOptions(companyId, attachmentsEnabled ? initialDocument?.id : null));
+  const [attachment, setAttachment] = useState(initialAttachment);
+  const [uploading, setUploading] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
   const [dueDate, setDueDate] = useState(
@@ -281,26 +298,6 @@ export function PurchaseFormPanel({
       cancelled = true;
     };
   }, [companyId, isDebitNote]);
-  useEffect(() => {
-    if (activeDocType !== 'PURCHASE_BILL' || !partyId || !companyId) {
-      setPartyPos([]);
-      setPartyGrns([]);
-      return undefined;
-    }
-    let cancelled = false;
-    void Promise.all([
-      purchaseApi.listPurchaseOrders(companyId, { partyId }).catch(() => ({ entries: [] as PurchaseOrder[] })),
-      purchaseApi.listGoodsReceivedNotes(companyId, { partyId }).catch(() => ({ entries: [] as GoodsReceivedNote[] })),
-    ]).then(([poRes, grnRes]) => {
-      if (cancelled) return;
-      setPartyPos(poRes.entries);
-      setPartyGrns(grnRes.entries);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeDocType, companyId, partyId]);
-
   const [lines, setLines] = useState<FormLine[]>(initialDocument ? fromDocument(initialDocument) : [blankLine()]);
   const addLine = () => setLines((current) => [...current, blankLine()]);
   const [saving, setSaving] = useState(false);
@@ -724,7 +721,7 @@ export function PurchaseFormPanel({
   }, [fingerprint, initialDocument]);
 
   useEffect(() => {
-    if (!initialisedRef.current || saving) return undefined;
+    if (!initialisedRef.current || saving || attachment || uploading) return undefined;
     if (fingerprint === savedFingerprint) {
       setSaveState((current) => (current === 'ERROR' ? current : current === 'SAVED' ? 'SAVED' : 'IDLE'));
       return undefined;
@@ -738,7 +735,7 @@ export function PurchaseFormPanel({
       void autosaveRef.current();
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [canAutosave, fingerprint, saving, savedFingerprint]);
+  }, [attachment, canAutosave, fingerprint, saving, savedFingerprint, uploading]);
 
   useEffect(() => {
     if (validationErrors.length === 0) setSummaryErrors([]);
@@ -753,16 +750,28 @@ export function PurchaseFormPanel({
   );
 
   const save = async () => {
+    if (savingRef.current || uploading) return;
     setError(null);
     setErrorCode(null);
     setNotice(null);
     setSummaryErrors(validationErrors.map((entry) => ({ message: entry.message })));
     if (validationErrors.length > 0) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const result = savedDocumentId
         ? await purchaseApi.updateDocument(companyId, savedDocumentId, payload)
         : await purchaseApi.createDocument(companyId, payload, draftKeyRef.current);
+      setSavedDocumentId(result.document.id);
+      if (attachment) {
+        try {
+          await linkBillFile(companyId, attachment.id, result.document.id);
+        } catch (caught) {
+          setLinkFailed(true);
+          throw caught;
+        }
+      }
+      setLinkFailed(false);
       setSavedFingerprint(fingerprint);
       setSavedAt(new Date());
       setNotice(
@@ -785,6 +794,7 @@ export function PurchaseFormPanel({
         setErrorCode((caught as { code: string }).code);
       }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -819,9 +829,22 @@ export function PurchaseFormPanel({
     }
   };
 
-  return (
+  const match = threeWayMatchBadge(
+    partyPos.find((order) => order.id === poId) ?? null,
+    partyGrns.find((receipt) => receipt.id === grnId) ?? null,
+    {
+      poId: poId || null, grnId: grnId || null, partyId, status: 'DRAFT',
+      grossPoisha: statutorySplit.grossPoisha.toString(),
+      lines: lines.map((line) => ({
+        itemId: line.itemId || null, descriptionEn: line.descriptionEn, quantity: line.quantity,
+        unitPricePoisha: safeBdtToPoisha(line.unitPrice).toString(),
+      })),
+    }, L,
+  );
+  const previewFile = attachment ?? linkedFiles.data?.attachments[0];
+  const coding = (
     <section
-      className="ql-card p-4 sm:p-5"
+      className="ql-card min-w-0 p-3 sm:p-4"
       onKeyDown={(ev) => {
         if (ev.altKey && ev.key === 'Enter') {
           ev.preventDefault();
@@ -835,7 +858,7 @@ export function PurchaseFormPanel({
       {unsavedGuardDialog}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
+          <h2 className="text-xl font-semibold text-ql-ink">
             {initialDocument
               ? L('Edit purchase draft', 'ক্রয় খসড়া সম্পাদনা')
               : isExpense
@@ -1218,6 +1241,16 @@ export function PurchaseFormPanel({
               </>
             ) : null}
           </div>
+
+          {activeDocType === 'PURCHASE_BILL' && <div className="flex flex-wrap items-center gap-2" role="status">
+            {canLoadMatches && (orders.error || receipts.error)
+              ? <PurchaseQueryError error={orders.error ?? receipts.error} locale={locale} retry={() => { void orders.refetch(); void receipts.refetch(); }} />
+              : <span className={match.className}>{match.label}</span>}
+          </div>}
+          {linkFailed && <Notice tone="warning" message={L(
+            'The draft was saved. Save again to retry linking its source file.',
+            'খসড়া সংরক্ষিত হয়েছে। উৎস ফাইলটি সংযুক্ত করতে আবার সংরক্ষণ করুন।',
+          )} />}
 
           {/* Conditional Import Bill of Entry (IMPORT_BOE) Section */}
           {isImportBoe ? (
@@ -1919,18 +1952,32 @@ export function PurchaseFormPanel({
               <button type="button" className="ql-btn ql-btn-ghost min-h-11 text-[13px]" onClick={onCancel}>
                 {L('Cancel', 'বাতিল')}
               </button>
-              <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={saving} onClick={() => void save()}>
+              <button type="button" className="ql-btn ql-btn-primary min-h-11 text-[13px]" disabled={saving || saveState === 'SAVING' || uploading} onClick={() => void save()}>
                 <Save size={15} /> {saving ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save draft and review', 'খসড়া সংরক্ষণ ও পর্যালোচনা')}
               </button>
             </div>
           </div>
-          <p className="text-[12px] leading-relaxed text-ql-ink-muted">
+          {!attachment && <p className="text-[12px] leading-relaxed text-ql-ink-muted">
             {L(
               'Drafts autosave once you choose a supplier, enter the invoice number, and add at least one valid line.',
               'সরবরাহকারী, চালান নম্বর ও অন্তত একটি বৈধ লাইন দিলেই খসড়া স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়।',
             )}
-          </p>
+          </p>}
       </div>
     </section>
+  );
+  if (!attachmentsEnabled) return coding;
+  return (
+    <SplitPdfCodingPane preview={
+      <>
+        {previewFile && <BillAttachmentPreview attachment={previewFile} companyId={companyId} />}
+        {linkedFiles.isError && <PurchaseQueryError error={linkedFiles.error} locale={locale} retry={() => void linkedFiles.refetch()} />}
+        {linkedFiles.fetchStatus === 'fetching' && !previewFile && <div className="ql-skeleton h-44 rounded-ql-card" aria-busy="true" />}
+        <BillUploadZone companyId={companyId} disabled={saving || linkFailed} onUploadPending={setUploading} onUploaded={(file) => {
+          setAttachment(file);
+          void queryClient.invalidateQueries({ queryKey: [...purchaseKey(companyId), 'attachments', 'inbox'] });
+        }} />
+      </>
+    }>{coding}</SplitPdfCodingPane>
   );
 }

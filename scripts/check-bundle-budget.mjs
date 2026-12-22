@@ -19,6 +19,8 @@ const budgets = [
   { pattern: /^ErpShell-.*\.js$/, label: 'authenticated shell entry', maxKb: 10 },
   { pattern: /^ProductionShell-.*\.js$/, label: 'production shell', maxKb: 25 },
   { pattern: /^xlsx(?:Engine)?-.*\.js$/, label: 'lazy XLSX engine', maxKb: 160 },
+  { pattern: /^pdf-renderer-.*\.js$/, label: 'lazy PDF renderer', maxKb: 150 },
+  { pattern: /^pdf\.worker\.min-.*\.mjs$/, label: 'lazy PDF worker', maxKb: 400 },
   { pattern: /^DemoShell-.*\.js$/, label: 'isolated demo shell', maxKb: 450 },
   { pattern: /^index-.*\.css$/, label: 'application CSS', maxKb: 42 },
   { pattern: /.*\.js$/, label: 'any other JavaScript chunk', maxKb: 60 },
@@ -30,7 +32,7 @@ function gzipKb(file) {
 
 let files;
 try {
-  files = readdirSync(assetsDir).filter((name) => /\.(js|css)$/.test(name));
+  files = readdirSync(assetsDir).filter((name) => /\.(m?js|css)$/.test(name));
 } catch {
   console.error('FAIL dist/assets is missing. Run `npm run build` first.');
   process.exit(1);

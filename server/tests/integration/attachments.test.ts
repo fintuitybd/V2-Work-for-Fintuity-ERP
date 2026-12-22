@@ -378,6 +378,17 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
     const id1 = up1.json<{ attachment: { id: string } }>().attachment.id;
     const id2 = up2.json<{ attachment: { id: string } }>().attachment.id;
 
+    const loadInbox = () => app.inject({
+      method: 'GET',
+      url: `/api/v1/companies/${fixture.companies.alpha.id}/attachments?unlinkedBillFiles=true`,
+      headers: authHeaders(fixture.users.alphaAccountant.cookies),
+    });
+    const inbox = await loadInbox();
+    expect(inbox.statusCode).toBe(200);
+    const inboxIds = inbox.json<{ attachments: Array<{ id: string }> }>().attachments.map(({ id }) => id);
+    expect(inboxIds).toContain(id1);
+    expect(inboxIds).not.toContain(id2);
+
     // Link both to Alpha's purchase bill.
     const link1 = await app.inject({
       method: 'POST',
@@ -405,6 +416,9 @@ describe.skipIf(!databaseAvailable)('Encrypted Document Vault & Attachment Links
     const listedIds = listed.json<{ attachments: Array<{ id: string }> }>().attachments.map((a) => a.id);
     expect(listedIds).toEqual(expect.arrayContaining([id1, id2]));
     expect(listedIds).toHaveLength(2);
+    const linkedInbox = await loadInbox();
+    expect(linkedInbox.statusCode).toBe(200);
+    expect(linkedInbox.json<{ attachments: Array<{ id: string }> }>().attachments.map(({ id }) => id)).not.toContain(id1);
 
     // Nonexistent / cross-tenant entity link -> 404 TARGET_ENTITY_NOT_FOUND
     const crossEntityLink = await app.inject({

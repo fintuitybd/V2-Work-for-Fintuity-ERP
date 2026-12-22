@@ -93,6 +93,9 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules/@radix-ui/')) {
               return 'radix-vendor';
             }
+            if (id.includes('node_modules/pdfjs-dist/build/pdf.mjs')) {
+              return 'pdf-renderer';
+            }
             return undefined;
           },
         },
