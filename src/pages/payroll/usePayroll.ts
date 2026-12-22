@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, Building2, Smartphone, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -175,8 +175,10 @@ export function usePayroll() {
   const [wppfReportScope, setWppfReportScope] = useState<ReportQuery>();
   const wppfProfit = useQuery({
     queryKey: ['reports', companyId, 'payroll-provisions', wppfReportScope],
-    enabled: Boolean(companyId && showComposer && canViewReports && wppfReportScope),
-    queryFn: () => reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', wppfReportScope ?? {}),
+    queryFn:
+      companyId && showComposer && canViewReports && wppfReportScope
+        ? () => reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', wppfReportScope)
+        : skipToken,
   });
   const reportedWppfProfit = wppfProfit.data?.report.totals.profitBeforeTaxPoisha;
   const reportedWppfPoisha = BigInt(reportedWppfProfit ?? '0');
