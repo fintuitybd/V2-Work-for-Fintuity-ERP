@@ -1958,7 +1958,7 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     );
     expect(matching.statusCode, matching.body).toBe(200);
     expect(customersOnly.statusCode, customersOnly.body).toBe(200);
-    expect(matching.json().parties).toEqual([expect.objectContaining({ code, type: 'BOTH' })]);
+    expect(matching.json().parties).toEqual([expect.objectContaining({ code: code.toUpperCase(), type: 'BOTH' })]);
     expect(customersOnly.json().parties).toEqual([]);
   });
 
