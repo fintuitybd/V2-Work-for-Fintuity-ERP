@@ -455,8 +455,8 @@ describe('purchases 3-way match, GRN guardrails & Mushak 6.8 parity', () => {
     }
 
     const matched = threeWayMatchBadge(po, receivedGrn, makePurchaseDoc(), L);
-    expect(matched.label).toBe('3-Way Matched');
-    expect(matched.className).toContain('ql-badge-success');
+    expect(matched.label).toBe('3-Way Match Preview');
+    expect(matched.className).toContain('ql-badge-info');
 
     const draftOnBilledGrn = threeWayMatchBadge(po, billedGrn, makePurchaseDoc({ status: 'DRAFT' }), L);
     expect(draftOnBilledGrn.label).toContain('GRN Already Billed');

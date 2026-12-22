@@ -191,6 +191,12 @@ export function threeWayMatchBadge(
 
   if (document.poId && document.grnId) {
     if (po && grn) {
+      if (document.status === 'DRAFT') {
+        return {
+          label: L('3-Way Match Preview', '৩-পথ মিলের প্রিভিউ'),
+          className: 'ql-badge ql-badge-info',
+        };
+      }
       return { label: L('3-Way Matched', '৩-পথ মিলেছে'), className: 'ql-badge ql-badge-success' };
     }
     return { label: L('3-Way Linked', '৩-পথ সংযুক্ত'), className: 'ql-badge ql-badge-info' };

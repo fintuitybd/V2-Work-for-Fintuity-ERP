@@ -1178,6 +1178,10 @@ export function PurchaseFormPanel({
             {canLoadMatches && (orders.error || receipts.error)
               ? <PurchaseQueryError error={orders.error ?? receipts.error} locale={locale} retry={() => { void orders.refetch(); void receipts.refetch(); }} />
               : <span className={match.className}>{match.label}</span>}
+            {poId && grnId && <span className="text-xs text-ql-ink-muted">{L(
+              'Posting checks quantities against prior bills.',
+              'পোস্ট করার সময় আগের বিলের সঙ্গে পরিমাণ যাচাই হয়।',
+            )}</span>}
           </div>}
           {linkFailed && <Notice tone="warning" message={L(
             'The draft was saved. Save again to retry linking its source file.',
