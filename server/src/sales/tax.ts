@@ -90,6 +90,11 @@ export interface SalesTaxPolicyDto {
   requiresProfessionalReview: true;
 }
 
+function effectiveOverrides(overrides: StoredTaxRateOverrides | null | undefined, asOf?: string) {
+  if (asOf && overrides?.effectiveFrom && asOf < overrides.effectiveFrom) return null;
+  return overrides;
+}
+
 function categoryConfig(category: string, overrides?: StoredTaxRateOverrides | null) {
   if (!(category in SALES_TAX_PACK.categories)) {
     throw new AppError(
@@ -159,8 +164,9 @@ export function calculateSalesTax(input: {
   let vatPoisha = 0n;
   const lines: SalesTaxLineDecision[] = [];
 
+  const overrides = effectiveOverrides(input.overrides, input.docDate);
   for (const line of input.lines) {
-    const config = categoryConfig(line.taxCategory, input.overrides);
+    const config = categoryConfig(line.taxCategory, overrides);
     if (line.taxCategory === 'REVERSE_CHARGE') {
       throw new AppError(
         400,
@@ -302,7 +308,11 @@ function readApproval(value: unknown): SalesTaxPolicyApproval | null {
   };
 }
 
-export async function getSalesTaxPolicy(database: Queryable, companyId: string): Promise<SalesTaxPolicyDto> {
+export async function getSalesTaxPolicy(
+  database: Queryable,
+  companyId: string,
+  asOf?: string,
+): Promise<SalesTaxPolicyDto> {
   const result = await database.query<{ value_json: Record<string, unknown> | null }>(
     `SELECT value_json FROM company_settings WHERE company_id = $1 AND key = $2`,
     [companyId, POLICY_KEY],
@@ -325,7 +335,7 @@ export async function getSalesTaxPolicy(database: Queryable, companyId: string):
   } else if (!account) {
     blockingReason = 'The approved output VAT account is missing or inactive. Update the tax policy approval.';
   }
-  const overrides = await getStoredTaxRateOverrides(database, companyId);
+  const overrides = effectiveOverrides(await getStoredTaxRateOverrides(database, companyId), asOf);
   const categories = Object.fromEntries(
     Object.entries(SALES_TAX_PACK.categories).map(([key, base]) => {
       const custom = overrides?.vatCategories?.[key];

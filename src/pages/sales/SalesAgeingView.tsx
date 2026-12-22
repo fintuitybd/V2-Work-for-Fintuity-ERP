@@ -1,0 +1,25 @@
+import { useLocation } from 'react-router-dom';
+import { useAuth } from '../../auth/AuthContext';
+import { usePreferences } from '../../preferences/AppPreferences';
+import { AgeingPanel } from './AgeingPanel';
+import { SalesViewState } from './SalesViewState';
+import { useSalesReferences } from './salesWorkstation';
+
+export function SalesAgeingView() {
+  const auth = useAuth();
+  const { locale } = usePreferences();
+  const location = useLocation();
+  const refs = useSalesReferences();
+  const initialPartyId = (location.state as { customerId?: string } | null)?.customerId;
+  if (!auth.hasCompanyPermission('VIEW_REPORTS')) {
+    return (
+      <p className="rounded-ql-card border border-ql-border bg-ql-surface p-4 text-sm text-ql-ink-muted">
+        {locale === 'bn-BD'
+          ? 'আপনার ভূমিকায় প্রাপ্য এজিং দেখার অনুমতি নেই।'
+          : 'Your role cannot view receivables ageing.'}
+      </p>
+    );
+  }
+  if (!refs.data) return <SalesViewState error={refs.isError} onRetry={() => void refs.refetch()} />;
+  return <AgeingPanel companyId={auth.activeCompany?.id ?? ''} refs={refs.data} initialPartyId={initialPartyId} />;
+}

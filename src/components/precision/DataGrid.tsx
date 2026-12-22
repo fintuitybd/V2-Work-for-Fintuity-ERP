@@ -62,6 +62,11 @@ export interface DataGridProps<T> {
   filterBar?: ReactNode;
   showColumnToggle?: boolean;
   columnsLabel?: string;
+  columnsButtonLabel?: string;
+  selectionCountLabel?: (count: number) => string;
+  clearSelectionLabel?: string;
+  selectAllRowsLabel?: string;
+  selectRowLabel?: (rowNumber: number) => string;
   defaultColumnsMenuOpen?: boolean;
   columnsMenuPortal?: boolean;
   className?: string;
@@ -289,6 +294,11 @@ export function DataGrid<T>({
   filterBar,
   showColumnToggle = true,
   columnsLabel = 'Visible columns',
+  columnsButtonLabel = 'Columns',
+  selectionCountLabel = (count) => `${count} selected`,
+  clearSelectionLabel = 'Clear',
+  selectAllRowsLabel = 'Select all visible rows',
+  selectRowLabel = (rowNumber) => `Select row ${rowNumber}`,
   defaultColumnsMenuOpen = false,
   columnsMenuPortal = true,
   className = '',
@@ -517,7 +527,7 @@ export function DataGrid<T>({
                   className="inline-flex h-8 items-center gap-1.5 rounded-ql-control border border-ql-border bg-ql-surface px-2.5 text-[12px] font-semibold leading-4 text-ql-ink-muted transition-colors duration-[150ms] hover:border-ql-border-strong hover:text-ql-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
                 >
                   <Columns3 size={14} aria-hidden="true" />
-                  <span>Columns</span>
+                  <span>{columnsButtonLabel}</span>
                 </button>
               </Popover.Trigger>
               {columnsMenuPortal ? (
@@ -536,7 +546,7 @@ export function DataGrid<T>({
           aria-label="Bulk selection actions"
           className="flex flex-wrap items-center justify-between gap-3 border-b border-ql-border bg-ql-accent-soft px-4 py-2 text-[13px] leading-5 text-ql-ink"
         >
-          <span className="font-semibold tabular-nums">{`${totalSelectedCount} selected`}</span>
+          <span className="font-semibold tabular-nums">{selectionCountLabel(totalSelectedCount)}</span>
           <div className="flex flex-wrap items-center gap-2">
             {bulkActions}
             <button
@@ -544,7 +554,7 @@ export function DataGrid<T>({
               onClick={() => updateSelectedKeys(new Set())}
               className="rounded-ql-control border border-ql-border bg-ql-surface px-2.5 py-1 text-[12px] font-semibold leading-4 text-ql-ink transition-colors duration-[150ms] hover:bg-ql-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ql-focus"
             >
-              Clear
+              {clearSelectionLabel}
             </button>
           </div>
         </div>
@@ -583,7 +593,7 @@ export function DataGrid<T>({
                   <input
                     ref={selectAllRef}
                     type="checkbox"
-                    aria-label="Select all visible rows"
+                    aria-label={selectAllRowsLabel}
                     checked={allVisibleSelected}
                     aria-checked={allVisibleSelected ? 'true' : someVisibleSelected ? 'mixed' : 'false'}
                     onChange={() =>
@@ -756,7 +766,7 @@ export function DataGrid<T>({
                       >
                         <input
                           type="checkbox"
-                          aria-label={`Select row ${virtualRow.index + 1}`}
+                          aria-label={selectRowLabel(virtualRow.index + 1)}
                           checked={isSelected}
                           onChange={() =>
                             updateSelectedKeys(toggleRowSelection(activeSelectedKeys, rowKey))

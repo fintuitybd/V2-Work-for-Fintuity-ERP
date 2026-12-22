@@ -531,6 +531,11 @@ const CANONICAL_STATIC_ROUTES: readonly CanonicalRouteRule[] = [
   { path: '/app/sales/receipts', section: 'SALES', subLabelEn: 'Receipts', subLabelBn: 'প্রাপ্তি' },
   { path: '/app/sales/customers', section: 'SALES', subLabelEn: 'Customers', subLabelBn: 'গ্রাহক' },
   { path: '/app/sales/ageing', section: 'SALES', subLabelEn: 'AR ageing', subLabelBn: 'প্রাপ্য এজিং' },
+  { path: '/app/sales/invoices/new', section: 'SALES', subLabelEn: 'New invoice', subLabelBn: 'নতুন চালান' },
+  { path: '/app/sales/orders/new', section: 'SALES', subLabelEn: 'New pro forma', subLabelBn: 'নতুন প্রোফর্মা' },
+  { path: '/app/sales/quotes/new', section: 'SALES', subLabelEn: 'New quote', subLabelBn: 'নতুন কোটেশন' },
+  { path: '/app/sales/vat-register', section: 'SALES', subLabelEn: 'VAT register', subLabelBn: 'ভ্যাট রেজিস্টার' },
+  { path: '/app/sales/tax-policy', section: 'SALES', subLabelEn: 'Tax policy', subLabelBn: 'কর নীতি' },
   // Purchases
   { path: '/app/purchases', section: 'PURCHASES' },
   { path: '/app/purchases/new', section: 'PURCHASES', subLabelEn: 'New bill', subLabelBn: 'নতুন বিল' },
@@ -597,6 +602,9 @@ const CANONICAL_STATIC_MAP = new Map<string, CanonicalRouteRule>(
 );
 
 const CANONICAL_PATTERN_ROUTES: readonly PatternRouteRule[] = [
+  { pattern: /^\/app\/sales\/(?:invoices|orders|quotes|credit-notes)\/[^/]+\/edit$/, section: 'SALES', subLabelEn: 'Edit draft', subLabelBn: 'খসড়া সম্পাদনা' },
+  { pattern: /^\/app\/sales\/orders\/[^/]+$/, section: 'SALES', subLabelEn: 'Pro forma detail', subLabelBn: 'প্রোফর্মার বিবরণ' },
+  { pattern: /^\/app\/sales\/quotes\/[^/]+$/, section: 'SALES', subLabelEn: 'Quote detail', subLabelBn: 'কোটেশনের বিবরণ' },
   { pattern: /^\/app\/purchases\/approvals\/[^/]+$/, section: 'PURCHASES', subLabelEn: 'Payment approval', subLabelBn: 'পরিশোধ অনুমোদন' },
   { pattern: /^\/app\/banking\/reconcile\/[^/]+\/[^/]+$/, section: 'BANKING', subLabelEn: 'Reconcile', subLabelBn: 'মিলকরণ' },
   { pattern: /^\/app\/accounting\/close\/[^/]+\/[^/]+$/, section: 'CLOSE', subLabelEn: 'Close & controls', subLabelBn: 'সমাপনী ও নিয়ন্ত্রণ' },
@@ -653,6 +661,11 @@ export function resolveNavigationPath(pathname: string): NavigationResult | null
 }
 
 const SALES_TAB_MAP: Readonly<Record<string, string>> = {
+  DOCUMENTS: '/app/sales/invoices',
+  QUOTATIONS: '/app/sales/quotes',
+  VAT: '/app/sales/vat-register',
+  TAX: '/app/sales/tax-policy',
+  NEW: '/app/sales/new',
   INVOICES: '/app/sales/invoices',
   ORDERS: '/app/sales/orders',
   QUOTES: '/app/sales/quotes',
@@ -695,7 +708,7 @@ const REPORTS_TAB_MAP: Readonly<Record<string, string>> = {
 
 /**
  * Map legacy `?tab=`, `?report=`, `?document=`, `?journal=`, and `?run=` query URLs on
- * section root paths to canonical nested paths while preserving unrelated query params (`company`,
+ * section root and Sales list paths to canonical nested paths while preserving unrelated query params (`company`,
  * `search`). Returns `null` when already canonical or no legacy query applies.
  */
 export function resolveLegacyQueryRedirect(pathname: string, search: string): string | null {
@@ -706,19 +719,18 @@ export function resolveLegacyQueryRedirect(pathname: string, search: string): st
   const nextNew = params.get('new');
   let target: string | null = null;
 
-  if (normalised === '/app/sales') {
+  if (normalised === '/app/sales' || Object.values(SALES_TAB_MAP).includes(normalised)) {
     const receipt = params.get('receipt');
     const doc = params.get('document');
     if (receipt) {
       target = `/app/sales/receipts/${encodeURIComponent(receipt)}`;
       params.delete('receipt');
       params.delete('tab');
-    } else if (doc && tab === 'CREDIT_NOTES') {
-      target = `/app/sales/credit-notes/${encodeURIComponent(doc)}`;
-      params.delete('document');
-      params.delete('tab');
     } else if (doc) {
-      target = `/app/sales/invoices/${encodeURIComponent(doc)}`;
+      const requestedList = tab ? SALES_TAB_MAP[tab] : normalised;
+      const documentLists = ['/app/sales/credit-notes', '/app/sales/quotes', '/app/sales/orders'];
+      const list = requestedList && documentLists.includes(requestedList) ? requestedList : '/app/sales/invoices';
+      target = `${list}/${encodeURIComponent(doc)}`;
       params.delete('document');
       params.delete('tab');
     } else if (nextNew === 'credit') {

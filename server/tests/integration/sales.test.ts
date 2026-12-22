@@ -1867,4 +1867,144 @@ describe.skipIf(!databaseAvailable)('Phase 7 sales, credit notes and receivables
     expect(allocConflict.statusCode, allocConflict.body).toBe(409);
     expect(allocConflict.json().code).toBe('IDEMPOTENCY_KEY_CONFLICT');
   });
+  it('pages and sorts settlement filters using current balances on the server', async () => {
+    const workbenchRoot = `/api/v1/companies/${fixture.companyId}/sales`;
+    const serviceLine = {
+      itemId: fixture.serviceItemId,
+      descriptionEn: 'Workstation fixture',
+      quantity: '1.0000',
+      unit: 'job',
+      taxCategory: 'STANDARD_15',
+      revenueAccountId: fixture.accounts.revenue!.id,
+      warehouseId: null,
+    };
+    const overdue = await createInvoiceAndPost(
+      invoiceBody({ dueDate: '2026-11-20', lines: [{ ...serviceLine, unitPrice: '20.00' }] }),
+    );
+    const awaiting = await createInvoiceAndPost(
+      invoiceBody({ dueDate: '2026-12-20', lines: [{ ...serviceLine, unitPrice: '30.00' }] }),
+    );
+    const paid = await createInvoiceAndPost(
+      invoiceBody({ dueDate: '2026-11-20', lines: [{ ...serviceLine, unitPrice: '40.00' }] }),
+    );
+    const draft = await createDraft(invoiceBody({ lines: [{ ...serviceLine, unitPrice: '50.00' }] }));
+    expect(draft.statusCode, draft.body).toBe(201);
+
+    const settlement = await authedWithHeaders(
+      fixture.accountantCookies,
+      'POST',
+      `${workbenchRoot}/receipts`,
+      {
+        receiptDate: '2026-11-20',
+        partyId: fixture.partyId,
+        bankAccountId: fixture.bankAccountId,
+        amount: '46.00',
+        allocations: [{ documentId: paid.id, amount: '46.00' }],
+      },
+      { 'idempotency-key': randomUUID() },
+    );
+    expect(settlement.statusCode, settlement.body).toBe(201);
+
+    const list = async (filters: Record<string, string>) => {
+      const options = new URLSearchParams({ types: 'SALES_INVOICE,DEBIT_NOTE', asOf: '2026-12-01', ...filters });
+      const response = await authed(app, fixture.accountantCookies, 'GET', `${workbenchRoot}/documents?${options}`);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json() as {
+        entries: { id: string; grossPoisha: string; outstandingPoisha: string | null }[];
+        total: number;
+      };
+    };
+
+    for (const [status, document, openAmount] of [
+      ['OVERDUE', overdue, '2300'],
+      ['AWAITING_PAYMENT', awaiting, '3450'],
+      ['PAID', paid, '0'],
+    ] as const) {
+      const result = await list({ settlement: status, search: document.documentNo });
+      expect(result.total).toBe(1);
+      expect(result.entries).toEqual([expect.objectContaining({ id: document.id, outstandingPoisha: openAmount })]);
+    }
+    const draftList = await list({ settlement: 'DRAFT' });
+    expect(draftList.entries).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: draft.json().document.id })]),
+    );
+    const first = await list({ sort: 'gross', direction: 'desc', limit: '1', offset: '0' });
+    const second = await list({ sort: 'gross', direction: 'desc', limit: '1', offset: '1' });
+    expect(second.total).toBe(first.total);
+    expect(first.entries[0]?.id).not.toBe(second.entries[0]?.id);
+    expect(BigInt(first.entries[0]!.grossPoisha)).toBeGreaterThanOrEqual(BigInt(second.entries[0]!.grossPoisha));
+  });
+
+  it('includes dual-role customers in server-paged customer searches', async () => {
+    const url = `/api/v1/companies/${fixture.companyId}/parties`;
+    const code = `BOTH-${randomUUID().slice(0, 8)}`;
+    const dual = await authed(app, fixture.ownerCookies, 'POST', url, {
+      code,
+      nameEn: 'Workstation dual-role counterparty',
+      type: 'BOTH',
+    });
+    expect(dual.statusCode, dual.body).toBe(201);
+    const matching = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `${url}?types=CUSTOMER,BOTH&search=${code}&pageSize=1`,
+    );
+    const customersOnly = await authed(
+      app,
+      fixture.accountantCookies,
+      'GET',
+      `${url}?type=CUSTOMER&search=${code}&pageSize=1`,
+    );
+    expect(matching.statusCode, matching.body).toBe(200);
+    expect(customersOnly.statusCode, customersOnly.body).toBe(200);
+    expect(matching.json().parties).toEqual([expect.objectContaining({ code, type: 'BOTH' })]);
+    expect(customersOnly.json().parties).toEqual([]);
+  });
+
+  it('uses configured tax rates only on and after their effective date in policy and draft totals', async () => {
+    const rates = {
+      version: 'workstation-rates',
+      effectiveFrom: '2026-11-15',
+      vatCategories: { STANDARD_15: { rateBps: 1725 } },
+    };
+    await database.pool.query(
+      `INSERT INTO company_settings(company_id, key, value_json)
+       VALUES ($1, 'company_tax_rate_schedule', $2::jsonb)
+       ON CONFLICT (company_id, key) DO UPDATE SET value_json = EXCLUDED.value_json`,
+      [fixture.companyId, JSON.stringify(rates)],
+    );
+    for (const [date, bps, vat] of [
+      ['2026-11-14', 1500, '1500'],
+      ['2026-11-15', 1725, '1725'],
+    ] as const) {
+      const policy = await authed(
+        app,
+        fixture.accountantCookies,
+        'GET',
+        `/api/v1/companies/${fixture.companyId}/sales/tax-policy?asOf=${date}`,
+      );
+      expect(policy.statusCode, policy.body).toBe(200);
+      expect(policy.json().policy.pack.categories.STANDARD_15.rateBps).toBe(bps);
+      const draft = await createDraft(
+        invoiceBody({
+          docDate: date,
+          dueDate: '2026-12-15',
+          lines: [
+            {
+              itemId: fixture.serviceItemId,
+              descriptionEn: 'Date-effective sales tax',
+              quantity: '1.0000',
+              unit: 'job',
+              unitPrice: '100.00',
+              taxCategory: 'STANDARD_15',
+              revenueAccountId: fixture.accounts.revenue!.id,
+            },
+          ],
+        }),
+      );
+      expect(draft.statusCode, draft.body).toBe(201);
+      expect(draft.json().document.vatPoisha).toBe(vat);
+    }
+  });
 });

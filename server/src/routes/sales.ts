@@ -16,6 +16,9 @@ import {
   getSalesSummary,
   getSalesTaxPolicyForCompany,
   listSalesDocuments,
+  SALES_DOCUMENT_SORTS,
+  SALES_DOCUMENT_TYPES,
+  SALES_SETTLEMENT_FILTERS,
   postSalesDocument,
   reverseSalesDocument,
   updateSalesDraft,
@@ -131,7 +134,16 @@ const documentSchema = z
   });
 
 const listQuery = z.object({
-  type: z.enum(['SALES_INVOICE', 'CREDIT_NOTE', 'SALES_QUOTATION', 'PROFORMA_INVOICE', 'DEBIT_NOTE']).optional(),
+  type: z.enum(SALES_DOCUMENT_TYPES).optional(),
+  types: z
+    .string()
+    .transform((value) => value.split(','))
+    .pipe(z.array(z.enum(SALES_DOCUMENT_TYPES)).min(1).max(5))
+    .optional(),
+  settlement: z.enum(SALES_SETTLEMENT_FILTERS).optional(),
+  asOf: z.string().refine(isValidIsoDate).optional(),
+  sort: z.enum(SALES_DOCUMENT_SORTS).optional(),
+  direction: z.enum(['asc', 'desc']).optional(),
   status: z.enum(['DRAFT', 'APPROVED', 'POSTED', 'REVERSED', 'CONVERTED']).optional(),
   partyId: z.string().uuid().optional(),
   search: z.string().trim().max(100).optional(),
@@ -345,6 +357,11 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     const query = parseInput(listQuery, request.query);
     return listSalesDocuments(app.db, companyId, {
       ...(query.type ? { docType: query.type as SalesDocumentType } : {}),
+      ...(query.types ? { docTypes: query.types } : {}),
+      ...(query.settlement ? { settlement: query.settlement } : {}),
+      ...(query.asOf ? { asOf: query.asOf } : {}),
+      ...(query.sort ? { sort: query.sort } : {}),
+      ...(query.direction ? { direction: query.direction } : {}),
       ...(query.status ? { status: query.status as SalesDocumentStatus } : {}),
       ...(query.partyId ? { partyId: query.partyId } : {}),
       ...(query.search ? { search: query.search } : {}),
@@ -655,7 +672,8 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/companies/:companyId/sales/tax-policy', { config: { auth: { mode: 'company' } } }, async (request) => {
     const { companyId } = parseInput(companyParams, request.params);
-    return { policy: await getSalesTaxPolicyForCompany(app.db, companyId) };
+    const { asOf } = parseInput(z.object({ asOf: z.string().refine(isValidIsoDate).optional() }), request.query);
+    return { policy: await getSalesTaxPolicyForCompany(app.db, companyId, asOf) };
   });
 
   app.post(

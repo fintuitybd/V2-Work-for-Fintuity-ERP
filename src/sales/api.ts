@@ -141,6 +141,9 @@ export interface SalesSummary {
   totalDocumentCount: number;
 }
 
+export type SalesSettlementFilter = 'DRAFT' | 'AWAITING_PAYMENT' | 'OVERDUE' | 'PAID';
+export type SalesDocumentSort = 'number' | 'customer' | 'date' | 'dueDate' | 'gross' | 'outstanding';
+
 export interface SalesDocumentSummary {
   id: string;
   docType: SalesDocumentType;
@@ -527,6 +530,11 @@ export const salesApi = {
     companyId: string,
     options: {
       type?: SalesDocumentType;
+      types?: string;
+      settlement?: SalesSettlementFilter;
+      asOf?: string;
+      sort?: SalesDocumentSort;
+      direction?: 'asc' | 'desc';
       status?: SalesDocumentStatus;
       partyId?: string;
       search?: string;
@@ -635,8 +643,8 @@ export const salesApi = {
       method: 'POST',
       body: { date, reason },
     }),
-  taxPolicy: (companyId: string) =>
-    apiRequest<{ policy: SalesTaxPolicy }>(`/companies/${companyId}/sales/tax-policy`),
+  taxPolicy: (companyId: string, asOf?: string) =>
+    apiRequest<{ policy: SalesTaxPolicy }>(`/companies/${companyId}/sales/tax-policy${queryString({ asOf })}`),
   approveTaxPolicy: (
     companyId: string,
     input: {

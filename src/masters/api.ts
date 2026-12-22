@@ -164,12 +164,13 @@ function queryString(values: Record<string, string | number | undefined>): strin
 export const masterApi = {
   parties: (
     companyId: string,
-    options: { search?: string; type?: PartyType; includeInactive?: boolean; page?: number; pageSize?: number } = {},
+    options: { search?: string; type?: PartyType; types?: readonly PartyType[]; includeInactive?: boolean; page?: number; pageSize?: number } = {},
   ) =>
     apiRequest<{ parties: Party[]; total: number; page: number; pageSize: number }>(
       `/companies/${companyId}/parties${queryString({
         search: options.search,
         type: options.type,
+        types: options.types?.join(','),
         includeInactive: options.includeInactive ? 'true' : undefined,
         page: options.page,
         pageSize: options.pageSize,

@@ -1,12 +1,14 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Plus, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { ApiError } from '../../auth/api';
 import { applyRateBps, bdtToPoisha, normalizeDigits } from '../../core/money';
 import { localized } from '../../core/i18n';
 import { usePreferences } from '../../preferences/AppPreferences';
-import type { SalesDocument, SalesDocumentType, SalesDraftInput } from '../../sales/api';
+import type { SalesDocument, SalesDocumentType, SalesDraftInput, SalesTaxPolicy } from '../../sales/api';
 import { salesApi } from '../../sales/api';
 import { setupApi } from '../../setup/api';
+import { queryKeys } from '../../query/keys';
 import { apiErrorMessage, ErrorBanner, Notice } from '../setup/setupUi';
 import { DraftSaveIndicator, ValidationSummary, useUnsavedChangesGuard, type DraftSaveState } from '../forms/draftSupport';
 import { CollapsibleStatutoryGlDrawer } from '../../components/ui/ConnectedDocumentHeader';
@@ -81,12 +83,26 @@ function computeLineBasePoisha(quantity: string, unitPrice: string, discount: st
   return net > 0n ? net : 0n;
 }
 
-function vatRateBpsForCategory(category: string): number {
-  if (category === 'STANDARD_15') return 1500;
-  if (category === 'TRADING_5') return 500;
-  if (category === 'PROCUREMENT_7_5') return 750;
-  return 0;
+export function effectiveSalesVatRate(
+  policy: SalesTaxPolicy | undefined,
+  category: string,
+  docDate: string,
+): number | null {
+  const config = policy?.pack.categories[category];
+  if (!policy || !config || docDate < policy.pack.effectiveFrom) return null;
+  if (config.effectiveFrom && docDate < config.effectiveFrom) return null;
+  if (config.effectiveTo && docDate > config.effectiveTo) return null;
+  return config.rateBps;
 }
+
+const taxLabels: Record<string, [string, string]> = {
+  STANDARD_15: ['Standard VAT', 'সাধারণ ভ্যাট'],
+  TRADING_5: ['Trading VAT', 'বাণিজ্যিক ভ্যাট'],
+  PROCUREMENT_7_5: ['Procurement VAT', 'ক্রয় ভ্যাট'],
+  EXPORT_ZERO: ['Zero-rated export', 'শূন্যহার রপ্তানি'],
+  EXEMPT: ['Exempt', 'অব্যাহতি'],
+  OUT_OF_SCOPE: ['Out of scope', 'আওতাবহির্ভূত'],
+};
 
 function blankLine(): FormLine {
   return {
@@ -105,24 +121,24 @@ function blankLine(): FormLine {
   };
 }
 
-function fromDocument(document: SalesDocument): FormLine[] {
+function fromDocument(document: SalesDocument, useAsCreditSource = false): FormLine[] {
   return document.lines.map((line) => ({
     key: line.id,
     itemId: line.itemId ?? '',
     descriptionEn: line.descriptionEn,
-    quantity: document.docType === 'CREDIT_NOTE' ? '0.0000' : line.quantity,
+    quantity: useAsCreditSource ? '0.0000' : line.quantity,
     unit: line.unit,
     unitPrice: line.unitPriceBdt,
     discount: line.discountBdt,
     taxCategory: line.taxCategory,
     revenueAccountId: line.revenueAccountId,
     warehouseId: line.warehouseId ?? '',
-    originalLineId: document.docType === 'CREDIT_NOTE' ? line.originalLineId ?? line.id : null,
-    originalLabel: document.docType === 'CREDIT_NOTE' ? `${line.quantity} ${line.unit} originally invoiced` : null,
+    originalLineId: useAsCreditSource ? line.id : line.originalLineId,
+    originalLabel: useAsCreditSource ? `${line.quantity} ${line.unit} originally invoiced` : null,
   }));
 }
 
-export function InvoiceFormPanel({
+export function InvoiceComposer({
   companyId,
   refs,
   docType,
@@ -138,6 +154,7 @@ export function InvoiceFormPanel({
   onCancel: () => void;
 }) {
   const { locale, defaultBranchId } = usePreferences();
+  const queryClient = useQueryClient();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [aitPreviewNature, setAitPreviewNature] = useState<SalesAitPreviewNature>('NONE');
   const customers = useMemo(
@@ -158,13 +175,19 @@ export function InvoiceFormPanel({
   const [partyId, setPartyId] = useState(initialDocument?.partyId ?? '');
   const [branchId, setBranchId] = useState(initialDocument?.branchId ?? defaultBranchId ?? '');
   const [docDate, setDocDate] = useState(initialDocument?.docDate ?? todayIso());
+  const taxPolicy = useQuery({
+    queryKey: [...queryKeys.sales.all(companyId), 'tax-policy', docDate],
+    queryFn: async () => (await salesApi.taxPolicy(companyId, docDate)).policy,
+    enabled: Boolean(companyId && docDate.length === 10 && !isCredit),
+  });
+  const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
   const [dueDate, setDueDate] = useState(initialDocument?.dueDate ?? addDaysIso(todayIso(), 30));
   const [paymentTermsDays, setPaymentTermsDays] = useState(String(initialDocument?.paymentTermsDays ?? 30));
   const [narrationEn, setNarrationEn] = useState(initialDocument?.narrationEn ?? '');
   const [attachmentReference, setAttachmentReference] = useState(initialDocument?.attachmentReference ?? '');
   const [creditReason, setCreditReason] = useState(initialDocument?.creditReason ?? '');
   const [originalDocumentId, setOriginalDocumentId] = useState(initialDocument?.originalDocumentId ?? '');
-  const [originalInvoices, setOriginalInvoices] = useState<Array<{ id: string; label: string }>>([]);
+
   const [lines, setLines] = useState<FormLine[]>(initialDocument ? fromDocument(initialDocument) : [blankLine()]);
   const [creditLimitOverride, setCreditLimitOverride] = useState<boolean>(
     Boolean(initialDocument?.creditLimitOverride),
@@ -172,31 +195,16 @@ export function InvoiceFormPanel({
   const [creditLimitOverrideReason, setCreditLimitOverrideReason] = useState<string>(
     initialDocument?.creditLimitOverrideReason ?? '',
   );
-  const [customerExposurePoisha, setCustomerExposurePoisha] = useState<bigint>(0n);
-
-  useEffect(() => {
-    if (!partyId || !companyId) {
-      setCustomerExposurePoisha(0n);
-      return undefined;
-    }
-    let cancelled = false;
-    void salesApi
-      .openInvoices(companyId, { partyId })
-      .then((res) => {
-        if (cancelled) return;
-        const sum = res.invoices.reduce(
-          (acc, inv) => acc + toBigIntSafe(inv.outstandingPoisha),
-          0n,
-        );
-        setCustomerExposurePoisha(sum);
-      })
-      .catch(() => {
-        if (!cancelled) setCustomerExposurePoisha(0n);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId, partyId]);
+  const exposure = useQuery({
+    queryKey: [...queryKeys.sales.all(companyId), 'customer-exposure', partyId],
+    enabled: Boolean(companyId && partyId),
+    queryFn: async () => {
+      const response = await salesApi.openInvoices(companyId, { partyId });
+      return response.invoices.reduce((total, invoice) => total + BigInt(invoice.outstandingPoisha), 0n);
+    },
+  });
+  const customerExposurePoisha = exposure.data ?? 0n;
+  const exposureReady = exposure.data !== undefined;
 
   const addLine = () => {
     if (!isCredit) {
@@ -219,27 +227,18 @@ export function InvoiceFormPanel({
   const draftKeyRef = useRef(newIdempotencyKey('sales-draft'));
   const savingRef = useRef(false);
 
-  useEffect(() => {
-    if (!isCredit || initialDocument) return;
-    let cancelled = false;
-    void salesApi
-      .documents(companyId, { type: 'SALES_INVOICE', status: 'POSTED', limit: 100 })
-      .then((response) => {
-        if (cancelled) return;
-        setOriginalInvoices(
-          response.entries.map((entry) => ({
-            id: entry.id,
-            label: `${entry.documentNo ?? entry.id} · ${entry.partyNameEn} · ${entry.grossBdt} BDT`,
-          })),
-        );
-      })
-      .catch((caught) => {
-        if (!cancelled) setError(apiErrorMessage(caught));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId, initialDocument, isCredit]);
+  const originalInvoiceQuery = useQuery({
+    queryKey: [...queryKeys.sales.all(companyId), 'original-invoices'],
+    enabled: Boolean(companyId && isCredit && !initialDocument),
+    queryFn: async () => {
+      const response = await salesApi.documents(companyId, { type: 'SALES_INVOICE', status: 'POSTED', limit: 100 });
+      return response.entries.map((entry) => ({
+        id: entry.id,
+        label: `${entry.documentNo ?? entry.id} · ${entry.partyNameEn} · ${entry.grossBdt} BDT`,
+      }));
+    },
+  });
+  const originalInvoices = originalInvoiceQuery.data ?? [];
 
   const loadOriginal = useCallback(
     async (id: string) => {
@@ -253,7 +252,7 @@ export function InvoiceFormPanel({
         setPartyId(document.partyId);
         setBranchId(document.branchId ?? '');
         setNarrationEn(`Credit note for ${document.documentNo ?? 'original invoice'}`);
-        setLines(fromDocument(document));
+        setLines(fromDocument(document, true));
         setNotice(
           L(
             `Loaded ${document.lines.length} line(s) from ${document.documentNo ?? 'the original invoice'}. Enter the returned quantity for each line.`,
@@ -423,10 +422,13 @@ export function InvoiceFormPanel({
     let netPoisha = 0n;
     const sdPoisha = 0n;
     let vatPoisha = 0n;
+    let taxReady = !isCredit;
     for (const line of lines) {
       const lineBaseP = computeLineBasePoisha(line.quantity, line.unitPrice, line.discount);
       netPoisha += lineBaseP;
-      vatPoisha += applyRateBps(lineBaseP, vatRateBpsForCategory(line.taxCategory), 'HALF_UP');
+      const rate = effectiveSalesVatRate(taxPolicy.data, line.taxCategory, docDate);
+      if (rate == null) taxReady = false;
+      else vatPoisha += applyRateBps(lineBaseP, rate, 'HALF_UP');
     }
     const grossPoisha = netPoisha + sdPoisha + vatPoisha;
     const creditLimitPoisha = toBigIntSafe(selectedCustomer?.creditLimitPoisha ?? 0n);
@@ -436,6 +438,8 @@ export function InvoiceFormPanel({
         : 0n
       : customerExposurePoisha + grossPoisha;
     const isCreditLimitExceeded =
+      taxReady &&
+      exposureReady &&
       !isCredit &&
       activeDocType === 'SALES_INVOICE' &&
       creditLimitPoisha > 0n &&
@@ -445,12 +449,13 @@ export function InvoiceFormPanel({
       netPoisha,
       sdPoisha,
       vatPoisha,
+      taxReady,
       grossPoisha,
       creditLimitPoisha,
       projectedExposurePoisha,
       isCreditLimitExceeded,
     };
-  }, [activeDocType, customerExposurePoisha, isCredit, lines, selectedCustomer]);
+  }, [activeDocType, customerExposurePoisha, isCredit, lines, selectedCustomer, taxPolicy.data, docDate, exposureReady]);
 
   const collectionPreview = useMemo(() => {
     const primaryTaxCategory = lines[0]?.taxCategory ?? 'STANDARD_15';
@@ -582,6 +587,10 @@ export function InvoiceFormPanel({
         ? await salesApi.updateDraft(companyId, savedDocumentId, payload)
         : await salesApi.createDraft(companyId, payload, draftKeyRef.current);
       setSavedDocumentId(response.document.id);
+      const prefix = queryKeys.sales.all(companyId);
+      queryClient.setQueryData([...prefix, 'document', response.document.id], response.document);
+      void queryClient.invalidateQueries({ queryKey: [...prefix, 'documents'], refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: [...prefix, 'summary'], refetchType: 'none' });
       setSavedFingerprint(fingerprint);
       setSavedAt(new Date());
       setSaveState('SAVED');
@@ -596,7 +605,7 @@ export function InvoiceFormPanel({
     } finally {
       savingRef.current = false;
     }
-  }, [canAutosave, companyId, fingerprint, payload, savedDocumentId]);
+  }, [canAutosave, companyId, fingerprint, payload, queryClient, savedDocumentId]);
   autosaveRef.current = autosave;
 
   useEffect(() => {
@@ -639,6 +648,7 @@ export function InvoiceFormPanel({
   }, [validationErrors.length]);
 
   const save = async () => {
+    if (savingRef.current) return;
     setError(null);
     setErrorCode(null);
     setNotice(null);
@@ -659,6 +669,7 @@ export function InvoiceFormPanel({
       })),
     );
     if (validationErrors.length > 0) return;
+    savingRef.current = true;
     setLoading(true);
     try {
       const response = savedDocumentId
@@ -675,6 +686,7 @@ export function InvoiceFormPanel({
         setErrorCode((caught as { code: string }).code);
       }
     } finally {
+      savingRef.current = false;
       setLoading(false);
     }
   };
@@ -711,7 +723,7 @@ export function InvoiceFormPanel({
 
   return (
     <section
-      className="ql-card p-4 sm:p-6"
+      className="w-full min-w-0 rounded-ql-card border border-ql-border bg-ql-surface p-4 sm:p-5 [.hc_&]:border-2"
       onKeyDown={(ev) => {
         if (ev.altKey && ev.key === 'Enter' && !isCredit) {
           ev.preventDefault();
@@ -724,7 +736,7 @@ export function InvoiceFormPanel({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[22px] font-semibold tracking-[-0.03em] text-ql-ink">
+          <h2 className="text-xl font-semibold text-ql-ink">
             {initialDocument
               ? L('Edit draft', 'খসড়া সম্পাদনা')
               : isCredit
@@ -842,6 +854,12 @@ export function InvoiceFormPanel({
         </div>
       ) : error ? (
         <div className="mt-4"><ErrorBanner message={error} /></div>
+      ) : null}
+      {originalInvoiceQuery.isError ? (
+        <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-ql-ink-muted">
+          {L('Could not load original invoices.', 'মূল চালানগুলো লোড করা যায়নি।')}
+          <button type="button" className="ql-btn ql-btn-secondary ql-btn-sm" onClick={() => void originalInvoiceQuery.refetch()}>{L('Retry', 'আবার চেষ্টা করুন')}</button>
+        </div>
       ) : null}
       {notice ? <div className="mt-4"><Notice message={notice} tone="info" /></div> : null}
       <div className="mt-4">
@@ -1252,9 +1270,12 @@ export function InvoiceFormPanel({
                             className="ql-sheet-select"
                             aria-label={L('Tax category', 'কর শ্রেণি')}
                           >
-                            {['STANDARD_15', 'TRADING_5', 'PROCUREMENT_7_5', 'EXPORT_ZERO', 'EXEMPT', 'OUT_OF_SCOPE'].map((category) => (
-                              <option key={category} value={category}>{humanizeEnumLabel(category, locale)}</option>
-                            ))}
+                            {Object.entries(taxLabels).map(([category, label]) => {
+                              const rate = effectiveSalesVatRate(taxPolicy.data, category, docDate);
+                              return <option key={category} value={category}>
+                                {L(...label)}{rate == null ? '' : ` · ${percent.format(rate / 10_000)}`}
+                              </option>;
+                            })}
                           </select>
                         )}
                       </td>
@@ -1322,6 +1343,7 @@ export function InvoiceFormPanel({
             </p>
           ) : null}
 
+          {liveCalculation.taxReady ? (
           <CollapsibleStatutoryGlDrawer
             defaultOpen={false}
             title={L('Statutory Tax & GL Preview', 'সংবিধিবদ্ধ কর ও জিএল প্রিভিউ')}
@@ -1344,13 +1366,19 @@ export function InvoiceFormPanel({
             summary={`${formatPoishaBdt(liveCalculation.netPoisha, locale)} + VAT ${formatPoishaBdt(liveCalculation.vatPoisha, locale)} = ${formatPoishaBdt(liveCalculation.grossPoisha, locale)}`}
           >
             <div className="space-y-4">
-              <CreditLimitBar
-                currentExposurePoisha={customerExposurePoisha}
-                documentPoisha={isCredit ? 0n : liveCalculation.grossPoisha}
-                creditLimitPoisha={liveCalculation.creditLimitPoisha}
-                partyName={selectedCustomer?.nameEn}
-                locale={locale}
-              />
+              {selectedCustomer && exposureReady ? (
+                <CreditLimitBar
+                  currentExposurePoisha={customerExposurePoisha}
+                  documentPoisha={isCredit ? 0n : liveCalculation.grossPoisha}
+                  creditLimitPoisha={liveCalculation.creditLimitPoisha}
+                  partyName={selectedCustomer.nameEn}
+                  locale={locale}
+                />
+              ) : null}
+              {exposure.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm text-ql-ink-muted">
+                {L('The customer’s outstanding balance could not be loaded.', 'গ্রাহকের বকেয়া লোড করা যায়নি।')}
+                <button type="button" className="ql-btn ql-btn-secondary ql-btn-sm" onClick={() => void exposure.refetch()}>{L('Retry', 'আবার চেষ্টা করুন')}</button>
+              </div> : null}
               <TaxWaterfallBar
                 netPoisha={liveCalculation.netPoisha}
                 sdPoisha={liveCalculation.sdPoisha}
@@ -1472,6 +1500,16 @@ export function InvoiceFormPanel({
               ) : null}
             </div>
           </CollapsibleStatutoryGlDrawer>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-ql-card border border-ql-border bg-ql-surface-muted p-3 text-sm text-ql-ink-muted" role={taxPolicy.isError ? 'alert' : 'status'}>
+              <span>{isCredit
+                ? L('Credit note tax follows the original invoice. Save the draft to review the calculated tax.', 'ক্রেডিট নোটের কর মূল চালান অনুযায়ী হয়। গণনা করা কর দেখতে খসড়াটি সংরক্ষণ করুন।')
+                : taxPolicy.isFetching
+                  ? L('Loading tax rates for the document date…', 'ডকুমেন্টের তারিখের করহার লোড হচ্ছে…')
+                  : L('The tax preview is unavailable for this document date.', 'এই ডকুমেন্টের তারিখের কর প্রিভিউ উপলব্ধ নয়।')}</span>
+              {taxPolicy.isError ? <button type="button" className="ql-btn ql-btn-secondary ql-btn-sm" onClick={() => void taxPolicy.refetch()}>{L('Retry', 'আবার চেষ্টা করুন')}</button> : null}
+            </div>
+          )}
 
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-ql-border bg-ql-surface py-3">
             {!isCredit ? (
@@ -1483,7 +1521,7 @@ export function InvoiceFormPanel({
               <button type="button" onClick={onCancel} className="ql-btn ql-btn-secondary min-h-11 text-[13px]">
                 {L('Cancel', 'বাতিল')}
               </button>
-              <button type="button" onClick={() => void save()} disabled={loading || loadingOriginal} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
+              <button type="button" onClick={() => void save()} disabled={loading || loadingOriginal || saveState === 'SAVING'} className="ql-btn ql-btn-primary min-h-11 text-[13px]">
                 <Save size={15} /> {loading ? L('Saving…', 'সংরক্ষণ হচ্ছে…') : L('Save draft and review', 'খসড়া সংরক্ষণ ও পর্যালোচনা')}
               </button>
             </div>

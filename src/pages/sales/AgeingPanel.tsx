@@ -79,11 +79,11 @@ function bdt(value: string): string {
   }
 }
 
-export function AgeingPanel({ companyId, refs }: { companyId: string; refs: SalesRefs }) {
+export function AgeingPanel({ companyId, refs, initialPartyId = '' }: { companyId: string; refs: SalesRefs; initialPartyId?: string }) {
   const { locale } = usePreferences();
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const [asOf, setAsOf] = useState(todayIso());
-  const [partyId, setPartyId] = useState('');
+  const [partyId, setPartyId] = useState(initialPartyId);
   const [ageing, setAgeing] = useState<ArAgeing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

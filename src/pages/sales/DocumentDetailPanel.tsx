@@ -300,10 +300,10 @@ export function DocumentDetailPanel({
   const handleReceiptRecorded = async (receiptNumber: string) => {
     setError(null);
     setDetails(undefined);
+    onReceiptRecorded?.();
     try {
       const refreshed = await salesApi.document(companyId, document.id);
       onChanged(refreshed.document);
-      onReceiptRecorded?.();
       setNotice(
         L(
           `Receipt ${receiptNumber} recorded and allocated. AR outstanding updated.`,

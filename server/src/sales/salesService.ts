@@ -1320,12 +1320,20 @@ export async function getSalesDocument(
   };
 }
 
+export const SALES_SETTLEMENT_FILTERS = ['DRAFT', 'AWAITING_PAYMENT', 'OVERDUE', 'PAID'] as const;
+export const SALES_DOCUMENT_SORTS = ['number', 'customer', 'date', 'dueDate', 'gross', 'outstanding'] as const;
+
 export async function listSalesDocuments(
   database: Queryable,
   companyId: string,
   filters: {
     docType?: SalesDocumentType;
+    docTypes?: readonly SalesDocumentType[];
     status?: SalesDocumentStatus;
+    settlement?: (typeof SALES_SETTLEMENT_FILTERS)[number];
+    asOf?: string;
+    sort?: (typeof SALES_DOCUMENT_SORTS)[number];
+    direction?: 'asc' | 'desc';
     partyId?: string;
     search?: string;
     from?: string;
@@ -1343,6 +1351,17 @@ export async function listSalesDocuments(
     where.push(sql.replace('?', `$${params.length}`));
   };
   if (filters.docType) add('d.doc_type = ?', filters.docType);
+  if (filters.docTypes?.length) add('d.doc_type = ANY(?::text[])', filters.docTypes);
+  if (filters.settlement === 'DRAFT') {
+    where.push("d.status = 'DRAFT'");
+  } else if (filters.settlement === 'PAID') {
+    where.push("d.status = 'POSTED'", 'o.outstanding_poisha <= 0');
+  } else if (filters.settlement) {
+    const asOf = filters.asOf ?? new Date().toISOString().slice(0, 10);
+    if (!isValidIsoDate(asOf)) throw new AppError(400, 'INVALID_DATE', 'Use a real date in YYYY-MM-DD format.');
+    where.push("d.status = 'POSTED'", 'o.outstanding_poisha > 0');
+    add(filters.settlement === 'OVERDUE' ? 'd.due_date < ?::date' : 'd.due_date >= ?::date', asOf);
+  }
   if (filters.status) add('d.status = ?', filters.status);
   if (filters.partyId) add('d.party_id = ?', filters.partyId);
   if (filters.from) add('d.doc_date >= ?::date', filters.from);
@@ -1351,12 +1370,24 @@ export async function listSalesDocuments(
     params.push(`%${filters.search.trim()}%`);
     where.push(
       `(d.document_no ILIKE $${params.length} OR d.statutory_serial ILIKE $${params.length}
-        OR p.name_en ILIKE $${params.length} OR p.code ILIKE $${params.length})`,
+        OR p.name_en ILIKE $${params.length} OR p.name_bn ILIKE $${params.length} OR p.code ILIKE $${params.length})`,
     );
   }
+  const settlementJoin = 'LEFT JOIN sales_ar_open_items o ON o.company_id = d.company_id AND o.document_id = d.id';
+  const sortColumns: Record<(typeof SALES_DOCUMENT_SORTS)[number], string> = {
+    number: 'COALESCE(d.document_no, d.statutory_serial)',
+    customer: 'p.name_en',
+    date: 'd.doc_date',
+    dueDate: 'd.due_date',
+    gross: 'd.gross_poisha',
+    outstanding: 'o.outstanding_poisha',
+  };
+  const sortColumn = filters.sort ? sortColumns[filters.sort] : sortColumns.date;
+  const direction = filters.direction === 'asc' ? 'ASC' : 'DESC';
   const countResult = await database.query<{ total: string }>(
     `SELECT count(*)::text AS total
        FROM sales_documents d JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
+       ${filters.settlement && filters.settlement !== 'DRAFT' ? settlementJoin : ''}
       WHERE ${where.join(' AND ')}`,
     params,
   );
@@ -1392,10 +1423,10 @@ export async function listSalesDocuments(
             od.document_no AS original_document_no, d.credit_reason, d.converted_to_invoice_id, d.created_at
        FROM sales_documents d
        JOIN parties p ON p.company_id = d.company_id AND p.id = d.party_id
-       LEFT JOIN sales_ar_open_items o ON o.company_id = d.company_id AND o.document_id = d.id
+       ${settlementJoin}
        LEFT JOIN sales_documents od ON od.company_id = d.company_id AND od.id = d.original_document_id
       WHERE ${where.join(' AND ')}
-      ORDER BY d.doc_date DESC, d.created_at DESC
+      ORDER BY ${sortColumn} ${direction} NULLS LAST, d.created_at DESC, d.id DESC
       LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );
@@ -2739,8 +2770,8 @@ export async function reverseSalesDocument(
   });
 }
 
-export async function getSalesTaxPolicyForCompany(database: Queryable, companyId: string) {
-  return getSalesTaxPolicy(database, companyId);
+export async function getSalesTaxPolicyForCompany(database: Queryable, companyId: string, asOf?: string) {
+  return getSalesTaxPolicy(database, companyId, asOf);
 }
 
 export interface SalesSummaryDto {

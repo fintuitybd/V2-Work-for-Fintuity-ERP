@@ -114,7 +114,14 @@ const listQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).optional(),
 });
 
-const partyListQuery = listQuery.extend({ type: z.enum(PARTY_TYPES).optional() });
+const partyListQuery = listQuery.extend({
+  type: z.enum(PARTY_TYPES).optional(),
+  types: z
+    .string()
+    .transform((value) => value.split(','))
+    .pipe(z.array(z.enum(PARTY_TYPES)).min(1).max(3))
+    .optional(),
+});
 const itemListQuery = listQuery.extend({ stockOnly: z.enum(['true', 'false']).optional() });
 
 function requireVerifiedEmail(auth: ReturnType<typeof getAuth>): void {
@@ -151,6 +158,7 @@ export const masterDataRoutes: FastifyPluginAsync = async (app) => {
       pageSize: query.pageSize,
       ...(query.search ? { search: query.search } : {}),
       ...(query.type ? { type: query.type } : {}),
+      ...(query.types ? { types: query.types } : {}),
     });
     return { parties: result.entries, total: result.total, page: result.page, pageSize: result.pageSize };
   });

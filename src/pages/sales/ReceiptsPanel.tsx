@@ -49,6 +49,9 @@ export function ReceiptsPanel({
   canReverse,
   initialPartyId,
   initialInvoiceId,
+  initialReceipt,
+  onOpenReceipt,
+  onCloseReceipt,
   onChanged,
 }: {
   companyId: string;
@@ -57,6 +60,9 @@ export function ReceiptsPanel({
   canReverse: boolean;
   initialPartyId?: string | null;
   initialInvoiceId?: string | null;
+  initialReceipt?: SalesReceipt;
+  onOpenReceipt?: (receiptId: string) => void;
+  onCloseReceipt?: () => void;
   onChanged: () => void;
 }) {
   const { locale } = usePreferences();
@@ -90,7 +96,7 @@ export function ReceiptsPanel({
   const [receipts, setReceipts] = useState<SalesReceiptSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loadingList, setLoadingList] = useState(false);
-  const [selectedReceipt, setSelectedReceipt] = useState<SalesReceipt | null>(null);
+  const [selectedReceipt, setSelectedReceipt] = useState<SalesReceipt | null>(initialReceipt ?? null);
   const [reverseReason, setReverseReason] = useState('');
   const [reverseDate, setReverseDate] = useState(todayIso());
   const [reversing, setReversing] = useState(false);
@@ -531,6 +537,7 @@ export function ReceiptsPanel({
   };
 
   const openReceipt = async (receiptId: string) => {
+    if (onOpenReceipt) { onOpenReceipt(receiptId); return; }
     setError(null);
     try {
       const response = await salesApi.receipt(companyId, receiptId);
@@ -815,7 +822,7 @@ export function ReceiptsPanel({
               >
                 <Printer size={14} /> {L('Print Money Receipt', 'মানি রিসিট প্রিন্ট করুন')}
               </button>
-              <button type="button" onClick={() => setSelectedReceipt(null)} className="grid h-10 w-10 place-items-center rounded-lg text-ql-ink-muted hover:bg-ql-surface" aria-label={L('Close receipt detail', 'রিসিট বিস্তারিত বন্ধ')}>
+              <button type="button" onClick={onCloseReceipt ?? (() => setSelectedReceipt(null))} className="grid h-10 w-10 place-items-center rounded-lg text-ql-ink-muted hover:bg-ql-surface" aria-label={L('Close receipt detail', 'রিসিট বিস্তারিত বন্ধ')}>
                 <X size={16} />
               </button>
             </div>

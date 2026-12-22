@@ -137,6 +137,7 @@ const PARTY_SELECT = `
 export interface PartyListFilters {
   search?: string;
   type?: PartyType;
+  types?: readonly PartyType[];
   includeInactive?: boolean;
   page?: number;
   pageSize?: number;
@@ -155,6 +156,10 @@ export async function listParties(
   if (filters.type) {
     values.push(filters.type);
     conditions.push(`type = $${values.length}`);
+  }
+  if (filters.types?.length) {
+    values.push(filters.types);
+    conditions.push(`type = ANY($${values.length}::text[])`);
   }
   if (filters.search?.trim()) {
     values.push(`%${filters.search.trim()}%`);

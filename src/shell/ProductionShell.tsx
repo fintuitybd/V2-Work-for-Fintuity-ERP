@@ -359,9 +359,17 @@ const NESTED_SECTION_ROUTES = (
     <Route path="sales" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/new" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/invoices" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/invoices/new" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/invoices/:id/edit" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/invoices/:id" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/orders" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/orders/new" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/orders/:id/edit" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/orders/:id" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/quotes" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/quotes/new" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/quotes/:id/edit" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/quotes/:id" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/credit-notes" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/credit-notes/new" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/credit-notes/:id" element={<SectionRoute sectionKey="SALES" />} />
@@ -369,6 +377,9 @@ const NESTED_SECTION_ROUTES = (
     <Route path="sales/receipts/:id" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/customers" element={<SectionRoute sectionKey="SALES" />} />
     <Route path="sales/ageing" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/credit-notes/:id/edit" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/vat-register" element={<SectionRoute sectionKey="SALES" />} />
+    <Route path="sales/tax-policy" element={<SectionRoute sectionKey="SALES" />} />
 
     {/* Purchases */}
     <Route path="purchases" element={<SectionRoute sectionKey="PURCHASES" />} />

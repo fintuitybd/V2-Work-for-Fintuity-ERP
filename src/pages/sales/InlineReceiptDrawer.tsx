@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { InlineSlideOverDrawer } from '../../components/ui/ConnectedDocumentHeader';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { SlideOverDrawer } from '../../components/precision';
 import { formatPoishaBdt, toBigIntSafe } from '../../components/ui/WorkstationVisuals';
 import { bdtToPoisha } from '../../core/money';
 import { localized } from '../../core/i18n';
@@ -47,7 +47,7 @@ export function InlineReceiptDrawer({
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
   const activeBanks = bankAccounts.filter((b) => b.status === 'ACTIVE');
   const defaultBankId = activeBanks.find((b) => b.isPrincipal)?.id ?? activeBanks[0]?.id ?? '';
-  const openPoisha = toBigIntSafe(document.arOutstandingPoisha ?? document.grossPoisha);
+  const openPoisha = toBigIntSafe(document.arOutstandingPoisha);
 
   const [bankAccountId, setBankAccountId] = useState(defaultBankId);
   const [receiptDate, setReceiptDate] = useState(todayIso());
@@ -60,6 +60,7 @@ export function InlineReceiptDrawer({
   const [narrationEn, setNarrationEn] = useState(`Receipt against ${document.documentNo ?? 'Sales Invoice'}`);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const requestKey = useRef<{ payload: string; key: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -91,7 +92,9 @@ export function InlineReceiptDrawer({
       return;
     }
     if (totalSettledPoisha <= 0n) {
-      setError(L('Enter a cash, TDS or VDS amount greater than zero.', 'নগদ, টিডিএস বা ভিডিএস পরিমাণ শূন্যের বেশি দিন।'));
+      setError(
+        L('Enter a cash, TDS or VDS amount greater than zero.', 'নগদ, টিডিএস বা ভিডিএস পরিমাণ শূন্যের বেশি দিন।'),
+      );
       return;
     }
     if (totalSettledPoisha > openPoisha) {
@@ -106,24 +109,24 @@ export function InlineReceiptDrawer({
     setBusy(true);
     setError(null);
     try {
-      const response = await salesApi.postReceipt(
-        companyId,
-        {
-          receiptDate,
-          partyId: document.partyId,
-          branchId: document.branchId,
-          bankAccountId,
-          amount: formatPoishaInput(cashPoisha),
-          tdsDeducted: formatPoishaInput(tdsPoisha),
-          vdsDeducted: formatPoishaInput(vdsPoisha),
-          aitCertificateNo: aitCertificateNo.trim() || null,
-          aitCertificateDate: aitCertificateDate.trim() || null,
-          reference: reference.trim() || null,
-          narrationEn: narrationEn.trim() || null,
-          allocations: [{ documentId: document.id, amount: formatPoishaInput(totalSettledPoisha) }],
-        },
-        newIdempotencyKey('inline-sales-receipt'),
-      );
+      const input = {
+        receiptDate,
+        partyId: document.partyId,
+        branchId: document.branchId,
+        bankAccountId,
+        amount: formatPoishaInput(cashPoisha),
+        tdsDeducted: formatPoishaInput(tdsPoisha),
+        vdsDeducted: formatPoishaInput(vdsPoisha),
+        aitCertificateNo: aitCertificateNo.trim() || null,
+        aitCertificateDate: aitCertificateDate.trim() || null,
+        reference: reference.trim() || null,
+        narrationEn: narrationEn.trim() || null,
+        allocations: [{ documentId: document.id, amount: formatPoishaInput(totalSettledPoisha) }],
+      };
+      const payload = JSON.stringify(input);
+      if (requestKey.current?.payload !== payload)
+        requestKey.current = { payload, key: newIdempotencyKey('inline-sales-receipt') };
+      const response = await salesApi.postReceipt(companyId, input, requestKey.current.key);
       onRecorded(response.receipt);
       onClose();
     } catch (err) {
@@ -142,11 +145,14 @@ export function InlineReceiptDrawer({
   ];
 
   return (
-    <InlineSlideOverDrawer
+    <SlideOverDrawer
       open={open}
-      onClose={onClose}
+      onOpenChange={(next) => {
+        if (!next && !busy) onClose();
+      }}
+      closeLabel={L('Close receipt form', 'প্রাপ্তি ফর্ম বন্ধ করুন')}
       title={L('Record Receipt', 'প্রাপ্তি রেকর্ড করুন')}
-      subtitle={`${document.partyNameEn} · ${document.documentNo ?? L('Draft', 'খসড়া')}`}
+      description={`${document.partyNameEn} · ${document.documentNo ?? L('Draft', 'খসড়া')}`}
       footer={
         <>
           <button type="button" className="ql-btn ql-btn-secondary" onClick={onClose} disabled={busy}>
@@ -165,36 +171,80 @@ export function InlineReceiptDrawer({
             {summaryRows.map(([label, value, strong]) => (
               <div key={label} className="flex items-center justify-between gap-3">
                 <dt className={strong ? 'font-semibold text-ql-ink' : 'text-ql-ink-muted'}>{label}</dt>
-                <dd className={`ql-num ${strong ? 'font-bold text-ql-brand' : 'text-ql-ink'}`}>{formatPoishaBdt(value, locale)}</dd>
+                <dd className={`ql-num ${strong ? 'font-bold text-ql-brand' : 'text-ql-ink'}`}>
+                  {formatPoishaBdt(value, locale)}
+                </dd>
               </div>
             ))}
           </dl>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className={LABEL} htmlFor="ird-bank">{L('Deposit to', 'জমা হবে')}</label>
-            <select id="ird-bank" className={SALES_SELECT} value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)}>
+            <label className={LABEL} htmlFor="ird-bank">
+              {L('Deposit to', 'জমা হবে')}
+            </label>
+            <select
+              id="ird-bank"
+              className={SALES_SELECT}
+              value={bankAccountId}
+              onChange={(e) => setBankAccountId(e.target.value)}
+            >
               <option value="">{L('Select account…', 'অ্যাকাউন্ট নির্বাচন…')}</option>
               {activeBanks.map((b) => (
-                <option key={b.id} value={b.id}>{b.name}{b.maskedNumber ? ` · ${b.maskedNumber}` : ''}</option>
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                  {b.maskedNumber ? ` · ${b.maskedNumber}` : ''}
+                </option>
               ))}
             </select>
           </div>
           <div>
-            <label className={LABEL} htmlFor="ird-date">{L('Receipt date', 'প্রাপ্তির তারিখ')}</label>
-            <input id="ird-date" type="date" className={SALES_INPUT} value={receiptDate} onChange={(e) => setReceiptDate(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-date">
+              {L('Receipt date', 'প্রাপ্তির তারিখ')}
+            </label>
+            <input
+              id="ird-date"
+              type="date"
+              className={SALES_INPUT}
+              value={receiptDate}
+              onChange={(e) => setReceiptDate(e.target.value)}
+            />
           </div>
           <div>
-            <label className={LABEL} htmlFor="ird-amount">{L('Cash received (BDT)', 'নগদ প্রাপ্তি (৳)')}</label>
-            <input id="ird-amount" inputMode="decimal" className={`${SALES_INPUT} ql-num text-right`} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-amount">
+              {L('Cash received (BDT)', 'নগদ প্রাপ্তি (৳)')}
+            </label>
+            <input
+              id="ird-amount"
+              inputMode="decimal"
+              className={`${SALES_INPUT} ql-num text-right`}
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
           </div>
           <div>
-            <label className={LABEL} htmlFor="ird-tds">{L('TDS deducted by buyer', 'ক্রেতা কর্তৃক টিডিএস')}</label>
-            <input id="ird-tds" inputMode="decimal" className={`${SALES_INPUT} ql-num text-right`} value={tdsDeducted} onChange={(e) => setTdsDeducted(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-tds">
+              {L('TDS deducted by buyer', 'ক্রেতা কর্তৃক টিডিএস')}
+            </label>
+            <input
+              id="ird-tds"
+              inputMode="decimal"
+              className={`${SALES_INPUT} ql-num text-right`}
+              value={tdsDeducted}
+              onChange={(e) => setTdsDeducted(e.target.value)}
+            />
           </div>
           <div>
-            <label className={LABEL} htmlFor="ird-vds">{L('VDS deducted by buyer', 'ক্রেতা কর্তৃক ভিডিএস')}</label>
-            <input id="ird-vds" inputMode="decimal" className={`${SALES_INPUT} ql-num text-right`} value={vdsDeducted} onChange={(e) => setVdsDeducted(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-vds">
+              {L('VDS deducted by buyer', 'ক্রেতা কর্তৃক ভিডিএস')}
+            </label>
+            <input
+              id="ird-vds"
+              inputMode="decimal"
+              className={`${SALES_INPUT} ql-num text-right`}
+              value={vdsDeducted}
+              onChange={(e) => setVdsDeducted(e.target.value)}
+            />
           </div>
           <div className="sm:col-span-2">
             <button type="button" className="ql-btn ql-btn-secondary" onClick={matchCash}>
@@ -202,23 +252,52 @@ export function InlineReceiptDrawer({
             </button>
           </div>
           <div>
-            <label className={LABEL} htmlFor="ird-ait">{L('AIT certificate no.', 'এআইটি সনদ নং')}</label>
-            <input id="ird-ait" className={SALES_INPUT} value={aitCertificateNo} onChange={(e) => setAitCertificateNo(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-ait">
+              {L('AIT certificate no.', 'এআইটি সনদ নং')}
+            </label>
+            <input
+              id="ird-ait"
+              className={SALES_INPUT}
+              value={aitCertificateNo}
+              onChange={(e) => setAitCertificateNo(e.target.value)}
+            />
           </div>
           <div>
-            <label className={LABEL} htmlFor="ird-ait-date">{L('AIT certificate date', 'এআইটি সনদের তারিখ')}</label>
-            <input id="ird-ait-date" type="date" className={SALES_INPUT} value={aitCertificateDate} onChange={(e) => setAitCertificateDate(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-ait-date">
+              {L('AIT certificate date', 'এআইটি সনদের তারিখ')}
+            </label>
+            <input
+              id="ird-ait-date"
+              type="date"
+              className={SALES_INPUT}
+              value={aitCertificateDate}
+              onChange={(e) => setAitCertificateDate(e.target.value)}
+            />
           </div>
           <div className="sm:col-span-2">
-            <label className={LABEL} htmlFor="ird-ref">{L('Reference / cheque / TrxID', 'রেফারেন্স / চেক / ট্রানজ্যাকশন আইডি')}</label>
-            <input id="ird-ref" className={SALES_INPUT} value={reference} onChange={(e) => setReference(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-ref">
+              {L('Reference / cheque / TrxID', 'রেফারেন্স / চেক / ট্রানজ্যাকশন আইডি')}
+            </label>
+            <input
+              id="ird-ref"
+              className={SALES_INPUT}
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+            />
           </div>
           <div className="sm:col-span-2">
-            <label className={LABEL} htmlFor="ird-narr">{L('Narration', 'বিবরণ')}</label>
-            <input id="ird-narr" className={SALES_INPUT} value={narrationEn} onChange={(e) => setNarrationEn(e.target.value)} />
+            <label className={LABEL} htmlFor="ird-narr">
+              {L('Narration', 'বিবরণ')}
+            </label>
+            <input
+              id="ird-narr"
+              className={SALES_INPUT}
+              value={narrationEn}
+              onChange={(e) => setNarrationEn(e.target.value)}
+            />
           </div>
         </div>
       </div>
-    </InlineSlideOverDrawer>
+    </SlideOverDrawer>
   );
 }

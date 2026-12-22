@@ -1,3 +1,8 @@
+import type { SalesDocumentSummary, SalesTaxPolicy } from '../src/sales/api';
+import { salesDocumentPath } from '../src/pages/sales/salesWorkstation';
+import { salesCsv, salesSettlementLabel } from '../src/pages/sales/SalesDocumentsView';
+import { effectiveSalesVatRate } from '../src/pages/sales/InvoiceComposer';
+import { resolveLegacyQueryRedirect, resolveNavigationPath } from '../src/shell/navigation';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,7 +14,7 @@ import { VaultProvider } from '../src/context/VaultContext';
 import type { StockMovement } from '../src/inventory/api';
 import type { Item, Party, Warehouse } from '../src/masters/api';
 import PayrollPage from '../src/pages/payroll/PayrollPage';
-import { SalesSummarySection } from '../src/pages/sales/SalesPage';
+import { SalesSummarySection } from '../src/pages/sales/SalesSummarySection';
 import type { SalesSummary } from '../src/sales/api';
 import { emptyItemForm, ItemPanel } from '../src/pages/masters/ItemPanel';
 import {
@@ -711,10 +716,6 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
           loading: false,
           error: 'Internal server error (HTTP 500)',
           locale: 'en-BD',
-          activeTab: 'DOCUMENTS',
-          docFilter: 'ALL',
-          canViewReports: true,
-          onSelectTab: () => undefined,
           onRetry: () => undefined,
         }),
       ),
@@ -753,10 +754,6 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
           loading: false,
           error: null,
           locale: 'en-BD',
-          activeTab: 'DOCUMENTS',
-          docFilter: 'ALL',
-          canViewReports: true,
-          onSelectTab: () => undefined,
           onRetry: () => undefined,
         }),
       ),
@@ -779,10 +776,6 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
           loading: true,
           error: null,
           locale: 'en-BD',
-          activeTab: 'DOCUMENTS',
-          docFilter: 'ALL',
-          canViewReports: true,
-          onSelectTab: () => undefined,
           onRetry: () => undefined,
         }),
       ),
@@ -818,14 +811,67 @@ describe('SalesSummarySection degraded error & server KPI rendering', () => {
           loading: false,
           error: null,
           locale: 'en-BD',
-          activeTab: 'DOCUMENTS',
-          docFilter: 'ALL',
-          canViewReports: true,
-          onSelectTab: () => undefined,
           onRetry: () => undefined,
         }),
       ),
     );
     expect(zeroOverdueHtml).toContain('All open invoices within terms');
+  });
+});
+
+describe('Sales workstation contracts', () => {
+  it('keeps debit notes on the canonical invoice detail route and resolves retained Sales routes', () => {
+    expect(salesDocumentPath({ docType: 'DEBIT_NOTE', id: 'note-1' })).toBe('/app/sales/invoices/note-1');
+    for (const route of [
+      '/app/sales/invoices/note-1/edit',
+      '/app/sales/orders/order-1',
+      '/app/sales/quotes/quote-1',
+      '/app/sales/vat-register',
+      '/app/sales/tax-policy',
+    ]) {
+      expect(resolveNavigationPath(route)?.section.key).toBe('SALES');
+    }
+    expect(resolveLegacyQueryRedirect('/app/sales', '?tab=QUOTATIONS')).toBe('/app/sales/quotes');
+    expect(resolveLegacyQueryRedirect('/app/sales', '?tab=VAT')).toBe('/app/sales/vat-register');
+    expect(resolveLegacyQueryRedirect('/app/sales/credit-notes', '?document=old-credit&company=alpha')).toBe(
+      '/app/sales/credit-notes/old-credit?company=alpha',
+    );
+    expect(resolveLegacyQueryRedirect('/app/sales', '?document=old-quote&tab=QUOTATIONS')).toBe(
+      '/app/sales/quotes/old-quote',
+    );
+  });
+
+  it('uses current balances and due dates for status rather than treating missing data as paid', () => {
+    const row = { status: 'POSTED', dueDate: '2026-12-07', outstandingPoisha: '1' } as SalesDocumentSummary;
+    expect(salesSettlementLabel(row, '2026-12-07')).toBe('AWAITING_PAYMENT');
+    expect(salesSettlementLabel(row, '2026-12-08')).toBe('OVERDUE');
+    expect(salesSettlementLabel({ ...row, outstandingPoisha: '0' }, '2026-12-08')).toBe('PAID');
+    expect(salesSettlementLabel({ ...row, outstandingPoisha: null }, '2026-12-08')).toBe('POSTED');
+  });
+
+  it('escapes exported cells and uses the configured VAT rate within its effective dates', () => {
+    const row = {
+      documentNo: 'INV-1',
+      partyNameEn: '=customer("name")',
+      docDate: '2026-12-08',
+      dueDate: '2026-12-15',
+      grossBdt: '117.25',
+      outstandingBdt: '117.25',
+      status: 'POSTED',
+    } as SalesDocumentSummary;
+    expect(salesCsv([row], ['Doc', 'Party', 'Date', 'Due', 'Total', 'Open', 'Status'])).toContain(
+      `"INV-1","'=customer(""name"")","2026-12-08","2026-12-15","117.25"`,
+    );
+    const policy = {
+      pack: {
+        effectiveFrom: '2026-12-05',
+        categories: { STANDARD_15: { rateBps: 1725, effectiveFrom: '2026-12-07', effectiveTo: '2026-12-12' } },
+      },
+    } as unknown as SalesTaxPolicy;
+    expect(effectiveSalesVatRate(policy, 'STANDARD_15', '2026-12-06')).toBeNull();
+    expect(effectiveSalesVatRate(policy, 'STANDARD_15', '2026-12-07')).toBe(1725);
+    expect(effectiveSalesVatRate(policy, 'STANDARD_15', '2026-12-12')).toBe(1725);
+    expect(effectiveSalesVatRate(policy, 'STANDARD_15', '2026-12-13')).toBeNull();
+    expect(effectiveSalesVatRate(policy, 'EXEMPT', '2026-12-07')).toBeNull();
   });
 });
