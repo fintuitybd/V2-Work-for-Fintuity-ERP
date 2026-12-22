@@ -141,6 +141,7 @@ export interface StatementDrillDownDto {
   level2: {
     journals: StatementDrillDownLevel2Journal[];
     count: number;
+    total: number;
     tamperEvidentChainVerified: boolean;
     digestCoverage: string;
     assuranceNote: string;
@@ -1329,6 +1330,8 @@ export async function getStatementDrillDown(
     branchId?: string;
     fromDate: string;
     toDate: string;
+    limit?: number;
+    offset?: number;
   },
 ): Promise<StatementDrillDownDto> {
   const runInSnapshot = async (db: Queryable): Promise<StatementDrillDownDto> => {
@@ -1406,10 +1409,12 @@ export async function getStatementDrillDown(
       account_id: string;
       total_debit: string;
       total_credit: string;
+      line_count: string;
     }>(
       `SELECT jl.account_id,
               COALESCE(sum(jl.debit_poisha), 0)::text AS total_debit,
-              COALESCE(sum(jl.credit_poisha), 0)::text AS total_credit
+              COALESCE(sum(jl.credit_poisha), 0)::text AS total_credit,
+              count(*)::text AS line_count
          FROM journal_lines jl
          JOIN journals j ON j.company_id = jl.company_id AND j.id = jl.journal_id
         WHERE jl.company_id = $1
@@ -1491,8 +1496,8 @@ export async function getStatementDrillDown(
           AND j.status IN ('POSTED', 'REVERSED')
           AND ($5::text IS NULL OR CASE WHEN $5 = 'UNASSIGNED' THEN j.branch_id IS NULL ELSE j.branch_id::text = $5 END)
         ORDER BY j.hash_seq ASC NULLS LAST, j.posted_at ASC NULLS LAST, j.journal_number ASC NULLS LAST, j.id ASC, jl.line_no ASC
-        LIMIT 1000`,
-      [companyId, targetAccountIds, fromDate, toDate, input.branchId ?? null],
+        LIMIT $6 OFFSET $7`,
+      [companyId, targetAccountIds, fromDate, toDate, input.branchId ?? null, input.limit ?? 1000, input.offset ?? 0],
     );
     const chainVerification = await verifyCompanyJournalHashChain(db, companyId);
 
@@ -1641,6 +1646,7 @@ export async function getStatementDrillDown(
       level2: {
         journals: level2Journals,
         count: level2Journals.length,
+        total: periodQuery.rows.reduce((total, row) => total + Number(row.line_count), 0),
         tamperEvidentChainVerified: chainVerification.valid,
         digestCoverage: chainVerification.digestCoverage ?? 'UNSPECIFIED',
         assuranceNote: chainVerification.assuranceNote ?? 'SHA-256 ledger chain verification completed.',

@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, Building2, Smartphone, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -16,7 +16,7 @@ import {
   type WorkerClassification,
 } from '../../payroll/api';
 import { usePreferences } from '../../preferences/AppPreferences';
-import { reportsApi, type ProfitAndLossReport } from '../../reports/api';
+import { reportsApi, type ProfitAndLossReport, type ReportQuery } from '../../reports/api';
 import { setupApi, type BankAccount, type FiscalPeriod } from '../../setup/api';
 import { apiErrorMessage } from '../setup/setupUi';
 
@@ -171,7 +171,19 @@ export function usePayroll() {
 
   // WPPF (Section 234 of Bangladesh Labour Act 2006: 5% Profit Participation — 80:10:10 Split) & Gratuity state
   const [wppfFiscalYearLabel, setWppfFiscalYearLabel] = useState('');
-  const [wppfNetProfitBdt, setWppfNetProfitBdt] = useState('0');
+  const [manualWppfProfitBdt, setWppfNetProfitBdt] = useState<string | null>(null);
+  const [wppfReportScope, setWppfReportScope] = useState<ReportQuery>();
+  const wppfProfit = useQuery({
+    queryKey: ['reports', companyId, 'payroll-provisions', wppfReportScope],
+    enabled: Boolean(companyId && showComposer && canViewReports && wppfReportScope),
+    queryFn: () => reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', wppfReportScope ?? {}),
+  });
+  const reportedWppfProfit = wppfProfit.data?.report.totals.profitBeforeTaxPoisha;
+  const reportedWppfPoisha = BigInt(reportedWppfProfit ?? '0');
+  const wppfNetProfitBdt =
+    manualWppfProfitBdt ?? (reportedWppfProfit === undefined
+      ? ''
+      : poishaToBdtInput(reportedWppfPoisha > 0n ? reportedWppfPoisha : 0n));
   const [gratuityProvisionBdt, setGratuityProvisionBdt] = useState('0');
 
   // Employee modal
@@ -246,18 +258,9 @@ export function usePayroll() {
         setWppfFiscalYearLabel((prev) => prev || openPeriod.code.slice(0, 4));
       }
 
-      if (showComposer && canViewReports && (activeFy || openPeriod)) {
-        const pnlQuery = activeFy ? { from: activeFy.startDate, to: activeFy.endDate } : { periodId: openPeriod!.id };
-        const pnlRes = await queryClient.fetchQuery({
-          queryKey: ['reports', companyId, 'payroll-provisions', pnlQuery],
-          queryFn: () => reportsApi.run<ProfitAndLossReport>(companyId, 'PROFIT_AND_LOSS', pnlQuery),
-        });
-        if (loadSequence.current !== sequence) return;
-        if (pnlRes?.report?.totals) {
-          const profitBeforeTaxPoisha = safeParseBigInt(pnlRes.report.totals.profitBeforeTaxPoisha ?? '0');
-          setWppfNetProfitBdt(profitBeforeTaxPoisha > 0n ? poishaToBdtInput(profitBeforeTaxPoisha) : '0');
-        }
-      }
+      setWppfReportScope(
+        activeFy ? { from: activeFy.startDate, to: activeFy.endDate } : openPeriod ? { periodId: openPeriod.id } : undefined,
+      );
 
       if (runId) {
         const detailed = await payrollApi.getRun(companyId, runId);
@@ -291,14 +294,12 @@ export function usePayroll() {
     }
   }, [
     companyId,
-    canViewReports,
     canViewPayrollPii,
     publishToast,
     L,
     locale,
     queryClient,
     runId,
-    showComposer,
     initialPeriod,
   ]);
 
@@ -1338,5 +1339,6 @@ export function usePayroll() {
     wppfComputed,
     wppfFiscalYearLabel,
     wppfNetProfitBdt,
+    wppfProfit,
   };
 }

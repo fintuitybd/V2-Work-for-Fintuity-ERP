@@ -1,4 +1,5 @@
 import { Printer } from 'lucide-react';
+import { ErrorBanner } from '../setup/setupUi';
 import { type usePayroll } from './usePayroll';
 
 type Props = Pick<
@@ -13,6 +14,7 @@ type Props = Pick<
   | 'wppfComputed'
   | 'wppfFiscalYearLabel'
   | 'wppfNetProfitBdt'
+  | 'wppfProfit'
 >;
 
 export function PayrollProvisions({
@@ -26,6 +28,7 @@ export function PayrollProvisions({
   wppfComputed,
   wppfFiscalYearLabel,
   wppfNetProfitBdt,
+  wppfProfit,
 }: Props) {
   return (
     <>
@@ -49,6 +52,7 @@ export function PayrollProvisions({
             <button
               type="button"
               onClick={openWppfScheduleVoucher}
+              disabled={wppfNetProfitBdt === ''}
               className="ql-btn ql-btn-secondary ql-btn-sm"
               data-testid="print-wppf-schedule-btn"
             >
@@ -56,6 +60,13 @@ export function PayrollProvisions({
             </button>
           </div>
         </div>
+
+        {wppfProfit.isError ? (
+          <ErrorBanner
+            message={L('Could not load profit before tax. Retry or enter the amount from your records.', 'করপূর্ব মুনাফা লোড করা যায়নি। আবার চেষ্টা করুন বা আপনার রেকর্ড থেকে পরিমাণ লিখুন।')}
+            onRetry={() => void wppfProfit.refetch()}
+          />
+        ) : null}
 
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <label className="block">
@@ -99,7 +110,7 @@ export function PayrollProvisions({
           </label>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {wppfNetProfitBdt !== '' ? <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-ql-control border border-ql-border bg-ql-surface-muted p-3">
             <span className="text-[12px] font-semibold text-ql-ink-muted">
               {L('Total 5% WPPF Pool', 'মোট ৫% ডব্লিউপিপিএফ তহবিল')}
@@ -124,7 +135,7 @@ export function PayrollProvisions({
             </span>
             <p className="ql-num mt-1 text-base font-bold text-ql-ink">{fmtMoney(wppfComputed.govtFoundation10Pct)}</p>
           </div>
-        </div>
+        </div> : null}
       </div>
     </>
   );

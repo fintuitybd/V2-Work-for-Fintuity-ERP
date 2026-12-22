@@ -13,6 +13,8 @@ import { apiErrorMessage, ErrorBanner } from '../setup/setupUi';
 import { SourceAttachments } from './SourceAttachments';
 import { StatementSourceDocuments } from './StatementSourceDocuments';
 
+const JOURNAL_PAGE_SIZE = 100;
+
 export function StatementDrillDownDrawer({
   companyId,
   target,
@@ -30,6 +32,7 @@ export function StatementDrillDownDrawer({
   const L = useCallback((en: string, bn: string) => localized(locale, en, bn), [locale]);
 
   const [activeLevel, setActiveLevel] = useState<1 | 2 | 3>(2);
+  const [offset, setOffset] = useState(0);
   const [journalFiles, setJournalFiles] = useState<{
     id: string;
     sourceId?: string | null;
@@ -37,7 +40,7 @@ export function StatementDrillDownDrawer({
   } | null>(null);
   const [sourceDocumentId, setSourceDocumentId] = useState<string | null>(null);
   const query = useQuery({
-    queryKey: ['statement-drill-down', companyId, branchId, target, period],
+    queryKey: ['statement-drill-down', companyId, branchId, target, period, offset],
     enabled: Boolean(companyId && target),
     queryFn: () =>
       reportsApi.statementDrillDown(companyId, {
@@ -48,6 +51,8 @@ export function StatementDrillDownDrawer({
         branchId,
         from: period.from,
         to: period.to,
+        limit: JOURNAL_PAGE_SIZE,
+        offset,
       }),
   });
   const drillData = query.data?.drillDown;
@@ -63,6 +68,12 @@ export function StatementDrillDownDrawer({
       ? L(`Account ${target.accountCode}`, `হিসাব ${target.accountCode}`)
       : L('Statement line drill-down', 'বিবরণী লাইন বিশ্লেষণ'));
   const dateLabel = period.from === '0001-01-01' ? period.to : `${period.from} – ${period.to}`;
+  const number = new Intl.NumberFormat(locale);
+  function goToJournalPage(nextOffset: number) {
+    setJournalFiles(null);
+    setSourceDocumentId(null);
+    setOffset(nextOffset);
+  }
 
   return (
     <SlideOverDrawer
@@ -118,7 +129,7 @@ export function StatementDrillDownDrawer({
               <span>{L('Level 2: Posted Journals', 'স্তর ২: পোস্টকৃত জার্নাল')}</span>
               {drillData ? (
                 <span className="ql-num rounded-full bg-ql-surface-muted px-2 py-0.5 text-[12px] text-ql-ink-muted">
-                  {drillData.level2.count}
+                  {number.format(drillData.level2.total)}
                 </span>
               ) : null}
             </button>
@@ -136,11 +147,6 @@ export function StatementDrillDownDrawer({
             >
               <Receipt size={15} aria-hidden />
               <span>{L('Level 3: Source Mushak / Challan', 'স্তর ৩: মূসক ও চালান নথি')}</span>
-              {drillData ? (
-                <span className="ql-num rounded-full bg-ql-surface-muted px-2 py-0.5 text-[12px] text-ql-ink-muted">
-                  {drillData.level3.count}
-                </span>
-              ) : null}
             </button>
           </div>
 
@@ -168,6 +174,23 @@ export function StatementDrillDownDrawer({
           </div>
         ) : drillData ? (
           <>
+            {activeLevel !== 1 && (offset > 0 || drillData.level2.total > JOURNAL_PAGE_SIZE) ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                <span className="ql-num text-ql-ink-muted">
+                  {L('Journal lines', 'জার্নাল লাইন')}{' '}
+                  {number.format(drillData.level2.count ? offset + 1 : 0)}–{number.format(offset + drillData.level2.count)}
+                  {' / '}{number.format(drillData.level2.total)}
+                </span>
+                <div className="flex gap-2">
+                  <button type="button" className="ql-btn ql-btn-secondary" disabled={offset === 0} onClick={() => goToJournalPage(offset - JOURNAL_PAGE_SIZE)}>
+                    {L('Previous', 'আগের পৃষ্ঠা')}
+                  </button>
+                  <button type="button" className="ql-btn ql-btn-secondary" disabled={offset + JOURNAL_PAGE_SIZE >= drillData.level2.total} onClick={() => goToJournalPage(offset + JOURNAL_PAGE_SIZE)}>
+                    {L('Next', 'পরের পৃষ্ঠা')}
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {/* LEVEL 1: GL Accounts & Movements */}
             {activeLevel === 1 ? (
               <div className="space-y-4">

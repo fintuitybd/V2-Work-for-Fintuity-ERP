@@ -2697,12 +2697,8 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         ),
       ).toBe(true);
 
-      const cumulativeDrill = await authed(
-        app,
-        fixture.ownerCookies,
-        'GET',
-        `/api/v1/companies/${coId}/reports/statements/drill-down?accountScope=profit&from=0001-01-01&to=2026-07-31`,
-      );
+      const cumulativeUrl = `/api/v1/companies/${coId}/reports/statements/drill-down?accountScope=profit&from=0001-01-01&to=2026-07-31`;
+      const cumulativeDrill = await authed(app, fixture.ownerCookies, 'GET', cumulativeUrl);
       expect(cumulativeDrill.statusCode, cumulativeDrill.body).toBe(200);
       const { level1, level2 } = cumulativeDrill.json().drillDown;
       expect(level1.accounts.map((account: { accountId: string }) => account.accountId)).not.toContain(bankId);
@@ -2711,6 +2707,15 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
       );
       expect(provisionLines).toHaveLength(2);
       expect(new Set(provisionLines.map((line: { lineId: string }) => line.lineId)).size).toBe(2);
+      const first = await authed(app, fixture.ownerCookies, 'GET', cumulativeUrl + '&limit=1');
+      const second = await authed(app, fixture.ownerCookies, 'GET', cumulativeUrl + '&limit=1&offset=1');
+      expect(first.statusCode, first.body).toBe(200);
+      expect(second.statusCode, second.body).toBe(200);
+      expect(first.json().drillDown.level2).toMatchObject({ count: 1, total: level2.count });
+      expect(second.json().drillDown.level2).toMatchObject({ count: 1, total: level2.count });
+      expect(first.json().drillDown.level2.journals[0].lineId).not.toBe(
+        second.json().drillDown.level2.journals[0].lineId,
+      );
 
       const tbRes = await authed(
         app,

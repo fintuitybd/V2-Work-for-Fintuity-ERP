@@ -701,6 +701,7 @@ export interface StatementDrillDown {
   level2: {
     journals: StatementDrillDownLevel2Journal[];
     count: number;
+    total: number;
     tamperEvidentChainVerified: boolean;
   };
   level3: {
@@ -1013,6 +1014,8 @@ export const reportsApi = {
       branchId?: string;
       from: string;
       to: string;
+      limit?: number;
+      offset?: number;
     },
   ) =>
     apiRequest<{ drillDown: StatementDrillDown }>(
