@@ -57,6 +57,16 @@ export interface ReportLine {
   noteRef?: string | null;
 }
 
+export interface StatementDrillDownTarget {
+  accountId?: string;
+  accountCode?: string;
+  accountScope?: 'profit' | 'equity';
+  noteRef?: string;
+  title?: string;
+  evidencePeriod?: 'opening' | 'closing';
+  sourceLedger?: boolean;
+}
+
 export interface ReportSection {
   key: string;
   titleEn: string;
@@ -635,6 +645,7 @@ export interface StatementDrillDownLevel1Account {
 
 export interface StatementDrillDownLevel2Journal {
   journalId: string;
+  lineId: string;
   sourceDocumentId?: string | null;
   sourceDocumentType?: 'sales_document' | 'purchase_document';
   journalNumber: string;
@@ -998,7 +1009,11 @@ export const reportsApi = {
 
   statementDrillDown: (
     companyId: string,
-    query: { noteRef?: string; accountCode?: string; accountId?: string; branchId?: string; from: string; to: string },
+    query: Omit<StatementDrillDownTarget, 'title' | 'evidencePeriod' | 'sourceLedger'> & {
+      branchId?: string;
+      from: string;
+      to: string;
+    },
   ) =>
     apiRequest<{ drillDown: StatementDrillDown }>(
       `/companies/${companyId}/reports/statements/drill-down${queryString(query)}`,

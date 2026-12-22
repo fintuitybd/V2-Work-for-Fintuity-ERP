@@ -2697,6 +2697,21 @@ describe.skipIf(!databaseAvailable)('Phase 11 reports, VAT registers and stateme
         ),
       ).toBe(true);
 
+      const cumulativeDrill = await authed(
+        app,
+        fixture.ownerCookies,
+        'GET',
+        `/api/v1/companies/${coId}/reports/statements/drill-down?accountScope=profit&from=0001-01-01&to=2026-07-31`,
+      );
+      expect(cumulativeDrill.statusCode, cumulativeDrill.body).toBe(200);
+      const { level1, level2 } = cumulativeDrill.json().drillDown;
+      expect(level1.accounts.map((account: { accountId: string }) => account.accountId)).not.toContain(bankId);
+      const provisionLines = level2.journals.filter(
+        (line: { narration: string }) => line.narration === 'Current and timing tax provision',
+      );
+      expect(provisionLines).toHaveLength(2);
+      expect(new Set(provisionLines.map((line: { lineId: string }) => line.lineId)).size).toBe(2);
+
       const tbRes = await authed(
         app,
         fixture.ownerCookies,

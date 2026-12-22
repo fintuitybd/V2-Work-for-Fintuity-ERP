@@ -64,12 +64,7 @@ type Props = {
     fiscalYearId: string;
   } | null;
   setDrillDownTarget: import('react').Dispatch<
-    import('react').SetStateAction<{
-      noteRef?: string;
-      accountCode?: string;
-      accountId?: string;
-      title?: string;
-    } | null>
+    import('react').SetStateAction<import('../../reports/api').StatementDrillDownTarget | null>
   >;
   setEvidenceJournalId: import('react').Dispatch<import('react').SetStateAction<string | null>>;
   setGlAccountId: import('react').Dispatch<import('react').SetStateAction<string>>;

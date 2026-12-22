@@ -5,6 +5,7 @@ import {
   type ChangesInEquityReport,
   type ProfitAndLossReport,
   type ReportEnvelope,
+  type StatementDrillDownTarget,
   type TrialBalanceReport,
 } from '../../reports/api';
 import { type SetupAccount } from '../../setup/api';
@@ -35,7 +36,7 @@ export function ReportBody({
   accounts: SetupAccount[];
   onDrillAccount: (accountId: string) => void;
   onOpenJournal: (journalId: string) => void;
-  onDrillDown?: (target: { noteRef?: string; accountCode?: string; accountId?: string; title?: string }) => void;
+  onDrillDown?: (target: StatementDrillDownTarget) => void;
 }) {
   const L = (en: string, bn: string) => localized(locale, en, bn);
   if (tab === 'PROFIT_AND_LOSS' || tab === 'BALANCE_SHEET' || tab === 'CASH_FLOW') {
@@ -84,6 +85,25 @@ export function ReportBody({
 
   if (tab === 'CHANGES_IN_EQUITY') {
     const equity = report as ChangesInEquityReport;
+    function equityLine(row: ChangesInEquityReport['rows'][number]) {
+      const title = L(row.labelEn, row.labelBn);
+      if (!onDrillDown) return title;
+      return (
+        <button
+          type="button"
+          className="text-start font-medium text-ql-ink underline-offset-2 hover:underline"
+          onClick={() => onDrillDown({
+            title,
+            accountId: row.accountId ?? undefined,
+            accountScope: row.kind === 'PROFIT' ? 'profit' : 'equity',
+            evidencePeriod: row.kind === 'OPENING' ? 'opening' : row.kind === 'CLOSING' ? 'closing' : undefined,
+            sourceLedger: row.accountId === null,
+          })}
+        >
+          {title}
+        </button>
+      );
+    }
     return (
       <div className="space-y-3">
         <div className="hidden md:block overflow-x-auto">
@@ -114,7 +134,7 @@ export function ReportBody({
             <tbody>
               {equity.rows.map((row) => (
                 <tr key={row.key} className={row.kind === 'CLOSING' ? 'font-semibold' : ''}>
-                  <td>{L(row.labelEn, row.labelBn)}</td>
+                  <td>{equityLine(row)}</td>
                   <td className="text-right">
                     <ReportAmount value={row.shareCapitalPoisha} money={money} />
                   </td>
@@ -141,7 +161,7 @@ export function ReportBody({
               key={row.key}
               className={`ql-card p-3 text-[12px] space-y-1.5 ${row.kind === 'CLOSING' ? 'border-ql-brand font-semibold' : ''}`}
             >
-              <p className="font-semibold text-ql-ink">{L(row.labelEn, row.labelBn)}</p>
+              <div className="font-semibold text-ql-ink">{equityLine(row)}</div>
               <div className="grid grid-cols-2 gap-1.5 pt-1 text-[12px]">
                 <div>
                   <span className="text-ql-ink-muted">{L('Share Cap:', 'মূলধন:')} </span>
@@ -190,6 +210,13 @@ export function ReportBody({
 
   if (tab === 'TRIAL_BALANCE') {
     const trial = report as TrialBalanceReport;
+    function openTrialAccount(row: TrialBalanceReport['trialBalance']['rows'][number]) {
+      if (onDrillDown) {
+        onDrillDown({ accountId: row.accountId, title: L(row.accountNameEn, row.accountNameBn ?? row.accountNameEn) });
+      } else {
+        onDrillAccount(row.accountId);
+      }
+    }
     const diffPoisha =
       trial.trialBalance.totals.differencePoisha ??
       String(
@@ -264,7 +291,7 @@ export function ReportBody({
                   <td>
                     <button
                       type="button"
-                      onClick={() => onDrillAccount(row.accountId)}
+                      onClick={() => openTrialAccount(row)}
                       className="text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"
                     >
                       {localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}
@@ -316,7 +343,7 @@ export function ReportBody({
                 <span className="ql-num text-ql-ink-muted font-semibold">{row.accountCode}</span>
                 <button
                   type="button"
-                  onClick={() => onDrillAccount(row.accountId)}
+                  onClick={() => openTrialAccount(row)}
                   className="text-left font-medium text-ql-ink hover:text-ql-brand hover:underline flex-1"
                 >
                   {localized(locale, row.accountNameEn, row.accountNameBn ?? row.accountNameEn)}

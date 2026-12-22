@@ -11,6 +11,8 @@ import { ChallanSummaryRegister } from './ChallanSummaryRegister';
 import type { BdFiscalQuarterKey } from './treasuryUi';
 import { downloadCsvFile, formatPoisha, resolveBdFiscalQuarter, resolveLiabilityYearMonth } from './treasuryUi';
 
+type DatedTreasuryLiability = TreasuryLiability & ReturnType<typeof resolveBdFiscalQuarter> & { yearMonth: string };
+
 export interface ChallanBucket {
   key: string;
   periodSort: string;
@@ -25,7 +27,7 @@ export interface ChallanBucket {
   taxPoisha: bigint;
   pendingPoisha: bigint;
   depositedPoisha: bigint;
-  items: TreasuryLiability[];
+  items: DatedTreasuryLiability[];
 }
 
 export function ChallanSummaryPanel({
@@ -67,15 +69,7 @@ export function ChallanSummaryPanel({
   const enriched = useMemo(() => {
     return entries.map((entry) => {
       const yearMonth = resolveLiabilityYearMonth(entry);
-      const q = resolveBdFiscalQuarter(yearMonth);
-      return {
-        ...entry,
-        yearMonth,
-        fiscalYear: q.fiscalYear,
-        quarter: q.quarter,
-        quarterLabelEn: q.quarterLabelEn,
-        quarterLabelBn: q.quarterLabelBn,
-      };
+      return { ...entry, yearMonth, ...resolveBdFiscalQuarter(yearMonth) };
     });
   }, [entries]);
 

@@ -8,6 +8,7 @@ import type {
   ReportReviewStatus,
   ReportSection,
   ReportTemplate,
+  StatementDrillDownTarget,
 } from '../../reports/api';
 
 type MoneyFn = (poisha: bigint, options?: { sign?: boolean; symbol?: boolean }) => string;
@@ -153,7 +154,7 @@ export function SectionTable({
   comparativeLabel: string;
   currentLabel: string;
   onDrillAccount?: (accountId: string) => void;
-  onDrillDown?: (target: { noteRef?: string; accountCode?: string; accountId?: string; title?: string }) => void;
+  onDrillDown?: (target: StatementDrillDownTarget) => void;
 }) {
   return (
     <section className="ql-card overflow-hidden">
@@ -197,8 +198,7 @@ export function SectionTable({
                 >
                   <td>
                     <span className="ql-num text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
-                    {onDrillDown &&
-                    (line.accountId || line.noteRef || (line.kind === 'ACCOUNT' && line.accountCode)) ? (
+                    {onDrillDown ? (
                       <button
                         type="button"
                         onClick={() =>
@@ -206,7 +206,9 @@ export function SectionTable({
                             noteRef: line.noteRef ?? undefined,
                             accountCode: line.kind === 'ACCOUNT' ? (line.accountCode ?? undefined) : undefined,
                             accountId: line.accountId ?? undefined,
-                            title: line.accountNameEn,
+                            accountScope: line.kind === 'DERIVED' && section.key === 'equity' ? 'profit' : undefined,
+                            title: localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn),
+                            sourceLedger: line.kind === 'DERIVED',
                           })
                         }
                         className="cursor-pointer text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"
@@ -288,7 +290,7 @@ export function SectionTable({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <span className="ql-num text-[12px] text-ql-ink-muted">{line.accountCode ?? '—'}</span>{' '}
-                  {onDrillDown && (line.accountId || line.noteRef || (line.kind === 'ACCOUNT' && line.accountCode)) ? (
+                  {onDrillDown ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -296,7 +298,9 @@ export function SectionTable({
                           noteRef: line.noteRef ?? undefined,
                           accountCode: line.kind === 'ACCOUNT' ? (line.accountCode ?? undefined) : undefined,
                           accountId: line.accountId ?? undefined,
-                          title: line.accountNameEn,
+                          accountScope: line.kind === 'DERIVED' && section.key === 'equity' ? 'profit' : undefined,
+                          title: localized(locale, line.accountNameEn, line.accountNameBn ?? line.accountNameEn),
+                          sourceLedger: line.kind === 'DERIVED',
                         })
                       }
                       className="cursor-pointer text-left font-medium text-ql-ink hover:text-ql-brand hover:underline"

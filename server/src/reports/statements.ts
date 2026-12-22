@@ -36,7 +36,7 @@ import type {
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
-const PNL_SUBCATEGORIES = new Set([
+export const PNL_SUBCATEGORIES = new Set([
   'OPERATING_REVENUE',
   'COST_OF_SALES',
   'OPERATING_EXPENSE',

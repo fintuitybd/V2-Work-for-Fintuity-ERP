@@ -180,6 +180,7 @@ const section177ReturnParams = z.object({
 
 const drillDownQuery = z.object({
   branchId: branchSchema,
+  accountScope: z.enum(['profit', 'equity']).optional(),
   noteRef: z.string().optional(),
   accountCode: z.string().optional(),
   accountId: z.string().uuid().optional(),
@@ -1113,6 +1114,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
           noteRef: query.noteRef,
           accountCode: query.accountCode,
           accountId: query.accountId,
+          accountScope: query.accountScope,
           branchId: query.branchId,
           fromDate: query.from,
           toDate: query.to,

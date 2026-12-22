@@ -64,12 +64,8 @@ export function useStatementStudio() {
   const [feedback, setFeedback] = useState<{ key: string; tone: 'info' | 'error'; message: string } | null>(null);
   const [printReport, setPrintReport] = useState<ReportEnvelope | null>(null);
   const [evidenceJournalId, setEvidenceJournalId] = useState<string | null>(null);
-  const [drillDownTarget, setDrillDownTarget] = useState<{
-    noteRef?: string;
-    accountCode?: string;
-    accountId?: string;
-    title?: string;
-  } | null>(null);
+  const [drillDownTarget, setDrillDownTarget] =
+    useState<import('../../reports/api').StatementDrillDownTarget | null>(null);
   const [page, setPage] = useState(1);
 
   const [taxEntityProfile, setTaxEntityProfile] = useState<CorporateTaxEntityProfile>('NON_PUBLIC_COMPANY');

@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { localized } from '../../core/i18n';
+import { addDays } from '../../core/money';
 import { PageHeader } from '../../shell/PageHeader';
 import { ErrorBanner, Notice } from '../setup/setupUi';
 import { JournalEvidenceModal } from './JournalEvidenceModal';
@@ -141,8 +142,13 @@ function StatementStudio() {
     );
   }
 
-  const drillTo = report?.scope.asOf ?? report?.scope.to ?? to;
-  const drillFrom = report?.scope.from ?? (from && from <= drillTo ? from : drillTo.slice(0, 8) + '01');
+  const scopedFrom = report?.scope.from ?? from;
+  const evidencePeriod = drillDownTarget?.evidencePeriod;
+  const drillTo =
+    evidencePeriod === 'opening' && scopedFrom
+      ? addDays(scopedFrom, -1)
+      : (report?.scope.asOf ?? report?.scope.to ?? to);
+  const drillFrom = report?.scope.asOf || evidencePeriod ? '0001-01-01' : scopedFrom;
 
   return (
     <div className="space-y-4">

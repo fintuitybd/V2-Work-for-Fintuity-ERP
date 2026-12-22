@@ -21,12 +21,7 @@ export function StatementDrillDownDrawer({
   onClose,
 }: {
   companyId: string;
-  target: {
-    noteRef?: string;
-    accountCode?: string;
-    accountId?: string;
-    title?: string;
-  } | null;
+  target: import('../../reports/api').StatementDrillDownTarget | null;
   period: { from: string; to: string };
   branchId?: string;
   onClose: () => void;
@@ -49,6 +44,7 @@ export function StatementDrillDownDrawer({
         noteRef: target?.noteRef,
         accountCode: target?.accountCode,
         accountId: target?.accountId,
+        accountScope: target?.accountScope,
         branchId,
         from: period.from,
         to: period.to,
@@ -61,10 +57,11 @@ export function StatementDrillDownDrawer({
     void query.refetch();
   };
   const headerTitle =
+    target?.title ??
     target?.noteRef ??
     (target?.accountCode
       ? L(`Account ${target.accountCode}`, `হিসাব ${target.accountCode}`)
-      : (target?.title ?? L('Statement line drill-down', 'বিবরণী লাইন বিশ্লেষণ')));
+      : L('Statement line drill-down', 'বিবরণী লাইন বিশ্লেষণ'));
 
   return (
     <SlideOverDrawer
@@ -74,7 +71,7 @@ export function StatementDrillDownDrawer({
       }}
       size="lg"
       title={headerTitle}
-      description={`${L('IAS / IFRS ledger trace', 'আইএএস / আইএফআরএস খতিয়ান অনুসন্ধান')} · ${period.from} – ${period.to}`}
+      description={`${target?.sourceLedger ? L('Ledger evidence for the calculation', 'গণনার খতিয়ান প্রমাণ') : L('Ledger evidence', 'খতিয়ান প্রমাণ')} · ${period.to}`}
       closeLabel={L('Close', 'বন্ধ করুন')}
     >
       <div className="space-y-4">
@@ -300,7 +297,7 @@ export function StatementDrillDownDrawer({
                         </tr>
                       ) : (
                         drillData.level2.journals.map((j) => (
-                          <tr key={`${j.journalId}:${j.chainHash}`}>
+                          <tr key={j.lineId}>
                             <td className="ql-num font-bold text-ql-ink">
                               <Link
                                 className="underline underline-offset-2"

@@ -7,7 +7,7 @@ import { withReadOnlySnapshot, withTransaction } from '../db/transaction.ts';
 import { AppError } from '../errors.ts';
 import { verifyCompanyJournalHashChain } from '../ledger/ledgerService.ts';
 import { sanitizeCellValue } from './export.ts';
-import { resolveNoteRef } from './statements.ts';
+import { PNL_SUBCATEGORIES, resolveNoteRef } from './statements.ts';
 import { REPORT_TEMPLATES } from './templates.ts';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -85,6 +85,7 @@ export interface StatementDrillDownLevel1Account {
 
 export interface StatementDrillDownLevel2Journal {
   journalId: string;
+  lineId: string;
   sourceDocumentId?: string | null;
   sourceDocumentType?: 'sales_document' | 'purchase_document';
   journalNumber: string;
@@ -1324,6 +1325,7 @@ export async function getStatementDrillDown(
     noteRef?: string;
     accountCode?: string;
     accountId?: string;
+    accountScope?: 'profit' | 'equity';
     branchId?: string;
     fromDate: string;
     toDate: string;
@@ -1354,13 +1356,20 @@ export async function getStatementDrillDown(
       targetAccounts = targetAccounts.filter((a) => a.id === input.accountId);
     } else if (input.accountCode) {
       targetAccounts = targetAccounts.filter((a) => a.code.startsWith(input.accountCode!));
+    } else if (input.accountScope) {
+      targetAccounts = targetAccounts.filter(
+        (account) =>
+          PNL_SUBCATEGORIES.has(account.sub_category) ||
+          (input.accountScope === 'equity' &&
+            (account.sub_category === 'EQUITY_CAPITAL' || account.sub_category === 'EQUITY_RESERVES')),
+      );
     } else if (input.noteRef) {
       targetAccounts = targetAccounts.filter(
         (a) => resolveNoteRef(a.code, a.account_type, a.sub_category, a.statement_note_ref) === input.noteRef,
       );
     }
 
-    if (targetAccounts.length === 0) {
+    if (targetAccounts.length === 0 && (input.accountId || input.accountCode || input.noteRef)) {
       throw new AppError(
         404,
         'DRILL_DOWN_ACCOUNT_NOT_FOUND',
@@ -1491,6 +1500,7 @@ export async function getStatementDrillDown(
       const postDateStr = formatDatabaseDate(row.posting_date);
       return {
         journalId: row.journal_id,
+        lineId: row.line_id,
         sourceDocumentId: row.source_doc_id,
         sourceDocumentType:
           row.source_module === 'SALES'
