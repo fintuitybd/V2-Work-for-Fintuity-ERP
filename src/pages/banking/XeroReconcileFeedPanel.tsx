@@ -282,6 +282,8 @@ export function XeroReconcileFeedPanel({
       event.target.closest('input, select, textarea, [contenteditable], [role=combobox]')
     )
       return;
+    const focusedLineId = event.target.dataset.bankQueueLine;
+    if (focusedLineId && focusedLineId !== active.id) return;
     const key = event.key.toLowerCase();
     if (key === 'j' || key === 'k') {
       const current = entries.indexOf(active);
@@ -296,7 +298,7 @@ export function XeroReconcileFeedPanel({
     } else if (
       key === 'enter' &&
       draft.mode === 'match' &&
-      (event.target === queue.current || event.target.hasAttribute('data-bank-queue-line'))
+      (event.target === queue.current || focusedLineId === active.id)
     ) {
       if (writable && top) {
         event.preventDefault();
@@ -332,6 +334,12 @@ export function XeroReconcileFeedPanel({
       : draft.mode === 'create'
         ? Boolean(draft.accountId && draft.reason.trim().length >= 3)
         : Boolean(draft.transferBankId) && active?.status === 'UNMATCHED';
+  const selectLine = (lineId: string) => {
+    if (lineId === active?.id) return;
+    setActiveId(lineId);
+    mutation.reset();
+    setNotice('');
+  };
 
   return (
     <section
@@ -408,15 +416,12 @@ export function XeroReconcileFeedPanel({
                   <li key={line.id} className="min-w-0">
                     <button
                       type="button"
-                      data-bank-queue-line
+                      data-bank-queue-line={line.id}
                       aria-pressed={line.id === active?.id}
                       aria-keyshortcuts="J K Enter C T"
                       disabled={busy}
-                      onClick={() => {
-                        setActiveId(line.id);
-                        mutation.reset();
-                        setNotice('');
-                      }}
+                      onFocus={() => selectLine(line.id)}
+                      onClick={() => selectLine(line.id)}
                       className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-start hover:bg-ql-surface-muted aria-[pressed=true]:bg-ql-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ql-focus"
                     >
                       <span className="min-w-0 max-w-full break-words text-[13px] font-medium">{line.description}</span>
