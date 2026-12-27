@@ -325,7 +325,7 @@ export function AppSidebar({
                   ))}
                 </select>
                 {role ? (
-                  <span className="block truncate text-[12px] leading-4 text-ql-ink-subtle">
+                  <span className="block truncate text-[12px] leading-4 text-ql-ink-muted">
                     {L(role.label_en, role.label_bn)}
                   </span>
                 ) : null}
@@ -342,7 +342,7 @@ export function AppSidebar({
                   {company?.legalName ?? L('No company access', 'কোম্পানি প্রবেশাধিকার নেই')}
                 </p>
                 {role ? (
-                  <p className="truncate text-[12px] leading-4 text-ql-ink-subtle">
+                  <p className="truncate text-[12px] leading-4 text-ql-ink-muted">
                     {L(role.label_en, role.label_bn)}
                   </p>
                 ) : null}
