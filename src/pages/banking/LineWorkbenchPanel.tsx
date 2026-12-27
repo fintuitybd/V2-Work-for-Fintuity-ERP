@@ -613,7 +613,7 @@ export function LineWorkbenchPanel({
               </div>
               <div className="py-1 sm:px-4">
                 <p className="text-xs font-medium text-ql-ink-muted">{L('Matched', 'মিলিত')}</p>
-                <p className="ql-num mt-1 text-xl font-semibold text-ql-success">{lineSummary.matched}</p>
+                <p className="ql-num mt-1 text-xl font-semibold text-ql-success-ink">{lineSummary.matched}</p>
               </div>
               <div className="py-1 sm:px-4">
                 <p className="text-xs font-medium text-ql-ink-muted">{L('Pending / partial', 'বাকি / আংশিক')}</p>
@@ -681,7 +681,7 @@ export function LineWorkbenchPanel({
                   >
                     {L(filter.en, filter.bn)}
                     {filter.count !== undefined ? (
-                      <span className="ql-num ml-1 text-xs opacity-75">({filter.count})</span>
+                      <span className="ql-num ms-1 text-xs">({filter.count})</span>
                     ) : null}
                   </button>
                 );
@@ -745,7 +745,7 @@ export function LineWorkbenchPanel({
                         </td>
                         <td
                           className={`ql-num whitespace-nowrap text-right font-semibold ${
-                            isDebit ? 'text-ql-success' : 'text-ql-danger'
+                            isDebit ? 'text-ql-success-ink' : 'text-ql-danger-ink'
                           }`}
                         >
                           {isDebit ? '+' : '−'}
@@ -815,7 +815,7 @@ export function LineWorkbenchPanel({
                   </div>
                   <div className="rounded-lg border border-ql-border bg-ql-surface px-2.5 py-2">
                     <p className="text-xs font-medium text-ql-ink-muted">{L('Matched', 'মিলিত')}</p>
-                    <p className="ql-num mt-0.5 text-sm font-semibold text-ql-success">{money(matchedPoisha)}</p>
+                    <p className="ql-num mt-0.5 text-sm font-semibold text-ql-success-ink">{money(matchedPoisha)}</p>
                   </div>
                   <div className="rounded-lg border border-ql-border bg-ql-surface px-2.5 py-2">
                     <p className="text-xs font-medium text-ql-ink-muted">{L('Remaining', 'অবশিষ্ট')}</p>
@@ -1026,7 +1026,7 @@ export function LineWorkbenchPanel({
                             </p>
                             <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">{match.reason}</p>
                             {match.status === 'REVERSED' ? (
-                              <p className="mt-1 text-xs text-ql-danger">
+                              <p className="mt-1 text-xs text-ql-danger-ink">
                                 {L('Reversed:', 'উল্টানো হয়েছে:')} {match.reversalReason}
                               </p>
                             ) : null}
@@ -1197,7 +1197,7 @@ export function LineWorkbenchPanel({
                             </p>
                             <p className="mt-1 text-xs leading-relaxed text-ql-ink-muted">{request.reason}</p>
                             {request.status === 'REVERSED' ? (
-                              <p className="mt-1 text-xs text-ql-danger">
+                              <p className="mt-1 text-xs text-ql-danger-ink">
                                 {L('Reversed by journal', 'উল্টানো হয়েছে জার্নাল')}{' '}
                                 <span className="ql-num">{request.reversalJournalNumber ?? request.reversalJournalId}</span>:{' '}
                                 {request.reversalReason}
@@ -1271,7 +1271,7 @@ export function LineWorkbenchPanel({
                   </h3>
                   {feePosting?.status === 'POSTED' ? (
                     <div className="mt-2 rounded-lg border border-ql-success/30 bg-ql-success-soft/30 px-3 py-2 text-xs text-ql-ink">
-                      <p className="flex items-center gap-1.5 font-semibold text-ql-success">
+                      <p className="flex items-center gap-1.5 font-semibold text-ql-success-ink">
                         <CheckCircle2 size={13} aria-hidden="true" /> {L('Fee posted once', 'ফি একবার পোস্ট হয়েছে')}
                       </p>
                       <p className="mt-1 text-ql-ink-muted">
@@ -1294,7 +1294,7 @@ export function LineWorkbenchPanel({
                     <>
                       {feePosting?.status === 'REVERSED' ? (
                         <div className="mt-2 rounded-lg border border-ql-danger/30 bg-ql-danger-soft/30 px-3 py-2 text-xs text-ql-ink">
-                          <p className="font-semibold text-ql-danger">
+                          <p className="font-semibold text-ql-danger-ink">
                             {L('Previous fee was reversed', 'পূর্ববর্তী ফি উল্টানো হয়েছিল')}
                           </p>
                           <p className="mt-1 text-ql-ink-muted">

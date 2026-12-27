@@ -242,7 +242,7 @@ export function PendingChallansPanel({
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-ql-ink-muted">{L('Deposited in view', 'জমাকৃত পরিমাণ')}</p>
-              <p className="ql-num mt-1.5 text-[21px] font-semibold tracking-tight text-ql-success">
+              <p className="ql-num mt-1.5 text-[21px] font-semibold tracking-tight text-ql-success-ink">
                 {money(depositedTotalPoisha)}
               </p>
             </div>

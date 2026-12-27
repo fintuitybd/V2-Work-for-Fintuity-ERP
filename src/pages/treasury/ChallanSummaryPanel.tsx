@@ -299,10 +299,10 @@ export function ChallanSummaryPanel({
         <div className="ql-apple-card ql-card-pad">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-[12px] font-medium text-ql-success">
+              <p className="text-[12px] font-medium text-ql-success-ink">
                 {L('Deposited via Challans', 'চালানের মাধ্যমে জমাকৃত')}
               </p>
-              <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-success">
+              <p className="ql-num mt-1.5 text-[20px] font-bold tracking-tight text-ql-success-ink">
                 {money(kpis.depositedTax)}
               </p>
             </div>

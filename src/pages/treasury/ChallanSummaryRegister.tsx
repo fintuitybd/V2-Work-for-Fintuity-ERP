@@ -220,7 +220,7 @@ export function ChallanSummaryRegister({
                       <td className="ql-num text-right text-ql-warning">
                         {money(bucket.pendingPoisha, { symbol: false })}
                       </td>
-                      <td className="ql-num text-right text-ql-success">
+                      <td className="ql-num text-right text-ql-success-ink">
                         {money(bucket.depositedPoisha, { symbol: false })}
                       </td>
                       <td className="text-right">
