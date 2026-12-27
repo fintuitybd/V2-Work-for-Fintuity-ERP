@@ -45,6 +45,9 @@ export default defineConfig(({ mode }) => {
   const apiBaseUrl = env.VITE_API_BASE_URL || '/api/v1';
 
   return {
+    // A development NODE_ENV in the API's shared .env must not select jsxDEV
+    // when this build uses the production React runtime.
+    esbuild: mode === 'production' ? { jsxDev: false } : {},
     define:
       mode === 'production'
         ? { 'process.env.NODE_ENV': JSON.stringify('production') }

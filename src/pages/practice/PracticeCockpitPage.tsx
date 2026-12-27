@@ -161,6 +161,8 @@ export default function PracticeCockpitPage() {
       <DataGrid
         ariaLabel={L('Client portfolio', 'ক্লায়েন্ট পোর্টফোলিও')}
         columns={columns}
+        columnsLabel={L('Visible columns', 'দৃশ্যমান কলাম')}
+        columnsButtonLabel={L('Columns', 'কলাম')}
         rows={clients}
         getRowKey={(client) => client.companyId}
         rowHeight={64}

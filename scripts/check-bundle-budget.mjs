@@ -23,10 +23,6 @@ const budgets = [
   { pattern: /.*\.js$/, label: 'any other JavaScript chunk', maxKb: 60 },
 ];
 
-function gzipKb(file) {
-  return gzipSync(readFileSync(file), { level: 9 }).length / 1024;
-}
-
 let files;
 try {
   files = readdirSync(assetsDir).filter((name) => /\.(m?js|css)$/.test(name));
@@ -38,7 +34,11 @@ try {
 const failures = [];
 const rows = [];
 for (const file of files.sort()) {
-  const sizeKb = gzipKb(path.join(assetsDir, file));
+  const content = readFileSync(path.join(assetsDir, file));
+  if (file.endsWith('.js') && content.includes('.jsxDEV(')) {
+    failures.push(`${file} calls the development JSX runtime in a production bundle.`);
+  }
+  const sizeKb = gzipSync(content, { level: 9 }).length / 1024;
   const budget = budgets.find((candidate) => candidate.pattern.test(file));
   if (!budget) continue;
   const pass = sizeKb <= budget.maxKb;
