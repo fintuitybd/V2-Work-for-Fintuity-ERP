@@ -33,10 +33,17 @@ try {
 
 const failures = [];
 const rows = [];
+// The browser silently inherits a neutral color when a semantic utility is missing.
+const requiredSelectors = new Set(['.text-ql-success-ink', '.text-ql-danger-ink']);
 for (const file of files.sort()) {
   const content = readFileSync(path.join(assetsDir, file));
   if (file.endsWith('.js') && content.includes('.jsxDEV(')) {
     failures.push(`${file} calls the development JSX runtime in a production bundle.`);
+  }
+  if (file.endsWith('.css')) {
+    for (const selector of requiredSelectors) {
+      if (content.includes(selector)) requiredSelectors.delete(selector);
+    }
   }
   const sizeKb = gzipSync(content, { level: 9 }).length / 1024;
   const budget = budgets.find((candidate) => candidate.pattern.test(file));
@@ -45,6 +52,8 @@ for (const file of files.sort()) {
   rows.push({ file, sizeKb, budget, pass });
   if (!pass) failures.push(`${file} is ${sizeKb.toFixed(2)} KB gzip; budget is ${budget.maxKb} KB (${budget.label}).`);
 }
+
+for (const selector of requiredSelectors) failures.push(`Missing production CSS selector ${selector}.`);
 
 for (const row of rows.sort((a, b) => b.sizeKb - a.sizeKb)) {
   const marker = row.pass ? 'PASS' : 'FAIL';

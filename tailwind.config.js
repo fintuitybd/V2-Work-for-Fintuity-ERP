@@ -183,6 +183,7 @@ export default {
           success: {
             DEFAULT: 'rgb(var(--ql-success) / <alpha-value>)',
             soft: 'rgb(var(--ql-success-soft) / <alpha-value>)',
+            ink: 'rgb(var(--ql-success-ink) / <alpha-value>)',
           },
           warning: {
             DEFAULT: 'rgb(var(--ql-warning) / <alpha-value>)',
@@ -191,6 +192,7 @@ export default {
           danger: {
             DEFAULT: 'rgb(var(--ql-danger) / <alpha-value>)',
             soft: 'rgb(var(--ql-danger-soft) / <alpha-value>)',
+            ink: 'rgb(var(--ql-danger-ink) / <alpha-value>)',
           },
           info: {
             DEFAULT: 'rgb(var(--ql-info) / <alpha-value>)',
